@@ -96,16 +96,28 @@ MODE_IN_PLACE = 'in-place'
 MODE_APPEND_SLASH = 'append-slash'
 MODE_MOVE = 'move'
 MODE_INCLUDE_SIBLINGS = 'include-siblings'
-RESOLUTION_MODES = (MODE_MOVE, MODE_INCLUDE_SIBLINGS)
+# Not a conversion: for a pending conversion whose records were left at an old path that now names another file
+# (``records-left``), the operator's word that those records are settled, so the row completes without them.
+MODE_KEEP_RECORDS = 'keep-records'
+RESOLUTION_MODES = (MODE_MOVE, MODE_INCLUDE_SIBLINGS, MODE_KEEP_RECORDS)
 CONVERSION_MODES = (MODE_IN_PLACE, MODE_APPEND_SLASH, MODE_MOVE, MODE_INCLUDE_SIBLINGS)
 
 # Refusals that only an operator decision resolves (a resolution, or work by hand); the run still exits 0.
 LAYOUT_REFUSALS = ('parent-is-root', 'siblings', 'shared-parent', 'location-in-use', 'location-conflict',
                    'path-collision', 'move-blocked', 'include-siblings-blocked', 'registration-retired')
 # Outcomes that make the run exit non-zero: re-run once the cause is resolved.
-FAILURE_OUTCOMES = ('folder-keys-pending', 'unreadable', 'changed', 'record-clash', 'errors', 'pending')
+FAILURE_OUTCOMES = ('folder-keys-pending', 'unreadable', 'changed', 'record-clash', 'records-left', 'errors',
+                    'pending')
 
 SAMPLE_LIMIT = 20
+
+# Why a resumed conversion leaves the records at an old path, and the way out: they may be the companion file's or
+# the new file's, which only an operator can tell.
+RECORDS_LEFT_DETAIL = (
+    "the old path now names a file written in the new location since the conversion started, so its records "
+    "are not moved: they may be that file's or the companion file's, and the row stays pending. Move the companion "
+    "file's records to the new path by hand and delete any that are wrong, then run the step again with a "
+    "keep-records resolution for this asset")
 
 # Why a resumed move stops at its copy target, and the way out: only an operator can tell whose the version is.
 MOVE_TARGET_TAKEN_DETAIL = (
@@ -152,7 +164,7 @@ _SHA256_HEX_LENGTH = 64
 REINDEX_METADATA_RECORD_KEY = 'REINDEX_METADATA_RECORD'
 
 COUNTERS = ('scanned', 'candidates', 'skipped-complete', 'would-convert', 'converted', 'resumed', 'paths-moved',
-            'records-moved', 'records-gone', 'records-left', 'versions-rewritten', 'objects-copied',
+            'records-moved', 'records-gone', 'records-kept', 'versions-rewritten', 'objects-copied',
             'auxiliary-moved', 'move-versions', 'move-bytes', 'vectors-moved', 'vectors-dropped', 'vectors-left',
             'search-reindexed',
             'search-stale') + tuple(f"mode:{m}" for m in CONVERSION_MODES) + LAYOUT_REFUSALS + FAILURE_OUTCOMES
@@ -585,7 +597,8 @@ class Context(NamedTuple):
 def load_resolutions(path: Optional[str]) -> Dict[Tuple[str, str], Dict[str, str]]:
     """The operator's per-asset choices: one JSON object per line with ``databaseId``, ``assetId``, ``fromKey``
     (the location the choice was made for, as the report wrote it) and ``resolution`` (``move`` or
-    ``include-siblings``). A line that is not such an object fails the step before it reads anything."""
+    ``include-siblings``; or ``keep-records`` for a pending conversion whose report lists ``records-left``). A
+    line that is not such an object fails the step before it reads anything."""
     if not path:
         return {}
     resolutions = {}
@@ -680,6 +693,12 @@ def plan_candidate(s3_client, context: Context, candidate: Candidate, dry_run: b
     chosen = ''
     if resolution and resolution['fromKey'] == key:
         chosen = resolution['resolution']
+    if chosen == MODE_KEEP_RECORDS:
+        # It settles a pending conversion's left records; this row has no conversion yet
+        plan_note = 'the keep-records resolution applies to a pending conversion only and was not used'
+        chosen = ''
+    else:
+        plan_note = 'the resolution names another fromKey and was not used'
     try:
         if chosen == MODE_MOVE:
             plan = _plan_move(s3_client, context, candidate, bucket)
@@ -690,8 +709,7 @@ def plan_candidate(s3_client, context: Context, candidate: Candidate, dry_run: b
     except ClientError as e:
         return Plan('unreadable', detail=f"{_error_code(e) or e}")
     if resolution and not chosen:
-        plan = plan._replace(detail=(plan.detail + '; ' if plan.detail else '') +
-                             'the resolution names another fromKey and was not used')
+        plan = plan._replace(detail=(plan.detail + '; ' if plan.detail else '') + plan_note)
     if not candidate.copy_done:
         plan = plan._replace(detail=(plan.detail + '; ' if plan.detail else '') +
                              'after assetLocationFolderKeys has run for this asset')
@@ -1088,7 +1106,8 @@ class RecordMover:
 
     def _outcome(self, label: str, old: str, new: str, outcome: str, detail: str = '') -> None:
         key = {'moved': 'records-moved', 'would move': 'records-moved', 'clash': 'record-clash',
-               'gone': 'records-gone', 'left': 'records-left', 'rewritten': 'versions-rewritten',
+               'gone': 'records-gone', 'left': 'records-left', 'kept': 'records-kept',
+               'rewritten': 'versions-rewritten',
                'would rewrite': 'versions-rewritten', 'failed': 'errors', 'changed': 'changed'}[outcome]
         self.counts[key] += 1
         record = dict(self.base, part='records', table=label, **{'from': old, 'to': new}, action=outcome)
@@ -1200,14 +1219,19 @@ class RecordMover:
         self.report(dict(self.base, part='search', action='would re-index' if self.dry_run else 're-indexed',
                          paths=len(paths)))
 
-    def move_paths(self, moves: Dict[str, str], guard: Callable[[str], bool]) -> None:
+    def move_paths(self, moves: Dict[str, str], guard: Callable[[str], bool], keep_left: bool = False) -> None:
         """Move every record and vector item at an old path of ``moves`` to its new path, and report the search
         document at each old path. ``guard(old)`` is True when the old path now names a stored key of the new
-        location; such a path's records are left and reported."""
+        location; such a path's records are left and reported (``records-left``, which keeps the row pending),
+        or, with ``keep_left`` (the operator's keep-records resolution), kept where they are (``records-kept``)."""
         forms = {}
         for old, new in moves.items():
             if guard(old):
-                self._outcome('all tables', old, new, 'left', 'the old path names a file in the new location')
+                if keep_left:
+                    self._outcome('all tables', old, new, 'kept', 'kept at the old path, as the keep-records '
+                                                                  'resolution says')
+                else:
+                    self._outcome('all tables', old, new, 'left', RECORDS_LEFT_DETAIL)
                 continue
             forms[old] = new
             if legacy_form(old) is not None:
@@ -1522,9 +1546,10 @@ def _execute(dynamodb_client, s3_client, cfg: Dict, context: Context, candidate:
     asset_table = cfg['asset_storage_table_name']
     bucket = context.registrations.get(candidate.bucket_id, ('', ''))[0]
     def failures() -> int:
-        return counts['errors'] + counts['record-clash'] + counts['changed']
+        return counts['errors'] + counts['record-clash'] + counts['changed'] + counts['records-left']
 
     errors_before = failures()
+    left_before = counts['records-left']
     if plan.outcome == 'resume':
         file_key = candidate.conversion.get('from', '')
         mode = candidate.conversion.get('mode', '')
@@ -1598,10 +1623,16 @@ def _execute(dynamodb_client, s3_client, cfg: Dict, context: Context, candidate:
         def guard(old: str) -> bool:
             return object_key_for_path(target, old) in target_keys
 
-        mover.move_paths(moves, guard)
+        resolution = context.resolutions.get((candidate.database_id, candidate.asset_id)) or {}
+        keep_left = (plan.outcome == 'resume' and resolution.get('resolution') == MODE_KEEP_RECORDS
+                     and resolution.get('fromKey') == file_key)
+        mover.move_paths(moves, guard, keep_left)
     if failures() != errors_before:
         counts['pending'] += 1
-        report(dict(base, action='left pending', detail='a record could not be moved; resolve it and run again'))
+        detail = ('records were left at an old path that now names another file (the left lines say what to do)'
+                  if counts['records-left'] != left_before else
+                  'a record could not be moved; resolve it and run again')
+        report(dict(base, action='left pending', detail=detail))
         return
     mover.touch_for_search(search_paths(file_key, target, {} if mode == MODE_MOVE else moves, keys, mode))
     if failures() != errors_before:
