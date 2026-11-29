@@ -69,7 +69,7 @@ The topic holds email addresses, not users, so the removal is by address:
 
 -   An address that a removed subscriber shares with another subscriber, for example a shared mailbox used as two users' profile email, is removed for everyone on it.
 -   As when a subscriber is removed from a subscription, an address that was subscribed before a profile email change is not matched.
--   A VAMS user is recognised by a user record, which VAMS writes when the user first signs in to the web interface, or by a role assignment. A user who has only used the API, VamsCLI or the MCP server has no user record, so once all of that user's roles are removed their subscription is treated as an email-only recipient and is not checked. Remove such a user's subscriptions when you remove their roles.
+-   A VAMS user is recognised by a user record, which VAMS writes when the user first signs in to the web interface, or by a role assignment. A user who has only used the API, VamsCLI or the MCP server has no user record, so once all of that user's roles are removed their subscription is treated as an email-only recipient and is not checked. Such an address stops receiving notifications when its owner uses the unsubscribe link in a notification email, or when an operator removes that address's subscription from the asset's Amazon SNS topic.
 
 ## Related topics
 

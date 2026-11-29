@@ -56,14 +56,27 @@ function grantAssetTopicNotifications(
     const assetTopicWildcardArn = cdk.Fn.sub(
         `arn:${Service.Partition()}:sns:${config.env.region}:${config.env.account}:AssetTopic*`
     );
-    fun.addToRolePolicy(
-        new iam.PolicyStatement({
-            actions: ["sns:Publish", "sns:ListSubscriptionsByTopic", "sns:Unsubscribe"],
-            resources: [assetTopicWildcardArn],
-        })
-    );
-    storageResources.dynamo.subscriptionsStorageTable.grantReadData(fun);
-    storageResources.dynamo.userStorageTable.grantReadData(fun);
+    // An inline policy of its own rather than the role's default policy: the default policies of
+    // these roles are already split by CDK into overflow policies, and these statements would push
+    // the largest of them into a third. IAM counts the two inline policies together against its
+    // inline limit, which they stay well below.
+    new iam.Policy(fun, "AssetTopicNotificationsPolicy", {
+        roles: [fun.role!],
+        statements: [
+            new iam.PolicyStatement({
+                actions: ["sns:Publish", "sns:ListSubscriptionsByTopic", "sns:Unsubscribe"],
+                resources: [assetTopicWildcardArn],
+            }),
+            // One GetItem of the asset's subscription row and one of each subscriber's user record.
+            new iam.PolicyStatement({
+                actions: ["dynamodb:GetItem"],
+                resources: [
+                    storageResources.dynamo.subscriptionsStorageTable.tableArn,
+                    storageResources.dynamo.userStorageTable.tableArn,
+                ],
+            }),
+        ],
+    });
 }
 
 /**

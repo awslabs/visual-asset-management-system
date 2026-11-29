@@ -522,13 +522,28 @@ const NOT_FOLLOWED_READS: Record<string, string[]> = {
 /**
  * Single-item reads granted as GetItem only. Saving a pipeline rule checks that the caller may run
  * its workflow (`complianceSchemaService.may_run_workflow`): one GetItem of the workflow and one of
- * each pipeline it names, and nothing else on either table.
+ * each pipeline it names, and nothing else on either table. The notifying functions read the
+ * subscription and user tables the same way.
  */
 const GET_ITEM_ONLY_READS: Record<string, string[]> = {
     "handlers.compliance.complianceSchemaService": [
         "WORKFLOW_STORAGE_TABLE_V2",
         "PIPELINE_STORAGE_TABLE_V2",
     ],
+    // The subscriber check before a notification (common/notificationRecipients.py): one GetItem of
+    // the asset's subscription row and one of each subscriber's user record.
+    ...Object.fromEntries(
+        [
+            "complianceCascadeExecutor",
+            "complianceEvaluateService",
+            "complianceQuarantineService",
+            "complianceTrigger",
+            "complianceWorkflowCallback",
+        ].map((name) => [
+            `handlers.compliance.${name}`,
+            ["SUBSCRIPTIONS_STORAGE_TABLE", "USER_STORAGE_TABLE"],
+        ])
+    ),
 };
 
 /** `deriveNeeds` with the narrow reads (retirement record, run-rights check) and the move's writes. */

@@ -67,9 +67,9 @@ export function buildSendEmailFunction(
 
     storageResources.dynamo.assetStorageTable.grantReadData(fun);
     // The subscription row (who is subscribed) and the user record (the address a subscriber was
-    // subscribed under) for that check.
-    storageResources.dynamo.subscriptionsStorageTable.grantReadData(fun);
-    storageResources.dynamo.userStorageTable.grantReadData(fun);
+    // subscribed under) for that check: one GetItem each.
+    storageResources.dynamo.subscriptionsStorageTable.grant(fun, "dynamodb:GetItem");
+    storageResources.dynamo.userStorageTable.grant(fun, "dynamodb:GetItem");
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);

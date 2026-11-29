@@ -128,7 +128,7 @@ describe("sendEmail grants for the subscriber check", () => {
         }
     });
 
-    test("reads the subscription table and the user table, and writes neither", () => {
+    test("reads the subscription table and the user table with GetItem only", () => {
         const subscriptionArn = JSON.stringify(
             stack.resolve(resources.dynamo.subscriptionsStorageTable.tableArn)
         );
@@ -138,10 +138,7 @@ describe("sendEmail grants for the subscriber check", () => {
 
         for (const arn of [subscriptionArn, userArn]) {
             const granted = onTable(arn).flatMap(actionsOf);
-            expect(granted).toContain("dynamodb:GetItem");
-            expect(granted).not.toContain("dynamodb:PutItem");
-            expect(granted).not.toContain("dynamodb:UpdateItem");
-            expect(granted).not.toContain("dynamodb:DeleteItem");
+            expect([...new Set(granted)]).toEqual(["dynamodb:GetItem"]);
         }
     });
 });
