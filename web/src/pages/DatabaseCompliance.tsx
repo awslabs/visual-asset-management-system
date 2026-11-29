@@ -830,13 +830,14 @@ const DatabaseCompliancePage: React.FC = () => {
                             { text: `${databaseId || ""} Compliance`, href: "" },
                         ]}
                     />
-                    <div
-                        role="status"
-                        className="p-4 rounded bg-surface-container border border-border-default text-text-primary"
+                    <Alert
+                        type="info"
+                        statusIconAriaLabel="Info"
+                        data-testid="compliance-no-access"
                     >
                         You do not have access to the compliance overview of this{" "}
                         {Synonyms.database}.
-                    </div>
+                    </Alert>
                 </SpaceBetween>
             </Box>
         );

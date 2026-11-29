@@ -71,6 +71,16 @@ describe("DatabaseCompliance without the compliance API routes", () => {
         expect(service().getDatabaseBindings).not.toHaveBeenCalled();
     });
 
+    it("renders the panel as a Cloudscape info alert with no utility classes", async () => {
+        mockRoutes = { loading: false, allowed: [] };
+        render(<DatabaseCompliancePage />);
+        const panel = await screen.findByTestId("compliance-no-access");
+        expect(panel).toHaveTextContent(NO_ACCESS);
+        expect(panel.outerHTML).not.toMatch(
+            /bg-surface-container|border-border-default|text-text-primary/
+        );
+    });
+
     it("reads nothing while the route listing loads", () => {
         mockRoutes = { loading: true, allowed: [] };
         render(<DatabaseCompliancePage />);
