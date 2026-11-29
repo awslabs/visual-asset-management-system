@@ -1,0 +1,33 @@
+{
+    "description": "The S3 key the upload route stores an ingested file at, for the relativeKey the asset ingestion page sends and the asset's location. backend/tests/handlers/assets/test_web_ingestion_relative_key_testdata.py checks every row against uploadFile.normalize_s3_path, so AssetIngestion.test.tsx asserts what the server does (#2087).",
+    "assetId": "iasset-1",
+    "fileName": "model.glb",
+    "cases": [
+        { "location": "iasset-1/", "relativeKey": "/model.glb", "key": "iasset-1/model.glb" },
+        {
+            "location": "iasset-1/",
+            "relativeKey": "iasset-1/model.glb",
+            "key": "iasset-1/model.glb"
+        },
+        {
+            "location": "team1/iasset-1/",
+            "relativeKey": "/model.glb",
+            "key": "team1/iasset-1/model.glb"
+        },
+        {
+            "location": "team1/iasset-1/",
+            "relativeKey": "iasset-1/model.glb",
+            "key": "team1/iasset-1/iasset-1/model.glb"
+        },
+        {
+            "location": "db-1/iasset-1/",
+            "relativeKey": "/model.glb",
+            "key": "db-1/iasset-1/model.glb"
+        },
+        {
+            "location": "db-1/iasset-1/",
+            "relativeKey": "iasset-1/model.glb",
+            "key": "db-1/iasset-1/iasset-1/model.glb"
+        }
+    ]
+}

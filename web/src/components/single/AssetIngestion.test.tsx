@@ -8,6 +8,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import AssetIngestion from "./AssetIngestion";
 import { ingestAsset as ingestAssetService } from "../../services/APIService";
 import AssetUploadServiceDefault from "../../services/AssetUploadService";
+import storedKeys from "./ingestionRelativeKey.testdata.json";
 
 jest.mock("../../services/APIService", () => ({
     ingestAsset: jest.fn(),
@@ -30,14 +31,14 @@ const JSON_BODY = JSON.stringify({
     description: "A model to ingest",
 });
 
-/** The initialize response for one file of `numParts` parts. */
-function initializeResponse(fileName: string, numParts: number) {
+/** The initialize response for one file of `numParts` parts; the server echoes the relativeKey sent. */
+function initializeResponse(fileName: string, numParts: number, relativeKey = `/${fileName}`) {
     return {
         message: "Upload initialized successfully",
         uploadId: "y-upload-1",
         files: [
             {
-                relativeKey: `${ASSET_ID}/${fileName}`,
+                relativeKey,
                 uploadIdS3: "s3-upload-1",
                 numParts,
                 partUploadUrls: Array.from({ length: numParts }, (_, i) => ({
@@ -54,9 +55,7 @@ function completeResponse(fileName: string, overrides: Record<string, unknown> =
         message: "Multipart upload and asset ingestion completed successfully.",
         uploadId: "y-upload-1",
         assetId: ASSET_ID,
-        fileResults: [
-            { relativeKey: `${ASSET_ID}/${fileName}`, uploadIdS3: "s3-upload-1", success: true },
-        ],
+        fileResults: [{ relativeKey: `/${fileName}`, uploadIdS3: "s3-upload-1", success: true }],
         overallSuccess: true,
         largeFileAsynchronousHandling: false,
         ...overrides,
@@ -97,7 +96,7 @@ describe("AssetIngestion", () => {
         expect(ingestAsset.mock.calls[0][0]).toMatchObject({
             databaseId: "db-1",
             assetId: ASSET_ID,
-            files: [{ relativeKey: `${ASSET_ID}/model.glb`, file_size: 10 }],
+            files: [{ relativeKey: "/model.glb", file_size: 10 }],
         });
         expect(AssetUploadService.uploadPart.mock.calls.map((c: any[]) => c[0])).toEqual([
             "https://bucket.example/part1",
@@ -109,7 +108,7 @@ describe("AssetIngestion", () => {
             uploadId: "y-upload-1",
             files: [
                 {
-                    relativeKey: `${ASSET_ID}/model.glb`,
+                    relativeKey: "/model.glb",
                     uploadIdS3: "s3-upload-1",
                     parts: [
                         { PartNumber: 1, ETag: "etag-1" },
@@ -123,6 +122,34 @@ describe("AssetIngestion", () => {
             "aria-disabled",
             "true"
         );
+    });
+
+    // Where the upload route stores the file for the relativeKey the page sends: the server's own answer
+    // (ingestionRelativeKey.testdata.json, checked against the route's resolution by a backend test).
+    // The asset's folder is `{assetId}/` only at the root of an `{assetId}` registration (#2087).
+    it.each([
+        ["under a base prefix", "team1/iasset-1/"],
+        ["on the {databaseId}/{assetId} layout", "db-1/iasset-1/"],
+        ["[control] at the root of an {assetId} registration", "iasset-1/"],
+    ])("stores the file in the asset's folder %s", async (_label, location) => {
+        expect(storedKeys.assetId).toBe(ASSET_ID);
+        ingestAsset
+            .mockImplementationOnce(async (request: any) => [
+                true,
+                initializeResponse(storedKeys.fileName, 1, request.files[0].relativeKey),
+            ])
+            .mockResolvedValueOnce([true, completeResponse(storedKeys.fileName)]);
+        AssetUploadService.uploadPart.mockResolvedValueOnce("etag-1");
+
+        submit(new File(["x"], storedKeys.fileName));
+        expect(await screen.findByText("Asset uploaded successfully")).toBeInTheDocument();
+
+        const sent = ingestAsset.mock.calls[0][0].files[0].relativeKey;
+        const stored = storedKeys.cases.find(
+            (row) => row.location === location && row.relativeKey === sent
+        );
+        expect(stored?.key).toBe(`${location}${storedKeys.fileName}`);
+        expect(ingestAsset.mock.calls[1][0].files[0].relativeKey).toBe(sent);
     });
 
     it("reports a refused initialize with the server's message", async () => {
@@ -186,7 +213,7 @@ describe("AssetIngestion", () => {
                     overallSuccess: false,
                     fileResults: [
                         {
-                            relativeKey: `${ASSET_ID}/model.exe`,
+                            relativeKey: "/model.exe",
                             success: false,
                             error: "File extension not allowed",
                         },
@@ -199,7 +226,7 @@ describe("AssetIngestion", () => {
 
         expect(
             await screen.findByText(
-                `Upload was rejected and is not stored — ${ASSET_ID}/model.exe: File extension not allowed`
+                "Upload was rejected and is not stored — /model.exe: File extension not allowed"
             )
         ).toBeInTheDocument();
         expect(screen.queryByText("Asset uploaded successfully")).not.toBeInTheDocument();

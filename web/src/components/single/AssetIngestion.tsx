@@ -195,7 +195,10 @@ export default function AssetIngestion() {
         setErrorMessage("");
 
         const assetId = `i${generateUUID()}`;
-        const relativeKey = `${assetId}/${file.name}`;
+        // The file's path in the asset. The server places it in the asset's folder, which depends on
+        // the bucket registration (a base prefix, the {databaseId}/{assetId} layout), so the page
+        // never names the folder itself (#2087).
+        const relativeKey = `/${file.name}`;
         const assetFields = {
             databaseId,
             assetId,
