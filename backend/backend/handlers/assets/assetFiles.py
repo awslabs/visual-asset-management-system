@@ -46,10 +46,10 @@ from common.s3PathPatterns import (
 )
 from common.assetLocations import (
     NESTED_PATH_REFUSAL, SHARED_LOCATION_WRITE_REFUSAL, SHARED_PATH_REFUSAL, NestedLocations,
-    _is_preview_of, aux_owner_filter, aux_scope, contains,
+    _is_preview_of, aux_owner_filter, aux_scope, contains, derive_location,
     fill_location_attributes, folder_aux_keep, folder_listing_prefix, held_objects, in_folder, is_folder_location,
-    names_own_object, normalize_base_prefix, object_key_for_path, object_key_for_request, relative_path_in,
-    viewer_data_prefix, viewer_data_scope,
+    layout_fields, names_own_object, normalize_base_prefix, object_key_for_path, object_key_for_request,
+    relative_path_in, viewer_data_prefix, viewer_data_scope,
 )
 from common.assetLocationConversion import (
     MOVE_PENDING_REFUSAL, MovedVersionsDeleteIncomplete, delete_moved_source_versions, is_pending_move,
@@ -347,6 +347,7 @@ def get_default_bucket_details(bucketId):
             'bucketId': bucket_id,
             'bucketName': bucket_name,
             'baseAssetsPrefix': base_assets_prefix,
+            **layout_fields(bucket),
             **bucket_region_fields(bucket)
         }
     except Exception as e:
@@ -3823,7 +3824,7 @@ def create_folder(databaseId: str, assetId: str, request_model: CreateFolderRequ
     baseAssetsPrefix = bucketDetails['baseAssetsPrefix']
     
     # Get the asset's base location
-    asset_base_key = asset.get('assetLocation', {}).get('Key', f"{baseAssetsPrefix}{assetId}/")
+    asset_base_key = asset.get('assetLocation', {}).get('Key', derive_location(bucketDetails, databaseId, assetId))
 
     # Normalize the path by combining asset base key with the relative folder path
     normalized_key_path = resolve_asset_file_path(asset_base_key, request_model.relativeKey)

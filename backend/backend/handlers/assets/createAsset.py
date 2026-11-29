@@ -33,6 +33,7 @@ from common.s3MetadataKeys import folder_marker_metadata
 from common.assetLocations import (
     LocationTooDeepError,
     derive_location,
+    layout_fields,
     find_conflicts,
     index_ready,
     location_attributes,
@@ -148,6 +149,7 @@ def get_default_bucket_details(databaseId):
             # The registration's bucket-sync created-events queue, written by the deploy (absent on
             # rows from earlier releases).
             'syncCreatedQueueUrl': bucket.get('syncCreatedQueueUrl'),
+            **layout_fields(bucket),
             **bucket_region_fields(bucket)
         }
     except Exception as e:

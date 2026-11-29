@@ -14,9 +14,10 @@ from common.timestamps import utc_now
 from boto3.dynamodb.conditions import Key
 from common.validators import validate, normalize_userid
 from common.assetLocations import (
-    NESTED_PATH_REFUSAL, OWN_FILE_OUTPUT_REFUSAL, SHARED_LOCATION_WRITE_REFUSAL, normalize_base_prefix,
-    normalize_location, object_key_for_request,
+    NESTED_PATH_REFUSAL, OWN_FILE_OUTPUT_REFUSAL, SHARED_LOCATION_WRITE_REFUSAL, derive_asset_preview_prefix,
+    derive_location, layout_fields, normalize_base_prefix, normalize_location, object_key_for_request,
 )
+from common.fileAttribution import live_database_id
 from common.resourceNames import get_resource_name, get_table_name, ResourceKeys, ResourceNameUnavailableError
 from common.ssmParameters import read_parameter_value
 from common.s3MetadataKeys import (
@@ -31,7 +32,6 @@ from common.s3PathPatterns import (
     ALLOWED_PREVIEW_FILE_EXTENSIONS,
     EXECUTION_STATUS_RESULTS_FILENAME,
     PREVIEW_FILE_PATTERN,
-    PREVIEW_PREFIX,
 )
 from common.apiRoutes import (
     API_ASSET_METADATA,
@@ -376,6 +376,7 @@ def get_default_bucket_details(bucketId):
             'bucketId': bucket_id,
             'bucketName': bucket_name,
             'baseAssetsPrefix': base_assets_prefix,
+            **layout_fields(bucket),
             **bucket_region_fields(bucket)
         }
     except Exception as e:
@@ -730,15 +731,17 @@ def _drop_ingest_ledger_rows(workflow_execution_id, descriptors, holder=None):
         logger.warning(f"Could not update the run's ingest ledger (non-critical): {e}")
 
 
-def _destination_key(descriptor, asset, base_assets_prefix):
+def _destination_key(descriptor, asset, registration):
     """Where the upload handler writes an output in the asset (mirrors uploadFile.complete_external_upload):
     a file under the asset's location at its path in the asset (the completion is sent the path with a
-    leading '/', _completion_request_key), a preview under the previews prefix by basename."""
+    leading '/', _completion_request_key), a preview under the asset's previews folder by basename. The
+    registration (the bucket details) gives the prefix and the layout those folders follow."""
     asset_id = asset.get('assetId', '')
+    database_id = live_database_id(asset.get('databaseId'))
     relative = (descriptor.get("relativeFilePath") or "").lstrip("/")
     if descriptor.get("fileType") == "preview":
-        return f"{base_assets_prefix}{PREVIEW_PREFIX}{asset_id}/{os.path.basename(relative)}"
-    base = (asset.get('assetLocation') or {}).get('Key') or f"{base_assets_prefix}{asset_id}/"
+        return derive_asset_preview_prefix(registration, database_id, asset_id) + os.path.basename(relative)
+    base = (asset.get('assetLocation') or {}).get('Key') or derive_location(registration, database_id, asset_id)
     # Resolved as the upload handler resolves the path (common.assetLocations); a single-file asset's
     # own file path names its object
     return object_key_for_request(base, "/" + relative) or normalize_location(base)
@@ -760,7 +763,7 @@ def _written_by_execution(bucket, key, workflow_execution_id):
         == workflow_execution_id
 
 
-def _landed_takeovers(claimed, prior_ledger, holder, asset, bucket_name, base_assets_prefix,
+def _landed_takeovers(claimed, prior_ledger, holder, asset, bucket_name, registration,
                       workflow_execution_id):
     """Split claimed outputs into (already landed, still to ingest).
 
@@ -775,7 +778,7 @@ def _landed_takeovers(claimed, prior_ledger, holder, asset, bucket_name, base_as
         taken_over = (row.get("ingestState") == eo.INGEST_STATE_MOVING
                       and row.get("ingestHolder") != holder)
         if taken_over and _written_by_execution(
-                bucket_name, _destination_key(d, asset, base_assets_prefix), workflow_execution_id):
+                bucket_name, _destination_key(d, asset, registration), workflow_execution_id):
             # The holder listed the version it stamped; delete that one too once it is not current.
             return {**d, "_priorStagedVersionId": row.get("s3VersionId") or ""}
         return None
@@ -2690,7 +2693,7 @@ def lambda_handler(event, context):
                                     raise _NothingClaimed()
                                 landed_before, claimed = _landed_takeovers(
                                     claimed, ingest_ledger, attempt_holder, asset, bucket_name,
-                                    bucketDetails.get('baseAssetsPrefix', ''), ledger_execution_id)
+                                    bucketDetails, ledger_execution_id)
                                 if landed_before:
                                     collected_output_files.extend(_finish_landed_takeovers(
                                         landed_before, ledger_execution_id, attempt_holder, source_bucket))
@@ -2848,7 +2851,7 @@ def lambda_handler(event, context):
                                 # re-ingested.
                                 landed_before, claimed = _landed_takeovers(
                                     claimed, ingest_ledger, attempt_holder, asset, bucket_name,
-                                    bucketDetails.get('baseAssetsPrefix', ''), ledger_execution_id)
+                                    bucketDetails, ledger_execution_id)
                                 if landed_before:
                                     collected_output_files.extend(_finish_landed_takeovers(
                                         landed_before, ledger_execution_id, attempt_holder, source_bucket))

@@ -456,7 +456,7 @@ def _sync_asset_metadata_to_physna(
     bucket_name = bucket_details.get("bucketName") if bucket_details else None
     asset_base_key = None
     if bucket_name:
-        asset_base_key = asset_location.get("Key", derive_location(bucket_details, "", asset_id))
+        asset_base_key = asset_location.get("Key", derive_location(bucket_details, database_id, asset_id))
 
     # VAMS relative paths carrying a metadata or attribute row. A file with
     # neither has no row, so this set is a lower bound on the asset's contents:

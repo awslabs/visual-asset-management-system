@@ -26,12 +26,28 @@ attributes say what a row still stands for:
 Each row also carries what serves it: `bucketRegion`, `bucketAccountId`, `defaultSyncDatabaseId` (bucket
 sync's fallback database) and `bucketKmsKeyArn` when the bucket uses a customer managed key.
 
+- `assetLayout`: where a new asset's folder goes under the prefix, `{assetId}` or `{databaseId}/{assetId}`
+  (`layout_of`; a row without it is `{assetId}`). The custom resource writes it only on a row it creates, so
+  the stored layout wins. `layoutExplicit` records whether it came from the configuration.
+  `autoCreateAssets` (missing means true) and `autoCreateDatabases` (missing means false) are bucket sync's
+  settings for a direct write into a folder no asset owns.
+
 The helpers are pure: callers read the rows (bucketNameGSI, a scan, a get by `bucketId`) and pass them in.
 """
 
 from typing import Any, Dict, Iterable, List, Optional
 
 from common.assetLocations import normalize_base_prefix
+# The layout of a registration's new assets (`assetLayout`, written by the custom resource; missing on a row
+# from an earlier version, which is `{assetId}`). Defined beside the key composition that follows it.
+from common.assetLocations import (  # noqa: F401 (re-exported for the registration readers)
+    ASSET_LAYOUT_ASSET_ID,
+    ASSET_LAYOUT_DATABASE_ASSET_ID,
+    ASSET_LAYOUT_FIELD,
+    ASSET_LAYOUTS,
+    layout_of,
+    names_database,
+)
 
 REGISTRATION_RETIRED_FIELD = "retired"
 REGISTRATION_DUPLICATE_OF_FIELD = "duplicateOfBucketId"
@@ -55,7 +71,6 @@ BUCKET_OBJECT_TYPE = "bucket"
 # or the caller may not read, so the answer does not tell them apart. Both answer it as the same 400
 # body ({"message": BUCKET_NOT_AVAILABLE_MESSAGE}).
 BUCKET_NOT_AVAILABLE_MESSAGE = "Bucket ID not found or not available"
-
 
 def is_retired(row: Optional[Dict[str, Any]]) -> bool:
     """Whether the registration left the configuration."""
