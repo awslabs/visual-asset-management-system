@@ -11,6 +11,7 @@
  * bucket's record is also the only one marked `createdBucket`, which decides the setting a refusal names.
  */
 
+import * as Config from "../../config/config";
 import { actionsOf, resourcesOf, SynthResult, synthTemplate } from "../support/templateSynth";
 
 jest.setTimeout(1_200_000);
@@ -52,7 +53,7 @@ describe("created bucket registration key", () => {
         // The populator names app.assetBuckets in a refusal for this record and the external entry's
         // app.assetBuckets.externalAssetBuckets for every other.
         const s = synthTemplate("commercial", {
-            mutate: (c: any) => {
+            mutate: (c: Config.Config) => {
                 c.app.useKmsCmkEncryption.enabled = false;
                 c.app.assetBuckets.externalAssetBuckets = [
                     {
