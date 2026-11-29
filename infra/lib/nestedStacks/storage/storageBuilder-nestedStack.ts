@@ -3856,7 +3856,7 @@ export function storageResourcesBuilder(
             storageResources.dynamo.largeObjectCopyJobsStorageTable.tableName,
         [RESOURCE_PARAM_KEYS.dynamoTables.zipDownloadRequestsStorage]:
             storageResources.dynamo.zipDownloadRequestsStorageTable.tableName,
-        // Only when audit log search is on: its handle table does not exist otherwise.
+        // Only when audit log search is on: the handle table is always built, but nothing reads it otherwise.
         ...(storageResources.dynamo.auditLogQueriesStorageTable &&
         Config.isAuditSearchEnabled(config)
             ? {

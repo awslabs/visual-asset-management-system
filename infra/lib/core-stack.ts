@@ -766,7 +766,7 @@ export class CoreVAMSStack extends cdk.Stack {
                     NagSuppressions.addResourceSuppressions(fn, [
                         {
                             id: "AwsSolutions-L1",
-                            reason: "Accepted: Python 3.12 (LAMBDA_PYTHON_RUNTIME) or a runtime CDK pins.",
+                            reason: "Accepted: Python 3.12 or Node.js 22 (VAMS-tested), or a runtime CDK pins.",
                         },
                     ]);
                 }

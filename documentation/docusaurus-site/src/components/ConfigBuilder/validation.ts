@@ -1437,6 +1437,7 @@ const CORE_RULES: Rule[] = [
             "app.pipelines.useNvidiaCosmos.huggingFaceTokenSecretArn",
         ],
         appliesWhen: (c) =>
+            g(c, "app.pipelines.useNvidiaCosmos.enabled") &&
             !isBlank(g(c, "app.pipelines.useNvidiaCosmos.huggingFaceToken")) &&
             !isBlank(g(c, "app.pipelines.useNvidiaCosmos.huggingFaceTokenSecretArn")),
         message:
@@ -1448,7 +1449,11 @@ const CORE_RULES: Rule[] = [
         fieldPaths: ["app.pipelines.useNvidiaCosmos.huggingFaceTokenSecretArn"],
         appliesWhen: (c) => {
             const arn = g(c, "app.pipelines.useNvidiaCosmos.huggingFaceTokenSecretArn");
-            return !isBlank(arn) && !(typeof arn === "string" && HF_SECRET_ARN.test(arn.trim()));
+            return (
+                !!g(c, "app.pipelines.useNvidiaCosmos.enabled") &&
+                !isBlank(arn) &&
+                !(typeof arn === "string" && HF_SECRET_ARN.test(arn.trim()))
+            );
         },
         message:
             "useNvidiaCosmos.huggingFaceTokenSecretArn must be the complete ARN of a Secrets Manager secret (arn:<partition>:secretsmanager:<region>:<account>:secret:<name>-<6 characters>).",
@@ -1567,6 +1572,7 @@ const CORE_RULES: Rule[] = [
             "app.pipelines.useNvidiaGr00t.huggingFaceTokenSecretArn",
         ],
         appliesWhen: (c) =>
+            g(c, "app.pipelines.useNvidiaGr00t.enabled") &&
             !isBlank(g(c, "app.pipelines.useNvidiaGr00t.huggingFaceToken")) &&
             !isBlank(g(c, "app.pipelines.useNvidiaGr00t.huggingFaceTokenSecretArn")),
         message:
@@ -1578,7 +1584,11 @@ const CORE_RULES: Rule[] = [
         fieldPaths: ["app.pipelines.useNvidiaGr00t.huggingFaceTokenSecretArn"],
         appliesWhen: (c) => {
             const arn = g(c, "app.pipelines.useNvidiaGr00t.huggingFaceTokenSecretArn");
-            return !isBlank(arn) && !(typeof arn === "string" && HF_SECRET_ARN.test(arn.trim()));
+            return (
+                !!g(c, "app.pipelines.useNvidiaGr00t.enabled") &&
+                !isBlank(arn) &&
+                !(typeof arn === "string" && HF_SECRET_ARN.test(arn.trim()))
+            );
         },
         message:
             "useNvidiaGr00t.huggingFaceTokenSecretArn must be the complete ARN of a Secrets Manager secret (arn:<partition>:secretsmanager:<region>:<account>:secret:<name>-<6 characters>).",
@@ -1804,6 +1814,7 @@ const CORE_RULES: Rule[] = [
             "app.pipelines.useNvidiaCosmos3.huggingFaceTokenSecretArn",
         ],
         appliesWhen: (c) =>
+            g(c, "app.pipelines.useNvidiaCosmos3.enabled") &&
             !isBlank(g(c, "app.pipelines.useNvidiaCosmos3.huggingFaceToken")) &&
             !isBlank(g(c, "app.pipelines.useNvidiaCosmos3.huggingFaceTokenSecretArn")),
         message:
@@ -1815,7 +1826,11 @@ const CORE_RULES: Rule[] = [
         fieldPaths: ["app.pipelines.useNvidiaCosmos3.huggingFaceTokenSecretArn"],
         appliesWhen: (c) => {
             const arn = g(c, "app.pipelines.useNvidiaCosmos3.huggingFaceTokenSecretArn");
-            return !isBlank(arn) && !(typeof arn === "string" && HF_SECRET_ARN.test(arn.trim()));
+            return (
+                !!g(c, "app.pipelines.useNvidiaCosmos3.enabled") &&
+                !isBlank(arn) &&
+                !(typeof arn === "string" && HF_SECRET_ARN.test(arn.trim()))
+            );
         },
         message:
             "useNvidiaCosmos3.huggingFaceTokenSecretArn must be the complete ARN of a Secrets Manager secret (arn:<partition>:secretsmanager:<region>:<account>:secret:<name>-<6 characters>).",
@@ -1898,6 +1913,7 @@ const CORE_RULES: Rule[] = [
             "app.pipelines.useImageTo3d.huggingFaceTokenSecretArn",
         ],
         appliesWhen: (c) =>
+            g(c, "app.pipelines.useImageTo3d.enabled") &&
             !isBlank(g(c, "app.pipelines.useImageTo3d.huggingFaceToken")) &&
             !isBlank(g(c, "app.pipelines.useImageTo3d.huggingFaceTokenSecretArn")),
         message:
@@ -1909,7 +1925,11 @@ const CORE_RULES: Rule[] = [
         fieldPaths: ["app.pipelines.useImageTo3d.huggingFaceTokenSecretArn"],
         appliesWhen: (c) => {
             const arn = g(c, "app.pipelines.useImageTo3d.huggingFaceTokenSecretArn");
-            return !isBlank(arn) && !(typeof arn === "string" && HF_SECRET_ARN.test(arn.trim()));
+            return (
+                !!g(c, "app.pipelines.useImageTo3d.enabled") &&
+                !isBlank(arn) &&
+                !(typeof arn === "string" && HF_SECRET_ARN.test(arn.trim()))
+            );
         },
         message:
             "useImageTo3d.huggingFaceTokenSecretArn must be the complete ARN of a Secrets Manager secret (arn:<partition>:secretsmanager:<region>:<account>:secret:<name>-<6 characters>).",

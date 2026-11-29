@@ -2061,7 +2061,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "text",
         section: "pipelines-gpu",
         advanced: true,
-        help: "Required when Cosmos is enabled. Stored in Secrets Manager at deploy.",
+        help: "Set this or the secret ARN (exactly one). Stored in Secrets Manager at deploy.",
         visibleWhen: (c) => !!getByPath(c, `${COSMOS}.enabled`),
     },
     {
@@ -2118,7 +2118,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "text",
         section: "pipelines-gpu",
         advanced: true,
-        help: "Required when Gr00t is enabled. Must have access to nvidia/GR00T-N1.5-3B.",
+        help: "Set this or the secret ARN (exactly one). Must have access to nvidia/GR00T-N1.5-3B.",
         visibleWhen: (c) => !!getByPath(c, `${GR00T}.enabled`),
     },
     {
@@ -2177,7 +2177,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "text",
         section: "pipelines-gpu",
         advanced: true,
-        help: "Required when Cosmos 3 is enabled. Stored in Secrets Manager at deploy.",
+        help: "Set this or the secret ARN (exactly one). Stored in Secrets Manager at deploy.",
         visibleWhen: (c) => !!getByPath(c, `${COSMOS3}.enabled`),
     },
     {
@@ -2235,7 +2235,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "text",
         section: "pipelines-gpu",
         advanced: true,
-        help: "Required when Image to 3D is enabled. Stored in Secrets Manager at deploy.",
+        help: "Set this or the secret ARN (exactly one), unless only the Blender agent is enabled. Stored in Secrets Manager at deploy.",
         visibleWhen: (c) => !!getByPath(c, `${IMAGETO3D}.enabled`),
     },
     {

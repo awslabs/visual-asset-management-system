@@ -160,13 +160,13 @@ On a CloudFront deployment `--all` also destroys the `<name>-origin-verify-<base
 
 If the stack destroy fails, check for the following common causes:
 
-| Failure reason                                                | Resolution                                                                                         |
-| ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| S3 bucket not empty                                           | Empty the bucket first (see [Step 2](#step-2-delete-s3-buckets)).                                  |
-| DynamoDB table deletion protection                            | Disable deletion protection in the DynamoDB console, then retry.                                   |
-| Resource in use by another stack                              | Identify and remove the dependent stack first.                                                     |
-| Nested stack deletion failed                                  | Delete the failed nested stack manually in CloudFormation, then retry the parent stack deletion.   |
-| ALB access-log bucket not empty (`<domain>-webappaccesslogs`) | See [the ALB access-log bucket](#the-alb-access-log-bucket-blocks-the-delete-on-an-older-install). |
+| Failure reason                                                | Resolution                                                                                       |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| S3 bucket not empty                                           | Empty the bucket first (see [Step 2](#step-2-delete-s3-buckets)).                                |
+| DynamoDB table deletion protection                            | Disable deletion protection in the DynamoDB console, then retry.                                 |
+| Resource in use by another stack                              | Identify and remove the dependent stack first.                                                   |
+| Nested stack deletion failed                                  | Delete the failed nested stack manually in CloudFormation, then retry the parent stack deletion. |
+| ALB access-log bucket not empty (`<domain>-webappaccesslogs`) | See [the ALB access-log bucket](#the-alb-access-log-bucket-blocks-the-delete).                   |
 
 If the stack is stuck in `DELETE_FAILED` state, you can force-delete it with specific resources excluded:
 
@@ -178,22 +178,37 @@ aws cloudformation delete-stack \
 
 Then manually delete the retained resources using the steps in Step 2 through Step 11.
 
-### The ALB access-log bucket blocks the delete on an older install
+### The ALB access-log bucket blocks the delete
 
-With the Application Load Balancer front end (`app.useAlb.enabled: true`), the web app's access-log bucket is named `<app.useAlb.domainHost>-webappaccesslogs`. On a deployment made before this fix, the bucket is versioned, and the stack delete could fail on it with `The bucket you tried to delete is not empty. You must delete all versions in the bucket.` The load balancer kept writing logs after the bucket's auto-delete step emptied it, and every deleted log object left a delete marker.
+With the Application Load Balancer front end (`app.useAlb.enabled: true`), the web app's access-log bucket is named `<app.useAlb.domainHost>-webappaccesslogs`. On a deployment made or last updated before this fix, the stack delete could fail on it with `The bucket you tried to delete is not empty. You must delete all versions in the bucket.` AWS CloudFormation deleted the load balancer and emptied the bucket at the same time, so log files the load balancer delivered after the bucket was emptied stayed in it.
 
-Deployments made with this fix delete the load balancer first and keep no versions in the log bucket, so the delete completes. A deployment that already exists keeps its versioned bucket (CloudFormation does not turn versioning off), so the upgrade removes the ordering problem but not the versions. If the destroy stops on this bucket, empty it including all versions and delete markers (the loop in [Step 2](#step-2-delete-s3-buckets) does this), confirm the load balancer is already gone so nothing writes new logs, and run the destroy again:
+A deployment made or updated with this fix deletes the load balancer before the bucket is emptied. If the destroy still stops on this bucket, confirm the load balancer is already gone so nothing writes new logs, empty the bucket including all versions and delete markers, and run the destroy again:
 
 ```bash
 BUCKET="<DOMAIN_HOST>-webappaccesslogs"
-aws s3 rm "s3://${BUCKET}" --recursive
-aws s3api list-object-versions --bucket "${BUCKET}" --output json \
-    --query '{Objects: [Versions[].{Key:Key,VersionId:VersionId}, DeleteMarkers[].{Key:Key,VersionId:VersionId}][]}' \
-    > "${BUCKET}-versions.json"
-aws s3api delete-objects --bucket "${BUCKET}" --delete "file://${BUCKET}-versions.json"
-```
 
-`delete-objects` accepts 1,000 keys per call, so repeat the last two commands until the listing is empty.
+# Delete every object version and delete marker of a bucket, 1,000 per call (the
+# delete-objects limit), until the bucket is empty. --no-paginate makes one listing call,
+# which returns at most 1,000 versions and delete markers together.
+empty_bucket_versions() {
+    local bucket="$1" batch="$1-versions.json" errors
+    while true; do
+        aws s3api list-object-versions --bucket "${bucket}" --no-paginate --output json \
+            --query '{Objects: [Versions[].{Key:Key,VersionId:VersionId}, DeleteMarkers[].{Key:Key,VersionId:VersionId}][]}' \
+            > "${batch}" || break
+        grep -q '"Key"' "${batch}" || break
+        errors=$(aws s3api delete-objects --bucket "${bucket}" --delete "file://${batch}" \
+            --query 'length(Errors || `[]`)' --output text) || break
+        if [ "${errors}" != "0" ]; then
+            echo "${errors} versions of s3://${bucket} could not be deleted; stopping"
+            break
+        fi
+    done
+    rm -f "${batch}"
+}
+
+empty_bucket_versions "${BUCKET}"
+```
 
 :::note[The SYSTEM GenAI guardrail is deleted with the stack, and an orphan blocks a redeploy]
 When `app.pipelines.useSystemGenAiMetadata.bedrockGuardrail.create.enabled` is `true`, the pipeline's nested stack owns an Amazon Bedrock guardrail named `VAMS-SystemGenAiMetadata-<deployment hash>` and its published version, both deleted with the stack. Amazon Bedrock rejects a second guardrail with the same name in an account and Region, so a guardrail left behind by a failed teardown fails the next deployment of the same configuration name and `app.baseStackName` at the guardrail resource. List and delete it before redeploying:
@@ -237,25 +252,31 @@ Amazon S3 buckets with objects cannot be deleted by CloudFormation. Empty and de
 # List VAMS buckets
 aws s3 ls | grep <STACK_NAME>
 
+# Delete every object version and delete marker of a bucket, 1,000 per call (the
+# delete-objects limit), until the bucket is empty. --no-paginate makes one listing call,
+# which returns at most 1,000 versions and delete markers together.
+empty_bucket_versions() {
+    local bucket="$1" batch="$1-versions.json" errors
+    while true; do
+        aws s3api list-object-versions --bucket "${bucket}" --no-paginate --output json \
+            --query '{Objects: [Versions[].{Key:Key,VersionId:VersionId}, DeleteMarkers[].{Key:Key,VersionId:VersionId}][]}' \
+            > "${batch}" || break
+        grep -q '"Key"' "${batch}" || break
+        errors=$(aws s3api delete-objects --bucket "${bucket}" --delete "file://${batch}" \
+            --query 'length(Errors || `[]`)' --output text) || break
+        if [ "${errors}" != "0" ]; then
+            echo "${errors} versions of s3://${bucket} could not be deleted; stopping"
+            break
+        fi
+    done
+    rm -f "${batch}"
+}
+
 # Empty and delete each bucket (including versioned objects)
 BUCKETS=$(aws s3 ls | grep <STACK_NAME> | awk '{print $3}')
 for BUCKET in $BUCKETS; do
-    echo "Emptying s3://${BUCKET}..."
-    aws s3 rm "s3://${BUCKET}" --recursive
-
-    # Delete versioned objects and delete markers
-    echo "Removing version history for s3://${BUCKET}..."
-    aws s3api list-object-versions \
-        --bucket "${BUCKET}" \
-        --query '{Objects: Versions[].{Key:Key,VersionId:VersionId}}' \
-        --output json | \
-    aws s3api delete-objects --bucket "${BUCKET}" --delete file:///dev/stdin 2>/dev/null
-
-    aws s3api list-object-versions \
-        --bucket "${BUCKET}" \
-        --query '{Objects: DeleteMarkers[].{Key:Key,VersionId:VersionId}}' \
-        --output json | \
-    aws s3api delete-objects --bucket "${BUCKET}" --delete file:///dev/stdin 2>/dev/null
+    echo "Emptying s3://${BUCKET}, all versions and delete markers..."
+    empty_bucket_versions "${BUCKET}"
 
     # Delete the bucket
     echo "Deleting s3://${BUCKET}..."
@@ -299,7 +320,7 @@ A model cache bucket holds the model weights the GPU pipelines download on first
 
 ## Step 3: Delete DynamoDB tables
 
-VAMS DynamoDB tables use a `RETAIN` removal policy, so they and their contents survive stack teardown and require manual deletion. This protects against accidental data loss. Every table is auto-named by AWS CloudFormation, so a retained table never blocks a redeploy with the same configuration name — delete the tables only when you intend to permanently remove the stored data. This includes the five compliance tables (`Compliance{Schema,AssetState,Evaluation,Cascade,Audit}StorageTable`), which follow the same retained, auto-named pattern. The listing includes the vector embeddings table, which is created in every deployment and holds items only after vector search has been enabled (it is kept while the feature is off so that the embeddings survive an off-on cycle); its vector index is part of the table and is deleted with it. The listing also includes the workflow execution locks table (`WorkflowExecutionLocksStorageTable` in the generated name), which holds only short-lived concurrency locks of running executions: nothing in it needs a backup, and a redeploy creates a new, empty one. The large object copy jobs table (`LargeObjectCopyJobsStorageTable`) is the same: it holds the progress of copies into assets, which expire 30 days after they finish, and needs no backup. The zip download requests table (`ZipDownloadRequestsStorageTable`) holds only Download as Zip jobs, which expire after 7 days, and needs no backup either. This includes `AuditLogQueriesStorageTable` (audit search handles, auto-named, seven-day TTL); it holds no audit records and can be deleted by hand. It exists only while `app.auditLogging.search.enabled` is `true`; a deployment that never enabled it has no such table, and one that turned it off keeps the table until it is deleted.
+VAMS DynamoDB tables use a `RETAIN` removal policy, so they and their contents survive stack teardown and require manual deletion. This protects against accidental data loss. Every table is auto-named by AWS CloudFormation, so a retained table never blocks a redeploy with the same configuration name — delete the tables only when you intend to permanently remove the stored data. This includes the five compliance tables (`Compliance{Schema,AssetState,Evaluation,Cascade,Audit}StorageTable`), which follow the same retained, auto-named pattern. The listing includes the vector embeddings table, which is created in every deployment and holds items only after vector search has been enabled (it is kept while the feature is off so that the embeddings survive an off-on cycle); its vector index is part of the table and is deleted with it. The listing also includes the workflow execution locks table (`WorkflowExecutionLocksStorageTable` in the generated name), which holds only short-lived concurrency locks of running executions: nothing in it needs a backup, and a redeploy creates a new, empty one. The large object copy jobs table (`LargeObjectCopyJobsStorageTable`) is the same: it holds the progress of copies into assets, which expire 30 days after they finish, and needs no backup. The zip download requests table (`ZipDownloadRequestsStorageTable`) holds only Download as Zip jobs, which expire after 7 days, and needs no backup either. This includes `AuditLogQueriesStorageTable` (audit search handles, auto-named, seven-day TTL); it holds no audit records and can be deleted by hand. It is created whether or not `app.auditLogging.search.enabled` is `true`.
 
 ```bash
 # List remaining VAMS tables
