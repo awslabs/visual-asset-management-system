@@ -182,7 +182,7 @@ Then manually delete the retained resources using the steps in Step 2 through St
 
 With the Application Load Balancer front end (`app.useAlb.enabled: true`), the web app's access-log bucket is named `<app.useAlb.domainHost>-webappaccesslogs`. On a deployment made or last updated before this fix, the stack delete could fail on it with `The bucket you tried to delete is not empty. You must delete all versions in the bucket.` AWS CloudFormation deleted the load balancer and emptied the bucket at the same time, so log files the load balancer delivered after the bucket was emptied stayed in it.
 
-A deployment made or updated with this fix deletes the load balancer before the bucket is emptied. If the destroy still stops on this bucket, confirm the load balancer is already gone so nothing writes new logs, empty the bucket including all versions and delete markers, and run the destroy again:
+A deployment made or updated with this fix deletes the load balancer before the bucket is emptied. The bucket stays versioned, and its auto-delete step removes every version and delete marker. If the destroy still stops on this bucket (for example, a log file arrived after the bucket was emptied), confirm the load balancer is already gone so nothing writes new logs, empty the bucket including all versions and delete markers, and run the destroy again:
 
 ```bash
 BUCKET="<DOMAIN_HOST>-webappaccesslogs"

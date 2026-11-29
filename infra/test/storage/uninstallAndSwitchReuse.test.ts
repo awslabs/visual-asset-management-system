@@ -55,9 +55,48 @@ describe("ALB access-log bucket and uninstall order", () => {
         expect(autoDelete(alb)).toBeDefined();
     });
 
-    it("the load balancer depends on the auto-delete step, so the balancer is deleted first", () => {
-        const loadBalancer = alb.ofType("AWS::ElasticLoadBalancingV2::LoadBalancer")[0];
-        expect(dependsOn(loadBalancer)).toContain(autoDelete(alb)!.logicalId);
+    // Creation order is the dependency order; CloudFormation deletes in the reverse. A resource is
+    // deleted before everything it depends on, directly or through a Ref / GetAtt / DependsOn chain.
+    const deleteOrderDeps = (s: SynthResult, start: string): Set<string> => {
+        const stack = alb.ofType("AWS::ElasticLoadBalancingV2::LoadBalancer")[0].stack;
+        const byId = new Map(
+            s.resources.filter((r) => r.stack === stack).map((r) => [r.logicalId, r.raw])
+        );
+        const ids = Array.from(byId.keys());
+        const edges = (id: string): string[] => {
+            const raw = byId.get(id)!;
+            const text = JSON.stringify({ ...raw, DependsOn: undefined });
+            const refs = ids.filter(
+                (other) =>
+                    other !== id &&
+                    (text.includes(`{"Ref":"${other}"}`) || text.includes(`["${other}","`))
+            );
+            return [...([] as string[]).concat(raw.DependsOn ?? []), ...refs];
+        };
+        const seen = new Set<string>();
+        const todo = [start];
+        while (todo.length) {
+            for (const dep of edges(todo.pop()!)) {
+                if (!seen.has(dep)) {
+                    seen.add(dep);
+                    todo.push(dep);
+                }
+            }
+        }
+        return seen;
+    };
+
+    it("the load balancer depends on the auto-delete step, so it is deleted first and the bucket is emptied after", () => {
+        const albId = alb.ofType("AWS::ElasticLoadBalancingV2::LoadBalancer")[0].logicalId;
+        const autoId = autoDelete(alb)!.logicalId;
+        expect(dependsOn(alb.ofType("AWS::ElasticLoadBalancingV2::LoadBalancer")[0])).toContain(
+            autoId
+        );
+        // The auto-delete step is deleted AFTER the load balancer: it is a dependency of the balancer ...
+        expect(deleteOrderDeps(alb, albId).has(autoId)).toBe(true);
+        // ... and the balancer is not a dependency of the step (the reversed edge deleted the step first).
+        expect(deleteOrderDeps(alb, autoId).has(albId)).toBe(false);
+        expect(dependsOn(autoDelete(alb)!)).not.toContain(albId);
     });
 
     it("[control] the auto-delete step does not depend on the load balancer or its listeners", () => {
@@ -69,7 +108,9 @@ describe("ALB access-log bucket and uninstall order", () => {
         for (const id of albIds) {
             expect(dependsOn(autoDelete(alb)!)).not.toContain(id);
         }
-        // CDK's own edge, unchanged: the step comes after the bucket policy.
+    });
+
+    it("the auto-delete step runs after the bucket policy exists, so it is deleted before the policy", () => {
         expect(
             dependsOn(autoDelete(alb)!).some((d) => /^WebAppAccessLogsBucketPolicy/.test(d))
         ).toBe(true);
