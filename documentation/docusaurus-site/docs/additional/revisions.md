@@ -628,6 +628,8 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 
 **Other changes:**
 
+-   **MCP tools on the docs site** — The docs site names all 195 MCP tools, including the EDH Workstations tools and the pipeline and workflow write tools. (issue #2110)
+-   **Update and networking guides** — The update guide lists the defaults that turn on with no configuration key and the compatibility note for the moved comment routes; the networking guide explains the route to Amazon Cognito that `useForAllLambdas` needs and the two-step synth for an imported VPC. (issue #2110)
 -   **Core end-to-end specs** — Tag and viewer cases skip with a reason when their tag data or required viewer features are unavailable. (issue #765)
 -   **3D Preview Thumbnail dependency lock** — The pipeline container installs its Python dependencies from a hash-locked `requirements.lock` generated from `requirements.txt`, so every build of a commit installs the same package versions. (issue #471)
 -   **Smaller 3D Preview Thumbnail image with one format list** — The container is built in two stages, so compilers no longer ship in the image a job pulls; the supported extensions are one list checked against the pipeline registration, upload trigger, CDK and documentation by a test; failure messages keep their full detail; and the README's defaults and size-fallback description match the code. (issue #471)

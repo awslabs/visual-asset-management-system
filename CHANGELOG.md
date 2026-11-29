@@ -768,6 +768,8 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Chores
 
+-   **Documentation** The docs site names all 195 MCP tools, including the EDH Workstations tools and the pipeline and workflow write tools ([#2110](https://github.com/awslabs/visual-asset-management-system/issues/2110))
+-   **Documentation** The update guide lists the defaults that turn on with no configuration key and the compatibility note for the moved comment routes; the networking guide explains the route to Amazon Cognito that `useForAllLambdas` needs and the two-step synth for an imported VPC ([#2110](https://github.com/awslabs/visual-asset-management-system/issues/2110))
 -   **CDK** VAMS creates no customer managed IAM policies of its own: the execution service's table reads, the workflow end-state completion event and the compliance engine's table reads are granted on their roles, and what does not fit a role's inline policy goes to the overflow policies CDK generates. ([#1499](https://github.com/awslabs/visual-asset-management-system/issues/1499))
     -   Note: On upgrade, eight managed policies (`TableReadPolicy`, `OrchestrationEventsPolicy` and six compliance `Engine*TableReadPolicy`) are replaced by CDK overflow policies, about 30 per deployment. Roles pre-created through `iamRoleConfig.json` need the same permissions.
 -   **CLI** `.vamsignore` matching uses `pathspec.GitIgnoreSpec` instead of the deprecated `gitwildmatch` factory, so a directory re-include such as `!tmp/a/` no longer re-includes files `tmp/**` matches; patterns use gitignore-style syntax; `pathspec` is bounded below 2. ([#1006](https://github.com/awslabs/visual-asset-management-system/pull/1006))
