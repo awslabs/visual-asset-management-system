@@ -116,8 +116,9 @@ def aws(monkeypatch):
             monkeypatch.setattr(module, "dynamodb_client", client)
             monkeypatch.setattr(module, "sns_client", sns)
             monkeypatch.setattr(module, "asset_table_name", ASSETS)
-        monkeypatch.setattr(svc, "user_table_name", USERS)
-        monkeypatch.setattr(svc, "batch_get_items", real_dynamodb.batch_get_items, raising=False)
+        for module in (svc, unsub_svc):
+            monkeypatch.setattr(module, "user_table_name", USERS, raising=False)
+            monkeypatch.setattr(module, "batch_get_items", real_dynamodb.batch_get_items, raising=False)
         monkeypatch.setattr(svc, "validate_pagination_info", lambda params: None)
         yield {"resource": resource, "assets": assets, "sns": sns,
                "subscriptions": resource.Table(SUBSCRIPTIONS)}

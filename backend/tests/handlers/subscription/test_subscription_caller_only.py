@@ -114,8 +114,9 @@ def aws(monkeypatch):
             monkeypatch.setattr(module, "dynamodb_client", client)
             monkeypatch.setattr(module, "sns_client", sns)
             monkeypatch.setattr(module, "asset_table_name", ASSETS)
-        monkeypatch.setattr(svc, "user_table_name", USERS)
-        monkeypatch.setattr(svc, "batch_get_items", real_dynamodb.batch_get_items, raising=False)
+        for module in (svc, unsub_svc):
+            monkeypatch.setattr(module, "user_table_name", USERS, raising=False)
+            monkeypatch.setattr(module, "batch_get_items", real_dynamodb.batch_get_items, raising=False)
         monkeypatch.setattr(svc, "validate_pagination_info", lambda params: None)
         yield {"subscriptions": resource.Table(SUBSCRIPTIONS), "reads": reads, "denials": denials}
 
@@ -256,6 +257,113 @@ class TestTheListIsNeverReplacedOrDeleted:
         assert _answer(response) == (403, LIST_REFUSED)
         assert _subscribers(aws) == [ALICE, BOB]
         assert aws["reads"] == []
+
+
+def _users():
+    return boto3.resource("dynamodb", region_name=REGION).Table(USERS)
+
+
+def _topic_endpoints(asset_id=ASSET_ID):
+    """The email endpoints on the asset's topic, sorted."""
+    sns = boto3.client("sns", region_name=REGION)
+    asset = boto3.resource("dynamodb", region_name=REGION).Table(ASSETS).get_item(
+        Key={"databaseId": DB, "assetId": asset_id})["Item"]
+    return sorted(s["Endpoint"] for s in sns.list_subscriptions_by_topic(TopicArn=asset["snsTopic"])["Subscriptions"])
+
+
+def _subscribe_as(user_id, email=None):
+    """Subscribe `user_id` itself, with `email` as its profile email when given."""
+    if email is not None:
+        _users().put_item(Item={"userId": user_id, "email": email})
+    _Caller.user_id = user_id
+    assert _subscribe((user_id,))["statusCode"] == 200
+
+
+def _unsubscribe_as(user_id):
+    _Caller.user_id = user_id
+    return _unsubscribe((user_id,))
+
+
+SHARED_MAILBOX = "team@example.com"
+
+
+@pytest.mark.unit
+class TestUnsubscribingKeepsAnotherEntrysAddress:
+    """The caller's release leaves on the topic every address another entry on the row resolves to:
+    another user's profile email, or an entry's own value. Only the caller's entry leaves the row."""
+
+    def test_two_users_sharing_a_profile_email_one_unsubscribes(self, aws):
+        _subscribe_as("user-a", SHARED_MAILBOX)
+        _subscribe_as("user-b", SHARED_MAILBOX)
+        assert _topic_endpoints() == [SHARED_MAILBOX]
+        assert _unsubscribe_as("user-a")["statusCode"] == 200
+        assert _subscribers(aws) == ["user-b"]
+        assert _topic_endpoints() == [SHARED_MAILBOX]
+        _Caller.user_id = "user-b"
+        assert _answer(_check("user-b")) == (200, "success")
+
+    def test_a_caller_not_on_the_row_with_another_entrys_address_releases_nothing(self, aws):
+        _subscribe_as("user-b", SHARED_MAILBOX)
+        _users().put_item(Item={"userId": "user-c", "email": SHARED_MAILBOX})
+        assert _unsubscribe_as("user-c")["statusCode"] == 200
+        assert _subscribers(aws) == ["user-b"]
+        assert _topic_endpoints() == [SHARED_MAILBOX]
+
+    def test_an_entry_that_is_no_users_id_keeps_its_address(self, aws):
+        # A stored entry naming the address itself, as an earlier release could write
+        _subscribe_as("user-a", SHARED_MAILBOX)
+        _seed_row(aws, ["user-a", SHARED_MAILBOX])
+        assert _unsubscribe_as("user-a")["statusCode"] == 200
+        assert _subscribers(aws) == [SHARED_MAILBOX]
+        assert _topic_endpoints() == [SHARED_MAILBOX]
+
+    def test_an_entry_in_another_letter_case_keeps_the_address(self, aws):
+        # The caller's ID stored under another spelling is another entry, and the topic match ignores case
+        _subscribe_as(ALICE)
+        _seed_row(aws, [ALICE, ALICE.upper()])
+        assert _unsubscribe_as(ALICE)["statusCode"] == 200
+        assert _subscribers(aws) == [ALICE.upper()]
+        assert _topic_endpoints() == [ALICE]
+
+    def test_the_callers_own_address_is_released_when_no_other_entry_uses_it(self, aws):
+        _subscribe_as("user-a", "a@example.com")
+        _subscribe_as("user-b", "b@example.com")
+        assert _unsubscribe_as("user-a")["statusCode"] == 200
+        assert _subscribers(aws) == ["user-b"]
+        assert _topic_endpoints() == ["b@example.com"]
+
+    def test_an_email_shaped_entry_whose_user_has_no_profile_email(self, aws):
+        # The record exists with a blank email, so the entry stands for its own value
+        _users().put_item(Item={"userId": BOB, "email": ""})
+        _subscribe_as(BOB)
+        _subscribe_as(ALICE)
+        assert _topic_endpoints() == [ALICE, BOB]
+        assert _unsubscribe_as(ALICE)["statusCode"] == 200
+        assert _subscribers(aws) == [BOB]
+        assert _topic_endpoints() == [BOB]
+
+    def test_a_caller_not_on_the_row_still_releases_its_own_address(self, aws):
+        # The retry after a failure between the topic release and the row rewrite
+        _subscribe_as(ALICE)
+        _subscribe_as(BOB)
+        _seed_row(aws, [BOB])
+        assert _unsubscribe_as(ALICE)["statusCode"] == 200
+        assert _subscribers(aws) == [BOB]
+        assert _topic_endpoints() == [BOB]
+
+    def test_the_other_entries_are_read_in_one_batch(self, aws, monkeypatch):
+        _subscribe_as("user-a", SHARED_MAILBOX)
+        _seed_row(aws, ["user-a"] + [f"user-{n}" for n in range(150)])
+        batches = []
+        real = unsub_svc.batch_get_items
+
+        def recording(resource, table, keys, **kwargs):
+            batches.append(len(keys))
+            return real(resource, table, keys, **kwargs)
+
+        monkeypatch.setattr(unsub_svc, "batch_get_items", recording)
+        assert _unsubscribe_as("user-a")["statusCode"] == 200
+        assert batches == [150]
 
 
 @pytest.mark.unit

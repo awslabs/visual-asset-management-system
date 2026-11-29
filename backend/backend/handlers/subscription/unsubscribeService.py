@@ -14,7 +14,7 @@ from common.auth.apiEvent import normalize_event
 from common.constants import STANDARD_JSON_RESPONSE
 from common.validators import validate, normalize_userid_array
 from handlers.authz import CasbinEnforcer
-from common.dynamodb import get_asset_object_from_id, asset_authorization_object
+from common.dynamodb import get_asset_object_from_id, asset_authorization_object, batch_get_items
 from common.commentSubscriptionKeys import subscription_audit_id, subscription_key
 from common.subscriptionCaller import refusal_audit_data, self_only_refusal
 from models.common import VAMSGeneralErrorResponse
@@ -34,6 +34,7 @@ sns_client = boto3.client('sns', config=retry_config)
 try:
     subscription_table_name = get_table_name(ResourceKeys.SUBSCRIPTIONS_STORAGE_TABLE)
     asset_table_name = get_table_name(ResourceKeys.ASSET_STORAGE_TABLE)
+    user_table_name = get_table_name(ResourceKeys.USER_STORAGE_TABLE)
 except Exception as e:
     logger.exception("Failed loading resource names")
     raise e
@@ -119,6 +120,36 @@ def _resolve_profile_email(user_id):
     return get_userProfile_Email(user_id)
 
 
+def _profile_emails(user_ids):
+    """{userId: profile email} for the user records among `user_ids` that carry a non-empty email.
+
+    One BatchGetItem per 100 IDs; a key the batch read could not complete is read again on its own,
+    so a throttled read is never taken for a user without a profile email."""
+    if not user_ids:
+        return {}
+    rows, unresolved = batch_get_items(dynamodb, user_table_name, [{'userId': user_id} for user_id in user_ids])
+    if unresolved:
+        user_table = dynamodb.Table(user_table_name)
+        for key in unresolved:
+            item = user_table.get_item(Key=key).get('Item')
+            if item:
+                rows.append(item)
+    return {row['userId']: row['email'] for row in rows if row.get('userId') and row.get('email')}
+
+
+def _addresses_of_other_entries(entries, caller):
+    """The lower-cased topic addresses the row's entries other than the caller's resolve to.
+
+    Each entry stands for its own value (an email-shaped user ID or an address that is no user's ID)
+    and, for a user with a profile email, for that email: the two forms the subscribe path puts on
+    the topic. The caller's release keeps these, so another entry's mail is not stopped."""
+    others = sorted({entry for entry in entries if entry != caller})
+    profile_emails = _profile_emails(others)
+    addresses = {entry.lower() for entry in others}
+    addresses.update(email.lower() for email in profile_emails.values())
+    return addresses
+
+
 def delete_subscription(body):
     response = copy.deepcopy(STANDARD_JSON_RESPONSE)
     subscription_table = dynamodb.Table(subscription_table_name)
@@ -147,8 +178,14 @@ def delete_subscription(body):
             if email != "INVALID_FORMAT":
                 endpoints.add(email)
 
-        delete_sns_subscriptions(body["databaseId"], body["entityId"], endpoints,
-                                 delete_sns=False)
+        # An address another entry on the row still resolves to stays on the topic: that entry is
+        # still subscribed, so only the caller's entry leaves the row and the address keeps its mail
+        kept = _addresses_of_other_entries(existing_subscribers, subscriber)
+        endpoints = {endpoint for endpoint in endpoints if endpoint.lower() not in kept}
+
+        if endpoints:
+            delete_sns_subscriptions(body["databaseId"], body["entityId"], endpoints,
+                                     delete_sns=False)
 
     if subscriber in existing_subscribers:
         existing_subscribers.remove(subscriber)
