@@ -8,10 +8,10 @@
  *
  * 1. Uninstalling an ALB deployment failed on the ALB access-log bucket ("bucket not empty"). The
  *    load balancer keeps delivering logs, and CloudFormation deleted the bucket's auto-delete step in
- *    parallel with the load balancer, so the step emptied the bucket while logs were still arriving. The
- *    auto-delete step now depends on the load balancer, which makes CloudFormation delete the load
- *    balancer first. The log bucket is also not versioned in an ALB deployment, so no delete markers
- *    outlive the step.
+ *    parallel with the load balancer, so the step could empty the bucket while logs were still
+ *    arriving. The load balancer now depends on the auto-delete step; CloudFormation deletes a resource
+ *    before the resources it depends on, so the load balancer is deleted first and the bucket is
+ *    emptied after it. The log bucket stays versioned.
  * 2. Turning `app.auditLogging.search.enabled` off and on left a retained, unreferenced
  *    AuditLogQueriesStorageTable behind on every cycle and created a new one. The table now stays in the
  *    stack whatever the switch says; only the Lambda, routes and the SSM table-name parameter follow it.
@@ -55,19 +55,33 @@ describe("ALB access-log bucket and uninstall order", () => {
         expect(autoDelete(alb)).toBeDefined();
     });
 
-    it("the auto-delete step depends on the load balancer, so the balancer is deleted first", () => {
-        const albLogicalId = alb.ofType("AWS::ElasticLoadBalancingV2::LoadBalancer")[0].logicalId;
-        expect(dependsOn(autoDelete(alb)!)).toContain(albLogicalId);
+    it("the load balancer depends on the auto-delete step, so the balancer is deleted first", () => {
+        const loadBalancer = alb.ofType("AWS::ElasticLoadBalancingV2::LoadBalancer")[0];
+        expect(dependsOn(loadBalancer)).toContain(autoDelete(alb)!.logicalId);
+    });
+
+    it("[control] the auto-delete step does not depend on the load balancer or its listeners", () => {
+        const albIds = [
+            ...alb.ofType("AWS::ElasticLoadBalancingV2::LoadBalancer"),
+            ...alb.ofType("AWS::ElasticLoadBalancingV2::Listener"),
+        ].map((r) => r.logicalId);
+        expect(albIds.length).toBeGreaterThan(1);
+        for (const id of albIds) {
+            expect(dependsOn(autoDelete(alb)!)).not.toContain(id);
+        }
+        // CDK's own edge, unchanged: the step comes after the bucket policy.
         expect(
             dependsOn(autoDelete(alb)!).some((d) => /^WebAppAccessLogsBucketPolicy/.test(d))
         ).toBe(true);
     });
 
-    it("the ALB log bucket is not versioned", () => {
-        expect(logBucket(alb)!.properties.VersioningConfiguration).toBeUndefined();
+    it("the ALB log bucket stays versioned", () => {
+        expect(logBucket(alb)!.properties.VersioningConfiguration).toEqual({
+            Status: "Enabled",
+        });
     });
 
-    it("[control] the CloudFront cell has no ALB and keeps its versioned log bucket", () => {
+    it("[control] the CloudFront cell has no ALB and a versioned log bucket", () => {
         expect(cloudFront.ofType("AWS::ElasticLoadBalancingV2::LoadBalancer").length).toBe(0);
         expect(logBucket(cloudFront)!.properties.VersioningConfiguration).toEqual({
             Status: "Enabled",

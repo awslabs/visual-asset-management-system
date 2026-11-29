@@ -102,7 +102,7 @@ infra/
                                            # dynamodb-complianceschema-defaults
       staticWebApp/
         staticWebBuilder-nestedStack.ts    # S3 + CloudFront or ALB web hosting
-                                           # ALB: the access-log bucket (WebAppAccessLogsBucket) is unversioned and its auto-delete step DependsOn the load balancer, so an uninstall deletes the balancer first (test/storage/uninstallAndSwitchReuse.test.ts)
+                                           # ALB: the load balancer DependsOn the access-log bucket's (WebAppAccessLogsBucket, versioned) auto-delete step, so an uninstall deletes the balancer before the bucket is emptied (alb-s3-website-albDeploy-construct.ts; test/storage/uninstallAndSwitchReuse.test.ts)
         constructs/                        # cloudfront-s3-website, alb-s3-website-albDeploy, gateway-albDeploy, custom-cognito-config
       searchAndIndexing/
         searchBuilder-nestedStack.ts       # OpenSearch serverless or provisioned; vector indexing; the reindexer whenever the system pipeline is on

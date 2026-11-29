@@ -116,11 +116,6 @@ export class StaticWebBuilderNestedStack extends NestedStack {
 
         const webAppAccessLogsBucket = new s3.Bucket(this, "WebAppAccessLogsBucket", {
             ...s3DefaultProps,
-            // The ALB keeps delivering logs while the stack is deleted, and a versioned bucket keeps a
-            // delete marker for every object the auto-delete step removes, so the bucket delete failed
-            // with "bucket not empty". The ALB log bucket holds 30 days of logs and needs no versions.
-            // (An existing install keeps its versioning: CloudFormation does not suspend it.)
-            versioned: !props.config.app.useAlb.enabled,
             bucketName: props.config.app.useAlb.enabled
                 ? props.config.app.useAlb.domainHost + "-webappaccesslogs"
                 : undefined,
