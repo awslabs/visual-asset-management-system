@@ -24,6 +24,7 @@ from handlers.assets.assetCount import update_asset_count
 from handlers.assets.assetFiles import (
     delete_s3_prefix_all_versions, aux_bucket_asset_file_base, S3PrefixDeleteIncomplete,
     delete_files_metadata, delete_file_version_records, delete_auxiliary_files_of_keys,
+    record_invocation_context,
 )
 from customLogging.logger import safeLogger
 from customLogging.auditLogging import audited_handler, log_action
@@ -49,7 +50,7 @@ from common.assetHistory import (
     build_asset_snapshot,
     write_asset_history_record,
 )
-from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, validation_error_message
+from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, VAMSAssetNotFoundResponse, validation_error_message
 from models.assetsV3 import (
     GetAssetRequestModel, GetAssetsRequestModel, UpdateAssetRequestModel,
     ArchiveAssetRequestModel, UnarchiveAssetRequestModel, DeleteAssetRequestModel, 
@@ -703,6 +704,11 @@ def archive_file_preview(location, bucket):
         logger.exception(f"Error archiving file {key}: {e}")
     return
 
+def _legacy_history_path(path: str) -> str:
+    """The file history path an earlier release recorded for ``path``: every leading ``/`` collapsed to one."""
+    return "/" + (path or "").lstrip("/")
+
+
 def unarchive_multi_assetFiles(location, bucket, database_id=None, asset_id=None, user_id=None,
                                nested: NestedLocations = None):
     """Selectively unarchive an asset's files by removing the delete markers
@@ -767,12 +773,18 @@ def unarchive_multi_assetFiles(location, bucket, database_id=None, asset_id=None
                 if not contains(prefix, key) or (nested and not nested.keep(key)):
                     continue
                 relative_path = normalize_history_file_path(relative_path_in(prefix, key))
-                recorded = archive_markers.get(relative_path, set())
+                candidates = [relative_path]
                 if not is_folder_location(prefix):
                     # A single-file location's archive may be recorded relative to the bare file
                     # key ('/' for the object, '/.previewFile.png' for a preview)
-                    recorded = recorded | archive_markers.get(
-                        normalize_history_file_path(key[len(prefix):]), set())
+                    candidates.append(normalize_history_file_path(key[len(prefix):]))
+                # An archive before 2.7.0 recorded a path with every leading '/' collapsed to one, so
+                # '{location}/x' ('//x') was recorded under '/x' (#1977). Its marker is still matched by
+                # its own VersionId, so another file's record under that path restores nothing here.
+                candidates += [_legacy_history_path(path) for path in candidates]
+                recorded = set()
+                for path in dict.fromkeys(candidates):
+                    recorded |= archive_markers.get(path, set())
                 if delete_marker['VersionId'] in recorded:
                     markers_to_remove.append((key, delete_marker['VersionId'], relative_path))
 
@@ -1606,8 +1618,10 @@ def unarchive_asset(databaseId, assetId, request_model, claims_and_roles):
         asset = get_asset_details(original_db_id, assetId, showArchived=True)
 
     # Check authorization before existence and archive state, so a refused caller cannot use
-    # the not-found or not-archived response to learn either
-    if not authorize_single_asset(asset, original_db_id, assetId, "PUT", claims_and_roles):
+    # the not-found or not-archived response to learn either. The read includes archived assets,
+    # so a missing asset is decided as an archived one would be.
+    if not authorize_single_asset(asset, original_db_id, assetId, "PUT", claims_and_roles,
+                                  include_archived=True):
         raise AuthorizationDenied()
 
     if not asset:
@@ -1862,12 +1876,14 @@ def delete_asset_permanent(databaseId, assetId, request_model, claims_and_roles)
     asset = get_asset_details(databaseId, assetId, showArchived=True)
 
     # Check authorization before existence, so a refused caller cannot use the not-found
-    # response to learn which assets exist
-    if not authorize_single_asset(asset, databaseId, assetId, "DELETE", claims_and_roles):
+    # response to learn which assets exist. The read includes archived assets, so a missing
+    # asset is decided as an archived one would be.
+    if not authorize_single_asset(asset, databaseId, assetId, "DELETE", claims_and_roles,
+                                  include_archived=True):
         raise AuthorizationDenied()
 
     if not asset:
-        raise VAMSGeneralErrorResponse("Asset not found in database")
+        raise VAMSAssetNotFoundResponse()
 
     #Get bucket details for asset
     bucketDetails = get_asset_bucket_details(asset)
@@ -2513,6 +2529,8 @@ def handle_delete_request(event):
     except ValidationError as v:
         logger.exception(f"Validation error: {v}")
         return validation_error(body={'message': validation_error_message(v)}, event=event)
+    except VAMSAssetNotFoundResponse:
+        return general_error(body={"message": "Asset not found"}, status_code=404, event=event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -2525,6 +2543,7 @@ def handle_delete_request(event):
 def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     """Lambda handler for asset service APIs"""
     global claims_and_roles
+    record_invocation_context(context)
     claims_and_roles = request_to_claims(event)
     
     try:

@@ -517,6 +517,8 @@ Restores a previously archived asset record, making it active again. The asset's
 | `403`  | Not authorized to unarchive this asset.                                                                        |
 | `500`  | Internal server error.                                                                                         |
 
+Authorization is decided before the asset's existence and archive state. An archived asset is evaluated on its stored `{databaseId}#deleted` record and a live one on its own record; an asset ID with no asset record is evaluated as an archived asset of the database would be. A caller who may not unarchive the database's archived assets therefore gets `403` for an unknown asset ID as for an archived one, and only a caller who may gets `400` "Asset not found".
+
 ---
 
 ### Reading an archived asset
@@ -641,14 +643,14 @@ Generates presigned S3 URLs for downloading files from an asset. The URLs are ti
 }
 ```
 
-| Field                 | Type               | Required | Description                                                                                                                                                              |
-| --------------------- | ------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `downloadType`        | string             | Yes      | `assetFile` for the asset's files or `assetPreview` for its preview image.                                                                                               |
-| `key`                 | string             | No       | Relative file path within the asset. If omitted, the asset's primary file is used. Mutually exclusive with `keys`.                                                       |
-| `keys`                | (string\|object)[] | No       | Files to generate URLs for in bulk (max 1,500 per request; `assetFile` only). Each entry is a path string (latest) or `{key, versionId}`. Mutually exclusive with `key`. |
-| `versionId`           | string             | No       | S3 version ID for a single `key`. Cannot be combined with `keys` (put versions on individual keys instead).                                                              |
-| `assetVersionId`      | string             | No       | VAMS asset version ID. Resolves the S3 version from the version snapshot for all requested file(s).                                                                      |
-| `assetVersionIdAlias` | string             | No       | Named version alias. Resolves to an asset version ID, then to the S3 version.                                                                                            |
+| Field                 | Type               | Required | Description                                                                                                                                                                                                               |
+| --------------------- | ------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `downloadType`        | string             | Yes      | `assetFile` for the asset's files or `assetPreview` for its preview image.                                                                                                                                                |
+| `key`                 | string             | No       | The file's path in the asset with its leading `/` ([file path](files.md#concepts)). If omitted, the asset's primary file is used. Mutually exclusive with `keys`.                                                         |
+| `keys`                | (string\|object)[] | No       | Files to generate URLs for in bulk (max 1,500 per request; `assetFile` only). Each entry is a path string (latest) or `{key, versionId}`, read by the [file path](files.md#concepts) rule. Mutually exclusive with `key`. |
+| `versionId`           | string             | No       | S3 version ID for a single `key`. Cannot be combined with `keys` (put versions on individual keys instead).                                                                                                               |
+| `assetVersionId`      | string             | No       | VAMS asset version ID. Resolves the S3 version from the version snapshot for all requested file(s).                                                                                                                       |
+| `assetVersionIdAlias` | string             | No       | Named version alias. Resolves to an asset version ID, then to the S3 version.                                                                                                                                             |
 
 :::warning[Version Resolution and Exclusivity]
 Version resolution is applied per file: `assetVersionId`/`assetVersionIdAlias` pins **all** files to that asset version snapshot; otherwise a per-file `versionId` (or the single `versionId` for a single `key`) selects that S3 version; with no version specified the **latest** file version is returned. Only one of `versionId`, `assetVersionId`, or `assetVersionIdAlias` can be specified at the request level. Per-file `versionId`s in `keys` cannot be combined with `assetVersionId`/`assetVersionIdAlias`. Version parameters are not allowed for asset preview downloads, and `key`/`keys` are mutually exclusive.
@@ -695,6 +697,8 @@ Version resolution is applied per file: `assetVersionId`/`assetVersionIdAlias` p
 ```
 
 Bulk requests return one entry per requested key. File paths that do not exist or are not downloadable are skipped (reported with `success: false` and an `error` reason, plus a warning in `message`); the request fails with `400` only when no URL can be generated at all. The top-level `downloadUrl` carries the first successful URL for compatibility with single-URL consumers.
+
+Every `assetFile` URL downloads its file as an attachment: Amazon S3 answers with `Content-Disposition: attachment`, so opening the URL in a browser saves the file whatever content type or download name the file was stored with. A file URL also names the file by the last segment of its path, as `filename` (printable ASCII, with each other character as `_`) and `filename*` (RFC 8187, the exact name); the two are always sent together. A folder URL carries `attachment` alone, as does a file whose named header would exceed 640 characters once percent-encoded in the URL: every name of up to 255 ASCII letters, digits and `-._~` is named, and a name in three-byte characters, such as Chinese or Japanese, up to about 35 characters. Without a name in the header, the browser names the file from the URL path, which ends in the same name. The `assetPreview` URL is served inline. To display a file's content, use the [stream endpoint](files.md#stream-endpoints).
 
 **Error Responses:**
 
@@ -764,7 +768,7 @@ Exports comprehensive asset data including the asset hierarchy (child relationsh
 | `startingToken`               | string        | --      | Pagination token from a previous response.                            |
 
 :::note[Presigned URLs Follow the Asset's Distributable Flag]
-`generatePresignedUrls` applies the same controls as the [Download Asset](#download-asset) endpoint. A URL is issued only for a file of an asset whose `isDistributable` is `true`, and never for a folder or an archived file. An asset that is not distributable is still exported with its files, metadata, and relationships; each of its files carries `presignedFileDownloadUrl: null`, and its `isdistributable` field tells the client why. A file whose extension or content type is on the executable blocklist is listed but receives no download URL, as the download endpoint refuses it. Every URL the export issues is recorded in the file download audit log, one entry per file, with a `downloadType` of `export`.
+`generatePresignedUrls` applies the same controls as the [Download Asset](#download-asset) endpoint. A URL is issued only for a file of an asset whose `isDistributable` is `true`, and never for a folder or an archived file. An asset that is not distributable is still exported with its files, metadata, and relationships; each of its files carries `presignedFileDownloadUrl: null`, and its `isdistributable` field tells the client why. A file whose extension or content type is on the executable blocklist is listed but receives no download URL, as the download endpoint refuses it. Each URL downloads its file as an attachment, named as the [Download Asset](#download-asset) file URLs are. Every URL the export issues is recorded in the file download audit log, one entry per file, with a `downloadType` of `export`.
 :::
 
 **Response:**
@@ -840,7 +844,7 @@ Two constraints apply to the redirect target:
 
 Returns the lifecycle history records for an asset, newest first. Each record captures one lifecycle operation (create, edit, archive, unarchive, or permanent delete) with the acting user, the origin of the change, and an open-schema snapshot of the asset fields as they stood after the operation.
 
-History records persist across permanent deletion. If an asset is permanently deleted and later recreated with the same asset ID, the prior history (including the `permanentDelete` record) is returned again for that ID. When no asset record exists (live or archived) for the ID, the endpoint returns `404`.
+History records persist across permanent deletion. If an asset is permanently deleted and later recreated with the same asset ID, the prior history (including the `permanentDelete` record) is returned again for that ID. When no asset record exists (live or archived) for the ID, the endpoint returns `403` to a caller without read access (the same answer as for an existing asset they may not read) and `404` only to a caller who may read the asset's archived record, in practice an admin.
 
 **Request Parameters:**
 
@@ -904,12 +908,12 @@ The `assetSnapshot` object is open-schema: snapshot fields may grow over time, a
 
 **Error Responses:**
 
-| Status | Description                                  |
-| ------ | -------------------------------------------- |
-| `400`  | Invalid parameters or pagination token.      |
-| `403`  | Not authorized to view this asset's history. |
-| `404`  | Asset not found.                             |
-| `500`  | Internal server error.                       |
+| Status | Description                                                                                                   |
+| ------ | ------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid parameters or pagination token.                                                                       |
+| `403`  | Not authorized to view this asset's history. A caller without read access also gets this for a missing asset. |
+| `404`  | Asset not found, for a caller who may read the asset's archived record (in practice an admin).                |
+| `500`  | Internal server error.                                                                                        |
 
 ---
 

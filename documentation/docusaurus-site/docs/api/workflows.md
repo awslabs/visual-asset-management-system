@@ -1015,7 +1015,7 @@ Executing requires access to this route plus `GET` permission on the workflow, `
 | `executionGroupId`                     | string | No       | Group id for bulk grouping / abort-by-group: 3-63 characters of letters, numbers, `-` and `_`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `triggerType`                          | string | No       | `manual` (default) or `fileUpload`. A system trigger value (`System-<Identifier>`) returns `400`: system pipeline runs are started by VAMS itself, never through this request.                                                                                                                                                                                                                                                                                                                                                                                                        |
 
-`relativeFileKey` is asset-relative (leading `/`); `/` selects the whole asset and `/folder/` a folder.
+`relativeFileKey` is asset-relative (leading `/`); `/` selects the whole asset and `/folder/` a folder. It is always read as the file's path in the asset, so `/a1/cloud.laz` in an asset stored at `a1/` is the file `a1/a1/cloud.laz` of a subfolder named like the asset ([file path](files.md#concepts)).
 
 ### Request body example
 
@@ -1186,12 +1186,12 @@ All executions are returned, both completed and running. Completed executions us
 
 ### Error responses
 
-| Status | Description                                                     |
-| ------ | --------------------------------------------------------------- |
-| `400`  | Invalid path or filter parameter, or an invalid `startingToken` |
-| `403`  | Not authorized                                                  |
-| `404`  | Asset not found                                                 |
-| `500`  | Internal server error                                           |
+| Status | Description                                                                                    |
+| ------ | ---------------------------------------------------------------------------------------------- |
+| `400`  | Invalid path or filter parameter, or an invalid `startingToken`                                |
+| `403`  | Not authorized. A caller without read access also gets this for a missing asset.               |
+| `404`  | Asset not found, for a caller who may read the asset's archived record (in practice an admin). |
+| `500`  | Internal server error                                                                          |
 
 ---
 

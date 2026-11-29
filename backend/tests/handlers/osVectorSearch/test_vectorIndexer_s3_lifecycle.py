@@ -36,7 +36,7 @@ def _record(event_name, key="prefix-a/a1/models/part.glb", version_id="v2", buck
 
 
 @pytest.fixture
-def indexer():
+def indexer(fresh_registration_cache):
     m = load_handler("vectorIndexer")
     m.vector_store = FakeVectorStore()
     m.s3_client = MagicMock()
@@ -146,7 +146,7 @@ class TestObjectRemoved:
             {"databaseId": "db1", "assetId": "a1", "bucketId": "bucket-guid"}]}
         indexer.s3_asset_buckets_table.query.side_effect = lambda **kw: {"Items": [
             {"bucketId": "bucket-guid", "bucketName": "assets", "baseAssetsPrefix": "prefix-a/"}
-            if "bucket-guid" in str(kw["KeyConditionExpression"]._values) else
+            if kw["KeyConditionExpression"]._values[1] in ("assets", "bucket-guid") else
             {"bucketId": "other-bucket", "bucketName": "elsewhere", "baseAssetsPrefix": "/"}]}
         outcome = indexer.handle_s3_record(_record("ObjectRemoved:Delete"), "assets", "prefix-a/")
         assert outcome.action == "deleted"

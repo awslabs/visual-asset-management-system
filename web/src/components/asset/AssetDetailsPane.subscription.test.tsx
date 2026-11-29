@@ -25,8 +25,9 @@ jest.mock("../../services/APIService", () => ({
     unsubscribeFromAsset: (...args: any[]) => mockUnsubscribe(...args),
 }));
 
+const mockShowMessage = jest.fn();
 jest.mock("../common/StatusMessage", () => ({
-    useStatusMessage: () => ({ showMessage: jest.fn() }),
+    useStatusMessage: () => ({ showMessage: mockShowMessage }),
 }));
 
 jest.mock("../../features/orchestration/permissions/useAllowedRoutes", () => ({
@@ -101,5 +102,22 @@ describe("AssetDetailsPane subscription requests", () => {
             entityId: "x1",
             databaseId: "db-b",
         });
+    });
+
+    it("keeps the subscribe confirmation on screen until the user dismisses it (#2030)", async () => {
+        mockCheckSubscription.mockResolvedValue([true, "Subscription doesn't exists."]);
+        mockCreateSubscription.mockResolvedValue({ message: "success" });
+        renderPane();
+        await waitFor(() => expect(mockCheckSubscription).toHaveBeenCalled());
+
+        fireEvent.click(await screen.findByRole("button", { name: "Subscribe" }));
+        await waitFor(() => expect(mockShowMessage).toHaveBeenCalled());
+
+        // The message asks the user to confirm from their inbox, so it is not removed on a timer.
+        const shown = mockShowMessage.mock.calls[mockShowMessage.mock.calls.length - 1][0];
+        expect(shown).toMatchObject({ type: "success", dismissible: true });
+        expect(shown.autoDismiss).toBeFalsy();
+        render(<>{shown.message}</>);
+        expect(screen.getByText(/check your inbox and confirm/i)).toBeInTheDocument();
     });
 });

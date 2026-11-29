@@ -168,7 +168,7 @@ Both commands compute a plan before acting and always include it in the output (
 | `unsupported`    | Files that cannot participate in sync (preview companions, no file extension)                                     |
 | `conflicts`      | Files skipped by `--conflict-check` (`local-modified`, `remote-newer`, `both-modified`)                           |
 
-In `--json-output` mode the full plan, per-file entries, and execution results (uploads, downloads, deletes, version creation) are returned as a single JSON document.
+In `--json-output` mode the full plan, per-file entries, and execution results (uploads, downloads, deletes, version creation) are returned as a single JSON document. For `sync file pull`, `total_size` in that document is the number of bytes written by the downloads that completed, not the planned total.
 
 ---
 

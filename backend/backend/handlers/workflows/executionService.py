@@ -22,7 +22,7 @@ from customLogging.logger import safeLogger
 from common.eventLogSummary import event_log_summary
 from customLogging.auditLogging import audited_handler, log_action, log_actions
 from common.auditSearchText import search_text_parameters
-from common.dynamodb import validate_pagination_info, batch_get_items
+from common.dynamodb import validate_pagination_info, batch_get_items, asset_authorization_object
 from common.logRedaction import redact_log_text, redact_log_events
 from common.workflows import executionRecords as er
 from common.workflows import executionOutputs as eo
@@ -33,6 +33,7 @@ from common.workflows import executionAccess as ea
 from common.workflows import executionLogCapture as elc
 from common.workflows import systemPipelines as sp
 from common import largeObjectCopy as loc
+from common.assetLocations import normalize_location, relative_path_in
 from common.apiRoutes import (
     API_WORKFLOW_EXECUTION_DETAILS,
     API_WORKFLOW_EXECUTION_DETAILS_METADATA,
@@ -1013,20 +1014,20 @@ def get_executions(event, database_id, asset_id, workflow_database_id, workflow_
 
     asset_of_workflow = get_asset_details(database_id, asset_id)
 
-    if not asset_of_workflow:
-        return validation_error(status_code=404, body={'message': "Asset not found"}, event=event)
-
-    # Add Casbin Enforcer to check if the current user has permissions to GET the asset (Tier 2)
-    asset_of_workflow.update({
-        "object__type": "asset"
-    })
-
+    # Tier 2 (GET on the requested asset) is decided before existence is reported, on the record or,
+    # when there is none, on the requested ids (archived stand-in), so a refused caller gets the same
+    # 403 for an existing and a missing asset.
     asset_of_workflow_allowed = False
 
     if len(claims_and_roles["tokens"]) > 0:
         casbin_enforcer = CasbinEnforcer(claims_and_roles)
-        if casbin_enforcer.enforce(asset_of_workflow, "GET"):
+        if casbin_enforcer.enforce(
+                asset_authorization_object(asset_of_workflow, database_id, asset_id, include_archived=True),
+                "GET"):
             asset_of_workflow_allowed = True
+
+    if asset_of_workflow_allowed and not asset_of_workflow:
+        return validation_error(status_code=404, body={'message': "Asset not found"}, event=event)
 
     if asset_of_workflow_allowed:
         logger.info("Listing executions (V2)")
@@ -6518,17 +6519,20 @@ def get_global_executions(event, query_params):
 
 def _to_asset_relative_key(full_key, asset_root_s3_key):
     """Convert a stored FULL asset-bucket key (assetRootS3Key + relative) back to the asset-relative
-    key the execute request expects (leading '/'; '/' = whole asset). Strips the asset root prefix
-    when present; a whole-asset root ('/assetId/') collapses back to '/'."""
-    fk = "/" + (full_key or "").lstrip("/")
-    root = (asset_root_s3_key or "").strip("/")
+    key the execute request expects (leading '/'; '/' = whole asset). A key the asset root holds
+    becomes its path in the asset (common.assetLocations.relative_path_in), the path the execute
+    request reads back to that same key: a single-file asset's own previews and the companion entries
+    named like its file included. The root itself ('/assetId/', or a single file's object) collapses
+    back to '/'."""
+    body = (full_key or "").lstrip("/")
+    root = normalize_location(asset_root_s3_key)
     if root:
-        body = fk.lstrip("/")
-        if body == root or body == root + "/":
+        if body == root or body == root.rstrip("/") or body == root.rstrip("/") + "/":
             return "/"
-        if body.startswith(root + "/"):
-            return "/" + body[len(root) + 1:]
-    return fk
+        path = relative_path_in(root, body)
+        if path is not None:
+            return path
+    return "/" + body
 
 
 def _reconstruct_execute_request(execution_id, main_item, config_row):

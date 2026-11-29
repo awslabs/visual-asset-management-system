@@ -13,6 +13,7 @@ For asset-level operations, see [Assets](assets.md). For file metadata, see [Met
 -   **Primary File Type**: A designation that marks a file as the primary representative of a particular type within an asset (e.g., the primary `.ifc` file).
 -   **Preview File**: A generated or uploaded preview image (`.previewFile.gif`, `.previewFile.jpg`, `.previewFile.png`) associated with a specific file. `previewFile` names the file's newest preview that is not archived; a listing with `includeArchived=true` names the newest archived preview when the file has no other.
 -   **Archive**: Soft-deletion of a file using S3 delete markers. Archived files can be unarchived.
+-   **File path**: How a request names a file of the asset (`filePath`, `sourcePath`, `destinationPath`, an upload's `relativeKey`, a stream path, a download key, a workflow input's `relativeFileKey`). Send the file's path in the asset with its leading `/`, the file list's `relativePath`. A value with a leading `/` is always a path in the asset: `/a1/cloud.laz` in an asset stored at `a1/` is the file `a1/a1/cloud.laz` of a subfolder named like the asset, and `/` followed by the asset's location key is a path too. A value without a leading `/` is the file's full S3 key (the file list's `key`) when it is one of the asset's keys, and otherwise a path in the asset. Exactly one leading `/` is the marker, so `//x` names the key `a1//x` (an empty segment right after the location); the file list shows such a file at `//x`, and the web file manager shows it in a folder named `/`. Every value names a key inside the requesting asset; a value with a `..` segment is refused.
 
 ---
 
@@ -154,6 +155,8 @@ The `versions` list is present only when `includeVersions` is `true`. `changeWor
 
 Moves or renames a file within the asset. This copies the file to the new location and deletes the original. The copy runs within the request, so moving a large file can take longer than the Amazon API Gateway integration timeout; see [API Gateway Timeout for Large Operations](../troubleshooting/known-limitations.md#api-gateway-timeout-for-large-operations).
 
+A `sourcePath` of `/`, or one that resolves to the entry the file list shows at `/`, names the top-level asset folder: for an asset stored at `a1/`, its full key `a1/`, and for an asset created from one Amazon S3 object, its companion folder `{key}/`. These requests return `400` with a `message` that contains `Cannot move or rename the top-level asset folder`, and nothing is moved. A `destinationPath` that resolves to that entry returns `400` with a `message` that contains `Cannot move or rename a file onto the top-level asset folder`, also when no object exists at that key. A file moved onto any other `destinationPath` whose key ends in `/` (a folder entry, such as `/sub/`, `//` or `{key}//`) returns `400` with a `message` that contains `Cannot move or rename a file onto a folder`; name a file in the folder instead. `/a1/` is the subfolder named like the asset (key `a1/a1/`).
+
 **Request Parameters:**
 
 | Parameter    | Location | Type   | Required | Description          |
@@ -187,11 +190,11 @@ Moves or renames a file within the asset. This copies the file to the new locati
 
 **Error Responses:**
 
-| Status | Description                                                                                                                                                                                                                                 |
-| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | Invalid parameters, source file not found, destination already exists, the source is the file of a single-file asset (`The file of a single-file asset cannot be moved or renamed.`), or the destination file name has a blocked extension. |
-| `403`  | Not authorized to modify files in this asset.                                                                                                                                                                                               |
-| `500`  | Internal server error.                                                                                                                                                                                                                      |
+| Status | Description                                                                                                                                                                                                                                                                                                                                |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `400`  | Invalid parameters, source file not found, destination already exists, the source or the destination is the top-level asset folder, a file's destination is a folder, the source is the file of a single-file asset (`The file of a single-file asset cannot be moved or renamed.`), or the destination file name has a blocked extension. |
+| `403`  | Not authorized to modify files in this asset.                                                                                                                                                                                                                                                                                              |
+| `500`  | Internal server error.                                                                                                                                                                                                                                                                                                                     |
 
 ---
 
@@ -200,6 +203,8 @@ Moves or renames a file within the asset. This copies the file to the new locati
 `POST /database/{databaseId}/assets/{assetId}/copyFile`
 
 Copies a file within the same asset or to a different asset. Supports cross-database copying when `destinationDatabaseId` is provided. The copy runs within the request, so copying a large file can take longer than the Amazon API Gateway integration timeout; see [API Gateway Timeout for Large Operations](../troubleshooting/known-limitations.md#api-gateway-timeout-for-large-operations).
+
+A `destinationPath` that resolves to the entry the destination asset's file list shows at `/` (`/`, its full key such as `a1/` for an asset stored at `a1/`, or the companion folder `{key}/` of an asset created from one Amazon S3 object) returns `400` with a `message` that contains `Cannot copy a file onto the top-level asset folder`, also when no object exists at that key, and nothing is copied. A file copied onto any other `destinationPath` whose key ends in `/` (a folder entry, such as `/sub/`, `//` or `{key}//`) returns `400` with a `message` that contains `Cannot copy a file onto a folder`.
 
 **Request Parameters:**
 
@@ -238,11 +243,11 @@ Copies a file within the same asset or to a different asset. Supports cross-data
 
 **Error Responses:**
 
-| Status | Description                                                                                                                                                                                                                                                                                                                                                                                    |
-| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | Invalid parameters, source file not found, or the destination file name has a blocked extension. A copy to another asset or database of a file whose asset is quarantined without an exception, when the deployment sets `app.compliance.quarantineBlocksDownload` (`message` "Asset is quarantined and its files cannot be copied to another asset"); a copy within the asset is not refused. |
-| `403`  | Not authorized to copy files. A caller who may not read the source asset or write the destination asset receives `403` whatever the asset's compliance state.                                                                                                                                                                                                                                  |
-| `500`  | Internal server error.                                                                                                                                                                                                                                                                                                                                                                         |
+| Status | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid parameters, source file not found, the destination is the top-level asset folder or another folder, or the destination file name has a blocked extension. A copy to another asset or database of a file whose asset is quarantined without an exception, when the deployment sets `app.compliance.quarantineBlocksDownload` (`message` "Asset is quarantined and its files cannot be copied to another asset"); a copy within the asset is not refused. |
+| `403`  | Not authorized to copy files. A caller who may not read the source asset or write the destination asset receives `403` whatever the asset's compliance state.                                                                                                                                                                                                                                                                                                   |
+| `500`  | Internal server error.                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
 ---
 
@@ -254,7 +259,7 @@ Permanently deletes a file from the asset. This removes all versions of the file
 
 When Amazon S3 does not delete every version of every file under a prefix, the request returns `400`. The files that were deleted lose their metadata, attributes, version records and auxiliary data, and the remaining files keep theirs, so the delete can be retried. When Amazon S3 does not delete every version of a single file, or its previews cannot be listed, the request returns `400` and the file keeps its previews, auxiliary data and records. When the file is deleted but one of its previews is not, the request returns `400`: the file loses its metadata, version records and auxiliary data, the preview that was kept keeps its version records, and deleting the file again removes it.
 
-A `filePath` of `/` names the top-level asset folder, and so does a folder (`isPrefix` `true`) whose path resolves to the asset's own location folder: for an asset stored at `a1/`, both `/a1/` and `a1/` resolve to it. These requests return `400` with a `message` that contains `Cannot delete the top-level asset folder`, and nothing is deleted. A subfolder named like the asset is deleted by its full key, `/a1/a1/`. An empty `filePath` is refused as an invalid parameter (`400`) before any file is looked up.
+A `filePath` of `/` names the top-level asset folder, and so does a path that resolves to the entry the file list shows at `/`, whether `isPrefix` is `true` or `false`: for an asset stored at `a1/`, its full key `a1/`, and for an asset created from one Amazon S3 object, its companion folder `{key}/`. These requests return `400` with a `message` that contains `Cannot delete the top-level asset folder`, and nothing is deleted. A path with a leading `/` is a path in the asset, so `/a1/` is the subfolder named like the asset (key `a1/a1/`) and deletes only that subfolder. An empty `filePath` is refused as an invalid parameter (`400`) before any file is looked up.
 
 :::danger[Irreversible Operation]
 This permanently deletes the file and all its versions. Consider using [Archive File](#archive-file) for soft-deletion instead.
@@ -309,7 +314,7 @@ This permanently deletes the file and all its versions. Consider using [Archive 
 
 Soft-deletes a file by creating an S3 delete marker. The file can be restored using [Unarchive File](#unarchive-file).
 
-A `filePath` of `/`, or a folder (`isPrefix` `true`) whose path resolves to the asset's own location folder, such as `/a1/` or `a1/` for an asset stored at `a1/`, returns `400` with a `message` that contains `Cannot archive the top-level asset folder`, and nothing is archived. A subfolder named like the asset is archived by its full key, `/a1/a1/`. An empty `filePath` is refused as an invalid parameter (`400`) before any file is looked up.
+A `filePath` of `/`, or a path that resolves to the entry the file list shows at `/` (`isPrefix` `true` or `false`), such as `a1/` (its full key) for an asset stored at `a1/` or the companion folder `{key}/` of an asset created from one Amazon S3 object, returns `400` with a `message` that contains `Cannot archive the top-level asset folder`, and nothing is archived. `/a1/` is the subfolder named like the asset (key `a1/a1/`) and archives only that subfolder. An empty `filePath` is refused as an invalid parameter (`400`) before any file is looked up.
 
 **Request Parameters:**
 
@@ -447,6 +452,8 @@ Creates a new folder (zero-byte S3 object with trailing slash) within the asset'
 
 Reverts a file to a specific previous S3 version by copying the old version as the new current version.
 
+A `filePath` of `/`, or one that resolves to the entry the file list shows at `/` (for an asset stored at `a1/`, its full key `a1/`; for an asset created from one Amazon S3 object, its companion folder `{key}/`), names the top-level asset folder. These requests return `400` with a `message` that contains `Cannot revert the top-level asset folder`, and nothing changes.
+
 **Request Parameters:**
 
 | Parameter    | Location | Type   | Required | Description                     |
@@ -481,11 +488,11 @@ Reverts a file to a specific previous S3 version by copying the old version as t
 
 **Error Responses:**
 
-| Status | Description                                       |
-| ------ | ------------------------------------------------- |
-| `400`  | Invalid parameters, or file or version not found. |
-| `403`  | Not authorized to revert file versions.           |
-| `500`  | Internal server error.                            |
+| Status | Description                                                                   |
+| ------ | ----------------------------------------------------------------------------- |
+| `400`  | Invalid parameters, the top-level asset folder, or file or version not found. |
+| `403`  | Not authorized to revert file versions.                                       |
+| `500`  | Internal server error.                                                        |
 
 ---
 
@@ -576,7 +583,7 @@ Each entry in `files` is an object:
 
 | Field         | Type    | Required | Description                                                                           |
 | ------------- | ------- | -------- | ------------------------------------------------------------------------------------- |
-| `relativeKey` | string  | Yes      | Relative file path for the upload.                                                    |
+| `relativeKey` | string  | Yes      | The file's path in the asset, with its leading `/` ([file path](#concepts)).          |
 | `file_size`   | integer | No       | File size in bytes. Either `file_size` or `num_parts` must be provided.               |
 | `num_parts`   | integer | No       | Number of multipart upload parts. Either `file_size` or `num_parts` must be provided. |
 
@@ -616,7 +623,7 @@ A file's key, which is its asset's location followed by its `relativeKey`, may b
 | `500`  | Internal server error.                                                                                                                                                                     |
 
 :::info[Blocked File Types]
-For security, certain file extensions are blocked: `.jar`, `.java`, `.com`, `.php`, `.reg`, `.pif`, `.bak`, `.dll`, `.exe`, `.nat`, `.cmd`, `.lnk`, `.docm`, `.vbs`, `.bat`. The destination file name of a move, rename or copy gets the same extension check. The blocked MIME type list does not refuse an upload; see [Blocked File Types](../architecture/security.md#blocked-file-types).
+For security, certain file extensions are blocked: `.jar`, `.java`, `.com`, `.php`, `.reg`, `.pif`, `.bak`, `.dll`, `.exe`, `.nat`, `.cmd`, `.lnk`, `.docm`, `.dotm`, `.xlsm`, `.xltm`, `.xlam`, `.pptm`, `.potm`, `.ppsm`, `.ppam`, `.sldm`, `.vbs`, `.bat`. The destination file name of a move, rename or copy gets the same extension check. The blocked MIME type list does not refuse an upload; see [Blocked File Types](../architecture/security.md#blocked-file-types).
 :::
 
 :::info[Single-file assets]
@@ -841,7 +848,7 @@ A file's viewer data lives in its own `preview/` folder, so the path is the file
 -   its path in the asset with its leading `/`, the file list's `relativePath` (`/scans/site.laz`, so the request path has two slashes after `stream`);
 -   its full S3 key, the `key` the file list returns (`vams/a1/scans/site.laz` for an asset in a bucket registered under the base prefix `vams/`), the form the web viewers send for a file the list showed.
 
-A leading `/` marks the path in the asset: `/a1/cloud.laz` in an asset stored at `a1/` is the file `a1/a1/cloud.laz` of a subfolder named like the asset, never `a1/cloud.laz`. A path without a leading `/` that starts with the asset's location key is read as the full key, and any other path as the path in the asset. URL-encode each segment and keep the slashes, so a viewer that reads the files beside `metadata.json` can resolve them. A path that names no file of this asset is refused with `400` and a `message` that contains `Requested file is not part of this asset`, and the data of another asset nested in this asset's folder answers `404`.
+The file part follows the [file path](#concepts) rule: a leading `/` marks the path in the asset, so `/a1/cloud.laz` in an asset stored at `a1/` is the file `a1/a1/cloud.laz` of a subfolder named like the asset, never `a1/cloud.laz`. A path without a leading `/` that starts with the asset's location key is read as the full key, and any other path as the path in the asset. URL-encode each segment and keep the slashes, so a viewer that reads the files beside `metadata.json` can resolve them. A path that names no file of this asset is refused with `400` and a `message` that contains `Requested file is not part of this asset`, and the data of another asset nested in this asset's folder answers `404`.
 
 **Response:**
 
