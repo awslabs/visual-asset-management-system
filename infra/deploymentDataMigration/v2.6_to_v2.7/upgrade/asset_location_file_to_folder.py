@@ -702,8 +702,12 @@ def _below_base(folder: str, base: str) -> bool:
     return bool(folder) and folder != base and folder.startswith(base)
 
 
-def plan_candidate(s3_client, context: Context, candidate: Candidate, dry_run: bool) -> Plan:
-    """Decide what to do with one row whose location names no folder, or whose conversion is pending."""
+def plan_candidate(s3_client, context: Context, candidate: Candidate, dry_run: bool,
+                   folder_keys_in_run: bool = False) -> Plan:
+    """Decide what to do with one row whose location names no folder, or whose conversion is pending. A row
+    ``assetLocationFolderKeys`` has not finished is ``folder-keys-pending``, on a dry run too, unless that step
+    runs before this one in the same run (``folder_keys_in_run``): its dry run marks nothing, so such a row is
+    then planned as that step would leave it."""
     key = candidate.location
     if candidate.conversion.get('state') == STATE_PENDING:
         return Plan('resume', target=candidate.conversion.get('to', ''), detail=candidate.conversion.get('mode', ''))
@@ -724,7 +728,7 @@ def plan_candidate(s3_client, context: Context, candidate: Candidate, dry_run: b
         return Plan('unreadable', detail=f"ListObjectVersions: {_error_code(e) or e}")
     if not own:
         return _plan_append_slash(s3_client, context, candidate, bucket)
-    if not candidate.copy_done and not dry_run:
+    if not candidate.copy_done and not (dry_run and folder_keys_in_run):
         return Plan('folder-keys-pending', detail='run assetLocationFolderKeys for this asset first')
     resolution = context.resolutions.get((candidate.database_id, candidate.asset_id))
     chosen = ''
@@ -1799,10 +1803,12 @@ def _stop_move(dynamodb_client, s3_client, asset_table: str, candidate: Candidat
 
 def run_file_to_folder(dynamodb_client, s3_client, cfg: Dict, dry_run: bool, *, resume: bool = False,
                        limit: Optional[int] = None, pace_seconds: float = PACE_SECONDS,
-                       resolutions: Optional[Dict] = None, started: Optional[datetime] = None) -> Dict[str, int]:
+                       resolutions: Optional[Dict] = None, started: Optional[datetime] = None,
+                       folder_keys_in_run: bool = False) -> Dict[str, int]:
     """Plan every candidate row and, on a real run, convert the ones whose plan allows it. One report line per
     finding; the position is saved after every ``PAGE_SIZE`` candidates and ``resume`` continues from it. A
-    finished run removes its checkpoint."""
+    finished run removes its checkpoint. ``folder_keys_in_run``: ``assetLocationFolderKeys`` ran before this
+    step in the same run (``plan_candidate``)."""
     started = started or datetime.now(timezone.utc)
     asset_table = cfg['asset_storage_table_name']
     os.makedirs(cfg['output_dir'], exist_ok=True)
@@ -1837,7 +1843,7 @@ def run_file_to_folder(dynamodb_client, s3_client, cfg: Dict, dry_run: bool, *, 
             processed += 1
             counts['candidates'] += 1
             bucket = context.registrations.get(candidate.bucket_id, ('', ''))[0]
-            plan = plan_candidate(s3_client, context, candidate, dry_run)
+            plan = plan_candidate(s3_client, context, candidate, dry_run, folder_keys_in_run)
             base = {'database_id': candidate.database_id, 'asset_id': candidate.asset_id, 'bucket': bucket,
                     'from': candidate.location if plan.outcome != 'resume' else candidate.conversion.get('from', ''),
                     'to': plan.target}

@@ -1347,6 +1347,12 @@ describe("the v2.6 to v2.7 assetLocationFileToFolder step", () => {
             body.indexOf("step_plan.append('orphanedTriggers')")
         );
         expect(body).toMatch(/if run_file_to_folder and location_keys_unfinished:/);
+        // Run alone, the step's dry run reports a row assetLocationFolderKeys has not marked as
+        // folder-keys-pending, as a real run does; with that step in the run it plans the row (D19)
+        expect(body).toMatch(/folder_keys_in_run=run_location_keys\)/);
+        expect(module).toContain(
+            "if not candidate.copy_done and not (dry_run and folder_keys_in_run):"
+        );
         expect(body).toMatch(/gated=run_location_keys or run_file_to_folder or /);
         // A conversion that did not finish keeps the billed backfills from analysing files at old paths.
         expect(body).toMatch(

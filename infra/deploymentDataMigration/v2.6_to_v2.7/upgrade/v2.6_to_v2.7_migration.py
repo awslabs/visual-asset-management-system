@@ -1020,9 +1020,11 @@ BACKFILL_SKIPPED_AFTER_FILE_TO_FOLDER = ('skipped: assetLocationFileToFolder did
 
 
 def run_asset_location_file_to_folder_step(config: dict, args, base_param_prefix, profile, region,
-                                           dry_run) -> int:
+                                           dry_run, folder_keys_in_run: bool = False) -> int:
     """Convert asset locations that name a file into folder locations. Returns 0 when nothing failed;
-    layout refusals, which only an operator decision resolves, are reported and do not fail the step."""
+    layout refusals, which only an operator decision resolves, are reported and do not fail the step.
+    ``folder_keys_in_run``: assetLocationFolderKeys ran before it in this run, so a dry run plans the rows
+    that step has not marked yet instead of reporting them folder-keys-pending."""
     try:
         resolve = make_resolver(config, base_param_prefix, profile, region)
         cfg = {
@@ -1075,7 +1077,8 @@ def run_asset_location_file_to_folder_step(config: dict, args, base_param_prefix
     start = datetime.now(timezone.utc)
     try:
         counts = file_to_folder.run_file_to_folder(dynamodb_client, s3_client, cfg, dry_run, resume=args.resume,
-                                                   limit=limit, pace_seconds=pace, resolutions=resolutions)
+                                                   limit=limit, pace_seconds=pace, resolutions=resolutions,
+                                                   folder_keys_in_run=folder_keys_in_run)
     except Exception as e:
         logger.error(f"{FILE_TO_FOLDER_STEP} step failed: {e}. Run it again (with --resume to continue from the "
                      "last saved position); a converted asset is never converted twice.")
@@ -3694,7 +3697,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     elif run_file_to_folder:
         logger.info("")
         logger.info("##### STEP: Asset location file to folder #####")
-        rc = run_asset_location_file_to_folder_step(config, args, base_param_prefix, profile, region, dry_run)
+        rc = run_asset_location_file_to_folder_step(config, args, base_param_prefix, profile, region, dry_run,
+                                                    folder_keys_in_run=run_location_keys)
         _record(FILE_TO_FOLDER_STEP, rc)
         if rc != 0:
             exit_code = rc
