@@ -207,6 +207,41 @@ def _is_business_refusal_429(response) -> bool:
         return False
 
 
+def _parse_version(version) -> Optional[list]:
+    """A dotted version as a list of ints, or None when it cannot be read (for example "unknown")."""
+    try:
+        return [int(x) for x in str(version).split('.')]
+    except (ValueError, TypeError):
+        return None
+
+
+def api_version_is_too_old(api_version) -> bool:
+    """True only when `api_version` is readable and older than MINIMUM_API_VERSION.
+
+    A missing or unreadable version is never "too old": the CLI cannot tell, so it does not block.
+    """
+    api_parts = _parse_version(api_version)
+    min_parts = _parse_version(MINIMUM_API_VERSION)
+    if api_parts is None or min_parts is None:
+        return False
+    max_len = max(len(api_parts), len(min_parts))
+    api_parts = api_parts + [0] * (max_len - len(api_parts))
+    min_parts = min_parts + [0] * (max_len - len(min_parts))
+    return api_parts < min_parts
+
+
+def api_version_too_old_message(api_version) -> str:
+    """The refusal shown when the stored API version is older than this CLI supports."""
+    return (
+        f"VAMS API version {api_version} detected. VamsCLI {get_version()} requires "
+        f"VAMS version {MINIMUM_API_VERSION} or higher. This API is older than the CLI: "
+        "routes such as the comment and subscription routes moved in 2.7 and this API does "
+        "not serve them. Install the VamsCLI release that matches the deployed VAMS "
+        f"version ({api_version}), or update the deployment. If the deployment was updated "
+        "since this profile was set up, run 'vamscli auth login' to refresh the stored API version."
+    )
+
+
 def _classify_403(response) -> str:
     """Which party answered an HTTP 403, read from the response alone; never raises.
 
@@ -1090,19 +1125,13 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             version_data = response.json()
             api_version = version_data.get('version', 'unknown')
             
-            if not self._is_version_compatible(api_version):
-                raise APIUnavailableError(
-                    f"VAMS API version {api_version} detected. VamsCLI {get_version()} requires "
-                    f"VAMS version {MINIMUM_API_VERSION} or higher. This API is older than the CLI: "
-                    f"routes such as the comment and subscription routes moved in 2.7 and this API does "
-                    f"not serve them. Install the VamsCLI release that matches the deployed VAMS "
-                    f"version ({api_version}), or update the deployment."
-                )
-            
+            # Availability only. An API older than MINIMUM_API_VERSION is refused for data commands by
+            # `requires_setup_and_auth` from the version stored at setup / login, so `auth login` and
+            # the other commands that use this check keep working against an older deployment.
             return {
                 'available': True,
                 'version': api_version,
-                'compatible': True
+                'compatible': not api_version_is_too_old(api_version)
             }
             
         except (APIUnavailableError, RequestBlockedError, GlobalInfrastructureError):
