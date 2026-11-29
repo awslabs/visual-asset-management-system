@@ -2774,7 +2774,7 @@ paths:
     /database/{databaseId}/assets/{assetId}/assetHistory:
         get:
             summary: "Get asset lifecycle history records."
-            description: "Returns the lifecycle history records for an asset (create, edit, archive, unarchive, permanent delete), newest first, with the acting user and a snapshot of the asset fields after each operation. History records persist across permanent deletion and are returned again if an asset is recreated with the same asset ID. Returns 404 when no asset record exists (live or archived) for the ID."
+            description: "Returns the lifecycle history records for an asset (create, edit, archive, unarchive, permanent delete), newest first, with the acting user and a snapshot of the asset fields after each operation. History records persist across permanent deletion and are returned again if an asset is recreated with the same asset ID. When no asset record exists (live or archived) for the ID, the endpoint returns 403 to a caller without read access (the same answer as for an existing asset they may not read) and 404 only to a caller who may read the asset's archived record (for example an admin or a database-admin role)."
             responses:
                 "200":
                     description: OK
@@ -2789,13 +2789,13 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized to view history for this asset.
+                    description: Not authorized to view history for this asset. A caller without read access also gets this for a missing asset.
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "404":
-                    description: Asset not found.
+                    description: Asset not found, for a caller who may read the asset's archived record (for example an admin or a database-admin role).
                     content:
                         application/json:
                             schema:
@@ -4919,13 +4919,13 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized (API, or GET on the asset).
+                    description: Not authorized (API, or GET on the asset). A caller without read access also gets this for a missing asset.
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "404":
-                    description: Asset not found.
+                    description: Asset not found, for a caller who may read the asset's archived record (for example an admin or a database-admin role).
                     content:
                         application/json:
                             schema:
@@ -5062,13 +5062,13 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized (API, or GET on the asset).
+                    description: Not authorized (API, or GET on the asset). A caller without read access also gets this for a missing asset.
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "404":
-                    description: Asset not found.
+                    description: Asset not found, for a caller who may read the asset's archived record (for example an admin or a database-admin role).
                     content:
                         application/json:
                             schema:
