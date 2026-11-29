@@ -7900,7 +7900,13 @@ Several triggers of one type are supported: address each with its own key ('<typ
     /unsubscribe:
         delete:
             summary: "Unsubscribe the caller from an asset."
-            description: "eventName (object regex), entityName (object regex), databaseId (ID regex), entityId (asset ID regex), and the list of subscribers (email array regex) are required fields. Removes the caller's own entry from the subscription of the asset that databaseId and entityId name, and releases the caller's address on the asset's Amazon SNS topic; other subscribers stay. `subscribers` holds exactly one value, the caller's own user ID, for every caller, administrators included: more than one value returns 400 with `Exactly one subscriber is accepted: your own user ID.`, and a value that is not the caller's user ID returns 403 with `You can only subscribe or unsubscribe your own user ID.` The caller needs the route and GET on the asset."
+            description: "eventName (object regex), entityName (object regex), databaseId (ID regex), entityId (asset ID regex), and subscribers (one user ID) are required fields. Removes the caller's own entry from the subscription of the asset that databaseId and entityId name, and releases the caller's address on the asset's Amazon SNS topic; other subscribers stay, and an address another entry still resolves to stays on the topic. `subscribers` holds exactly one value, the caller's own user ID, for every caller, administrators included: more than one value returns 400 with `Exactly one subscriber is accepted: your own user ID.`, and a value that is not the caller's user ID returns 403 with `You can only subscribe or unsubscribe your own user ID.` The caller needs the route and GET on the asset."
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/subscription"
             responses:
                 "200":
                     description: OK
@@ -13453,7 +13459,7 @@ components:
             type: object
             properties:
                 userId:
-                    $ref: "#/components/schemas/email_pattern_regex"
+                    $ref: "#/components/schemas/userid_regex"
                 databaseId:
                     $ref: "#/components/schemas/id_regex"
                 assetId:
@@ -18069,7 +18075,7 @@ components:
             minItems: 1
             maxItems: 1
             items:
-                $ref: "#/components/schemas/email_pattern_regex"
+                $ref: "#/components/schemas/userid_regex"
         subscription:
             type: object
             properties:

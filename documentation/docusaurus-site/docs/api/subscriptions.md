@@ -217,7 +217,7 @@ POST /check-subscription
 
 ## Unsubscribe
 
-Removes the caller's own entry from an asset's subscription and releases the caller's address on the asset's Amazon SNS topic. Other subscribers stay subscribed.
+Removes the caller's own entry from an asset's subscription and releases the caller's address on the asset's Amazon SNS topic. Other subscribers stay subscribed: an address that another entry still resolves to (another user's profile email, or an entry's own value) stays on the topic, so when two entries share one address, that address keeps receiving notifications until the last of them unsubscribes.
 
 ```
 DELETE /unsubscribe
