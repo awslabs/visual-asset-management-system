@@ -268,10 +268,14 @@ class TestTheAssetPermanentDeleteOfAMovedAsset:
         assert _entries(svc.client, PREVIEW) == []
 
     @pytest.mark.parametrize("metadata", [
-        {"vams-changesource": "fileRevert", "vams-changeassetidfrom": "a1"},
-        {"vams-changesource": "fileRelocate", "vams-changeassetidfrom": "another-asset"},
-    ], ids=["another-change", "another-asset"])
+        {"vams-changesource": "fileRevert", "vams-changedatabaseidfrom": "db1", "vams-changeassetidfrom": "a1"},
+        {"vams-changesource": "fileRelocate", "vams-changedatabaseidfrom": "db1",
+         "vams-changeassetidfrom": "another-asset"},
+        {"vams-changesource": "fileRelocate", "vams-changedatabaseidfrom": "db2", "vams-changeassetidfrom": "a1"},
+        {"vams-changesource": "fileRelocate", "vams-changeassetidfrom": "a1"},
+    ], ids=["another-change", "another-asset", "another-database", "no-database"])
     def test_a_copy_the_step_did_not_write_makes_no_old_version_the_assets(self, svc, metadata):
+        # The step stamps the live database id and the asset id (vams-changedatabaseidfrom, -assetidfrom)
         foreign = svc.client.put_object(Bucket=BUCKET, Key=FILE_KEY, Body=b"later")["VersionId"]
         svc.client.put_object(Bucket=BUCKET, Key=MOVED, Body=b"copy", Metadata=dict(
             metadata, **{"vams-changeassetfileversionfrom": foreign}))
