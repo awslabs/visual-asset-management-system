@@ -28,9 +28,9 @@ al = sys.modules['common.assetLocations']
 
 BUCKET = 'team-bucket'
 LAYOUT_REGISTRATION = {'bucketId': 'reg-1', 'bucketName': BUCKET, 'baseAssetsPrefix': 'team1/',
-                       'bucketName:baseAssetsPrefix': f'{BUCKET}:team1/', 'assetLayout': '{databaseId}/{assetId}'}
+                       'bucketName:baseAssetsPrefix': BUCKET + ':team1/', 'assetLayout': '{databaseId}/{assetId}'}
 OTHER_REGISTRATION = {'bucketId': 'reg-2', 'bucketName': BUCKET, 'baseAssetsPrefix': 'team2/',
-                      'bucketName:baseAssetsPrefix': f'{BUCKET}:team2/', 'assetLayout': '{databaseId}/{assetId}'}
+                      'bucketName:baseAssetsPrefix': BUCKET + ':team2/', 'assetLayout': '{databaseId}/{assetId}'}
 ROWS = [
     asset_row('dbA', 'asset9', 'reg-1', 'team1/dbA/asset9/', BUCKET),
     asset_row('dbB', 'asset9', 'reg-1', 'team1/dbB/asset9/', BUCKET),

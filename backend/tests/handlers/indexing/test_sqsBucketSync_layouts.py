@@ -85,7 +85,8 @@ class TestTheFastPath:
     def test_two_databases_with_one_asset_id_keep_their_files_apart(self, monkeypatch,
                                                                     _restore_module_attrs):  # noqa: F811
         m = _load()
-        rows = [asset_row("teamA", "asset9", "bucket-1", "teamA/asset9/", BUCKET), asset_row("teamB", "asset9", "bucket-1", "teamB/asset9/", BUCKET)]
+        rows = [asset_row("teamA", "asset9", "bucket-1", "teamA/asset9/", BUCKET),
+                asset_row("teamB", "asset9", "bucket-1", "teamB/asset9/", BUCKET)]
         _, create_asset = _layout(m, rows, monkeypatch, _restore_module_attrs)
         _handle(m, "teamB/asset9/model.glb")
         _handle(m, "teamA/asset9/model.glb")
@@ -95,8 +96,8 @@ class TestTheFastPath:
         m.lookup_asset.assert_not_called()
 
     @pytest.mark.parametrize("ready", [True, False], ids=["index-ready", "before-readiness"])
-    def test_the_fast_path_needs_this_registration_and_the_stored_location(self, ready, monkeypatch,
-                                                                         _restore_module_attrs):  # noqa: F811
+    def test_the_fast_path_needs_this_registration_and_the_stored_location(
+            self, ready, monkeypatch, _restore_module_attrs):  # noqa: F811
         m = _load()
         # The asset of teamA with id x lives in another registration: the key is not its file.
         rows = [asset_row("teamA", "asset9", "bucket-2", "teamA/asset9/", "other-bucket")]
@@ -107,8 +108,8 @@ class TestTheFastPath:
 
 @pytest.mark.unit
 class TestTheDatabaseRules:
-    def test_a_database_assigned_here_gets_the_asset_at_the_folder_the_key_names(self, monkeypatch,
-                                                                              _restore_module_attrs):  # noqa: F811
+    def test_a_database_assigned_here_gets_the_asset_at_the_folder_the_key_names(
+            self, monkeypatch, _restore_module_attrs):  # noqa: F811
         m = _load()
         _, create_asset = _layout(m, [], monkeypatch, _restore_module_attrs)
         response = _handle(m, "teamA/asset9/model.glb")
@@ -125,8 +126,8 @@ class TestTheDatabaseRules:
         assert _requests(create_asset) == [] and _history_rows(m) == [] and _sns_records(m) == []
 
     @pytest.mark.parametrize("folder", ["previews", "pipelines", "temp-uploads", "workspace"])
-    def test_a_reserved_folder_name_in_lowercase_is_vams_data_and_skipped(self, folder, monkeypatch,
-                                                                         _restore_module_attrs):  # noqa: F811
+    def test_a_reserved_folder_name_in_lowercase_is_vams_data_and_skipped(
+            self, folder, monkeypatch, _restore_module_attrs):  # noqa: F811
         # VAMS writes there itself (asset previews at previews/{databaseId}/{assetId}/, pipeline outputs), so
         # the folder is never read as a database and nothing goes to the rejected-record queue.
         m = _load()
@@ -153,8 +154,8 @@ class TestTheDatabaseRules:
         assert _requests(create_asset) == []
         m.create_new_database.assert_not_called()
 
-    def test_a_missing_database_is_created_with_auto_create_databases(self, monkeypatch,
-                                                                     _restore_module_attrs):  # noqa: F811
+    def test_a_missing_database_is_created_with_auto_create_databases(
+            self, monkeypatch, _restore_module_attrs):  # noqa: F811
         m = _load()
         _, create_asset = _layout(m, [], monkeypatch, _restore_module_attrs,
                                   registration={**REGISTRATION, "autoCreateDatabases": True})
@@ -175,30 +176,30 @@ class TestTheDatabaseRules:
         assert _requests(create_asset) == [("fallback", "asset9", "teamNew/asset9/")]
 
     @pytest.mark.parametrize("assigned", [["teamA"], ["teamA", "teamB"]], ids=["one-assigned", "two-assigned"])
-    def test_a_missing_database_never_goes_to_a_database_assigned_here(self, assigned, monkeypatch,
-                                                                     _restore_module_attrs):  # noqa: F811
+    def test_a_missing_database_never_goes_to_a_database_assigned_here(
+            self, assigned, monkeypatch, _restore_module_attrs):  # noqa: F811
         # The configured fallback database is not assigned here, so the registration's auto-generated fallback
         # database is created and used; with one database assigned the {assetId} rule would have picked it (D1).
         m = _load()
         _, create_asset = _layout(m, [], monkeypatch, _restore_module_attrs)
         _real_fallback(m, _restore_module_attrs, assigned=assigned)
         _handle(m, "teamNew/asset9/model.glb")
-        generated = "fallback-" + hashlib.md5(f"{BUCKET}:root".encode()).hexdigest()[:8]  # nosec B324
+        generated = "fallback-" + hashlib.md5((BUCKET + ":root").encode()).hexdigest()[:8]  # nosec B324
         m.create_new_database.assert_called_once_with("bucket-1", generated)
         assert _requests(create_asset) == [(generated, "asset9", "teamNew/asset9/")]
 
-    def test_the_fallback_is_cached_apart_from_the_asset_id_rule(self, monkeypatch,
-                                                                _restore_module_attrs):  # noqa: F811
+    def test_the_fallback_is_cached_apart_from_the_asset_id_rule(
+            self, monkeypatch, _restore_module_attrs):  # noqa: F811
         # A {assetId} lookup for the same registration (one database assigned) cached first does not answer it.
         m = _load()
         _layout(m, [], monkeypatch, _restore_module_attrs)
         _real_fallback(m, _restore_module_attrs, assigned=["teamA"])
         assert m.get_or_create_database_for_bucket("bucket-1", BUCKET, "") == "teamA"
-        generated = "fallback-" + hashlib.md5(f"{BUCKET}:root".encode()).hexdigest()[:8]  # nosec B324
+        generated = "fallback-" + hashlib.md5((BUCKET + ":root").encode()).hexdigest()[:8]  # nosec B324
         assert m.get_or_create_fallback_database("bucket-1", BUCKET, "") == generated
 
-    def test_a_database_another_write_created_a_moment_earlier_is_used(self, monkeypatch,
-                                                                      _restore_module_attrs):  # noqa: F811
+    def test_a_database_another_write_created_a_moment_earlier_is_used(
+            self, monkeypatch, _restore_module_attrs):  # noqa: F811
         m = _load()
         _, create_asset = _layout(m, [], monkeypatch, _restore_module_attrs,
                                   registration={**REGISTRATION, "autoCreateDatabases": True})
@@ -211,8 +212,8 @@ class TestTheDatabaseRules:
         actions = [c.args[0] for c in m._log_sync.call_args_list]
         assert "assetSync" in actions and "databaseSync" not in actions
 
-    def test_a_key_directly_in_a_database_folder_names_no_asset(self, monkeypatch,
-                                                              _restore_module_attrs):  # noqa: F811
+    def test_a_key_directly_in_a_database_folder_names_no_asset(
+            self, monkeypatch, _restore_module_attrs):  # noqa: F811
         m = _load()
         _, create_asset = _layout(m, [], monkeypatch, _restore_module_attrs)
         _handle(m, "teamA/loose.glb")
@@ -222,8 +223,8 @@ class TestTheDatabaseRules:
 @pytest.mark.unit
 class TestAutoCreateAssetsOff:
     @pytest.mark.parametrize("layout", ["{databaseId}/{assetId}", "{assetId}"])
-    def test_a_write_outside_every_asset_is_counted_and_nothing_is_created(self, layout, monkeypatch,
-                                                                         _restore_module_attrs):  # noqa: F811
+    def test_a_write_outside_every_asset_is_counted_and_nothing_is_created(
+            self, layout, monkeypatch, _restore_module_attrs):  # noqa: F811
         m = _load()
         counts = []
         monkeypatch.setattr(m, "emit_bucket_sync_count", lambda metric, reason: counts.append((metric, reason)))
@@ -261,8 +262,8 @@ class TestARegistrationReadThatFails:
     """The registration row carries the layout: a record whose registration cannot be read is received again, never
     attributed with the {assetId} layout (which takes a database folder for an asset id)."""
 
-    def test_a_created_record_is_redriven_and_nothing_is_created(self, monkeypatch,
-                                                                _restore_module_attrs):  # noqa: F811
+    def test_a_created_record_is_redriven_and_nothing_is_created(
+            self, monkeypatch, _restore_module_attrs):  # noqa: F811
         m = _load()
         _, create_asset = _layout(m, [], monkeypatch, _restore_module_attrs)
         _failing_registration_read(m, _restore_module_attrs)
@@ -275,8 +276,8 @@ class TestARegistrationReadThatFails:
         assert logger.error.call_count == 1
         logger.exception.assert_not_called()
 
-    def test_a_deleted_record_is_redriven_and_not_forwarded(self, monkeypatch,
-                                                          _restore_module_attrs):  # noqa: F811
+    def test_a_deleted_record_is_redriven_and_not_forwarded(
+            self, monkeypatch, _restore_module_attrs):  # noqa: F811
         m = _load()
         _layout(m, [], monkeypatch, _restore_module_attrs)
         _failing_registration_read(m, _restore_module_attrs)
