@@ -1092,8 +1092,11 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             
             if not self._is_version_compatible(api_version):
                 raise APIUnavailableError(
-                    f"VAMS API version {api_version} detected. VamsCLI requires "
-                    f"VAMS version {MINIMUM_API_VERSION} or higher."
+                    f"VAMS API version {api_version} detected. VamsCLI {get_version()} requires "
+                    f"VAMS version {MINIMUM_API_VERSION} or higher. This API is older than the CLI: "
+                    f"routes such as the comment and subscription routes moved in 2.7 and this API does "
+                    f"not serve them. Install the VamsCLI release that matches the deployed VAMS "
+                    f"version ({api_version}), or update the deployment."
                 )
             
             return {

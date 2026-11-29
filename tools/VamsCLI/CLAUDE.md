@@ -11,7 +11,7 @@ VamsCLI is a Python command-line interface built with the **Click** framework fo
 
 -   **Entry point**: `vamscli/main.py`
 -   **Version**: Defined in `vamscli/version.py` (`__version__` and `CLI_VERSION`)
--   **Minimum API version**: `2.2` (constant `MINIMUM_API_VERSION` in `constants.py`)
+-   **Minimum API version**: `2.7` (constant `MINIMUM_API_VERSION` in `constants.py`). `check_api_availability()` (run by `requires_setup_and_auth`) refuses an older API with a message naming the API version and the matching CLI release. Raise it whenever a route the CLI calls is removed or moved without an alias. `setup` and `auth login` use `check_version()` (a warning and a prompt that is skipped for `--json-output`, `--skip-version-check` and stdin credentials), not this gate.
 
 ---
 

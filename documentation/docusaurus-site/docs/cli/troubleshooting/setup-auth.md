@@ -84,7 +84,7 @@ The installed VamsCLI version does not match the deployed VAMS API version, whic
 3. To suppress the confirmation prompt in scripts, pass `--skip-version-check` to `vamscli setup` or `vamscli auth login`. `vamscli auth login` also goes on without the prompt when it reads a credential from stdin (`--password-stdin`, `--new-password-stdin` or `--token-override-stdin`) or runs with `--json-output`.
 
 :::tip
-The minimum supported VAMS API version is `2.2`. Connecting to an older deployment is not supported.
+The minimum supported VAMS API version is `2.7`. A command run against an older deployment stops with `VAMS API version X detected. VamsCLI ... requires VAMS version 2.7 or higher`, because v2.7 moved the comment and subscription routes with no alias. Install the VamsCLI release that matches the deployed VAMS version, or update the deployment. `vamscli setup` and `vamscli auth login` still run against an older deployment (with the version-mismatch warning) so you can inspect the profile. Version 2.6 and older VamsCLI releases cannot reach the v2.7 comment and subscription routes; the API Gateway answers them `403`, which an older VamsCLI reports as an authentication error.
 :::
 
 ---
