@@ -28,6 +28,8 @@ asset's own bucket, resolved independently by the end-state process-output lambd
 """
 
 import contextvars
+import copy
+import hashlib
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -2678,6 +2680,35 @@ def _stop_started_execution(workflow_execution_arn):
         return el.sfn_execution_has_ended(sfn_client, workflow_execution_arn)
 
 
+class _DeploymentRefusal:
+    """A trigger launch refused because the workflow's state machine could not be brought up to date.
+    Shaped like el.ExecutionLockConflict for _record_skipped_launch, with no blocking run: the skip
+    record is keyed on the workflow and the refusal's reason, so repeated launches refused for one
+    reason land on one record and a different reason starts its own."""
+    scope = "deployment"
+
+    def __init__(self, workflow, message):
+        self.lock_key = f"deployment|{workflow.get('databaseId', '')}:{workflow.get('workflowId', '')}"
+        self.holder_execution_id = ""
+        self.record_key = hashlib.sha256((message or "").encode("utf-8")).hexdigest()[:32]
+        self.message = message
+
+
+def _refusal_message(error_response) -> str:
+    """The message of a general_error response ('' when it cannot be read)."""
+    try:
+        return str((json.loads(error_response.get("body") or "{}") or {}).get("message") or "")
+    except (TypeError, ValueError, AttributeError):
+        return ""
+
+
+def _is_trigger_dispatch_launch(event, request_model, system_execution) -> bool:
+    """Whether this launch is the upload-trigger dispatcher's (a fileUpload trigger by the system
+    caller, not a system-pipeline launch): the caller that drops a refusal."""
+    return (request_model.triggerType == "fileUpload" and system_execution is None
+            and _is_system_cross_call(event))
+
+
 def _record_skipped_launch(workflow, conflict, selected_inputs, asset_records,
                            output_location_type=OUTPUT_LOCATION_TYPE_ASSET, output_asset_id="",
                            output_database_id="", output_extension=None,
@@ -2708,10 +2739,11 @@ def _record_skipped_launch(workflow, conflict, selected_inputs, asset_records,
     dispatcher and every client keep the contract they had. A conflict whose holder is unknown names no
     run to aggregate on, so nothing is recorded for it."""
     holder = conflict.holder_execution_id or ""
-    if not holder:
+    record_key = holder or getattr(conflict, "record_key", "")
+    if not record_key:
         logger.info(f"Lock conflict on {conflict.lock_key} names no holder; no skip record written")
         return ""
-    skip_id = er.skip_record_execution_id(conflict.lock_key, holder)
+    skip_id = er.skip_record_execution_id(conflict.lock_key, record_key)
     skipped_at = er.iso_now()
     try:
         # 1) Configuration row, first refusal wins. Its executionStartDate is the record's first-skip
@@ -3044,22 +3076,24 @@ def _persist_execution_records(execution_id, workflow_arn, workflow_execution_ar
 #######################
 
 def _executing_request_context(event):
-    """The request context the execution input carries to the end-state step: the `authorizer`
-    object whole, which the output write-back's claims resolution reads, and an `http` object with
-    the request's method and path. The caller's `identity` block and the other API Gateway request
-    fields are left out, since the execution input is written to the execution's logs.
+    """The request context the execution input carries to the end-state step: the launching request's
+    API Gateway `requestContext` whole, as v2.6.7 sent it (account, stage, identity, authorizer and the
+    rest), so a pipeline or fork that reads the raw execution input keeps working. The end-state step
+    resolves the executing user's claims from `authorizer` and overwrites `http.path` / `http.method`.
+    Execution logs are redacted for client details when VAMS returns them (common.logRedaction).
 
     A REST (v1) event carries method and path at the top level until normalize_event adds the
     v2-style `http` block, so those are the fallback. A launch with no authorizer (a trigger
-    dispatch) carries no `authorizer` key."""
+    dispatch) carries no `authorizer` key. The result is a copy, so the write-back's edits to `http`
+    never reach the caller's event."""
     request_context = event.get("requestContext") or {}
-    http = request_context.get("http") if isinstance(request_context.get("http"), dict) else {}
-    executing_context = {"http": {
+    executing_context = copy.deepcopy(request_context) if isinstance(request_context, dict) else {}
+    http = executing_context.get("http") if isinstance(executing_context.get("http"), dict) else {}
+    executing_context["http"] = {
+        **http,
         "method": http.get("method") or event.get("httpMethod"),
         "path": http.get("path") or event.get("path"),
-    }}
-    if "authorizer" in request_context:
-        executing_context["authorizer"] = request_context["authorizer"]
+    }
     return executing_context
 
 
@@ -3106,13 +3140,19 @@ def execute_workflow(event, workflow_database_id, workflow_id, request_model):
     #     immutable, so a pipeline edit landing later in this request cannot change what this run
     #     executes, and the pipeline-execution rows below are derived from these same records.
     err = _ensure_current_deployment(workflow, pipeline_records, event)
+    deferred_deployment_refusal = None
     if err:
-        return err
+        if not _is_trigger_dispatch_launch(event, request_model, system_execution):
+            return err
+        # A fileUpload trigger launch has nobody waiting on its answer, so the refusal is recorded as a
+        # visible execution once the inputs are resolved (step 5), then answered with this same 409.
+        deferred_deployment_refusal = err
 
     # The ASL's uuid-prefixed job names are only recoverable from the workflow record's jobNames; a
     # record that cannot supply them would send every pipeline's outputs to a folder the end-state
     # lambda never lists, so refuse to launch rather than orphaning the run's outputs.
-    job_names_reason = _stored_job_names_error(workflow, pipeline_records)
+    job_names_reason = ("" if deferred_deployment_refusal
+                        else _stored_job_names_error(workflow, pipeline_records))
     if job_names_reason:
         logger.error(f"Workflow {workflow_database_id}:{workflow_id} cannot be executed: "
                      f"{job_names_reason}")
@@ -3236,6 +3276,15 @@ def execute_workflow(event, workflow_database_id, workflow_id, request_model):
             selected_inputs, output_asset_id, output_database_id)
     if err:
         return err
+
+    if deferred_deployment_refusal:
+        _record_skipped_launch(
+            workflow, _DeploymentRefusal(workflow, _refusal_message(deferred_deployment_refusal)),
+            selected_inputs, asset_records, output_location_type=output_location_type,
+            output_asset_id=output_asset_id, output_database_id=output_database_id,
+            output_extension=request_model.outputFileBaseExecutionPathExtension,
+            pipeline_execution_parameters=request_model.pipelineExecutionParameters or {})
+        return deferred_deployment_refusal
 
     # 5a) A run reads its input files' bytes, and its outputs can land in another asset or leave the
     #     deployment, so the quarantine block applies to the input assets of a caller's run as to a

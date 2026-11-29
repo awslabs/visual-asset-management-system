@@ -3,11 +3,10 @@
 
 """The request context the execute handler puts into the Step Functions input.
 
-The execution input is written to the execution's logs, which any reader of the execution can
-fetch. The context carries only what the end-state step reads: the `authorizer` object whole (its
-claims resolution and the custom claims hook read it) and an `http` object with the request's method
-and path (the output write-back overwrites that path). The caller's `identity` block and the other
-API Gateway request fields stay out, for a REST (v1) event and an HTTP (v2) event alike."""
+As on v2.6.7, the input carries the launching request's API Gateway request context whole (account,
+stage, identity, authorizer and the rest), so a pipeline or fork reading the raw execution input keeps
+working. The `http` block always carries the method and path. Execution logs are redacted for client
+details when VAMS returns them (see test_logRedaction)."""
 
 import json
 import os
@@ -125,22 +124,23 @@ _BODY = {"inputFiles": [{"databaseId": "db1", "assetId": "a1", "relativeFileKey"
 
 @pytest.mark.unit
 class TestTheLaunchedExecutionContext:
-    @pytest.mark.parametrize("make_event, authorizer", [
-        (_rest_v1_event, REST_AUTHORIZER),
-        (_http_v2_event, HTTP_AUTHORIZER),
-    ], ids=["rest-v1", "http-v2"])
-    def test_the_context_is_the_authorizer_and_the_method_and_path(self, make_event, authorizer):
-        context = _launched_input(make_event(_BODY))["executingRequestContext"]
-        assert set(context) == {"authorizer", "http"}
-        assert context["authorizer"] == authorizer
-        assert context["http"] == {"method": "POST", "path": EXECUTE_PATH}
+    def test_a_rest_v1_launch_carries_the_whole_request_context(self):
+        event = _rest_v1_event(_BODY)
+        context = _launched_input(event)["executingRequestContext"]
+        for key in ("accountId", "apiId", "requestId", "stage", "identity", "authorizer"):
+            assert context[key] == event["requestContext"][key]
+        assert context["identity"]["sourceIp"] == "203.0.113.7"
+        assert context["http"]["method"] == "POST"
+        assert context["http"]["path"] == EXECUTE_PATH
 
-    @pytest.mark.parametrize("make_event", [_rest_v1_event, _http_v2_event],
-                             ids=["rest-v1", "http-v2"])
-    def test_no_client_detail_reaches_the_execution_input(self, make_event):
-        sent = json.dumps(_launched_input(make_event(_BODY))["executingRequestContext"])
-        for value in ("203.0.113.7", "curl/8.4.0", "000000000000", "abc123", "req-"):
-            assert value not in sent
+    def test_an_http_v2_launch_carries_the_whole_request_context(self):
+        event = _http_v2_event(_BODY)
+        context = _launched_input(event)["executingRequestContext"]
+        for key in ("accountId", "apiId", "requestId", "stage", "authorizer"):
+            assert context[key] == event["requestContext"][key]
+        assert context["http"]["sourceIp"] == "203.0.113.7"
+        assert context["http"]["method"] == "POST"
+        assert context["http"]["path"] == EXECUTE_PATH
 
 
 @pytest.mark.unit
@@ -159,11 +159,13 @@ class TestExecutingRequestContextHelper:
                  "lambdaCrossCall": {"userName": "user1", "mfaEnabled": True}}
         assert ew._executing_request_context(event) == {
             "http": {"method": "POST", "path": EXECUTE_PATH}, "authorizer": REST_AUTHORIZER}
+        assert ew._executing_request_context(event)["authorizer"] is not event["requestContext"]["authorizer"]
 
     def test_a_rest_event_not_yet_normalized_reads_the_top_level_method_and_path(self):
         context = ew._executing_request_context(_rest_v1_event(_BODY))
         assert context["http"] == {"method": "POST", "path": EXECUTE_PATH}
-        assert set(context) == {"authorizer", "http"}
+        assert context["identity"]["sourceIp"] == "203.0.113.7"
+        assert "authorizer" in context
 
     def test_the_http_block_is_a_new_object(self):
         # The end-state step overwrites http.path and http.method on the write-back payload.
