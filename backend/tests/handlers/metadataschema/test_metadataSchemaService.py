@@ -1074,3 +1074,142 @@ class TestSchemaNamesAreUniquePerDatabaseAndEntityType:
             _update_event({"metadataSchemaId": SCHEMA_ID, "schemaName": own_name}))
 
         assert _status(response) != 400, _body(response)
+
+    def test_the_duplicate_message_does_not_echo_the_name(
+            self, enforcer, claims, schema_table, database_table):
+        schema_table.query.side_effect = lambda **kw: {"Items": [
+            {"metadataSchemaId": "other-schema-id", "schemaName": SCHEMA_NAME}]}
+
+        message = _body(svc.handle_post_request(_create_event()))["message"]
+
+        assert svc.DUPLICATE_SCHEMA_NAME_MESSAGE in message
+        assert SCHEMA_NAME not in message
+
+
+class _HiddenNameEnforcer:
+    """Authorizes every schema except the one named HIDDEN_NAME (a name-scoped constraint)."""
+    calls = []
+
+    def __init__(self, claims_and_roles):
+        pass
+
+    def enforce(self, obj, act):
+        _HiddenNameEnforcer.calls.append((dict(obj), act))
+        return obj.get("metadataSchemaName") != HIDDEN_NAME
+
+    def enforceAPI(self, event):
+        return True
+
+
+HIDDEN_NAME = "a-hidden-name"
+
+
+class TestARenameIsAuthorizedOnTheNewName:
+    """A rename is authorized on the new name as well as the stored one, before the uniqueness check,
+    so a caller cannot move a schema out of its name scope or learn whether a hidden name exists."""
+
+    def _hidden_name_taken(self, table):
+        table.query.side_effect = lambda **kw: (
+            {"Items": [{"metadataSchemaId": "other-schema-id", "schemaName": HIDDEN_NAME}]}
+            if kw.get("IndexName")
+            else {"Items": [_stored_schema()]})
+
+    def test_a_rename_into_a_name_the_caller_may_not_use_is_refused_before_the_name_check(
+            self, enforcer, claims, schema_table, database_table):
+        _HiddenNameEnforcer.calls = []
+        enforcer(_HiddenNameEnforcer)
+        self._hidden_name_taken(schema_table)
+
+        response = svc.handle_put_request(
+            _update_event({"metadataSchemaId": SCHEMA_ID, "schemaName": HIDDEN_NAME}))
+
+        assert _status(response) == 403
+        assert not [c for c in schema_table.query.call_args_list if c.kwargs.get("IndexName")]
+        schema_table.update_item.assert_not_called()
+        assert any(obj.get("metadataSchemaName") == HIDDEN_NAME and act == "POST"
+                   for obj, act in _HiddenNameEnforcer.calls)
+
+    def test_a_free_name_the_caller_may_not_use_is_refused_too(
+            self, enforcer, claims, schema_table, database_table):
+        enforcer(_HiddenNameEnforcer)
+
+        response = svc.handle_put_request(
+            _update_event({"metadataSchemaId": SCHEMA_ID, "schemaName": HIDDEN_NAME}))
+
+        assert _status(response) == 403
+        schema_table.update_item.assert_not_called()
+
+    def test_saving_under_its_own_name_needs_no_second_decision(
+            self, enforcer, claims, schema_table, database_table):
+        _HiddenNameEnforcer.calls = []
+        enforcer(_HiddenNameEnforcer)
+
+        response = svc.handle_put_request(
+            _update_event({"metadataSchemaId": SCHEMA_ID, "schemaName": SCHEMA_NAME}))
+
+        assert _status(response) == 200, _body(response)
+        assert {obj.get("metadataSchemaName") for obj, _act in _HiddenNameEnforcer.calls} == {
+            SCHEMA_NAME}
+
+
+class TestSchemaNamesAreTrimmed:
+    """Surrounding spaces are trimmed from a schema name on create and update, so 'Name' and 'Name '
+    are one name for the uniqueness check and for authorization."""
+
+    def test_a_created_name_is_checked_and_stored_trimmed(
+            self, enforcer, claims, schema_table, database_table):
+        event = _create_event()
+        event["body"] = json.dumps(dict(json.loads(event["body"]), schemaName=f"  {SCHEMA_NAME} "))
+
+        assert _status(svc.handle_post_request(event)) == 200
+
+        call = next(c for c in schema_table.query.call_args_list if c.kwargs.get("IndexName"))
+        assert call.kwargs["FilterExpression"].get_expression()["values"][1] == SCHEMA_NAME
+        assert schema_table.put_item.call_args.kwargs["Item"]["schemaName"] == SCHEMA_NAME
+
+    def test_a_padded_create_of_a_taken_name_is_refused(
+            self, enforcer, claims, schema_table, database_table):
+        schema_table.query.side_effect = lambda **kw: {"Items": [
+            {"metadataSchemaId": "other-schema-id", "schemaName": SCHEMA_NAME}]}
+        event = _create_event()
+        event["body"] = json.dumps(dict(json.loads(event["body"]), schemaName=f"{SCHEMA_NAME} "))
+
+        assert _status(svc.handle_post_request(event)) == 400
+        schema_table.put_item.assert_not_called()
+
+    def test_a_padded_rename_into_a_taken_name_is_refused(
+            self, enforcer, claims, schema_table, database_table):
+        schema_table.query.side_effect = lambda **kw: (
+            {"Items": [{"metadataSchemaId": "other-schema-id", "schemaName": "a-taken-name"}]}
+            if kw.get("IndexName")
+            else {"Items": [_stored_schema()]})
+
+        response = svc.handle_put_request(
+            _update_event({"metadataSchemaId": SCHEMA_ID, "schemaName": "a-taken-name "}))
+
+        assert _status(response) == 400
+        schema_table.update_item.assert_not_called()
+
+    def test_a_whitespace_only_name_is_refused(
+            self, enforcer, claims, schema_table, database_table):
+        event = _create_event()
+        event["body"] = json.dumps(dict(json.loads(event["body"]), schemaName="   "))
+
+        assert _status(svc.handle_post_request(event)) == 400
+        schema_table.put_item.assert_not_called()
+
+    def test_a_schema_stored_with_padding_saved_under_its_own_name_keeps_it(
+            self, enforcer, claims, schema_table, database_table):
+        padded = dict(_stored_schema(), schemaName=f"{SCHEMA_NAME} ")
+        # Another schema carries the trimmed name, as two names that differ by a space could before.
+        schema_table.query.side_effect = lambda **kw: (
+            {"Items": [{"metadataSchemaId": "other-schema-id", "schemaName": SCHEMA_NAME}]}
+            if kw.get("IndexName")
+            else {"Items": [padded]})
+
+        response = svc.handle_put_request(_update_event(
+            {"metadataSchemaId": SCHEMA_ID, "schemaName": f"{SCHEMA_NAME} ", "enabled": False}))
+
+        assert _status(response) == 200, _body(response)
+        written = schema_table.update_item.call_args.kwargs["ExpressionAttributeNames"].values()
+        assert "schemaName" not in written
