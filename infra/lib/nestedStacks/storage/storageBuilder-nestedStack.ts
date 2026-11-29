@@ -525,6 +525,7 @@ export function storageResourcesBuilder(
         if (config.app.useKmsCmkEncryption.enabled && kmsEncryptionKey) {
             createdBucketRecord.registrationKmsKeyArn = kmsEncryptionKey.keyArn;
         }
+        createdBucketRecord.createdBucket = true;
     }
 
     //Load external buckets based on configuration

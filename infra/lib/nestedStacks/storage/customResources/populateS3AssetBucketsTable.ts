@@ -527,10 +527,11 @@ def non_empty_prefix_refusal(new_registrations, deployment_account_id):
         if (bucket_name, prefix) in seen:
             continue
         seen.add((bucket_name, prefix))
+        created = bucket.get('createdBucket') is True
         try:
             if prefix_holds_objects(bucket_name, object_key_prefix(prefix), bucket.get('bucketRegion'),
                                     bucket.get('bucketAccountId') or deployment_account_id):
-                refused.append((bucket_name, prefix))
+                refused.append((bucket_name, prefix, created))
             else:
                 logger.info("Bucket " + str(bucket_name) + " prefix " + prefix + " holds no objects; the new "
                             "registration takes the default layout " + LAYOUT_DATABASE_ASSET_ID)
@@ -538,22 +539,31 @@ def non_empty_prefix_refusal(new_registrations, deployment_account_id):
             code = e.response.get('Error', {}).get('Code', 'ClientError') if isinstance(e, ClientError) \\
                 else type(e).__name__
             logger.error("Could not list bucket " + str(bucket_name) + " prefix " + prefix + ": " + str(e))
-            unreadable.append((bucket_name, prefix, code))
+            unreadable.append((bucket_name, prefix, code, created))
     lines = []
-    for bucket_name, prefix in refused:
+    for bucket_name, prefix, created in refused:
+        # Where the layout is set: app.assetBuckets for the bucket the deployment creates, the bucket's
+        # own entry in app.assetBuckets.externalAssetBuckets for an external one.
+        where = ("Set app.assetBuckets.assetLayout to \\"{assetId}\\" or \\"{databaseId}/{assetId}\\""
+                 if created else
+                 "Set assetLayout to \\"{assetId}\\" or \\"{databaseId}/{assetId}\\" on this bucket's entry in "
+                 "app.assetBuckets.externalAssetBuckets")
         lines.append(
             "Asset bucket registration " + str(bucket_name) + " prefix " + prefix + " already holds objects, "
             "and no assetLayout is set for it. The default layout for a new registration is "
-            "{databaseId}/{assetId}. Set assetLayout to \\"{assetId}\\" or \\"{databaseId}/{assetId}\\" on this "
-            "entry in app.assetBuckets and deploy again."
+            "{databaseId}/{assetId}. " + where + " and deploy again."
         )
-    for bucket_name, prefix, code in unreadable:
+    for bucket_name, prefix, code, created in unreadable:
+        where = ("Allow s3:ListBucketVersions on the bucket to this deployment's custom resource role, or "
+                 "set app.assetBuckets.assetLayout, and deploy again."
+                 if created else
+                 "Allow s3:ListBucketVersions on the bucket to this deployment's custom resource role (in the "
+                 "bucket policy too when it is scoped below s3:*, and with bucketAccountId set on the entry for "
+                 "a bucket in another account), or set assetLayout on this bucket's entry in "
+                 "app.assetBuckets.externalAssetBuckets, and deploy again.")
         lines.append(
             "Could not list asset bucket " + str(bucket_name) + " prefix " + prefix + " (" + str(code) + ") to "
-            "check that it holds no objects before registering it with the default layout. Allow "
-            "s3:ListBucketVersions on the bucket to this deployment's custom resource role (in the bucket "
-            "policy too when it is scoped below s3:*, and with bucketAccountId set on the entry for a bucket "
-            "in another account), or set assetLayout on this entry in app.assetBuckets, and deploy again."
+            "check that it holds no objects before registering it with the default layout. " + where
         )
     if not lines:
         return None
@@ -910,6 +920,9 @@ def lambda_handler(event, context):
             layoutExplicit: record.layoutExplicit,
             autoCreateAssets: record.autoCreateAssets,
             autoCreateDatabases: record.autoCreateDatabases,
+            // The created bucket's settings are app.assetBuckets'; an external entry's are its
+            // app.assetBuckets.externalAssetBuckets entry's. Present only on the created bucket.
+            ...(record.createdBucket ? { createdBucket: true } : {}),
         }));
 
     // Create the custom resource provider

@@ -47,6 +47,9 @@ export interface S3AssetBucketRecord {
     // Bucket sync's direct-write settings, written on every deployment.
     autoCreateAssets: boolean;
     autoCreateDatabases: boolean;
+    // The bucket this deployment creates (app.assetBuckets), not an app.assetBuckets.externalAssetBuckets
+    // entry. The table populator names the setting to change from it in a refusal.
+    createdBucket?: boolean;
 }
 
 /** The layout settings of one asset bucket entry (the created bucket's or an external entry's). */

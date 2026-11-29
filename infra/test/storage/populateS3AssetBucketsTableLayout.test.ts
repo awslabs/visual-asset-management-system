@@ -207,9 +207,11 @@ describe("the non-empty prefix check", () => {
         expect(result.error).toContain(
             "Asset bucket registration c prefix / already holds objects"
         );
+        // The setting is the external entry's, in app.assetBuckets.externalAssetBuckets (D5).
         expect(result.error).toContain(
-            'Set assetLayout to "{assetId}" or "{databaseId}/{assetId}" on this entry in app.assetBuckets'
+            'Set assetLayout to "{assetId}" or "{databaseId}/{assetId}" on this bucket\'s entry in app.assetBuckets.externalAssetBuckets and deploy again.'
         );
+        expect(result.error).not.toContain("app.assetBuckets.assetLayout");
         expect(writes(result)).toEqual([]);
         expect(result.rows).toEqual([]);
         // A root registration lists the whole bucket.
@@ -249,7 +251,32 @@ describe("the non-empty prefix check", () => {
             "Could not list asset bucket b prefix team1/ (AccessDenied)"
         );
         expect(result.error).toContain("Allow s3:ListBucketVersions on the bucket");
+        expect(result.error).toContain(
+            "or set assetLayout on this bucket's entry in app.assetBuckets.externalAssetBuckets, and deploy again."
+        );
         expect(result.rows).toEqual([]);
+    });
+
+    test("the bucket the deployment creates names app.assetBuckets.assetLayout (D5)", () => {
+        const refused = results.createdNonEmptyRefused;
+        expect(refused.ok).toBe(false);
+        expect(refused.error).toContain(
+            "Asset bucket registration vams-created prefix / already holds objects, and no assetLayout is set for it."
+        );
+        expect(refused.error).toContain(
+            'Set app.assetBuckets.assetLayout to "{assetId}" or "{databaseId}/{assetId}" and deploy again.'
+        );
+        expect(refused.error).not.toContain("externalAssetBuckets");
+        const unreadable = results.createdListDeniedFailsClosed;
+        expect(unreadable.ok).toBe(false);
+        expect(unreadable.error).toContain(
+            "Could not list asset bucket vams-created prefix / (AccessDenied)"
+        );
+        expect(unreadable.error).toContain(
+            "or set app.assetBuckets.assetLayout, and deploy again."
+        );
+        expect(unreadable.error).not.toContain("externalAssetBuckets");
+        expect(unreadable.error).not.toContain("bucketAccountId");
     });
 
     test("a bucket in another account is listed with that account as the expected owner", () => {

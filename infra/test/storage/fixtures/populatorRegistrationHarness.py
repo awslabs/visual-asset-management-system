@@ -332,6 +332,16 @@ def layout_cases(source):
             source, [], [bucket("b", "team1/", default=True, defaultSyncDatabaseId="db1",
                                 assetLayout="{databaseId}/{assetId}", layoutExplicit=False)],
             request_type="Create", list_errors={"b": "AccessDenied"}),
+        # The bucket the deployment creates names app.assetBuckets in a refusal; an external entry names its
+        # app.assetBuckets.externalAssetBuckets entry (D5).
+        "createdNonEmptyRefused": run_case(
+            source, [], [bucket("vams-created", "/", default=True, defaultSyncDatabaseId="db1",
+                                assetLayout="{databaseId}/{assetId}", layoutExplicit=False, createdBucket=True)],
+            request_type="Create", listing={"vams-created": data}),
+        "createdListDeniedFailsClosed": run_case(
+            source, [], [bucket("vams-created", "/", default=True, defaultSyncDatabaseId="db1",
+                                assetLayout="{databaseId}/{assetId}", layoutExplicit=False, createdBucket=True)],
+            request_type="Create", list_errors={"vams-created": "AccessDenied"}),
         # A cross-account bucket lists with its own account as the expected owner.
         "crossAccountOwner": run_case(
             source, [], [bucket("b", "team1/", default=True, defaultSyncDatabaseId="db1",

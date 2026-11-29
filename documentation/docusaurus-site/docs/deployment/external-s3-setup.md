@@ -206,8 +206,10 @@ With `autoCreateDatabases: true`, anyone who can write to the bucket can create 
 A new entry without `assetLayout` takes `{databaseId}/{assetId}`. Before it creates the registration, the deployment lists one object version under the prefix (`ListObjectVersions` with `MaxKeys` 1 and `ExpectedBucketOwner`). When the prefix holds any object, including a noncurrent version or a delete marker left by deleted files, the deployment fails with:
 
 ```
-Asset bucket registration <bucket> prefix <prefix> already holds objects, and no assetLayout is set for it. The default layout for a new registration is {databaseId}/{assetId}. Set assetLayout to "{assetId}" or "{databaseId}/{assetId}" on this entry in app.assetBuckets and deploy again.
+Asset bucket registration <bucket> prefix <prefix> already holds objects, and no assetLayout is set for it. The default layout for a new registration is {databaseId}/{assetId}. Set assetLayout to "{assetId}" or "{databaseId}/{assetId}" on this bucket's entry in app.assetBuckets.externalAssetBuckets and deploy again.
 ```
+
+For the bucket VAMS creates the message ends `Set app.assetBuckets.assetLayout to "{assetId}" or "{databaseId}/{assetId}" and deploy again.`
 
 No registration is written in that run. Set `assetLayout` on the entry:
 
