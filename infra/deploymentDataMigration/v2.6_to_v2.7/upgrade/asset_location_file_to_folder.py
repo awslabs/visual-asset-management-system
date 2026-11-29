@@ -137,8 +137,8 @@ RECORDS_LEFT_DETAIL = (
 # Why a resumed move stops at its copy target, and the way out: only an operator can tell whose the version is.
 MOVE_TARGET_TAKEN_DETAIL = (
     "the copy target holds a version the step did not write (written there since the move started), so the move "
-    "stops and the row stays pending. Save that version (download it, or copy it to a key outside the asset's "
-    "location), delete it at the target, and run the step again; then upload the saved file again as the newest "
+    "stops and the row stays pending. Save that version (download it, or copy it to a key no asset's location "
+    "holds), delete it at the target, and run the step again; then upload the saved file again as the newest "
     "version")
 
 # A user archived the moved file at its new key while the move was pending: the move keeps the archive.
