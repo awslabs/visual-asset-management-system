@@ -279,7 +279,8 @@ web/
     constants/uploadLimits.ts
     hooks/                  # usePageTitle.ts, useThemeSettings.ts,
                             #   useAssetPageAccess.ts (may the caller open an assets/asset page),
-                            #   useWebRouteAllowed.ts (does the POST /auth/routes decision allow a path)
+                            #   useWebRouteAllowed.ts (does the POST /auth/routes decision allow a path),
+                            #   useToastFocusReturn.ts (focus back to the page as a focused toast leaves; see 6.5)
     layout/navigationRegistry.ts  # The one navigation registry: core + add-on + custom, side/profile placement
     layout/Navigation.tsx   # Left sidebar navigation (side entries)
     layout/useProfileMenuItems.ts # Top-bar profile menu items (profile entries, current page checked, then Sign out)
@@ -875,7 +876,7 @@ outside a provider degrades to a logging no-op rather than throwing.
 **Announcement and focus (both renderers).** `ToastViewport` and the search `ToastManager` set
 `ariaRole` by type (`alert` for an error, `status` otherwise) and a `dismissLabel`. Cloudscape moves
 focus to an `alert` added while other toasts show, so both wrap the `Flashbar` with
-`hooks/useToastFocusReturn(ids)` (#1085), passing the ids they render. The hook notes the control
+`hooks/useToastFocusReturn(ids)`, passing the ids they render. The hook notes the control
 focused before focus entered the stack and the id of the focused toast (Cloudscape's `data-itemid`).
 In the render where that id leaves `ids` (its timer, a caller's `dismiss`/`dismissAll`, the cap), it
 returns focus to the control, also while other toasts stay and while Cloudscape's exit animation keeps
@@ -885,8 +886,8 @@ which takes focus only if it is focusable); the control is kept, so focus return
 toast leaves. A new toast renderer does the same.
 
 The asset page's `StatusMessage` is a Cloudscape `Alert`, which is not a live region, so it wraps the
-message in a `LiveRegion` (assertive for an error); a message that asks the user to act is shown
-without `autoDismiss`.
+message in a `LiveRegion` (assertive for an error) and names its close button; a message that asks the
+user to act is shown without `autoDismiss`.
 
 ---
 

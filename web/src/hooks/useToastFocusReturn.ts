@@ -18,7 +18,7 @@ const isFocusable = (element: HTMLElement | null): element is HTMLElement =>
     !!element && element.isConnected && element !== document.body && !element.matches(":disabled");
 
 /**
- * Keeps keyboard focus on the page when a toast that holds it leaves the stack (#1085).
+ * Keeps keyboard focus on the page when a toast that holds it leaves the stack.
  *
  * Cloudscape's Flashbar moves focus to a newly added `ariaRole: "alert"` item while other items are
  * showing. A toast stack removes its toasts on a timer, or when a caller dismisses one by id, and the
