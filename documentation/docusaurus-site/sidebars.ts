@@ -174,6 +174,7 @@ const sidebars: SidebarsConfig = {
                         "pipelines/zip-archive",
                         "pipelines/custom-pipelines",
                         "pipelines/migrating-pipelines-v25-to-v26",
+                        "pipelines/migrating-pipelines-v26-to-v27",
                     ],
                 },
                 {

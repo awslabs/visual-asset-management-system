@@ -1502,6 +1502,15 @@ write, including the latest/archived lifecycle of the item.
     the state's `videoSegmentSeconds` (0 = whole-file analysis only) / `contentChunking` (default `true`),
     which the media container reads from its payload with the same defaults.
 
+### **Contract Differences Between Releases** (mirrors `backendPipelines/CLAUDE.md`)
+
+The differences a pipeline, a fork or a script written for an earlier release can see (the input payload,
+`jobName`, retries, step validation, validation messages, execution statuses and fields, the Step Functions
+input) live in the porting guides, `documentation/docusaurus-site/docs/pipelines/migrating-pipelines-v25-to-v26.md`
+and `migrating-pipelines-v26-to-v27.md`, with a summary in `deployment/update-the-solution.md`. A change that
+alters any of them adds a line to the current porting guide and the update guide; steering describes the
+current contract only.
+
 ### **Pipeline Test Conventions**
 
 **A rule that must hold for EVERY pipeline goes in `backendPipelines/tests/`.** Pipelines are near-copies of one another, so a loose check spreads by copying — and a per-pipeline test structurally cannot catch that. `test_open_pipeline_extension_gates.py` is the worked example: it loads all eight `openPipeline.py` handlers by path and asserts each tests EXACT membership of its parsed `ALLOWED_INPUT_FILEEXTENSIONS` list, rather than `in` against the joined env string (which is substring containment — `.us` passes for `.usd,.usda`). When the test was written it covered seven pipelines: two had been fixed and five had not, with every per-pipeline suite green. The handler count is the `PIPELINES` tuple in that file (`grep -c '^    ("[A-Za-z0-9]*", "backendPipelines/' backendPipelines/tests/test_open_pipeline_extension_gates.py`).
@@ -3937,7 +3946,12 @@ where a `moto` table shape drifts from the real one without anything failing, an
 pytest never collects (no configuration, no `__init__.py`), so it decays silently. The repository-level
 contract for the scripts -- wrapper exit-status propagation, the README's IAM policy, the step names the
 upgrade guide documents -- lives in `infra/test/platform/migrationTooling.test.ts`; a new cross-cutting
-migration guarantee goes there. Guard: `infra/test/platform/migrationNoCommittedTests.test.ts`.
+migration guarantee goes there. A step's own read-only report logic can run against a fake table through a
+standard-library harness under `infra/test/platform/fixtures/` (`bucketReadConstraintsHarness.py`,
+`retirementConstraintReportHarness.py`), driven by a jest test beside `migrationTooling.test.ts`; the
+`systemPipelineRetirement` report also lists role and user constraints whose criteria name a retired
+pipeline id (`find_constraints_naming_retired_pipelines`; report only, nothing is repointed). Guard:
+`infra/test/platform/migrationNoCommittedTests.test.ts`.
 
 ## 📚 **Detailed Implementation Guide**
 

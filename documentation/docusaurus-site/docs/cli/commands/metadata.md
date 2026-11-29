@@ -438,7 +438,7 @@ vamscli metadata-schema create -d my-database -e fileMetadata -n "File fields" -
 ```
 
 :::note[Schema names are unique]
-A schema name is unique within its database and entity type. Creating a second schema with the same name, or renaming one to a name another schema of that database and entity type carries, fails with `Metadata schema '<name>' already exists for this database and entity type`.
+A schema name is unique within its database and entity type. Creating a second schema with the same name, or renaming one to a name another schema of that database and entity type carries, fails with `A metadata schema with this name already exists for this database and entity type`.
 :::
 
 :::note[File type restriction]
