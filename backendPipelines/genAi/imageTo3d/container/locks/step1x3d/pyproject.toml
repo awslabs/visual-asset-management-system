@@ -109,7 +109,6 @@ environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
 # trimesh 4.3.2 calls a manifold3d API that 3.x removed, so the manifold repair rung needs the shared floor; xatlas
 # 0.0.11 is the shared pin. The lock keeps the versions that end up installed.
 override-dependencies = [
-    "pillow==13.0.0",
     "trimesh==4.12.2",
     "xatlas==0.0.11",
 ]
@@ -282,7 +281,7 @@ constraint-dependencies = [
     "parso==0.8.7",
     "peft==0.15.1",
     "pexpect==4.9.0",
-    "pillow==13.0.0",
+    "pillow==10.3.0",
     "pip==26.3",
     "platformdirs==4.14.8",
     "plotly==7.1.0",

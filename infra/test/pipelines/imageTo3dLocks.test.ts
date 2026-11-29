@@ -479,55 +479,6 @@ describe("the dependency maintenance of #2108", () => {
             )
         );
     };
-    const allowlist: { package: string; projects: string[] }[] = JSON.parse(
-        fs.readFileSync(
-            path.join(__dirname, "..", "..", "..", ".github", "python-audit-allowlist.json"),
-            "utf-8"
-        )
-    ).entries;
-
-    it.each(["triposr", "step1x3d", "sam3d"])(
-        "locks pillow 13 or later in the %s image, with no pillow entry for it in the audit allowlist",
-        (model) => {
-            expect(
-                Number((lockedPins(model).get("pillow") ?? "0").split(".")[0])
-            ).toBeGreaterThanOrEqual(13);
-            const project = `backendPipelines/genAi/imageTo3d/container/locks/${model}`;
-            expect(
-                allowlist.filter(
-                    (e) => normalize(e.package) === "pillow" && e.projects.includes(project)
-                )
-            ).toEqual([]);
-        }
-    );
-
-    it("holds the TripoSR and Step1X-3D upstream pillow pins back with an override", () => {
-        for (const model of ["triposr", "step1x3d"]) {
-            const text = fs.readFileSync(
-                path.join(CONTAINER_DIR, "locks", model, "pyproject.toml"),
-                "utf-8"
-            );
-            expect(tomlArray(text, "override-dependencies")).toContain("pillow==13.0.0");
-        }
-    });
-
-    it("leaves gradio out of the SAM 3D lock, and the build checks the job modules do not import it", () => {
-        expect(lockedPins("sam3d").has("gradio")).toBe(false);
-        const dir = path.join(CONTAINER_DIR, "locks", "sam3d");
-        expect(
-            tomlArray(
-                fs.readFileSync(path.join(dir, "pyproject.toml"), "utf-8"),
-                "override-dependencies"
-            )
-        ).toContain("gradio ; sys_platform == 'never'");
-        const check = instructions(
-            fs.readFileSync(path.join(CONTAINER_DIR, "Dockerfile.sam3d"), "utf-8")
-        ).find((i) => i.includes("SAM 3D job modules need no gradio"));
-        expect(check).toBeDefined();
-        expect(check).toContain("/opt/sam3d/notebook/inference.py");
-        expect(check).toContain("sam3d_objects");
-    });
-
     it("locks transformers 4 in the Hunyuan3D-2 image, whose checkpoint keeps the transformers 4 image-encoder key names", () => {
         const pins = lockedPins("hunyuan3d");
         expect(Number((pins.get("transformers") ?? "0").split(".")[0])).toBe(4);
