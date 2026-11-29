@@ -20,7 +20,7 @@ import {
     listZipEntryNames,
     normalizePackagedPath,
 } from "./usdDependencyPaths";
-import { pathInAsset, readAssetLocationKey } from "../../core/assetPaths";
+import { dependencyDownloadKey, pathInAsset, readAssetLocationKey } from "../../core/assetPaths";
 import { ApiRefusalError, isApiRefusalError } from "../../core/streamFailure";
 import { fetchPresignedFile } from "../../core/presignedFetch";
 
@@ -795,7 +795,10 @@ const NeedleUSDViewerComponent: React.FC<ViewerPluginProps> = ({
                     {
                         databaseId,
                         assetId,
-                        key: fileKey,
+                        // A referenced file is named by its path in the asset (#2087).
+                        key: isMainFile
+                            ? fileKey
+                            : dependencyDownloadKey(fileKey, assetLocationKey),
                         assetVersionId: assetVersionId || undefined,
                         versionId:
                             !assetVersionId && versionId && isSingleFile ? versionId : undefined,

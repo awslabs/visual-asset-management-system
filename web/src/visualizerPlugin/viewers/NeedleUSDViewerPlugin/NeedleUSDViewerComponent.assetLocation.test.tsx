@@ -193,7 +193,7 @@ describe("NeedleUSDViewerComponent: references resolve against the asset's locat
         async (_label, folder, location, up) => {
             const keys = await load(`${folder}${SCENE}`, `${up}data/pot.usda`, location);
 
-            expect(keys).toEqual([`${folder}${SCENE}`, "data/pot.usda"]);
+            expect(keys).toEqual([`${folder}${SCENE}`, "/data/pot.usda"]);
             expect(storedIn("pot.usda")).toBe("/file_0/data");
             expect(fetchAsset).toHaveBeenCalledWith(
                 expect.objectContaining({ databaseId: "db-1", assetId: "asset-1" })
@@ -204,8 +204,21 @@ describe("NeedleUSDViewerComponent: references resolve against the asset's locat
     it("[control] resolves the same way at the root of an {assetId} registration", async () => {
         const keys = await load(`asset-1/models/${SCENE}`, "../../data/pot.usda", "asset-1/");
 
-        expect(keys).toEqual([`asset-1/models/${SCENE}`, "data/pot.usda"]);
+        expect(keys).toEqual([`asset-1/models/${SCENE}`, "/data/pot.usda"]);
         expect(storedIn("pot.usda")).toBe("/file_0/data");
+    });
+
+    it("requests a referenced file by its path in the asset, with its leading slash", async () => {
+        // The asset at team1/asset-1/ holds its own folder team1/asset-1/. Without the "/" the
+        // download route reads that path as the full key team1/asset-1/part.usda, another file.
+        const keys = await load(
+            `team1/asset-1/${SCENE}`,
+            "./team1/asset-1/part.usda",
+            "team1/asset-1/"
+        );
+
+        expect(keys).toEqual([`team1/asset-1/${SCENE}`, "/team1/asset-1/part.usda"]);
+        expect(storedIn("part.usda")).toBe("/file_0/team1/asset-1");
     });
 
     it("[control] a reference beside the file keeps naming a key of the asset when the asset cannot be read", async () => {
