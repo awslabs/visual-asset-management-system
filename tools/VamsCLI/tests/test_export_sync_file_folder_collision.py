@@ -207,7 +207,10 @@ class TestUnderAnotherCommand:
         message = json.loads(result.output)['error']
         assert "Cannot download both '/model.glb' and '/model.glb/model.glb'" in message
         assert '--flatten-downloads' not in message and '--organize-by-asset' not in message
-        assert hint_commands(message)[0][-6:] == ['-d', 'test-db', '-a', 'asset-1', '--file-key', '/model.glb']
+        # The download goes to the current directory, not to the combine's own working folder
+        download = ['vamscli', 'assets', 'download', '.', '-d', 'test-db', '-a', 'asset-1', '--file-key']
+        assert hint_commands(message) == [download + ['/model.glb'], download + ['/model.glb/', '--recursive']]
+        assert str(tmp_path) not in message
         assert manager.entered == 0
 
 

@@ -308,7 +308,9 @@ async def download_export_files(
             paths_by_asset.setdefault(asset_id, []).append(file['relativePath'])
         for asset in export_result.get('assets', []):
             database_of.setdefault(asset.get('assetid'), asset.get('databaseid') or '<database-id>')
-        download_to = str(local_path)
+        # Under another command the local path is that command's own working folder, so the commands name
+        # the current directory instead
+        download_to = '.' if nested else str(local_path)
         for asset_id, paths in paths_by_asset.items():
             def hint(file_path, folder, asset_id=asset_id):
                 download = (f"vamscli assets download {shlex.quote(download_to)} "
