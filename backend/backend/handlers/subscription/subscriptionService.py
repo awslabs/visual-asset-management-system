@@ -12,7 +12,12 @@ from handlers.auth import request_to_claims
 from common.auth.apiEvent import normalize_event
 from common.constants import STANDARD_JSON_RESPONSE
 from common.validators import validate, normalize_userid_array
-from common.subscriptionCaller import LIST_WRITE_REFUSED_MESSAGE, caller_user_id, self_only_refusal
+from common.subscriptionCaller import (
+    LIST_WRITE_REFUSED_MESSAGE,
+    caller_user_id,
+    refusal_audit_data,
+    self_only_refusal,
+)
 from models.common import VAMSGeneralErrorResponse
 from handlers.authz import CasbinEnforcer
 from common.dynamodb import get_asset_object_from_id, asset_authorization_object, batch_get_items
@@ -23,7 +28,7 @@ from common.commentSubscriptionKeys import (
     subscription_key,
 )
 from customLogging.logger import safeLogger
-from customLogging.auditLogging import audited_handler, log_action
+from customLogging.auditLogging import audited_handler, log_action, log_authorization
 from common.dynamodb import validate_pagination_info
 from common.snsTopicNames import asset_sns_topic_name
 from boto3.dynamodb.types import TypeDeserializer, TypeSerializer
@@ -515,6 +520,7 @@ def lambda_handler(event, context):
         # A subscriber list is never replaced or deleted as a whole, by any caller: each user
         # subscribes (POST) and unsubscribes (DELETE /unsubscribe) only themselves
         if httpMethod in ('PUT', 'DELETE'):
+            log_authorization(claims_and_roles, False, refusal_audit_data(httpMethod, "/subscriptions"))
             response['statusCode'] = 403
             response['body'] = json.dumps({"message": LIST_WRITE_REFUSED_MESSAGE})
             return response
@@ -580,6 +586,9 @@ def lambda_handler(event, context):
         refusal = self_only_refusal(body['subscribers'], claims_and_roles)
         if refusal:
             response['statusCode'], message = refusal
+            if response['statusCode'] == 403:
+                log_authorization(claims_and_roles, False, refusal_audit_data(
+                    httpMethod, "/subscriptions", body["databaseId"], body["entityId"]))
             response['body'] = json.dumps({"message": message})
             return response
 
@@ -599,6 +608,12 @@ def lambda_handler(event, context):
 
         if httpMethod == 'POST':
             return _log_subscription_write(event, "subscriptionCreate", create_subscription(body))
+        # PUT and DELETE are refused above for every caller. Their operations and audit actions
+        # stay wired behind that refusal, unreachable, for a later managed subscription path.
+        if httpMethod == 'PUT':
+            return _log_subscription_write(event, "subscriptionUpdate", update_subscription(body))
+        if httpMethod == 'DELETE':
+            return _log_subscription_write(event, "subscriptionDelete", delete_subscription(body))
         response['statusCode'] = 405
         response['body'] = json.dumps({"message": "Method not allowed"})
         return response

@@ -16,10 +16,10 @@ from common.validators import validate, normalize_userid_array
 from handlers.authz import CasbinEnforcer
 from common.dynamodb import get_asset_object_from_id, asset_authorization_object
 from common.commentSubscriptionKeys import subscription_audit_id, subscription_key
-from common.subscriptionCaller import self_only_refusal
+from common.subscriptionCaller import refusal_audit_data, self_only_refusal
 from models.common import VAMSGeneralErrorResponse
 from customLogging.logger import safeLogger
-from customLogging.auditLogging import audited_handler, log_action
+from customLogging.auditLogging import audited_handler, log_action, log_authorization
 
 claims_and_roles = {}
 logger = safeLogger(service="UnsubscriptionService")
@@ -242,6 +242,9 @@ def lambda_handler(event, context):
         refusal = self_only_refusal(body['subscribers'], claims_and_roles)
         if refusal:
             response['statusCode'], message = refusal
+            if response['statusCode'] == 403:
+                log_authorization(claims_and_roles, False, refusal_audit_data(
+                    httpMethod, "/unsubscribe", body["databaseId"], body["entityId"]))
             response['body'] = json.dumps({"message": message})
             return response
 

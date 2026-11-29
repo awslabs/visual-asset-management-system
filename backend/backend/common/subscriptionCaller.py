@@ -31,6 +31,18 @@ def is_caller(user_id, claims_and_roles):
     return caller is not None and isinstance(user_id, str) and normalize_userid(user_id) == caller
 
 
+def refusal_audit_data(method, route_path, database_id=None, entity_id=None):
+    """The `log_authorization` custom data for a refusal under this rule, in the `{action, obj}`
+    shape a refused Casbin check records. A 403 the handler answers itself has no Casbin record, and
+    the audited handler does not record a 403 as a failed action, so the handler records this one."""
+    obj = {"object__type": "subscription", "route__path": route_path}
+    if database_id:
+        obj["databaseId"] = database_id
+    if entity_id:
+        obj["entityId"] = entity_id
+    return {"action": method, "obj": obj}
+
+
 def self_only_refusal(subscribers, claims_and_roles):
     """(statusCode, message) when `subscribers` is anything but the caller alone, else None.
 

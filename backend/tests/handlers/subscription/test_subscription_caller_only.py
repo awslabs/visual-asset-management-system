@@ -87,6 +87,7 @@ def aws(monkeypatch):
             assets.put_item(Item={"databaseId": DB, "assetId": asset_id, "assetName": f"{asset_id} name"})
 
         reads = []
+        denials = []
 
         def lookup(database_id, asset_id, include_archived=False):
             reads.append((database_id, asset_id))
@@ -105,6 +106,10 @@ def aws(monkeypatch):
             monkeypatch.setattr(module, "asset_authorization_object", real_dynamodb.asset_authorization_object,
                                 raising=False)
             monkeypatch.setattr(module, "log_action", lambda *args, **kwargs: None)
+            # raising=False: installed whether or not the module imported the helper
+            monkeypatch.setattr(module, "log_authorization",
+                                lambda claims, authorized, data=None: denials.append((authorized, data)),
+                                raising=False)
         for module in (svc, unsub_svc):
             monkeypatch.setattr(module, "dynamodb_client", client)
             monkeypatch.setattr(module, "sns_client", sns)
@@ -112,7 +117,7 @@ def aws(monkeypatch):
         monkeypatch.setattr(svc, "user_table_name", USERS)
         monkeypatch.setattr(svc, "batch_get_items", real_dynamodb.batch_get_items, raising=False)
         monkeypatch.setattr(svc, "validate_pagination_info", lambda params: None)
-        yield {"subscriptions": resource.Table(SUBSCRIPTIONS), "reads": reads}
+        yield {"subscriptions": resource.Table(SUBSCRIPTIONS), "reads": reads, "denials": denials}
 
 
 def _body(subscribers=(ALICE,), asset_id=ASSET_ID):
@@ -251,6 +256,32 @@ class TestTheListIsNeverReplacedOrDeleted:
         assert _answer(response) == (403, LIST_REFUSED)
         assert _subscribers(aws) == [ALICE, BOB]
         assert aws["reads"] == []
+
+
+@pytest.mark.unit
+class TestEachRefusalIsAudited:
+    """A 403 the handler answers itself writes a denied authorization record, as a refused Casbin
+    check does; a 400 (a malformed request) writes none."""
+
+    @pytest.mark.parametrize("call, path", [
+        pytest.param(lambda: _subscribe((BOB,)), "/subscriptions", id="POST-subscriptions"),
+        pytest.param(lambda: _unsubscribe((BOB,)), "/unsubscribe", id="DELETE-unsubscribe"),
+        pytest.param(lambda: _check(BOB), "/check-subscription", id="check"),
+    ])
+    def test_another_user_is_recorded_as_denied(self, aws, call, path):
+        assert call()["statusCode"] == 403
+        assert aws["denials"] == [(False, {"action": "DELETE" if path == "/unsubscribe" else "POST", "obj": {
+            "object__type": "subscription", "route__path": path, "databaseId": DB, "entityId": ASSET_ID}})]
+
+    @pytest.mark.parametrize("method", ["PUT", "DELETE"])
+    def test_a_list_write_is_recorded_as_denied(self, aws, method):
+        assert svc.lambda_handler(_event(method, "/subscriptions"), None)["statusCode"] == 403
+        assert aws["denials"] == [(False, {"action": method, "obj": {
+            "object__type": "subscription", "route__path": "/subscriptions"}})]
+
+    def test_two_subscribers_record_no_denial(self, aws):
+        assert _subscribe((ALICE, BOB))["statusCode"] == 400
+        assert aws["denials"] == []
 
 
 @pytest.mark.unit
