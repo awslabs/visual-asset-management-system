@@ -28,7 +28,6 @@ asset's own bucket, resolved independently by the end-state process-output lambd
 """
 
 import contextvars
-import copy
 import hashlib
 import json
 import os
@@ -2683,12 +2682,17 @@ def _stop_started_execution(workflow_execution_arn):
 class _DeploymentRefusal:
     """A trigger launch refused because the workflow's state machine could not be brought up to date.
     Shaped like el.ExecutionLockConflict for _record_skipped_launch, with no blocking run: the skip
-    record is keyed on the workflow and the refusal's reason, so repeated launches refused for one
-    reason land on one record and a different reason starts its own."""
+    record is keyed on the workflow, the launch's input assets and the refusal's reason. Repeated
+    uploads into one asset refused for one reason land on one record, as a perAsset lock conflict's
+    do; an upload into another asset, or a different reason, starts its own record, so each record's
+    read check and re-run cover only the assets of its own uploads."""
     scope = "deployment"
 
-    def __init__(self, workflow, message):
-        self.lock_key = f"deployment|{workflow.get('databaseId', '')}:{workflow.get('workflowId', '')}"
+    def __init__(self, workflow, message, selected_inputs=()):
+        assets = ",".join(sorted({f"{item.get('databaseId', '')}:{item.get('assetId', '')}"
+                                  for item in selected_inputs or ()}))
+        self.lock_key = (f"deployment|{workflow.get('databaseId', '')}:"
+                         f"{workflow.get('workflowId', '')}|{assets}")
         self.holder_execution_id = ""
         self.record_key = hashlib.sha256((message or "").encode("utf-8")).hexdigest()[:32]
         self.message = message
@@ -2733,13 +2737,15 @@ def _record_skipped_launch(workflow, conflict, selected_inputs, asset_records,
 
     The main row is what lists and details read, so it appears only once the rows its read check is
     evaluated over exist. A failure before step 3 writes no main row: the refusal is logged, uncounted,
-    and the caller answers the same 400. No pipeline or lock row is written.
+    and the caller answers the same 400 (409 for a deployment refusal). No pipeline or lock row is
+    written.
 
-    Best-effort and never raises: the caller answers the same 400 whatever happens here, so the trigger
-    dispatcher and every client keep the contract they had. A conflict whose holder is unknown names no
-    run to aggregate on, so nothing is recorded for it."""
+    Best-effort and never raises: the caller answers the same 400 (or 409) whatever happens here, so
+    the trigger dispatcher and every client keep the contract they had. A lock conflict whose holder is
+    unknown names no run to aggregate on, so nothing is recorded for it."""
     holder = conflict.holder_execution_id or ""
     record_key = holder or getattr(conflict, "record_key", "")
+    refused_by = f"blocked by execution {holder}" if holder else f"refused ({conflict.scope})"
     if not record_key:
         logger.info(f"Lock conflict on {conflict.lock_key} names no holder; no skip record written")
         return ""
@@ -2810,7 +2816,7 @@ def _record_skipped_launch(workflow, conflict, selected_inputs, asset_records,
             logger.info(f"Skip record {skip_id} has listed its maximum of refusals; this one is only "
                         f"counted")
     except Exception as error:
-        logger.exception(f"Could not write the rows of the skipped trigger launch blocked by {holder}; "
+        logger.exception(f"Could not write the rows of the skipped trigger launch {refused_by}; "
                          f"no record was written for this refusal: {error}")
         return ""
 
@@ -2827,10 +2833,10 @@ def _record_skipped_launch(workflow, conflict, selected_inputs, asset_records,
         row = dynamodb.Table(workflow_execution_database_v2).update_item(**update).get(
             "Attributes", {}) or {}
         logger.info(f"Recorded skipped trigger launch on skip record {skip_id} (refusal "
-                    f"{er.stored_int(row.get('skippedLaunchCount'))}) blocked by execution {holder}")
+                    f"{er.stored_int(row.get('skippedLaunchCount'))}) {refused_by}")
         return skip_id
     except Exception as error:
-        logger.exception(f"Could not count the skipped trigger launch blocked by {holder}: {error}")
+        logger.exception(f"Could not count the skipped trigger launch {refused_by}: {error}")
         return ""
 
 
@@ -3076,24 +3082,22 @@ def _persist_execution_records(execution_id, workflow_arn, workflow_execution_ar
 #######################
 
 def _executing_request_context(event):
-    """The request context the execution input carries to the end-state step: the launching request's
-    API Gateway `requestContext` whole, as v2.6.7 sent it (account, stage, identity, authorizer and the
-    rest), so a pipeline or fork that reads the raw execution input keeps working. The end-state step
-    resolves the executing user's claims from `authorizer` and overwrites `http.path` / `http.method`.
-    Execution logs are redacted for client details when VAMS returns them (common.logRedaction).
+    """The request context the execution input carries to the end-state step: the `authorizer`
+    object whole, which the output write-back's claims resolution reads, and an `http` object with
+    the request's method and path. The caller's `identity` block and the other API Gateway request
+    fields are left out, since the execution input is written to the execution's logs.
 
     A REST (v1) event carries method and path at the top level until normalize_event adds the
     v2-style `http` block, so those are the fallback. A launch with no authorizer (a trigger
-    dispatch) carries no `authorizer` key. The result is a copy, so the write-back's edits to `http`
-    never reach the caller's event."""
+    dispatch) carries no `authorizer` key."""
     request_context = event.get("requestContext") or {}
-    executing_context = copy.deepcopy(request_context) if isinstance(request_context, dict) else {}
-    http = executing_context.get("http") if isinstance(executing_context.get("http"), dict) else {}
-    executing_context["http"] = {
-        **http,
+    http = request_context.get("http") if isinstance(request_context.get("http"), dict) else {}
+    executing_context = {"http": {
         "method": http.get("method") or event.get("httpMethod"),
         "path": http.get("path") or event.get("path"),
-    }
+    }}
+    if "authorizer" in request_context:
+        executing_context["authorizer"] = request_context["authorizer"]
     return executing_context
 
 
@@ -3146,6 +3150,9 @@ def execute_workflow(event, workflow_database_id, workflow_id, request_model):
             return err
         # A fileUpload trigger launch has nobody waiting on its answer, so the refusal is recorded as a
         # visible execution once the inputs are resolved (step 5), then answered with this same 409.
+        # A launch that fails a check before then (an input asset deleted or not readable, the
+        # workflow's file-count rule) answers that check's 400/403/404 instead and records nothing,
+        # as the same launch would on an up-to-date workflow.
         deferred_deployment_refusal = err
 
     # The ASL's uuid-prefixed job names are only recoverable from the workflow record's jobNames; a
@@ -3279,7 +3286,8 @@ def execute_workflow(event, workflow_database_id, workflow_id, request_model):
 
     if deferred_deployment_refusal:
         _record_skipped_launch(
-            workflow, _DeploymentRefusal(workflow, _refusal_message(deferred_deployment_refusal)),
+            workflow, _DeploymentRefusal(workflow, _refusal_message(deferred_deployment_refusal),
+                                         selected_inputs),
             selected_inputs, asset_records, output_location_type=output_location_type,
             output_asset_id=output_asset_id, output_database_id=output_database_id,
             output_extension=request_model.outputFileBaseExecutionPathExtension,

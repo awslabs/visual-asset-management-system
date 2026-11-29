@@ -4,7 +4,8 @@
 """A fileUpload trigger launch refused because the workflow's state machine could not be brought up to
 date (the lazy redeploy of a pre-2.7 workflow, or a pipeline refresh, failed) is recorded as a SKIPPED
 execution with the reason, instead of only a dispatcher log line. The caller still gets the retryable
-409, a manual launch records nothing, and records for one workflow and reason aggregate."""
+409, a manual launch records nothing, and records for one workflow, input asset and reason aggregate.
+A launch that fails one of its other checks first answers that check and records nothing."""
 
 import json
 from unittest.mock import patch
@@ -18,6 +19,8 @@ from tests.handlers.workflows.test_execute_per_input_file_version_lock import ( 
     _LockTable, _run,
 )
 from backend.backend.models.common import general_error  # noqa: E402
+
+EXEC_MOD_RESOLVE = f"{EXEC_MOD}._resolve_and_authorize_assets"
 
 REASON = "Unsupported pipeline execution type: Bogus"
 
@@ -60,6 +63,32 @@ class TestTriggerLaunchRefusedForItsDeployment:
             _launch(main, inputs, config)
             ids.append(main.updates[0]["Key"]["workflowExecutionId"])
         assert ids[0] == ids[1]
+
+    def test_uploads_into_two_assets_land_on_two_records(self):
+        # Each record's read check and re-run cover only the assets of its own uploads, as for a
+        # perAsset lock conflict, so an upload in another asset or database never joins it.
+        ids, assets = [], []
+        for database_id, asset_id in (("db1", "a1"), ("db2", "b9")):
+            main, inputs, config = _MainTable(), _InputsTable(), _ConfigTable()
+            body = dict(ONE_FILE, inputFiles=[
+                {"databaseId": database_id, "assetId": asset_id, "relativeFileKey": "/f.glb"}])
+            _launch(main, inputs, config, event=_cross_call_event(body))
+            ids.append(main.updates[0]["Key"]["workflowExecutionId"])
+            assets.append({(row["databaseId"], row["assetId"]) for row in inputs.puts})
+        assert ids[0] != ids[1]
+        assert assets == [{("db1", "a1")}, {("db2", "b9")}]
+
+    @pytest.mark.parametrize("status", [400, 403, 404])
+    def test_a_launch_failing_its_input_checks_answers_that_check_and_records_nothing(self, status):
+        # The refusal waits until the inputs are resolved and authorized (step 5); a deleted, denied or
+        # invalid input answers that check, as the same launch would on an up-to-date workflow.
+        main, inputs, config = _MainTable(), _InputsTable(), _ConfigTable()
+        failed = general_error(status_code=status, body={"message": "input check"}, event={})
+        with patch(EXEC_MOD_RESOLVE, return_value=(failed, {}, None, None)):
+            response, sfn, _log, _stop = _launch(main, inputs, config)
+        assert response["statusCode"] == status
+        sfn.start_execution.assert_not_called()
+        assert main.updates == [] and inputs.puts == [] and config.puts == []
 
     def test_a_manual_launch_is_refused_and_records_nothing(self):
         main, inputs, config = _MainTable(), _InputsTable(), _ConfigTable()

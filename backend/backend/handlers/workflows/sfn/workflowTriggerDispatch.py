@@ -299,11 +299,12 @@ def _invoke_execute(workflow_database_id, workflow_id, body):
                 f"{conflict}")
             return False
         # A 409 is a launch refused because the workflow's state machine could not be brought up to
-        # date. executeWorkflow records it as a SKIPPED execution carrying the reason, so it shows in
-        # the executions lists; the next upload retries the redeploy.
+        # date (or no longer exists). executeWorkflow records a redeploy refusal as a SKIPPED
+        # execution carrying the reason when it can, so it shows in the executions lists; the next
+        # upload retries the redeploy.
         logger.warning(
             f"fileUpload trigger for workflow {workflow_database_id}:{workflow_id} returned "
-            f"status {status_code}" + (" (recorded as a skipped execution with the reason)"
+            f"status {status_code}" + (" (a skipped execution is recorded when possible)"
                                        if status_code == 409 else ""))
         return False
     except Exception as e:
