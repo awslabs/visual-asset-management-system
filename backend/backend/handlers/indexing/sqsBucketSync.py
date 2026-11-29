@@ -1026,6 +1026,10 @@ def lookup_databases(bucket_id: str) -> List[Dict]:
         logger.exception(f"Error looking up databases: {e}")
         return []
 
+# The description of a database bucket sync creates: users who can read the database see it, so it names no registration id
+AUTO_CREATED_DATABASE_DESCRIPTION = "Created by bucket sync"
+
+
 def create_new_database(bucket_id: str, database_id: str) -> Optional[str]:
     """
     Create a new database
@@ -1041,7 +1045,7 @@ def create_new_database(bucket_id: str, database_id: str) -> Optional[str]:
         # Create database request model
         request_model = CreateDatabaseRequestModel(
             databaseId=database_id,
-            description=f"Auto-created database for bucket {bucket_id}",
+            description=AUTO_CREATED_DATABASE_DESCRIPTION,
             defaultBucketId=bucket_id
         )
         
@@ -1051,7 +1055,7 @@ def create_new_database(bucket_id: str, database_id: str) -> Optional[str]:
         # Add the new database to the cache by databaseId
         new_db = {
             'databaseId': database_id,
-            'description': f"Auto-created database for bucket {bucket_id}",
+            'description': AUTO_CREATED_DATABASE_DESCRIPTION,
             'defaultBucketId': bucket_id
         }
         cache_key = f"database:{database_id}"
