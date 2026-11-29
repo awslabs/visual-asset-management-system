@@ -323,10 +323,21 @@ def _read_document(key: str) -> Optional[Dict[str, Any]]:
     return parsed if isinstance(parsed, dict) else {}
 
 
+def _item_file_path(file_path: Any) -> str:
+    """The path a vector item is stored under: the event's `filePath` with a leading slash added only when
+    it has none. One leading slash marks a path in the asset, so `//x` is the path of the key with an empty
+    segment right after the asset's location (`A1//x`) and `/x` the path of `A1/x`: two files, each with
+    its own item key. Stripping every leading slash, as this did, filed the `//x` item under `/x`'s key, so
+    one overwrote the other's embedding and a search hit for either pointed at the other (#2022). The same
+    rule as `common.workflows.executionRecords.normalize_file_key`."""
+    file_path = str(file_path or '')
+    return file_path if file_path.startswith('/') else '/' + file_path
+
+
 def _document_already_consumed(detail: Dict[str, Any]) -> bool:
     """Whether the vector item an event's document becomes is already written: the key is built from the
     Detail alone (its segment key, else the whole-file item), since the document itself is gone."""
-    file_path = '/' + str(detail['filePath']).lstrip('/')
+    file_path = _item_file_path(detail['filePath'])
     try:
         sort_key = build_vector_file_version_key(
             file_path, str(detail.get('versionId') or 'null'), str(detail.get('segmentKey') or ''))
@@ -425,7 +436,7 @@ def handle_embedding_ready(detail: Dict[str, Any]) -> Outcome:
 
     database_id = str(detail['databaseId'])
     asset_id = str(detail['assetId'])
-    file_path = '/' + str(detail['filePath']).lstrip('/')
+    file_path = _item_file_path(detail['filePath'])
     version_id = str(detail['versionId'] or 'null')
     try:
         sort_key = build_vector_file_version_key(file_path, version_id, segment['segmentKey'])
