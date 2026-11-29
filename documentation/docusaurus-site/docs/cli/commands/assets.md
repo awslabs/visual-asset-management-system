@@ -254,6 +254,8 @@ vamscli assets download /local/path -d my-db -a my-asset --file-key "/a.txt/" --
 
 An asset converted from a single file by the v2.6 to v2.7 upgrade step `assetLocationFileToFolder` holds such a pair when its file had a companion folder (`/model.glb` and `/model.glb/...`). With `--flatten-download-tree` every file goes into one folder, so this check does not apply.
 
+With `--json-output`, `total_size` is the number of bytes written to disk by the downloads that completed, and `total_size_formatted` is the same figure for display. It is not the planned total: a file that failed adds nothing, so a partial transfer reports less than the sum of the file sizes, and a single `--file-key` or preview download reports its own size. Compare it with the expected size only after `overall_success` is `true`.
+
 ---
 
 ## assets export
