@@ -23,9 +23,11 @@ its companion folder ``K/``. Each asset is planned, then converted only when its
   version in order, into the companion folder (``K/{name}``, ``K/{name}.previewFile.{ext}``), the originals
   get a delete marker (never a version delete), and the location becomes ``K/``. Every path stays the same;
   the S3 version ids in the version records are rewritten. The file's S3 key changes, so a tool that reads
-  the old key no longer finds it there.
+  the old key no longer finds it there. Refused when the file lies inside another asset's location (an
+  ancestor folder asset, or a file asset whose companion folder holds it): such an asset stays single-file.
 - ``include-siblings`` (opt-in, per asset, from the resolutions file): as ``in-place``, but the other files
-  in ``P`` join the asset. Allowed only when no other asset's location holds a key under ``P``.
+  in ``P`` join the asset. Allowed only when no other asset's location holds a key under ``P``, an ancestor
+  folder asset of ``P`` included: such an asset stays single-file.
 
 Every other layout is refused and reported with its reason, and the row is left unchanged. A dry run (the
 default) writes nothing. A real run marks each converted row with ``assetLocationConversion`` (``from``,
@@ -110,6 +112,15 @@ FAILURE_OUTCOMES = ('folder-keys-pending', 'unreadable', 'changed', 'record-clas
                     'pending')
 
 SAMPLE_LIMIT = 20
+
+# A move of a file that lies inside another asset's location (an ancestor folder asset, or a file asset whose
+# companion folder holds it) is refused; such an asset stays a single-file asset.
+MOVE_ENCLOSED_DETAIL = ("another asset's location holds the file; the asset stays a single-file asset "
+                        "(see issue #2111)")
+
+# The same for include-siblings: the folder's other files lie inside another asset's location.
+SIBLINGS_ENCLOSED_DETAIL = ("another asset's location holds the folder's other files; the asset stays a single-file "
+                            "asset (see issue #2111)")
 
 # Why a resumed conversion leaves the records at an old path, and the way out: they may be the companion file's or
 # the new file's, which only an operator can tell.
@@ -636,7 +647,7 @@ def _others(context: Context, bucket: str, candidate: Candidate, text: str) -> I
 def _encloses(location: str, key: str) -> bool:
     """Whether ``location`` is a stored location that ``key`` lies inside: a folder that ``key`` starts with,
     or a single file whose companion folder ``key`` is in. The asset at ``key`` is nested in such a location
-    already, and stays nested in it after the conversion."""
+    already. An in-place conversion keeps it nested there; a move of such a file is refused."""
     return key.startswith(location) if location.endswith('/') else key.startswith(location + '/')
 
 
@@ -792,11 +803,15 @@ def _plan_include_siblings(s3_client, context: Context, candidate: Candidate, bu
         samples, count = _sample(others)
         return Plan('include-siblings-blocked', target=parent, samples=tuple(samples), sample_count=count,
                     detail='other file-located assets are in the same folder')
-    equal, _, conflicting = _conflicts(context, bucket, candidate, parent)
+    equal, ancestors, conflicting = _conflicts(context, bucket, candidate, parent)
     if equal or conflicting:
         samples, count = _sample(equal + conflicting)
         return Plan('include-siblings-blocked', target=parent, samples=tuple(samples), sample_count=count,
                     detail='another asset location holds keys in the folder')
+    if ancestors and siblings:
+        samples, count = _sample(ancestors)
+        return Plan('include-siblings-blocked', target=parent, samples=tuple(samples), sample_count=count,
+                    detail=SIBLINGS_ENCLOSED_DETAIL)
     keys = keys_with_versions(s3_client, bucket, parent)
     moves = path_map(key, parent, iter(keys))
     collisions = path_collisions(parent, moves, keys)
@@ -821,6 +836,9 @@ def _plan_move(s3_client, context: Context, candidate: Candidate, bucket: str) -
 
     if candidate.database_id.endswith(ARCHIVED_SUFFIX):
         return blocked('the asset is archived; unarchive it first')
+    enclosing = sorted({loc for loc in _others(context, bucket, candidate, key) if _encloses(loc, key)})
+    if enclosing:
+        return blocked(MOVE_ENCLOSED_DETAIL, enclosing)
     if s3_client.get_bucket_versioning(Bucket=bucket).get('Status') != 'Enabled':
         return blocked('S3 Versioning is not enabled on the bucket')
     sources = [e for source in own_files(s3_client, bucket, key) for e in exact_versions(s3_client, bucket, source)]
@@ -843,10 +861,7 @@ def _plan_move(s3_client, context: Context, candidate: Candidate, bucket: str) -
     equal, _, _ = _conflicts(context, bucket, candidate, target)
     if equal:
         return blocked('another asset is stored at the companion folder', equal)
-    # A location the file already lies inside (an ancestor folder asset, or a file asset whose companion folder
-    # holds it) also holds the target; the moved asset stays nested in it, as the file is now.
-    holders = [loc for loc in _others(context, bucket, candidate, moved)
-               if locations_share_key(moved, loc) and not _encloses(loc, key)]
+    holders = [loc for loc in _others(context, bucket, candidate, moved) if locations_share_key(moved, loc)]
     if holders:
         return blocked('another asset location holds the target key', holders)
     archived = tuple(source for source in own_files(s3_client, bucket, key)
