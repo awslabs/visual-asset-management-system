@@ -385,7 +385,9 @@ DEFAULT_TIMEOUT = 30
 # still ends rather than hanging the command forever.
 DEFAULT_READ_TIMEOUT = 310
 MAX_AUTH_RETRIES = 3
-MINIMUM_API_VERSION = "2.2"
+# The oldest VAMS API this CLI supports. 2.7 moved the comment and subscription routes to database-scoped
+# paths with no alias, so a 2.6.x API cannot serve this CLI's comment, subscription and upload-status calls.
+MINIMUM_API_VERSION = "2.7"
 API_LOGIN_PROFILE = "/auth/loginProfile"
 API_SECURE_CONFIG = "/secure-config"
 
