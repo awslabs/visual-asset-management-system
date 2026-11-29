@@ -1,0 +1,278 @@
+#  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+#  SPDX-License-Identifier: Apache-2.0
+
+"""Every subscription route acts only for the calling user, administrators included.
+
+* ``POST /subscriptions`` and ``DELETE /unsubscribe`` take exactly one subscriber, the caller: two
+  subscribers answer 400 and another user answers 403, before the asset is read. Both need GET on the
+  asset, so a caller who can only read the asset subscribes and unsubscribes itself.
+* ``POST /check-subscription`` answers 403 for any user ID but the caller's.
+* ``PUT`` and ``DELETE /subscriptions`` answer 403 for every caller, ahead of the body check.
+* ``GET /subscriptions`` returns only the rows that list the caller, each with the caller as its one
+  subscriber.
+
+The three handlers run against moto tables of the deployed shape and a moto SNS. The Tier 2 stand-in
+records the action of each asset check.
+"""
+
+import json
+
+import boto3
+import pytest
+from moto import mock_aws
+
+from backend.backend.common import dynamodb as real_dynamodb
+from backend.backend.handlers.subscription import checkSubscriptionService as check_svc
+from backend.backend.handlers.subscription import subscriptionService as svc
+from backend.backend.handlers.subscription import unsubscribeService as unsub_svc
+
+REGION = "us-east-1"
+SUBSCRIPTIONS = "subscriptionsStorageTableV2"
+ASSETS = "assetStorageTable"
+USERS = "userStorageTable"
+DB = "database-a"
+ASSET_ID = "xasset-1"
+OTHER_ASSET_ID = "xasset-2"
+EVENT = "Asset Version Change"
+SORT_KEY = "entityName:databaseId:entityId"
+ALICE, BOB, CAROL = "alice@example.com", "bob@example.com", "carol@example.com"
+LIST_REFUSED = ("Subscriber lists cannot be edited or deleted. "
+                "Each user subscribes and unsubscribes themselves.")
+
+
+class _Enforcer:
+    """Tier 1 allows; Tier 2 allows the actions in `actions` and records each one asked for."""
+
+    actions = {"GET", "POST"}
+    asked = []
+
+    def __init__(self, claims_and_roles):
+        pass
+
+    def enforceAPI(self, event):
+        return True
+
+    def enforce(self, obj, action=None):
+        _Enforcer.asked.append(action)
+        return action in _Enforcer.actions
+
+
+class _Caller:
+    user_id = ALICE
+
+
+@pytest.fixture
+def aws(monkeypatch):
+    with mock_aws():
+        resource = boto3.resource("dynamodb", region_name=REGION)
+        client = boto3.client("dynamodb", region_name=REGION)
+        sns = boto3.client("sns", region_name=REGION)
+        resource.create_table(
+            TableName=SUBSCRIPTIONS, BillingMode="PAY_PER_REQUEST",
+            KeySchema=[{"AttributeName": "eventName", "KeyType": "HASH"},
+                       {"AttributeName": SORT_KEY, "KeyType": "RANGE"}],
+            AttributeDefinitions=[{"AttributeName": "eventName", "AttributeType": "S"},
+                                  {"AttributeName": SORT_KEY, "AttributeType": "S"}])
+        assets = resource.create_table(
+            TableName=ASSETS, BillingMode="PAY_PER_REQUEST",
+            KeySchema=[{"AttributeName": "databaseId", "KeyType": "HASH"},
+                       {"AttributeName": "assetId", "KeyType": "RANGE"}],
+            AttributeDefinitions=[{"AttributeName": "databaseId", "AttributeType": "S"},
+                                  {"AttributeName": "assetId", "AttributeType": "S"}])
+        resource.create_table(
+            TableName=USERS, BillingMode="PAY_PER_REQUEST",
+            KeySchema=[{"AttributeName": "userId", "KeyType": "HASH"}],
+            AttributeDefinitions=[{"AttributeName": "userId", "AttributeType": "S"}])
+        for asset_id in (ASSET_ID, OTHER_ASSET_ID):
+            assets.put_item(Item={"databaseId": DB, "assetId": asset_id, "assetName": f"{asset_id} name"})
+
+        reads = []
+
+        def lookup(database_id, asset_id, include_archived=False):
+            reads.append((database_id, asset_id))
+            row = real_dynamodb.get_asset_record(assets, database_id, asset_id, include_archived)
+            return {**row, "object__type": "asset"} if row else None
+
+        _Enforcer.actions = {"GET", "POST"}
+        _Enforcer.asked = []
+        _Caller.user_id = ALICE
+        for module in (svc, check_svc, unsub_svc):
+            monkeypatch.setattr(module, "dynamodb", resource)
+            monkeypatch.setattr(module, "subscription_table_name", SUBSCRIPTIONS)
+            monkeypatch.setattr(module, "request_to_claims", lambda event: {"tokens": [_Caller.user_id]})
+            monkeypatch.setattr(module, "CasbinEnforcer", _Enforcer)
+            monkeypatch.setattr(module, "get_asset_object_from_id", lookup)
+            monkeypatch.setattr(module, "asset_authorization_object", real_dynamodb.asset_authorization_object,
+                                raising=False)
+            monkeypatch.setattr(module, "log_action", lambda *args, **kwargs: None)
+        for module in (svc, unsub_svc):
+            monkeypatch.setattr(module, "dynamodb_client", client)
+            monkeypatch.setattr(module, "sns_client", sns)
+            monkeypatch.setattr(module, "asset_table_name", ASSETS)
+        monkeypatch.setattr(svc, "user_table_name", USERS)
+        monkeypatch.setattr(svc, "batch_get_items", real_dynamodb.batch_get_items, raising=False)
+        monkeypatch.setattr(svc, "validate_pagination_info", lambda params: None)
+        yield {"subscriptions": resource.Table(SUBSCRIPTIONS), "reads": reads}
+
+
+def _body(subscribers=(ALICE,), asset_id=ASSET_ID):
+    return {"eventName": EVENT, "entityName": "Asset", "entityId": asset_id, "databaseId": DB,
+            "subscribers": list(subscribers)}
+
+
+def _event(method, path, body=None):
+    event = {"requestContext": {"http": {"method": method, "path": path}},
+             "queryStringParameters": {"maxItems": "100", "pageSize": "100", "startingToken": None}}
+    if body is not None:
+        event["body"] = json.dumps(body)
+    return event
+
+
+def _answer(response):
+    return response["statusCode"], json.loads(response["body"])["message"]
+
+
+def _subscribe(subscribers=(ALICE,), asset_id=ASSET_ID):
+    return svc.lambda_handler(_event("POST", "/subscriptions", _body(subscribers, asset_id)), None)
+
+
+def _unsubscribe(subscribers=(ALICE,)):
+    return unsub_svc.lambda_handler(_event("DELETE", "/unsubscribe", _body(subscribers)), None)
+
+
+def _check(user_id):
+    return check_svc.lambda_handler(_event("POST", "/check-subscription", {
+        "userId": user_id, "assetId": ASSET_ID, "databaseId": DB}), None)
+
+
+def _list():
+    response = svc.lambda_handler(_event("GET", "/subscriptions"), None)
+    assert response["statusCode"] == 200, response["body"]
+    return json.loads(response["body"])["message"]["Items"]
+
+
+def _subscribers(aws, asset_id=ASSET_ID):
+    row = aws["subscriptions"].get_item(Key={"eventName": EVENT, SORT_KEY: f"Asset:{DB}:{asset_id}"}).get("Item")
+    return None if row is None else row["subscribers"]
+
+
+def _seed_row(aws, subscribers, asset_id=ASSET_ID):
+    """A stored row naming several users, as an earlier release could write."""
+    aws["subscriptions"].put_item(Item={"eventName": EVENT, SORT_KEY: f"Asset:{DB}:{asset_id}",
+                                        "entityName": "Asset", "databaseId": DB, "entityId": asset_id,
+                                        "subscribers": list(subscribers)})
+
+
+WRITE_CALLS = [
+    pytest.param(_subscribe, id="POST-subscriptions"),
+    pytest.param(_unsubscribe, id="DELETE-unsubscribe"),
+]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("call", WRITE_CALLS)
+class TestAWriteNamesOnlyTheCaller:
+    def test_another_users_id_is_403_before_the_asset_read(self, aws, call):
+        _seed_row(aws, [BOB])
+        assert _answer(call((BOB,))) == (403, "You can only subscribe or unsubscribe your own user ID.")
+        assert aws["reads"] == [] and _Enforcer.asked == []
+        assert _subscribers(aws) == [BOB]
+
+    @pytest.mark.parametrize("subscribers", [(ALICE, BOB), (BOB, CAROL), (ALICE, ALICE)],
+                             ids=["caller-and-another", "two-others", "caller-twice"])
+    def test_two_subscribers_is_400_before_the_asset_read(self, aws, call, subscribers):
+        _seed_row(aws, [BOB, CAROL])
+        assert _answer(call(subscribers)) == (400, "Exactly one subscriber is accepted: your own user ID.")
+        assert aws["reads"] == [] and _Enforcer.asked == []
+        assert _subscribers(aws) == [BOB, CAROL]
+
+    def test_an_administrator_is_held_to_the_same_rule(self, aws, call):
+        # No role is told apart: the stand-in allows every action, as an administrator's role does
+        _Enforcer.actions = {"GET", "POST", "PUT", "DELETE"}
+        assert call((BOB,))["statusCode"] == 403
+
+    def test_the_caller_compares_after_normalization(self, aws, call):
+        # A fullwidth spelling folds to the caller's ID, as request_to_claims folds the token
+        if call is _unsubscribe:
+            _seed_row(aws, [ALICE])
+        assert call(("ａlice@example.com",))["statusCode"] == 200
+        assert _subscribers(aws) == ([] if call is _unsubscribe else [ALICE])
+
+
+@pytest.mark.unit
+class TestReadAccessIsEnoughForYourself:
+    def test_a_caller_with_asset_get_only_subscribes_and_unsubscribes_itself(self, aws):
+        _Enforcer.actions = {"GET"}
+        assert _subscribe()["statusCode"] == 200
+        assert _subscribers(aws) == [ALICE]
+        assert _answer(_check(ALICE)) == (200, "success")
+        assert _unsubscribe()["statusCode"] == 200
+        assert _subscribers(aws) == []
+        assert set(_Enforcer.asked) == {"GET"}
+
+    def test_a_caller_without_asset_get_is_refused(self, aws):
+        _Enforcer.actions = {"POST"}
+        assert _answer(_subscribe()) == (403, "Not Authorized")
+        _seed_row(aws, [ALICE])
+        assert _answer(_unsubscribe()) == (403, "Not Authorized")
+        assert _subscribers(aws) == [ALICE]
+
+    def test_unsubscribing_leaves_the_other_entries(self, aws):
+        _seed_row(aws, [BOB, ALICE, CAROL])
+        assert _unsubscribe()["statusCode"] == 200
+        assert _subscribers(aws) == [BOB, CAROL]
+
+
+@pytest.mark.unit
+class TestTheCheckAnswersForTheCallerOnly:
+    def test_another_users_id_is_403_before_the_asset_read(self, aws):
+        _seed_row(aws, [BOB])
+        assert _answer(_check(BOB)) == (403, "You can only check your own subscription.")
+        assert aws["reads"] == [] and _Enforcer.asked == []
+
+    def test_the_callers_own_id_is_answered(self, aws):
+        _seed_row(aws, [BOB])
+        assert _answer(_check(ALICE)) == (200, "Subscription doesn't exists.")
+        _seed_row(aws, [BOB, ALICE])
+        assert _answer(_check(ALICE)) == (200, "success")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("method", ["PUT", "DELETE"])
+class TestTheListIsNeverReplacedOrDeleted:
+    def test_no_body_is_403(self, aws, method):
+        assert _answer(svc.lambda_handler(_event(method, "/subscriptions"), None)) == (403, LIST_REFUSED)
+        assert aws["reads"] == [] and _Enforcer.asked == []
+
+    def test_a_body_naming_only_the_caller_is_403_and_the_row_stays(self, aws, method):
+        _Enforcer.actions = {"GET", "POST", "PUT", "DELETE"}
+        _seed_row(aws, [ALICE, BOB])
+        response = svc.lambda_handler(_event(method, "/subscriptions", _body((ALICE,))), None)
+        assert _answer(response) == (403, LIST_REFUSED)
+        assert _subscribers(aws) == [ALICE, BOB]
+        assert aws["reads"] == []
+
+
+@pytest.mark.unit
+class TestTheListingHoldsTheCallersEntriesOnly:
+    def test_rows_that_list_the_caller_come_back_with_the_caller_alone(self, aws):
+        _seed_row(aws, [BOB, ALICE, CAROL], asset_id=ASSET_ID)
+        _seed_row(aws, [BOB, CAROL], asset_id=OTHER_ASSET_ID)
+        items = _list()
+        assert [(item["entityId"], item["subscribers"]) for item in items] == [(ASSET_ID, [ALICE])]
+        assert BOB not in json.dumps(items) and CAROL not in json.dumps(items)
+
+    def test_another_caller_sees_its_own_entries(self, aws):
+        _seed_row(aws, [BOB, ALICE], asset_id=ASSET_ID)
+        _seed_row(aws, [BOB], asset_id=OTHER_ASSET_ID)
+        _Caller.user_id = BOB
+        assert sorted((item["entityId"], tuple(item["subscribers"])) for item in _list()) == [
+            (ASSET_ID, (BOB,)), (OTHER_ASSET_ID, (BOB,))]
+
+    def test_a_row_not_listing_the_caller_reads_no_asset(self, aws, monkeypatch):
+        _seed_row(aws, [BOB])
+        batches = []
+        monkeypatch.setattr(svc, "batch_get_items",
+                            lambda resource, table, keys, **kw: batches.append(keys) or ([], []))
+        assert _list() == []
+        assert batches == []

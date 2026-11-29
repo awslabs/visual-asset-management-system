@@ -270,6 +270,16 @@ _csk_module = _s3mk_importlib_util.module_from_spec(_csk_spec)
 _csk_spec.loader.exec_module(_csk_module)
 sys.modules['common.commentSubscriptionKeys'] = _csk_module
 sys.modules['common'].commentSubscriptionKeys = _csk_module
+# subscriptionCaller is pure (the caller rule the subscription routes share, over the real
+# common.validators registered above), so load the REAL module by path as well.
+_sbc_spec = _s3mk_importlib_util.spec_from_file_location(
+    'common.subscriptionCaller',
+    os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', 'subscriptionCaller.py')
+)
+_sbc_module = _s3mk_importlib_util.module_from_spec(_sbc_spec)
+_sbc_spec.loader.exec_module(_sbc_module)
+sys.modules['common.subscriptionCaller'] = _sbc_module
+sys.modules['common'].subscriptionCaller = _sbc_module
 # assetProvenance builds the asset-row change-provenance attributes (stdlib + the s3MetadataKeys
 # constants). The upload and large-file completion handlers import it at module level.
 _apv_spec = _s3mk_importlib_util.spec_from_file_location(

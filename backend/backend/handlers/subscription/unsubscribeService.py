@@ -16,6 +16,7 @@ from common.validators import validate, normalize_userid_array
 from handlers.authz import CasbinEnforcer
 from common.dynamodb import get_asset_object_from_id, asset_authorization_object
 from common.commentSubscriptionKeys import subscription_audit_id, subscription_key
+from common.subscriptionCaller import self_only_refusal
 from models.common import VAMSGeneralErrorResponse
 from customLogging.logger import safeLogger
 from customLogging.auditLogging import audited_handler, log_action
@@ -237,11 +238,19 @@ def lambda_handler(event, context):
             response['body'] = json.dumps({"message": "Not Authorized"})
             return response
 
-        # Tier 2 on the asset of the named database, decided before its existence is revealed
+        # The one subscriber removed is the caller, decided before the asset is read
+        refusal = self_only_refusal(body['subscribers'], claims_and_roles)
+        if refusal:
+            response['statusCode'], message = refusal
+            response['body'] = json.dumps({"message": message})
+            return response
+
+        # Tier 2 on the asset of the named database, decided before its existence is revealed.
+        # Unsubscribing yourself needs read access to the asset.
         database_id, asset_id = body["databaseId"], body["entityId"]
         asset_object = get_asset_object_from_id(database_id, asset_id)
         authorization_object = asset_authorization_object(asset_object, database_id, asset_id)
-        if httpMethod != 'DELETE' or not casbin_enforcer.enforce(authorization_object, "POST"):
+        if httpMethod != 'DELETE' or not casbin_enforcer.enforce(authorization_object, "GET"):
             response['statusCode'] = 403
             response['body'] = json.dumps({"message": "Not Authorized"})
             return response
