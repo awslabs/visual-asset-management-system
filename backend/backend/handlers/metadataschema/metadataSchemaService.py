@@ -358,10 +358,9 @@ def _schema_name_in_use(database_id, entity_type, schema_name, exclude_schema_id
             if (item.get('schemaName') == schema_name
                     and item.get('metadataSchemaId') != exclude_schema_id):
                 return True
-        last_key = response.get('LastEvaluatedKey')
-        if not last_key:
+        if 'LastEvaluatedKey' not in response:
             return False
-        query['ExclusiveStartKey'] = last_key
+        query['ExclusiveStartKey'] = response['LastEvaluatedKey']
 
 
 def create_metadata_schema(schema_data, claims_and_roles):
