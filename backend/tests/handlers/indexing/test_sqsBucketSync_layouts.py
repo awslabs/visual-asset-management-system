@@ -27,7 +27,7 @@ from tests.handlers.indexing.test_sqsBucketSync_asset_id_in_use import (  # noqa
     _created, _fresh, _handle, _real_create, _rejections, _wire_rows,
 )
 from tests.handlers.indexing.test_sqsBucketSync_location_attribution import (  # noqa: F401 - fixtures
-    BUCKET, _history_rows, _restore_module_attrs, _sns_records,
+    BUCKET, _deleted, _history_rows, _restore_module_attrs, _sns_records, _sqs,
 )
 from tests.handlers.indexing.test_sqsBucketSync_recreation_guard import _load
 
@@ -47,6 +47,7 @@ def _layout(m, rows, monkeypatch, restored, registration=None, ready=True):
     create_new_asset (createAsset's own create mocked). Returns createAsset's mock."""
     table = _wire_rows(m, rows, ready=ready, target_database="fallback")
     registrations = {"bucket-1": dict(registration or REGISTRATION), "bucket-2": OTHER_REGISTRATION}
+    m.registration_row = MagicMock(side_effect=lambda bucket_id: registrations.get(bucket_id))
     m.get_bucket_info_from_bucket_id = MagicMock(side_effect=lambda bucket_id: registrations.get(bucket_id))
     # raising=False: the tests also run against a bucket sync without the layout code, and fail there on what
     # it does rather than on the missing name.
@@ -229,3 +230,72 @@ class TestAutoCreateAssetsOff:
         _handle(m, "teamA/asset9/model.glb")
         assert _bindings(m) == [("teamA", "asset9")]
         assert _requests(create_asset) == []
+
+
+def _failing_registration_read(m, restored):
+    """The real registration read over a buckets table whose query fails; the asset rows stay `_layout`'s."""
+    m.registration_row = restored["registration_row"]
+    m.get_bucket_info_from_bucket_id = restored["get_bucket_info_from_bucket_id"]
+    assets_table = m.dynamodb.Table.return_value
+    buckets_table = MagicMock()
+    buckets_table.query.side_effect = RuntimeError("throttled")
+    m.dynamodb.Table = MagicMock(
+        side_effect=lambda name: buckets_table if name == m.s3_asset_buckets_table else assets_table)
+    return buckets_table
+
+
+def _registration_read_errors(logger):
+    return [c for c in logger.error.call_args_list if "Could not read bucket registration" in str(c)]
+
+
+@pytest.mark.unit
+class TestARegistrationReadThatFails:
+    """The registration row carries the layout: a record whose registration cannot be read is received again, never
+    attributed with the {assetId} layout (which takes a database folder for an asset id)."""
+
+    def test_a_created_record_is_redriven_and_nothing_is_created(self, monkeypatch,
+                                                                _restore_module_attrs):  # noqa: F811
+        m = _load()
+        _, create_asset = _layout(m, [], monkeypatch, _restore_module_attrs)
+        _failing_registration_read(m, _restore_module_attrs)
+        logger = MagicMock()
+        monkeypatch.setattr(m, "logger", logger)
+        response = _handle(m, "teamNew/asset9/model.glb")
+        assert response["batchItemFailures"] == [{"itemIdentifier": "msg-1"}]
+        assert _requests(create_asset) == [] and _sns_records(m) == [] and _rejections(m) == []
+        assert len(_registration_read_errors(logger)) == 1
+        logger.exception.assert_not_called()
+
+    def test_a_deleted_record_is_redriven_and_not_forwarded(self, monkeypatch,
+                                                          _restore_module_attrs):  # noqa: F811
+        m = _load()
+        _layout(m, [], monkeypatch, _restore_module_attrs)
+        _failing_registration_read(m, _restore_module_attrs)
+        m.is_object_permanently_deleted = MagicMock(return_value=True)
+        m.delete_file_metadata_on_s3_delete = MagicMock()
+        logger = MagicMock()
+        monkeypatch.setattr(m, "logger", logger)
+        response = m.lambda_handler_deleted({"Records": [_sqs("msg-1", _deleted("teamA/asset9/model.glb"))]},
+                                            MagicMock())
+        assert response["batchItemFailures"] == [{"itemIdentifier": "msg-1"}]
+        assert _sns_records(m) == []
+        m.delete_file_metadata_on_s3_delete.assert_not_called()
+        m.update_asset_type.assert_not_called()
+        assert len(_registration_read_errors(logger)) == 1
+
+    def test_the_readers_that_go_on_without_the_row_still_get_none(self, monkeypatch,
+                                                                   _restore_module_attrs):  # noqa: F811
+        m = _load()
+        _layout(m, [], monkeypatch, _restore_module_attrs)
+        _failing_registration_read(m, _restore_module_attrs)
+        assert m.get_bucket_info_from_bucket_id("bucket-1") is None
+
+    def test_a_cached_row_answers_without_a_read(self, monkeypatch, _restore_module_attrs):  # noqa: F811
+        m = _load()
+        _, create_asset = _layout(m, [], monkeypatch, _restore_module_attrs)
+        buckets_table = _failing_registration_read(m, _restore_module_attrs)
+        m.s3_buckets_cache.set("bucket_info:bucket-1", dict(REGISTRATION))
+        response = _handle(m, "teamA/asset9/model.glb")
+        assert response["batchItemFailures"] == []
+        buckets_table.query.assert_not_called()
+        assert _requests(create_asset) == [("teamA", "asset9", None)]

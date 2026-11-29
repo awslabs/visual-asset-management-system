@@ -433,7 +433,7 @@ def folder_database(database_folder: str, bucket_id: str, registration: Optional
     if database:
         assigned_id = str(database.get('defaultBucketId') or '')
         assigned = assigned_id == bucket_id or same_registration(
-            get_bucket_info_from_bucket_id(assigned_id) if assigned_id else None, registration)
+            registration_row(assigned_id) if assigned_id else None, registration)
         if assigned:
             return FolderDatabase('use', database_id=database_folder)
         return FolderDatabase('reject', reason=REJECTED_REASON_DATABASE_ON_OTHER_BUCKET)
@@ -1190,38 +1190,45 @@ def create_new_database(bucket_id: str, database_id: str) -> Optional[str]:
         logger.exception(f"Error creating database: {e}")
         return None
 
-def get_bucket_info_from_bucket_id(bucket_id: str) -> Optional[Dict]:
-    """
-    Get bucket information from S3 asset buckets table using bucket ID.
-    Uses caching to prevent excessive DynamoDB calls.
-    
-    Args:
-        bucket_id: The bucket ID
-        
-    Returns:
-        dict: Bucket information if found, None otherwise
-    """
-    # Check cache first
+def registration_row(bucket_id: str) -> Optional[Dict]:
+    """The registration row of a bucketId from the S3 asset buckets table, or None when there is none. Cached
+    (`s3_buckets_cache`). A read that fails raises RecordRedrive, logged once here: the row carries the
+    registration's layout, and a record read without it would be attributed with the `{assetId}` layout, which
+    on a `{databaseId}/{assetId}` registration takes the database folder for an asset id (#1979)."""
     cache_key = f"bucket_info:{bucket_id}"
     cached_result = s3_buckets_cache.get(cache_key)
     if cached_result is not None:
         logger.info(f"Cache hit for bucket info {bucket_id}")
         return cached_result
-    
     try:
         buckets_table = dynamodb.Table(s3_asset_buckets_table)
         bucket_response = buckets_table.query(
             KeyConditionExpression=Key('bucketId').eq(bucket_id)
         )
-        if bucket_response.get('Items'):
-            bucket_info = bucket_response['Items'][0]
-            # Cache the result
-            s3_buckets_cache.set(cache_key, bucket_info)
-            return bucket_info
-        
-        return None
     except Exception as e:
-        logger.exception(f"Error getting bucket info: {e}")
+        logger.error(f"Could not read bucket registration {bucket_id}; the record is redriven: {e}")
+        raise RecordRedrive(f"Could not read bucket registration {bucket_id}")
+    if bucket_response.get('Items'):
+        bucket_info = bucket_response['Items'][0]
+        s3_buckets_cache.set(cache_key, bucket_info)
+        return bucket_info
+    return None
+
+
+def get_bucket_info_from_bucket_id(bucket_id: str) -> Optional[Dict]:
+    """
+    Get bucket information from S3 asset buckets table using bucket ID (registration_row), for the readers
+    that go on without it: a read that fails gives None.
+
+    Args:
+        bucket_id: The bucket ID
+
+    Returns:
+        dict: Bucket information if found, None otherwise
+    """
+    try:
+        return registration_row(bucket_id)
+    except RecordRedrive:
         return None
 
 def get_or_create_database_for_bucket(bucket_id: str, bucket_name: str, prefix: str) -> Optional[str]:
@@ -2638,8 +2645,9 @@ def process_s3_record(record: Dict, binding_out: Optional[Dict] = None,
         if not bucket_id:
             logger.info(f"No bucket ID found for {bucket_name} with prefix {prefix}, skipping processing but forwarding to indexers")
             return False, True, f"No bucket ID found for {bucket_name} with prefix {prefix}"
-        # The registration row carries the layout and the direct-write settings (#1979).
-        registration = registration or get_bucket_info_from_bucket_id(bucket_id) or {}
+        # The registration row carries the layout and the direct-write settings (#1979). A read that fails
+        # redrives the record (registration_row).
+        registration = registration or registration_row(bucket_id) or {}
         database_layout = names_database(registration)
 
         # Extract asset ID from the object key. Failure to extract or validate an
@@ -3485,6 +3493,8 @@ def lambda_handler_deleted(event, context):
     logger.info(f"File deletion event received: {event_log_summary(event)}")
 
     failures = []
+    # Records whose registration could not be read: received again, not forwarded in this run.
+    redrives = []
 
     try:
         # Parse the event to handle different sources
@@ -3543,8 +3553,13 @@ def lambda_handler_deleted(event, context):
                         continue
 
                     # Extract asset ID from the object key: the first folder, or on a {databaseId}/{assetId}
-                    # registration the second (the first names the database).
-                    registration = get_bucket_info_from_bucket_id(bucket_id) or {}
+                    # registration the second (the first names the database). A registration read that
+                    # fails redrives the record, so its layout is never guessed.
+                    try:
+                        registration = registration_row(bucket_id) or {}
+                    except RecordRedrive:
+                        redrives.append((record, None))
+                        continue
                     database_layout = names_database(registration)
                     parsed_key = parse_layout({**registration, 'baseAssetsPrefix': prefix}, object_key) \
                         if database_layout else None
@@ -3680,4 +3695,4 @@ def lambda_handler_deleted(event, context):
         # Which records reached the indexers is unknown, so every message is redriven.
         failures = all_batch_item_failures(event)
 
-    return with_batch_item_failures({}, event, failures)
+    return with_batch_item_failures({}, event, merge_failures(failures, redrive_failures(event, redrives)))

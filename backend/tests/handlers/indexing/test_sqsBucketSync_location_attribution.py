@@ -31,7 +31,7 @@ _PATCHED_ATTRS = (
     "resolve_owner", "index_ready", "find_conflicts", "sqs_client", "rejected_queue_url",
     "sns_client", "file_indexer_sns_topic_arn", "events_client", "orchestration_bus_name",
     "orchestration_event_source_prefix", "dynamodb", "is_versioning_enabled", "delete_s3_object",
-    "lookup_databases", "get_bucket_info_from_bucket_id", "create_new_database",
+    "lookup_databases", "get_bucket_info_from_bucket_id", "registration_row", "create_new_database",
     "lookup_archived_database", "database_id", "is_object_permanently_deleted",
     "delete_file_metadata_on_s3_delete", "determine_asset_type", "_update_asset_type_attribute",
     "SNS_MESSAGE_MAX_BYTES", "EVENTBRIDGE_ENTRY_MAX_BYTES", "PUBLISH_SIZE_MARGIN_BYTES",
@@ -46,12 +46,16 @@ def _tagged(m):
 @pytest.fixture(autouse=True)
 def _restore_module_attrs():
     m = _load()
-    saved = {name: getattr(m, name) for name in _PATCHED_ATTRS}
+    # A name the module does not define (a test run against an earlier bucket sync) is removed again afterwards.
+    saved = {name: getattr(m, name) for name in _PATCHED_ATTRS if hasattr(m, name)}
     m.database_cache.clear()
     m._queue_urls.clear()
     yield saved
     for name, value in saved.items():
         setattr(m, name, value)
+    for name in set(_PATCHED_ATTRS) - set(saved):
+        if hasattr(m, name):
+            delattr(m, name)
     m.database_cache.clear()
     m._queue_urls.clear()
 
