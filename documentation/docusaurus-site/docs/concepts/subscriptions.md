@@ -32,7 +32,7 @@ sequenceDiagram
 
 2. **Trigger** -- When the monitored event occurs (for example, a new asset version is created or files are modified), VAMS publishes a notification to the asset's Amazon SNS topic.
 
-3. **Notify** -- Amazon SNS delivers email notifications to all subscribed addresses.
+3. **Notify** -- VAMS checks that each subscriber can still view the asset, then Amazon SNS delivers the email notification to the subscribed addresses (see [Subscription permissions](#subscription-permissions)).
 
 ## Managing subscriptions
 
@@ -43,6 +43,8 @@ The same operations are available programmatically for automation and custom int
 ## Subscription permissions
 
 Subscription access is governed by the `asset` object type in the permissions model. To manage subscriptions for an asset, a user must have the appropriate permissions on the asset itself (including `databaseId`, `assetName`, `assetType`, and `tags` constraint fields). This ensures that users cannot subscribe to assets they are not authorized to view.
+
+Access is checked again each time a notification is sent. Each subscriber who is a VAMS user (one with a user record or an assigned role) must still be allowed to view the asset, with all of their assigned roles counted, including roles that require MFA. A subscriber who is not allowed is removed from the asset's notification topic and receives nothing; their subscription record is kept. As when a subscriber is removed from a subscription, an address that was subscribed before a profile email change is not matched. A recipient that is an email address with no VAMS user is not checked. If the check cannot be completed, no notification is sent for that change. To receive notifications again once they can view the asset, the subscriber unsubscribes and subscribes again.
 
 ## Related topics
 
