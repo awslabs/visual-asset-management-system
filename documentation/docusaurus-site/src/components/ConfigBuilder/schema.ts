@@ -2065,6 +2065,15 @@ const CORE_FIELDS: FieldMeta[] = [
         visibleWhen: (c) => !!getByPath(c, `${COSMOS}.enabled`),
     },
     {
+        path: `${COSMOS}.huggingFaceTokenSecretArn`,
+        label: "Cosmos — HuggingFace token secret ARN",
+        input: "text",
+        section: "pipelines-gpu",
+        advanced: true,
+        help: "Alternative to the token value: the complete ARN of an existing Secrets Manager secret that holds the token as plain text. Set exactly one of the two. The token then never enters the config file or the CDK assets bucket.",
+        visibleWhen: (c) => !!getByPath(c, `${COSMOS}.enabled`),
+    },
+    {
         path: `${COSMOS}.useCodeBuild`,
         label: "Cosmos — build via CodeBuild",
         input: "boolean",
@@ -2110,6 +2119,15 @@ const CORE_FIELDS: FieldMeta[] = [
         section: "pipelines-gpu",
         advanced: true,
         help: "Required when Gr00t is enabled. Must have access to nvidia/GR00T-N1.5-3B.",
+        visibleWhen: (c) => !!getByPath(c, `${GR00T}.enabled`),
+    },
+    {
+        path: `${GR00T}.huggingFaceTokenSecretArn`,
+        label: "GR00T — HuggingFace token secret ARN",
+        input: "text",
+        section: "pipelines-gpu",
+        advanced: true,
+        help: "Alternative to the token value: the complete ARN of an existing Secrets Manager secret that holds the token as plain text. Set exactly one of the two. The token then never enters the config file or the CDK assets bucket.",
         visibleWhen: (c) => !!getByPath(c, `${GR00T}.enabled`),
     },
     {
@@ -2163,6 +2181,15 @@ const CORE_FIELDS: FieldMeta[] = [
         visibleWhen: (c) => !!getByPath(c, `${COSMOS3}.enabled`),
     },
     {
+        path: `${COSMOS3}.huggingFaceTokenSecretArn`,
+        label: "Cosmos 3 — HuggingFace token secret ARN",
+        input: "text",
+        section: "pipelines-gpu",
+        advanced: true,
+        help: "Alternative to the token value: the complete ARN of an existing Secrets Manager secret that holds the token as plain text. Set exactly one of the two. The token then never enters the config file or the CDK assets bucket.",
+        visibleWhen: (c) => !!getByPath(c, `${COSMOS3}.enabled`),
+    },
+    {
         path: `${COSMOS3}.useCodeBuild`,
         label: "Cosmos 3 — build with CodeBuild",
         input: "boolean",
@@ -2209,6 +2236,15 @@ const CORE_FIELDS: FieldMeta[] = [
         section: "pipelines-gpu",
         advanced: true,
         help: "Required when Image to 3D is enabled. Stored in Secrets Manager at deploy.",
+        visibleWhen: (c) => !!getByPath(c, `${IMAGETO3D}.enabled`),
+    },
+    {
+        path: `${IMAGETO3D}.huggingFaceTokenSecretArn`,
+        label: "Image to 3D — HuggingFace token secret ARN",
+        input: "text",
+        section: "pipelines-gpu",
+        advanced: true,
+        help: "Alternative to the token value: the complete ARN of an existing Secrets Manager secret that holds the token as plain text. Set exactly one of the two. The token then never enters the config file or the CDK assets bucket.",
         visibleWhen: (c) => !!getByPath(c, `${IMAGETO3D}.enabled`),
     },
     {
