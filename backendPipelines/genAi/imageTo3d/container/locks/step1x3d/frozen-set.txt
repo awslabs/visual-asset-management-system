@@ -166,7 +166,7 @@ paramiko==3.5.1
 parso==0.8.7
 peft==0.15.1
 pexpect==4.9.0
-pillow==10.3.0
+pillow==13.0.0
 pip==26.3
 platformdirs==4.14.8
 plotly==7.1.0

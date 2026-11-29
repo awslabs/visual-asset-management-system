@@ -281,6 +281,17 @@ RUN git clone https://github.com/EasternJournalist/utils3d.git /tmp/utils3d && \
 RUN pip install --no-cache-dir --no-build-isolation --no-deps -e /opt/sam3d && \
     python -c "import importlib.util as u; s = u.find_spec('sam3d_objects'); assert s is not None; print('sam3d_objects at', s.origin)"
 
+# gradio is left out of the lock (locks/sam3d/pyproject.toml, override-dependencies): only upstream's demo apps import it.
+# The build fails when the modules a job loads, upstream's `inference` module and the sam3d_objects package, import it.
+RUN python -c "import importlib.util as u, pathlib, re; \
+root = pathlib.Path(u.find_spec('sam3d_objects').origin).parent; \
+files = [pathlib.Path('/opt/sam3d/notebook/inference.py')] + sorted(root.rglob('*.py')); \
+pat = re.compile(r'^\\s*(import|from)\\s+gradio', re.M); \
+hits = [str(f) for f in files if pat.search(f.read_text(errors='ignore'))]; \
+assert u.find_spec('gradio') is None, 'gradio is installed'; \
+assert not hits, 'job modules import gradio: ' + ', '.join(hits); \
+print('SAM 3D job modules need no gradio')"
+
 # Upstream patches an unmerged hydra fix into the installed package. Its own script asserts the hydra
 # version before replacing the file, so a version bump fails here rather than at run time.
 RUN python /opt/sam3d/patching/hydra && \
