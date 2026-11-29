@@ -16,6 +16,7 @@ import * as cdk from "aws-cdk-lib";
 import * as Config from "../../config/config";
 import { addS3AssetBucket, s3AssetBucketRecords } from "../../lib/helper/s3AssetBuckets";
 import { makeDefaultConfig } from "../../../documentation/docusaurus-site/src/components/ConfigBuilder/defaults";
+import type { ConfigShape } from "../../../documentation/docusaurus-site/src/components/ConfigBuilder/types";
 import {
     evaluateRules,
     ASSET_LAYOUTS as BUILDER_ASSET_LAYOUTS,
@@ -33,7 +34,7 @@ const entry = (extra: Record<string, unknown>): Config.ConfigPublicAssetS3Bucket
 describe("assetLayoutOf", () => {
     test("an unset layout is the default for a new row, not an explicit choice", () => {
         for (const value of [undefined, null, "", "UNDEFINED"]) {
-            expect(Config.assetLayoutOf({ assetLayout: value as any })).toEqual({
+            expect(Config.assetLayoutOf({ assetLayout: value })).toEqual({
                 layout: "{databaseId}/{assetId}",
                 explicit: false,
             });
@@ -93,9 +94,9 @@ describe("validateAssetLayouts", () => {
         ).toThrow(
             "app.assetBuckets.externalAssetBuckets[0].autoCreateAssets must be a boolean (true or false, not a string)."
         );
-        expect(() => Config.validateAssetLayouts({ autoCreateDatabases: "true" as any })).toThrow(
-            "app.assetBuckets.autoCreateDatabases must be a boolean"
-        );
+        expect(() =>
+            Config.validateAssetLayouts({ autoCreateDatabases: "true" as unknown as boolean })
+        ).toThrow("app.assetBuckets.autoCreateDatabases must be a boolean");
     });
 
     test("allows autoCreateDatabases only with an explicit {databaseId}/{assetId} layout", () => {
@@ -156,7 +157,7 @@ describe("the bucket record the populator reads", () => {
 });
 
 describe("ConfigBuilder mirror", () => {
-    const ruleIds = (config: any) => evaluateRules(config).map((rule: any) => rule.id);
+    const ruleIds = (config: ConfigShape) => evaluateRules(config).map((rule) => rule.id);
 
     test("the layout constants match config.ts", () => {
         expect(BUILDER_ASSET_LAYOUTS).toEqual(Config.ASSET_LAYOUTS);
@@ -170,7 +171,7 @@ describe("ConfigBuilder mirror", () => {
     });
 
     test("an unknown layout and autoCreateDatabases without the layout are errors", () => {
-        const config: any = makeDefaultConfig("commercial");
+        const config = makeDefaultConfig("commercial");
         config.app.assetBuckets.externalAssetBuckets = [entry({ assetLayout: "{databaseId}" })];
         expect(ruleIds(config)).toContain("assetbucket-layout-value");
         config.app.assetBuckets.externalAssetBuckets = [entry({ autoCreateDatabases: true })];

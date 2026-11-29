@@ -64,10 +64,12 @@ const buildStack = (registrations: Array<[string, string]>) => {
     });
     const buckets = new Map<string, s3.IBucket>();
     registrations.forEach(([arn, prefix]) => {
-        if (!buckets.has(arn)) {
-            buckets.set(arn, s3.Bucket.fromBucketArn(stack, `Bucket${buckets.size}`, arn));
+        let bucket = buckets.get(arn);
+        if (!bucket) {
+            bucket = s3.Bucket.fromBucketArn(stack, `Bucket${buckets.size}`, arn);
+            buckets.set(arn, bucket);
         }
-        addS3AssetBucket(buckets.get(arn)!, prefix, "default");
+        addS3AssetBucket(bucket, prefix, "default");
     });
     createPopulateS3AssetBucketsTableCustomResource(stack, "PopulateS3AssetBucketsTable", table);
     return Template.fromStack(stack);
@@ -76,17 +78,24 @@ const buildStack = (registrations: Array<[string, string]>) => {
 const inlineSource = (template: Template): string => {
     const functions = template.findResources("AWS::Lambda::Function");
     const sources = Object.values(functions)
-        .map((fn: any) => fn.Properties?.Code?.ZipFile)
+        .map((fn) => fn.Properties?.Code?.ZipFile)
         .filter((code: unknown): code is string => typeof code === "string");
     const populator = sources.filter((code) => code.includes("verify_transfer_acceleration"));
     expect(populator).toHaveLength(1);
     return populator[0];
 };
 
-const listStatements = (template: Template): any[] =>
+interface StatementJson {
+    Action: string | string[];
+    Effect: string;
+    Resource: unknown;
+    Condition?: Record<string, Record<string, unknown>>;
+}
+
+const listStatements = (template: Template): StatementJson[] =>
     Object.values(template.findResources("AWS::IAM::Policy"))
-        .flatMap((policy: any) => policy.Properties.PolicyDocument.Statement)
-        .filter((statement: any) =>
+        .flatMap((policy) => policy.Properties.PolicyDocument.Statement as StatementJson[])
+        .filter((statement) =>
             JSON.stringify(statement.Action ?? "").includes("s3:ListBucketVersions")
         );
 

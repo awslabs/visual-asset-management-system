@@ -22,10 +22,18 @@ const REPO_ROOT = path.join(__dirname, "..", "..", "..");
 const UPGRADE_DIR = path.join(REPO_ROOT, "infra/deploymentDataMigration/v2.6_to_v2.7/upgrade");
 const HARNESS = path.join(__dirname, "fixtures", "bucketRegistrationLayoutsHarness.py");
 
+interface ReportLine {
+    bucketId: string;
+    outcome: string;
+    retired?: boolean;
+    error?: string;
+    [field: string]: unknown;
+}
+
 interface StepRun {
     counts: Record<string, number>;
     layouts: Record<string, number>;
-    reportLines: Array<Record<string, any>>;
+    reportLines: ReportLine[];
     updates: Array<Record<string, string>>;
     scans: number;
     stored: Record<string, string | null>;

@@ -33,10 +33,12 @@ export function listBucketVersionsStatements(
             rootArns.add(arn);
             continue;
         }
-        if (!prefixesByArn.has(arn)) {
-            prefixesByArn.set(arn, new Set());
+        let prefixes = prefixesByArn.get(arn);
+        if (!prefixes) {
+            prefixes = new Set();
+            prefixesByArn.set(arn, prefixes);
         }
-        prefixesByArn.get(arn)!.add(`${trimmed}/`);
+        prefixes.add(`${trimmed}/`);
     }
     const statements: iam.PolicyStatement[] = [];
     if (rootArns.size > 0) {
