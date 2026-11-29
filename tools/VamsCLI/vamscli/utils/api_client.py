@@ -74,6 +74,11 @@ _VERSION_CHECK_DENIED_MESSAGE = (
     "That request carries no sign-in, so the deployment most likely restricts API access by source IP "
     "address and this machine's address is not in the allowed ranges. Contact your administrator."
 )
+# A version check answered with a body that is not a JSON object (an HTML page, an empty body, a list).
+_VERSION_CHECK_UNREADABLE_MESSAGE = (
+    "VAMS API is not responding correctly: its version check could not be read ({error}). "
+    "Check that the stored API Gateway URL points at a VAMS deployment (see 'vamscli profile info')."
+)
 # A per-call token handed to APIClient(bearer_token=...) is never refreshed, so its
 # rejection is reported at once, and in words that do not tell the caller to run a CLI login.
 _INJECTED_TOKEN_REJECTED_MESSAGE = (
@@ -1104,7 +1109,12 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                     raise PermissionDeniedError(_VERSION_CHECK_DENIED_MESSAGE)
 
             response.raise_for_status()
-            version_data = response.json()
+            try:
+                version_data = response.json()
+            except ValueError as e:
+                # requests raises its JSONDecodeError, a RequestException too, for a body that is not
+                # JSON, so it is caught here rather than by the RequestException handler below.
+                raise APIUnavailableError(_VERSION_CHECK_UNREADABLE_MESSAGE.format(error=type(e).__name__))
             api_version = version_data.get('version', 'unknown')
             
             # Availability only. An API older than MINIMUM_API_VERSION is refused for data commands by
@@ -1133,10 +1143,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 f"VAMS API is not currently available: {e}"
             )
         except Exception as e:
-            raise APIUnavailableError(
-                f"VAMS API is not responding correctly: its version check could not be read ({type(e).__name__}). "
-                "Check that the stored API Gateway URL points at a VAMS deployment (see 'vamscli profile info')."
-            )
+            raise APIUnavailableError(_VERSION_CHECK_UNREADABLE_MESSAGE.format(error=type(e).__name__))
     
     def call_login_profile(self, user_id: str) -> Dict[str, Any]:
         """Call login profile API to refresh user profile and validate authentication."""

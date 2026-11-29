@@ -12,6 +12,7 @@ from unittest.mock import Mock, MagicMock, patch
 
 import click
 import pytest
+import requests
 from click.testing import CliRunner
 
 from vamscli.constants import MINIMUM_API_VERSION
@@ -140,13 +141,29 @@ def test_a_missing_version_endpoint_does_not_blame_the_api_version(monkeypatch):
     assert "older than" not in message and MINIMUM_API_VERSION not in message
 
 
-def test_an_unreadable_version_check_does_not_blame_the_api_version(monkeypatch):
-    response = MagicMock(status_code=200)
-    response.json.side_effect = ValueError("not JSON")
+def _http_200(content, content_type):
+    response = requests.Response()
+    response.status_code = 200
+    response.url = BASE + "/api/version"
+    response._content = content
+    response.headers["Content-Type"] = content_type
+    return response
+
+
+@pytest.mark.parametrize("content,content_type,error", [
+    (b"<html><body>Sign in</body></html>", "text/html", "JSONDecodeError"),
+    (b"", "application/json", "JSONDecodeError"),
+    (b"[]", "application/json", "AttributeError"),
+], ids=["html-page", "empty-body", "json-list"])
+def test_an_unreadable_version_check_does_not_blame_the_api_version(monkeypatch, content, content_type, error):
+    """A real 200 whose body is not a JSON object: requests raises its JSONDecodeError (a RequestException
+    too) for the first two, and the third parses to a list."""
+    response = _http_200(content, content_type)
     with pytest.raises(APIUnavailableError) as excinfo:
         _real_client_answering(monkeypatch, response).check_api_availability()
     message = str(excinfo.value)
-    assert "its version check could not be read (ValueError)" in message
+    assert message.startswith(f"VAMS API is not responding correctly: its version check could not be read ({error}).")
+    assert "vamscli profile info" in message
     assert "older than" not in message and MINIMUM_API_VERSION not in message
 
 
