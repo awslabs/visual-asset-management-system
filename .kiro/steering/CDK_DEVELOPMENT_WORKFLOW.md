@@ -1,3 +1,8 @@
+---
+inclusion: fileMatch
+fileMatchPattern: ["infra/**"]
+---
+
 # VAMS CDK Development Workflow & Rules
 
 This document provides comprehensive guidelines for developing and extending the VAMS CDK infrastructure. Follow these rules to ensure consistency, quality, and maintainability across all CDK implementations.
@@ -452,11 +457,11 @@ order: that order follows the process's CDK token counter, so it moves with the 
 -   [ ] **Security Review**: Complete security review of new resources
 -   [ ] **Performance Impact**: Assess performance impact of changes
 
-## 🔧 **Implementation Standards**
+## 🔧 **Implementation Standards** (numbered "Standard N"; the Mandatory Rules below keep "Rule N")
 
 ### **Configuration Management**
 
-#### **Rule 1: All Features Must Be Configurable**
+#### **Standard 1: All Features Must Be Configurable**
 
 ```typescript
 // ✅ CORRECT - Add to ConfigPublic interface
@@ -507,9 +512,9 @@ if (config.app.newFeature.enabled && !config.app.newFeature.optionalSetting) {
 const featureEnabled = true; // BAD - should be configurable
 ```
 
-#### **Rule 2: Feature Switches Must Be Defined**
+#### **Standard 2: Feature Switches Must Be Defined**
 
-New features get a switch in `vamsAppFeatures.ts` and are gated by config in the core stack. The one accepted carve-out (root `CLAUDE.md` Rule 6): a feature that is inert until an operator configures it at runtime — none of its behavior applies until a record is written through its own API (an event-driven Lambda of the feature may run per event and no-op without that record, or keep the feature's own change bookkeeping current at no more than one write per change, so that bookkeeping is already correct when the record is written), nothing beyond idle storage, those invocations and that bookkeeping is billed, the core requests the feature observes cost exactly what they cost without it, and access is governed by Casbin like every other route — may deploy without a switch. Compliance is the example: its tables, Lambdas, the trigger's queue and `/compliance/*` routes always deploy; the trigger consumes the indexer topics through its own queue, records each metadata or link change on the asset row (one conditional UpdateItem per change, in every database, bound or not), removes a permanently deleted asset's compliance record, registers a new asset of a bound database, and evaluates nothing without a binding; the workflow callback no-ops without one. The metadata and link requests themselves do no compliance work, so no compliance behavior applies until a schema is bound. A feature that does work on its own (a poller, a scheduled job, an event consumer that acts on every event) does not qualify. Audit log search has a switch, on by default (owner decision 2026-11-18, root `CLAUDE.md` Rule 6): `app.auditLogging.search.enabled` (`VAMS_APP_FEATURES.AUDITLOGSEARCH`), off in the EU Sovereign template because Amazon CloudWatch Logs Insights is not available there, and refused as `true` in `aws-eusc`. Off removes the search capability only (`/audit/*` routes, the ApiBuilder3 stack, the Lambda, `AuditLogQueriesStorageTable`, the web page, CLI commands and MCP tools); audit recording, the `auditLog` object type and the admin's seeded constraint stay. Its routes carry `ApiRoute.addon_feature=CORE_FEATURE_AUDIT_LOG_SEARCH` and the core stack adds `AUDITLOGSEARCH` to `ADDON_FEATURES_ENABLED`, so the route listings and allowed-route checks leave them out when off.
+New features get a switch in `vamsAppFeatures.ts` and are gated by config in the core stack. The one accepted carve-out (root `CLAUDE.md` Rule 6): a feature that is inert until an operator configures it at runtime — none of its behavior applies until a record is written through its own API (an event-driven Lambda of the feature may run per event and no-op without that record, or keep the feature's own change bookkeeping current at no more than one write per change, so that bookkeeping is already correct when the record is written), nothing beyond idle storage, those invocations and that bookkeeping is billed, the core requests the feature observes cost exactly what they cost without it, and access is governed by Casbin like every other route — may deploy without a switch. Compliance is the example: its tables, Lambdas, the trigger's queue and `/compliance/*` routes always deploy; the trigger consumes the indexer topics through its own queue, records each metadata or link change on the asset row (one conditional UpdateItem per change, in every database, bound or not), removes a permanently deleted asset's compliance record, registers a new asset of a bound database, and evaluates nothing without a binding; the workflow callback no-ops without one. The metadata and link requests themselves do no compliance work, so no compliance behavior applies until a schema is bound. A feature that does work on its own (a poller, a scheduled job, an event consumer that acts on every event) does not qualify. Two features are recorded core carve-outs (owner, 2026-11-29): compliance, which deploys without a switch under the inert-until-configured rule above, and the large object copy engine (its state machine, jobs table and handler), which always deploys because it is part of the file write path and does work only when a workflow output over 1 GiB or an API upload over 5 GiB needs it. Audit log search has a switch, on by default (owner decision 2026-11-18, root `CLAUDE.md` Rule 6): `app.auditLogging.search.enabled` (`VAMS_APP_FEATURES.AUDITLOGSEARCH`), off in the EU Sovereign template because Amazon CloudWatch Logs Insights is not available there, and refused as `true` in `aws-eusc`. Off removes the search capability only (`/audit/*` routes, the ApiBuilder3 stack, the Lambda, `AuditLogQueriesStorageTable`, the web page, CLI commands and MCP tools); audit recording, the `auditLog` object type and the admin's seeded constraint stay. Its routes carry `ApiRoute.addon_feature=CORE_FEATURE_AUDIT_LOG_SEARCH` and the core stack adds `AUDITLOGSEARCH` to `ADDON_FEATURES_ENABLED`, so the route listings and allowed-route checks leave them out when off.
 
 ```typescript
 // ✅ CORRECT - Add to vamsAppFeatures.ts
@@ -529,7 +534,7 @@ In a fork, the switch goes in `infra/common/customAppFeatures.ts` (`CUSTOM_APP_F
 
 ### **Nested Stack Implementation Standards**
 
-#### **Rule 3: Follow Nested Stack Patterns**
+#### **Standard 3: Follow Nested Stack Patterns**
 
 ```typescript
 // ✅ CORRECT - Nested stack interface pattern
@@ -557,7 +562,7 @@ export class NewFeatureNestedStack extends cdk.NestedStack {
 }
 ```
 
-#### **Rule 4: Resource Sharing Through Interfaces**
+#### **Standard 4: Resource Sharing Through Interfaces**
 
 ```typescript
 // ✅ CORRECT - Define resource interfaces
@@ -577,7 +582,7 @@ export class NewFeatureNestedStack extends cdk.NestedStack {
 
 ### **Service Helper Integration Standards**
 
-#### **Rule 5: Use Service Helper for Cross-Stack Resources**
+#### **Standard 5: Use Service Helper for Cross-Stack Resources**
 
 ```typescript
 // ✅ CORRECT - Add to service helper
@@ -628,7 +633,7 @@ rule.addTarget(new targets.CloudWatchLogGroup(logGroup));
 
 The worked example is the orchestration bus audit rule in `storageBuilder-nestedStack.ts`, pinned by `infra/test/storage/orchestrationBusAuditLogPolicy.test.ts`. The CDK OpenSearch `Domain` still creates one account-level policy per provisioned domain for its logs.
 
-#### **Rule 6: CDK Nag Compliance Required**
+#### **Standard 6: CDK Nag Compliance Required**
 
 ```typescript
 // ✅ CORRECT - Add justified suppressions. IAM4/IAM5 go through addIamNagSuppressions
@@ -653,7 +658,7 @@ NagSuppressions.addResourceSuppressions(myResource, [
 NagSuppressions.addResourceSuppressions(myFunction, [iamSuppression], true);
 ```
 
-#### **Rule 7: Encryption Standards**
+#### **Standard 7: Encryption Standards**
 
 ```typescript
 // ✅ CORRECT - Choose the encryption type from the shared key
@@ -780,7 +785,7 @@ The compliance jobs that continue themselves (a deleted database's compliance mo
 
 ### **Dependency Management Standards**
 
-#### **Rule 8: Proper Stack Dependencies**
+#### **Standard 8: Proper Stack Dependencies**
 
 ```typescript
 // ✅ CORRECT - Explicit dependency management
@@ -2905,7 +2910,7 @@ Every deploy-time seed `AwsCustomResource` (the auth defaults, the system and ad
 -   **`kmsKeyLambdaPermissionAddToResourcePolicy`**: Grants KMS Decrypt/Encrypt/GenerateDataKey/ReEncrypt/ListKeys/CreateGrant/ListAliases on the VAMS KMS key
 -   **`setupSecurityAndLoggingEnvironmentAndPermissions`**: Grants read on auth/constraints/userRoles/roles tables. Grants CloudWatch PutLogEvents on all 9 audit log groups. **No longer injects table or log group environment variables** (non-pipeline handlers resolve these from SSM).
 -   **`globalLambdaEnvironmentsAndPermissions`**: Adds `VAMS_RESOURCE_PARAM_PREFIX` env var (SSM parameter prefix for resource name resolution) and grants ssm:GetParameter, ssm:GetParameters, ssm:GetParametersByPath on the deployment's resource-name parameter prefix, and ssm:GetParameters alone on the sibling chunk path `<prefix>Chunks/*`.
--   **`isCognitoMfaCheckEnabled`** (used by the authorizer builder only): computes whether the API Gateway authorizer can reach Cognito for the MFA-preference check (Cognito enabled and the authorizer running **outside** the VPC — `FALSE` when Lambdas run in the VPC via `useForAllLambdas`, regardless of partition, because VAMS creates no Cognito VPC interface endpoints). Sets `COGNITO_AUTH_ENABLED` on the **authorizer Lambda only**; the authorizer resolves MFA status via `AdminGetUser` and passes `vams:mfaEnabled` to handlers through the authorizer context, so handler Lambdas need no Cognito access.
+-   **`isCognitoMfaCheckEnabled`** (used by the authorizer builder only): computes whether the API Gateway authorizer can reach Cognito for the MFA-preference check (Cognito enabled and the authorizer running **outside** the VPC — `FALSE` when Lambdas run in the VPC via `useForAllLambdas`, regardless of partition, because VAMS creates no Cognito VPC interface endpoints). Sets `COGNITO_AUTH_ENABLED` on the **authorizer Lambda only**; the authorizer resolves MFA status via `AdminGetUser` and passes `vams:mfaEnabled` to handlers through the authorizer context, so handler Lambdas need no Cognito access. **Cognito with `useForAllLambdas` needs a route to Amazon Cognito that the admin provides.** The setting is allowed (owner, 2026-11-29; the real fix is #916), but the authorizer inside the VPC must also download Amazon Cognito's public signing keys (the JWKS), so without a NAT gateway or another egress path from the VPC to Amazon Cognito every authenticated call returns `500`. VAMS creates no such path, and no VAMS-created VPC layout provides one; an imported VPC with a NAT route does. The deployment guide and the configuration reference say so.
 -   **`suppressCdkNagLambda`**: Applies the standard per-Lambda IAM4/IAM5 suppressions (AWSLambdaBasicExecutionRole, AWSLambdaVPCAccessExecutionRole, wildcard KMS actions) on the function's role and policies, instead of the whole stack
 -   **`suppressCdkNagErrorsByGrantReadWrite`**: Suppresses AwsSolutions-IAM5 for S3 and resource wildcards, on the IAM policies under the scope
 -   **`addIamNagSuppressions`**: Adds IAM4/IAM5 suppressions to the IAM resources under a scope that each rule reads (roles for IAM4; policies, and roles with inline policies, for IAM5) instead of `NagSuppressions.addResourceSuppressions(scope, ..., true)`, which copies them onto every resource (#1647). Throws on any other rule id
@@ -3358,7 +3363,7 @@ CORS on the REST API is set in **three** places because REST responses come from
 
 ### **Custom Authorizer Development Rules**
 
-#### **Rule 9: Use Custom Authorizer Pattern**
+#### **Standard 9: Use Custom Authorizer Pattern**
 
 Register routes through `attachFunctionToApi()`; the REQUEST authorizer reaches each route through its OpenAPI security scheme, not through an authorizer construct on the route.
 
@@ -3387,7 +3392,7 @@ const builtInAuthorizer = new apigw.CognitoUserPoolsAuthorizer(this, "Authorizer
 const httpAuthorizer = new apigwAuthorizers.HttpUserPoolAuthorizer("Authorizer", userPool); // VIOLATION
 ```
 
-#### **Rule 10: Configure IP Restrictions Properly**
+#### **Standard 10: Configure IP Restrictions Properly**
 
 ```typescript
 // ✅ CORRECT - IP range configuration validation
@@ -3405,7 +3410,7 @@ if (config.app.authProvider.authorizerOptions.allowedIpRanges) {
 // No validation for IP ranges - VIOLATION
 ```
 
-#### **Rule 11: Handle Path Bypass Correctly**
+#### **Standard 11: Handle Path Bypass Correctly**
 
 ```typescript
 // ✅ CORRECT - Use constants for ignored paths
