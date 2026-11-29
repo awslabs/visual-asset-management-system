@@ -143,7 +143,7 @@ Clients ask before each tool call unless the tool is on an approval list. The re
 Keep these tools off the list:
 
 -   `generate_download_url` and `generate_download_urls_bulk` return presigned Amazon S3 URLs. Each URL is a bearer credential: anyone holding it can download the file until it expires (24 hours by default), and it is stored wherever the client keeps its conversation log.
--   `get_api_key`, `get_user_api_key`, `list_api_keys` and `list_user_api_keys` return API key inventory: key names and the users they act as. `list_subscriptions` returns the caller's own user ID and the assets whose notifications it receives.
+-   `get_api_key`, `get_user_api_key`, `list_api_keys` and `list_user_api_keys` return API key inventory: key names and the users they act as. `list_subscriptions` returns the caller's own user ID and the assets whose notifications it receives. None of these returns a usable credential, but their output is stored wherever the client keeps its conversation log, so they stay off the list.
 -   `search_nlp` changes nothing, but every call embeds the query with Amazon Bedrock and is billed.
 -   `get_zip_download_url` returns a presigned URL to a whole Download as Zip archive, a bearer credential like the file download URLs.
 -   The four audit tools (`vams_audit_groups`, `vams_audit_search`, `vams_audit_results`, `vams_audit_stop`). A search starts a billable Amazon CloudWatch Logs Insights query, and audit records may be sensitive.

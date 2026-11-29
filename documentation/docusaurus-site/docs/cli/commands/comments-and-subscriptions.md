@@ -284,7 +284,7 @@ vamscli subscription unsubscribe -d my-database -i my-asset -s your-username@exa
 
 This command takes a single `-s`, `--subscriber`; the option cannot be repeated. Another user's ID is refused with `403`.
 
-Unsubscribing removes the notification subscriptions for your current profile email and for your user ID. An address you subscribed under an earlier profile email keeps receiving notifications until you use the unsubscribe link in an email sent to it.
+Unsubscribing removes the notification subscriptions for your current profile email and for your user ID, unless another entry on the subscription still resolves to the same address. An address you subscribed under an earlier profile email keeps receiving notifications until you use the unsubscribe link in an email sent to it.
 
 The unsubscribe link in a notification email stops mail to that address but leaves your entry listed, so `subscription list` and `subscription check` still show you as subscribed until you run `subscription unsubscribe`.
 

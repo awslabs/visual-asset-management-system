@@ -37,7 +37,7 @@ VAMS resolves your user ID to an email address using your user profile at the ti
 
 ## Unsubscribing from an asset
 
-You unsubscribe on the asset detail page: select the **Subscribed** button, and a confirmation message appears when the unsubscription succeeds. If VAMS refuses the request, the page shows an error and the button stays **Subscribed**.
+You unsubscribe on the asset detail page: select the **Subscribed** button, and a confirmation message appears when the unsubscription succeeds. If VAMS refuses the request, the page shows an error and the button stays **Subscribed**. If another entry on the subscription still resolves to your email address, such as another user with the same profile email, that address keeps receiving notifications after you unsubscribe, until that entry is removed or you use the unsubscribe link in a notification email.
 
 The **Subscribe** and **Subscribed** button is unavailable, with the reason shown, when your role does not allow the request it would make: `POST /subscriptions` to subscribe, or `DELETE /unsubscribe` to unsubscribe. Both also require read access to the asset. The read-only roles can unsubscribe but cannot subscribe.
 
