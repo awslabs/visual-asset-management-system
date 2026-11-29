@@ -23,7 +23,8 @@ from ..utils.exceptions import (
     SyncError, SyncPlanError, SyncPushError, SyncPullError,
     SyncConfirmationRequiredError, InvalidSyncIgnoreFileError,
     InvalidFileError, FileTooLargeError, UploadSequenceError, FileUploadError,
-    AssetNotFoundError, DatabaseNotFoundError, AssetVersionError, APIError, InvalidAssetDataError
+    AssetNotFoundError, DatabaseNotFoundError, AssetVersionError, APIError, InvalidAssetDataError,
+    FileDownloadError
 )
 from ..utils.file_processor import (
     FileInfo, create_upload_sequences, validate_file_for_upload,
@@ -32,10 +33,10 @@ from ..utils.file_processor import (
 from ..utils.upload_manager import UploadManager, failed_file_reasons, format_duration
 from ..utils.download_manager import (
     DownloadManager, DownloadFileInfo, StreamingDownloadProgress, parse_remote_timestamp,
-    generate_presigned_urls
+    generate_presigned_urls, check_no_file_folder_collision
 )
 from ..utils.sync_engine import (
-    apply_conflict_checks, build_sync_plan, collect_local_files, map_remote_files,
+    apply_conflict_checks, build_sync_plan, collect_local_files, is_syncable_key, map_remote_files,
     normalize_asset_location, SyncPlan
 )
 from ..utils.vamsignore import VamsIgnoreMatcher
@@ -622,6 +623,20 @@ def pull(ctx: click.Context, local_directory, database_id, asset_id, asset_locat
                                allow_modify=allow_modify,
                                allow_delete=allow_delete,
                                size_only=size_only)
+
+        # Before any file is written or deleted: the files the pull mirrors may not hold a file and a folder
+        # of one name, such as '/model.glb' and '/model.glb/notes.txt', which no local folder can hold both
+        # (#2070). Ignored and unsupported remote files are not written, so they take no part.
+        try:
+            check_no_file_folder_collision(
+                [state.relative_key for state in remote_states
+                 if not ignore_matcher.is_ignored(state.sync_path) and is_syncable_key(state.sync_path)],
+                hint=lambda file_path, folder: (
+                    f"Pull the folder on its own with --asset-location '{folder}', leave one of them out with "
+                    f"{DEFAULT_IGNORE_FILE_NAME}, or download the file on its own: vamscli assets download "
+                    f"--file-key '{file_path}'."))
+        except FileDownloadError as e:
+            raise SyncPullError(str(e)) from e
         if conflict_check:
             _apply_conflict_checks(api_client, database_id, asset_id, plan,
                                    local_states, remote_states, json_output)

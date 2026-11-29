@@ -122,17 +122,23 @@ def file_folder_collision(relative_paths: List[str]) -> Optional[tuple]:
     return None
 
 
-def check_no_file_folder_collision(relative_paths: List[str]) -> None:
+def check_no_file_folder_collision(relative_paths: List[str],
+                                   hint: Optional[Callable[[str, str], str]] = None) -> None:
     """Raise ``FileDownloadError`` before anything is written when two files of one download cannot both
-    be written locally (``file_folder_collision``): it names both and how to download each on its own."""
+    be written locally (``file_folder_collision``): it names both and how to download each on its own.
+
+    ``hint(file_path, folder)`` gives that last sentence for a command whose options differ from
+    ``assets download``'s (``--file-key``), such as ``assets export`` and ``sync file pull``."""
     collision = file_folder_collision(relative_paths)
     if collision:
         file_path, other_path = collision
         folder = file_path.rstrip('/') + '/'
+        how = hint(file_path, folder) if hint else (
+            f"Download the file or the folder on its own: --file-key '{file_path}', or --file-key '{folder}' "
+            f"--recursive.")
         raise FileDownloadError(
             f"Cannot download both '{file_path}' and '{other_path}': '{file_path}' is a file and "
-            f"'{other_path}' is in a folder of the same name, and no local folder can hold both. Download the "
-            f"file or the folder on its own: --file-key '{file_path}', or --file-key '{folder}' --recursive.")
+            f"'{other_path}' is in a folder of the same name, and no local folder can hold both. {how}")
 
 
 def parse_remote_timestamp(timestamp: Optional[str]) -> Optional[float]:

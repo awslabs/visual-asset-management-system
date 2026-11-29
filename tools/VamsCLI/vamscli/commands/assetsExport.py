@@ -25,7 +25,7 @@ from ..utils.exceptions import (
 )
 from ..utils.download_manager import (
     DownloadManager, DownloadFileInfo, DownloadProgress, format_file_size, format_duration,
-    parse_remote_timestamp, confined_local_paths,
+    parse_remote_timestamp, confined_local_paths, check_no_file_folder_collision,
 )
 
 
@@ -293,6 +293,22 @@ async def download_export_files(
                 # Preserve full structure
                 relative_target = f"{asset_id}/{file['relativePath'].lstrip('/')}"
             candidates.append((asset_id, file, relative_target))
+
+    # Before any file is written: keeping the asset paths, no asset may hold a file and a folder of one name,
+    # such as '/model.glb' and '/model.glb/notes.txt', which no local folder can hold both (#2070). A
+    # flattened or per-asset download writes no folders, so it has no such pair.
+    if not flatten_downloads and not organize_by_asset:
+        paths_by_asset: Dict[str, List[str]] = {}
+        for asset_id, file, _ in candidates:
+            paths_by_asset.setdefault(asset_id, []).append(file['relativePath'])
+        for asset_id, paths in paths_by_asset.items():
+            try:
+                check_no_file_folder_collision(paths, hint=lambda file_path, folder, asset_id=asset_id: (
+                    f"Export with --flatten-downloads or --organize-by-asset, or download the file or the "
+                    f"folder on its own: vamscli assets download -a {asset_id} --file-key '{file_path}', or "
+                    f"--file-key '{folder}' --recursive."))
+            except FileDownloadError as e:
+                raise FileDownloadError(f"Asset '{asset_id}': {e}") from e
 
     # No two files share a local path (confined_local_paths): '/x' and '//x' of one asset, or two files of
     # one name in a flattened or per-asset download, never replace each other on disk.
@@ -878,4 +894,8 @@ def export_command(
             error_type="API Error",
             helpful_message="The export operation failed. Please try again or contact support if the issue persists."
         )
+        raise click.ClickException(str(e))
+    except FileDownloadError as e:
+        # Refused before any file was written (a file and a folder of one name, #2070)
+        output_error(e, json_output, error_type="File Download Error")
         raise click.ClickException(str(e))

@@ -309,6 +309,8 @@ The two organization flags require `--download-files`, are mutually exclusive, a
 -   Default — files are written to `LOCAL_PATH/ASSET_ID/` with their asset folder structure preserved.
 -   `--organize-by-asset` — files are written flat into `LOCAL_PATH/ASSET_ID/`.
 -   `--flatten-downloads` — files from every exported asset are written flat into `LOCAL_PATH/`.
+
+    In the default layout an asset that holds a file and a folder of the same name, such as `/model.glb` and `/model.glb/notes.txt` (an asset converted from a single file by the v2.6 to v2.7 upgrade step `assetLocationFileToFolder` holds such a pair when its file had a companion folder), is refused before any file is written, because no local folder can hold both. The error names both paths; export with `--flatten-downloads` or `--organize-by-asset`, or download the file and the folder separately with `assets download --file-key`.
     :::
 
 :::note[Exporting an asset with more files than one page carries]
