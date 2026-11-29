@@ -1,0 +1,191 @@
+# Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""Bucket sync on a `{databaseId}/{assetId}` registration (#1979, requirements 5 and 7).
+
+The location index stays the authority on which asset owns a key. Only a key no stored location holds is read
+with the registration's layout: the first folder names the database and the second the asset.
+
+- The fast path reads the asset by its key (database id, asset id), never the first row of the asset id in the
+  registration (`BucketIdGSI`), where two databases may each hold an asset with one id.
+- A database assigned to the registration gets the new asset at the folder the key names.
+- A database assigned to another registration, an invalid or reserved id, or an archived database: nothing is
+  attributed, and the record goes to the rejected-record queue with the reason.
+- A database that does not exist: created on the registration when it has `autoCreateDatabases` (with an audit
+  record), otherwise the asset goes in the registration's fallback database and keeps the real folder.
+- `autoCreateAssets: false`: a write outside every asset's location is counted and nothing is created, while
+  writes into existing assets are attributed as before.
+"""
+
+from unittest.mock import MagicMock
+
+import pytest
+
+from tests.common.fileAttributionFakes import asset_row
+from tests.handlers.indexing.test_sqsBucketSync_asset_id_in_use import (  # noqa: F401 - fixtures
+    _created, _fresh, _handle, _real_create, _rejections, _wire_rows,
+)
+from tests.handlers.indexing.test_sqsBucketSync_location_attribution import (  # noqa: F401 - fixtures
+    BUCKET, _history_rows, _restore_module_attrs, _sns_records,
+)
+from tests.handlers.indexing.test_sqsBucketSync_recreation_guard import _load
+
+REGISTRATION = {"bucketId": "bucket-1", "bucketName": BUCKET, "baseAssetsPrefix": "/",
+                "assetLayout": "{databaseId}/{assetId}", "defaultSyncDatabaseId": "fallback"}
+OTHER_REGISTRATION = {"bucketId": "bucket-2", "bucketName": "other-bucket", "baseAssetsPrefix": "/"}
+DATABASES = {
+    "teamA": {"databaseId": "teamA", "defaultBucketId": "bucket-1"},
+    "teamB": {"databaseId": "teamB", "defaultBucketId": "bucket-1"},
+    "teamOther": {"databaseId": "teamOther", "defaultBucketId": "bucket-2"},
+}
+ARCHIVED_DATABASES = {"teamGone"}
+
+
+def _layout(m, rows, monkeypatch, restored, registration=None, ready=True):
+    """Bucket sync over in-memory asset rows on the `{databaseId}/{assetId}` registration, with the real
+    create_new_asset (createAsset's own create mocked). Returns createAsset's mock."""
+    table = _wire_rows(m, rows, ready=ready, target_database="fallback")
+    registrations = {"bucket-1": dict(registration or REGISTRATION), "bucket-2": OTHER_REGISTRATION}
+    m.get_bucket_info_from_bucket_id = MagicMock(side_effect=lambda bucket_id: registrations.get(bucket_id))
+    # raising=False: the tests also run against a bucket sync without the layout code, and fail there on what
+    # it does rather than on the missing name.
+    monkeypatch.setattr(m, "lookup_database_row", lambda database_id: (
+        DATABASES.get(database_id), database_id in ARCHIVED_DATABASES), raising=False)
+    m.create_new_database = MagicMock(side_effect=lambda bucket_id, database_id: database_id)
+    monkeypatch.setattr(m, "_log_sync", MagicMock())
+    create_asset = _real_create(m, monkeypatch, restored)
+    return table, create_asset
+
+
+def _requests(create_asset):
+    return [(c.args[0].databaseId, c.args[0].assetId, c.args[0].bucketExistingKey)
+            for c in create_asset.call_args_list]
+
+
+def _bindings(m):
+    return [(r["vamsBinding"]["databaseId"], r["vamsBinding"]["assetId"]) for r in _sns_records(m)]
+
+
+@pytest.mark.unit
+class TestTheFastPath:
+    def test_two_databases_with_one_asset_id_keep_their_files_apart(self, monkeypatch,
+                                                                    _restore_module_attrs):  # noqa: F811
+        m = _load()
+        rows = [asset_row("teamA", "asset9", "bucket-1", "teamA/asset9/", BUCKET), asset_row("teamB", "asset9", "bucket-1", "teamB/asset9/", BUCKET)]
+        _, create_asset = _layout(m, rows, monkeypatch, _restore_module_attrs)
+        _handle(m, "teamB/asset9/model.glb")
+        _handle(m, "teamA/asset9/model.glb")
+        assert _bindings(m) == [("teamB", "asset9"), ("teamA", "asset9")]
+        assert _requests(create_asset) == []
+        # The asset is read by its key, never as the first row of its id in the registration
+        m.lookup_asset.assert_not_called()
+
+    @pytest.mark.parametrize("ready", [True, False], ids=["index-ready", "before-readiness"])
+    def test_the_fast_path_needs_this_registration_and_the_stored_location(self, ready, monkeypatch,
+                                                                         _restore_module_attrs):  # noqa: F811
+        m = _load()
+        # The asset of teamA with id x lives in another registration: the key is not its file.
+        rows = [asset_row("teamA", "asset9", "bucket-2", "teamA/asset9/", "other-bucket")]
+        _, create_asset = _layout(m, rows, monkeypatch, _restore_module_attrs, ready=ready)
+        _handle(m, "teamA/asset9/model.glb")
+        assert ("teamA", "asset9") not in _bindings(m)
+
+
+@pytest.mark.unit
+class TestTheDatabaseRules:
+    def test_a_database_assigned_here_gets_the_asset_at_the_folder_the_key_names(self, monkeypatch,
+                                                                              _restore_module_attrs):  # noqa: F811
+        m = _load()
+        _, create_asset = _layout(m, [], monkeypatch, _restore_module_attrs)
+        response = _handle(m, "teamA/asset9/model.glb")
+        assert response["batchItemFailures"] == []
+        assert _requests(create_asset) == [("teamA", "asset9", None)]
+        assert _rejections(m) == []
+
+    def test_a_database_of_another_registration_is_rejected(self, monkeypatch, _restore_module_attrs):  # noqa: F811
+        m = _load()
+        _, create_asset = _layout(m, [], monkeypatch, _restore_module_attrs)
+        _handle(m, "teamOther/asset9/model.glb")
+        [body] = _rejections(m)
+        assert (body["reason"], body["key"]) == ("databaseOnOtherBucket", "teamOther/asset9/model.glb")
+        assert _requests(create_asset) == [] and _history_rows(m) == [] and _sns_records(m) == []
+
+    @pytest.mark.parametrize("folder, reason", [
+        ("ab", "invalidDatabaseId"),
+        ("bad.db", "invalidDatabaseId"),
+        ("Previews", "reservedDatabaseId"),
+        ("GLOBAL", "invalidDatabaseId"),
+        ("teamGone", "archivedDatabase"),
+    ])
+    def test_an_invalid_reserved_or_archived_database_is_rejected(self, folder, reason, monkeypatch,
+                                                                  _restore_module_attrs):  # noqa: F811
+        m = _load()
+        _, create_asset = _layout(m, [], monkeypatch, _restore_module_attrs)
+        _handle(m, f"{folder}/asset9/model.glb")
+        [body] = _rejections(m)
+        assert body["reason"] == reason
+        assert _requests(create_asset) == []
+        m.create_new_database.assert_not_called()
+
+    def test_a_missing_database_is_created_with_auto_create_databases(self, monkeypatch,
+                                                                     _restore_module_attrs):  # noqa: F811
+        m = _load()
+        _, create_asset = _layout(m, [], monkeypatch, _restore_module_attrs,
+                                  registration={**REGISTRATION, "autoCreateDatabases": True})
+        _handle(m, "teamNew/asset9/model.glb")
+        m.create_new_database.assert_called_once_with("bucket-1", "teamNew")
+        m._log_sync.assert_any_call("databaseSync", "create", database_id="teamNew")
+        assert _requests(create_asset) == [("teamNew", "asset9", None)]
+        m.get_or_create_database_for_bucket.assert_not_called()
+
+    def test_a_missing_database_without_auto_create_puts_the_asset_in_the_fallback_at_its_folder(
+            self, monkeypatch, _restore_module_attrs):  # noqa: F811
+        m = _load()
+        _, create_asset = _layout(m, [], monkeypatch, _restore_module_attrs)
+        _handle(m, "teamNew/asset9/model.glb")
+        m.create_new_database.assert_not_called()
+        assert _requests(create_asset) == [("fallback", "asset9", "teamNew/asset9/")]
+
+    def test_a_database_another_write_created_a_moment_earlier_is_used(self, monkeypatch,
+                                                                      _restore_module_attrs):  # noqa: F811
+        m = _load()
+        _, create_asset = _layout(m, [], monkeypatch, _restore_module_attrs,
+                                  registration={**REGISTRATION, "autoCreateDatabases": True})
+        lookups = iter([(None, False), ({"databaseId": "teamNew", "defaultBucketId": "bucket-1"}, False)])
+        monkeypatch.setattr(m, "lookup_database_row", lambda database_id: next(lookups), raising=False)
+        m.create_new_database = MagicMock(return_value=None)
+        _handle(m, "teamNew/asset9/model.glb")
+        assert _requests(create_asset) == [("teamNew", "asset9", None)]
+        assert all(c.args[0] != "databaseSync" for c in m._log_sync.call_args_list)
+
+    def test_a_key_directly_in_a_database_folder_names_no_asset(self, monkeypatch,
+                                                              _restore_module_attrs):  # noqa: F811
+        m = _load()
+        _, create_asset = _layout(m, [], monkeypatch, _restore_module_attrs)
+        _handle(m, "teamA/loose.glb")
+        assert _requests(create_asset) == [] and _rejections(m) == []
+
+
+@pytest.mark.unit
+class TestAutoCreateAssetsOff:
+    @pytest.mark.parametrize("layout", ["{databaseId}/{assetId}", "{assetId}"])
+    def test_a_write_outside_every_asset_is_counted_and_nothing_is_created(self, layout, monkeypatch,
+                                                                         _restore_module_attrs):  # noqa: F811
+        m = _load()
+        counts = []
+        monkeypatch.setattr(m, "emit_bucket_sync_count", lambda metric, reason: counts.append((metric, reason)))
+        _, create_asset = _layout(m, [], monkeypatch, _restore_module_attrs,
+                                  registration={**REGISTRATION, "assetLayout": layout, "autoCreateAssets": False})
+        _handle(m, "teamA/asset9/model.glb")
+        assert _requests(create_asset) == [] and _history_rows(m) == []
+        assert counts == [("Unattributed", "autoCreateAssetsOff")]
+        m.create_new_database.assert_not_called()
+
+    def test_a_write_into_an_existing_asset_is_attributed(self, monkeypatch, _restore_module_attrs):  # noqa: F811
+        m = _load()
+        rows = [asset_row("teamA", "asset9", "bucket-1", "teamA/asset9/", BUCKET)]
+        _, create_asset = _layout(m, rows, monkeypatch, _restore_module_attrs,
+                                  registration={**REGISTRATION, "autoCreateAssets": False})
+        _handle(m, "teamA/asset9/model.glb")
+        assert _bindings(m) == [("teamA", "asset9")]
+        assert _requests(create_asset) == []
