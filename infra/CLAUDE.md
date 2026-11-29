@@ -833,7 +833,7 @@ locally and left uncommitted. Two reasons: the scripts run once per upgrade agai
 test-tree pytest never collects (no configuration, no `__init__.py`), so it decays silently. The
 repository-level contract for the scripts — the wrapper's exit-status propagation, the README's IAM policy,
 and the step names the upgrade guide documents — is pinned by `test/platform/migrationTooling.test.ts`,
-which is where a new cross-cutting migration guarantee belongs. `test/platform/migrationNoCommittedTests.test.ts`
+which is where a new cross-cutting migration guarantee belongs. A step's own read-only report logic can run against a fake table through a standard-library harness under `test/platform/fixtures/` (`bucketReadConstraintsHarness.py`, `retirementConstraintReportHarness.py`), driven by a jest test beside `migrationTooling.test.ts`; the `systemPipelineRetirement` report also lists role and user constraints whose criteria name a retired pipeline id (`find_constraints_naming_retired_pipelines`; report only, nothing is repointed). `test/platform/migrationNoCommittedTests.test.ts`
 fails the build when a test file appears under the tree.
 
 ---
