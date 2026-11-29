@@ -70,7 +70,9 @@ LOOKALIKES = ("proj/a/model.glb.bak", "proj/a/model.glbx/y.txt", "proj/a/model.g
               "proj/a/model.glb.previewFile.png/x", "proj/a/model.glb.previewFilepng")
 NEIGHBOUR = "proj/a/other.glb"
 PENDING_MESSAGE = ("This asset's file is still being moved into its folder by the v2.6 to v2.7 upgrade step "
-                   "assetLocationFileToFolder. Run that step again to finish the move, then try again.")
+                   "assetLocationFileToFolder. An administrator finishes the move by running that step again; when "
+                   "its report says the copy target holds a version the step did not write, they save and delete "
+                   "that version first. Then try again.")
 
 
 def _step():

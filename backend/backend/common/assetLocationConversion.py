@@ -49,10 +49,13 @@ CONVERSION_STATE_PENDING = "pending"
 CONVERSION_STATE_COMPLETE = "complete"
 
 # The answer to a delete of an asset, or of its moved file, while the move is still pending: the copies may be
-# incomplete, and the step that finishes them reads the sources the delete would remove.
+# incomplete, and the step that finishes them reads the sources the delete would remove. A run that stops at a
+# version written at the copy target since the move started needs an operator first (the step's report says so).
 MOVE_PENDING_REFUSAL = (
     "This asset's file is still being moved into its folder by the v2.6 to v2.7 upgrade step "
-    "assetLocationFileToFolder. Run that step again to finish the move, then try again.")
+    "assetLocationFileToFolder. An administrator finishes the move by running that step again; when its report "
+    "says the copy target holds a version the step did not write, they save and delete that version first. Then "
+    "try again.")
 
 # A head of a copy version that is gone (another delete removed it meanwhile) names no source.
 _GONE_ERROR_CODES = frozenset({"404", "NoSuchKey", "NoSuchVersion"})

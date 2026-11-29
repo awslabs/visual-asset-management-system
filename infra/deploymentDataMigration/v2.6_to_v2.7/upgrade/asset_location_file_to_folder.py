@@ -106,6 +106,12 @@ LAYOUT_REFUSALS = ('parent-is-root', 'siblings', 'shared-parent', 'location-in-u
 FAILURE_OUTCOMES = ('folder-keys-pending', 'unreadable', 'changed', 'record-clash', 'errors', 'pending')
 
 SAMPLE_LIMIT = 20
+
+# Why a resumed move stops at its copy target, and the way out: only an operator can tell whose the version is.
+MOVE_TARGET_TAKEN_DETAIL = (
+    "the copy target holds a version the step did not write (written there since the move started), so the move "
+    "stops and the row stays pending. Save that version (download it, or copy it to another key), delete it at the "
+    "target, and run the step again; then upload the saved file again as the newest version")
 PAGE_SIZE = 100
 PACE_SECONDS = 0.05
 MAX_KEY_BYTES = 1024
@@ -1356,6 +1362,16 @@ def copied_versions(s3_client, bucket: str, target_key: str, sources: Set[str]) 
     return mapping, foreign
 
 
+def _foreign_versions(s3_client, bucket: str, source_key: str, target_key: str) -> List[str]:
+    """Up to ``SAMPLE_LIMIT`` ids of the versions at ``target_key`` the step did not copy from ``source_key``, for
+    the report; empty when they cannot be read."""
+    try:
+        sources = {e['VersionId'] for e in exact_versions(s3_client, bucket, source_key) if not e['Marker']}
+        return copied_versions(s3_client, bucket, target_key, sources)[1][:SAMPLE_LIMIT]
+    except ClientError:
+        return []
+
+
 def _copy_version(s3_client, source: Dict, bucket: str, target_key: str, extra: Dict,
                   on_upload: Optional[Callable[[Optional[str]], None]]) -> None:
     """``s3_client.copy`` of one version. A copy large enough to be multipart opens an upload first; its id
@@ -1558,10 +1574,15 @@ def _execute(dynamodb_client, s3_client, cfg: Dict, context: Context, candidate:
                 _stop_move(dynamodb_client, s3_client, asset_table, candidate, bucket, file_key, target, mover.key_map,
                            e, counts, report, base)
                 return
-            report(dict(base, part='objects', **{'from': source, 'to': destination}, action=outcome,
-                        versions=len(mapping)))
+            line = dict(base, part='objects', **{'from': source, 'to': destination}, action=outcome,
+                        versions=len(mapping))
+            if outcome == 'changed':
+                line.update(detail=MOVE_TARGET_TAKEN_DETAIL,
+                            foreignVersions=_foreign_versions(s3_client, bucket, source, destination))
+            report(line)
             if outcome == 'changed':
                 counts['changed'] += 1
+                report(dict(base, action='left pending', key=destination, detail=MOVE_TARGET_TAKEN_DETAIL))
                 return
             counts['objects-copied'] += len(mapping)
             mover.rewrite_versions(path, mapping)
