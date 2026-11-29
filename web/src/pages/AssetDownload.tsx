@@ -574,6 +574,26 @@ const detectDuplicateFileNames = (files: FileTree[]): string[] => {
     return duplicates;
 };
 
+// The directory picker drops empty path components when creating folders.
+const findDownloadPathConflict = (files: FileTree[]) => {
+    const sources = new Map<string, string>();
+    for (const { relativePath } of files) {
+        const path = relativePath.split("/").filter(Boolean).join("/");
+        const previous = sources.get(path);
+        if (previous !== undefined) return [previous, relativePath];
+        sources.set(path, relativePath);
+    }
+    for (const [path, source] of sources) {
+        let separator = path.indexOf("/");
+        while (separator !== -1) {
+            const parent = sources.get(path.slice(0, separator));
+            if (parent !== undefined) return [parent, source];
+            separator = path.indexOf("/", separator + 1);
+        }
+    }
+    return null;
+};
+
 // Compute final download path based on mode and selected folder
 const computeFinalDownloadPath = (
     file: FileUploadTableItem,
@@ -637,6 +657,7 @@ export default function AssetDownloadsPage() {
     const flattenedFiles = fileTree ? flattenFileTree(fileTree) : [];
     const duplicateFileNames = flattenHierarchy ? detectDuplicateFileNames(flattenedFiles) : [];
     const hasDuplicates = duplicateFileNames.length > 0;
+    const pathConflict = flattenHierarchy ? null : findDownloadPathConflict(flattenedFiles);
 
     // Update final download paths when flatten mode or selected folder changes
     const updatedTableItems = fileUploadTableItemsState.map((item) => ({
@@ -806,6 +827,12 @@ export default function AssetDownloadsPage() {
                                         {`Please switch to "Keep ${Synonyms.Asset} Paths on Download" mode or rename the conflicting files.`}
                                     </Alert>
                                 )}
+                                {pathConflict && (
+                                    <Alert type="error" header="Download Paths Conflict">
+                                        Download {pathConflict[0]} and {pathConflict[1]} separately.
+                                        These paths cannot both be saved in the selected folder.
+                                    </Alert>
+                                )}
                             </SpaceBetween>
                         </Box>
 
@@ -816,9 +843,7 @@ export default function AssetDownloadsPage() {
                                         variant="primary"
                                         onClick={handleDownload}
                                         loading={isDownloading}
-                                        disabled={
-                                            isDownloading || (flattenHierarchy && hasDuplicates)
-                                        }
+                                        disabled={isDownloading || hasDuplicates || !!pathConflict}
                                     >
                                         {resume ? "Start Download" : "Restart Download"}
                                     </Button>

@@ -18,7 +18,7 @@
  */
 
 import React from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 const mockNavigate = jest.fn();
@@ -117,4 +117,52 @@ describe("AssetDownloadsPage without router state", () => {
         // page is working.
         expect(screen.getByRole("heading", { name: /Downloading Folder/i })).toBeInTheDocument();
     });
+});
+
+describe("folder download path conflicts", () => {
+    it.each([
+        ["/a.txt", "/a.txt/nested/b.txt"],
+        ["/a.txt/nested/b.txt", "/a.txt"],
+    ])("blocks a file-folder collision regardless of input order (%s, %s)", (first, second) => {
+        mockState = {
+            assetName: "Seeded Asset",
+            fileTree: {
+                ...fileTree,
+                subTree: [first, second].map((relativePath) => ({
+                    ...fileTree.subTree[0],
+                    name: relativePath.split("/").pop(),
+                    relativePath,
+                })),
+            },
+        };
+        renderPage();
+        const start = screen.getByRole("button", { name: /start download/i });
+        const toggle = screen.getByRole("checkbox", { name: /paths on download/i });
+        expect(start).toBeEnabled();
+        fireEvent.click(toggle);
+        expect(start).toBeDisabled();
+        expect(
+            screen.getByText(/download \/a\.txt and \/a\.txt\/nested\/b\.txt separately/i)
+        ).toBeInTheDocument();
+        fireEvent.click(toggle);
+        expect(start).toBeEnabled();
+    });
+});
+
+it("names both original paths when empty components collapse to one local file", () => {
+    mockState = {
+        assetName: "Seeded Asset",
+        fileTree: {
+            ...fileTree,
+            subTree: ["/x", "//x"].map((relativePath) => ({
+                ...fileTree.subTree[0],
+                name: "x",
+                relativePath,
+            })),
+        },
+    };
+    renderPage();
+    fireEvent.click(screen.getByRole("checkbox", { name: /paths on download/i }));
+    expect(screen.getByRole("button", { name: /start download/i })).toBeDisabled();
+    expect(screen.getByText(/Download \/x and \/\/x separately/)).toBeInTheDocument();
 });
