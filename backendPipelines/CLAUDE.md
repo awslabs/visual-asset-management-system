@@ -185,8 +185,9 @@ write, including the latest/archived lifecycle of the item.
     An embeddings `InvokeModel` carries no guardrail of its own, so a producer that embeds file-derived text
     screens it first with `bedrockGuardrail.apply_guardrail_to_texts` (`ApplyGuardrail`, source `INPUT`, texts
     batched ten blocks / 20,000 characters per call) and embeds and stores the returned `GuardedText.text` — the
-    masked output — never the composed text; a `blocked` verdict is not embedded and is recorded as
-    `BedrockGuardrailIntervened` the way the analysis side records one. The builder grants
+    masked output — never the composed text; a `blocked` verdict is not embedded and is reported skipped
+    (`skipped: content filter`, a results record `analysis-skipped.json` or `embedding-skipped.json` with code
+    `BedrockGuardrailIntervened`, never `execution.status.json`), the way the analysis side reports one. The builder grants
     `bedrock:ApplyGuardrail` on the guardrail ARN to every function that names it (`grantApplyGuardrail`), and
     `infra/test/pipelines/systemGenAiMetadataGuardrail.test.ts` pins the three grantees and no others; the asset
     summary's `summarizeAsset` (built beside it, `systemGenAiAssetSummaryFunctions.ts`) is granted the same
