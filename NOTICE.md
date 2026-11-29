@@ -847,7 +847,7 @@ This software includes third party software subject to the following copyrights:
 | @opensearch-project/opensearch   | ^3.9.0           | Apache-2.0   |
 | @types/aws-lambda                | ^8.10.164        | MIT          |
 | @types/aws4                      | ^1.11.6          | MIT          |
-| aws-cdk-lib                      | ^2.275.0         | Apache-2.0   |
+| aws-cdk-lib                      | ^2.278.0         | Apache-2.0   |
 | aws4                             | ^1.13.2          | MIT          |
 | cdk-nag                          | ^2.38.2          | Apache-2.0   |
 | constructs                       | ^10.8.1          | Apache-2.0   |

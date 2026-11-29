@@ -179,7 +179,8 @@ web/
     constants/uploadLimits.ts
     hooks/                  # usePageTitle.ts, useThemeSettings.ts,
                             #   useAssetPageAccess.ts (may the caller open an assets/asset page),
-                            #   useWebRouteAllowed.ts (does the POST /auth/routes decision allow a path)
+                            #   useWebRouteAllowed.ts (does the POST /auth/routes decision allow a path),
+                            #   useToastFocusReturn.ts (focus back to the page as a focused toast leaves; see Rule 13)
     layout/
       navigationRegistry.ts # The one navigation registry: core + add-on + custom, side/profile placement
       Navigation.tsx        # Left sidebar navigation (side entries)
@@ -479,7 +480,11 @@ try {
 }
 ```
 
-Match the app's message convention: a short header naming the outcome (`"Archive failed"` / `"Pipeline archived"`, mirroring `"Search failed"` / `"Search cleared"`), with the entity name and backend message in the `description` — never the entity in the header. Never leave a mutation's `catch` as `console.error` only and never use `alert()`. Always confirm success when the surface disappears (a form that closes, a page that navigates away). Keep an inline message as well where it has context; the toast is additive. `toastErrorMessage(err)` normalizes an `Error`, a raw string, or a `{message|error|detail}` object instead of rendering `[object Object]`. The provider adds lifecycle safety over the search hook: timers cleared on unmount, identical repeats collapsed, stack capped at four, and z-index 4000 so a failure raised inside a dialog (z 3001) is not painted underneath it.
+Match the app's message convention: a short header naming the outcome (`"Archive failed"` / `"Pipeline archived"`, mirroring `"Search failed"` / `"Search cleared"`), with the entity name and backend message in the `description` — never the entity in the header. Never leave a mutation's `catch` as `console.error` only and never use `alert()`. Always confirm success when the surface disappears (a form that closes, a page that navigates away). Keep an inline message as well where it has context; the toast is additive. `toastErrorMessage(err)` normalizes an `Error`, a raw string, or a `{message|error|detail}` object instead of rendering `[object Object]`. The provider adds lifecycle safety over the search hook: timers cleared on unmount; identical repeats collapsed (`notify()` then returns the id of the toast on screen and starts no second timer, so a caller that dismisses by id still dismisses it); the stack capped at four, with the dropped toasts' timers cleared; and z-index 4000 on both renderers so a failure raised inside a dialog (z 3001) is not painted underneath it. `useToast()` outside a provider degrades to a logging no-op rather than throwing.
+
+**Announcement and focus (both renderers).** `ToastViewport` and the search `ToastManager` set `ariaRole` by type (`alert` for an error, `status` otherwise) and a `dismissLabel`. Cloudscape moves focus to an `alert` added while other toasts show, so both wrap the `Flashbar` with `hooks/useToastFocusReturn(ids)`, passing the ids they render. The hook notes the control focused before focus entered the stack and the id of the focused toast (Cloudscape's `data-itemid`). In the render where that id leaves `ids` (its timer, a caller's `dismiss`/`dismissAll`, the cap), it returns focus to the control, also while other toasts stay and while Cloudscape's exit animation keeps the node on the page; focus the user moved off the stack is left alone. A toast's own close button is left to Cloudscape, which moves focus to the next toast (with none left, to the page's first `h1`, which takes focus only if it is focusable); the control is kept, so focus returns to it when that next toast leaves. A new toast renderer does the same.
+
+The asset page's `StatusMessage` (`components/common/StatusMessage.tsx`) is a Cloudscape `Alert`, which is not a live region, so it wraps the message in a `LiveRegion` (assertive for an error) and names its close button; a message that asks the user to act is shown without `autoDismiss`.
 
 ### **Rule 14: Use Dual-Mode Auth Token Utilities**
 
