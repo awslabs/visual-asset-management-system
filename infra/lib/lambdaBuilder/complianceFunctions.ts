@@ -58,8 +58,8 @@ function grantAssetTopicNotifications(
     );
     // An inline policy of its own rather than the role's default policy: the default policies of
     // these roles are already split by CDK into overflow policies, and these statements would push
-    // the largest of them into a third. IAM counts the two inline policies together against its
-    // inline limit, which they stay well below.
+    // the largest of them into a third. CDK sizes the default policy without this one, and IAM counts
+    // both against the role's inline limit; this one adds about 600 bytes.
     new iam.Policy(fun, "AssetTopicNotificationsPolicy", {
         roles: [fun.role!],
         statements: [
