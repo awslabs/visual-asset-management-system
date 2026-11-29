@@ -703,6 +703,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **One-character file names at the asset root** — A file such as `/x` can have its file metadata and attributes read and written; the file path check required at least 3 characters. A bare `/` is still refused. (issue #2021)
 -   **A file's records in a location starting with `/`** — In an asset whose stored location key starts with `/`, a file or folder delete clears the deleted files' metadata, attributes and asset version records, a file move or copy carries that file's own metadata and attributes, and a file archive records its history, under the path the file is listed at. The records no longer stay behind, and another file's records are no longer removed, moved or copied in their place. A download of a file at an asset version finds the file the same way. (issue #2065)
 -   **Unsubscribe by profile email** — Unsubscribing from an asset's notifications removes the email subscription of a user whose profile email differs from their user ID; only the subscription record changed before, and the notifications kept arriving. (issue #2028)
+-   **Failed files in a folder download** — A folder download creates each local file only after its contents have arrived, so a file that fails to download no longer leaves an empty file with its name in the chosen folder. (issue #2061)
 -   **Import markers on versioned buckets** — Removing an asset folder's `init` import marker on a bucket with versioning enabled deletes every version of the marker; when the cached versioning status had expired, the bucket registration read failed and only a plain delete was made, leaving a noncurrent version of the marker in the asset folder. (issue #1994)
 
 **Documentation:**
@@ -787,6 +788,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Audit log search tests on long runs** — The audit log search service tests take their timestamps when each test runs, so a backend test run that reaches them more than about 1,000 seconds after collection no longer fails. (issue #1752)
 -   **3D Preview Thumbnail docstring** — The `finite_points` docstring says what the function returns and when it raises. (issue #1518)
 -   **Web e2e file tree helpers** — The core Playwright helpers select a file, not a folder of the same name, in the File Manager tree, and find a file whose label carries its primary type. Only the test harness changes. (issue #2075)
+-   **Vector indexer tests in one process** — The vector indexer's prepared-download and S3 lifecycle tests clear the cached bucket registration lookups around each test, so the permanent-delete cases pass when both test files run in one process. Only the test harness changes. (issue #2088)
 
 **Known issues:**
 
