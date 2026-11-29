@@ -209,10 +209,15 @@ A new entry without `assetLayout` takes `{databaseId}/{assetId}`. Before it crea
 Asset bucket registration <bucket> prefix <prefix> already holds objects, and no assetLayout is set for it. The default layout for a new registration is {databaseId}/{assetId}. Set assetLayout to "{assetId}" or "{databaseId}/{assetId}" on this entry in app.assetBuckets and deploy again.
 ```
 
-No registration is written in that run and the stack rolls back. Set `assetLayout` on the entry and deploy again:
+No registration is written in that run. Set `assetLayout` on the entry:
 
 -   `{assetId}` keeps each top folder under the prefix as an asset folder, as VAMS has always read them.
 -   `{databaseId}/{assetId}` reads each top folder as a database ID and the folders below it as asset IDs. Choose it only when the existing data is organized that way.
+
+Then recover the stack, which depends on whether the deployment was an update or the first install:
+
+-   **Update of an existing deployment.** The core stack rolls back to `UPDATE_ROLLBACK_COMPLETE`. Every registration row, asset and database is as it was before the update. Deploy again with `assetLayout` set.
+-   **First install.** The core stack rolls back to `ROLLBACK_COMPLETE`, and AWS CloudFormation cannot update a stack in that state. Delete it (`aws cloudformation delete-stack --stack-name <core stack name>`, or in the AWS CloudFormation console) and wait for the deletion to finish, then deploy again with `assetLayout` set. The other stacks of the deployment (the AWS WAF and origin verification stacks) completed and are reused. The rollback keeps the resources VAMS creates with a retain policy, such as the Amazon DynamoDB tables, the Amazon S3 buckets and the AWS KMS key. Their names carry a generated suffix, so the new deployment creates its own beside them and leaves them untouched; delete the ones you do not need as described in [Uninstall](uninstall.md#step-2-delete-s3-buckets). When the new deployment fails on a name that already exists, see [How a name conflict surfaces on the next deployment](uninstall.md#how-a-name-conflict-surfaces-on-the-next-deployment).
 
 A registration that returns to the configuration after it was removed keeps its stored layout and is not checked.
 
