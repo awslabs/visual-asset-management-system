@@ -134,6 +134,7 @@ const sidebars: SidebarsConfig = {
                                 "developer/edh-workstations/uninstall",
                                 "developer/edh-workstations/cli-commands",
                                 "developer/edh-workstations/cli-troubleshooting",
+                                "developer/edh-workstations/mcp-tools",
                             ],
                         },
                     ],
