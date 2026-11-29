@@ -734,9 +734,9 @@ def plan_candidate(s3_client, context: Context, candidate: Candidate, dry_run: b
         return Plan('unreadable', detail=f"ListObjectVersions: {_error_code(e) or e}")
     if not own and not previews:
         return _plan_append_slash(s3_client, context, candidate, bucket)
-    # assetLocationFolderKeys marks a row once it moved the records of the copy of K's object; with nothing
-    # at K there is no such object and it never marks the row, so only a row with an object waits for it
-    if own and not candidate.copy_done and not (dry_run and folder_keys_in_run):
+    # assetLocationFolderKeys moves the records of the copy K/{name} of every file location, the object or only
+    # its previews left at K, and marks the row; the conversion waits for it
+    if not candidate.copy_done and not (dry_run and folder_keys_in_run):
         return Plan('folder-keys-pending', detail='run assetLocationFolderKeys for this asset first')
     resolution = context.resolutions.get((candidate.database_id, candidate.asset_id))
     chosen = ''
@@ -759,7 +759,7 @@ def plan_candidate(s3_client, context: Context, candidate: Candidate, dry_run: b
         return Plan('unreadable', detail=f"{_error_code(e) or e}")
     if resolution and not chosen:
         plan = plan._replace(detail=(plan.detail + '; ' if plan.detail else '') + plan_note)
-    if own and not candidate.copy_done:
+    if not candidate.copy_done:
         plan = plan._replace(detail=(plan.detail + '; ' if plan.detail else '') +
                              'after assetLocationFolderKeys has run for this asset')
     return plan._replace(resolution=chosen)

@@ -11,8 +11,8 @@ The v2.7 release introduces:
   0. One meaning for an asset location key: a key ending in '/' is a folder, any other key names one
      Amazon S3 object (a single-file asset). Before v2.7 a folder key written without the '/' still
      listed its files. The ``assetLocationFolderKeys`` step finds asset rows whose key has no trailing
-     '/', no object at the key and objects under ``{key}/``, reports them, and on a real run appends the
-     '/'. It runs first of the location steps (after ``commentSubscriptionKeys``), before the backfills
+     '/', no object at the key or at its previews and objects under ``{key}/``, reports them, and on a real
+     run appends the '/'. It runs first of the location steps (after ``commentSubscriptionKeys``), before the backfills
      that walk every asset's location; it saves its scan
      position after every page (``--resume``) and writes one report line per finding.
   0b. An asset is created on a folder only: from v2.7 ``POST /assets`` refuses a ``bucketExistingKey``
@@ -412,10 +412,13 @@ def _paginate(read: Callable[..., Dict], **kwargs) -> Iterator[Dict]:
 # An asset location key ending in '/' is a folder; any other key names one Amazon S3 object (a
 # single-file asset). Before v2.7 a folder key written without the trailing '/' still listed its files,
 # and v2.7 reads such a key as a single object. This step finds the asset rows whose key has no
-# trailing '/', no object at the key and objects under '{key}/' (current or archived), reports them and,
-# on a real run, appends the '/' (part a). It reads one object (HeadObject) and, when there is none, the
-# newest version of the key, at most one listed key under '{key}/' and, when that lists nothing, at most
-# one version under '{key}/' (each MaxKeys=1) per such row; it never walks a bucket.
+# trailing '/', no object at the key, no preview of it ('{key}.previewFile.{ext}') and objects under '{key}/'
+# (current or archived), reports them and, on a real run, appends the '/' (part a). A key whose previews remain
+# is a file location (#2131): its previews are its own files, which the folder '{key}/' does not hold, so
+# assetLocationFileToFolder converts it with them. It reads one object (HeadObject) and, when there is none,
+# the newest version of the key, the versions under '{key}.previewFile.' until one is a preview of the key, at
+# most one listed key under '{key}/' and, when that lists nothing, at most one version under '{key}/' (each
+# MaxKeys=1) per such row; it never walks a bucket.
 #
 # Part (b): before v2.7 the companion copy '{key}/{name}' of a single-file location had the asset-relative
 # path '/{name}', and the records that describe a file are keyed by that path. v2.7 lists the object at
@@ -482,6 +485,9 @@ def classify_asset_location(s3_client, bucket: str, key: str) -> Tuple[str, str]
     try:
         if exact_key_versions(s3_client, bucket, key, first_page_only=True):
             return 'single-file', 'archived'
+        # The key's previews (current or archived) are its own files: the folder '{key}/' would not hold them
+        if has_own_preview_versions(s3_client, bucket, key):
+            return 'single-file', 'previews only'
     except ClientError as e:
         return 'unreadable', f"ListObjectVersions: {e.response.get('Error', {}).get('Code', '') or e}"
     try:
@@ -499,6 +505,23 @@ def classify_asset_location(s3_client, bucket: str, key: str) -> Tuple[str, str]
     if versions.get('Versions') or versions.get('DeleteMarkers'):
         return 'folder-without-slash', 'archived'
     return 'no-objects', ''
+
+
+def has_own_preview_versions(s3_client, bucket: str, key: str) -> bool:
+    """Whether any ``{key}.previewFile.{ext}`` (no ``/`` in the extension) has a version or delete marker. The
+    listing names ``{key}.previewFile.`` as its prefix and stops at the first such key."""
+    kwargs = {'Bucket': bucket, 'Prefix': key + ASSET_LOCATION_PREVIEW_FILE_PATTERN}
+    while True:
+        page = s3_client.list_object_versions(**kwargs)
+        entries = page.get('Versions', []) + page.get('DeleteMarkers', [])
+        if any(_is_preview_of(key, entry['Key']) for entry in entries):
+            return True
+        if not page.get('IsTruncated'):
+            return False
+        kwargs['KeyMarker'] = page.get('NextKeyMarker')
+        kwargs['VersionIdMarker'] = page.get('NextVersionIdMarker')
+        if not kwargs['VersionIdMarker']:
+            kwargs.pop('VersionIdMarker')
 
 
 def exact_key_versions(s3_client, bucket: str, key: str, first_page_only: bool = False) -> set:
