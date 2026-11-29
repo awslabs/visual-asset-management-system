@@ -1763,7 +1763,7 @@ The metadata sources of the run are reported alongside its inputs. `metadataSour
 
 For executions whose output target is an asset, each output file carries the target asset identity — `assetId` and `databaseId` — derived from the execution's output target. When a matching file version-history record exists, `assetFileVersionId` is also added, identifying the specific S3 file version the execution wrote in the output asset. It is absent for an output with no history record. A `s3VersionId` may also be present, which is the version of the object as the execution staged it rather than as the asset holds it.
 
-An output file's `relativeFilePath` is relative to the output asset with no leading slash, and it reflects where the file landed — the run's output path prefix is already applied, so it always matches the write location.
+An output file's `relativeFilePath` is relative to the output asset with no leading slash, and it reflects where the file landed — the run's output path prefix is already applied, so it always matches the write location. A file whose key has an empty segment right after the asset's folder keeps its slashes: an output written to `//x.glb` is recorded as `//x.glb`, and one written to `/x.glb` as `x.glb`. Add a leading slash to a value that has none to get the file's path in the asset.
 
 `results` lists structured result files a pipeline emits to the execution's `results/` output folder (as opposed to asset files). Each entry carries the file's path relative to that folder (`relativeFilePath`), the file content (`resultsContent`), and `resultsContentTruncated`, which is `true` when the stored content was truncated to fit the field limit.
 :::
