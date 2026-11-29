@@ -608,8 +608,8 @@ def lambda_handler(event, context):
 
         if httpMethod == 'POST':
             return _log_subscription_write(event, "subscriptionCreate", create_subscription(body))
-        # PUT and DELETE are refused above for every caller. Their operations and audit actions
-        # stay wired behind that refusal, unreachable, for a later managed subscription path.
+        # PUT and DELETE are refused above for every caller, so these two branches are unreachable;
+        # they keep the registered subscriptionUpdate and subscriptionDelete actions' recording site.
         if httpMethod == 'PUT':
             return _log_subscription_write(event, "subscriptionUpdate", update_subscription(body))
         if httpMethod == 'DELETE':

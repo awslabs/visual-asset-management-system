@@ -17,6 +17,7 @@ from vamscli.utils.exceptions import (
     APIError,
     AssetNotFoundError,
     InvalidSubscriptionDataError,
+    PermissionDeniedError,
     SetupRequiredError,
     SubscriptionAlreadyExistsError,
     SubscriptionNotFoundError,
@@ -190,6 +191,22 @@ class TestSubscriptionErrorMapping:
             'message': 'Subscriber u@x.com does not have a valid email to use.'}))
         with pytest.raises(InvalidSubscriptionDataError):
             client.create_subscription('Asset Version Change', 'Asset', 'my-db', 'a', ['u@x.com'])
+
+    @pytest.mark.parametrize("call, message", [
+        (lambda c: c.create_subscription('Asset Version Change', 'Asset', 'my-db', 'a', ['bob@x.com']),
+         "You can only subscribe or unsubscribe your own user ID."),
+        (lambda c: c.unsubscribe('Asset Version Change', 'Asset', 'my-db', 'a', 'bob@x.com'),
+         "You can only subscribe or unsubscribe your own user ID."),
+        (lambda c: c.update_subscription('Asset Version Change', 'Asset', 'my-db', 'a', ['u@x.com']),
+         "Subscriber lists cannot be edited or deleted. Each user subscribes and unsubscribes themselves."),
+    ], ids=["create-another-user", "unsubscribe-another-user", "update"])
+    def test_a_self_only_refusal_reports_the_apis_reason(self, call, message):
+        # The handler answers these with its own 403, which no token refresh changes: the CLI
+        # raises PermissionDeniedError carrying the API's message instead of an authentication error.
+        client = _client_with_transport(_ErrorResponse(403, {'message': message}))
+        with pytest.raises(PermissionDeniedError) as raised:
+            call(client)
+        assert str(raised.value) == f"Access forbidden. {message}"
 
     def test_an_unresolvable_asset_is_an_asset_not_found(self):
         client = _client_with_transport(_ErrorResponse(404, {'message': 'Asset not found'}))

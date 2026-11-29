@@ -2263,8 +2263,8 @@ def list_subscriptions(
 @tool_result
 def check_subscription(database_id: str, asset_id: str, user_id: str) -> Dict[str, Any]:
     """Use to tell whether YOU are subscribed to an asset's version changes: `subscribed`. user_id must
-    be your own user ID (else 403). The route answers 200 in BOTH cases; `unrecognizedResponse` set
-    means the verdict is unknown."""
+    be your own user ID (vams_status().userId; else 403). The route answers 200 in BOTH cases;
+    `unrecognizedResponse` set means the verdict is unknown."""
     response = CLIENT.api.check_subscription(database_id, asset_id, user_id)
     message = response.get("message") if isinstance(response, dict) else response
     result: Dict[str, Any] = {"subscribed": message == SUBSCRIBED_MESSAGE, "message": message}
@@ -3291,7 +3291,8 @@ if CONFIG.enable_writes:
         entity_name: str = SUBSCRIPTION_ENTITY_ASSET,
     ) -> Dict[str, Any]:
         """Use to subscribe YOURSELF to an entity's e-mail events (default: an asset's version changes).
-        `subscribers` takes exactly one value, your own user ID: another ID is 403, more IDs 400.
+        `subscribers` takes exactly one value, your own user ID (vams_status().userId): another ID is 403,
+        more IDs 400.
         Already subscribed is an ERROR, not a no-op."""
         return CLIENT.api.create_subscription(event_name, entity_name, database_id, entity_id, subscribers)
 
@@ -3865,7 +3866,7 @@ if CONFIG.enable_destructive:
         entity_name: str = SUBSCRIPTION_ENTITY_ASSET,
     ) -> Dict[str, Any]:
         """Use to remove YOUR OWN entry from a subscription; other entries stay. `subscriber` must be
-        your own user ID (else 403)."""
+        your own user ID (vams_status().userId; else 403)."""
         return CLIENT.api.unsubscribe(event_name, entity_name, database_id, entity_id, subscriber)
 
     @mcp.tool(title="Delete metadata schema", annotations=DESTRUCTIVE)

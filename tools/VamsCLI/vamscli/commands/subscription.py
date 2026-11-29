@@ -155,7 +155,7 @@ def create(ctx: click.Context, database_id: str, entity_id: str, subscriber: Tup
         output_error(
             e, json_output,
             error_type="Subscription Already Exists",
-            helpful_message="Use 'vamscli subscription list' to see who is already subscribed.",
+            helpful_message="You are already subscribed; 'vamscli subscription list' shows your subscriptions.",
         )
         raise click.ClickException(str(e))
     except InvalidSubscriptionDataError as e:
@@ -266,9 +266,8 @@ def delete(ctx: click.Context, database_id: str, entity_id: str, subscriber: Tup
                 sys.exit(1)
             else:
                 click.secho("⚠️  Subscription deletion requires explicit confirmation!", fg='yellow', bold=True)
-                click.echo("The API refuses a subscription delete for every caller; use "
-                           "'vamscli subscription unsubscribe' to remove your own entry.")
-                click.echo("Use --confirm flag to proceed with subscription deletion.")
+                click.echo("The API refuses a subscription delete for every caller, with or without "
+                           "--confirm; use 'vamscli subscription unsubscribe' to remove your own entry.")
                 raise click.ClickException("Confirmation required for subscription deletion")
 
         output_status(f"Deleting the subscription on '{entity_id}'...", json_output)
