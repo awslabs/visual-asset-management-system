@@ -21,6 +21,14 @@ import {
     UNSUBSCRIBE_DENIED_REASON,
 } from "./AssetDetailsPane";
 import { PERMISSIONS_LOADING_REASON } from "../../features/orchestration/permissions/routeDisabledReason";
+import {
+    DATABASE_READONLY_ROUTES,
+    DATABASE_USER_ROUTES,
+} from "../../features/orchestration/permissions/templateRoleRoutes.testdata";
+
+/** The "METHOD path" grants of a template role's route listing. */
+const grantsOf = (routes: { path: string; methods: string[] }[]) =>
+    routes.flatMap((listed) => listed.methods.map((method) => `${method} ${listed.path}`));
 
 jest.mock("react-router", () => ({ useNavigate: () => jest.fn() }));
 
@@ -185,6 +193,37 @@ describe("AssetDetailsPane subscription requests", () => {
         expect(subscribeButton).toHaveAttribute("aria-disabled", "true");
         expect(await screen.findAllByText(SUBSCRIBE_DENIED_REASON)).not.toHaveLength(0);
     });
+
+    // Both templates grant DELETE /unsubscribe; only database-user grants POST /subscriptions.
+    it.each([
+        ["database-readonly", DATABASE_READONLY_ROUTES, false],
+        ["database-user", DATABASE_USER_ROUTES, true],
+    ])(
+        "offers a %s template role the toggle its route listing allows",
+        async (_template, routes, canSubscribe) => {
+            mockRoutes = {
+                loading: false,
+                failed: false,
+                userId: "alice",
+                granted: grantsOf(routes),
+            };
+
+            mockCheckSubscription.mockResolvedValue([true, "Subscription doesn't exists."]);
+            const notSubscribed = renderPane();
+            const subscribe = await toggle("Subscribe");
+            if (canSubscribe) {
+                expect(subscribe).not.toHaveAttribute("aria-disabled", "true");
+            } else {
+                expect(subscribe).toHaveAttribute("aria-disabled", "true");
+                expect(await screen.findAllByText(SUBSCRIBE_DENIED_REASON)).not.toHaveLength(0);
+            }
+            notSubscribed.unmount();
+
+            mockCheckSubscription.mockResolvedValue([true, "success"]);
+            renderPane();
+            expect(await toggle("Subscribed")).not.toHaveAttribute("aria-disabled", "true");
+        }
+    );
 
     it("reports a refused unsubscribe and stays subscribed", async () => {
         mockCheckSubscription.mockResolvedValue([true, "success"]);
