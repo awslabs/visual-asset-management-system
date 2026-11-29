@@ -237,8 +237,8 @@ When importing an existing VPC, subnet IDs must be provided for each subnet type
 | `optionalExternalPrivateSubnetIds`  | Comma-separated private subnet IDs  |
 | `optionalExternalPublicSubnetIds`   | Comma-separated public subnet IDs   |
 
-:::warning[Context Loading]
-When importing a VPC, you may need to run an initial `npx cdk synth` with `loadContextIgnoreVPCStacks = true` to populate the CDK context with VPC metadata before the full deployment.
+:::warning[Context Loading: a first synth with the flag on, then off]
+When you import a VPC, the first synth or deploy must run once with `loadContextIgnoreVPCStacks` set to `true` (the `--context loadContextIgnoreVPCStacks=true` option, or `env.loadContextIgnoreVPCStacks: true` in `config.json`). That run stores the VPC and subnet lookups in the CDK context. Every later synth and deploy runs with the flag `false` (or unset). A plain deploy without the first run fails with `Existing Isolated Subnet ID ... provided does not exist in the provided VPC`, because the subnet lookup has no stored data to read. The steps are in [Deploy the solution](../deployment/deploy-the-solution.md#step-7-import-an-external-vpc-conditional).
 :::
 
 ## VPC Endpoints
@@ -249,6 +249,10 @@ When `useGlobalVpc.addVpcEndpoints = true`, VAMS creates VPC endpoints to enable
 When `useGlobalVpc.addVpcEndpoints = false` (operator-created endpoints) with `useForAllLambdas = true`, the AWS Systems Manager (SSM) interface endpoint must exist in the VPC. Every VAMS Lambda function resolves its DynamoDB table, S3 bucket, and audit log group names from SSM Parameter Store at cold start and fails to initialize without a path to SSM.
 
 On a CloudFront deployment with the same settings, the AWS Secrets Manager interface endpoint (or another route to Secrets Manager) must also exist. The REST authorizer reads the origin verification secret to recognise the requests CloudFront forwards. Without a path to Secrets Manager each read fails after several seconds, which delays the request that triggered it, and the authorizer treats every request as not forwarded by CloudFront: it uses the CloudFront edge address instead of the viewer's address for `allowedIpRanges` and the audit record.
+:::
+
+:::warning[Amazon Cognito needs a route that you provide when all Lambda functions run in the VPC]
+With `useGlobalVpc.useForAllLambdas = true` and `app.authProvider.useCognito.enabled = true`, the API Gateway authorizer runs inside the VPC and must download Amazon Cognito's public signing keys (the JWKS) to verify each sign-in token. VAMS creates no Amazon Cognito VPC interface endpoint, and the isolated subnets that hold the Lambda functions have no route to the internet (the NAT gateways that some pipelines add sit in other subnets, which do not hold the authorizer), so with no other route the download times out and every authenticated API call returns `500`. The setting is allowed, but you provide the route: import a VPC (`optionalExternalVpcId`) whose subnets reach Amazon Cognito through a NAT gateway or other egress, or add your own path before you deploy. Enabling a pipeline that adds NAT gateways does not give the authorizer a route. The Amazon Cognito MFA check stays off in this layout (see [Security](security.md)). A built-in fix is tracked in [#916](https://github.com/awslabs/visual-asset-management-system/issues/916).
 :::
 
 ### Gateway Endpoints (No Cost)

@@ -1,3 +1,8 @@
+---
+inclusion: fileMatch
+fileMatchPattern: ["web/**"]
+---
+
 # VAMS Web Frontend Steering (Kiro)
 
 This is the Kiro front-end steering document for the VAMS (Visual Asset Management System) web application (`web/`). It mirrors the canonical `web/CLAUDE.md` content for the Kiro coding agent, and its viewer plugin sections are also the Kiro counterpart for `web/src/visualizerPlugin/CLAUDE.md`. When front-end standards change, update both this file and the matching `CLAUDE.md`.
@@ -75,7 +80,7 @@ web/
                             #     and Drawer call it); rowActionsFor / rowActionsTrigger / controlNamed name
                             #     a row-menu dialog's target (see 6.4)
                             #   RowActionsButton.tsx — three-dot SVG trigger for a row's ContextMenu
-                            #   ToastProvider.tsx — notifications for the whole module
+                            #   ToastProvider.tsx — notifications for the whole module (see 6.5)
       pipelines/            # PipelinesPage.tsx, PipelineForm.tsx (wizard; execution-type fields
                             #   live under executionConfig.sqs / executionConfig.eventBridge),
                             #   TemplateEditor.tsx TemplateForm.tsx TagSchemaBuilder.tsx
@@ -309,7 +314,8 @@ web/
 
     hooks/                  # usePageTitle.ts, useThemeSettings.ts,
                             #   useAssetPageAccess.ts (may the caller open an assets/asset page),
-                            #   useWebRouteAllowed.ts (does the POST /auth/routes decision allow a path)
+                            #   useWebRouteAllowed.ts (does the POST /auth/routes decision allow a path),
+                            #   useToastFocusReturn.ts (focus back to the page as a focused toast leaves; see 6.5)
 
     layout/
       navigationRegistry.ts # The one navigation registry: core + add-on + custom, side/profile placement
@@ -446,6 +452,66 @@ yarn install
 ```
 
 The viewer installs the `postinstall` chain runs under `web/customInstalls/*` do not inherit `web/.npmrc`, because npm reads a project `.npmrc` only from the directory of the `package.json` it installs. Each viewer package directory therefore carries its own `.npmrc` (a copy of `web/.npmrc`), and an install inside a cloned upstream repository (SuperSplat, Potree, Needle USD) passes `--min-release-age=7` on the command line. `src/visualizerPlugin/config/customInstallsNpmIntake.test.ts` fails when a new viewer directory or clone install is not covered (#334).
+
+### Rule 5: Keep the Platform-Specific Native Bindings in `optionalDependencies`
+
+`vite build` needs three compiled binaries for the machine running it: **rolldown's** binding (Vite's bundler), **esbuild** (imported directly by the `jsxInJs` plugin in `vite.config.ts`), and **lightningcss** (Vite's CSS minifier, used by `vite:css-post`). npm records only the binaries matching the platform that generated the lockfile ([npm/cli#4828](https://github.com/npm/cli/issues/4828)) — a lockfile written on Windows lists `@rolldown/binding-win32-x64-msvc` and nothing else, and a later `npm install` on Linux does **not** add the missing one. The build then dies with one of:
+
+```
+Error: Cannot find native binding.
+  cause: Cannot find module '@rolldown/binding-linux-x64-gnu'
+
+[plugin vite:css-post] [lightningcss minify] Cannot find module '../lightningcss.linux-x64-gnu.node'
+```
+
+`web/package.json` therefore declares the bindings for every platform VAMS is built on explicitly:
+
+```json
+"optionalDependencies": {
+    "@esbuild/darwin-arm64": "^0.28.2",
+    "@esbuild/darwin-x64": "^0.28.2",
+    "@esbuild/linux-x64": "^0.28.2",
+    "@rolldown/binding-darwin-arm64": "~1.2.18",
+    "@rolldown/binding-darwin-x64": "~1.2.18",
+    "@rolldown/binding-linux-x64-gnu": "~1.2.18",
+    "lightningcss-darwin-arm64": "^1.33.0",
+    "lightningcss-darwin-x64": "^1.33.0",
+    "lightningcss-linux-x64-gnu": "^1.33.0"
+}
+```
+
+Each package carries its own `os`/`cpu` constraints, so a developer only ever installs their own platform's binary — declaring them costs nothing on disk and keeps the Linux CI build working. The Windows bindings stay in the lockfile through the ordinary dependency graph.
+
+**These versions are coupled to `vite` and `esbuild` and no test catches drift.** When bumping `vite`, `rolldown`, `esbuild`, or `lightningcss`:
+
+1. Read the resolved versions: `npm ls rolldown esbuild lightningcss`.
+2. Re-pin every entry above to match, then `npm install`.
+3. Confirm all platforms are still recorded — a bump can silently prune them again:
+
+    ```bash
+    node -e "const l=require('./package-lock.json');Object.entries(l.packages).filter(([,v])=>v.os).forEach(([k,v])=>console.log(k,v.os))"
+    ```
+
+    Expect `darwin`, `linux`, **and** `win32` rows for `@rolldown/binding-*`, `@esbuild/*`, and `lightningcss-*`. If a platform is missing, `npm install --package-lock-only --save-optional <pkg>@<version>` adds it. Note `npm install --force` and `--os`/`--cpu` do **not** repair an already-pruned lockfile.
+
+A mismatch between the pinned binding version and the version `vite` resolves is the failure mode to watch for: npm installs the stale binding, the tool asks for the new one, and the build fails exactly as above.
+
+**Verify a Linux build without waiting for CI.** Guessing which binding breaks next costs a CI round trip each time; running the real thing does not:
+
+```bash
+# From web/. customInstalls is excluded by vite.config.ts, so the build does not need it.
+B=/tmp/linuxbuild && rm -rf $B && mkdir -p $B
+cp package.json package-lock.json index.html vite.config.ts tsconfig.json \
+   tailwind.config.js postcss.config.js babel.config.js vite-env.d.ts logo_*.png $B/
+cp -r src public $B/
+# Drop the postinstall viewer clones (git + private registry); they are not build inputs.
+node -e "const p=require('$B/package.json');delete p.scripts.postinstall;require('fs').writeFileSync('$B/package.json',JSON.stringify(p,null,4))"
+docker run --rm -v "$B:/app" -w /app node:22 bash -c "npm install --no-audit --no-fund && npm run build.lowmem"
+```
+
+`node:22` matches the GitHub runner (Node 22, glibc). Omitting `logo_*.png` produces an `UNRESOLVED_IMPORT` for `../../logo_white.png` — a gap in the copied fixture, not a real defect.
+
+`@napi-rs/canvas`, `@parcel/watcher`, and `@unrs/resolver-binding` are also Windows-only in the lockfile and are deliberately **not** pinned: the Linux build above succeeds without them (they back optional canvas rendering, Sass file watching, and the ESLint resolver, none of which the production build loads). `infra/` carries the same `@esbuild/*` entries for its own reason — see `infra/CLAUDE.md`.
 
 ### Rule 6: HashRouter URLs
 
@@ -783,6 +849,15 @@ The orchestration module (`features/orchestration/**`) holds its shared server s
 ### 6.4 Busy Controls and Focus (Orchestration Module)
 
 **Busy controls and focus.** A control whose own request is in flight is a `BusyButton` or `BusyInput` (`components/BusyControls.tsx`: `aria-disabled` and the busy look, not `disabled`, which drops keyboard focus to the page body), a dialog whose footer sent the request passes `busy`, a control the answer removes hands focus on (`LoadMoreButton`, `useFocusHandOff`), and a dialog returns focus to the control that opened it as it closes (`Dialog` and `Drawer` do this through `useReturnFocus`; a dialog opened from a row's menu passes `returnFocusTo`, naming the row's actions button or, once the action removed the row, a control the list keeps).
+
+### 6.5 Toast Notifications and Status Messages
+
+Mutations in `features/orchestration/**` report through `useToast()` (`features/orchestration/components/ToastProvider.tsx`, mounted once in `App.tsx`); the search page renders its own toasts through `components/search/SearchNotifications/ToastManager.tsx`. Both use the same Cloudscape `Flashbar` (subpath import), position and z-index 4000. The full rules are in `WEB_DEVELOPMENT_WORKFLOW.md` Rule 13. In short:
+
+-   **Provider lifecycle.** Timers are cleared on unmount; an identical repeat collapses, and `notify()` then returns the id of the toast on screen and starts no second timer, so a caller that dismisses by id still dismisses it; the stack is capped at four, with the dropped toasts' timers cleared.
+-   **Announcement.** Both renderers set `ariaRole` by type (`alert` for an error, `status` otherwise) and a `dismissLabel`.
+-   **Focus.** Cloudscape moves focus to an `alert` added while other toasts show, so both renderers call `hooks/useToastFocusReturn(ids)` with the ids they render. When the focused toast's id leaves `ids` (its timer, a caller's `dismiss`/`dismissAll`, the cap), focus returns to the control the user was on, also while other toasts stay and during Cloudscape's exit animation; focus the user moved off the stack is left alone. A close-button close is left to Cloudscape (focus to the next toast), and focus returns to the control when that next toast leaves. A new toast renderer does the same.
+-   **`StatusMessage`** (`components/common/StatusMessage.tsx`, the asset page's message, provider in `ViewAsset.tsx`) is a Cloudscape `Alert`, which is not a live region, so it wraps the message in a `LiveRegion` (assertive for an error) and names its close button; a message that asks the user to act is shown without `autoDismiss`.
 
 ---
 

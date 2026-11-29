@@ -279,7 +279,8 @@ web/
     constants/uploadLimits.ts
     hooks/                  # usePageTitle.ts, useThemeSettings.ts,
                             #   useAssetPageAccess.ts (may the caller open an assets/asset page),
-                            #   useWebRouteAllowed.ts (does the POST /auth/routes decision allow a path)
+                            #   useWebRouteAllowed.ts (does the POST /auth/routes decision allow a path),
+                            #   useToastFocusReturn.ts (focus back to the page as a focused toast leaves; see 6.5)
     layout/navigationRegistry.ts  # The one navigation registry: core + add-on + custom, side/profile placement
     layout/Navigation.tsx   # Left sidebar navigation (side entries)
     layout/useProfileMenuItems.ts # Top-bar profile menu items (profile entries, current page checked, then Sign out)
@@ -422,15 +423,15 @@ Error: Cannot find native binding.
 
 ```json
 "optionalDependencies": {
-    "@esbuild/darwin-arm64": "^0.28.1",
-    "@esbuild/darwin-x64": "^0.28.1",
-    "@esbuild/linux-x64": "^0.28.1",
-    "@rolldown/binding-darwin-arm64": "^1.1.5",
-    "@rolldown/binding-darwin-x64": "^1.1.5",
-    "@rolldown/binding-linux-x64-gnu": "^1.1.5",
-    "lightningcss-darwin-arm64": "^1.32.0",
-    "lightningcss-darwin-x64": "^1.32.0",
-    "lightningcss-linux-x64-gnu": "^1.32.0"
+    "@esbuild/darwin-arm64": "^0.28.2",
+    "@esbuild/darwin-x64": "^0.28.2",
+    "@esbuild/linux-x64": "^0.28.2",
+    "@rolldown/binding-darwin-arm64": "~1.2.18",
+    "@rolldown/binding-darwin-x64": "~1.2.18",
+    "@rolldown/binding-linux-x64-gnu": "~1.2.18",
+    "lightningcss-darwin-arm64": "^1.33.0",
+    "lightningcss-darwin-x64": "^1.33.0",
+    "lightningcss-linux-x64-gnu": "^1.33.0"
 }
 ```
 
@@ -865,11 +866,28 @@ Rules:
 -   Import Cloudscape from its **subpath** (`@cloudscape-design/components/flashbar`), never the barrel.
 
 What the provider adds over the search hook is lifecycle safety and mutation ergonomics: timers are
-cleared on unmount, identical repeats collapse instead of stacking, and the stack is capped at four (a
-group abort over many executions would otherwise fill the viewport). Its z-index is 4000 rather than
-the search manager's 1000, because the module's dialogs sit at 3001 — a failure raised from inside a
-modal would otherwise paint underneath it. `useToast()` outside a provider degrades to a logging no-op
-rather than throwing.
+cleared on unmount, identical repeats collapse instead of stacking (`notify()` then returns the id of
+the toast on screen and starts no second timer, so a caller that dismisses by id still dismisses it),
+and the stack is capped at four (a group abort over many executions would otherwise fill the viewport;
+the dropped toasts' timers are cleared). Both renderers use z-index 4000, because the module's dialogs
+sit at 3001 — a failure raised from inside a modal would otherwise paint underneath it. `useToast()`
+outside a provider degrades to a logging no-op rather than throwing.
+
+**Announcement and focus (both renderers).** `ToastViewport` and the search `ToastManager` set
+`ariaRole` by type (`alert` for an error, `status` otherwise) and a `dismissLabel`. Cloudscape moves
+focus to an `alert` added while other toasts show, so both wrap the `Flashbar` with
+`hooks/useToastFocusReturn(ids)`, passing the ids they render. The hook notes the control
+focused before focus entered the stack and the id of the focused toast (Cloudscape's `data-itemid`).
+In the render where that id leaves `ids` (its timer, a caller's `dismiss`/`dismissAll`, the cap), it
+returns focus to the control, also while other toasts stay and while Cloudscape's exit animation keeps
+the node on the page; focus the user moved off the stack is left alone. A toast's own close button is
+left to Cloudscape, which moves focus to the next toast (with none left, to the page's first `h1`,
+which takes focus only if it is focusable); the control is kept, so focus returns to it when that next
+toast leaves. A new toast renderer does the same.
+
+The asset page's `StatusMessage` is a Cloudscape `Alert`, which is not a live region, so it wraps the
+message in a `LiveRegion` (assertive for an error) and names its close button; a message that asks the
+user to act is shown without `autoDismiss`.
 
 ---
 

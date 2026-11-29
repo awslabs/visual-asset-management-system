@@ -22,7 +22,7 @@ from customLogging.logger import safeLogger
 from common.eventLogSummary import event_log_summary
 from customLogging.auditLogging import audited_handler, log_action, log_actions
 from common.auditSearchText import search_text_parameters
-from common.dynamodb import validate_pagination_info, batch_get_items
+from common.dynamodb import validate_pagination_info, batch_get_items, asset_authorization_object
 from common.logRedaction import redact_log_text, redact_log_events
 from common.workflows import executionRecords as er
 from common.workflows import executionOutputs as eo
@@ -1014,20 +1014,20 @@ def get_executions(event, database_id, asset_id, workflow_database_id, workflow_
 
     asset_of_workflow = get_asset_details(database_id, asset_id)
 
-    if not asset_of_workflow:
-        return validation_error(status_code=404, body={'message': "Asset not found"}, event=event)
-
-    # Add Casbin Enforcer to check if the current user has permissions to GET the asset (Tier 2)
-    asset_of_workflow.update({
-        "object__type": "asset"
-    })
-
+    # Tier 2 (GET on the requested asset) is decided before existence is reported, on the record or,
+    # when there is none, on the requested ids (archived stand-in), so a refused caller gets the same
+    # 403 for an existing and a missing asset.
     asset_of_workflow_allowed = False
 
     if len(claims_and_roles["tokens"]) > 0:
         casbin_enforcer = CasbinEnforcer(claims_and_roles)
-        if casbin_enforcer.enforce(asset_of_workflow, "GET"):
+        if casbin_enforcer.enforce(
+                asset_authorization_object(asset_of_workflow, database_id, asset_id, include_archived=True),
+                "GET"):
             asset_of_workflow_allowed = True
+
+    if asset_of_workflow_allowed and not asset_of_workflow:
+        return validation_error(status_code=404, body={'message': "Asset not found"}, event=event)
 
     if asset_of_workflow_allowed:
         logger.info("Listing executions (V2)")
