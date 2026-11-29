@@ -752,7 +752,7 @@ export class CoreVAMSStack extends cdk.Stack {
                 // python3.12 suppressed for all other lambdas. Latest version for non-breaking changes as of 03/2026.
                 // nodejs18.x suppressed for use of custom resource to deploy saml in CustomCognitoConfigConstruct
                 // nodejs20.x + nodejs22.x suppressed for use of custom resource to deploy saml in CustomCognitoConfigConstruct
-                // nodejs24.x suppressed for the handler CDK generates for AwsCustomResource (its runtime is pinned by aws-cdk-lib; cdk-nag reports it once a newer Lambda runtime exists)
+                // nodejs24.x suppressed for the CDK framework handlers (cr.Provider, AwsCustomResource), whose runtime the CDK sets
                 if (
                     fn.runtime.name === "python3.11" ||
                     fn.runtime.name === "python3.12" ||
