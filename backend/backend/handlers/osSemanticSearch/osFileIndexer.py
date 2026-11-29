@@ -2035,8 +2035,8 @@ def handle_metadata_stream(event_record: Dict[str, Any]) -> IndexOperationRespon
                 )
             
             # Calculate S3 key (the single-file rule: the object, an own preview or a companion entry). The path is
-            # the one relative_path_in gives the key, so the key is that function's inverse: it drops exactly one
-            # leading slash, where object_key_for drops every one and read the /x file for a //x path (#2022).
+            # the one relative_path_in gives the key, so the key is that function's inverse, which drops exactly one
+            # leading slash: in the folder A1/, /x names A1/x and //x names A1//x.
             s3_key = object_key_for_path(stored_location({**asset_details, 'assetId': asset_id}, bucket_details),
                                          file_path)
             if not s3_key:
