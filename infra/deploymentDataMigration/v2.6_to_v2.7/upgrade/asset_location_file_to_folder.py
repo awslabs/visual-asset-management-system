@@ -136,6 +136,10 @@ MOVE_TARGET_TAKEN_DETAIL = (
     "the copy target holds a version the step did not write (written there since the move started), so the move "
     "stops and the row stays pending. Save that version (download it, or copy it to another key), delete it at the "
     "target, and run the step again; then upload the saved file again as the newest version")
+
+# A user archived the moved file at its new key while the move was pending: the move keeps the archive.
+MOVE_ARCHIVE_KEPT_DETAIL = ("the file was archived at its new key while the move was pending, so it stays archived "
+                            "after the copies")
 PAGE_SIZE = 100
 PACE_SECONDS = 0.05
 MAX_KEY_BYTES = 1024
@@ -1464,12 +1468,20 @@ def _copy_version(s3_client, source: Dict, bucket: str, target_key: str, extra: 
 
 def move_object(s3_client, bucket: str, source_key: str, target_key: str, database_id: str, asset_id: str,
                 path: str, archived: bool,
-                on_upload: Optional[Callable[[Optional[str]], None]] = None) -> Tuple[str, Dict[str, str]]:
+                on_upload: Optional[Callable[[Optional[str]], None]] = None,
+                on_archive_kept: Optional[Callable[[], None]] = None) -> Tuple[str, Dict[str, str]]:
     """Copy every version of ``source_key`` to ``target_key``, oldest first, as relocated versions
     (``fileRelocate``); put a delete marker on the target when the source was archived (``archived``, read
-    before the conversion started) and one on the source. ``on_upload`` hears of each multipart upload a copy
-    opens (``_copy_version``). Returns ``(outcome, source version -> target version)``; the outcome is
-    'moved', or 'changed' when the target holds a version the step did not write."""
+    before the conversion started) or the target holds a delete marker, and one on the source. ``on_upload``
+    hears of each multipart upload a copy opens (``_copy_version``). Returns ``(outcome, source version ->
+    target version)``; the outcome is 'moved', or 'changed' when the target holds a version the step did not
+    write.
+
+    The plan refuses a move whose target has any version or delete marker, so a delete marker there is a
+    user's archive of the moved file while the move was pending (an unarchive writes a version, which stops
+    the move), or the step's own. The target's history is read again after the copies: the file ends archived
+    when it holds a marker, and ``on_archive_kept`` hears of a marker the source's archive does not explain. A
+    marker stays in the history, so a run that resumes after an interruption finds it again."""
     versions = [e for e in exact_versions(s3_client, bucket, source_key) if not e['Marker']][::-1]
     mapping, foreign = copied_versions(s3_client, bucket, target_key, {e['VersionId'] for e in versions})
     if foreign:
@@ -1491,8 +1503,22 @@ def move_object(s3_client, bucket: str, source_key: str, target_key: str, databa
         if tags:
             s3_client.put_object_tagging(Bucket=bucket, Key=target_key, VersionId=written['VersionId'],
                                          Tagging={'TagSet': tags})
-    if archived and not latest_is_marker(exact_versions(s3_client, bucket, target_key)):
+    final = exact_versions(s3_client, bucket, target_key)
+    copies, sources = set(mapping.values()), {e['VersionId'] for e in versions}
+
+    def is_foreign(entry: Dict) -> bool:
+        if entry['Marker'] or entry['VersionId'] in copies:
+            return False
+        head = s3_client.head_object(Bucket=bucket, Key=target_key, VersionId=entry['VersionId'])
+        return (head.get('Metadata') or {}).get(CHANGE_FILE_VERSION_FROM_METADATA_KEY, '') not in sources
+
+    if any(is_foreign(e) for e in final):
+        return 'changed', mapping
+    archived_at_target = any(e['Marker'] for e in final)
+    if (archived or archived_at_target) and not latest_is_marker(final):
         s3_client.delete_object(Bucket=bucket, Key=target_key)
+    if archived_at_target and not archived and on_archive_kept:
+        on_archive_kept()
     source_now = exact_versions(s3_client, bucket, source_key)
     if source_now and not latest_is_marker(source_now):
         s3_client.delete_object(Bucket=bucket, Key=source_key)
@@ -1676,15 +1702,19 @@ def _execute(dynamodb_client, s3_client, cfg: Dict, context: Context, candidate:
             def on_upload(upload_id: Optional[str], key: str = destination) -> None:
                 note_multipart_upload(dynamodb_client, asset_table, candidate, key, upload_id)
 
+            kept = []
             try:
                 outcome, mapping = move_object(s3_client, bucket, source, destination, database_id,
-                                               candidate.asset_id, path, source in archived, on_upload)
+                                               candidate.asset_id, path, source in archived, on_upload,
+                                               lambda: kept.append(True))
             except ClientError as e:
                 _stop_move(dynamodb_client, s3_client, asset_table, candidate, bucket, file_key, target, mover.key_map,
                            e, counts, report, base)
                 return
             line = dict(base, part='objects', **{'from': source, 'to': destination}, action=outcome,
                         versions=len(mapping))
+            if kept:
+                line.update(detail=MOVE_ARCHIVE_KEPT_DETAIL)
             if outcome == 'changed':
                 line.update(detail=MOVE_TARGET_TAKEN_DETAIL,
                             foreignVersions=_foreign_versions(s3_client, bucket, source, destination))
