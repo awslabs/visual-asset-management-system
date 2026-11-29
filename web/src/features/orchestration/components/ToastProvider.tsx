@@ -209,7 +209,7 @@ const ToastViewport: React.FC<{
     onDismiss: (id: string) => void;
 }> = ({ toasts, onDismiss }) => {
     // An error toast takes focus (ariaRole "alert"); focus returns to the page when it hides itself.
-    const { stackProps, onCloseButton } = useToastFocusReturn();
+    const { stackProps, onCloseButton } = useToastFocusReturn(toasts.map((toast) => toast.id));
 
     if (toasts.length === 0) return null;
 

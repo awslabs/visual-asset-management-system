@@ -875,11 +875,18 @@ outside a provider degrades to a logging no-op rather than throwing.
 **Announcement and focus (both renderers).** `ToastViewport` and the search `ToastManager` set
 `ariaRole` by type (`alert` for an error, `status` otherwise) and a `dismissLabel`. Cloudscape moves
 focus to an `alert` added while other toasts show, so both wrap the `Flashbar` with
-`hooks/useToastFocusReturn` (#1085): when the focused toast leaves by its timer or a caller's
-`dismiss`, focus returns to the control the user was on; its own close button is left to Cloudscape.
-A new toast renderer does the same. The asset page's `StatusMessage` is a Cloudscape `Alert`, which is
-not a live region, so it wraps the message in a `LiveRegion` (assertive for an error); a message that
-asks the user to act is shown without `autoDismiss`.
+`hooks/useToastFocusReturn(ids)` (#1085), passing the ids they render. The hook notes the control
+focused before focus entered the stack and the id of the focused toast (Cloudscape's `data-itemid`).
+In the render where that id leaves `ids` (its timer, a caller's `dismiss`/`dismissAll`, the cap), it
+returns focus to the control, also while other toasts stay and while Cloudscape's exit animation keeps
+the node on the page; focus the user moved off the stack is left alone. A toast's own close button is
+left to Cloudscape, which moves focus to the next toast (with none left, to the page's first `h1`,
+which takes focus only if it is focusable); the control is kept, so focus returns to it when that next
+toast leaves. A new toast renderer does the same.
+
+The asset page's `StatusMessage` is a Cloudscape `Alert`, which is not a live region, so it wraps the
+message in a `LiveRegion` (assertive for an error); a message that asks the user to act is shown
+without `autoDismiss`.
 
 ---
 

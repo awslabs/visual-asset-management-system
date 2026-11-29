@@ -90,4 +90,62 @@ describe("ToastManager", () => {
         expect(screen.queryByRole("alert")).not.toBeInTheDocument();
         expect(document.activeElement).toBe(raiseError);
     });
+
+    // Cloudscape animates a removed toast out (its node stays on the page for the exit) unless motion
+    // is reduced, so these run both ways.
+    describe.each([
+        ["motion on", false],
+        ["reduced motion", true],
+    ])("with another toast on screen (%s)", (_mode, reducedMotion) => {
+        beforeEach(() => {
+            jest.useFakeTimers();
+            if (reducedMotion) document.body.classList.add("awsui-motion-disabled");
+            render(<SearchToasts />);
+        });
+        afterEach(() => {
+            document.body.classList.remove("awsui-motion-disabled");
+        });
+
+        const tick = (ms: number) =>
+            act(() => {
+                jest.advanceTimersByTime(ms);
+            });
+
+        it("returns focus when the focused error hides itself while a later success stays", () => {
+            const raiseSuccess = screen.getByText("raise-success");
+            click(raiseSuccess);
+            const raiseError = screen.getByText("raise-error");
+            click(raiseError);
+            tick(600);
+            expect(screen.getByRole("alert")).toContainElement(
+                document.activeElement as HTMLElement
+            );
+
+            tick(3_400);
+            act(() => raiseSuccess.click()); // a second success, on screen until 9 s
+            tick(4_000); // the error's 8 s window ends
+            tick(500);
+            expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+            expect(screen.getByRole("status")).toHaveTextContent("Asset archived");
+            expect(document.activeElement).toBe(raiseError);
+        });
+
+        it("after the close button moves focus to the next toast, returns focus when that one hides itself", () => {
+            click(screen.getByText("raise-success"));
+            const raiseError = screen.getByText("raise-error");
+            click(raiseError);
+            tick(600);
+
+            const closeButtons = screen.getAllByRole("button", { name: "Dismiss notification" });
+            fireEvent.click(closeButtons[closeButtons.length - 1]);
+            tick(200);
+            expect(document.activeElement).toBe(
+                screen.getByRole("button", { name: "Dismiss notification" })
+            );
+
+            tick(5_000);
+            expect(screen.queryByRole("status")).not.toBeInTheDocument();
+            expect(document.activeElement).toBe(raiseError);
+        });
+    });
 });

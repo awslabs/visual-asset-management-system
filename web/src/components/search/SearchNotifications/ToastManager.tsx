@@ -15,7 +15,7 @@ interface ToastManagerProps {
 
 const ToastManager: React.FC<ToastManagerProps> = ({ toasts, onDismiss }) => {
     // An error toast takes focus (ariaRole "alert"); focus returns to the page when it hides itself.
-    const { stackProps, onCloseButton } = useToastFocusReturn();
+    const { stackProps, onCloseButton } = useToastFocusReturn(toasts.map((toast) => toast.id));
 
     // Convert our toast format to CloudScape Flashbar format
     const flashbarItems: FlashbarProps.MessageDefinition[] = toasts.map((toast) => ({
