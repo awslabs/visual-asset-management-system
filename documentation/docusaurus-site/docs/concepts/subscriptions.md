@@ -34,6 +34,25 @@ sequenceDiagram
 
 3. **Notify** -- Amazon SNS delivers email notifications to all confirmed subscribed addresses.
 
+## What a notification carries
+
+Every notification names its asset in the subject and the body:
+
+-   **Asset change** -- the subject is `[<asset name>] - File or Asset Changed (<version ID>)`, shortened to 99 characters, and the body gives the asset name and the asset's current version ID.
+-   **Compliance** -- the asset's subscribers are also notified through its topic when the asset enters quarantine, when an automatic cascade from the asset waits for approval, and when a cascade from the asset completes (see [Compliance](compliance.md#quarantine)). The subject carries the asset name. The body carries the asset name, the database ID and the asset ID, with the schema name and up to 10 failed rules for a quarantine, or the cascade ID and counts of downstream assets for a cascade.
+
+Each asset has its own Amazon SNS topic. VAMS creates it when the asset is created, and again when someone subscribes to an asset that has no topic. The topic is named `AssetTopic{databaseId}-{assetId}-{hash}` (see [Notification Subscriptions](../developer/backend.md#notification-subscriptions) for how the name is built). Some topics are named `AssetTopic{databaseId}-{assetId}`, without the hash, because VAMS does not rename a topic once it exists. Every topic name, and so every topic ARN, carries the database ID and the asset ID.
+
+Amazon SNS also names the topic in the emails it sends. The subscription confirmation email carries the topic ARN, and the unsubscribe link in each notification carries the subscription ARN, which contains the topic ARN.
+
+VAMS has no setting that turns subscription email off or leaves these values out of it. Each user subscribes only themselves, and a role without `POST` on `/subscriptions` cannot subscribe (see [Subscription routes](permissions-model.md#subscription-routes)).
+
+### AWS GovCloud (US)
+
+AWS guidance for Amazon SNS in AWS GovCloud (US) says that export-controlled data is not permitted in email notifications, or in topic metadata such as the topic name, the topic ARN and the subject. See [Export-controlled content](https://docs.aws.amazon.com/govcloud-us/latest/UserGuide/govcloud-sns.html#govcloud-sns-itar) in the AWS GovCloud (US) User Guide.
+
+In VAMS, those fields carry the values listed above. A deployment whose asset names or IDs are export-controlled should not use subscriptions. Every asset's topic is also named with its database ID and asset ID, whether or not anyone subscribes to the asset.
+
 ## Managing subscriptions
 
 You subscribe to and unsubscribe from an asset on its detail page, which also shows whether you are subscribed -- see the [Subscriptions User Guide](../user-guide/subscriptions.md) for the procedures. Each user manages only their own subscription: no user, administrators included, can subscribe, list, check, or remove another user, and a subscription's subscriber list cannot be edited or deleted as a whole.
