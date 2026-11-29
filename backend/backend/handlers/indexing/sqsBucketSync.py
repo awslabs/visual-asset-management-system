@@ -590,23 +590,19 @@ def is_versioning_enabled(bucket_id: str) -> bool:
     if cached_result is not None:
         return cached_result
     
-    try:
-        # Query the S3 asset buckets table
-        table = dynamodb.Table(s3_asset_buckets_table)
-        response = table.get_item(Key={'bucketId': bucket_id})
-        
-        if 'Item' in response:
-            is_versioning_enabled = response['Item'].get('isVersioningEnabled', False)
-            
-            # Cache the result
-            s3_buckets_cache.set(cache_key, is_versioning_enabled)
-            
-            return is_versioning_enabled
-        
+    # The table's key is bucketId plus bucketName:baseAssetsPrefix, so the row is read by a query on
+    # bucketId (get_bucket_info_from_bucket_id), never by a get_item that names bucketId alone: that is
+    # refused with a ValidationException and made this answer False for every bucket (#1994).
+    registration = get_bucket_info_from_bucket_id(bucket_id)
+    if registration is None:
         return False
-    except Exception as e:
-        logger.exception(f"Error checking if versioning is enabled: {e}")
-        return False
+
+    versioning_enabled = bool(registration.get('isVersioningEnabled', False))
+
+    # Cache the result
+    s3_buckets_cache.set(cache_key, versioning_enabled)
+
+    return versioning_enabled
 
 def is_file_archived(bucket: str, key: str, version_id: str = None) -> bool:
     """Determine if file is archived based on S3 delete markers.
