@@ -19,6 +19,13 @@ import { buildSendEmailFunction } from "../../lib/lambdaBuilder/sendEmailFunctio
 import * as Config from "../../config/config";
 import * as Service from "../../lib/helper/service-helper";
 import { newTestApp } from "../support/testApp";
+import {
+    synthTemplate,
+    TemplateName,
+    lambdaByHandler,
+    statementsOf,
+    resourcesOf,
+} from "../support/templateSynth";
 
 /**
  * Before it publishes, the sendEmail function reads the asset's subscription row and each
@@ -132,6 +139,64 @@ describe("sendEmail grants for the subscriber check", () => {
             expect(granted).not.toContain("dynamodb:PutItem");
             expect(granted).not.toContain("dynamodb:UpdateItem");
             expect(granted).not.toContain("dynamodb:DeleteItem");
+        }
+    });
+});
+
+/**
+ * The same grants in the whole app, synthesized with CDK Nag as bin/infra.ts does, in the hardened
+ * commercial cell (KMS key, global VPC for all Lambdas), GovCloud and the EU Sovereign Cloud: each cell
+ * names its own partition and Region in the topic ARN. CI's synth job covers the default cell.
+ */
+const cells: Array<[string, TemplateName, string, string, string, ((c: any) => void) | undefined]> =
+    [
+        [
+            "hardened commercial",
+            "commercial",
+            "aws",
+            "us-east-1",
+            "sendemail-check-hardened",
+            (c: any) => {
+                c.app.useKmsCmkEncryption.enabled = true;
+                c.app.useGlobalVpc.enabled = true;
+                c.app.useGlobalVpc.useForAllLambdas = true;
+            },
+        ],
+        ["GovCloud", "govcloud", "aws-us-gov", "us-gov-west-1", "", undefined],
+        ["EU Sovereign", "eusovereign", "aws-eusc", "eusc-de-east-1", "", undefined],
+    ];
+
+describe("sendEmail subscriber-check grants across the configuration cells", () => {
+    test.each(cells)("%s", (_label, template, partition, region, key, mutate) => {
+        const synth = synthTemplate(
+            template,
+            mutate ? { mutate, mutateKey: key, nag: true } : { nag: true }
+        );
+        // The restricted templates carry findings of their own elsewhere; none may be in this function.
+        const errors = synth.errors
+            .filter((e) => /sendEmail/i.test(e.path))
+            .map((e) => `${e.path}: ${e.message}`.slice(0, 160));
+        expect(errors).toEqual([]);
+
+        const fn = lambdaByHandler(synth, "handlers.sendEmail.sendEmail.lambda_handler");
+        const snsStatements = statementsOf(synth, fn).filter((s) =>
+            actionsOf(s).some((a) => a.startsWith("sns:"))
+        );
+        const actions = snsStatements.flatMap(actionsOf);
+        expect(actions).toEqual(
+            expect.arrayContaining([
+                "sns:Publish",
+                "sns:ListSubscriptionsByTopic",
+                "sns:Unsubscribe",
+            ])
+        );
+        const topicArn = new RegExp(
+            `^arn:(\\$\\{AWS::Partition\\}|${partition}):sns:${region}:123456789012:AssetTopic\\*$`
+        );
+        for (const statement of snsStatements) {
+            for (const resource of resourcesOf(statement)) {
+                expect(resource).toMatch(topicArn);
+            }
         }
     });
 });
