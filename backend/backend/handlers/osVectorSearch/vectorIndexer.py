@@ -75,7 +75,7 @@ from common.s3MetadataKeys import (
     VAMS_CHANGE_SOURCE_METADATA_KEY,
     VAMS_CHANGE_SOURCE_RESTORE_VALUES,
 )
-from common.assetLocations import object_key_for
+from common.assetLocations import object_key_for_path
 from common.fileAttribution import AMBIGUOUS, attribute_object, binding_of, stored_location
 from common.indexerEvents import carry_bucket_id_stamp, stamped_bucket_id
 from common.s3PathPatterns import (
@@ -459,7 +459,10 @@ def handle_embedding_ready(detail: Dict[str, Any]) -> Outcome:
         logger.error(f"bucketId {bucket_id} has no registration row")
         return Outcome(False, 'error', 'bucket registration not found')
     bucket_name = bucket_record['bucketName']
-    object_key = object_key_for(stored_location({**asset_row, 'assetId': asset_id}, bucket_record), file_path)
+    # The event's path is the one relative_path_in gives a key (fileAttribution and fileEnumeration put it
+    # in the manifest), so the key is that function's inverse. object_key_for drops every leading slash,
+    # which read the /x file for a //x path and left the //x item never latest (#2022); this drops one.
+    object_key = object_key_for_path(stored_location({**asset_row, 'assetId': asset_id}, bucket_record), file_path)
     if not object_key:
         logger.warning(f"embedding.ready for {database_id}:{asset_id}{file_path} names no file of the asset; dropping")
         return Outcome(True, 'drop', 'the file path names no file of the asset')

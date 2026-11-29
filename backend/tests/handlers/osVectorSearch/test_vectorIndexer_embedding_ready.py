@@ -274,6 +274,61 @@ class TestEmptySegmentPath:
 
 
 @pytest.mark.unit
+class TestEmptySegmentPathReadsItsOwnFile:
+    """The indexer reads S3 to decide whether an event's version is the file's latest. The item path is now
+    `//models/part.glb`, but the key it read was still built with `object_key_for`, which drops every
+    leading slash, so it read the `/models/part.glb` file instead: the `//x` item was never the latest (and
+    vector search filters on isLatest), and an event for the only file in the folder was dropped. The path
+    the event carries is the one `relative_path_in` gives a key, so the key is resolved with that function's
+    inverse, `object_key_for_path`, which drops exactly one leading slash."""
+
+    _PLAIN = "prefix-a/a1/models/part.glb"
+    _EMPTY_SEGMENT = "prefix-a/a1//models/part.glb"
+
+    @staticmethod
+    def _s3_with(indexer, versions):
+        """Answer head_object per key from `{key: versionId}` and record every key asked for; a key not in
+        the mapping answers 404 with nothing left."""
+        asked = []
+
+        def head_object(Bucket, Key):
+            asked.append(Key)
+            if Key not in versions:
+                raise _not_found()
+            return {"VersionId": versions[Key], "Metadata": {}}
+        indexer.s3_client.head_object.side_effect = head_object
+        indexer.s3_client.list_object_versions.return_value = {"Versions": [], "DeleteMarkers": []}
+        return asked
+
+    def test_the_item_is_the_latest_of_its_own_file_not_the_other_one(self, indexer):
+        # A1//x is at v2 (the event's version); A1/x is at another version. Reading /x would compare the
+        # event's v2 with /x's v9 and mark the //x item not latest.
+        asked = self._s3_with(indexer, {self._PLAIN: "v9", self._EMPTY_SEGMENT: "v2"})
+        outcome = indexer.handle_embedding_ready({**DETAIL, "filePath": "//models/part.glb"})
+        assert outcome.ok and outcome.action == "put"
+        item = indexer.vector_store.items[0]
+        assert (item.filePath, item.versionId, item.isLatest) == ("//models/part.glb", "v2", True)
+        # The key is read twice (its version state, then its metadata); no other file's key is read.
+        assert set(asked) == {self._EMPTY_SEGMENT}
+
+    def test_an_event_for_the_only_file_in_the_folder_is_written_not_dropped(self, indexer):
+        # With only A1//x in the bucket, reading the /x key finds nothing and the event was dropped.
+        asked = self._s3_with(indexer, {self._EMPTY_SEGMENT: "v2"})
+        outcome = indexer.handle_embedding_ready({**DETAIL, "filePath": "//models/part.glb"})
+        assert outcome.ok and outcome.action == "put"
+        item = indexer.vector_store.items[0]
+        assert (item.filePath, item.isLatest) == ("//models/part.glb", True)
+        assert set(asked) == {self._EMPTY_SEGMENT}
+
+    def test_an_ordinary_path_still_reads_its_own_key(self, indexer):
+        asked = self._s3_with(indexer, {self._PLAIN: "v2"})
+        outcome = indexer.handle_embedding_ready(dict(DETAIL))
+        assert outcome.ok and outcome.action == "put"
+        assert indexer.vector_store.items[0].isLatest is True
+        assert set(asked) == {self._PLAIN}
+
+
+@pytest.mark.unit
 class TestSegmentDocuments:
     def test_a_whole_file_document_writes_the_defaults_and_sweeps_other_runs_segments(self, indexer):
         # Seeded: two v2 chunk items an earlier run (pe0) left, the current run's (pe-1) chunk already in
