@@ -237,6 +237,20 @@ class ProfileManager:
         # Set this profile as active when saving config
         self.set_active_profile(self.profile_name)
             
+    def record_api_version(self, api_version: str):
+        """Store the API version the deployment reported, for the minimum-version check.
+
+        Rewrites only the `api_version` key of an existing profile config; does nothing when the
+        profile has no config. Never changes the active profile.
+        """
+        if not self.config_file.exists():
+            return
+        config = self.load_config()
+        if config.get('api_version') == api_version:
+            return
+        config['api_version'] = api_version
+        _write_json_file(self.config_file, config)
+
     def load_config(self) -> Dict[str, Any]:
         """Load the main configuration for this profile."""
         # Try to migrate legacy profile first

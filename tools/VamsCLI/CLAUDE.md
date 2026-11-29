@@ -11,7 +11,7 @@ VamsCLI is a Python command-line interface built with the **Click** framework fo
 
 -   **Entry point**: `vamscli/main.py`
 -   **Version**: Defined in `vamscli/version.py` (`__version__` and `CLI_VERSION`)
--   **Minimum API version**: `2.2` (constant `MINIMUM_API_VERSION` in `constants.py`)
+-   **Minimum API version**: `2.7` (constant `MINIMUM_API_VERSION` in `constants.py`). `requires_setup_and_auth` refuses a command when the `api_version` stored in the profile config (written by `setup` and refreshed by `auth login` through `ProfileManager.record_api_version`) is older than it, with `api_version_too_old_message()`; no request is sent, and a profile with no or an unreadable stored version is not blocked. Raise it whenever a route the CLI calls is removed or moved without an alias. `setup` and `auth login` are not gated: they use `check_version()` (a warning and a prompt that is skipped for `--json-output`, `--skip-version-check` and stdin credentials), and `check_api_availability()` reports `compatible` without refusing.
 
 ---
 
