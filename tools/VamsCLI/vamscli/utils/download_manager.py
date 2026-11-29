@@ -5,6 +5,7 @@ import aiohttp
 import aiofiles
 import time
 import os
+import shlex
 from datetime import datetime
 from typing import List, Dict, Any, Optional, Callable, NamedTuple
 from pathlib import Path
@@ -122,20 +123,29 @@ def file_folder_collision(relative_paths: List[str]) -> Optional[tuple]:
     return None
 
 
+def hint_lines(sentence: str, *commands: str) -> str:
+    """A refusal's way out: ``sentence``, then each command on a line of its own, so no sentence punctuation
+    touches a command. Every value interpolated into a command must be ``shlex.quote``d by the caller."""
+    return sentence + ''.join(f"\n  {command}" for command in commands)
+
+
 def check_no_file_folder_collision(relative_paths: List[str],
                                    hint: Optional[Callable[[str, str], str]] = None) -> None:
     """Raise ``FileDownloadError`` before anything is written when two files of one download cannot both
     be written locally (``file_folder_collision``): it names both and how to download each on its own.
 
-    ``hint(file_path, folder)`` gives that last sentence for a command whose options differ from
-    ``assets download``'s (``--file-key``), such as ``assets export`` and ``sync file pull``."""
+    ``hint(file_path, folder)`` gives that last part for a command whose options differ from
+    ``assets download``'s (``--file-key``), such as ``assets export`` and ``sync file pull``. The commands and
+    options a hint names stand one per line (``hint_lines``), with every value they carry shell-quoted, so a
+    name holding a quote, a space or ``$(...)`` is pasted as one argument and never run."""
     collision = file_folder_collision(relative_paths)
     if collision:
         file_path, other_path = collision
         folder = file_path.rstrip('/') + '/'
-        how = hint(file_path, folder) if hint else (
-            f"Download the file or the folder on its own: --file-key '{file_path}', or --file-key '{folder}' "
-            f"--recursive.")
+        how = hint(file_path, folder) if hint else hint_lines(
+            "Download the file or the folder on its own, with the same command and one of these options:",
+            f"--file-key {shlex.quote(file_path)}",
+            f"--file-key {shlex.quote(folder)} --recursive")
         raise FileDownloadError(
             f"Cannot download both '{file_path}' and '{other_path}': '{file_path}' is a file and "
             f"'{other_path}' is in a folder of the same name, and no local folder can hold both. {how}")

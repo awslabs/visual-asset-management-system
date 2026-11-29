@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import shlex
 import sys
 import time
 from pathlib import Path
@@ -25,7 +26,7 @@ from ..utils.exceptions import (
 )
 from ..utils.download_manager import (
     DownloadManager, DownloadFileInfo, DownloadProgress, format_file_size, format_duration,
-    parse_remote_timestamp, confined_local_paths, check_no_file_folder_collision,
+    parse_remote_timestamp, confined_local_paths, check_no_file_folder_collision, hint_lines,
 )
 
 
@@ -307,15 +308,17 @@ async def download_export_files(
             paths_by_asset.setdefault(asset_id, []).append(file['relativePath'])
         for asset in export_result.get('assets', []):
             database_of.setdefault(asset.get('assetid'), asset.get('databaseid') or '<database-id>')
+        download_to = str(local_path)
         for asset_id, paths in paths_by_asset.items():
             def hint(file_path, folder, asset_id=asset_id):
-                download = (f"vamscli assets download {local_path} -d {database_of.get(asset_id)} -a {asset_id} "
-                            f"--file-key")
-                one_by_one = (f"download the file or the folder on its own: {download} '{file_path}', or "
-                              f"{download} '{folder}' --recursive.")
-                if nested:
-                    return one_by_one[0].upper() + one_by_one[1:]
-                return f"Export with --flatten-downloads or --organize-by-asset, or {one_by_one}"
+                download = (f"vamscli assets download {shlex.quote(download_to)} "
+                            f"-d {shlex.quote(database_of.get(asset_id, '<database-id>'))} "
+                            f"-a {shlex.quote(asset_id)} --file-key")
+                sentence = ("Download the file or the folder on its own:" if nested else
+                            "Export with --flatten-downloads or --organize-by-asset, or download the file or the "
+                            "folder on its own:")
+                return hint_lines(sentence, f"{download} {shlex.quote(file_path)}",
+                                  f"{download} {shlex.quote(folder)} --recursive")
             try:
                 check_no_file_folder_collision(paths, hint=hint)
             except FileDownloadError as e:

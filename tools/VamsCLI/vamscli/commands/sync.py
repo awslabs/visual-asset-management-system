@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import shlex
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -33,7 +34,7 @@ from ..utils.file_processor import (
 from ..utils.upload_manager import UploadManager, failed_file_reasons, format_duration
 from ..utils.download_manager import (
     DownloadManager, DownloadFileInfo, StreamingDownloadProgress, parse_remote_timestamp,
-    generate_presigned_urls, check_no_file_folder_collision
+    generate_presigned_urls, check_no_file_folder_collision, hint_lines
 )
 from ..utils.sync_engine import (
     apply_conflict_checks, build_sync_plan, collect_local_files, is_syncable_key, map_remote_files,
@@ -627,15 +628,17 @@ def pull(ctx: click.Context, local_directory, database_id, asset_id, asset_locat
         # Before any file is written or deleted: the files the pull mirrors may not hold a file and a folder
         # of one name, such as '/model.glb' and '/model.glb/notes.txt', which no local folder can hold both
         # (#2070). Ignored and unsupported remote files are not written, so they take no part.
+        target = (f"{shlex.quote(str(directory))} -d {shlex.quote(database_id)} "
+                  f"-a {shlex.quote(asset_id)}")
         try:
             check_no_file_folder_collision(
                 [state.relative_key for state in remote_states
                  if not ignore_matcher.is_ignored(state.sync_path) and is_syncable_key(state.sync_path)],
-                hint=lambda file_path, folder: (
-                    f"Pull the folder on its own (vamscli sync file pull {directory} -d {database_id} "
-                    f"-a {asset_id} --asset-location '{folder}'), leave one of them out with "
-                    f"{DEFAULT_IGNORE_FILE_NAME}, or download the file on its own: vamscli assets download "
-                    f"{directory} -d {database_id} -a {asset_id} --file-key '{file_path}'."))
+                hint=lambda file_path, folder: hint_lines(
+                    f"Pull the folder on its own (the first command), leave one of them out with "
+                    f"{DEFAULT_IGNORE_FILE_NAME}, or download the file on its own (the second):",
+                    f"vamscli sync file pull {target} --asset-location {shlex.quote(folder)}",
+                    f"vamscli assets download {target} --file-key {shlex.quote(file_path)}"))
         except FileDownloadError as e:
             raise SyncPullError(str(e)) from e
         if conflict_check:

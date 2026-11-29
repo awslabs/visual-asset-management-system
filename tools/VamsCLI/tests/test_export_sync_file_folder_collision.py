@@ -9,6 +9,7 @@ and a hint that fits the command. A download that writes no folders (an export w
 """
 
 import json
+import shlex
 from contextlib import contextmanager
 from unittest.mock import patch
 
@@ -83,6 +84,15 @@ def export_result(paths):
 
 CONVERTED = ['/model.glb', '/model.glb/notes.txt', '/other.txt']
 
+# A name and a local folder that a shell would split, unquote or run: a quote, a space and a command substitution
+AWKWARD = "/it's a $(touch pwned).glb"
+AWKWARD_FOLDER = "my dir's $(id)"
+
+
+def hint_commands(message):
+    """The commands the refusal names, one per line after its sentences, as a shell reads them."""
+    return [shlex.split(line) for line in message.splitlines()[1:]]
+
 
 class TestAssetsExportDownloadFiles:
     def _export(self, cli_runner, mocks, tmp_path, paths, *extra):
@@ -98,10 +108,9 @@ class TestAssetsExportDownloadFiles:
         message = json.loads(result.output)['error']
         assert message.startswith("Asset 'asset-1': Cannot download both '/model.glb' and '/model.glb/notes.txt'")
         assert "--flatten-downloads or --organize-by-asset" in message
-        # Complete commands: the local path, -d and -a (#2070)
-        download = f"vamscli assets download {tmp_path} -d test-db -a asset-1 --file-key"
-        assert f"{download} '/model.glb'" in message
-        assert f"{download} '/model.glb/' --recursive" in message
+        # Complete commands, one per line: the local path, -d and -a (#2070)
+        download = ['vamscli', 'assets', 'download', str(tmp_path), '-d', 'test-db', '-a', 'asset-1', '--file-key']
+        assert hint_commands(message) == [download + ['/model.glb'], download + ['/model.glb/', '--recursive']]
         assert manager.entered == 0
         assert list(tmp_path.iterdir()) == []
 
@@ -150,9 +159,12 @@ class TestSyncFilePull:
         assert result.exit_code == 1, result.output
         message = json.loads(result.output)['error']
         assert message.startswith("Cannot download both '/model.glb' and '/model.glb/notes.txt'")
-        assert (f"vamscli sync file pull {tmp_path} -d db1 -a asset1 --asset-location '/model.glb/'" in message
-                and ".vamsignore" in message)
-        assert f"vamscli assets download {tmp_path} -d db1 -a asset1 --file-key '/model.glb'" in message
+        assert ".vamsignore" in message.splitlines()[0]
+        assert hint_commands(message) == [
+            ['vamscli', 'sync', 'file', 'pull', str(tmp_path), '-d', 'db1', '-a', 'asset1', '--asset-location',
+             '/model.glb/'],
+            ['vamscli', 'assets', 'download', str(tmp_path), '-d', 'db1', '-a', 'asset1', '--file-key', '/model.glb'],
+        ]
         assert manager.entered == 0
         assert list(tmp_path.iterdir()) == []
 
@@ -195,5 +207,40 @@ class TestUnderAnotherCommand:
         message = json.loads(result.output)['error']
         assert "Cannot download both '/model.glb' and '/model.glb/model.glb'" in message
         assert '--flatten-downloads' not in message and '--organize-by-asset' not in message
-        assert "-d test-db -a asset-1 --file-key '/model.glb'" in message
+        assert hint_commands(message)[0][-6:] == ['-d', 'test-db', '-a', 'asset-1', '--file-key', '/model.glb']
         assert manager.entered == 0
+
+
+class TestTheHintsAreShellQuoted:
+    """Every value a hint's command carries (the remote file and folder, the local path, the ids) is quoted for
+    the shell, so pasting a command gives each value as one argument and runs nothing it holds."""
+
+    def test_the_export_commands(self, cli_runner, assets_export_command_mocks, tmp_path):
+        local = tmp_path / AWKWARD_FOLDER
+        local.mkdir()
+        with assets_export_command_mocks as mocks, fake_downloads('assetsExport') as manager:
+            mocks['api_client'].export_asset.return_value = export_result([AWKWARD, f"{AWKWARD}/notes.txt"])
+            result = cli_runner.invoke(cli, ['assets', 'export', '-d', 'test-db', '-a', 'asset-1', '--download-files',
+                                             '--local-path', str(local), '--json-output'])
+        assert result.exit_code == 1, result.output
+        download = ['vamscli', 'assets', 'download', str(local), '-d', 'test-db', '-a', 'asset-1', '--file-key']
+        assert hint_commands(json.loads(result.output)['error']) == [
+            download + [AWKWARD], download + [f"{AWKWARD}/", '--recursive']]
+        assert manager.entered == 0
+
+    @pytest.mark.parametrize("extra", [[], ['--dryrun']], ids=["pull", "dry-run"])
+    def test_the_pull_commands(self, cli_runner, sync_command_mocks, tmp_path, extra):
+        local = tmp_path / AWKWARD_FOLDER
+        local.mkdir()
+        with sync_command_mocks('sync') as mocks, fake_downloads('sync') as manager:
+            setup_pull(mocks['api_client'], [AWKWARD, f"{AWKWARD}/notes.txt"])
+            result = cli_runner.invoke(cli, ['sync', 'file', 'pull', str(local), '-d', 'db1', '-a', 'asset1',
+                                             '--json-output', *extra])
+        assert result.exit_code == 1, result.output
+        target = [str(local), '-d', 'db1', '-a', 'asset1']
+        assert hint_commands(json.loads(result.output)['error']) == [
+            ['vamscli', 'sync', 'file', 'pull', *target, '--asset-location', f"{AWKWARD}/"],
+            ['vamscli', 'assets', 'download', *target, '--file-key', AWKWARD],
+        ]
+        assert manager.entered == 0
+        assert list(local.iterdir()) == []
