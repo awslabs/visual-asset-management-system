@@ -1351,7 +1351,7 @@ describe("the v2.6 to v2.7 assetLocationFileToFolder step", () => {
         // folder-keys-pending, as a real run does; with that step in the run it plans the row (D19)
         expect(body).toMatch(/folder_keys_in_run=run_location_keys\)/);
         expect(module).toContain(
-            "if not candidate.copy_done and not (dry_run and folder_keys_in_run):"
+            "if own and not candidate.copy_done and not (dry_run and folder_keys_in_run):"
         );
         expect(body).toMatch(/gated=run_location_keys or run_file_to_folder or /);
         // A conversion that did not finish keeps the billed backfills from analysing files at old paths.

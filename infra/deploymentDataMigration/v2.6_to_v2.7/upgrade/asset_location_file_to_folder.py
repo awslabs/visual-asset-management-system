@@ -17,14 +17,16 @@ its companion folder ``K/``. Each asset is planned, then converted only when its
   location already nested inside ``K/``, are allowed). No Amazon S3 object is written. The object, its
   previews and the chain of keys named after the file keep their paths; every other companion entry moves
   from ``/{path}`` to ``/{name}/{path}``, and its records move with it in the path-keyed tables.
-- ``append-slash``: nothing is stored at ``K`` (no version, no delete marker), so ``K`` is not a file; the
-  location becomes ``K/``.
+- ``append-slash``: nothing is stored at ``K`` or at its previews (no version, no delete marker), so ``K`` is
+  not a file; the location becomes ``K/``. Previews of ``K`` without ``K`` are planned like a file, so they
+  stay in the asset's location.
 - ``move`` (opt-in, per asset, from the resolutions file): the object and its previews are copied, every
   version in order, into the companion folder (``K/{name}``, ``K/{name}.previewFile.{ext}``), the originals
   get a delete marker (never a version delete), and the location becomes ``K/``. Every path stays the same;
   the S3 version ids in the version records are rewritten. The file's S3 key changes, so a tool that reads
-  the old key no longer finds it there. Refused when the file lies inside another asset's location (an
-  ancestor folder asset, or a file asset whose companion folder holds it): such an asset stays single-file.
+  the old key no longer finds it there. Refused when the file or one of its previews lies inside another
+  asset's location (an ancestor folder asset, a file asset whose companion folder or previews hold it, or an
+  equal location): such an asset stays single-file.
 - ``include-siblings`` (opt-in, per asset, from the resolutions file): as ``in-place``, but the other files
   in ``P`` join the asset. Allowed only when no other asset's location holds a key under ``P``, an ancestor
   folder asset of ``P`` included: such an asset stays single-file.
@@ -114,10 +116,11 @@ FAILURE_OUTCOMES = ('folder-keys-pending', 'unreadable', 'changed', 'record-clas
 
 SAMPLE_LIMIT = 20
 
-# A move of a file that lies inside another asset's location (an ancestor folder asset, or a file asset whose
-# companion folder holds it) is refused; such an asset stays a single-file asset.
-MOVE_ENCLOSED_DETAIL = ("another asset's location holds the file; the asset stays a single-file asset "
-                        "(see issue #2111)")
+# A move of a file that lies inside another asset's location, or one of whose previews does (an ancestor folder
+# asset, a file asset whose companion folder or previews hold it, or an equal location), is refused; such an
+# asset stays a single-file asset.
+MOVE_ENCLOSED_DETAIL = ("another asset's location holds the file or one of its previews; the asset stays a "
+                        "single-file asset (see issue #2111)")
 
 # The same for include-siblings: the folder's other files lie inside another asset's location.
 SIBLINGS_ENCLOSED_DETAIL = ("another asset's location holds the folder's other files; the asset stays a single-file "
@@ -670,11 +673,12 @@ def _others(context: Context, bucket: str, candidate: Candidate, text: str) -> I
             yield location
 
 
-def _encloses(location: str, key: str) -> bool:
-    """Whether ``location`` is a stored location that ``key`` lies inside: a folder that ``key`` starts with,
-    or a single file whose companion folder ``key`` is in. The asset at ``key`` is nested in such a location
-    already. An in-place conversion keeps it nested there; a move of such a file is refused."""
-    return key.startswith(location) if location.endswith('/') else key.startswith(location + '/')
+def _holders(context: Context, bucket: str, candidate: Candidate, keys: List[str]) -> List[str]:
+    """The other assets' locations that hold one of ``keys``, sorted: by the location rule (``contains``), a
+    folder the key is in, or a single file the key is, or is in the companion folder or the previews of. An
+    equal location counts too."""
+    return sorted({location for key in keys for location in _others(context, bucket, candidate, key)
+                   if contains(location, key)})
 
 
 def _conflicts(context: Context, bucket: str, candidate: Candidate, folder: str) -> Tuple[List[str], List[str],
@@ -689,7 +693,7 @@ def _conflicts(context: Context, bucket: str, candidate: Candidate, folder: str)
             equal.append(location)
         elif not locations_share_key(folder, location):
             continue
-        elif _encloses(location, folder):
+        elif contains(location, folder):
             ancestors.append(location)
         elif len(location) > len(candidate.location) and locations_share_key(candidate.location, location):
             continue
@@ -724,11 +728,15 @@ def plan_candidate(s3_client, context: Context, candidate: Candidate, dry_run: b
     base = normalize_base_prefix(base)
     try:
         own = exact_versions(s3_client, bucket, key)
+        # Previews of K with nothing at K: an append-slash would leave them outside the asset's location
+        previews = [] if own else own_files(s3_client, bucket, key)
     except ClientError as e:
         return Plan('unreadable', detail=f"ListObjectVersions: {_error_code(e) or e}")
-    if not own:
+    if not own and not previews:
         return _plan_append_slash(s3_client, context, candidate, bucket)
-    if not candidate.copy_done and not (dry_run and folder_keys_in_run):
+    # assetLocationFolderKeys marks a row once it moved the records of the copy of K's object; with nothing
+    # at K there is no such object and it never marks the row, so only a row with an object waits for it
+    if own and not candidate.copy_done and not (dry_run and folder_keys_in_run):
         return Plan('folder-keys-pending', detail='run assetLocationFolderKeys for this asset first')
     resolution = context.resolutions.get((candidate.database_id, candidate.asset_id))
     chosen = ''
@@ -751,7 +759,7 @@ def plan_candidate(s3_client, context: Context, candidate: Candidate, dry_run: b
         return Plan('unreadable', detail=f"{_error_code(e) or e}")
     if resolution and not chosen:
         plan = plan._replace(detail=(plan.detail + '; ' if plan.detail else '') + plan_note)
-    if not candidate.copy_done:
+    if own and not candidate.copy_done:
         plan = plan._replace(detail=(plan.detail + '; ' if plan.detail else '') +
                              'after assetLocationFolderKeys has run for this asset')
     return plan._replace(resolution=chosen)
@@ -866,12 +874,17 @@ def _plan_move(s3_client, context: Context, candidate: Candidate, bucket: str) -
 
     if candidate.database_id.endswith(ARCHIVED_SUFFIX):
         return blocked('the asset is archived; unarchive it first')
-    enclosing = sorted({loc for loc in _others(context, bucket, candidate, key) if _encloses(loc, key)})
+    # Refused when another asset's location holds the file, or (read below) one of its previews
+    enclosing = _holders(context, bucket, candidate, [key])
     if enclosing:
         return blocked(MOVE_ENCLOSED_DETAIL, enclosing)
     if s3_client.get_bucket_versioning(Bucket=bucket).get('Status') != 'Enabled':
         return blocked('S3 Versioning is not enabled on the bucket')
-    sources = [e for source in own_files(s3_client, bucket, key) for e in exact_versions(s3_client, bucket, source)]
+    files = own_files(s3_client, bucket, key)
+    enclosing = _holders(context, bucket, candidate, [source for source in files if source != key])
+    if enclosing:
+        return blocked(MOVE_ENCLOSED_DETAIL, enclosing)
+    sources = [e for source in files for e in exact_versions(s3_client, bucket, source)]
     cold = sorted({e['Key'] for e in sources if not e['Marker'] and
                    (e.get('StorageClass') or 'STANDARD') not in READABLE_STORAGE_CLASSES})
     if cold:
