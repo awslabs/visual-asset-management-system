@@ -155,7 +155,7 @@ class TestThePermanentDeleteFallback:
         fileIndexer.s3_asset_buckets_table = buckets
         for index in range(5):
             fileIndexer.permanent_delete_by_layout(BUCKET, f'team1/dbC/gone{index}/c.glb')
-        assert len([read for read in buckets.reads if read.get('IndexName') == 'bucketNameGSI']) == 1
+        assert [read.get('IndexName') for read in buckets.reads] == ['bucketNameGSI']
 
     def test_another_layout_is_left_to_the_first_folder_fallback(self, fileIndexer):  # noqa: F811
         self._wire(fileIndexer, ROWS)
