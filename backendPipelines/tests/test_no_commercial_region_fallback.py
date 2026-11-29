@@ -26,9 +26,27 @@ CHECKED = [
     "conversion/cogConvert/container/cog_convert_pipeline",
     "conversion/3dBasic/lambda",
     "3dRecon/splatToolbox/container/__main__.py",
+    "3dRecon/splatToolbox/container/vams_utils",
+    "3dRecon/splatToolbox/lambda",
+    "conversion/coordinateTransform/container/coord_transform_pipeline",
+    "conversion/coordinateTransform/lambda",
+    "genAi/nvidia/cosmos/3/lambda",
+    "genAi/nvidia/cosmos/predict/lambda",
+    "genAi/nvidia/cosmos/reason/lambda",
+    "genAi/nvidia/cosmos/transfer/lambda",
+    "genAi/nvidia/gr00t/lambda",
+    "multi/modelOps/lambda",
+    "multi/rapidPipeline/lambda",
+    "multi/rapidPipelineEKS/lambda",
+    "preview/3dThumbnail/container/preview_pipeline",
+    "preview/3dThumbnail/lambda",
+    "preview/pcPotreeViewer/container",
+    "preview/pcPotreeViewer/lambda",
+    "simulation/isaacLabTraining/container/__main__.py",
+    "system/genAiMetadata/lambda",
 ]
 
-FALLBACK = re.compile(r"""AWS_REGION['"]\s*,\s*['"]us-east-1['"]""")
+FALLBACK = re.compile(r"""AWS_REGION['"]\s*,\s*['"](?:us|eu|ap)-[a-z]+-\d['"]""")
 
 
 def _sources():

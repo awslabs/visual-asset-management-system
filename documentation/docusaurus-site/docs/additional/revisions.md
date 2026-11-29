@@ -280,6 +280,8 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 
 **Key fixes:**
 
+-   **Splat Toolbox image builds again** — The image build no longer downloads COLMAP's ONNX Runtime archive, whose release URL now returns 404; the pipeline does not use COLMAP's ONNX features. (issue #2108)
+-   **Isaac Lab evaluation metrics.csv** — An evaluation run always writes `<executionId>/metrics.csv`: with no TensorBoard events (Isaac Lab's built-in play scripts write none) it is a `metric,value` summary of the run (task, library, physics, environments, steps played). (issue #2108)
 -   **Asset ID rule** — A new asset ID's last character now follows the same rule as the rest of the ID (not only `!` and `#`). Assets created earlier are not affected: an ID ending in `#` stays readable, editable and deletable. Upgrade note: bucket sync creates no asset for a new first-level folder whose name ends in a character the rule refuses there (such as `#` or `%`), and logs each file written there at INFO, as for any other folder name the rule refuses, so such a file belongs to no asset. To import the files, copy them to a folder whose name the rule accepts. (issue #1946)
 -   **Authorization before existence** — The metadata endpoints, the database update and delete, the single asset link view, asset link create and update, and an asset's link list decide whether the caller may act on the asset, database or linked assets before they report whether it exists, so a caller who is not allowed gets the same `403` whether or not it exists. (PR #2046)
     -   A caller without permission now gets `403` for an asset, database or linked asset that does not exist (before: `400`, or `404` on the database delete), and a role allowed assets only by asset name, type or tags gets `403` for an asset ID that does not exist, and for an asset link whose asset no longer exists. (PR #2046)
@@ -722,6 +724,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 
 **Other changes:**
 
+-   **Pipeline Region without a fallback** — The remaining pipeline Lambdas and containers read the Region from `AWS_REGION` with no fallback to a commercial Region, so a missing variable fails where it is read. (issue #2108)
 -   **EDH AMI build test isolation** — The AMI build upload-exclusion tests synthesize their own app rather than a shared cached synth, so they no longer fail depending on test order. (issue #1371)
 -   **Core end-to-end specs** — Tag and viewer cases skip with a reason when their tag data or required viewer features are unavailable. (issue #765)
 -   **3D Preview Thumbnail dependency lock** — The pipeline container installs its Python dependencies from a hash-locked `requirements.lock` generated from `requirements.txt`, so every build of a commit installs the same package versions. (issue #471)

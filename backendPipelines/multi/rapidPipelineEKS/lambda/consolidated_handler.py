@@ -66,7 +66,7 @@ CONTAINER_IMAGE_URI = os.environ.get('CONTAINER_IMAGE_URI')
 # construct, as the other pipelines tag their AWS Batch jobs and ECS tasks.
 PIPELINE_JOB_LABELS = json.loads(os.environ.get('PIPELINE_JOB_LABELS') or '{}')
 NAMESPACE = os.environ.get('KUBERNETES_NAMESPACE', 'default')
-REGION = os.environ.get('AWS_REGION', 'us-west-2')
+REGION = os.environ['AWS_REGION']
 ALLOWED_INPUT_FILEEXTENSIONS = os.environ.get('ALLOWED_INPUT_FILEEXTENSIONS',
                                              '.glb,.gltf,.fbx,.obj,.stl,.ply,.usd,.usdz,.dae,.abc')
 
