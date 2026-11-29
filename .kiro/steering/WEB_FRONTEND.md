@@ -75,7 +75,7 @@ web/
                             #     and Drawer call it); rowActionsFor / rowActionsTrigger / controlNamed name
                             #     a row-menu dialog's target (see 6.4)
                             #   RowActionsButton.tsx — three-dot SVG trigger for a row's ContextMenu
-                            #   ToastProvider.tsx — notifications for the whole module
+                            #   ToastProvider.tsx — notifications for the whole module (see 6.5)
       pipelines/            # PipelinesPage.tsx, PipelineForm.tsx (wizard; execution-type fields
                             #   live under executionConfig.sqs / executionConfig.eventBridge),
                             #   TemplateEditor.tsx TemplateForm.tsx TagSchemaBuilder.tsx
@@ -309,7 +309,8 @@ web/
 
     hooks/                  # usePageTitle.ts, useThemeSettings.ts,
                             #   useAssetPageAccess.ts (may the caller open an assets/asset page),
-                            #   useWebRouteAllowed.ts (does the POST /auth/routes decision allow a path)
+                            #   useWebRouteAllowed.ts (does the POST /auth/routes decision allow a path),
+                            #   useToastFocusReturn.ts (focus back to the page as a focused toast leaves; see 6.5)
 
     layout/
       navigationRegistry.ts # The one navigation registry: core + add-on + custom, side/profile placement
@@ -783,6 +784,15 @@ The orchestration module (`features/orchestration/**`) holds its shared server s
 ### 6.4 Busy Controls and Focus (Orchestration Module)
 
 **Busy controls and focus.** A control whose own request is in flight is a `BusyButton` or `BusyInput` (`components/BusyControls.tsx`: `aria-disabled` and the busy look, not `disabled`, which drops keyboard focus to the page body), a dialog whose footer sent the request passes `busy`, a control the answer removes hands focus on (`LoadMoreButton`, `useFocusHandOff`), and a dialog returns focus to the control that opened it as it closes (`Dialog` and `Drawer` do this through `useReturnFocus`; a dialog opened from a row's menu passes `returnFocusTo`, naming the row's actions button or, once the action removed the row, a control the list keeps).
+
+### 6.5 Toast Notifications and Status Messages
+
+Mutations in `features/orchestration/**` report through `useToast()` (`features/orchestration/components/ToastProvider.tsx`, mounted once in `App.tsx`); the search page renders its own toasts through `components/search/SearchNotifications/ToastManager.tsx`. Both use the same Cloudscape `Flashbar` (subpath import), position and z-index 4000. The full rules are in `WEB_DEVELOPMENT_WORKFLOW.md` Rule 13. In short:
+
+-   **Provider lifecycle.** Timers are cleared on unmount; an identical repeat collapses, and `notify()` then returns the id of the toast on screen and starts no second timer, so a caller that dismisses by id still dismisses it; the stack is capped at four, with the dropped toasts' timers cleared.
+-   **Announcement.** Both renderers set `ariaRole` by type (`alert` for an error, `status` otherwise) and a `dismissLabel`.
+-   **Focus.** Cloudscape moves focus to an `alert` added while other toasts show, so both renderers call `hooks/useToastFocusReturn(ids)` with the ids they render. When the focused toast's id leaves `ids` (its timer, a caller's `dismiss`/`dismissAll`, the cap), focus returns to the control the user was on, also while other toasts stay and during Cloudscape's exit animation; focus the user moved off the stack is left alone. A close-button close is left to Cloudscape (focus to the next toast), and focus returns to the control when that next toast leaves. A new toast renderer does the same.
+-   **`StatusMessage`** (`components/common/StatusMessage.tsx`, the asset page's message, provider in `ViewAsset.tsx`) is a Cloudscape `Alert`, which is not a live region, so it wraps the message in a `LiveRegion` (assertive for an error) and names its close button; a message that asks the user to act is shown without `autoDismiss`.
 
 ---
 

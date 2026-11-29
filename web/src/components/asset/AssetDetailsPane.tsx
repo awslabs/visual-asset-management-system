@@ -342,7 +342,7 @@ export const AssetDetailsPane: React.FC<AssetDetailsPaneProps> = ({
                                 Please check your inbox and confirm the subscription.
                             </span>
                         ),
-                        autoDismiss: true,
+                        // The message asks the user to act, so it stays until they dismiss it.
                         dismissible: true,
                     });
                 }
