@@ -2,7 +2,7 @@ openapi: "3.0.1"
 info:
     title: "Amazon Visual Asset Management System API"
     description: "REST API (v1) for the Visual Asset Management System (VAMS). All endpoints are secured by a custom Lambda authorizer that validates JWT tokens from Amazon Cognito or external OAuth providers, and enforces two-tier ABAC/RBAC authorization. Surrounding whitespace is removed from a submitted `description` or version `comment` before any length constraint is applied and before the value is stored, so the value returned by a subsequent read is the trimmed one; a padded value whose trimmed length falls below the declared minLength is rejected. This applies to asset, asset version, database, tag, tag type, role, permission constraint and API key requests, and to compliance requests, whose schema names, database and asset ids, descriptions and reasons are trimmed the same way. Pipeline, pipeline template and workflow descriptions are stored as submitted. File paths, S3 keys, echoed upload tokens and search terms are never trimmed, because a surrounding space is part of the key or changes which rows match. With AWS WAF enabled (`app.useWaf`), any operation can answer `403` before the request reaches VAMS when the deployment's web ACL blocks it at the API Gateway stage; that answer is the `RequestBlocked` response (`#/components/responses/RequestBlocked`), whose body carries `message`, `blockedBy: waf` and `requestId`, API Gateway's extended request ID, while a `403` from an authorization denial carries no `blockedBy`. Any authenticated operation answers `401` (the `Unauthorized` response, `#/components/responses/Unauthorized`) when the custom authorizer does not accept the credential (missing, expired or invalid token; unknown, disabled or expired API key, or an API key record with an unreadable expiration date or no user ID), and `403` when it accepts the credential and refuses the request (source IP not allowed, an API key whose user has no roles)."
-    version: "2022-01-27 01:29:36UTC"
+    version: "2.7.0"
 servers:
     - url: "{apiGatewayUrl}"
       description: "Amazon API Gateway REST API invoke URL, including the fixed `api` stage path: `https://{restApiId}.execute-api.{region}.amazonaws.com/api`, with the domain suffix of the deployment's partition. Every path in this document is relative to it, so `/assets` is requested at `.../api/assets` and `/api/amplify-config` at `.../api/api/amplify-config`. The URL is the same whether the web application is served through Amazon CloudFront, through an Application Load Balancer (ALB), or not deployed. The CloudFront web application URL reaches every path as well: its `/api/*` behavior forwards `/api/amplify-config` and `/api/version` to the stage under their own path and every other path without the `/api` prefix, so `https://{web-domain}/api/assets` is the same request as `.../api/assets`. The ALB answers `/api*` and `/secure-config*` with a 302 redirect to the stage. When the deployment enables `app.api.apiGatewayRest.customDomain`, `https://{api-domain}/api` serves every path in this document as well. A `PRIVATE` endpoint is reachable only through an execute-api VPC interface endpoint, either one VAMS created or one supplied through `optionalExternalPrivateApigVPCEId`. `GET /api/amplify-config` returns the base URL the clients use, with a trailing slash, in `api`. Stage Path Fronting in the VAMS networking architecture documentation describes how each front maps the web application's paths onto the stage."
@@ -4824,7 +4824,10 @@ paths:
                         whose workflow was deployed from different pipeline settings redeploys it first
                         and starts on the published state machine version built from the current ones;
                         this is returned when that redeploy fails or a pipeline changed again during it.
-                        Retryable; the message carries any reason.
+                        Retryable; the message carries any reason. A fileUpload trigger launch refused
+                        this way is recorded as a SKIPPED execution with skipScope deployment once its
+                        input checks pass; a launch that fails one of them gets that check's response
+                        and is not recorded.
                     content:
                         application/json:
                             schema:
@@ -6597,7 +6600,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/metadataSchemaOperationResponse"
                 "400":
-                    description: Invalid parameters, validation error, or database does not exist.
+                    description: Invalid parameters, validation error, database does not exist, or a schema of the same database and entity type already carries the name.
                     content:
                         application/json:
                             schema:
@@ -6633,7 +6636,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/metadataSchemaOperationResponse"
                 "400":
-                    description: Invalid parameters or validation error.
+                    description: Invalid parameters, validation error, or a new schemaName that another schema of the same database and entity type already carries.
                     content:
                         application/json:
                             schema:
@@ -16160,14 +16163,14 @@ components:
                         output content appears on the list; read it with the detail routes.
                 skippedLaunchCount:
                     type: integer
-                    description: "SKIPPED records only: how many fileUpload trigger launches the blocking execution refused. Absent on every other row."
+                    description: "SKIPPED records only: how many fileUpload trigger launches the record counts (refused by the blocking execution, or refused because the workflow's state machine could not be brought up to date). Absent on every other row."
                 skipScope:
                     type: string
-                    enum: [asset, assetFile, assetFileVersion]
-                    description: "SKIPPED records only: the lock scope (perAsset, perInputFile or perInputFileVersion restriction)."
+                    enum: [asset, assetFile, assetFileVersion, deployment]
+                    description: "SKIPPED records only: the lock scope (perAsset, perInputFile or perInputFileVersion restriction), or deployment for launches refused with 409 because the workflow's state machine could not be brought up to date."
                 skipReason:
                     type: string
-                    description: "SKIPPED records only: the fixed message the refused launch was answered with, naming only the scope."
+                    description: "SKIPPED records only: the message the refused launch was answered with. For a lock scope it is the fixed message naming only the scope; for deployment it is the 409 message, which carries the redeploy's reason."
         executionDetails:
             type: object
             description: >-
@@ -16292,13 +16295,14 @@ components:
                 filesTruncated is true when some are not listed here or were not recorded).
                 blockingExecutionId, the execution that held the lock, is present only when the caller
                 passes the details read check on that execution; it is omitted alike for an execution
-                the caller cannot read and one that no longer exists.
+                the caller cannot read and one that no longer exists, and is never present for scope
+                deployment, which has no blocking execution.
             properties:
                 reason:
                     type: string
                 scope:
                     type: string
-                    enum: [asset, assetFile, assetFileVersion]
+                    enum: [asset, assetFile, assetFileVersion, deployment]
                 count:
                     type: integer
                 firstSkippedDate:
@@ -19399,7 +19403,7 @@ components:
                 revertMetadata:
                     type: boolean
                     default: false
-                    description: "Whether to revert metadata and attributes to the target version state. When true, deletes all current metadata/attributes and restores from the target version."
+                    description: "Whether to revert metadata and attributes to the target version state. When true, replaces the asset-level metadata and the metadata/attributes of the files the revert restores with the target version's; other files keep theirs."
         
         bucket:
             type: object

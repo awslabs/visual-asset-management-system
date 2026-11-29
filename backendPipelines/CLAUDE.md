@@ -1656,6 +1656,10 @@ The 3D thumbnail container also writes previews for images, TGA/TIFF and video (
 -   **Fixtures are generated in the test** (`tests/media_samples.py`): Pillow, `tifffile` and PyAV write every image and video, so nothing binary is committed.
 -   **One deployment, two workflows.** The Lambda environment and the Batch states always carry the media paths; `useMediaPreviews` and `usePreview3dThumbnail` only choose which workflow is registered. A run that writes no preview (an image shown as its own preview, a downscale that saves nothing, an animated image left alone, an audio-only file) completes successfully and writes `preview-not-generated.json` under the results folder (`media_preview.NO_PREVIEW_RESULT_FILENAME`; the Open Pipeline Lambda writes the same document for the runs it ends, with an inline `s3:PutObject` grant limited to that one document name in the results folders of the asset buckets, the bucket the results folder is in; a failed write is logged at ERROR and named in the task output and the run's message), so the execution says why. Tests assert the message and the document.
 
+## Contract Differences Between Releases
+
+The differences a pipeline, a fork or a script written for an earlier release can see (the input payload, `jobName`, retries, step validation, validation messages, execution statuses and fields, the Step Functions input) live in the porting guides, `documentation/docusaurus-site/docs/pipelines/migrating-pipelines-v25-to-v26.md` and `migrating-pipelines-v26-to-v27.md`, with a summary in `deployment/update-the-solution.md`. A change that alters any of them adds a line to the current porting guide and the update guide; this file describes the current contract only.
+
 ## Test Conventions
 
 Pipeline tests run with pytest's defaults — there is no `pytest.ini` anywhere under `backendPipelines/`,
