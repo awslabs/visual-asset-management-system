@@ -504,3 +504,34 @@ class TestRefusalAuditRecord:
         _send()
 
         assert checks.audit == []
+
+
+@pytest.mark.unit
+class TestSharedAddress:
+    """The topic holds addresses, not users: an address a refused subscriber shares is removed."""
+
+    def test_address_shared_with_a_refused_subscriber_is_removed_for_both(self, monkeypatch):
+        # Two subscribers whose profile email is one shared mailbox; bob is refused.
+        dynamo = FakeDynamo(["alice", "bob", "carol"], profiles={
+            "alice": "team@example.com", "bob": "Team@Example.com", "carol": "carol@example.com"})
+        sns = FakeSns([_subscription(1, "team@example.com"), _subscription(2, "carol@example.com")])
+        _install(monkeypatch, dynamo, sns, allowed={"alice", "carol"})
+
+        response = _send()
+
+        assert sns.unsubscribed == [_sub_arn(1)], "the shared address goes for alice as well"
+        assert response["statusCode"] == 200
+        assert len(sns.published) == 1, "carol, on her own address, is still notified"
+        assert dynamo.writes == [], "both stay on the subscription record"
+
+    def test_address_shared_only_by_allowed_subscribers_is_kept(self, monkeypatch):
+        """Control: sharing an address removes nothing by itself."""
+        dynamo = FakeDynamo(["alice", "bob"], profiles={
+            "alice": "team@example.com", "bob": "team@example.com"})
+        sns = FakeSns([_subscription(1, "team@example.com")])
+        _install(monkeypatch, dynamo, sns, allowed={"alice", "bob"})
+
+        _send()
+
+        assert sns.unsubscribed == []
+        assert len(sns.published) == 1
