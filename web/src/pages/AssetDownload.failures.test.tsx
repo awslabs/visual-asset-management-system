@@ -16,8 +16,14 @@
  *     `vamscli assets download` apply, #2070). Flatten mode writes both and is unchanged.
  * -   A row that fails shows its reason, a type-mismatch write is not retried, and the summary is a warning
  *     (some files failed) or an error (none arrived), never the success icon.
+ *
+ * The contents are downloaded before the local file is opened (#2093), so the download reaching 100% is not
+ * the file written: a row is Completed only once its write finished, and a write that fails after the
+ * download marks it Failed (#2124). A file the API refuses for its type is not retried.
  */
 
+import fs from "fs";
+import path from "path";
 import React from "react";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -280,5 +286,111 @@ describe("AssetDownloadsPage says why a file failed", () => {
 
         await waitFor(() => expect(screen.getByText(/2 of 2 files completed/)).toBeInTheDocument());
         expect(summaryType(container)).toBe("success");
+    });
+});
+
+/** An axios double that reports the whole file as downloaded before it answers, as a browser does. */
+const downloadsWithProgress = () => {
+    const axios = jest.requireMock("axios").default;
+    axios.mockImplementation(async (request: any) => {
+        request.onDownloadProgress?.({ loaded: 4, total: 4 });
+        return { data: { size: 4 } };
+    });
+};
+
+/** The row of the file at `relativePath` in the download table. */
+const row = (relativePath: string): HTMLElement => {
+    const cell = screen
+        .getAllByText(relativePath, { exact: true })
+        .find((element) => element.closest("tr"));
+    if (!cell) throw new Error(`no table row for ${relativePath}`);
+    return cell.closest("tr") as HTMLElement;
+};
+
+/** The API's refusal of a file for its type, as backend/backend/common/downloadEligibility.py words it. */
+const fileTypeRefusal = (): string => {
+    const source = fs.readFileSync(
+        path.join(__dirname, "../../../backend/backend/common/downloadEligibility.py"),
+        "utf8"
+    );
+    const match = /^MSG_FILE_TYPE_NOT_ALLOWED = "([^"]+)"$/m.exec(source);
+    if (!match) throw new Error("MSG_FILE_TYPE_NOT_ALLOWED is not a string literal in the backend");
+    return match[1];
+};
+
+describe("AssetDownloadsPage marks a file Completed only once it is written (#2124)", () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        downloadsWithProgress();
+    });
+
+    afterEach(() => {
+        const axios = jest.requireMock("axios").default;
+        axios.mockImplementation(async () => ({ data: { size: 4 } }));
+    });
+
+    it("fails a fully downloaded file whose write the local folder refuses", async () => {
+        const local = localFolder(new Set(["part.glb"]));
+        (window as any).showDirectoryPicker = jest.fn(async () => local.handle);
+        const { container } = renderPage(plainTree);
+
+        await userEvent.click(startButton());
+
+        await waitFor(() =>
+            expect(screen.getByText(/1 of 2 files completed, 1 failed/)).toBeInTheDocument()
+        );
+        expect(row("/models/part.glb").textContent).toMatch(
+            /Failed: the target folder already has a folder where this file goes/
+        );
+        expect(row("/models/other.glb").textContent).toMatch(/Completed/);
+        expect(summaryType(container)).toBe("warning");
+    });
+
+    it("keeps a downloaded file In Progress, below 100%, until its write has finished", async () => {
+        let finishWrite: () => void = () => undefined;
+        const written = new Promise<void>((resolve) => {
+            finishWrite = resolve;
+        });
+        const close = jest.fn(async () => written);
+        const handle: any = {
+            name: "picked",
+            getDirectoryHandle: jest.fn(async () => handle),
+            getFileHandle: jest.fn(async () => ({
+                createWritable: async () => ({ write: jest.fn(), close }),
+            })),
+        };
+        (window as any).showDirectoryPicker = jest.fn(async () => handle);
+        const tree = folder("/", [file("/models/part.glb")]);
+        renderPage(tree);
+
+        await userEvent.click(startButton());
+
+        await waitFor(() => expect(close).toHaveBeenCalled());
+        expect(screen.getByText(/0 of 1 files completed, 1 in progress/)).toBeInTheDocument();
+        expect(row("/models/part.glb").textContent).toMatch(/In Progress/);
+        const bar = createWrapper(row("/models/part.glb")).findProgressBar();
+        expect(bar?.getElement().textContent).toMatch(/99%/);
+
+        finishWrite();
+        await waitFor(() => expect(screen.getByText(/1 of 1 files completed/)).toBeInTheDocument());
+        expect(row("/models/part.glb").textContent).toMatch(/Completed/);
+    });
+
+    it("fails a file the API refuses for its type at once, without a retry", async () => {
+        const { downloadAsset } = jest.requireMock("../services/APIService");
+        const refusal = fileTypeRefusal();
+        downloadAsset.mockResolvedValueOnce([false, refusal, 400, refusal]);
+        const local = localFolder(new Set());
+        (window as any).showDirectoryPicker = jest.fn(async () => local.handle);
+        renderPage(folder("/", [file("/models/part.exe")]));
+
+        await userEvent.click(startButton());
+
+        await waitFor(() =>
+            expect(screen.getByText(/0 of 1 files completed, 1 failed/)).toBeInTheDocument()
+        );
+        expect(row("/models/part.exe").textContent).toContain(`Failed: API Error: ${refusal}`);
+        expect(downloadAsset).toHaveBeenCalledTimes(1);
+        expect(local.fileHandleCalls).toEqual([]);
     });
 });

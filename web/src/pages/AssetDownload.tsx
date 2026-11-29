@@ -108,6 +108,14 @@ const NON_RETRYABLE_WRITE_ERRORS = new Set(["TypeMismatchError"]);
 const isNonRetryableWriteError = (error: unknown): boolean =>
     error instanceof DOMException && NON_RETRYABLE_WRITE_ERRORS.has(error.name);
 
+// The API's refusal of a file for its type (MSG_FILE_TYPE_NOT_ALLOWED in
+// backend/backend/common/downloadEligibility.py): the same request is refused again, so the
+// row fails at once instead of being retried
+const FILE_TYPE_REFUSAL = "Unallowed file extension or content type";
+
+/** The API refused the file's download for a reason a retry does not change. */
+class PermanentDownloadRefusal extends Error {}
+
 /** The reason a row failed, as the page shows it with the row. */
 const describeDownloadError = (error: unknown): string => {
     if (error instanceof DOMException) {
@@ -171,7 +179,13 @@ const downloadSingleFile = async (
                 }
 
                 if (response[0] === false) {
-                    throw new Error(`API Error: ${response[1]}`);
+                    const refusal = [response[1], response[3]].some(
+                        (message) =>
+                            typeof message === "string" && message.includes(FILE_TYPE_REFUSAL)
+                    );
+                    throw refusal
+                        ? new PermanentDownloadRefusal(`API Error: ${response[1]}`)
+                        : new Error(`API Error: ${response[1]}`);
                 }
                 downloadUrl = response[1];
             }
@@ -232,7 +246,7 @@ const downloadSingleFile = async (
                 `File ${file.relativePath} downloaded successfully, size: ${fileSize} bytes`
             );
 
-            // Ensure completion is properly set with final file size
+            // The row is Completed only now that its file is written (#2124)
             dispatch({
                 type: "COMPLETE_FILE",
                 payload: {
@@ -253,8 +267,13 @@ const downloadSingleFile = async (
                 error
             );
 
-            // A write the local folder refuses for a type mismatch fails the same way every time
-            if (retries > maxRetries || isNonRetryableWriteError(error)) {
+            // A write the local folder refuses for a type mismatch, and a file the API refuses for
+            // its type, fail the same way every time
+            if (
+                retries > maxRetries ||
+                isNonRetryableWriteError(error) ||
+                error instanceof PermanentDownloadRefusal
+            ) {
                 // Update status to "Failed" after all retries, with the reason the page shows
                 dispatch({
                     type: "UPDATE_STATUS",
@@ -497,14 +516,17 @@ function assetDownloadReducer(
                         return item;
                     }
 
-                    // Calculate progress safely
+                    // Calculate progress safely. The download reaching its end is not the file
+                    // written: the row stays below 100% and keeps its status until COMPLETE_FILE,
+                    // so a write that fails after the download marks it Failed (#2124)
                     let progress = 0;
                     if (action.payload.total > 0) {
-                        progress = Math.floor((action.payload.loaded / action.payload.total) * 100);
+                        progress = Math.min(
+                            Math.floor((action.payload.loaded / action.payload.total) * 100),
+                            99
+                        );
                     }
-
-                    // Auto-complete when progress reaches 100%
-                    const newStatus = progress >= 100 ? "Completed" : action.payload.status;
+                    const newStatus = action.payload.status;
 
                     console.log(
                         `Progress update for ${item.relativePath}: ${progress}%, status: ${newStatus}`
