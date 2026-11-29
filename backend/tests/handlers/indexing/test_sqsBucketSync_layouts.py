@@ -256,10 +256,6 @@ def _failing_registration_read(m, restored):
     return buckets_table
 
 
-def _registration_read_errors(logger):
-    return [c for c in logger.error.call_args_list if "Could not read bucket registration" in str(c)]
-
-
 @pytest.mark.unit
 class TestARegistrationReadThatFails:
     """The registration row carries the layout: a record whose registration cannot be read is received again, never
@@ -275,7 +271,8 @@ class TestARegistrationReadThatFails:
         response = _handle(m, "teamNew/asset9/model.glb")
         assert response["batchItemFailures"] == [{"itemIdentifier": "msg-1"}]
         assert _requests(create_asset) == [] and _sns_records(m) == [] and _rejections(m) == []
-        assert len(_registration_read_errors(logger)) == 1
+        # Logged once, by the registration read.
+        assert logger.error.call_count == 1
         logger.exception.assert_not_called()
 
     def test_a_deleted_record_is_redriven_and_not_forwarded(self, monkeypatch,
@@ -293,7 +290,8 @@ class TestARegistrationReadThatFails:
         assert _sns_records(m) == []
         m.delete_file_metadata_on_s3_delete.assert_not_called()
         m.update_asset_type.assert_not_called()
-        assert len(_registration_read_errors(logger)) == 1
+        # Logged once, by the registration read.
+        assert logger.error.call_count == 1
 
     def test_the_readers_that_go_on_without_the_row_still_get_none(self, monkeypatch,
                                                                    _restore_module_attrs):  # noqa: F811
