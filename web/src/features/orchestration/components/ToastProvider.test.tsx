@@ -4,7 +4,7 @@
  */
 
 import React from "react";
-import { render, screen, act } from "@testing-library/react";
+import { render, screen, act, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ToastProvider, useToast, toastErrorMessage } from "./ToastProvider";
 
@@ -143,6 +143,136 @@ describe("ToastProvider", () => {
         expect(region).toHaveStyle({ position: "fixed", top: "20px", right: "20px" });
         // Cloudscape groups the stack; presence of the group proves Flashbar rendered it.
         expect(region.querySelector('[role="group"]')).toBeTruthy();
+    });
+
+    it("returns the id of the toast on screen for a collapsed repeat (#2030)", async () => {
+        const ids: string[] = [];
+        const IdRaiser: React.FC = () => {
+            const toast = useToast();
+            return (
+                <>
+                    <button
+                        onClick={() =>
+                            ids.push(
+                                toast.error("Archive failed", { description: "403 Forbidden" })
+                            )
+                        }
+                    >
+                        raise
+                    </button>
+                    <button onClick={() => toast.dismiss(ids[ids.length - 1])}>
+                        dismiss-latest
+                    </button>
+                </>
+            );
+        };
+        renderWithProvider(<IdRaiser />);
+        await userEvent.click(screen.getByText("raise"));
+        await userEvent.click(screen.getByText("raise"));
+
+        expect(screen.getAllByRole("alert")).toHaveLength(1);
+        expect(ids[1]).toBe(ids[0]);
+        // A caller that dismisses its own toast by the id it was given dismisses the one on screen.
+        await userEvent.click(screen.getByText("dismiss-latest"));
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it("starts no dismiss timer for a collapsed repeat (#2030)", () => {
+        jest.useFakeTimers();
+        const setTimeoutSpy = jest.spyOn(global, "setTimeout");
+        renderWithProvider(<Raiser />);
+        act(() => {
+            screen.getByText("raise-error").click();
+        });
+        act(() => {
+            screen.getByText("raise-error").click();
+        });
+
+        // One 8 s error window, for the one toast on screen.
+        expect(setTimeoutSpy.mock.calls.filter(([, ms]) => ms === 8000)).toHaveLength(1);
+        setTimeoutSpy.mockRestore();
+    });
+
+    describe("focus (#1085)", () => {
+        // Cloudscape moves focus to a new alert with CSS.escape, which jsdom does not provide.
+        beforeAll(() => {
+            const g = globalThis as any;
+            if (!g.CSS?.escape) {
+                g.CSS = {
+                    ...(g.CSS ?? {}),
+                    escape: (value: string) => value.replace(/["\\]/g, "\\$&"),
+                };
+            }
+        });
+
+        const raise = (label: string) => {
+            const button = screen.getByText(label);
+            act(() => {
+                button.focus();
+                button.click();
+            });
+            return button;
+        };
+
+        it("returns focus to the control the user was on when a focused error toast hides itself", () => {
+            jest.useFakeTimers();
+            renderWithProvider(<Raiser />);
+            raise("raise-success");
+            const raiseError = raise("raise-error");
+
+            // Cloudscape moves focus to an alert added while another toast is showing.
+            act(() => {
+                jest.advanceTimersByTime(600);
+            });
+            expect(screen.getByRole("alert")).toContainElement(
+                document.activeElement as HTMLElement
+            );
+
+            act(() => {
+                jest.advanceTimersByTime(8_000);
+            });
+            expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+            expect(document.activeElement).toBe(raiseError);
+        });
+
+        it("returns focus when a caller dismisses the focused toast by id", () => {
+            jest.useFakeTimers();
+            renderWithProvider(<Raiser />);
+            raise("raise-success");
+            const raiseError = raise("raise-error");
+            act(() => {
+                jest.advanceTimersByTime(600);
+            });
+            expect(screen.getByRole("alert")).toContainElement(
+                document.activeElement as HTMLElement
+            );
+
+            // dismissAll is a caller's dismissal; focus is not left on the page body.
+            act(() => {
+                screen.getByText("dismiss-all").click();
+            });
+            expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+            expect(document.activeElement).toBe(raiseError);
+        });
+
+        it("leaves the close button's focus move to Cloudscape", () => {
+            jest.useFakeTimers();
+            renderWithProvider(<Raiser />);
+            raise("raise-success");
+            raise("raise-error");
+            act(() => {
+                jest.advanceTimersByTime(600);
+            });
+
+            fireEvent.click(screen.getByRole("button", { name: /dismiss error notification/i }));
+            act(() => {
+                jest.advanceTimersByTime(10);
+            });
+            // Cloudscape moves focus to the next toast's close button, not back to the page.
+            expect(document.activeElement).toBe(
+                screen.getByRole("button", { name: /dismiss success notification/i })
+            );
+        });
     });
 
     it("degrades to a no-op outside a provider rather than throwing", async () => {

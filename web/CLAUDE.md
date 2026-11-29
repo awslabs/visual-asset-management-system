@@ -865,11 +865,21 @@ Rules:
 -   Import Cloudscape from its **subpath** (`@cloudscape-design/components/flashbar`), never the barrel.
 
 What the provider adds over the search hook is lifecycle safety and mutation ergonomics: timers are
-cleared on unmount, identical repeats collapse instead of stacking, and the stack is capped at four (a
-group abort over many executions would otherwise fill the viewport). Its z-index is 4000 rather than
-the search manager's 1000, because the module's dialogs sit at 3001 — a failure raised from inside a
-modal would otherwise paint underneath it. `useToast()` outside a provider degrades to a logging no-op
-rather than throwing.
+cleared on unmount, identical repeats collapse instead of stacking (`notify()` then returns the id of
+the toast on screen and starts no second timer, so a caller that dismisses by id still dismisses it),
+and the stack is capped at four (a group abort over many executions would otherwise fill the viewport;
+the dropped toasts' timers are cleared). Both renderers use z-index 4000, because the module's dialogs
+sit at 3001 — a failure raised from inside a modal would otherwise paint underneath it. `useToast()`
+outside a provider degrades to a logging no-op rather than throwing.
+
+**Announcement and focus (both renderers).** `ToastViewport` and the search `ToastManager` set
+`ariaRole` by type (`alert` for an error, `status` otherwise) and a `dismissLabel`. Cloudscape moves
+focus to an `alert` added while other toasts show, so both wrap the `Flashbar` with
+`hooks/useToastFocusReturn` (#1085): when the focused toast leaves by its timer or a caller's
+`dismiss`, focus returns to the control the user was on; its own close button is left to Cloudscape.
+A new toast renderer does the same. The asset page's `StatusMessage` is a Cloudscape `Alert`, which is
+not a live region, so it wraps the message in a `LiveRegion` (assertive for an error); a message that
+asks the user to act is shown without `autoDismiss`.
 
 ---
 
