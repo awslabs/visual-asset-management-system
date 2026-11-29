@@ -337,6 +337,9 @@ class TestSubscriptionDelete:
 
             assert result.exit_code != 0
             mocks['api_client'].delete_subscription.assert_not_called()
+            assert 'Subscriptions cannot be deleted.' in result.output
+            assert 'requires explicit confirmation' not in result.output
+            assert "use 'vamscli subscription unsubscribe' to remove your own entry" in result.output
 
     def test_delete_requires_confirm_in_json_mode(self, cli_runner, generic_command_mocks):
         with generic_command_mocks('subscription') as mocks:
@@ -346,7 +349,11 @@ class TestSubscriptionDelete:
 
             assert result.exit_code != 0
             mocks['api_client'].delete_subscription.assert_not_called()
-            assert json.loads(result.output)['error'] == 'Confirmation required'
+            body = json.loads(result.output)
+            assert body['error'] == 'Confirmation required'
+            assert body['message'] == (
+                "The API refuses a subscription delete for every caller, with or without --confirm; "
+                "use 'vamscli subscription unsubscribe' to remove your own entry.")
 
     def test_delete_with_confirm(self, cli_runner, generic_command_mocks):
         with generic_command_mocks('subscription') as mocks:

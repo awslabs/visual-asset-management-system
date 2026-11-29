@@ -255,19 +255,20 @@ def delete(ctx: click.Context, database_id: str, entity_id: str, subscriber: Tup
     try:
         # Require confirmation for deletion
         if not confirm:
+            refused_message = ("The API refuses a subscription delete for every caller, with or without "
+                               "--confirm; use 'vamscli subscription unsubscribe' to remove your own entry.")
             if json_output:
                 import sys
                 error_result = {
                     "error": "Confirmation required",
-                    "message": "Subscription deletion requires the --confirm flag",
+                    "message": refused_message,
                     "entityId": entity_id
                 }
                 output_result(error_result, json_output=True)
                 sys.exit(1)
             else:
-                click.secho("⚠️  Subscription deletion requires explicit confirmation!", fg='yellow', bold=True)
-                click.echo("The API refuses a subscription delete for every caller, with or without "
-                           "--confirm; use 'vamscli subscription unsubscribe' to remove your own entry.")
+                click.secho("⚠️  Subscriptions cannot be deleted.", fg='yellow', bold=True)
+                click.echo(refused_message)
                 raise click.ClickException("Confirmation required for subscription deletion")
 
         output_status(f"Deleting the subscription on '{entity_id}'...", json_output)
