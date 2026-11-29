@@ -1163,9 +1163,9 @@ the picker's options and on the layout settling (two equal reads of the boxes, c
 rather than on fixed sleeps. It finds a `.tif` through the API and skips, with the reason, when the file is not a
 raster the viewer draws.
 
-| Helper (`support/rasterViewerFixtures.ts`) | Use for                                                                 |
-| ------------------------------------------ | ----------------------------------------------------------------------- |
-| `stripePixels(page, png)`                  | Count of the visualizer frame backdrop's stripe colours in a screenshot |
+| Helper (`support/rasterViewerFixtures.ts`) | Use for                                                                                                             |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `stripeShare(page, png)`                   | Share of a screenshot's pixels in the visualizer frame backdrop's stripe colours; compare with `STRIPE_SHARE_LIMIT` |
 
 | Variable                              | Effect                                                                                  |
 | ------------------------------------- | --------------------------------------------------------------------------------------- |
