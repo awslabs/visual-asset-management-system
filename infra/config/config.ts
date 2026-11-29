@@ -393,6 +393,19 @@ export const ZIP_DOWNLOADS_DEFAULTS = {
     useCodeBuild: false,
 };
 
+// The folder layouts of new assets under an asset bucket registration's baseAssetsPrefix (#1979). A
+// registration the deployment creates gets its entry's assetLayout, or ASSET_LAYOUT_DEFAULT when the
+// entry sets none; a registration row that exists keeps its stored layout, and a row without one (every
+// registration from an earlier version) is "{assetId}". The populator custom resource and the backend
+// (common/bucketRegistrations.py) use the same strings.
+export const ASSET_LAYOUT_ASSET_ID = "{assetId}";
+export const ASSET_LAYOUT_DATABASE_ASSET_ID = "{databaseId}/{assetId}";
+export const ASSET_LAYOUTS: readonly string[] = [
+    ASSET_LAYOUT_ASSET_ID,
+    ASSET_LAYOUT_DATABASE_ASSET_ID,
+];
+export const ASSET_LAYOUT_DEFAULT = ASSET_LAYOUT_DATABASE_ASSET_ID;
+
 // External OAuth: the token claims the authorizer compares with lambdaAuthorizorJWTAudience and
 // additionalTokenAudiences when lambdaAuthorizorJWTAudienceClaims is not set. getConfig() assigns
 // it and the authorizer environment reads it.
@@ -2911,6 +2924,15 @@ export function getConfig(app: cdk.App): Config {
         config.app.assetBuckets.tagSyncedObjects = true;
     }
 
+    // The created bucket's direct-write settings (#1979). assetLayout gets no default here: an unset
+    // layout is the default for a new row only (assetLayoutOf), and a stored row keeps its own.
+    if (config.app.assetBuckets.autoCreateAssets == undefined) {
+        config.app.assetBuckets.autoCreateAssets = true;
+    }
+    if (config.app.assetBuckets.autoCreateDatabases == undefined) {
+        config.app.assetBuckets.autoCreateDatabases = false;
+    }
+
     // Null/omitted restriction lists mean no restrictions (no bucket policy statement).
     if (config.app.assetBuckets.useS3TransferAcceleration == undefined) {
         config.app.assetBuckets.useS3TransferAcceleration = false;
@@ -4401,6 +4423,7 @@ export function getConfig(app: cdk.App): Config {
     //Validate S3 Transfer Acceleration (#1610)
     validateS3TransferAcceleration(config.app.assetBuckets, config.env.partition);
     validateTagSyncedObjects(config.app.assetBuckets);
+    validateAssetLayouts(config.app.assetBuckets);
 
     if (
         config.app.useGlobalVpc.enabled &&
@@ -6473,6 +6496,85 @@ export interface ConfigPublicAssetS3Buckets {
     // Bucket sync writes the VAMS:databaseId and VAMS:assetId object tags on every file version it
     // syncs from this registration. Missing means true.
     tagSyncedObjects?: boolean;
+    // The folder layout of new assets under baseAssetsPrefix (#1979): "{assetId}" or
+    // "{databaseId}/{assetId}". Read only when the deployment creates the registration's row; a row
+    // that exists keeps its stored layout (assetLayoutOf). Missing gives a new row
+    // "{databaseId}/{assetId}", and a new row whose prefix already holds objects needs it set.
+    assetLayout?: string;
+    // Whether a direct write into a folder no asset owns creates an asset. Missing means true.
+    autoCreateAssets?: boolean;
+    // Whether a direct write into a folder named after a database that does not exist creates that
+    // database on this registration. Only with assetLayout "{databaseId}/{assetId}". Missing means false.
+    autoCreateDatabases?: boolean;
+}
+
+/** Whether an assetLayout value is unset: undefined, null, "" or "UNDEFINED", as other optional fields. */
+function assetLayoutUnset(value: unknown): boolean {
+    return value === undefined || value === null || value === "" || value === "UNDEFINED";
+}
+
+/**
+ * The layout an asset bucket entry gives a registration row the deployment creates, and whether the
+ * entry set it (an unset assetLayout takes ASSET_LAYOUT_DEFAULT). The configuration is
+ * not rewritten with the default, so a configuration file written back keeps the difference between a
+ * chosen layout and the default.
+ */
+export function assetLayoutOf(entry: { assetLayout?: string | null } | undefined | null): {
+    layout: string;
+    explicit: boolean;
+} {
+    const value = entry ? entry.assetLayout : undefined;
+    if (assetLayoutUnset(value)) {
+        return { layout: ASSET_LAYOUT_DEFAULT, explicit: false };
+    }
+    return { layout: String(value), explicit: true };
+}
+
+/**
+ * Validates the layout settings of the bucket VAMS creates (app.assetBuckets) and of each external
+ * entry (#1979): assetLayout is one of ASSET_LAYOUTS when set; autoCreateAssets and
+ * autoCreateDatabases are real booleans when set; autoCreateDatabases is true only together with an
+ * assetLayout of "{databaseId}/{assetId}" set on the same entry, because a stored "{assetId}" row
+ * (a registration from an earlier version) would keep its layout and never name a database.
+ */
+export function validateAssetLayouts(assetBuckets: {
+    assetLayout?: string | null;
+    autoCreateAssets?: boolean;
+    autoCreateDatabases?: boolean;
+    externalAssetBuckets?: ConfigPublicAssetS3Buckets[] | null;
+}): void {
+    const entries: Array<{ path: string; entry: any }> = [
+        { path: "app.assetBuckets", entry: assetBuckets },
+        ...(assetBuckets.externalAssetBuckets || []).map((entry, index) => ({
+            path: `app.assetBuckets.externalAssetBuckets[${index}]`,
+            entry,
+        })),
+    ];
+    for (const { path, entry } of entries) {
+        if (!entry) {
+            continue;
+        }
+        const value = entry.assetLayout;
+        if (!assetLayoutUnset(value)) {
+            if (typeof value !== "string" || !ASSET_LAYOUTS.includes(value)) {
+                throw new Error(
+                    `Configuration Error: ${path}.assetLayout must be "${ASSET_LAYOUT_ASSET_ID}" or "${ASSET_LAYOUT_DATABASE_ASSET_ID}". Fixed leading folders belong in baseAssetsPrefix.`
+                );
+            }
+        }
+        for (const flag of ["autoCreateAssets", "autoCreateDatabases"]) {
+            if (entry[flag] !== undefined && typeof entry[flag] !== "boolean") {
+                throw new Error(
+                    `Configuration Error: ${path}.${flag} must be a boolean (true or false, not a string).`
+                );
+            }
+        }
+        if (entry.autoCreateDatabases === true && value !== ASSET_LAYOUT_DATABASE_ASSET_ID) {
+            throw new Error(
+                `Configuration Error: ${path}.autoCreateDatabases is true, which needs ${path}.assetLayout set to "${ASSET_LAYOUT_DATABASE_ASSET_ID}". A registration with the "${ASSET_LAYOUT_ASSET_ID}" layout never names a database in its folders.`
+            );
+        }
+    }
 }
 
 /**
@@ -6602,6 +6704,15 @@ export interface ConfigPublic {
             // Bucket sync tags every file version it syncs from the VAMS-created bucket with
             // VAMS:databaseId and VAMS:assetId. Default true.
             tagSyncedObjects: boolean;
+            // The folder layout of new assets in the VAMS-created bucket (#1979), as on an external
+            // entry. Unset gives a new row "{databaseId}/{assetId}"; a stored row keeps its layout.
+            assetLayout?: string;
+            // Whether a direct write into a folder of the VAMS-created bucket that no asset owns creates
+            // an asset. Default true.
+            autoCreateAssets: boolean;
+            // Whether a direct write into a folder named after a database that does not exist creates
+            // that database. Only with assetLayout "{databaseId}/{assetId}". Default false.
+            autoCreateDatabases: boolean;
             externalAssetBuckets: [ConfigPublicAssetS3Buckets];
         };
         adminUserId: string;

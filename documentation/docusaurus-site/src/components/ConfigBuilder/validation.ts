@@ -609,6 +609,15 @@ function externalBuckets(cfg: ConfigShape): any[] {
     return Array.isArray(value) ? value.filter((entry) => !!entry) : [];
 }
 
+/** Mirror of config.ts `ASSET_LAYOUT_DATABASE_ASSET_ID` and `ASSET_LAYOUTS` (#1979). Change both together. */
+export const ASSET_LAYOUT_DATABASE_ASSET_ID = "{databaseId}/{assetId}";
+export const ASSET_LAYOUTS: readonly string[] = ["{assetId}", ASSET_LAYOUT_DATABASE_ASSET_ID];
+
+/** The entries that carry layout settings: app.assetBuckets (the created bucket) and each external entry. */
+function assetLayoutEntries(cfg: ConfigShape): any[] {
+    return [g(cfg, "app.assetBuckets") || {}, ...externalBuckets(cfg)];
+}
+
 /** True when S3 Transfer Acceleration is requested on the created bucket or any external entry. */
 function s3taRequested(cfg: ConfigShape): boolean {
     return (
@@ -2129,6 +2138,37 @@ const CORE_RULES: Rule[] = [
             }),
         message:
             "app.assetBuckets.externalAssetBuckets baseAssetsPrefix must end in a slash, or be '/' for the bucket root.",
+    },
+    {
+        // config.ts validateAssetLayouts (#1979): "assetLayout must be "{assetId}" or "{databaseId}/{assetId}"".
+        id: "assetbucket-layout-value",
+        severity: "error",
+        fieldPaths: ["app.assetBuckets.assetLayout", "app.assetBuckets.externalAssetBuckets"],
+        appliesWhen: (c) =>
+            assetLayoutEntries(c).some(
+                (entry) => !isUnset(entry.assetLayout) && !ASSET_LAYOUTS.includes(entry.assetLayout)
+            ),
+        message:
+            'An asset bucket assetLayout (app.assetBuckets or an externalAssetBuckets entry) must be "{assetId}" or "{databaseId}/{assetId}". Fixed leading folders belong in baseAssetsPrefix.',
+    },
+    {
+        // config.ts validateAssetLayouts (#1979): "autoCreateDatabases is true, which needs ... assetLayout set to
+        // "{databaseId}/{assetId}"".
+        id: "assetbucket-auto-create-databases-layout",
+        severity: "error",
+        fieldPaths: [
+            "app.assetBuckets.autoCreateDatabases",
+            "app.assetBuckets.assetLayout",
+            "app.assetBuckets.externalAssetBuckets",
+        ],
+        appliesWhen: (c) =>
+            assetLayoutEntries(c).some(
+                (entry) =>
+                    entry.autoCreateDatabases === true &&
+                    entry.assetLayout !== ASSET_LAYOUT_DATABASE_ASSET_ID
+            ),
+        message:
+            'autoCreateDatabases is true on an asset bucket (app.assetBuckets or an externalAssetBuckets entry) whose assetLayout is not set to "{databaseId}/{assetId}". A registration with the "{assetId}" layout never names a database in its folders.',
     },
     {
         id: "externalbucket-sync-database-required",

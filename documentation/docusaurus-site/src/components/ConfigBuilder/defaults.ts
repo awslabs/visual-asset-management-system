@@ -192,6 +192,8 @@ const COMMERCIAL: ConfigShape = {
             },
             useS3TransferAcceleration: false,
             tagSyncedObjects: true,
+            autoCreateAssets: true,
+            autoCreateDatabases: false,
             externalAssetBuckets: null,
         },
         adminUserId: "administrator",

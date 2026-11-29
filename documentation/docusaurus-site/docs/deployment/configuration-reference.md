@@ -63,6 +63,9 @@ Nested stack: `infra/lib/nestedStacks/storage/storageBuilder-nestedStack.ts` (`S
 
 | Field                                              | Type    | Default                                     | Description                                                                                                                                                                                                                                                                                                                                                                                           |
 | -------------------------------------------------- | ------- | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app.assetBuckets.assetLayout`                     | string  | not set                                     | The folder layout of new assets in the bucket VAMS creates: `{assetId}` or `{databaseId}/{assetId}`. Read only when the deployment creates the bucket's registration; not set gives it `{databaseId}/{assetId}`. A deployment upgraded from an earlier version keeps the stored layout. See [Asset layouts](#asset-layouts).                                                                          |
+| `app.assetBuckets.autoCreateAssets`                | boolean | `true`                                      | A file written directly to the bucket VAMS creates, into a folder no asset owns, creates an asset. `false` logs and counts such a write and creates nothing. See [Asset layouts](#asset-layouts).                                                                                                                                                                                                     |
+| `app.assetBuckets.autoCreateDatabases`             | boolean | `false`                                     | With `assetLayout` set to `{databaseId}/{assetId}`, a direct write under a folder named after a database that does not exist creates that database. See [Asset layouts](#asset-layouts).                                                                                                                                                                                                              |
 | `app.assetBuckets.createNewBucket`                 | boolean | `true`                                      | When `true`, VAMS creates a new Amazon S3 bucket for asset storage. When `false`, you must define at least one external asset bucket.                                                                                                                                                                                                                                                                 |
 | `app.assetBuckets.defaultNewBucketSyncDatabaseId`  | string  | `default`                                   | Database ID to synchronize with the newly created bucket. **Required** when `createNewBucket` is `true`.                                                                                                                                                                                                                                                                                              |
 | `app.assetBuckets.externalAssetBuckets`            | array   | `null`                                      | Array of external Amazon S3 bucket configurations to register with VAMS. Each bucket requires the fields described below.                                                                                                                                                                                                                                                                             |
@@ -85,6 +88,57 @@ Each element in `externalAssetBuckets` has the following fields:
 | `bucketKmsKeyArn`           | string  | Optional. The key ARN (not an alias ARN) of the AWS KMS key the bucket is encrypted with. When set, VAMS grants this key to its Lambda and pipeline roles. Required if the bucket uses SSE-KMS with a customer managed key; not needed for SSE-S3 or the AWS managed key `aws/s3`.                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `useS3TransferAcceleration` | boolean | Optional, default `false`. Serves presigned URLs for this bucket through Amazon S3 Transfer Acceleration. The bucket owner must enable acceleration on the bucket before deployment; VAMS never changes an imported bucket and the deployment fails, naming the bucket, if acceleration is not enabled. Commercial partition only. Entries for the same bucket ARN must agree. See [Step 5b](external-s3-setup.md#step-5b-enable-s3-transfer-acceleration-optional).                                                                                                                                                                                                                        |
 | `tagSyncedObjects`          | boolean | Optional, default `true`. Bucket sync writes the object tags `VAMS:databaseId` and `VAMS:assetId` on each file version it syncs from this bucket; `false` writes none. It does not follow `app.assetBuckets.tagSyncedObjects`. A policy on the bucket that lists its actions instead of `s3:*` must allow the tagging actions, or the tags are skipped. A value that is not a boolean fails configuration validation. See [VAMS object tags](external-s3-setup.md#vams-object-tags).                                                                                                                                                                                                        |
+| `assetLayout`               | string  | Optional. The folder layout of new assets under `baseAssetsPrefix`: `{assetId}` or `{databaseId}/{assetId}`. Read only when the deployment creates the registration; not set gives it `{databaseId}/{assetId}`, and the deployment refuses that on a prefix that already holds objects. A registration that exists keeps its stored layout. See [Asset layouts](#asset-layouts).                                                                                                                                                                                                                                                                                                            |
+| `autoCreateAssets`          | boolean | Optional, default `true`. A direct write into a folder no asset owns creates an asset; `false` logs and counts it and creates nothing.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `autoCreateDatabases`       | boolean | Optional, default `false`. Allowed only with `assetLayout` set to `{databaseId}/{assetId}` on the same entry. A direct write under a folder named after a database that does not exist creates that database on this registration, with an audit record.                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+
+### Asset layouts
+
+Each asset bucket registration (the bucket VAMS creates and each `externalAssetBuckets` entry) has a layout that decides where a new asset's folder goes under its `baseAssetsPrefix`:
+
+| Layout                   | A new asset `x` of database `db1` under prefix `team1/` | Direct writes to a folder no asset owns                                                          |
+| ------------------------ | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `{assetId}`              | `team1/x/`                                              | The first folder is the asset ID; the asset goes in the registration's database (as before)      |
+| `{databaseId}/{assetId}` | `team1/db1/x/`                                          | The first folder is the database ID and the second the asset ID; two databases may each hold `x` |
+
+The layout is stored on the registration when the deployment creates it, and from then on the stored layout wins:
+
+-   A registration the deployment creates gets the entry's `assetLayout`, or `{databaseId}/{assetId}` when the entry sets none.
+-   A registration that exists keeps its stored layout. Every registration created by an earlier version is `{assetId}`, and the deployment records that on it. A configuration that never sets `assetLayout` therefore changes nothing on an upgraded deployment.
+-   When an entry sets `assetLayout` to a value that differs from the stored one, the stored layout is kept and the deployment prints the stack output `AssetBucketLayoutWarnings`, naming the registration and both layouts (`none` when every set layout matches). Set `assetLayout` to the stored value to document it.
+-   A new registration that would take the default on a prefix that already holds objects is refused. The deployment lists one object version under the prefix (archived files and delete markers count) and fails with `Asset bucket registration <bucket> prefix <prefix> already holds objects, and no assetLayout is set for it. ...`. Set `assetLayout` on the entry: `{assetId}` keeps the existing folders as asset folders, and `{databaseId}/{assetId}` reads each top folder as a database ID. See [Registering a bucket that already holds data](external-s3-setup.md#registering-a-bucket-that-already-holds-data).
+-   A prefix the deployment cannot list fails the deployment too, naming `s3:ListBucketVersions`. The deployment's custom resource role has that permission on the configured buckets; an external bucket whose policy is scoped below `s3:*` must allow it.
+
+A database whose ID is a reserved folder name (`pipeline`, `pipelines`, `preview`, `previews`, `temp-upload`, `temp-uploads`, `workspace`, `workspaces`) cannot be created on, or moved to, a `{databaseId}/{assetId}` registration.
+
+| Rule                                                                                  | Error text (starts with `Configuration Error:`)                                                                             |
+| ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `assetLayout` is not one of the two layouts                                           | `<key path>.assetLayout must be "{assetId}" or "{databaseId}/{assetId}". Fixed leading folders belong in baseAssetsPrefix.` |
+| `autoCreateAssets` or `autoCreateDatabases` is not a boolean                          | `<key path>.<key> must be a boolean (true or false, not a string).`                                                         |
+| `autoCreateDatabases` is `true` without `assetLayout` set to `{databaseId}/{assetId}` | `<key path>.autoCreateDatabases is true, which needs <key path>.assetLayout set to "{databaseId}/{assetId}". ...`           |
+
+```json
+{
+    "app": {
+        "assetBuckets": {
+            "createNewBucket": true,
+            "defaultNewBucketSyncDatabaseId": "default",
+            "externalAssetBuckets": [
+                {
+                    "bucketArn": "arn:aws:s3:::my-team-bucket",
+                    "baseAssetsPrefix": "team1/",
+                    "defaultSyncDatabaseId": "team1-default",
+                    "assetLayout": "{databaseId}/{assetId}",
+                    "autoCreateAssets": true,
+                    "autoCreateDatabases": false
+                }
+            ]
+        }
+    }
+}
+```
+
+Changing a stored layout and moving existing files are done with a separate operator tool, not by editing `assetLayout`.
 
 ### S3 Transfer Acceleration settings
 
