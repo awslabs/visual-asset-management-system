@@ -221,6 +221,17 @@ Then recover the stack, which depends on whether the deployment was an update or
 -   **Update of an existing deployment.** The core stack rolls back to `UPDATE_ROLLBACK_COMPLETE`. Every registration row, asset and database is as it was before the update. Deploy again with `assetLayout` set.
 -   **First install.** The core stack rolls back to `ROLLBACK_COMPLETE`, and AWS CloudFormation cannot update a stack in that state. Delete it (`aws cloudformation delete-stack --stack-name <core stack name>`, or in the AWS CloudFormation console) and wait for the deletion to finish, then deploy again with `assetLayout` set. The other stacks of the deployment (the AWS WAF and origin verification stacks) completed and are reused. The rollback keeps the resources VAMS creates with a retain policy, such as the Amazon DynamoDB tables, the Amazon S3 buckets and the AWS KMS key. Their names carry a generated suffix, so the new deployment creates its own beside them and leaves them untouched; delete the ones you do not need as described in [Uninstall](uninstall.md#step-2-delete-s3-buckets). When the new deployment fails on a name that already exists, see [How a name conflict surfaces on the next deployment](uninstall.md#how-a-name-conflict-surfaces-on-the-next-deployment).
 
+    The refused install can also leave nested stacks of the core stack in `REVIEW_IN_PROGRESS`, which remain after the core stack is deleted. They are empty stubs: CloudFormation never created their resources. They do not block the retry, which creates its nested stacks under new names, even with the same `baseStackName`. To remove them once the core stack is deleted, list them and delete each one by its stack ID, in the AWS CloudFormation console or with the AWS CLI:
+
+    ```bash
+    # Nested-stack stubs of the deleted core stack (their names start with the core stack name)
+    aws cloudformation list-stacks --stack-status-filter REVIEW_IN_PROGRESS \
+        --query "StackSummaries[?starts_with(StackName, '<core stack name>-')].[StackName,StackId]" --output text
+
+    # Delete each stub by its stack ID
+    aws cloudformation delete-stack --stack-name <stack id>
+    ```
+
 A registration that returns to the configuration after it was removed keeps its stored layout and is not checked.
 
 ## Cross-Region buckets
