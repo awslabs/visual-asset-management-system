@@ -111,7 +111,7 @@ tools/VamsCLI/
                              #   regenerate with the command in its header (infra/test/addon/edh/edhAmiRecipeLocks.test.ts)
 ```
 
-### Command Groups (27 core + add-on groups)
+### Command Groups (`setup` plus 26 core groups, and add-on groups)
 
 The core groups are registered in `main.py` via `cli.add_command()`:
 

@@ -468,15 +468,15 @@ Error: Cannot find native binding.
 
 ```json
 "optionalDependencies": {
-    "@esbuild/darwin-arm64": "^0.28.1",
-    "@esbuild/darwin-x64": "^0.28.1",
-    "@esbuild/linux-x64": "^0.28.1",
-    "@rolldown/binding-darwin-arm64": "^1.1.5",
-    "@rolldown/binding-darwin-x64": "^1.1.5",
-    "@rolldown/binding-linux-x64-gnu": "^1.1.5",
-    "lightningcss-darwin-arm64": "^1.32.0",
-    "lightningcss-darwin-x64": "^1.32.0",
-    "lightningcss-linux-x64-gnu": "^1.32.0"
+    "@esbuild/darwin-arm64": "^0.28.2",
+    "@esbuild/darwin-x64": "^0.28.2",
+    "@esbuild/linux-x64": "^0.28.2",
+    "@rolldown/binding-darwin-arm64": "~1.2.18",
+    "@rolldown/binding-darwin-x64": "~1.2.18",
+    "@rolldown/binding-linux-x64-gnu": "~1.2.18",
+    "lightningcss-darwin-arm64": "^1.33.0",
+    "lightningcss-darwin-x64": "^1.33.0",
+    "lightningcss-linux-x64-gnu": "^1.33.0"
 }
 ```
 

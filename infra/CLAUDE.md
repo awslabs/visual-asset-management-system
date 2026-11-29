@@ -7,7 +7,7 @@ This is the Claude Code steering document for the `infra/` directory. It is auto
 ## Project Identity
 
 -   **Name**: VAMS (Visual Asset Management System) -- CDK Infrastructure
--   **Version**: (tracked in `config/config.ts` as `VAMS_VERSION`; `test/config/vamsVersionSync.test.ts` requires the same string in the root `package.json` and lockfile header, the CLI's `version.py` and the MCP server's `pyproject.toml` and `__init__.py`)
+-   **Version**: (tracked in `config/config.ts` as `VAMS_VERSION`; `test/config/vamsVersionSync.test.ts` requires the same string in the root `package.json` and lockfile header, the CLI's `version.py`, the MCP server's `pyproject.toml` and `__init__.py`, and `info.version` in `documentation/VAMS_API.yaml`)
 -   **Runtime**: AWS CDK v2 (TypeScript), targeting `aws-cdk-lib`
 -   **Node**: NODEJS_22_X for Lambda and CDK
 -   **Python**: PYTHON_3_12 for all Lambda functions

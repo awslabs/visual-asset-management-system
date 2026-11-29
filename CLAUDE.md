@@ -143,11 +143,12 @@ Workflow outputs over 1 GiB and API uploads over 5 GiB are copied into their ass
 
 ### **Deployment Modes**
 
-| Mode           | Distribution    | Notes                                                                                                                                    |
-| -------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| Commercial AWS | CloudFront + S3 | Default                                                                                                                                  |
-| GovCloud       | ALB + S3        | No CloudFront, no Location Service; `useFips` adds only the AWS KMS FIPS endpoint                                                        |
-| EU Sovereign   | ALB + S3        | Deploys with the GovCloud guardrails; no CloudFront, no Location Service (`documentation/docusaurus-site/docs/architecture/overview.md`) |
+| Mode           | Distribution             | Notes                                                                                                                                    |
+| -------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Commercial AWS | CloudFront + S3          | Default                                                                                                                                  |
+| GovCloud       | ALB + S3                 | No CloudFront, no Location Service; `useFips` adds only the AWS KMS FIPS endpoint                                                        |
+| EU Sovereign   | ALB + S3                 | Deploys with the GovCloud guardrails; no CloudFront, no Location Service (`documentation/docusaurus-site/docs/architecture/overview.md`) |
+| Air-gapped     | ALB + S3 + VPC endpoints | Full VPC isolation                                                                                                                       |
 
 ---
 

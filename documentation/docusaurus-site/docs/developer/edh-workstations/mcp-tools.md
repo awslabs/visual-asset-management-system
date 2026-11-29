@@ -5,7 +5,7 @@ title: EDH Workstations MCP Tools
 
 # EDH Workstations MCP Tools
 
-The EDH Workstations add-on adds 43 MCP tools: 16 for people who use workstations and container jobs, and 27 for administrators.
+The EDH Workstations add-on adds MCP tools for people who use workstations and container jobs, and for administrators.
 
 The VAMS MCP server registers the EDH Workstations tools only when the deployment enables the add-on (the `EDH_WORKSTATIONS` feature switch). The server reads the feature switches once, when it starts: after an administrator enables the add-on, sign in again with `vamscli auth login` and restart the server in the client. See [MCP Server](../../mcp/mcp-server.md) for installation, the write and destructive gates, and the tool sets.
 
