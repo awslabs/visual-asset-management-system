@@ -37,7 +37,7 @@ _FILE_ENUMERATION = os.path.join(
 
 
 @pytest.fixture
-def indexer():
+def indexer(fresh_registration_cache):
     m = load_handler("vectorIndexer")
     m.vector_store = FakeVectorStore()
     m.s3_client = MagicMock()

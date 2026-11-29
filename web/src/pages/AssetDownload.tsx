@@ -150,30 +150,6 @@ const downloadSingleFile = async (
                 payload: { relativePath: file.relativePath, status: "In Progress" },
             });
 
-            // Handle path based on flatten mode
-            let fileName: string;
-            let fileDirectoryHandle: any;
-
-            if (flattenHierarchy) {
-                // Flatten mode: use only the filename, ignore directory structure
-                fileName = file.name;
-                fileDirectoryHandle = directoryHandle;
-            } else {
-                // Preserve mode: maintain original directory structure
-                const pathParts = file.relativePath.split("/");
-                fileName = pathParts.pop() || file.name;
-                const directoryPath = pathParts.join("/");
-
-                // Create directory structure if needed
-                fileDirectoryHandle = directoryPath
-                    ? await createDirectoryStructure(directoryHandle, directoryPath)
-                    : directoryHandle;
-            }
-
-            // Get file handle and writable
-            const fileHandle = await fileDirectoryHandle.getFileHandle(fileName, { create: true });
-            const writable = await fileHandle.createWritable();
-
             // Use the bulk-prefetched URL on the first attempt; retries (and
             // files without a prefetched URL) request a fresh one per file
             let downloadUrl: string;
@@ -221,6 +197,30 @@ const downloadSingleFile = async (
                     }
                 },
             });
+
+            // Handle path based on flatten mode
+            let fileName: string;
+            let fileDirectoryHandle: any;
+
+            if (flattenHierarchy) {
+                // Flatten mode: use only the filename, ignore directory structure
+                fileName = file.name;
+                fileDirectoryHandle = directoryHandle;
+            } else {
+                // Preserve mode: maintain original directory structure
+                const pathParts = file.relativePath.split("/");
+                fileName = pathParts.pop() || file.name;
+                const directoryPath = pathParts.join("/");
+
+                // Create directory structure if needed
+                fileDirectoryHandle = directoryPath
+                    ? await createDirectoryStructure(directoryHandle, directoryPath)
+                    : directoryHandle;
+            }
+
+            // Get file handle and writable
+            const fileHandle = await fileDirectoryHandle.getFileHandle(fileName, { create: true });
+            const writable = await fileHandle.createWritable();
 
             // Write the file and close
             await writable.write(responseFile.data);
