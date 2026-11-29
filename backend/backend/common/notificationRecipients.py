@@ -49,7 +49,7 @@ from customLogging.logger import safeLogger
 from handlers.auth import request_to_claims
 from handlers.authz import CasbinEnforcer
 
-logger = safeLogger(service="NotificationRecipients")
+logger = safeLogger()
 retry_config = Config(retries={'max_attempts': 5, 'mode': 'adaptive'})
 dynamodb_client = boto3.client('dynamodb', config=retry_config)
 sns_client = boto3.client('sns', config=retry_config)
