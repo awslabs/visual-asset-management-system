@@ -243,6 +243,13 @@ class BucketModel(BaseModel, extra='ignore'):
     # (common.bucketRegistrations.registration_state): "active", "retired", "pending" or "disabled".
     source: str = "static"
     status: str = "active"
+    # The folder layout of the registration's new assets (#1979): "{assetId}" or "{databaseId}/{assetId}"; a row
+    # written before the field existed is "{assetId}". And bucket sync's direct-write settings: whether a write
+    # into a folder no asset owns creates an asset (missing means true), and whether a write under a folder
+    # named after a database that does not exist creates that database (missing means false).
+    assetLayout: str = "{assetId}"
+    autoCreateAssets: bool = True
+    autoCreateDatabases: bool = False
 
 class GetBucketsRequestModel(BaseModel, extra='ignore'):
     """Request model for listing buckets"""

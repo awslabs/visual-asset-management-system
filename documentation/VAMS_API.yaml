@@ -13985,7 +13985,7 @@ components:
                     description: "Updated database description (optional)"
                 defaultBucketId:
                     $ref: '#/components/schemas/uuid_regex'
-                    description: "Updated default bucket ID (optional). Moving the database to another bucket configuration needs GET on it through a `bucket` permission constraint; an unknown, retired or unreadable id gets the same 400 (Bucket ID not found or not available)."
+                    description: "Updated default bucket ID (optional). Moving the database to another bucket configuration needs GET on it through a `bucket` permission constraint; an unknown, retired or unreadable id gets the same 400 (Bucket ID not found or not available). A database whose id is a reserved folder name cannot move to a configuration whose assetLayout is {databaseId}/{assetId} (400)."
                 restrictMetadataOutsideSchemas:
                     type: boolean
                     description: "Whether user and API metadata writes may add only keys defined in schemas. Keys already stored on a record pass; pipeline write-backs are not restricted (optional)"
@@ -19438,6 +19438,19 @@ components:
                     enum: [active, retired, pending, disabled]
                     description: "The state of the configuration. Only active configurations are listed, so the value is active; retired ones, and buckets registered at run time that are pending or disabled, are left out."
                     default: active
+                assetLayout:
+                    type: string
+                    enum: ["{assetId}", "{databaseId}/{assetId}"]
+                    description: "The folder layout of new assets under baseAssetsPrefix. A configuration registered before 2.7.0 is {assetId}."
+                    default: "{assetId}"
+                autoCreateAssets:
+                    type: boolean
+                    description: "Whether a file written directly to the bucket into a folder no asset owns creates an asset."
+                    default: true
+                autoCreateDatabases:
+                    type: boolean
+                    description: "Whether, with the {databaseId}/{assetId} layout, a direct write under a folder named after a database that does not exist creates that database."
+                    default: false
             required:
                 - bucketId
                 - bucketName

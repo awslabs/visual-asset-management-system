@@ -20,6 +20,7 @@ from common.bucketRegistrations import (
     bucket_authorization_object,
     choosable_registration,
     database_id_reserved_on,
+    layout_of,
     STATE_ACTIVE,
     registration_source,
     registration_state,
@@ -724,7 +725,10 @@ def get_buckets(query_params, claims_and_roles=None):
                 bucketAccountId=deserialized_document.get('bucketAccountId') or None,
                 isAccelerated=deserialized_document.get('isAccelerated') is True,
                 source=registration_source(deserialized_document),
-                status=registration_state(deserialized_document)
+                status=registration_state(deserialized_document),
+                assetLayout=layout_of(deserialized_document),
+                autoCreateAssets=deserialized_document.get('autoCreateAssets') is not False,
+                autoCreateDatabases=deserialized_document.get('autoCreateDatabases') is True
             )
             items.append(bucket_model)
 

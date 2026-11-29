@@ -46,11 +46,14 @@ The `assetId` cannot contain forward slashes (`/`) because it is used as an Amaz
 
 ## Asset location in Amazon S3
 
-Each asset's files are stored under a unique prefix within the database's Amazon S3 bucket by default:
+Each asset's files are stored under a unique prefix within the database's Amazon S3 bucket by default. The folder follows the layout of the bucket's registration (`assetLayout`):
 
 ```
-s3://{bucketName}/{baseAssetsPrefix}{assetId}/
+s3://{bucketName}/{baseAssetsPrefix}{assetId}/                  # layout {assetId}
+s3://{bucketName}/{baseAssetsPrefix}{databaseId}/{assetId}/     # layout {databaseId}/{assetId}
 ```
+
+A bucket registered before 2.7.0 uses `{assetId}`, and a bucket added from 2.7.0 on uses `{databaseId}/{assetId}` unless its configuration sets otherwise. With `{databaseId}/{assetId}`, two databases on one bucket may each hold an asset with the same ID. See [Asset layouts](../deployment/configuration-reference.md#asset-layouts).
 
 The asset record stores this location in the `assetLocation.Key` field. For example, an asset with ID `scan-001` in a database using prefix `assets/` would have its files stored at:
 

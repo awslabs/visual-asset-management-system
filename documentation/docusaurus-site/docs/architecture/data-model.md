@@ -659,8 +659,11 @@ An enabled add-on can add tables of its own; the add-on's page describes their s
 Asset buckets store all user-uploaded files and pipeline-generated outputs. Each bucket supports versioning and uses the following key structure:
 
 ```
-{baseAssetsPrefix}{assetId}/{relative_path}/{filename}
+{baseAssetsPrefix}{assetId}/{relative_path}/{filename}                 # registration layout {assetId}
+{baseAssetsPrefix}{databaseId}/{assetId}/{relative_path}/{filename}    # registration layout {databaseId}/{assetId}
 ```
+
+The layout is stored on the S3 asset buckets table row (`assetLayout`; a row without it is `{assetId}`), with `autoCreateAssets` and `autoCreateDatabases` for direct writes.
 
 Where:
 

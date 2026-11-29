@@ -123,3 +123,18 @@ class TestDatabaseUpdate:
         role(ALL_DATABASES)
         _, response = self._handler(wire, "workspace", DATABASE_LAYOUT)
         assert json.loads(response["body"]) == {"message": choice.REFUSAL}
+
+
+@pytest.mark.unit
+class TestBucketListingFields:
+    """`GET /buckets` items carry the layout and the direct-write settings (#1979, requirement 10): a row
+    from an earlier version reads as `{assetId}`, creating assets and not databases."""
+
+    def test_the_stored_settings_and_the_defaults(self, role):
+        role(ALL_BUCKETS)
+        rows = [{**ROWS[DATABASE_LAYOUT], "autoCreateAssets": False, "autoCreateDatabases": True}, ROWS[EARLIER]]
+        items = {item.bucketId: item.dict() for item in choice._list(rows)}
+        assert {k: items[DATABASE_LAYOUT][k] for k in ("assetLayout", "autoCreateAssets", "autoCreateDatabases")} \
+            == {"assetLayout": "{databaseId}/{assetId}", "autoCreateAssets": False, "autoCreateDatabases": True}
+        assert {k: items[EARLIER][k] for k in ("assetLayout", "autoCreateAssets", "autoCreateDatabases")} \
+            == {"assetLayout": "{assetId}", "autoCreateAssets": True, "autoCreateDatabases": False}

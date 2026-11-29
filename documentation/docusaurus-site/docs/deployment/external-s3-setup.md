@@ -66,15 +66,18 @@ External buckets are defined in the VAMS CDK configuration file at `infra/config
 
 Each entry in the `externalAssetBuckets` array supports the following fields:
 
-| Field                   | Type    | Required                            | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| ----------------------- | ------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `bucketArn`             | String  | Yes                                 | The full Amazon Resource Name (ARN) of the external S3 bucket, in the form `arn:<partition>:s3:::<bucket-name>`. It names one bucket, with a name of 3 to 63 letters, digits, `.`, `_` and `-` that the CDK bucket import accepts; any other value is rejected at configuration load with `Configuration Error: external bucket ARN "<arn>" is not valid.` A wildcard (`*` or `?`) never synthesized. A trailing slash or key path (`arn:aws:s3:::my-bucket/scans`) fails validation: list the bucket as `arn:<partition>:s3:::<bucket-name>` and set the key prefix in `baseAssetsPrefix`. |
-| `baseAssetsPrefix`      | String  | Yes                                 | The S3 key prefix under which VAMS manages assets. Must end with `/` or be `/` for the bucket root.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `defaultSyncDatabaseId` | String  | Yes                                 | The VAMS database ID that assets discovered in this bucket are assigned to.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `bucketAccountId`       | String  | Recommended for cross-account       | The 12-digit AWS account ID that owns the bucket. Enables VAMS to import the bucket as cross-account and to scope event-notification source policies.                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `bucketRegion`          | String  | Required for a cross-Region bucket  | The AWS Region the bucket is in; defaults to the deployment Region when omitted. A bucket in another Region of the deployment's partition is supported: its notification topics are created in that Region by a per-Region stack, and VAMS signs every request for that Region ([Cross-Region buckets](#cross-region-buckets)). The default asset bucket (`isDefault`) must be in the deployment Region; a malformed Region or one in another partition is rejected at synth.                                                                                                               |
-| `bucketKmsKeyArn`       | String  | Required for a customer managed key | The key ARN (not an alias ARN) of the customer managed AWS KMS key the bucket is encrypted with. VAMS grants this key to its Lambda and pipeline roles so they can read and write objects. Not needed for SSE-S3 or for the AWS managed key `aws/s3`, which works only when the bucket is in the VAMS account.                                                                                                                                                                                                                                                                              |
-| `isDefault`             | Boolean | Required if no bucket is created    | Marks this bucket as the VAMS default asset bucket, which holds every pipeline template body and all workflow run I/O. At most one entry may set it to `true`. When `app.assetBuckets.createNewBucket` is `false`, exactly one entry must set it; when a bucket is created, an entry that sets it overrides the created bucket.                                                                                                                                                                                                                                                             |
+| Field                   | Type    | Required                                        | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ----------------------- | ------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bucketArn`             | String  | Yes                                             | The full Amazon Resource Name (ARN) of the external S3 bucket, in the form `arn:<partition>:s3:::<bucket-name>`. It names one bucket, with a name of 3 to 63 letters, digits, `.`, `_` and `-` that the CDK bucket import accepts; any other value is rejected at configuration load with `Configuration Error: external bucket ARN "<arn>" is not valid.` A wildcard (`*` or `?`) never synthesized. A trailing slash or key path (`arn:aws:s3:::my-bucket/scans`) fails validation: list the bucket as `arn:<partition>:s3:::<bucket-name>` and set the key prefix in `baseAssetsPrefix`. |
+| `baseAssetsPrefix`      | String  | Yes                                             | The S3 key prefix under which VAMS manages assets. Must end with `/` or be `/` for the bucket root.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `defaultSyncDatabaseId` | String  | Yes                                             | The VAMS database ID that assets discovered in this bucket are assigned to.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `bucketAccountId`       | String  | Recommended for cross-account                   | The 12-digit AWS account ID that owns the bucket. Enables VAMS to import the bucket as cross-account and to scope event-notification source policies.                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `bucketRegion`          | String  | Required for a cross-Region bucket              | The AWS Region the bucket is in; defaults to the deployment Region when omitted. A bucket in another Region of the deployment's partition is supported: its notification topics are created in that Region by a per-Region stack, and VAMS signs every request for that Region ([Cross-Region buckets](#cross-region-buckets)). The default asset bucket (`isDefault`) must be in the deployment Region; a malformed Region or one in another partition is rejected at synth.                                                                                                               |
+| `bucketKmsKeyArn`       | String  | Required for a customer managed key             | The key ARN (not an alias ARN) of the customer managed AWS KMS key the bucket is encrypted with. VAMS grants this key to its Lambda and pipeline roles so they can read and write objects. Not needed for SSE-S3 or for the AWS managed key `aws/s3`, which works only when the bucket is in the VAMS account.                                                                                                                                                                                                                                                                              |
+| `isDefault`             | Boolean | Required if no bucket is created                | Marks this bucket as the VAMS default asset bucket, which holds every pipeline template body and all workflow run I/O. At most one entry may set it to `true`. When `app.assetBuckets.createNewBucket` is `false`, exactly one entry must set it; when a bucket is created, an entry that sets it overrides the created bucket.                                                                                                                                                                                                                                                             |
+| `assetLayout`           | String  | Required on a prefix that already holds objects | The folder layout of new assets under `baseAssetsPrefix`: `{assetId}` or `{databaseId}/{assetId}`. Read only when the deployment creates the registration; not set gives it `{databaseId}/{assetId}`. A registration that exists keeps its stored layout. See [Choosing a layout](#choosing-a-layout).                                                                                                                                                                                                                                                                                      |
+| `autoCreateAssets`      | Boolean | No (default `true`)                             | Whether a file written directly to the bucket into a folder no asset owns creates an asset.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `autoCreateDatabases`   | Boolean | No (default `false`)                            | Only with `assetLayout` `{databaseId}/{assetId}`: whether a direct write under a folder named after a database that does not exist creates that database.                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
 :::note[Registering a bucket under multiple prefixes]
 The same `bucketArn` may appear more than once in the `externalAssetBuckets` array — for example to map two databases to two different prefixes within one bucket — **provided the prefixes do not overlap**. Two prefixes overlap when one is a path-prefix of the other (for example, `data/` and `data/sub/`), and the bucket root (`/`) overlaps every other prefix. Overlapping prefixes are rejected because Amazon S3 permits only one notification configuration per bucket and cannot route an object event to an ambiguous prefix.
@@ -95,6 +98,7 @@ When a bucket ARN is repeated, its `bucketAccountId`, `bucketRegion`, and `bucke
                     "bucketArn": "arn:aws:s3:::my-external-assets",
                     "baseAssetsPrefix": "vams-assets/",
                     "defaultSyncDatabaseId": "external-db-001",
+                    "assetLayout": "{assetId}",
                     "bucketAccountId": "222222222222",
                     "bucketRegion": "us-east-1",
                     "bucketKmsKeyArn": "arn:aws:kms:us-east-1:222222222222:key/abcd1234-..."
@@ -102,7 +106,8 @@ When a bucket ARN is repeated, its `bucketAccountId`, `bucketRegion`, and `bucke
                 {
                     "bucketArn": "arn:aws-us-gov:s3:::govcloud-assets",
                     "baseAssetsPrefix": "/",
-                    "defaultSyncDatabaseId": "govcloud-db-001"
+                    "defaultSyncDatabaseId": "govcloud-db-001",
+                    "assetLayout": "{assetId}"
                 }
             ]
         }
@@ -131,12 +136,14 @@ To map two databases to two non-overlapping prefixes within the same bucket, rep
                     "bucketArn": "arn:aws:s3:::shared-assets",
                     "baseAssetsPrefix": "teamA/",
                     "defaultSyncDatabaseId": "team-a-db",
+                    "assetLayout": "{assetId}",
                     "bucketAccountId": "222222222222"
                 },
                 {
                     "bucketArn": "arn:aws:s3:::shared-assets",
                     "baseAssetsPrefix": "teamB/",
                     "defaultSyncDatabaseId": "team-b-db",
+                    "assetLayout": "{assetId}",
                     "bucketAccountId": "222222222222"
                 }
             ]
@@ -160,6 +167,7 @@ A bucket in another Region of the same partition is registered the same way, wit
                     "bucketArn": "arn:aws:s3:::east-coast-scans",
                     "baseAssetsPrefix": "/",
                     "defaultSyncDatabaseId": "east-coast-db",
+                    "assetLayout": "{assetId}",
                     "bucketRegion": "us-east-1"
                 }
             ]
@@ -173,6 +181,40 @@ A bucket in another Region of the same partition is registered the same way, wit
     }
 }
 ```
+
+### Choosing a layout
+
+`assetLayout` decides where a new asset's folder goes under the registration's `baseAssetsPrefix`, and how a file written directly to the bucket into a folder no asset owns is attributed:
+
+| Layout                   | Folder of asset `x` in database `db1` under `team1/` | A direct write into a new folder                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------------------------ | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `{assetId}`              | `team1/x/`                                           | The first folder is the asset ID. The asset goes in the one database on the registration, otherwise in `defaultSyncDatabaseId`'s database.                                                                                                                                                                                                                                                                                                                         |
+| `{databaseId}/{assetId}` | `team1/db1/x/`                                       | The first folder names the database and the second the asset. A database on this registration gets the asset; a database on another registration is not attributed and the file goes to the rejected-record queue; a database that does not exist is created when `autoCreateDatabases` is `true`, otherwise the asset goes in `defaultSyncDatabaseId`'s database and keeps the real folder. An invalid or reserved database ID goes to the rejected-record queue. |
+
+A file that is already inside an asset's stored location belongs to that asset whatever the layout. With `{databaseId}/{assetId}`, two databases on one registration may each hold an asset with the same ID, and a database whose ID is a reserved folder name (`pipeline`, `previews`, `temp-uploads`, `workspace` and their other spellings) cannot be put on the registration.
+
+The layout is fixed when the deployment creates the registration: a registration that exists keeps its stored layout, and every registration from before 2.7.0 is `{assetId}`. When an entry sets a different `assetLayout`, the deployment keeps the stored one and prints the `AssetBucketLayoutWarnings` stack output. Changing a stored layout and moving existing files are done with a separate operator tool.
+
+`autoCreateAssets: false` stops direct writes into new folders from creating assets: such a write is logged and counted, and files written into existing assets are still attributed.
+
+:::warning[autoCreateDatabases]
+With `autoCreateDatabases: true`, anyone who can write to the bucket can create a VAMS database by writing under a new folder. Each database created this way is recorded in the audit log (`databaseSync`), gets no constraint of its own, and is reachable only by roles whose constraints already match its ID: a constraint that matches database IDs by pattern (`starts_with`, `contains`) also matches such a database.
+:::
+
+### Registering a bucket that already holds data
+
+A new entry without `assetLayout` takes `{databaseId}/{assetId}`. Before it creates the registration, the deployment lists one object version under the prefix (`ListObjectVersions` with `MaxKeys` 1 and `ExpectedBucketOwner`). When the prefix holds any object, including a noncurrent version or a delete marker left by deleted files, the deployment fails with:
+
+```
+Asset bucket registration <bucket> prefix <prefix> already holds objects, and no assetLayout is set for it. The default layout for a new registration is {databaseId}/{assetId}. Set assetLayout to "{assetId}" or "{databaseId}/{assetId}" on this entry in app.assetBuckets and deploy again.
+```
+
+No registration is written in that run and the stack rolls back. Set `assetLayout` on the entry and deploy again:
+
+-   `{assetId}` keeps each top folder under the prefix as an asset folder, as VAMS has always read them.
+-   `{databaseId}/{assetId}` reads each top folder as a database ID and the folders below it as asset IDs. Choose it only when the existing data is organized that way.
+
+A registration that returns to the configuration after it was removed keeps its stored layout and is not checked.
 
 ## Cross-Region buckets
 
@@ -340,6 +382,8 @@ Replace the following placeholder values:
 The `s3:*` grant intentionally includes `s3:GetBucketNotification`, `s3:PutBucketNotification`, and `s3:GetBucketVersioning`. VAMS calls these during deployment from AWS CloudFormation custom resource Lambda functions in Account A to wire event notifications and detect versioning. If you scope the grant down from `s3:*`, you must include these actions explicitly or deployment will fail. Include `s3:GetObjectVersion` as well: file version downloads and every pipeline read the version selected or recorded at launch, and Amazon S3 authorizes such a read as `s3:GetObjectVersion`, not `s3:GetObject`.
 
 Bucket sync reads and writes the [VAMS object tags](#vams-object-tags) on each synced file version. The `s3:*` grant includes the four actions it uses. If you replace `s3:*` with a list of actions, add `s3:GetObjectTagging`, `s3:GetObjectVersionTagging`, `s3:PutObjectTagging` and `s3:PutObjectVersionTagging`; without them files are still synced and indexed, but not tagged.
+
+When the deployment adds a registration on the bucket, its custom resource role calls `s3:ListBucketVersions` on the prefix to check that it holds no objects ([Registering a bucket that already holds data](#registering-a-bucket-that-already-holds-data)). The `s3:*` grant includes it. If you replace `s3:*` with a list of actions, add `s3:ListBucketVersions` on the bucket ARN; without it the deployment fails closed with a message that names the permission.
 
 When you use [S3 Transfer Acceleration](#step-5b-enable-s3-transfer-acceleration-optional) on the bucket, the deployment also calls `s3:GetAccelerateConfiguration`. The `s3:*` grant includes it. If you replace `s3:*` with a list of actions, add `s3:GetAccelerateConfiguration` to that list, the same as `s3:GetBucketVersioning`.
 
@@ -793,7 +837,7 @@ Every Amazon S3 bucket registered in VAMS has a `baseAssetsPrefix` value. This p
 
 ### Asset folder structure
 
-When VAMS creates a new asset, it creates a folder at `{baseAssetsPrefix}{assetId}/` within the bucket. All files belonging to that asset are stored under this folder, preserving any relative directory structure from the upload.
+When VAMS creates a new asset, it creates a folder at `{baseAssetsPrefix}{assetId}/` within the bucket, or at `{baseAssetsPrefix}{databaseId}/{assetId}/` when the registration's layout is `{databaseId}/{assetId}` ([Choosing a layout](#choosing-a-layout)). All files belonging to that asset are stored under this folder, preserving any relative directory structure from the upload.
 
 ```
 s3://bucket-name/
@@ -812,14 +856,14 @@ The `assetId` is a unique identifier generated by VAMS (or specified by the user
 
 VAMS reserves several prefixes within the `baseAssetsPrefix` for internal use:
 
-| Prefix                                                                          | Purpose                  | Description                                                                                                                                                                                                                        |
-| ------------------------------------------------------------------------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `{baseAssetsPrefix}{assetId}/`                                                  | Asset files              | All files belonging to an asset, including subdirectories                                                                                                                                                                          |
-| `{baseAssetsPrefix}previews/{assetId}/`                                         | File previews            | Thumbnail and preview images generated by pipelines or uploaded manually                                                                                                                                                           |
-| `{baseAssetsPrefix}temp-uploads/`                                               | Upload staging           | Temporary storage for multipart uploads. VAMS deletes a staged object when its upload is completed; an upload that is never completed leaves its objects here (see [Step 6](#step-6-configure-lifecycle-rules-for-upload-staging)) |
-| `{baseAssetsPrefix}pipelines/{pipelineName}/{jobName}/output/{executionId}/`    | Pipeline outputs         | Files, previews, metadata, and results a pipeline produced, in a per-execution folder holding `files/`, `previews/`, `metadata/`, and `results/`. Written only in the bucket registered as the default (`isDefault`)               |
-| `{baseAssetsPrefix}pipelines/workflowExecutionInputs/{executionId}/`            | Execution inputs         | Resolved manifest, per-step configuration body, and metadata envelope for one workflow execution. Written only in the bucket registered as the default (`isDefault`)                                                               |
-| `{baseAssetsPrefix}pipelines/templates/{databaseId}/{pipelineId}/{templateId}/` | Pipeline template bodies | Configuration body, web form, and tag schema of a pipeline template too large to store inline. Written only in the bucket registered as the default (`isDefault`)                                                                  |
+| Prefix                                                                                                                  | Purpose                  | Description                                                                                                                                                                                                                        |
+| ----------------------------------------------------------------------------------------------------------------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `{baseAssetsPrefix}{assetId}/`                                                                                          | Asset files              | All files belonging to an asset, including subdirectories                                                                                                                                                                          |
+| `{baseAssetsPrefix}previews/{assetId}/` (`previews/{databaseId}/{assetId}/` on a `{databaseId}/{assetId}` registration) | File previews            | Thumbnail and preview images generated by pipelines or uploaded manually                                                                                                                                                           |
+| `{baseAssetsPrefix}temp-uploads/`                                                                                       | Upload staging           | Temporary storage for multipart uploads. VAMS deletes a staged object when its upload is completed; an upload that is never completed leaves its objects here (see [Step 6](#step-6-configure-lifecycle-rules-for-upload-staging)) |
+| `{baseAssetsPrefix}pipelines/{pipelineName}/{jobName}/output/{executionId}/`                                            | Pipeline outputs         | Files, previews, metadata, and results a pipeline produced, in a per-execution folder holding `files/`, `previews/`, `metadata/`, and `results/`. Written only in the bucket registered as the default (`isDefault`)               |
+| `{baseAssetsPrefix}pipelines/workflowExecutionInputs/{executionId}/`                                                    | Execution inputs         | Resolved manifest, per-step configuration body, and metadata envelope for one workflow execution. Written only in the bucket registered as the default (`isDefault`)                                                               |
+| `{baseAssetsPrefix}pipelines/templates/{databaseId}/{pipelineId}/{templateId}/`                                         | Pipeline template bodies | Configuration body, web form, and tag schema of a pipeline template too large to store inline. Written only in the bucket registered as the default (`isDefault`)                                                                  |
 
 Workflow run I/O — the execution input definitions and every pipeline output — is written inside the default bucket's `baseAssetsPrefix`, alongside asset files and template bodies. A bucket policy scoped to `{baseAssetsPrefix}*` therefore covers every object VAMS writes, including workflow executions; no additional statement for `pipelines/*` at the bucket root is needed. When the default bucket is registered with an empty prefix or `/`, the run area sits at the bucket root and `pipelines/*` is that same area.
 
@@ -950,7 +994,8 @@ Add your bucket to `infra/config/config.json`:
                 {
                     "bucketArn": "arn:aws:s3:::my-3d-models",
                     "baseAssetsPrefix": "projects/",
-                    "defaultSyncDatabaseId": "my-3d-database"
+                    "defaultSyncDatabaseId": "my-3d-database",
+                    "assetLayout": "{assetId}"
                 }
             ]
         }

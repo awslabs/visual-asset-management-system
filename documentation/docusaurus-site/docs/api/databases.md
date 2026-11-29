@@ -115,17 +115,20 @@ GET /buckets
 
 #### Response
 
-| Field              | Type    | Description                                                                                                                                                                                       |
-| ------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `bucketId`         | string  | Identifier of the bucket configuration. This is the value to supply as `defaultBucketId` when creating or updating a database.                                                                    |
-| `bucketName`       | string  | Name of the Amazon S3 bucket used for asset storage.                                                                                                                                              |
-| `baseAssetsPrefix` | string  | Base prefix within the bucket under which assets are stored. Empty when assets are stored at the bucket root.                                                                                     |
-| `isDefault`        | boolean | Whether this is the VAMS default asset bucket, which holds pipeline template data and execution-time run input and output under the `pipelines/` prefix. Exactly one bucket is default.           |
-| `bucketRegion`     | string  | The AWS Region the bucket is in; presigned URLs and Amazon S3 requests for the bucket are signed for it. `null` on a row written without a Region, which is the deployment Region.                |
-| `bucketAccountId`  | string  | The 12-digit AWS account that owns the bucket when it is not the deployment account; `null` otherwise.                                                                                            |
-| `isAccelerated`    | boolean | Whether S3 Transfer Acceleration is on for the bucket. Uploads and downloads for an accelerated bucket use its accelerate endpoint. `false` when the registration does not say.                   |
-| `source`           | string  | Where the configuration comes from: `static` (the deployment configuration). `runtime` is reserved for buckets registered at run time.                                                            |
-| `status`           | string  | The state of the configuration. Only active configurations are listed, so the value is `active`; a retired one, and a bucket registered at run time that is `pending` or `disabled`, is left out. |
+| Field                 | Type    | Description                                                                                                                                                                                                                             |
+| --------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bucketId`            | string  | Identifier of the bucket configuration. This is the value to supply as `defaultBucketId` when creating or updating a database.                                                                                                          |
+| `bucketName`          | string  | Name of the Amazon S3 bucket used for asset storage.                                                                                                                                                                                    |
+| `baseAssetsPrefix`    | string  | Base prefix within the bucket under which assets are stored. Empty when assets are stored at the bucket root.                                                                                                                           |
+| `isDefault`           | boolean | Whether this is the VAMS default asset bucket, which holds pipeline template data and execution-time run input and output under the `pipelines/` prefix. Exactly one bucket is default.                                                 |
+| `bucketRegion`        | string  | The AWS Region the bucket is in; presigned URLs and Amazon S3 requests for the bucket are signed for it. `null` on a row written without a Region, which is the deployment Region.                                                      |
+| `bucketAccountId`     | string  | The 12-digit AWS account that owns the bucket when it is not the deployment account; `null` otherwise.                                                                                                                                  |
+| `isAccelerated`       | boolean | Whether S3 Transfer Acceleration is on for the bucket. Uploads and downloads for an accelerated bucket use its accelerate endpoint. `false` when the registration does not say.                                                         |
+| `source`              | string  | Where the configuration comes from: `static` (the deployment configuration). `runtime` is reserved for buckets registered at run time.                                                                                                  |
+| `status`              | string  | The state of the configuration. Only active configurations are listed, so the value is `active`; a retired one, and a bucket registered at run time that is `pending` or `disabled`, is left out.                                       |
+| `assetLayout`         | string  | The folder layout of new assets under `baseAssetsPrefix`: `{assetId}` or `{databaseId}/{assetId}`. A configuration registered before 2.7.0 is `{assetId}`. See [Asset layouts](../deployment/configuration-reference.md#asset-layouts). |
+| `autoCreateAssets`    | boolean | Whether a file written directly to the bucket into a folder no asset owns creates an asset.                                                                                                                                             |
+| `autoCreateDatabases` | boolean | Whether, with the `{databaseId}/{assetId}` layout, a direct write under a folder named after a database that does not exist creates that database.                                                                                      |
 
 ```json
 {
@@ -139,7 +142,10 @@ GET /buckets
             "bucketAccountId": null,
             "isAccelerated": true,
             "source": "static",
-            "status": "active"
+            "status": "active",
+            "assetLayout": "{assetId}",
+            "autoCreateAssets": true,
+            "autoCreateDatabases": false
         },
         {
             "bucketId": "b2c3d4e5-f6a7-8901-bcde-f12345678901",
@@ -150,7 +156,10 @@ GET /buckets
             "bucketAccountId": "222222222222",
             "isAccelerated": false,
             "source": "static",
-            "status": "active"
+            "status": "active",
+            "assetLayout": "{databaseId}/{assetId}",
+            "autoCreateAssets": true,
+            "autoCreateDatabases": false
         }
     ],
     "NextToken": null
@@ -274,11 +283,11 @@ A caller who may call this route but is not permitted to update the database its
 
 ### Error responses
 
-| Status | Description                                                                                                                                                                                                                                                                        |
-| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | Validation error, no updatable field supplied, database not found for a caller allowed to update it (`VAMS General Error: Database not found`), or the bucket is unknown, not active or not readable to you (`{"message": "Bucket ID not found or not available"}`, as for create) |
-| `403`  | Not authorized                                                                                                                                                                                                                                                                     |
-| `500`  | Internal server error                                                                                                                                                                                                                                                              |
+| Status | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Validation error, no updatable field supplied, database not found for a caller allowed to update it (`VAMS General Error: Database not found`), or the bucket is unknown, not active or not readable to you (`{"message": "Bucket ID not found or not available"}`, as for create), or the database's id is a reserved folder name (a database from before that rule) and the bucket stores assets under `{databaseId}/{assetId}` (`{"message": "This database ID is a folder name VAMS reserves, so the database cannot be on a bucket that stores assets under {databaseId}/{assetId}"}`) |
+| `403`  | Not authorized                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `500`  | Internal server error                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 
 ---
 
