@@ -2664,6 +2664,14 @@ def delete_file(databaseId: str, assetId: str, file_path: str, is_prefix: bool, 
     nested = nested_locations_for(asset, bucket, base_key, destructive=True)
     refuse_nested_key(nested, full_key, "No files found under prefix." if is_prefix else "File not found.")
 
+    # A file a v2.6 to v2.7 move put in the companion folder first loses the old versions the move left at its
+    # former key and previews, while its copies still name them (common.assetLocationConversion); a move the
+    # upgrade step has not finished keeps the file. Decided after authorization (above) and before the file's
+    # existence, which the move's first copy may not have written yet, so the caller gets the refusal that
+    # names the way forward rather than "File not found."
+    if not is_prefix and is_pending_move(asset) and full_key == moved_file_key(asset):
+        raise VAMSGeneralErrorResponse(MOVE_PENDING_REFUSAL)
+
     # Check if path exists (including archived files)
     try:
         if not is_prefix:
@@ -2743,11 +2751,8 @@ def delete_file(databaseId: str, assetId: str, file_path: str, is_prefix: bool, 
             logger.exception(f"Error listing the preview files of {full_key}: {e}")
             raise VAMSGeneralErrorResponse(FILE_DELETE_INCOMPLETE_MESSAGE)
 
-        # A file a v2.6 to v2.7 move put in the companion folder first loses the old versions the move left at
-        # its former key and previews, while its copies still name them (common.assetLocationConversion); a
-        # move the upgrade step has not finished keeps the file
-        if is_pending_move(asset) and full_key == moved_file_key(asset):
-            raise VAMSGeneralErrorResponse(MOVE_PENDING_REFUSAL)
+        # The moved file loses the old versions the move left outside the location first (a pending move was
+        # refused above)
         try:
             delete_moved_source_versions(s3_client, bucket, asset, copy_key=full_key)
         except MovedVersionsDeleteIncomplete:
