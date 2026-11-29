@@ -771,6 +771,12 @@ hand-rolling raw requests here. A new `APIClient` method also needs its entry in
 
 ---
 
+## Documentation Travels With the Tool
+
+Every MCP tool the server registers is named on the docs site, in the MCP server page (`documentation/docusaurus-site/docs/mcp/mcp-server.md`) or, for an add-on tool, the add-on's MCP page, as well as in `tools/VamsMCP/README.md`. A change that adds, renames, removes or changes the parameters of a tool updates the README tool list, those docs-site pages, the `autoApprove` sample if it applies, the CLI docs page of the matching command, the steering of both families and `CHANGELOG.md` with `documentation/docusaurus-site/docs/additional/revisions.md`, in the same change. Tool counts are not typed into prose unless a repo script derives them (the docs-site counts must equal the number of registered tools). Root `CLAUDE.md` Pattern 7 rule 8 is the canonical statement.
+
+---
+
 ## Keeping Steering Documents in Sync
 
 VAMS maintains two parallel steering families: `CLAUDE.md` files for Claude Code
