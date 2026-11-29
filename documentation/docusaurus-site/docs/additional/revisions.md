@@ -786,6 +786,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Audit log search tests on long runs** — The audit log search service tests take their timestamps when each test runs, so a backend test run that reaches them more than about 1,000 seconds after collection no longer fails. (issue #1752)
 -   **3D Preview Thumbnail docstring** — The `finite_points` docstring says what the function returns and when it raises. (issue #1518)
 -   **Web e2e file tree helpers** — The core Playwright helpers select a file, not a folder of the same name, in the File Manager tree, and find a file whose label carries its primary type. Only the test harness changes. (issue #2075)
+-   **Vector indexer tests in one process** — The vector indexer's prepared-download and S3 lifecycle tests clear the cached bucket registration lookups around each test, so the permanent-delete cases pass when both test files run in one process. Only the test harness changes. (issue #2088)
 
 **Known issues:**
 
