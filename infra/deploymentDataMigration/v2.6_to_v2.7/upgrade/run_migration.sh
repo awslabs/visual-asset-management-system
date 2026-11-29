@@ -144,6 +144,8 @@ if [ "$MIGRATION_STATUS" -eq 0 ]; then
         echo "  7. Read the bucketReadConstraints report: add a bucket constraint by hand for each role listed 'unreadable'"
         echo "     that lists buckets or creates or updates databases, and for each user listed 'userGrantNotChanged'"
         echo "     that needs one"
+        echo "  8. Read the bucketRegistrationLayouts report: each registration is listed with its layout; a row listed"
+        echo "     'unknownLayout' stores a value this release does not write and is read as {assetId}"
     else
         echo "This was a dry run: no rows were deleted and no executions were launched."
         echo "Review the summaries above, then set \"dry_run\": false in the config and re-run with --execute to apply them."

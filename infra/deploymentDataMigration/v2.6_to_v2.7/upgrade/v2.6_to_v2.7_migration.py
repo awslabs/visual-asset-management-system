@@ -77,6 +77,11 @@ The v2.7 release introduces:
      deployment holds) and that has no ``bucket`` constraint the one the shipped role templates carry
      (``GET`` on every registration). It changes no other constraint, reports user-level grants without
      changing them, and a repeat writes nothing.
+  7. A folder layout per asset bucket registration: from v2.7 each registration row stores ``assetLayout``
+     (``{assetId}`` or ``{databaseId}/{assetId}``), and the deployment keeps a stored layout and stamps
+     ``{assetId}`` on a row that stores none. The ``bucketRegistrationLayouts`` step (module
+     ``bucket_registration_layouts.py``) reports every registration with its layout and stamps ``{assetId}``
+     where it is missing, conditional on it still being absent. A check, not a required action.
 
 Configuration: set ``resource_names_ssm_param_prefix`` (from the core stack output
 ``ResourceNamesSSMParamPrefixOutput``); every table and function name is then resolved from SSM
@@ -85,7 +90,7 @@ supported as optional overrides.
 
 Safety: every run is a DRY RUN unless ``--execute`` is given and the config's ``dry_run`` is false (the
 shipped config sets it true). A real run that changes asset location keys, deletes trigger rows, writes
-constraints, deletes vectors, or launches
+constraints or bucket registration layouts, deletes vectors, or launches
 Bedrock-billed executions is confirmed against the resolved AWS account id - typed at a prompt or
 passed as ``--confirm-account`` - and refused when the identity cannot be resolved or confirmed.
 
@@ -136,9 +141,11 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(_HERE, "..", "..", "tools"))
 from ssm_resource_lookup import ResourceParamKeys, SsmResourceLookup  # noqa: E402
 
-# The assetLocationFileToFolder and bucketReadConstraints steps live in their own modules beside this script.
+# The assetLocationFileToFolder, bucketRegistrationLayouts and bucketReadConstraints steps live in their own
+# modules beside this script.
 sys.path.insert(0, _HERE)
 import asset_location_file_to_folder as file_to_folder  # noqa: E402
+import bucket_registration_layouts  # noqa: E402
 import bucket_read_constraints  # noqa: E402
 
 logging.basicConfig(
@@ -1253,6 +1260,49 @@ def run_orphaned_triggers_step(config: dict, args, base_param_prefix, profile, r
     logger.info("=" * 80)
 
     return 0 if counts['errors'] == 0 else 1
+
+
+#######################
+# STEP: bucketRegistrationLayouts
+#######################
+
+def run_bucket_registration_layouts_step(config: dict, args, base_param_prefix, profile, region, dry_run) -> int:
+    """Report each asset bucket registration with its stored layout and stamp {assetId} on each row that stores
+    none. Returns 0 unless a write failed."""
+    step = bucket_registration_layouts.STEP
+    try:
+        resolve = make_resolver(config, base_param_prefix, profile, region)
+        buckets_table = resolve('s3_asset_buckets_storage_table_name',
+                                ResourceParamKeys.S3_ASSET_BUCKETS_STORAGE_TABLE)
+    except Exception as e:
+        logger.error(f"Failed resolving the S3 asset buckets table name for the {step} step: {e}")
+        return 1
+    output_dir = config.get('bucket_registration_layouts_output_dir') or os.getcwd()
+    dynamodb_client = _session(profile, region).client('dynamodb', config=_DYNAMODB_CLIENT_CONFIG)
+
+    logger.info("=" * 80)
+    logger.info("VAMS v2.6 -> v2.7 BUCKET REGISTRATION LAYOUTS")
+    logger.info(f"S3 asset buckets table: {buckets_table}")
+    logger.info(f"Output dir:             {output_dir}")
+    logger.info(f"Dry Run: {dry_run}")
+    logger.info("=" * 80)
+
+    start = datetime.now(timezone.utc)
+    try:
+        result = bucket_registration_layouts.run_bucket_registration_layouts(
+            dynamodb_client, buckets_table, dry_run, output_dir, log=logger.info, now=start)
+    except Exception as e:
+        logger.error(f"{step} step failed: {e}. Run it again; a row that stores a layout is never changed.")
+        return 1
+    duration = (datetime.now(timezone.utc) - start).total_seconds()
+
+    logger.info("=" * 80)
+    logger.info("BUCKET REGISTRATION LAYOUTS SUMMARY")
+    logger.info(f"  Duration: {duration:.1f}s   Dry Run: {dry_run}")
+    for line in bucket_registration_layouts.summary_lines(result, dry_run):
+        logger.info(f"  {line}")
+    logger.info("=" * 80)
+    return bucket_registration_layouts.exit_status(result)
 
 
 #######################
@@ -3318,14 +3368,15 @@ def run_comment_subscription_keys_step(config: dict, args, base_param_prefix, pr
 #######################
 
 STEP_CHOICES = ('commentSubscriptionKeys', 'assetLocationFolderKeys', 'assetLocationFileToFolder', 'orphanedTriggers',
-                'bucketReadConstraints', 'vectorBackfill', 'metadataBackfill', 'systemPipelineRetirement',
-                'assetLocationIndex', 'all')
+                'bucketRegistrationLayouts', 'bucketReadConstraints', 'vectorBackfill', 'metadataBackfill',
+                'systemPipelineRetirement', 'assetLocationIndex', 'all')
 
 
 def _gated_summary(deletes_triggers: bool, backfills_vectors: bool, clears_vectors: bool,
                    backfills_metadata: bool = False, fixes_locations: bool = False,
                    indexes_locations: bool = False, converts_locations: bool = False,
-                   copies_comments: bool = False, adds_bucket_reads: bool = False) -> str:
+                   copies_comments: bool = False, adds_bucket_reads: bool = False,
+                   stamps_layouts: bool = False) -> str:
     """What a real run changes, deletes, bills or rewrites, phrased to follow "This run will"."""
     parts = []
     if fixes_locations:
@@ -3340,6 +3391,9 @@ def _gated_summary(deletes_triggers: bool, backfills_vectors: bool, clears_vecto
     if copies_comments:
         parts.append('copy every comment and subscription into the tables keyed by database and asset id '
                      '(commentSubscriptionKeys)')
+    if stamps_layouts:
+        parts.append('record the layout {assetId} on each asset bucket registration that stores none '
+                     '(bucketRegistrationLayouts)')
     if adds_bucket_reads:
         parts.append('add a bucket read constraint to each role allowed GET /buckets, POST /database or '
                      'PUT /database/{databaseId} that has no bucket constraint (bucketReadConstraints)')
@@ -3548,6 +3602,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     run_retirement_report = args.steps in ('systemPipelineRetirement', 'all')
     run_asset_location_index = args.steps in ('assetLocationIndex', 'all')
     run_comment_subscription_keys = args.steps in ('commentSubscriptionKeys', 'all')
+    run_bucket_registration_layouts = args.steps in ('bucketRegistrationLayouts', 'all')
     run_bucket_read_constraints = args.steps in ('bucketReadConstraints', 'all')
 
     # Dry run unless --execute was given (args.dry_run is False only then) AND the config does not
@@ -3593,6 +3648,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         step_plan.append('assetLocationFileToFolder')
     if run_orphaned_triggers:
         step_plan.append('orphanedTriggers')
+    if run_bucket_registration_layouts:
+        step_plan.append('bucketRegistrationLayouts')
     if run_bucket_read_constraints:
         step_plan.append('bucketReadConstraints')
     if run_vector_backfill:
@@ -3623,8 +3680,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     #
     # The gate covers every step that deletes, bills or rewrites rows: orphanedTriggers deletes rows,
     # a real vectorBackfill launches one Bedrock-billed execution per file whether or not it clears the
-    # stored vectors first, assetLocationIndex writes every asset row, and bucketReadConstraints writes
-    # constraints. systemPipelineRetirement only reads.
+    # stored vectors first, assetLocationIndex writes every asset row, bucketReadConstraints writes
+    # constraints and bucketRegistrationLayouts writes bucket registration rows. systemPipelineRetirement only
+    # reads.
     clears_vectors = backfills_vectors and clear_vectors
     if not confirm_migration_target(
         profile=profile,
@@ -3633,13 +3691,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         dry_run=dry_run,
         args_dry_run=args.dry_run,
         gated=run_location_keys or run_file_to_folder or run_orphaned_triggers or backfills_vectors or backfills_metadata
-        or run_asset_location_index or run_comment_subscription_keys or run_bucket_read_constraints,
+        or run_asset_location_index or run_comment_subscription_keys or run_bucket_read_constraints
+        or run_bucket_registration_layouts,
         gated_summary=_gated_summary(run_orphaned_triggers, backfills_vectors, clears_vectors,
                                      backfills_metadata, fixes_locations=run_location_keys,
                                      indexes_locations=run_asset_location_index,
                                      converts_locations=run_file_to_folder,
                                      copies_comments=run_comment_subscription_keys,
-                                     adds_bucket_reads=run_bucket_read_constraints),
+                                     adds_bucket_reads=run_bucket_read_constraints,
+                                     stamps_layouts=run_bucket_registration_layouts),
         confirm_account=args.confirm_account,
         step_plan=step_plan,
     ):
@@ -3708,6 +3768,16 @@ def main(argv: Optional[List[str]] = None) -> int:
         logger.info("##### STEP: Orphaned workflow-trigger cleanup #####")
         rc = run_orphaned_triggers_step(config, args, base_param_prefix, profile, region, dry_run)
         _record('orphanedTriggers', rc)
+        if rc != 0:
+            exit_code = rc
+
+    # Reads and writes the S3 asset buckets table only, so the location steps never hold it. The v2.7 deployment
+    # stamps the same layout, so this is the operator's check of the stored layouts, not a required action.
+    if run_bucket_registration_layouts:
+        logger.info("")
+        logger.info("##### STEP: Bucket registration layouts #####")
+        rc = run_bucket_registration_layouts_step(config, args, base_param_prefix, profile, region, dry_run)
+        _record('bucketRegistrationLayouts', rc)
         if rc != 0:
             exit_code = rc
 

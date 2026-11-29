@@ -20,7 +20,7 @@ param(
     [switch]$ClearVectors,
     [switch]$Async,
     [switch]$GenerateMetadataForExistingFiles,
-    [ValidateSet("all", "assetLocationFolderKeys", "assetLocationFileToFolder", "orphanedTriggers", "vectorBackfill", "metadataBackfill", "systemPipelineRetirement", "commentSubscriptionKeys", "assetLocationIndex", "bucketReadConstraints")]
+    [ValidateSet("all", "assetLocationFolderKeys", "assetLocationFileToFolder", "orphanedTriggers", "vectorBackfill", "metadataBackfill", "systemPipelineRetirement", "commentSubscriptionKeys", "assetLocationIndex", "bucketRegistrationLayouts", "bucketReadConstraints")]
     [string]$Steps,
     [int]$Limit,
     [string]$Profile,
@@ -136,6 +136,8 @@ try {
             Write-Host "  7. Read the bucketReadConstraints report: add a bucket constraint by hand for each role listed 'unreadable'"
             Write-Host "     that lists buckets or creates or updates databases, and for each user listed 'userGrantNotChanged'"
             Write-Host "     that needs one"
+            Write-Host "  8. Read the bucketRegistrationLayouts report: each registration is listed with its layout; a row listed"
+            Write-Host "     'unknownLayout' stores a value this release does not write and is read as {assetId}"
         } else {
             Write-Host "This was a dry run: no rows were deleted and no executions were launched." -ForegroundColor Yellow
             Write-Host "Review the summaries above, then set `"dry_run`": false in the config and re-run with -Execute to apply them."
