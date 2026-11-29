@@ -28,6 +28,10 @@ When deploying to AWS GovCloud or the AWS European Sovereign Cloud, the followin
 Some features are refused in these partitions only when they are turned on, for example an API custom domain in the AWS European Sovereign Cloud or the GenAI CAD STEP agent's `agentcore` runtime outside the commercial partition. For the authoritative per-field list and those feature-level refusals, see [Restricted-partition constraints](configuration-reference.md#restricted-partition-constraints).
 :::
 
+:::note[Asset notifications in AWS GovCloud (US)]
+Each asset's Amazon SNS topic is named with its database ID and asset ID, and the subscription emails sent through it carry asset names and IDs. VAMS has no setting that turns subscription email off. Before you use subscriptions in AWS GovCloud (US), see [AWS GovCloud (US)](../concepts/subscriptions.md#aws-govcloud-us) on the Subscriptions page for what each notification carries and the AWS guidance on export-controlled content in Amazon SNS.
+:::
+
 ## Key decisions
 
 ### Authentication provider
