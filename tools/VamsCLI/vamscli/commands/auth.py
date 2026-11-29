@@ -211,6 +211,10 @@ def login(ctx: click.Context, username: str, password: str, password_stdin: bool
         api_client = APIClient(config['api_gateway_url'], profile_manager)
         output_status("Checking API version...", json_output)
         version_info = api_client.check_version()
+        try:
+            profile_manager.record_api_version(version_info['api_version'])
+        except Exception:
+            pass  # the stored version only feeds the minimum-version check; login goes on
         
         if not version_info['match']:
             warning_msg = (

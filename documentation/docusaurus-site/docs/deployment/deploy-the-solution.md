@@ -176,7 +176,7 @@ When importing an external VPC, a two-phase deployment is required. The first ph
 npx cdk deploy --all --require-approval never --context loadContextIgnoreVPCStacks=true
 ```
 
-After this command completes successfully, proceed to Step 8 to deploy all remaining stacks.
+After this command completes successfully, proceed to Step 8 to deploy all remaining stacks. Run Step 8 without the flag (or with it set to `false`): the first run stored the VPC and subnet lookups in the CDK context, and the later runs read them.
 
 :::warning[Two-phase deployment]
 Skipping this step when importing an external VPC will cause the deployment to fail with VPC or subnet lookup errors. The `loadContextIgnoreVPCStacks` context flag instructs CDK to skip VPC-dependent nested stacks during the initial synthesis.
