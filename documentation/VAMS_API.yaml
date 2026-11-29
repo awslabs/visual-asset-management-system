@@ -4824,7 +4824,10 @@ paths:
                         whose workflow was deployed from different pipeline settings redeploys it first
                         and starts on the published state machine version built from the current ones;
                         this is returned when that redeploy fails or a pipeline changed again during it.
-                        Retryable; the message carries any reason.
+                        Retryable; the message carries any reason. A fileUpload trigger launch refused
+                        this way is recorded as a SKIPPED execution with skipScope deployment once its
+                        input checks pass; a launch that fails one of them gets that check's response
+                        and is not recorded.
                     content:
                         application/json:
                             schema:
@@ -6597,7 +6600,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/metadataSchemaOperationResponse"
                 "400":
-                    description: Invalid parameters, validation error, or database does not exist.
+                    description: Invalid parameters, validation error, database does not exist, or a schema of the same database and entity type already carries the name.
                     content:
                         application/json:
                             schema:
@@ -6633,7 +6636,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/metadataSchemaOperationResponse"
                 "400":
-                    description: Invalid parameters or validation error.
+                    description: Invalid parameters, validation error, or a new schemaName that another schema of the same database and entity type already carries.
                     content:
                         application/json:
                             schema:
@@ -16160,14 +16163,14 @@ components:
                         output content appears on the list; read it with the detail routes.
                 skippedLaunchCount:
                     type: integer
-                    description: "SKIPPED records only: how many fileUpload trigger launches the blocking execution refused. Absent on every other row."
+                    description: "SKIPPED records only: how many fileUpload trigger launches the record counts (refused by the blocking execution, or refused because the workflow's state machine could not be brought up to date). Absent on every other row."
                 skipScope:
                     type: string
-                    enum: [asset, assetFile, assetFileVersion]
-                    description: "SKIPPED records only: the lock scope (perAsset, perInputFile or perInputFileVersion restriction)."
+                    enum: [asset, assetFile, assetFileVersion, deployment]
+                    description: "SKIPPED records only: the lock scope (perAsset, perInputFile or perInputFileVersion restriction), or deployment for launches refused with 409 because the workflow's state machine could not be brought up to date."
                 skipReason:
                     type: string
-                    description: "SKIPPED records only: the fixed message the refused launch was answered with, naming only the scope."
+                    description: "SKIPPED records only: the message the refused launch was answered with. For a lock scope it is the fixed message naming only the scope; for deployment it is the 409 message, which carries the redeploy's reason."
         executionDetails:
             type: object
             description: >-
@@ -16292,13 +16295,14 @@ components:
                 filesTruncated is true when some are not listed here or were not recorded).
                 blockingExecutionId, the execution that held the lock, is present only when the caller
                 passes the details read check on that execution; it is omitted alike for an execution
-                the caller cannot read and one that no longer exists.
+                the caller cannot read and one that no longer exists, and is never present for scope
+                deployment, which has no blocking execution.
             properties:
                 reason:
                     type: string
                 scope:
                     type: string
-                    enum: [asset, assetFile, assetFileVersion]
+                    enum: [asset, assetFile, assetFileVersion, deployment]
                 count:
                     type: integer
                 firstSkippedDate:
