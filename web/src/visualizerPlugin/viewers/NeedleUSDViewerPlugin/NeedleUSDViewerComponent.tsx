@@ -7,7 +7,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { appCache } from "../../../services/appCache";
 import { ViewerPluginProps } from "../../core/types";
 import { NeedleUSDDependencyManager } from "./dependencies";
-import { downloadAsset } from "../../../services/APIService";
+import { fetchAsset } from "../../../services/APIService";
 import { MouseControls } from "./MouseControls";
 import NeedleUSDPanel from "./NeedleUSDPanel";
 import LoadingSpinner from "../../components/LoadingSpinner";
@@ -20,6 +20,7 @@ import {
     isZipPackage,
     listZipEntryNames,
     normalizePackagedPath,
+    pathInAsset,
 } from "./usdDependencyPaths";
 import { ApiRefusalError, isApiRefusalError } from "../../core/streamFailure";
 import { fetchPresignedFile } from "../../core/presignedFetch";
@@ -376,17 +377,21 @@ const NeedleUSDViewerComponent: React.FC<ViewerPluginProps> = ({
             return null;
         };
 
+        // The asset's location key, read once per load (readAssetLocationKey); a file's key is read
+        // as its path in the asset against it (pathInAsset). Null when the asset could not be read.
+        let assetLocationKey: string | null = null;
+
         /**
          * Resolve relative path based on source file location
          * Handles ./ and ../ paths correctly.
          *
-         * The boundary is the assetId level - paths can go up to but not above the assetId.
+         * The boundary is the asset's folder - paths can go up to but not above it.
          * For example:
-         * - Source: "source/asset/file.usd" (path within assetId)
+         * - Source: "source/asset/file.usd" (path in the asset)
          * - Reference: "../../../data/pot.usd"
-         * - Result: "data/pot.usd" (relative to assetId root)
+         * - Result: "data/pot.usd" (relative to the asset's folder)
          *
-         * The sourceFilePath should be the path relative to the assetId (assetId prefix stripped).
+         * The sourceFilePath is the file's key or its path in the asset (pathInAsset).
          */
         const resolveRelativePath = (
             referencePath: string,
@@ -396,11 +401,7 @@ const NeedleUSDViewerComponent: React.FC<ViewerPluginProps> = ({
             // Remove @ symbols if present
             const cleanPath = referencePath.replace(/@/g, "").trim();
 
-            // Strip assetId from sourceFilePath if present (for consistent handling)
-            let normalizedSourcePath = sourceFilePath;
-            if (normalizedSourcePath.startsWith(assetId + "/")) {
-                normalizedSourcePath = normalizedSourcePath.substring(assetId.length + 1);
-            }
+            const normalizedSourcePath = pathInAsset(sourceFilePath, assetLocationKey);
 
             // Get directory of source file
             const lastSlash = normalizedSourcePath.lastIndexOf("/");
@@ -699,7 +700,7 @@ const NeedleUSDViewerComponent: React.FC<ViewerPluginProps> = ({
 
         /**
          * Store file in WASM filesystem with proper directory structure
-         * @param fileKey - Original file path (e.g., "x659317c9.../Materials/model.usd")
+         * @param fileKey - The file's path in the asset (e.g., "Materials/model.usd")
          * @param content - File content as ArrayBuffer
          * @param USD - USD WASM module
          * @param baseDirectory - Base directory prefix (e.g., "/file_0")
@@ -711,14 +712,6 @@ const NeedleUSDViewerComponent: React.FC<ViewerPluginProps> = ({
             baseDirectory = ""
         ): string => {
             const parts = fileKey.split("/");
-
-            // Remove assetId from path if it's the first component
-            // The assetId is passed in from the component props
-            if (parts.length > 0 && parts[0] === assetId) {
-                parts.shift(); // Remove assetId
-                console.log(`    Trimmed assetId from path: ${fileKey} -> ${parts.join("/")}`);
-            }
-
             const fileName = parts.pop()!;
 
             // Construct full directory path with base directory
@@ -782,6 +775,20 @@ const NeedleUSDViewerComponent: React.FC<ViewerPluginProps> = ({
          * which an external bucket's single-origin CORS rule rejects (#1630); nothing but the
          * signed URL is sent to S3.
          */
+        /**
+         * The asset's location key from its record, or null when the record cannot be read (#2087).
+         * An archived asset's files can be viewed too, so the archived record is read as well.
+         */
+        const readAssetLocationKey = async (): Promise<string | null> => {
+            try {
+                const asset: any = await fetchAsset({ databaseId, assetId, showArchived: true });
+                const key = asset?.assetLocation?.Key;
+                return typeof key === "string" && key ? key : null;
+            } catch {
+                return null;
+            }
+        };
+
         const downloadFile = async (
             fileKey: string,
             isMainFile = false,
@@ -1161,6 +1168,8 @@ const NeedleUSDViewerComponent: React.FC<ViewerPluginProps> = ({
                         originalConsoleLog(text);
                     },
                 });
+
+                assetLocationKey = await readAssetLocationKey();
 
                 const filesToLoad =
                     multiFileKeys && multiFileKeys.length > 0
