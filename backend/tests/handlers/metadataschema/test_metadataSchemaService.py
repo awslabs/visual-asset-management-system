@@ -37,7 +37,7 @@ import base64
 import json
 
 import pytest
-from unittest.mock import MagicMock, patch
+from unittest.mock import DEFAULT, MagicMock, patch
 
 from backend.backend.handlers.metadataschema import metadataSchemaService as svc
 
@@ -173,6 +173,9 @@ def schema_table():
     """The module-level table, replaced for the duration of one test."""
     table = MagicMock()
     table.query.return_value = {"Items": [_stored_schema()]}
+    # The name-uniqueness check reads the database + entity type index, where no other schema
+    # carries the name; every other query answers the stored schema.
+    table.query.side_effect = lambda **kw: {"Items": []} if kw.get("IndexName") else DEFAULT
     with patch.object(svc, "metadata_schema_table", table):
         yield table
 
@@ -1012,3 +1015,62 @@ class TestUpdateFileTypeRestrictionFollowsTheStoredEntityType:
         assert item["fileKeyTypeRestriction"] == "stp"
         assert item["enabled"] is False
 
+
+
+class TestSchemaNamesAreUniquePerDatabaseAndEntityType:
+    """A second schema with the same name, database and entity type is refused on create and on rename,
+    answering 400 "already exists" like the other duplicate creates; a different name, entity type or
+    database is untouched."""
+
+    def _name_taken(self, table):
+        table.query.side_effect = lambda **kw: (
+            {"Items": [{"metadataSchemaId": "other-schema-id", "schemaName": "a-taken-name"}]}
+            if kw.get("IndexName")
+            else {"Items": [_stored_schema()]})
+
+    def test_a_duplicate_create_is_refused_and_writes_nothing(
+            self, enforcer, claims, schema_table, database_table):
+        schema_table.query.side_effect = lambda **kw: {"Items": [
+            {"metadataSchemaId": "other-schema-id", "schemaName": SCHEMA_NAME}]}
+
+        response = svc.handle_post_request(_create_event())
+
+        assert _status(response) == 400
+        assert "already exists" in _body(response)["message"]
+        schema_table.put_item.assert_not_called()
+
+    def test_the_check_reads_the_index_of_that_database_and_entity_type_for_the_name(
+            self, enforcer, claims, schema_table, database_table):
+        svc.handle_post_request(_create_event())
+
+        call = next(c for c in schema_table.query.call_args_list if c.kwargs.get("IndexName"))
+        assert call.kwargs["IndexName"] == "DatabaseIdMetadataEntityTypeIndex"
+        name_filter = call.kwargs["FilterExpression"].get_expression()["values"]
+        assert (name_filter[0].name, name_filter[1]) == ("schemaName", SCHEMA_NAME)
+        key_condition = call.kwargs["KeyConditionExpression"].get_expression()["values"]
+        assert key_condition[1] == f"{GLOBAL_DATABASE_ID}:{ENTITY_TYPE}"
+
+    def test_a_unique_name_is_created(self, enforcer, claims, schema_table, database_table):
+        assert _status(svc.handle_post_request(_create_event())) == 200
+        schema_table.put_item.assert_called_once()
+
+    def test_a_rename_to_a_taken_name_is_refused(
+            self, enforcer, claims, schema_table, database_table):
+        self._name_taken(schema_table)
+
+        response = svc.handle_put_request(
+            _update_event({"metadataSchemaId": SCHEMA_ID, "schemaName": "a-taken-name"}))
+
+        assert _status(response) == 400
+        assert "already exists" in _body(response)["message"]
+        schema_table.update_item.assert_not_called()
+
+    def test_saving_a_schema_under_its_own_name_is_not_a_duplicate(
+            self, enforcer, claims, schema_table, database_table):
+        self._name_taken(schema_table)
+        own_name = _stored_schema()["schemaName"]
+
+        response = svc.handle_put_request(
+            _update_event({"metadataSchemaId": SCHEMA_ID, "schemaName": own_name}))
+
+        assert _status(response) != 400, _body(response)

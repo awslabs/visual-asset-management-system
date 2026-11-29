@@ -8,7 +8,7 @@ import json
 import base64
 import uuid
 from common.timestamps import utc_now
-from boto3.dynamodb.conditions import Key
+from boto3.dynamodb.conditions import Attr, Key
 from boto3.dynamodb.types import TypeDeserializer
 from botocore.exceptions import ClientError
 from botocore.config import Config
@@ -341,6 +341,29 @@ def get_all_metadata_schemas(query_params):
         logger.exception(f"Error scanning all metadata schemas: {e}")
         raise VAMSGeneralErrorResponse("Error retrieving all metadata schemas")
 
+def _schema_name_in_use(database_id, entity_type, schema_name, exclude_schema_id=None):
+    """Whether another schema of this database and entity type already carries `schema_name`
+    (exact, case-sensitive match, like the other name checks). Reads the database + entity type index,
+    so the cost follows the schemas of that one pairing. `exclude_schema_id` leaves a schema's own row
+    out when it is being renamed."""
+    query = {
+        'IndexName': 'DatabaseIdMetadataEntityTypeIndex',
+        'KeyConditionExpression': Key('databaseId:metadataEntityType').eq(f"{database_id}:{entity_type}"),
+        'FilterExpression': Attr('schemaName').eq(schema_name),
+        'ProjectionExpression': 'metadataSchemaId, schemaName',
+    }
+    while True:
+        response = metadata_schema_table.query(**query)
+        for item in response.get('Items', []):
+            if (item.get('schemaName') == schema_name
+                    and item.get('metadataSchemaId') != exclude_schema_id):
+                return True
+        last_key = response.get('LastEvaluatedKey')
+        if not last_key:
+            return False
+        query['ExclusiveStartKey'] = last_key
+
+
 def create_metadata_schema(schema_data, claims_and_roles):
     """Create a new metadata schema
     
@@ -375,6 +398,15 @@ def create_metadata_schema(schema_data, claims_and_roles):
 
         # Verify database exists
         verify_database_exists(schema_data['databaseId'])
+
+        # A schema name is unique within its database and entity type; the check follows the
+        # authorization gate, so it answers only a caller allowed to create schemas here.
+        if _schema_name_in_use(schema_data['databaseId'],
+                               schema_data['metadataSchemaEntityType'].value,
+                               schema_data['schemaName']):
+            raise VAMSGeneralErrorResponse(
+                f"Metadata schema '{schema_data['schemaName']}' already exists for this database "
+                f"and entity type")
 
         # Generate unique ID
         metadata_schema_id = str(uuid.uuid4())
@@ -479,6 +511,13 @@ def update_metadata_schema(metadataSchemaId, update_data, claims_and_roles):
         updates = {}
         removed = []
         if update_data.get('schemaName') is not None:
+            if (update_data['schemaName'] != schema.get('schemaName')
+                    and _schema_name_in_use(schema['databaseId'], schema['metadataSchemaEntityType'],
+                                            update_data['schemaName'],
+                                            exclude_schema_id=metadataSchemaId)):
+                raise VAMSGeneralErrorResponse(
+                    f"Metadata schema '{update_data['schemaName']}' already exists for this database "
+                    f"and entity type")
             updates['schemaName'] = update_data['schemaName']
         
         if 'fileKeyTypeRestriction' in update_data:

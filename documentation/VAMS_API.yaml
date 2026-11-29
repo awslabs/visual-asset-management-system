@@ -6597,7 +6597,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/metadataSchemaOperationResponse"
                 "400":
-                    description: Invalid parameters, validation error, or database does not exist.
+                    description: Invalid parameters, validation error, database does not exist, or a schema of the same database and entity type already carries the name.
                     content:
                         application/json:
                             schema:
@@ -6633,7 +6633,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/metadataSchemaOperationResponse"
                 "400":
-                    description: Invalid parameters or validation error.
+                    description: Invalid parameters, validation error, or a new schemaName that another schema of the same database and entity type already carries.
                     content:
                         application/json:
                             schema:
