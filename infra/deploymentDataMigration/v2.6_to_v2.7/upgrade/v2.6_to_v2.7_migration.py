@@ -43,7 +43,7 @@ The v2.7 release introduces:
      machine and stay RUNNING until the workflow task times out (18 000 s for GenAI labeling, 900 s
      for CAD/Mesh extraction), then turn FAILED. User workflows that reference a retired pipeline id
      fail at execute because the pipeline is archived, and a role or user constraint whose criteria name a
-     retired id stays but matches nothing. The ``systemPipelineRetirement`` step reports all three sets
+     retired id stays but grants nothing usable. The ``systemPipelineRetirement`` step reports all three sets
      and prints guidance. It writes nothing and repoints nothing.
   4. A location index on the asset table (``AssetLocationGSI``: bucket name and stored location to
      database and asset). The ``assetLocationIndex`` step writes the two indexed attributes,
@@ -1728,9 +1728,11 @@ def _criterion_values(criterion) -> List[str]:
 def find_constraints_naming_retired_pipelines(dynamodb_client, constraints_table: str,
                                               limit: Optional[int] = None) -> List[Dict]:
     """Stored constraints (role or user lines, any object type) whose criteria name a retired GLOBAL
-    pipeline or workflow id. A line on such an id matches nothing once the built-in is archived, so the
-    role keeps a rule that no longer applies. Read only; a constraint whose criteria cannot be read is
-    listed as unreadable rather than skipped. ``limit`` caps the rows scanned."""
+    pipeline or workflow id. A line on such an id grants nothing usable once the built-in is archived, so
+    the role keeps a rule that no longer applies. A criterion is listed when one of its values contains a
+    whole retired id; a pattern on part of one (``contains "labeling"``, ``starts_with "genai-metadata"``)
+    is not. Read only; a constraint whose criteria cannot be read is listed as unreadable rather than
+    skipped. ``limit`` caps the rows scanned."""
     found: List[Dict] = []
     scanned = 0
     for row in _paginate(dynamodb_client.scan, TableName=constraints_table):
@@ -1789,17 +1791,25 @@ def describe_retired_definitions(dynamodb_client, workflow_table: str, pipeline_
 
 def build_system_pipeline_retirement_report(dynamodb_client, cfg: Dict,
                                             limit: Optional[int] = None) -> Dict:
-    """Read-only: the listings the operator needs after retiring the two built-ins."""
-    return {
-        'namingConstraints': find_constraints_naming_retired_pipelines(
-            dynamodb_client, cfg['constraints_storage_table_name'], limit),
+    """Read-only: the listings the operator needs after retiring the two built-ins. The constraints
+    scan runs last and a failure of it is reported on its own (``namingConstraintsError``), so an
+    AccessDenied or throttle on the constraints table keeps the other three listings."""
+    report = {
         'definitions': describe_retired_definitions(
             dynamodb_client, cfg['workflow_storage_table_name_v2'], cfg['pipeline_storage_table_name_v2']),
         'inflightExecutions': list_inflight_retired_executions(
             dynamodb_client, cfg['workflow_executions_storage_table_name_v2'], limit),
         'referencingWorkflows': find_workflows_referencing_retired_pipelines(
             dynamodb_client, cfg['workflow_storage_table_name_v2'], limit),
+        'namingConstraints': [],
+        'namingConstraintsError': '',
     }
+    try:
+        report['namingConstraints'] = find_constraints_naming_retired_pipelines(
+            dynamodb_client, cfg['constraints_storage_table_name'], limit)
+    except Exception as e:
+        report['namingConstraintsError'] = str(e)
+    return report
 
 
 def print_system_pipeline_retirement_report(report: Dict) -> None:
@@ -1849,8 +1859,15 @@ def print_system_pipeline_retirement_report(report: Dict) -> None:
                        "defaultTemplateIds names a retired pipeline resolves nothing until then.")
 
     constraints = report.get('namingConstraints', [])
+    constraints_error = report.get('namingConstraintsError', '')
     logger.info("")
-    logger.info(f"Role and user constraints naming a retired pipeline or workflow: {len(constraints)}")
+    if constraints_error:
+        logger.error("Role and user constraints naming a retired pipeline or workflow: could not be "
+                     f"listed (the constraints table read failed: {constraints_error}). The listings "
+                     "above are complete; grant dynamodb:Scan on the constraints table and run the step "
+                     "again for this one.")
+    else:
+        logger.info(f"Role and user constraints naming a retired pipeline or workflow: {len(constraints)}")
     for constraint in constraints:
         principal = (f"role {constraint['role']}" if constraint['role']
                      else f"user {constraint['user']}" if constraint['user'] else 'no principal')
@@ -1862,12 +1879,15 @@ def print_system_pipeline_retirement_report(report: Dict) -> None:
         if constraint['unreadable']:
             logger.info(f"    criteria could not be read: {constraint['unreadable']}")
     if constraints:
-        logger.warning("  ACTION REQUIRED (nothing is changed automatically): each line above matches "
-                       "nothing once the retired built-in is archived. Edit or delete it "
+        logger.warning("  ACTION REQUIRED (nothing is changed automatically): each line above grants "
+                       "nothing usable once the retired built-in is archived. Edit or delete it "
                        f"(vamscli role constraint update/delete), and add a line for {REPLACEMENT_PIPELINE_COMPOSITE} "
                        "where the role should keep access to the replacement pipeline.")
 
-    if not inflight and not referencing and not constraints:
+    if not constraints_error:
+        logger.info("  A line whose value names only part of a retired id (for example contains "
+                    "\"labeling\") is not listed; check such lines by hand.")
+    if not inflight and not referencing and not constraints and not constraints_error:
         logger.info("Nothing to do: no in-flight retired executions, no referencing workflows and no "
                     "constraints naming a retired pipeline.")
     logger.info("=" * 80)
@@ -1911,7 +1931,7 @@ def run_system_pipeline_retirement_step(config: dict, args, base_param_prefix, p
         logger.error(f"systemPipelineRetirement step failed: {e}")
         return 1
     print_system_pipeline_retirement_report(report)
-    return 0
+    return 1 if report.get('namingConstraintsError') else 0
 
 
 #######################

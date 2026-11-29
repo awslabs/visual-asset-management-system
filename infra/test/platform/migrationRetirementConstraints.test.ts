@@ -6,7 +6,7 @@
 /**
  * The v2.6 to v2.7 migration's `systemPipelineRetirement` report also lists the stored role and user
  * constraints whose criteria name a retired GLOBAL pipeline or workflow id (#2107). A line on a retired id
- * matches nothing once the built-in is archived. The report only reads: the real report functions run
+ * grants nothing usable once the built-in is archived. The report only reads: the real report functions run
  * here against a fake constraints table (fixtures/retirementConstraintReportHarness.py, standard library
  * only) and the table receives no write.
  */
@@ -23,6 +23,7 @@ let result: {
     limited: Array<Record<string, any>>;
     writes: number;
     log: string[];
+    failedScan: { rc: number; log: string[]; tables: string[]; writes: number };
 };
 
 beforeAll(() => {
@@ -79,6 +80,32 @@ describe("the retirement report lists constraints naming a retired pipeline", ()
         expect(log).toContain("constraints naming a retired pipeline or workflow: 3");
         expect(log).toContain("role labelers");
         expect(log).toContain("ACTION REQUIRED (nothing is changed automatically)");
+        expect(log).toContain("grants nothing usable");
+        expect(log).toContain("names only part of a retired id");
         expect(result.writes).toBe(0);
+    });
+});
+
+describe("a constraints table the step cannot read", () => {
+    it("scans the constraints table after the other listings", () => {
+        const tables = result.failedScan.tables;
+        expect(tables[tables.length - 1]).toBe("vams-test-constraintsStorageTable");
+        expect(
+            tables.filter((t) => t !== "vams-test-constraintsStorageTable").length
+        ).toBeGreaterThan(0);
+    });
+
+    it("still prints the other listings and reports the failure on its own", () => {
+        const log = result.failedScan.log.join("\n");
+        expect(log).toContain("Retired built-in definitions (GLOBAL):");
+        expect(log).toContain(
+            "constraints naming a retired pipeline or workflow: could not be listed"
+        );
+        expect(log).not.toContain("Nothing to do");
+    });
+
+    it("exits 1 and writes nothing", () => {
+        expect(result.failedScan.rc).toBe(1);
+        expect(result.failedScan.writes).toBe(0);
     });
 });

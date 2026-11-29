@@ -95,6 +95,29 @@ class FakeDynamo:
     update_item = delete_item = put_item
 
 
+class FailingConstraintsDynamo(FakeDynamo):
+    """The constraints table refuses its Scan (AccessDenied); every other read answers as above. Records
+    the table of every read, so the test can tell which ran last."""
+
+    def __init__(self):
+        super().__init__()
+        self.tables = []
+
+    def scan(self, **kwargs):
+        self.tables.append(kwargs["TableName"])
+        if kwargs["TableName"] == CONSTRAINTS:
+            raise ClientError({"Error": {"Code": "AccessDeniedException"}}, "Scan")
+        return super().scan(**kwargs)
+
+    def query(self, **kwargs):
+        self.tables.append(kwargs.get("TableName", ""))
+        return super().query(**kwargs)
+
+    def get_item(self, **kwargs):
+        self.tables.append(kwargs.get("TableName", ""))
+        return super().get_item(**kwargs)
+
+
 def _install_fakes():
     botocore = types.ModuleType("botocore")
     config = types.ModuleType("botocore.config")
@@ -146,8 +169,20 @@ def main():
     migration.print_system_pipeline_retirement_report(report)
     root.handlers = []
     limited = migration.find_constraints_naming_retired_pipelines(dynamo, CONSTRAINTS, 2)
+
+    # The whole step, with a constraints table that refuses its Scan.
+    failing = FailingConstraintsDynamo()
+    migration.make_resolver = lambda *a, **k: (lambda key, _param: cfg[key])
+    migration._session = lambda *a, **k: types.SimpleNamespace(client=lambda *a, **k: failing)
+    failed_log = _Collect()
+    root.handlers, root.level = [failed_log], logging.DEBUG
+    failed_rc = migration.run_system_pipeline_retirement_step(
+        {}, types.SimpleNamespace(limit=None), "", None, None, True)
+    root.handlers = []
     print(json.dumps({"naming": report["namingConstraints"], "limited": limited, "writes": dynamo.writes,
-                      "log": collect.lines}))
+                      "log": collect.lines,
+                      "failedScan": {"rc": failed_rc, "log": failed_log.lines, "tables": failing.tables,
+                                     "writes": failing.writes}}))
 
 
 if __name__ == "__main__":
