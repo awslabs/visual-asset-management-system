@@ -2052,10 +2052,12 @@ def _process_results_only(event, context=None):
 
 
 def _normalized_relative(path):
-    # shortcut: matches copy-job outcomes by the path with every leading '/' dropped, the form
-    # uploadFile.start_output_copy_job keys a job by, so '//x' and '/x' outputs of one run that are both
-    # over the copy threshold share one job (#2126); key jobs and this match by
-    # er.output_file_record_path when that case has to work.
+    # shortcut: matches copy-job outcomes and pending copies by the path with every leading '/' dropped,
+    # the form uploadFile.start_output_copy_job keys a job by. When one run stages both '//x' and '/x' and
+    # at least one of them is over the copy threshold, the other file follows that copy: its file-level
+    # metadata waits for the copy, and when the copy fails its row and metadata are dropped and the
+    # failure is named 'x' (#2126). Key jobs and this match by er.output_file_record_path (uploadFile
+    # then keeps the '/') when that case has to work.
     return (path or "").lstrip("/")
 
 
