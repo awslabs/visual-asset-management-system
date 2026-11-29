@@ -632,9 +632,10 @@ def pull(ctx: click.Context, local_directory, database_id, asset_id, asset_locat
                 [state.relative_key for state in remote_states
                  if not ignore_matcher.is_ignored(state.sync_path) and is_syncable_key(state.sync_path)],
                 hint=lambda file_path, folder: (
-                    f"Pull the folder on its own with --asset-location '{folder}', leave one of them out with "
+                    f"Pull the folder on its own (vamscli sync file pull {directory} -d {database_id} "
+                    f"-a {asset_id} --asset-location '{folder}'), leave one of them out with "
                     f"{DEFAULT_IGNORE_FILE_NAME}, or download the file on its own: vamscli assets download "
-                    f"--file-key '{file_path}'."))
+                    f"{directory} -d {database_id} -a {asset_id} --file-key '{file_path}'."))
         except FileDownloadError as e:
             raise SyncPullError(str(e)) from e
         if conflict_check:

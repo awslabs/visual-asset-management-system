@@ -98,8 +98,10 @@ class TestAssetsExportDownloadFiles:
         message = json.loads(result.output)['error']
         assert message.startswith("Asset 'asset-1': Cannot download both '/model.glb' and '/model.glb/notes.txt'")
         assert "--flatten-downloads or --organize-by-asset" in message
-        assert "vamscli assets download -a asset-1 --file-key '/model.glb'" in message
-        assert "--file-key '/model.glb/' --recursive" in message
+        # Complete commands: the local path, -d and -a (#2070)
+        download = f"vamscli assets download {tmp_path} -d test-db -a asset-1 --file-key"
+        assert f"{download} '/model.glb'" in message
+        assert f"{download} '/model.glb/' --recursive" in message
         assert manager.entered == 0
         assert list(tmp_path.iterdir()) == []
 
@@ -148,8 +150,9 @@ class TestSyncFilePull:
         assert result.exit_code == 1, result.output
         message = json.loads(result.output)['error']
         assert message.startswith("Cannot download both '/model.glb' and '/model.glb/notes.txt'")
-        assert "--asset-location '/model.glb/'" in message and ".vamsignore" in message
-        assert "vamscli assets download --file-key '/model.glb'" in message
+        assert (f"vamscli sync file pull {tmp_path} -d db1 -a asset1 --asset-location '/model.glb/'" in message
+                and ".vamsignore" in message)
+        assert f"vamscli assets download {tmp_path} -d db1 -a asset1 --file-key '/model.glb'" in message
         assert manager.entered == 0
         assert list(tmp_path.iterdir()) == []
 
@@ -175,3 +178,22 @@ class TestSyncFilePull:
             result = self._pull(cli_runner, mocks, tmp_path, CONVERTED, '--asset-location', '/model.glb/')
         assert result.exit_code == 0, result.output
         assert [f.relative_key for f in manager.files] == ['/model.glb/notes.txt']
+
+
+class TestUnderAnotherCommand:
+    """`industry spatial glbassetcombine` runs the export in the default layout and has no layout options, so the
+    refusal names only the `assets download` commands."""
+
+    def test_the_refusal_names_no_option_the_calling_command_lacks(self, cli_runner, generic_command_mocks,
+                                                                     tmp_path):
+        with generic_command_mocks('industry.spatial.glb'), generic_command_mocks('assetsExport') as mocks, \
+                fake_downloads('assetsExport') as manager:
+            mocks['api_client'].export_asset.return_value = export_result(['/model.glb', '/model.glb/model.glb'])
+            result = cli_runner.invoke(cli, ['industry', 'spatial', 'glbassetcombine', '-d', 'test-db', '-a',
+                                             'asset-1', '--local-path', str(tmp_path), '--json-output'])
+        assert result.exit_code == 1, result.output
+        message = json.loads(result.output)['error']
+        assert "Cannot download both '/model.glb' and '/model.glb/model.glb'" in message
+        assert '--flatten-downloads' not in message and '--organize-by-asset' not in message
+        assert "-d test-db -a asset-1 --file-key '/model.glb'" in message
+        assert manager.entered == 0

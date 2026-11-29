@@ -240,7 +240,8 @@ async def download_export_files(
     parallel_downloads: int,
     download_timeout: int,
     hide_progress: bool,
-    json_output: bool
+    json_output: bool,
+    nested: bool = False
 ) -> Dict[str, Any]:
     """
     Download files from export result using presigned URLs.
@@ -254,6 +255,8 @@ async def download_export_files(
         download_timeout: Timeout per file
         hide_progress: Hide progress display
         json_output: Whether JSON output mode is enabled
+        nested: The export runs under another command, whose user cannot set this command's layout options,
+            so a refusal names only the `assets download` commands
     
     Returns:
         Download results dictionary
@@ -299,14 +302,22 @@ async def download_export_files(
     # flattened or per-asset download writes no folders, so it has no such pair.
     if not flatten_downloads and not organize_by_asset:
         paths_by_asset: Dict[str, List[str]] = {}
+        database_of: Dict[str, str] = {}
         for asset_id, file, _ in candidates:
             paths_by_asset.setdefault(asset_id, []).append(file['relativePath'])
+        for asset in export_result.get('assets', []):
+            database_of.setdefault(asset.get('assetid'), asset.get('databaseid') or '<database-id>')
         for asset_id, paths in paths_by_asset.items():
+            def hint(file_path, folder, asset_id=asset_id):
+                download = (f"vamscli assets download {local_path} -d {database_of.get(asset_id)} -a {asset_id} "
+                            f"--file-key")
+                one_by_one = (f"download the file or the folder on its own: {download} '{file_path}', or "
+                              f"{download} '{folder}' --recursive.")
+                if nested:
+                    return one_by_one[0].upper() + one_by_one[1:]
+                return f"Export with --flatten-downloads or --organize-by-asset, or {one_by_one}"
             try:
-                check_no_file_folder_collision(paths, hint=lambda file_path, folder, asset_id=asset_id: (
-                    f"Export with --flatten-downloads or --organize-by-asset, or download the file or the "
-                    f"folder on its own: vamscli assets download -a {asset_id} --file-key '{file_path}', or "
-                    f"--file-key '{folder}' --recursive."))
+                check_no_file_folder_collision(paths, hint=hint)
             except FileDownloadError as e:
                 raise FileDownloadError(f"Asset '{asset_id}': {e}") from e
 
@@ -831,7 +842,8 @@ def export_command(
                         parallel_downloads,
                         download_timeout,
                         hide_download_progress,
-                        json_output
+                        json_output,
+                        nested=invoked_from_another_command(ctx)
                     )
                 )
                 
