@@ -99,25 +99,3 @@ export const isRequestableDependencyPath = (path: string): boolean => {
     }
     return !path.split("/").some((segment) => segment === "..");
 };
-
-/**
- * The path of a file in its asset, without a leading "/", from the key the viewer was given: the
- * file's full key as the file manager lists it ("team1/db1/a1/models/a.usd"), or a path in the asset
- * already ("/models/a.usd" from a version list, "models/a.usd" for a resolved dependency).
- *
- * The asset's folder is read from `assetLocationKey`, the location the asset record stores, never from
- * the asset id: it is `{assetId}/` only at the root of an `{assetId}` registration. A key the location
- * does not hold is a path in the asset already. In a single-file asset the location is the file and
- * its other files sit under `{location}/`. Without the location a full key stays whole, which the
- * download route still reads as the asset's key.
- */
-export const pathInAsset = (fileKey: string, assetLocationKey?: string | null): string => {
-    if (fileKey.startsWith("/")) return fileKey.slice(1);
-    const location = (assetLocationKey || "").replace(/^\/+/, "");
-    if (!location) return fileKey;
-    if (location.endsWith("/")) {
-        return fileKey.startsWith(location) ? fileKey.slice(location.length) : fileKey;
-    }
-    if (fileKey === location) return location.split("/").pop() || location;
-    return fileKey.startsWith(`${location}/`) ? fileKey.slice(location.length + 1) : fileKey;
-};

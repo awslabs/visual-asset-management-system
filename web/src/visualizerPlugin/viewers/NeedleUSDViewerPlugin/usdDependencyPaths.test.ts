@@ -8,7 +8,6 @@ import {
     isZipPackage,
     listZipEntryNames,
     normalizePackagedPath,
-    pathInAsset,
 } from "./usdDependencyPaths";
 
 /** Builds a stored (uncompressed) zip archive the way a .usdz package is laid out. */
@@ -152,30 +151,5 @@ describe("isRequestableDependencyPath", () => {
         expect(isRequestableDependencyPath("a/../b.png")).toBe(false);
         expect(isRequestableDependencyPath("dirt\u0007.png")).toBe(false);
         expect(isRequestableDependencyPath("")).toBe(false);
-    });
-});
-
-describe("pathInAsset", () => {
-    it("reads a full key against the asset's folder, not the asset id (#2087)", () => {
-        expect(pathInAsset("team1/a1/models/a.usd", "team1/a1/")).toBe("models/a.usd");
-        expect(pathInAsset("db1/a1/models/a.usd", "db1/a1/")).toBe("models/a.usd");
-        expect(pathInAsset("team1/db1/a1/a.usd", "/team1/db1/a1/")).toBe("a.usd");
-        expect(pathInAsset("a1/models/a.usd", "a1/")).toBe("models/a.usd");
-    });
-
-    it("keeps a path in the asset", () => {
-        expect(pathInAsset("/models/a.usd", "team1/a1/")).toBe("models/a.usd");
-        expect(pathInAsset("data/pot.usd", "team1/a1/")).toBe("data/pot.usd");
-        expect(pathInAsset("a1/part.usd", "db1/a1/")).toBe("a1/part.usd");
-    });
-
-    it("reads a single-file asset's file and its companion files", () => {
-        expect(pathInAsset("team1/a1/scene.usd", "team1/a1/scene.usd")).toBe("scene.usd");
-        expect(pathInAsset("team1/a1/scene.usd/tex/a.png", "team1/a1/scene.usd")).toBe("tex/a.png");
-    });
-
-    it("keeps a full key whole when the location is unknown", () => {
-        expect(pathInAsset("team1/a1/models/a.usd", null)).toBe("team1/a1/models/a.usd");
-        expect(pathInAsset("team1/a1/models/a.usd", "")).toBe("team1/a1/models/a.usd");
     });
 });

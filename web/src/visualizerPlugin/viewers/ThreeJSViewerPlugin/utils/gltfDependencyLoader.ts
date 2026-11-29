@@ -15,6 +15,8 @@ import { AssetDependencyResolver } from "./assetDependencyResolver";
 interface DependencyLoaderConfig {
     assetId: string;
     databaseId: string;
+    /** The asset's stored location key; referenced files resolve within it (#2087). */
+    assetLocationKey?: string | null;
     baseFileKey: string;
     assetVersionId?: string;
     // Note: versionId is intentionally NOT included here.
@@ -153,6 +155,7 @@ export async function preloadGLTFDependencies(
     const resolver = new AssetDependencyResolver({
         assetId: config.assetId,
         databaseId: config.databaseId,
+        assetLocationKey: config.assetLocationKey,
         assetVersionId: config.assetVersionId,
     });
     return resolveGLTFDependencies(gltfArrayBuffer, config.baseFileKey, resolver, onProgress);

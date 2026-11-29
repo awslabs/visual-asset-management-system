@@ -7,7 +7,6 @@ import React, { useEffect, useRef, useState } from "react";
 import { appCache } from "../../../services/appCache";
 import { ViewerPluginProps } from "../../core/types";
 import { NeedleUSDDependencyManager } from "./dependencies";
-import { fetchAsset } from "../../../services/APIService";
 import { MouseControls } from "./MouseControls";
 import NeedleUSDPanel from "./NeedleUSDPanel";
 import LoadingSpinner from "../../components/LoadingSpinner";
@@ -20,8 +19,8 @@ import {
     isZipPackage,
     listZipEntryNames,
     normalizePackagedPath,
-    pathInAsset,
 } from "./usdDependencyPaths";
+import { pathInAsset, readAssetLocationKey } from "../../core/assetPaths";
 import { ApiRefusalError, isApiRefusalError } from "../../core/streamFailure";
 import { fetchPresignedFile } from "../../core/presignedFetch";
 
@@ -775,20 +774,6 @@ const NeedleUSDViewerComponent: React.FC<ViewerPluginProps> = ({
          * which an external bucket's single-origin CORS rule rejects (#1630); nothing but the
          * signed URL is sent to S3.
          */
-        /**
-         * The asset's location key from its record, or null when the record cannot be read (#2087).
-         * An archived asset's files can be viewed too, so the archived record is read as well.
-         */
-        const readAssetLocationKey = async (): Promise<string | null> => {
-            try {
-                const asset: any = await fetchAsset({ databaseId, assetId, showArchived: true });
-                const key = asset?.assetLocation?.Key;
-                return typeof key === "string" && key ? key : null;
-            } catch {
-                return null;
-            }
-        };
-
         const downloadFile = async (
             fileKey: string,
             isMainFile = false,
@@ -1169,7 +1154,7 @@ const NeedleUSDViewerComponent: React.FC<ViewerPluginProps> = ({
                     },
                 });
 
-                assetLocationKey = await readAssetLocationKey();
+                assetLocationKey = await readAssetLocationKey(databaseId, assetId);
 
                 const filesToLoad =
                     multiFileKeys && multiFileKeys.length > 0
