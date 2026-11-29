@@ -34,7 +34,7 @@ import {
 import { kmsKeyPolicyStatementGenerator } from "../../../../../helper/security";
 import { grantExternalAssetBucketKmsKeys } from "../../../../../helper/security";
 import { VamsSchemaRegistration } from "../../../constructs/vamsSchemaRegistration-construct";
-import { assertRecordedPinPosture } from "./dockerfilePinAudit";
+import { assertRecordedPinPosture, disableColmapOnnxFetch } from "./dockerfilePinAudit";
 import { execFileSync } from "child_process";
 import * as fs from "fs";
 import * as os from "os";
@@ -895,6 +895,13 @@ export class SplatToolboxConstruct extends Construct {
                         fs.writeFileSync(dockerfilePath, dockerfileContent);
                         console.log("Added the segmentation-model bake to Dockerfile");
                     }
+                }
+
+                // COLMAP's configure step downloads an ONNX Runtime release that no longer resolves, which
+                // fails the image build. The pipeline does not use COLMAP's ONNX features, so turn them off.
+                if (fs.existsSync(dockerfilePath)) {
+                    const patched = disableColmapOnnxFetch(fs.readFileSync(dockerfilePath, "utf8"));
+                    fs.writeFileSync(dockerfilePath, patched);
                 }
 
                 // The Batch job runs `python __main__.py`, which imports `from vams_utils import
