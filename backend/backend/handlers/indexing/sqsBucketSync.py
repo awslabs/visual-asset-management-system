@@ -1226,8 +1226,8 @@ def get_bucket_info_from_bucket_id(bucket_id: str) -> Optional[Dict]:
 
 def get_or_create_database_for_bucket(bucket_id: str, bucket_name: str, prefix: str) -> Optional[str]:
     """
-    Get or create a database for a specific bucket/prefix combination.
-    Ensures unique database names per bucket/prefix and checks for archived databases.
+    The database a new asset of an `{assetId}` registration goes in: the one database assigned to the
+    registration, otherwise the registration's fallback database (get_or_create_fallback_database).
     Uses caching to prevent excessive DynamoDB calls.
     
     Args:
@@ -1246,20 +1246,47 @@ def get_or_create_database_for_bucket(bucket_id: str, bucket_name: str, prefix: 
         logger.info(f"Cache hit for database for bucket registration {bucket_id}")
         return None if cached_db_id == ARCHIVED_DATABASE_CACHE_VALUE else cached_db_id
     
-    # The registration's fallback database, read from its row.
-    fallback_database_id = default_sync_database_id(bucket_id)
-
     # The databases assigned to this registration: their defaultBucketId is its bucketId.
     matching_databases = [db for db in lookup_databases(bucket_id) if db.get('defaultBucketId') == bucket_id]
 
     # Exactly one database assigned to this registration: that one. None, or several: the
-    # registration's default database, which is the configured default sync database when it is
-    # assigned here, and otherwise the auto-generated database below. Never an arbitrary one.
+    # registration's fallback database. Never an arbitrary one.
     if len(matching_databases) == 1:
         only_db_id = matching_databases[0]['databaseId']
         logger.info(f"Using database {only_db_id}, the one database assigned to bucket {bucket_name} prefix {prefix}")
         database_cache.set(cache_key, only_db_id)
         return only_db_id
+    return _fallback_database(bucket_id, bucket_name, prefix, cache_key, matching_databases)
+
+
+def get_or_create_fallback_database(bucket_id: str, bucket_name: str, prefix: str) -> Optional[str]:
+    """
+    The registration's fallback database: the configured default sync database (`defaultSyncDatabaseId`) when
+    it is assigned to the registration, otherwise the registration's auto-generated database, created when
+    missing and never recreated when archived. A new asset of a `{databaseId}/{assetId}` registration whose
+    first folder names a database that does not exist goes here (without `autoCreateDatabases`), whatever
+    databases are assigned to the registration (#1979, requirement 5). Cached apart from
+    get_or_create_database_for_bucket, whose one-assigned-database rule it does not apply.
+
+    Returns:
+        str: Database ID if found or created successfully, None if archived or error
+    """
+    cache_key = f"fallback_db_for_bucket:{bucket_id}"
+    cached_db_id = database_cache.get(cache_key)
+    if cached_db_id is not None:
+        logger.info(f"Cache hit for the fallback database of bucket registration {bucket_id}")
+        return None if cached_db_id == ARCHIVED_DATABASE_CACHE_VALUE else cached_db_id
+    matching_databases = [db for db in lookup_databases(bucket_id) if db.get('defaultBucketId') == bucket_id]
+    return _fallback_database(bucket_id, bucket_name, prefix, cache_key, matching_databases)
+
+
+def _fallback_database(bucket_id: str, bucket_name: str, prefix: str, cache_key: str,
+                       matching_databases: List[Dict]) -> Optional[str]:
+    """The registration's fallback database, given the databases assigned to it (`matching_databases`): the
+    configured default sync database when it is one of them, otherwise the auto-generated database below. The
+    result is cached under `cache_key`."""
+    # The registration's fallback database, read from its row.
+    fallback_database_id = default_sync_database_id(bucket_id)
     default_db = next((db for db in matching_databases if db['databaseId'] == fallback_database_id), None)
     if default_db:
         logger.info(f"Using default database {fallback_database_id} for bucket {bucket_name} prefix {prefix}")
@@ -2868,11 +2895,13 @@ def process_s3_record(record: Dict, binding_out: Optional[Dict] = None,
                                     f"{folder_db.database_id}")
                         return True, True, f"Skipped stale create event for {object_key}"
                     database_id_to_use = create_folder_database(bucket_id, folder_db.database_id, registration)
+                elif folder_db is not None:
+                    # The folder names a database that does not exist: the registration's fallback database,
+                    # never the one database assigned here, and the asset keeps the folder its key names.
+                    database_id_to_use = get_or_create_fallback_database(bucket_id, bucket_name, prefix)
+                    location_for_create = derived_location
                 else:
                     database_id_to_use = get_or_create_database_for_bucket(bucket_id, bucket_name, prefix)
-                    if folder_db is not None:
-                        # The asset keeps the folder its key names, under the database the folder does not name.
-                        location_for_create = derived_location
 
                 if not database_id_to_use:
                     logger.error(f"Could not get or create database for bucket {bucket_id} (may be archived)")

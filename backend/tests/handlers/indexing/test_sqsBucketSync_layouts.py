@@ -17,6 +17,7 @@ with the registration's layout: the first folder names the database and the seco
   writes into existing assets are attributed as before.
 """
 
+import hashlib
 from unittest.mock import MagicMock
 
 import pytest
@@ -55,6 +56,18 @@ def _layout(m, rows, monkeypatch, restored, registration=None, ready=True):
     monkeypatch.setattr(m, "_log_sync", MagicMock())
     create_asset = _real_create(m, monkeypatch, restored)
     return table, create_asset
+
+
+def _real_fallback(m, restored, assigned):
+    """The real database resolution of bucket sync over the databases `assigned` to bucket-1 (no stored database
+    rows, none archived); `create_new_database` stays the mock `_layout` installed."""
+    m.get_or_create_database_for_bucket = restored["get_or_create_database_for_bucket"]
+    m.lookup_databases = MagicMock(return_value=[{"databaseId": d, "defaultBucketId": "bucket-1"} for d in assigned])
+    m.lookup_archived_database = MagicMock(return_value=None)
+    # The databases table holds no row for the auto-generated id; every other table stays the asset rows.
+    assets_table = m.dynamodb.Table.return_value
+    databases_table = MagicMock(get_item=MagicMock(return_value={}))
+    m.dynamodb.Table = MagicMock(side_effect=lambda name: databases_table if name == m.db_table_name else assets_table)
 
 
 def _requests(create_asset):
@@ -140,11 +153,36 @@ class TestTheDatabaseRules:
 
     def test_a_missing_database_without_auto_create_puts_the_asset_in_the_fallback_at_its_folder(
             self, monkeypatch, _restore_module_attrs):  # noqa: F811
+        # The real database resolution: the configured fallback database is assigned here beside teamA and teamB.
         m = _load()
         _, create_asset = _layout(m, [], monkeypatch, _restore_module_attrs)
+        _real_fallback(m, _restore_module_attrs, assigned=["teamA", "teamB", "fallback"])
         _handle(m, "teamNew/asset9/model.glb")
         m.create_new_database.assert_not_called()
         assert _requests(create_asset) == [("fallback", "asset9", "teamNew/asset9/")]
+
+    @pytest.mark.parametrize("assigned", [["teamA"], ["teamA", "teamB"]], ids=["one-assigned", "two-assigned"])
+    def test_a_missing_database_never_goes_to_a_database_assigned_here(self, assigned, monkeypatch,
+                                                                     _restore_module_attrs):  # noqa: F811
+        # The configured fallback database is not assigned here, so the registration's auto-generated fallback
+        # database is created and used; with one database assigned the {assetId} rule would have picked it (D1).
+        m = _load()
+        _, create_asset = _layout(m, [], monkeypatch, _restore_module_attrs)
+        _real_fallback(m, _restore_module_attrs, assigned=assigned)
+        _handle(m, "teamNew/asset9/model.glb")
+        generated = "fallback-" + hashlib.md5(f"{BUCKET}:root".encode()).hexdigest()[:8]  # nosec B324
+        m.create_new_database.assert_called_once_with("bucket-1", generated)
+        assert _requests(create_asset) == [(generated, "asset9", "teamNew/asset9/")]
+
+    def test_the_fallback_is_cached_apart_from_the_asset_id_rule(self, monkeypatch,
+                                                                _restore_module_attrs):  # noqa: F811
+        # A {assetId} lookup for the same registration (one database assigned) cached first does not answer it.
+        m = _load()
+        _layout(m, [], monkeypatch, _restore_module_attrs)
+        _real_fallback(m, _restore_module_attrs, assigned=["teamA"])
+        assert m.get_or_create_database_for_bucket("bucket-1", BUCKET, "") == "teamA"
+        generated = "fallback-" + hashlib.md5(f"{BUCKET}:root".encode()).hexdigest()[:8]  # nosec B324
+        assert m.get_or_create_fallback_database("bucket-1", BUCKET, "") == generated
 
     def test_a_database_another_write_created_a_moment_earlier_is_used(self, monkeypatch,
                                                                       _restore_module_attrs):  # noqa: F811
