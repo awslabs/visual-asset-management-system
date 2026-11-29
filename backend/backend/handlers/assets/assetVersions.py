@@ -38,7 +38,7 @@ from common.fileAttribution import nested_locations_of_asset
 from common.s3MetadataKeys import (
     CHANGE_PROVENANCE_METADATA_KEYS, VAMS_CHANGE_ASSET_FILE_VERSION_FROM_METADATA_KEY,
     VAMS_CHANGE_SOURCE_FILE_REVERT, VAMS_CHANGE_SOURCE_METADATA_KEY, VAMS_CHANGE_USER_ID_METADATA_KEY,
-    replace_metadata_copy_args,
+    replace_metadata_copy_args, UserMetadataTooLargeError,
 )
 from common.s3 import is_object_version_archived, list_all_object_versions, region_routing_s3_client, region_routing_s3_resource, bucket_region_fields
 from models.assetsV3 import (
@@ -594,6 +594,9 @@ def copy_s3_object_version(source_bucket: str, source_key: str, source_version_i
         response = s3_client.head_object(Bucket=dest_bucket, Key=dest_key)
         return response.get('VersionId')
         
+    except UserMetadataTooLargeError as e:
+        logger.warning(f"Error copying S3 object version: {e}")
+        return None
     except Exception as e:
         logger.exception(f"Error copying S3 object version: {e}")
         return None

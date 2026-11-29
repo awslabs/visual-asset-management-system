@@ -119,3 +119,20 @@ def test_an_asset_version_revert_records_the_acting_user_on_each_copied_file(s3)
     assert head["Metadata"]["vams-changesource"] == "fileRevert"
     assert head["Metadata"]["vams-changeuserid"] == "alice"
     assert head["Metadata"]["vams-changeassetfileversionfrom"] == first
+
+
+@pytest.mark.unit
+def test_an_over_limit_copy_is_logged_as_a_warning_and_skipped(s3):
+    client, _ = s3
+    # Near the 2 KB limit, so adding the revert's change source and user puts it over.
+    big = client.put_object(Bucket=BUCKET, Key=KEY, Body=b"big",
+                            Metadata={"assetid": ASSET, "databaseid": DB, "notes": "x" * 1980})["VersionId"]
+    client.put_object(Bucket=BUCKET, Key=KEY, Body=b"latest", Metadata={"assetid": ASSET})
+    with patch.object(av, "logger") as logger:
+        new_version = av.copy_s3_object_version(BUCKET, KEY, big, BUCKET, KEY, change_user_id="alice")
+
+    assert new_version is None
+    logger.warning.assert_called_once()
+    logger.exception.assert_not_called()
+    _, body = _current(client)
+    assert body == b"latest"
