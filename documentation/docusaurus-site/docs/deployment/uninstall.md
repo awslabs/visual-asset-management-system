@@ -160,12 +160,13 @@ On a CloudFront deployment `--all` also destroys the `<name>-origin-verify-<base
 
 If the stack destroy fails, check for the following common causes:
 
-| Failure reason                     | Resolution                                                                                       |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------ |
-| S3 bucket not empty                | Empty the bucket first (see [Step 2](#step-2-delete-s3-buckets)).                                |
-| DynamoDB table deletion protection | Disable deletion protection in the DynamoDB console, then retry.                                 |
-| Resource in use by another stack   | Identify and remove the dependent stack first.                                                   |
-| Nested stack deletion failed       | Delete the failed nested stack manually in CloudFormation, then retry the parent stack deletion. |
+| Failure reason                                                | Resolution                                                                                         |
+| ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| S3 bucket not empty                                           | Empty the bucket first (see [Step 2](#step-2-delete-s3-buckets)).                                  |
+| DynamoDB table deletion protection                            | Disable deletion protection in the DynamoDB console, then retry.                                   |
+| Resource in use by another stack                              | Identify and remove the dependent stack first.                                                     |
+| Nested stack deletion failed                                  | Delete the failed nested stack manually in CloudFormation, then retry the parent stack deletion.   |
+| ALB access-log bucket not empty (`<domain>-webappaccesslogs`) | See [the ALB access-log bucket](#the-alb-access-log-bucket-blocks-the-delete-on-an-older-install). |
 
 If the stack is stuck in `DELETE_FAILED` state, you can force-delete it with specific resources excluded:
 
@@ -176,6 +177,23 @@ aws cloudformation delete-stack \
 ```
 
 Then manually delete the retained resources using the steps in Step 2 through Step 11.
+
+### The ALB access-log bucket blocks the delete on an older install
+
+With the Application Load Balancer front end (`app.useAlb.enabled: true`), the web app's access-log bucket is named `<app.useAlb.domainHost>-webappaccesslogs`. On a deployment made before this fix, the bucket is versioned, and the stack delete could fail on it with `The bucket you tried to delete is not empty. You must delete all versions in the bucket.` The load balancer kept writing logs after the bucket's auto-delete step emptied it, and every deleted log object left a delete marker.
+
+Deployments made with this fix delete the load balancer first and keep no versions in the log bucket, so the delete completes. A deployment that already exists keeps its versioned bucket (CloudFormation does not turn versioning off), so the upgrade removes the ordering problem but not the versions. If the destroy stops on this bucket, empty it including all versions and delete markers (the loop in [Step 2](#step-2-delete-s3-buckets) does this), confirm the load balancer is already gone so nothing writes new logs, and run the destroy again:
+
+```bash
+BUCKET="<DOMAIN_HOST>-webappaccesslogs"
+aws s3 rm "s3://${BUCKET}" --recursive
+aws s3api list-object-versions --bucket "${BUCKET}" --output json \
+    --query '{Objects: [Versions[].{Key:Key,VersionId:VersionId}, DeleteMarkers[].{Key:Key,VersionId:VersionId}][]}' \
+    > "${BUCKET}-versions.json"
+aws s3api delete-objects --bucket "${BUCKET}" --delete "file://${BUCKET}-versions.json"
+```
+
+`delete-objects` accepts 1,000 keys per call, so repeat the last two commands until the listing is empty.
 
 :::note[The SYSTEM GenAI guardrail is deleted with the stack, and an orphan blocks a redeploy]
 When `app.pipelines.useSystemGenAiMetadata.bedrockGuardrail.create.enabled` is `true`, the pipeline's nested stack owns an Amazon Bedrock guardrail named `VAMS-SystemGenAiMetadata-<deployment hash>` and its published version, both deleted with the stack. Amazon Bedrock rejects a second guardrail with the same name in an account and Region, so a guardrail left behind by a failed teardown fails the next deployment of the same configuration name and `app.baseStackName` at the guardrail resource. List and delete it before redeploying:
