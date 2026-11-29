@@ -1,3 +1,8 @@
+---
+inclusion: fileMatch
+fileMatchPattern: ["tools/VamsCLI/**", "tools/VamsMCP/**", "tools/ExternalIntegrations/**"]
+---
+
 # VamsCLI Development Workflow & Rules
 
 This document provides comprehensive guidelines for developing and extending VamsCLI. Follow these rules to ensure consistency, quality, and maintainability across all implementations.
@@ -47,7 +52,7 @@ tools/VamsCLI/
 └── README.md               # User documentation
 ```
 
-### **Command Groups (27 core + add-on groups)**
+### **Command Groups (`setup` plus 26 core groups, and add-on groups)**
 
 The core groups are registered in `main.py` via `cli.add_command()`:
 
@@ -251,6 +256,7 @@ Three consumers sit **downstream of the CLI** and must be carried through in the
     -   **One user cannot starve the others.** Tool bodies run on their own thread limiter and token verification on another (`http_app._verify_limiter`); the verifier never holds its cache lock across a key-set download. A user has at most `VAMS_MCP_MAX_CALLS_PER_USER` (8) calls in progress, counted until each worker thread ends; a call past it is answered `TooManyConcurrentCalls` without running. A call whose body never started in a worker thread gives its slot back and answers `ServerBusy`, which invites a retry because nothing ran.
     -   **The gate reads the request body whole** (at most 1 MiB, declared or chunked; `413` otherwise) before the SDK sees the request.
     -   **The SDK's DNS rebinding check covers the resource host and loopback only.** The gate is VAMS's own rather than the SDK's auth middleware; the SDK still carries the protocol and its DNS rebinding check, which `transport_security_settings` configures for the resource's host and loopback.
+-   [ ] **Update Every Document the Change Touches** (root `CLAUDE.md` Pattern 7 rule 8): the CLI docs-site pages (`documentation/docusaurus-site/docs/cli/`), the MCP docs-site pages (`documentation/docusaurus-site/docs/mcp/` and the add-on MCP page) so that every registered MCP tool is named on the docs site and not only in `tools/VamsMCP/README.md`, the API reference (`documentation/docusaurus-site/docs/api/`, `documentation/VAMS_API.yaml`), the user-guide pages, the steering of both families, and `CHANGELOG.md` with `documentation/docusaurus-site/docs/additional/revisions.md`. Do not type command, group or tool counts into prose unless a repo script derives them.
 -   [ ] **Roll the MCP Version**: When the server's contract with the CLI changes, bump both `tools/VamsMCP/pyproject.toml` and `tools/VamsMCP/vams_mcp/__init__.py` alongside `tools/VamsCLI/vamscli/version.py`.
 -   [ ] **Support Both `mcp` Major Versions** (`tools/VamsMCP/CLAUDE.md` Rule 10): `mcp` 1.x exposes `FastMCP` from `mcp.server.fastmcp`; `mcp` 2.x renamed it `MCPServer` in `mcp.server.mcpserver` and removed the old module. Keep `server.py`'s `try`/`except ImportError` alias (`McpServer`) and the `mcp>=1.10.0,<3.0.0` pin, and test against both majors before widening the pin. CI tests the `mcp` that `tools/VamsMCP/uv.lock` pins (`uv sync --frozen`), so a newer release inside the pin is tested only once the lock is moved to it; when you touch `@mcp.tool(...)` arguments or return types, also run the newest 1.x and the floor yourself (`pip install "mcp==1.10.0" "pydantic<2.12"`). 1.10.0 is the oldest release with tool titles and structured output (1.9.x cannot register these tools), and mcp 1.10.0 to 1.21.1 need `pydantic<2.12`. mcp 2.x spells `ToolAnnotations` fields in snake_case in Python (`read_only_hint`) and camelCase on the wire, so a test reads a tool through `tool.model_dump(by_alias=True)` to hold on both.
 -   [ ] **Run MCP Tests**: `cd tools/VamsMCP && pytest`, using the server's own virtual environment (tests mock the client; no live deployment needed; an add-on module's tests under `tests/addon/` pass a mocked client to its `register`). CI runs the same suite in the `vamsmcp-test` job. The `mcp` SDK requires Pydantic v2 while the VAMS backend requires v1, so installing this server into a shared environment breaks the entire backend test suite at collection. Assert the params that reach the `APIClient`, not just that the call happened — a dropped optional parameter is a silent server-default that no assertion on the return value catches.
@@ -258,6 +264,7 @@ Three consumers sit **downstream of the CLI** and must be carried through in the
 **External connectors** — required whenever a command name, subcommand, option/flag, or `--json-output` response shape changes. Nothing catches connector drift at build or import time: a renamed flag fails at connector runtime with a non-zero CLI exit, and a renamed or removed JSON key silently yields a blank field, which is worse.
 
 -   [ ] **Isaac Sim** (`isaacsim_vams_integration/vams/connector/isaacsim/vams_cli_service.py`): verify the argument lists passed to `subprocess.run` still match the CLI, and that each `@dataclass` field's `item.get("jsonKey", ...)` maps a key the command actually returns.
+-   [ ] **Isaac Sim storage adapter** (`isaacsim_vams_integration/vams/connector/isaacsim/storage_adapter/server.py` and `token_helper.py`): unlike the other connector code it imports `vamscli` Python (`APIClient`, `route_path`, `API_DATABASE_ASSETS`, `list_databases`, `list_asset_files`, `download_asset_file`, `ProfileManager`, `get_authenticator`). A rename or signature change of those names breaks the Content window at runtime only, because its unit tests mock the client; it is not in `tools/VamsMCP/tests/api_coverage.py`.
 -   [ ] **ArcGIS Pro** (`arcgispro-connector-for-vams/Services/VamsCliService.cs`): verify the interpolated argument strings, plus the `[JsonPropertyName("jsonKey")]` attributes in `Models/VamsModels.cs`.
 -   [ ] **Map keys to the right command**: `file list` items and the `file info` response are **different shapes**. A listing item carries `dateCreatedCurrentVersion` and no `contentType`/`lastModified`; `file info` carries `contentType`/`lastModified` and no `dateCreatedCurrentVersion`. Mapping a key onto the wrong command yields a permanently empty value with no error.
 -   [ ] **Guard ArcGIS computed properties**: a computed convenience property whose name matches a mapped JSON field (for example `Key` alongside `[JsonPropertyName("key")]`) **must** carry `[JsonIgnore]`. Deserialization runs with `PropertyNameCaseInsensitive`, so the collision throws `InvalidOperationException` while building type metadata and fails the entire response, not just that field.
@@ -271,11 +278,11 @@ Three consumers sit **downstream of the CLI** and must be carried through in the
 
 Reverse direction applies too: if working on the MCP server or a connector reveals a missing or incorrect `APIClient` method, fix it in the CLI rather than hand-rolling raw requests in the consumer.
 
-## 🔧 **Implementation Standards**
+## 🔧 **Implementation Standards** (numbered "Standard N"; the Mandatory Rules below keep "Rule N")
 
 ### **API Endpoint Management**
 
-#### **Rule 1: All API Endpoints in Constants**
+#### **Standard 1: All API Endpoints in Constants**
 
 ```python
 # ✅ CORRECT - Add to constants.py
@@ -290,7 +297,7 @@ def list_database_assets(self, database_id):
 
 In a fork, the fork's paths go in `vamscli/custom_constants.py` instead (see [Fork Extension Points](#fork-extension-points-commands-client-methods-mcp-tools)).
 
-#### **Rule 2: Import Constants in API Client**
+#### **Standard 2: Import Constants in API Client**
 
 ```python
 # ✅ CORRECT - Import from constants
@@ -357,7 +364,7 @@ Mirrors the compliance entries of `tools/VamsCLI/CLAUDE.md` "Command Groups"; th
 
 ### **Command Implementation Standards**
 
-#### **Rule 3: Command File Organization**
+#### **Standard 3: Command File Organization**
 
 ```python
 # ✅ CORRECT - One command group per file
@@ -374,7 +381,7 @@ def list_assets():
     pass
 ```
 
-#### **Rule 4: Required Decorators and Imports**
+#### **Standard 4: Required Decorators and Imports**
 
 ```python
 # ✅ CORRECT - Always import decorators from utils.decorators
@@ -476,7 +483,7 @@ Guarded by `tests/test_auth_secret_not_in_argv.py`.
 
 ### **Error Handling Standards**
 
-#### **Rule 5: Custom Exception Hierarchy**
+#### **Standard 5: Custom Exception Hierarchy**
 
 ```python
 # ✅ CORRECT - Create specific exceptions
@@ -489,7 +496,7 @@ if not asset_exists:
     raise AssetNotFoundError(f"Asset '{asset_id}' not found")
 ```
 
-#### **Rule 6: User-Friendly Error Messages**
+#### **Standard 6: User-Friendly Error Messages**
 
 ```python
 # ✅ CORRECT - Clear, actionable error messages with JSON output support
@@ -521,7 +528,7 @@ click.echo(click.style("✓ Success!", fg='green', bold=True))  # Use click.sech
 
 ### **Testing Standards**
 
-#### **Rule 7: Comprehensive Test Coverage**
+#### **Standard 7: Comprehensive Test Coverage**
 
 ```python
 # ✅ CORRECT - Test class organization
@@ -1558,10 +1565,7 @@ A caveat is for core logic unit tests or unit tests where the existing fixtures 
 
 #### **Fixture Location Priority:**
 
--   [ ] **Check Global Fixtures First**: Look for existing fixtures in these locations:
-    -   `tools/VamsCLI/tests/conftest.py` (primary global fixtures)
-    -   `tools/VamsCLI/conftest.py` (project-level fixtures)
-    -   `tools/VamsCLI/tests/fixtures.py` (custom fixtures module)
+-   [ ] **Check Global Fixtures First**: Look for existing fixtures in `tools/VamsCLI/tests/conftest.py` (the global fixtures; there is no project-level `conftest.py` and no `fixtures.py` module)
 -   [ ] **Use Existing Global Fixtures**: If ProfileManager/APIClient fixtures exist globally, use them
 -   [ ] **Check File-Level Fixtures**: Look for existing fixtures within the specific test file
 -   [ ] **Create New Fixtures**: If no suitable fixtures exist, create them following the established patterns
