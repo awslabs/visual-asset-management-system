@@ -370,6 +370,23 @@ _registered_prefix_cache: Dict[str, Tuple[float, List[str]]] = {}
 _REGISTERED_PREFIX_CACHE_TTL_SECONDS = 300
 
 
+# The registration rows of a bucket name for the permanent-delete fallback (permanent_delete_by_layout), cached the
+# same way, so a bulk permanent delete of keys no asset owns reads them once per container rather than per key.
+_registration_rows_cache: Dict[str, Tuple[float, List[Dict[str, Any]]]] = {}
+
+
+def registration_rows_for_bucket(bucket_name: str) -> List[Dict[str, Any]]:
+    """Every registration row of a bucket name (bucketNameGSI), cached per container for
+    _REGISTERED_PREFIX_CACHE_TTL_SECONDS. A read that fails raises and is not cached."""
+    cached = _registration_rows_cache.get(bucket_name)
+    if cached and cached[0] > time.time():
+        return cached[1]
+    rows = query_all_pages(s3_asset_buckets_table, IndexName='bucketNameGSI',
+                           KeyConditionExpression=Key('bucketName').eq(bucket_name))
+    _registration_rows_cache[bucket_name] = (time.time() + _REGISTERED_PREFIX_CACHE_TTL_SECONDS, rows)
+    return rows
+
+
 def get_registered_bucket_prefixes(bucket_name: str) -> List[str]:
     """Normalized ``baseAssetsPrefix`` values registered for a bucket name.
 
@@ -636,8 +653,7 @@ def permanent_delete_by_layout(bucket_name: str, s3_key: str) -> Optional[IndexO
     one id, so the id alone is never looked up. The document is removed only when that asset (live or archived)
     is one of this registration's rows and its stored location holds the key; otherwise it is kept."""
     try:
-        rows = query_all_pages(s3_asset_buckets_table, IndexName='bucketNameGSI',
-                               KeyConditionExpression=Key('bucketName').eq(bucket_name))
+        rows = registration_rows_for_bucket(bucket_name)
     except Exception as e:
         logger.exception(f"Error reading the registrations of bucket {bucket_name}: {e}")
         return None

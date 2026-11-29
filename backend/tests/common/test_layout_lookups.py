@@ -147,6 +147,16 @@ class TestThePermanentDeleteFallback:
         assert response.operation == 'skip'
         fileIndexer.delete_file_document.assert_not_called()
 
+    @pytest.mark.parametrize("layout", ["{databaseId}/{assetId}", "{assetId}"])
+    def test_the_registrations_are_read_once_for_many_keys(self, layout, fileIndexer):  # noqa: F811
+        # A bulk permanent delete of keys no asset owns reads the bucket's registrations once per container.
+        self._wire(fileIndexer, ROWS)
+        buckets = AttributionBucketsTable([{**LAYOUT_REGISTRATION, 'assetLayout': layout}, OTHER_REGISTRATION])
+        fileIndexer.s3_asset_buckets_table = buckets
+        for index in range(5):
+            fileIndexer.permanent_delete_by_layout(BUCKET, f'team1/dbC/gone{index}/c.glb')
+        assert len([read for read in buckets.reads if read.get('IndexName') == 'bucketNameGSI']) == 1
+
     def test_another_layout_is_left_to_the_first_folder_fallback(self, fileIndexer):  # noqa: F811
         self._wire(fileIndexer, ROWS)
         fileIndexer.s3_asset_buckets_table = AttributionBucketsTable(
