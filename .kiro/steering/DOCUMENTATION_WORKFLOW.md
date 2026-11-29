@@ -1,3 +1,8 @@
+---
+inclusion: fileMatch
+fileMatchPattern: ["documentation/**", "CHANGELOG.md", "README.md"]
+---
+
 # VAMS Documentation Development Workflow & Rules
 
 This document provides comprehensive guidelines for creating, updating, and maintaining VAMS documentation. Follow these rules to ensure consistency, accuracy, and quality across all documentation pages.
