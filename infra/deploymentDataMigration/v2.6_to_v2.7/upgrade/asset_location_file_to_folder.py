@@ -99,7 +99,8 @@ MODE_APPEND_SLASH = 'append-slash'
 MODE_MOVE = 'move'
 MODE_INCLUDE_SIBLINGS = 'include-siblings'
 # Not a conversion: for a pending conversion whose records were left at an old path that now names another file
-# (``records-left``), the operator's word that those records are settled, so the row completes without them.
+# (``records-left``), the operator's word that the records at the old paths the line lists (``paths``) are
+# settled. Those records stay; a left path the line does not list stays ``records-left``.
 MODE_KEEP_RECORDS = 'keep-records'
 RESOLUTION_MODES = (MODE_MOVE, MODE_INCLUDE_SIBLINGS, MODE_KEEP_RECORDS)
 CONVERSION_MODES = (MODE_IN_PLACE, MODE_APPEND_SLASH, MODE_MOVE, MODE_INCLUDE_SIBLINGS)
@@ -128,7 +129,7 @@ RECORDS_LEFT_DETAIL = (
     "the old path now names a file written in the new location since the conversion started, so its records "
     "are not moved: they may be that file's or the companion file's, and the row stays pending. Move the companion "
     "file's records to the new path by hand and delete any that are wrong, then run the step again with a "
-    "keep-records resolution for this asset")
+    "keep-records resolution for this asset whose paths list this old path")
 
 # Why a resumed move stops at its copy target, and the way out: only an operator can tell whose the version is.
 MOVE_TARGET_TAKEN_DETAIL = (
@@ -601,15 +602,16 @@ class Context(NamedTuple):
     registrations: Dict[str, Tuple[str, str]]        # bucketId -> (bucket name, base prefix)
     locations: Dict[str, BucketLocations]            # bucket name -> its stored locations
     candidate_keys: Dict[str, Set[str]]              # bucket name -> file keys of every candidate row
-    resolutions: Dict[Tuple[str, str], Dict[str, str]]
+    resolutions: Dict[Tuple[str, str], Dict]
     retired: FrozenSet[str] = frozenset()            # bucketIds of retired registrations
 
 
-def load_resolutions(path: Optional[str]) -> Dict[Tuple[str, str], Dict[str, str]]:
+def load_resolutions(path: Optional[str]) -> Dict[Tuple[str, str], Dict]:
     """The operator's per-asset choices: one JSON object per line with ``databaseId``, ``assetId``, ``fromKey``
     (the location the choice was made for, as the report wrote it) and ``resolution`` (``move`` or
-    ``include-siblings``; or ``keep-records`` for a pending conversion whose report lists ``records-left``). A
-    line that is not such an object fails the step before it reads anything."""
+    ``include-siblings``; or ``keep-records`` for a pending conversion whose report lists ``records-left``, with
+    ``paths``: the ``from`` of each ``left`` line it settles). A line that is not such an object fails the step
+    before it reads anything."""
     if not path:
         return {}
     resolutions = {}
@@ -627,11 +629,30 @@ def load_resolutions(path: Optional[str]) -> Dict[Tuple[str, str], Dict[str, str
                 raise ValueError(f"{path} line {number} needs the string fields {', '.join(fields)}")
             if entry['resolution'] not in RESOLUTION_MODES:
                 raise ValueError(f"{path} line {number}: resolution must be one of {', '.join(RESOLUTION_MODES)}")
+            paths = entry.get('paths')
+            if entry['resolution'] == MODE_KEEP_RECORDS:
+                if (not isinstance(paths, list) or not paths
+                        or any(not isinstance(p, str) or not p.startswith('/') for p in paths)):
+                    raise ValueError(f"{path} line {number}: a keep-records line needs paths, a list of the "
+                                     "'from' of each 'left' line it settles (paths start with /)")
+            elif 'paths' in entry:
+                raise ValueError(f"{path} line {number}: paths belongs on a keep-records line only")
             identity = (entry['databaseId'], entry['assetId'])
             if identity in resolutions:
                 raise ValueError(f"{path} line {number} repeats {identity[0]} / {identity[1]}")
             resolutions[identity] = {k: entry[k] for k in fields}
+            if entry['resolution'] == MODE_KEEP_RECORDS:
+                resolutions[identity]['paths'] = sorted(set(paths))
     return resolutions
+
+
+def keep_records_paths(context: 'Context', candidate: 'Candidate', file_key: str) -> FrozenSet[str]:
+    """The old paths whose left records the operator's keep-records line for this pending conversion settles
+    (its ``fromKey`` is the conversion's file key); empty without such a line."""
+    resolution = context.resolutions.get((candidate.database_id, candidate.asset_id)) or {}
+    if resolution.get('resolution') != MODE_KEEP_RECORDS or resolution.get('fromKey') != file_key:
+        return frozenset()
+    return frozenset(resolution.get('paths') or ())
 
 
 def _others(context: Context, bucket: str, candidate: Candidate, text: str) -> Iterator[str]:
@@ -1234,15 +1255,19 @@ class RecordMover:
         self.report(dict(self.base, part='search', action='would re-index' if self.dry_run else 're-indexed',
                          paths=len(paths)))
 
-    def move_paths(self, moves: Dict[str, str], guard: Callable[[str], bool], keep_left: bool = False) -> None:
+    def move_paths(self, moves: Dict[str, str], guard: Callable[[str], bool],
+                   keep_paths: FrozenSet[str] = frozenset()) -> None:
         """Move every record and vector item at an old path of ``moves`` to its new path, and report the search
         document at each old path. ``guard(old)`` is True when the old path now names a stored key of the new
         location; such a path's records are left and reported (``records-left``, which keeps the row pending),
-        or, with ``keep_left`` (the operator's keep-records resolution), kept where they are (``records-kept``)."""
+        or, when ``keep_paths`` (the paths of the operator's keep-records line) lists it, kept where they are
+        (``records-kept``). A listed path that is not left is reported as not used."""
         forms = {}
+        guarded = set()
         for old, new in moves.items():
             if guard(old):
-                if keep_left:
+                guarded.add(old)
+                if old in keep_paths:
                     self._outcome('all tables', old, new, 'kept', 'kept at the old path, as the keep-records '
                                                                   'resolution says')
                 else:
@@ -1255,6 +1280,10 @@ class RecordMover:
             self.report(dict(self.base, part='search', **{'from': old, 'to': new},
                              action='the search document at the old path is not removed',
                              documentId=f"{self.asset.replace(':', '#', 1)}#{old}"))
+        for old in sorted(keep_paths - guarded):
+            self.report(dict(self.base, part='records', table='all tables', **{'from': old}, action='not used',
+                             detail='the keep-records resolution lists this path, which no left line of this run '
+                                    'names'))
         for label, table_key, item_key in (('file metadata', 'asset_file_metadata_storage_table_name', 'metadataKey'),
                                            ('file attributes', 'file_attribute_storage_table_name', 'attributeKey')):
             table = self.cfg.get(table_key)
@@ -1555,6 +1584,47 @@ def read_context(dynamodb_client, cfg: Dict, resolutions: Dict) -> Tuple[Context
     return Context(registrations, locations, candidate_keys, resolutions, frozenset(retired)), candidates, scanned
 
 
+def resumed_paths(s3_client, bucket: str, file_key: str, target: str, mode: str) -> Tuple[Set[str], Dict[str, str]]:
+    """``(stored keys of the new location, old path -> new path)`` of a pending conversion, read again when it
+    resumes. A move has no companion paths: its file's version records are rewritten instead."""
+    keys = set() if mode == MODE_MOVE else keys_with_versions(s3_client, bucket, target)
+    return keys, path_map(file_key, target, iter(keys))
+
+
+def settle_paths(mover: RecordMover, target: str, moves: Dict[str, str], target_keys: Set[str],
+                 keep_paths: FrozenSet[str], counts: Dict[str, int]) -> None:
+    """Move the records of each companion path of ``moves``; an old path that names a stored key of
+    ``target_keys`` (a file written in the new location since the conversion started) is left or, when
+    ``keep_paths`` lists it, kept. A dry run's mover reports what a run would do."""
+    counts['paths-moved'] += len(moves)
+
+    def guard(old: str) -> bool:
+        return object_key_for_path(target, old) in target_keys
+
+    mover.move_paths(moves, guard, keep_paths)
+
+
+def _preview_resume(dynamodb_client, s3_client, cfg: Dict, context: Context, candidate: Candidate, bucket: str,
+                    counts: Dict[str, int], report: Callable[[Dict], None], base: Dict) -> None:
+    """On a dry run, report what resuming a pending conversion would do with its companion paths: the records
+    a run would move, leave (``records-left``) or keep (``records-kept``), and the paths it would re-index."""
+    file_key = candidate.conversion.get('from', '')
+    mode = candidate.conversion.get('mode', '')
+    target = candidate.conversion.get('to', '')
+    if not (file_key and target and mode in CONVERSION_MODES and bucket):
+        return
+    mover = RecordMover(dynamodb_client, cfg, candidate.database_id, candidate.asset_id, True, counts, report, base)
+    try:
+        keys, moves = resumed_paths(s3_client, bucket, file_key, target, mode)
+    except ClientError as e:
+        counts['errors'] += 1
+        report(dict(base, action='failed', detail=str(e)))
+        return
+    if mode != MODE_MOVE:
+        settle_paths(mover, target, moves, keys, keep_records_paths(context, candidate, file_key), counts)
+    mover.touch_for_search(search_paths(file_key, target, {} if mode == MODE_MOVE else moves, keys, mode))
+
+
 def _execute(dynamodb_client, s3_client, cfg: Dict, context: Context, candidate: Candidate, plan: Plan,
              counts: Dict[str, int], report: Callable[[Dict], None], base: Dict) -> None:
     """Carry out a conversion plan (or resume a pending one) on a real run."""
@@ -1575,8 +1645,7 @@ def _execute(dynamodb_client, s3_client, cfg: Dict, context: Context, candidate:
             counts['changed'] += 1
             report(dict(base, action='left pending', detail='the conversion record is incomplete'))
             return
-        keys = set() if mode == MODE_MOVE else keys_with_versions(s3_client, bucket, target)
-        moves = path_map(file_key, target, iter(keys))
+        keys, moves = resumed_paths(s3_client, bucket, file_key, target, mode)
     else:
         file_key, mode, target = candidate.location, plan.outcome, plan.target
         started = datetime.now(timezone.utc).isoformat()
@@ -1632,16 +1701,9 @@ def _execute(dynamodb_client, s3_client, cfg: Dict, context: Context, candidate:
             counts['auxiliary-moved'] += moved
             report(dict(base, part='auxiliary', action='moved', objects=moved))
     else:
-        counts['paths-moved'] += len(moves)
-        target_keys = keys
-
-        def guard(old: str) -> bool:
-            return object_key_for_path(target, old) in target_keys
-
-        resolution = context.resolutions.get((candidate.database_id, candidate.asset_id)) or {}
-        keep_left = (plan.outcome == 'resume' and resolution.get('resolution') == MODE_KEEP_RECORDS
-                     and resolution.get('fromKey') == file_key)
-        mover.move_paths(moves, guard, keep_left)
+        settle_paths(mover, target, moves, keys,
+                     keep_records_paths(context, candidate, file_key) if plan.outcome == 'resume' else frozenset(),
+                     counts)
     if failures() != errors_before:
         counts['pending'] += 1
         detail = ('records were left at an old path that now names another file (the left lines say what to do)'
@@ -1779,6 +1841,8 @@ def run_file_to_folder(dynamodb_client, s3_client, cfg: Dict, dry_run: bool, *, 
                         mover.move_paths(plan.moves, lambda old: False)
                     mover.touch_for_search(search_paths(candidate.location, plan.target, plan.moves or {},
                                                         plan.keys or set(), plan.outcome))
+                else:
+                    _preview_resume(dynamodb_client, s3_client, cfg, context, candidate, bucket, counts, write, base)
             else:
                 write(dict(finding, action='converting' if plan.outcome != 'resume' else 'resuming'))
                 try:
