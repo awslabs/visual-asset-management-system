@@ -2,9 +2,8 @@
 
 The API decides read access on these routes before it reports whether the asset exists, so a caller
 without read access gets 403 {"message": "Not Authorized"} for a missing asset as for an existing one.
-The request layer already raises that handler refusal as `PermissionDeniedError`; each method's own
-status mapping, which sees a 403 that reaches it as an HTTP error, reports it the same way instead of
-as a failed sign-in. A 401 is still a sign-in problem.
+The request layer raises that handler refusal as `PermissionDeniedError` before either method's own
+status mapping runs, so the methods map only a 401, which stays a sign-in problem.
 """
 
 import pytest
@@ -39,22 +38,6 @@ def test_a_refused_asset_on_the_wire_is_a_permission_refusal(monkeypatch, call):
 
     assert str(excinfo.value) == "Access forbidden. Not Authorized"
     assert (len(wire.sends), wire.refreshes) == (1, 0)
-
-
-@pytest.mark.parametrize("call", CALLS)
-def test_a_403_reaching_the_method_is_a_permission_refusal(monkeypatch, call):
-    client = _client()
-
-    def refused(*args, **kwargs):
-        raise _http_error(403, HANDLER_DENY)
-
-    monkeypatch.setattr(client, "get", refused)
-
-    with pytest.raises(PermissionDeniedError) as excinfo:
-        call(client)
-
-    assert not isinstance(excinfo.value, AuthenticationError)
-    assert str(excinfo.value) == "Access forbidden. Not Authorized"
 
 
 @pytest.mark.parametrize("call", CALLS)
