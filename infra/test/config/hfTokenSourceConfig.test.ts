@@ -13,6 +13,8 @@ import * as fs from "fs";
 import * as Config from "../../config/config";
 import commercialTemplate from "../../config/config.template.commercial.json";
 import { newTestApp } from "../support/testApp";
+import { makeDefaultConfig } from "../../../documentation/docusaurus-site/src/components/ConfigBuilder/defaults";
+import { evaluateRules } from "../../../documentation/docusaurus-site/src/components/ConfigBuilder/validation";
 
 const realReadFileSync = jest.requireActual("fs").readFileSync;
 
@@ -103,5 +105,33 @@ describe("Image to 3D with only the Blender agent", () => {
                 c.app.pipelines.useImageTo3d.models.triposr.enabled = true;
             })
         ).toThrow(/useImageTo3d requires a HuggingFace token/);
+    });
+});
+
+describe.each([
+    ["cosmos", "useNvidiaCosmos"],
+    ["gr00t", "useNvidiaGr00t"],
+    ["cosmos3", "useNvidiaCosmos3"],
+    ["imageto3d", "useImageTo3d"],
+])("ConfigBuilder %s token rules follow getConfig()", (prefix, key) => {
+    const fired = (enabled: boolean, token: string, arn: string): string[] => {
+        const c: any = makeDefaultConfig("commercial");
+        c.app.pipelines[key].enabled = enabled;
+        c.app.pipelines[key].huggingFaceToken = token;
+        c.app.pipelines[key].huggingFaceTokenSecretArn = arn;
+        return evaluateRules(c)
+            .map((rule: any) => String(rule.id))
+            .filter((id) => id.startsWith(`${prefix}-hf-token`));
+    };
+
+    test("a disabled pipeline raises no token rule, as getConfig() checks only enabled ones", () => {
+        expect(fired(false, "hf_x", ARN)).toEqual([]);
+        expect(fired(false, "", "not-an-arn")).toEqual([]);
+    });
+
+    test("[control] an enabled pipeline with both, or with a malformed ARN, is refused", () => {
+        expect(fired(true, "hf_x", ARN)).toEqual([`${prefix}-hf-token-source-both`]);
+        expect(fired(true, "", "not-an-arn")).toEqual([`${prefix}-hf-token-secret-arn-shape`]);
+        expect(fired(true, "", ARN)).toEqual([]);
     });
 });
