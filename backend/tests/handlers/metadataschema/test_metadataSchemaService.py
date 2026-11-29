@@ -1124,6 +1124,8 @@ class TestARenameIsAuthorizedOnTheNewName:
             _update_event({"metadataSchemaId": SCHEMA_ID, "schemaName": HIDDEN_NAME}))
 
         assert _status(response) == 403
+        # The stored schema was read, and no read of the name index followed it.
+        assert schema_table.query.call_args_list
         assert not [c for c in schema_table.query.call_args_list if c.kwargs.get("IndexName")]
         schema_table.update_item.assert_not_called()
         assert any(obj.get("metadataSchemaName") == HIDDEN_NAME and act == "POST"
