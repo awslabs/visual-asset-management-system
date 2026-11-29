@@ -1,3 +1,8 @@
+---
+inclusion: fileMatch
+fileMatchPattern: ["backend/**", "backendPipelines/**"]
+---
+
 # VAMS Backend + CDK Development Workflow & Rules
 
 This document provides comprehensive guidelines for developing and extending VAMS backend APIs and CDK infrastructure. Follow these rules to ensure consistency, quality, and maintainability across all backend and infrastructure implementations.
@@ -270,11 +275,11 @@ An add-on's tests sit under `tests/handlers/addon/<add-on>/`, and its own test-s
 -   [ ] **Review Error Messages**: Ensure user-friendly error messages
 -   [ ] **Review Logging**: Ensure proper structured logging
 
-## 🚨 **Mandatory Rules**
+## 📐 **Handler Standards** (numbered separately from the Mandatory Rules below)
 
-### **Rule 1: Follow Gold Standard Implementation (assetService.py)**
+### **Standard 1: Follow Gold Standard Implementation (assetService.py)**
 
-### **Rule 2: Page S3 and DynamoDB listings to exhaustion when the full set is needed**
+### **Standard 2: Page S3 and DynamoDB listings to exhaustion when the full set is needed**
 
 S3 `list_object_versions` / `list_objects_v2` and DynamoDB queries cap a single
 call (`MaxKeys`, `Limit`, one page). When the result must be complete, page to
@@ -380,7 +385,7 @@ condition object (`ConditionExpression=Attr("rev").eq(n)`) is safe in the same c
 `#n<i>` / `:v<i>` and merges those into the maps, replacing any entry of the same name. A hand-built update
 expression combined with a condition object must avoid `#n<i>` / `:v<i>` for the same reason.
 
-### **Rule 3: Paginate large GET responses; never return an unbounded in-memory set**
+### **Standard 3: Paginate large GET responses; never return an unbounded in-memory set**
 
 A response that can exceed the AWS Lambda synchronous response limit (6 MB) must
 page externally: accept `maxItems`/`pageSize`/`startingToken` and return
@@ -408,7 +413,7 @@ with a test that takes the token from page one, feeds it back, and asserts page 
 where page one stopped — asserting only that `NextToken` is present passes on a token that
 cannot be used.
 
-### **Rule 4: Keep handlers portable across AWS partitions**
+### **Standard 4: Keep handlers portable across AWS partitions**
 
 Handlers run in `aws`, `aws-us-gov`, `aws-eusc` (EU Sovereign, region
 `eusc-de-east-1`), and potentially `aws-cn` / `aws-iso*`. A partition defect is
@@ -447,7 +452,7 @@ no central partition helper in the backend — these four rules are the contract
     `CopyObject`. The final copy of an upload or workflow output goes through
     `copy_s3_object_repeat_safe()` instead (#1848): below 8 MiB each attempt is one
     request on the one-attempt client (`S3_ASSET_SINGLE_ATTEMPT_CLIENT_CONFIG`, a
-    recorded Rule 6 departure), and after a retryable error it checks by the
+    departure recorded under `backend/CLAUDE.md` critical rule 6), and after a retryable error it checks by the
     caller's fresh `vams-copyuploadtoken` whether the attempt landed before it
     copies again, so a throttled copy S3 already stored is not written twice.
     Ratchet: `backend/tests/handlers/databases/test_buckets_listing_region.py`;
@@ -492,7 +497,7 @@ and EU Sovereign (both templates set `app.govCloud.enabled: true`), so treat it 
 including the `AWS::Lambda::EventSourceMapping` tag restriction that fails a
 GovCloud deploy outright — are in `.kiro/steering/CDK_DEVELOPMENT_WORKFLOW.md`.
 
-### **Rule 5: Feature-gated families do not import each other**
+### **Standard 5: Feature-gated families do not import each other**
 
 A capability a deployment can switch off wholesale is a **family**: its handlers, its
 `common/` package, and its models are all absent when the flag is off. Two exist today —
