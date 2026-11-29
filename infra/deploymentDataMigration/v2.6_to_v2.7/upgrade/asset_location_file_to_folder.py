@@ -1285,10 +1285,12 @@ class RecordMover:
             self.report(dict(self.base, part='search', **{'from': old, 'to': new},
                              action='the search document at the old path is not removed',
                              documentId=f"{self.asset.replace(':', '#', 1)}#{old}"))
+        # A listed path that is not left: its records moved with the other paths (``to`` is the new path) or it
+        # names no companion entry (``to`` is the path itself)
         for old in sorted(keep_paths - guarded):
-            self.report(dict(self.base, part='records', table='all tables', **{'from': old}, action='not used',
-                             detail='the keep-records resolution lists this path, which no left line of this run '
-                                    'names'))
+            self.report(dict(self.base, part='records', table='all tables', **{'from': old, 'to': moves.get(old, old)},
+                             action='not used', detail='the keep-records resolution lists this path, which no left '
+                                                       'line of this run names'))
         for label, table_key, item_key in (('file metadata', 'asset_file_metadata_storage_table_name', 'metadataKey'),
                                            ('file attributes', 'file_attribute_storage_table_name', 'attributeKey')):
             table = self.cfg.get(table_key)
