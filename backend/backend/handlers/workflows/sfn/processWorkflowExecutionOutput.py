@@ -2052,6 +2052,10 @@ def _process_results_only(event, context=None):
 
 
 def _normalized_relative(path):
+    # shortcut: matches copy-job outcomes by the path with every leading '/' dropped, the form
+    # uploadFile.start_output_copy_job keys a job by, so '//x' and '/x' outputs of one run that are both
+    # over the copy threshold share one job (#2126); key jobs and this match by
+    # er.output_file_record_path when that case has to work.
     return (path or "").lstrip("/")
 
 

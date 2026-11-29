@@ -327,3 +327,70 @@ class TestTheExecutionViewJoinsTheRecordedPath:
         result = le._enrich_output_files_with_asset_versions(
             rows, "E1", {"outputLocationType": "asset", "outputDatabaseId": "db1", "outputAssetId": "A1"})
         assert [r["assetFileVersionId"] for r in result] == ["v-empty-segment", "v-root"]
+
+
+@pytest.mark.unit
+class TestALargeOutputOfTheEmptySegmentFile:
+    """An output over the copy threshold is handed to a copy job; the job is asked for the output's own path, and
+    finalize records the file and applies its deferred metadata there."""
+
+    def _ingest(self):
+        from backend.tests.copyEngineRouting import route_to_engine
+        from backend.tests.handlers.workflows import test_processOutput_large_output_ingestion as large
+        listing = {"Contents": [{"Key": FILES_PREFIX + "/big.e57", "Size": 3 * large.GIB}]}
+        md_listing = {"Contents": [{"Key": METADATA_PREFIX + "/big.e57.metadata.json", "Size": 5}]}
+        sent = []
+
+        def ingest(payload):
+            files = json.loads(payload["body"])["files"]
+            sent.extend(f["relativeKey"] for f in files)
+            return {"Payload": MagicMock(read=lambda: json.dumps({"statusCode": 200, "body": json.dumps({
+                "overallSuccess": True, "fileResults": [
+                    {"relativeKey": f["relativeKey"], "success": True, "largeFileAsynchronousHandling": True,
+                     "ingestionJobId": "E1#abc"} for f in files]})}).encode("utf-8"))}
+
+        with patch.object(po, "lookup_existing_asset", return_value={
+                "databaseId": "db1", "assetId": "A1", "bucketId": "b1", "assetLocation": {"Key": LOCATION}}), \
+                patch.object(po, "get_default_bucket_details", return_value={
+                    "bucketId": "b1", "bucketName": ASSET_BUCKET, "baseAssetsPrefix": ""}), \
+                patch.object(po, "_fetch_execution_logs", return_value=("", "")), \
+                patch.object(po, "verify_get_path_objects",
+                             side_effect=lambda _b, prefix: md_listing if prefix == METADATA_PREFIX else listing), \
+                patch.object(po, "create_external_upload_record", return_value="upl-1"), \
+                patch.object(po, "_stamp_output_objects", return_value=True), \
+                patch.object(po, "_lambda_file_ingestion", side_effect=ingest), \
+                patch.object(po, "process_metadata_file", return_value=large.APPLIED) as metadata, \
+                patch.object(po, "record_execution_outputs"), \
+                route_to_engine(po, MagicMock()), \
+                patch.object(po, "_mark_ingesting", return_value=True), \
+                patch.object(po.loc, "record_batch"), \
+                patch.object(po, "s3c") as s3:
+            po.lambda_handler(_event(outputAssetId="A1", filesPathKey=FILES_PREFIX, metadataPathKey=METADATA_PREFIX,
+                                     awaitOutputIngestion=True), MagicMock())
+        return sent, json.loads(s3.put_object.call_args.kwargs["Body"]), metadata
+
+    def test_the_copy_job_is_asked_for_the_outputs_own_path(self):
+        sent, state, metadata = self._ingest()
+        assert sent == ["//big.e57"]
+        assert po.object_key_for_request(LOCATION, sent[0]) == "A1//big.e57"
+        assert state["pendingJobs"] == {"//big.e57": "E1#abc"}
+        assert [d["relativeFilePath"] for d in state["collectedOutputFiles"]] == ["//big.e57"]
+        # Its metadata waits for the copy, and names the same file
+        metadata.assert_not_called()
+        assert [(d["filePath"], d["type"]) for d in state["deferredMetadata"]] == [("//big.e57", "metadata")]
+
+    def test_finalize_records_the_file_and_its_metadata_at_its_own_path(self):
+        from backend.tests.handlers.workflows import test_processOutput_large_output_ingestion as large
+        state = large._state(
+            collectedOutputFiles=[{"fileType": "file", "relativeFilePath": "//big.e57",
+                                   "s3Key": FILES_PREFIX + "/big.e57"}],
+            pendingJobs={"//big.e57": "E1#abc"},
+            deferredMetadata=[{"key": METADATA_PREFIX + "/big.e57.metadata.json", "filePath": "//big.e57",
+                               "type": "metadata"}])
+        # The copy engine reports the job by the path it was keyed by (every leading '/' dropped)
+        result, (_e, _b, files, metadata_rows, _r, failures), metadata = large._finalize(
+            {"big.e57": {"status": "SUCCEEDED", "destVersionId": "v9"}}, state=state)
+        assert result["failedFiles"] == 0 and failures == []
+        assert [(f["relativeFilePath"], f.get("ingestionStatus")) for f in files] == [("//big.e57", "SUCCEEDED")]
+        assert metadata.call_args.args[5] == "//big.e57"
+        assert {r["targetFilePath"] for r in metadata_rows} == {"//big.e57"}
