@@ -156,7 +156,9 @@ class TestTheDatabaseRules:
         m.create_new_database = MagicMock(return_value=None)
         _handle(m, "teamNew/asset9/model.glb")
         assert _requests(create_asset) == [("teamNew", "asset9", None)]
-        assert all(c.args[0] != "databaseSync" for c in m._log_sync.call_args_list)
+        # The asset's own audit record is written; the database the other write created gets none here.
+        actions = [c.args[0] for c in m._log_sync.call_args_list]
+        assert "assetSync" in actions and "databaseSync" not in actions
 
     def test_a_key_directly_in_a_database_folder_names_no_asset(self, monkeypatch,
                                                               _restore_module_attrs):  # noqa: F811
