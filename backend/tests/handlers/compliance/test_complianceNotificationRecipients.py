@@ -124,7 +124,8 @@ class TestComplianceNoticesCheckEachSubscriber:
         NOTICES[notice]()
 
         assert sns.published == []
-        assert [read for read in dynamo.reads if read[0] == "get_item"] == []
+        # Only the asset read: no subscription, user or role read.
+        assert dynamo.reads == [("query", notifications.asset_table_name)]
 
     def test_archived_or_missing_asset_gets_no_notice(self, notice, monkeypatch):
         """Control: the live-partition read finds no row for an archived (moved) or deleted asset."""
