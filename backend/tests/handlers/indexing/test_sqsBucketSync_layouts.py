@@ -124,6 +124,18 @@ class TestTheDatabaseRules:
         assert (body["reason"], body["key"]) == ("databaseOnOtherBucket", "teamOther/asset9/model.glb")
         assert _requests(create_asset) == [] and _history_rows(m) == [] and _sns_records(m) == []
 
+    @pytest.mark.parametrize("folder", ["previews", "pipelines", "temp-uploads", "workspace"])
+    def test_a_reserved_folder_name_in_lowercase_is_vams_data_and_skipped(self, folder, monkeypatch,
+                                                                         _restore_module_attrs):  # noqa: F811
+        # VAMS writes there itself (asset previews at previews/{databaseId}/{assetId}/, pipeline outputs), so
+        # the folder is never read as a database and nothing goes to the rejected-record queue.
+        m = _load()
+        _, create_asset = _layout(m, [], monkeypatch, _restore_module_attrs)
+        m.RESERVED_S3_PREFIX_FOLDERS = _restore_module_attrs["RESERVED_S3_PREFIX_FOLDERS"]
+        _handle(m, f"{folder}/teamA/asset9/model.glb")
+        assert _rejections(m) == [] and _requests(create_asset) == []
+        m.create_new_database.assert_not_called()
+
     @pytest.mark.parametrize("folder, reason", [
         ("ab", "invalidDatabaseId"),
         ("bad.db", "invalidDatabaseId"),
