@@ -28,10 +28,13 @@ import {
 } from "../support/templateSynth";
 
 /**
- * Before it publishes, the sendEmail function reads the asset's subscription row and each
- * subscriber's user record, and removes the topic subscriptions of a subscriber who may no longer
- * view the asset. The grants for that are asserted on the synthesized role: the two SNS actions on
- * this deployment's per-asset topics only, and read-only access to the two tables.
+ * Before they publish to an asset's topic, the sendEmail function and the compliance functions that
+ * send notifications read the asset's subscription row and each subscriber's user record, and remove
+ * the topic subscriptions of a subscriber who may no longer view the asset
+ * (common/notificationRecipients.py). The grants for that are asserted on the synthesized roles: the
+ * two SNS actions on this deployment's per-asset topics only, and read-only access to the two tables.
+ * The compliance functions' table grants are derived from their code in
+ * complianceLambdaTableGrants.test.ts.
  *
  * Statements are collected from both AWS::IAM::Policy and AWS::IAM::ManagedPolicy (CDK spills into a
  * managed policy near the inline size limit).
@@ -144,10 +147,26 @@ describe("sendEmail grants for the subscriber check", () => {
 });
 
 /**
- * The same grants in the whole app, synthesized with CDK Nag as bin/infra.ts does, in the hardened
- * commercial cell (KMS key, global VPC for all Lambdas), GovCloud and the EU Sovereign Cloud: each cell
- * names its own partition and Region in the topic ARN. CI's synth job covers the default cell.
+ * The same SNS grants in the whole app, synthesized with CDK Nag as bin/infra.ts does, in the hardened
+ * commercial cell (KMS key, global VPC for all Lambdas), GovCloud and the EU Sovereign Cloud, on every
+ * function that publishes to the asset topics: each cell names its own partition and Region in the
+ * topic ARN, and CDK Nag reports no error on those functions. CI's synth job covers the default cell.
  */
+const PUBLISHERS: Array<[string, RegExp]> = [
+    ["handlers.sendEmail.sendEmail.lambda_handler", /sendEmail/i],
+    ["handlers.compliance.complianceEvaluateService.lambda_handler", /complianceEvaluateService/i],
+    [
+        "handlers.compliance.complianceQuarantineService.lambda_handler",
+        /complianceQuarantineService/i,
+    ],
+    ["handlers.compliance.complianceCascadeExecutor.lambda_handler", /complianceCascadeExecutor/i],
+    ["handlers.compliance.complianceTrigger.lambda_handler", /complianceTrigger/i],
+    [
+        "handlers.compliance.complianceWorkflowCallback.lambda_handler",
+        /complianceWorkflowCallback/i,
+    ],
+];
+
 const cells: Array<[string, TemplateName, string, string, string, ((c: any) => void) | undefined]> =
     [
         [
@@ -166,36 +185,35 @@ const cells: Array<[string, TemplateName, string, string, string, ((c: any) => v
         ["EU Sovereign", "eusovereign", "aws-eusc", "eusc-de-east-1", "", undefined],
     ];
 
-describe("sendEmail subscriber-check grants across the configuration cells", () => {
+describe("asset-topic publisher grants across the configuration cells", () => {
     test.each(cells)("%s", (_label, template, partition, region, key, mutate) => {
         const synth = synthTemplate(
             template,
             mutate ? { mutate, mutateKey: key, nag: true } : { nag: true }
         );
-        // The restricted templates carry findings of their own elsewhere; none may be in this function.
+        // The restricted templates carry CDK Nag errors of their own elsewhere; none may be on a publisher.
         const errors = synth.errors
-            .filter((e) => /sendEmail/i.test(e.path))
+            .filter((e) => PUBLISHERS.some(([, pattern]) => pattern.test(e.path)))
             .map((e) => `${e.path}: ${e.message}`.slice(0, 160));
         expect(errors).toEqual([]);
 
-        const fn = lambdaByHandler(synth, "handlers.sendEmail.sendEmail.lambda_handler");
-        const snsStatements = statementsOf(synth, fn).filter((s) =>
-            actionsOf(s).some((a) => a.startsWith("sns:"))
-        );
-        const actions = snsStatements.flatMap(actionsOf);
-        expect(actions).toEqual(
-            expect.arrayContaining([
-                "sns:Publish",
-                "sns:ListSubscriptionsByTopic",
-                "sns:Unsubscribe",
-            ])
-        );
         const topicArn = new RegExp(
             `^arn:(\\$\\{AWS::Partition\\}|${partition}):sns:${region}:123456789012:AssetTopic\\*$`
         );
-        for (const statement of snsStatements) {
-            for (const resource of resourcesOf(statement)) {
-                expect(resource).toMatch(topicArn);
+        for (const [handler] of PUBLISHERS) {
+            const fn = lambdaByHandler(synth, handler);
+            const snsStatements = statementsOf(synth, fn).filter((s) =>
+                actionsOf(s).some((a) => a.startsWith("sns:"))
+            );
+            const actions = snsStatements.flatMap(actionsOf).filter((a) => a.startsWith("sns:"));
+            expect([handler, [...new Set(actions)].sort()]).toEqual([
+                handler,
+                ["sns:ListSubscriptionsByTopic", "sns:Publish", "sns:Unsubscribe"],
+            ]);
+            for (const statement of snsStatements) {
+                for (const resource of resourcesOf(statement)) {
+                    expect([handler, resource]).toEqual([handler, expect.stringMatching(topicArn)]);
+                }
             }
         }
     });

@@ -83,6 +83,17 @@ Probe records written before the marker existed carry no `[probe: ...]` segment.
 -   `object__type` `web` is written only by `POST /auth/routes`.
 -   An `object__type` `api` record whose event echo is the minimal `{"requestContext": {"authorizer": {"jwt": {"claims": {"sub": ...}}}}}` is a probe, because the API-level check on a real call echoes its request (`requestContext.requestId`, `requestContext.http`). Probes of templated routes also carry the `vams:any` path segment; probes of untemplated routes, such as `/database`, do not.
 -   Data-level denials carry the same minimal echo, so the echo identifies a probe only together with `object__type` `api`.
+-   A [notification recipient record](#notification-recipient-records) for the route check can carry the same minimal echo with `object__type` `api`; it also carries `recipientCheck`, which no probe record does.
+
+#### Notification Recipient Records
+
+Before a notification is published to an asset's topic (an asset change email, or a compliance quarantine or cascade notice), VAMS checks each subscriber who is a VAMS user against the asset's API route and the asset itself (see [Notification Subscriptions](./backend.md#notification-subscriptions)). Each refusal writes one record: the denial record a data-level check writes, with the subscriber as `user`, the refused check as `action` (`GET`) and `obj` (the route object or the asset record), and the payload key `"recipientCheck": "assetNotification"`. The subscriber made no request: the record's request fields belong to the function that sent the notification. An allowed subscriber writes no record.
+
+```text
+[AUTHORIZATION][authorized: False] [user: jane.smith] [roles: []] [mfaEnabled: True] {"action": "GET", "obj": {"object__type": "api", "route__path": "/database/db-123/assets/asset-456"}, "recipientCheck": "assetNotification", ...}
+```
+
+To leave these records out of a query for refused requests, read `recipientCheck` from the parsed payload. Do not match it as a bare substring: asset fields in `obj` are user-controlled.
 
 ### File Operation Events
 

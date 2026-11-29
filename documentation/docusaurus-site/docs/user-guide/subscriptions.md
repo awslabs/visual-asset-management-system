@@ -1,6 +1,6 @@
 # Subscriptions
 
-Subscriptions allow users to receive email notifications when changes occur to specific assets. When a subscribed asset is updated (for example, a new version is uploaded), all subscribers receive an email notification through Amazon Simple Notification Service (Amazon SNS).
+Subscriptions allow users to receive email notifications when changes occur to specific assets. When a subscribed asset is updated (for example, a new version is uploaded), each subscriber who can still open the asset receives an email notification through Amazon Simple Notification Service (Amazon SNS).
 
 ---
 
@@ -11,7 +11,11 @@ Subscriptions operate through the following mechanism:
 1. A user creates a subscription for an asset, specifying one or more subscriber user IDs or email addresses.
 2. VAMS creates an Amazon SNS topic for the asset (if one does not already exist) and subscribes each user's email address to the topic.
 3. Subscribers receive a confirmation email from Amazon SNS that they must confirm before receiving notifications.
-4. When the asset changes (for example, a new version is uploaded), Amazon SNS delivers an email notification to all confirmed subscribers.
+4. When the asset changes (for example, a new version is uploaded), VAMS checks that each subscriber can still open the asset and removes any who cannot from the asset's topic. Amazon SNS then delivers the email notification to the remaining confirmed subscribers. Compliance notifications for the asset (quarantine and cascades) are checked the same way.
+
+:::note[Who keeps receiving notifications]
+A subscriber whose roles no longer let them open the asset is removed from the asset's notification topic at the next notification and receives nothing; they stay listed on the subscription. Once they can open the asset again, they unsubscribe and subscribe again. Removal is by email address: an address shared with a removed subscriber (for example a shared mailbox) is removed for everyone on it. An email-only recipient with no VAMS user is not checked, and neither is a user who has never signed in to the web interface once all of their roles are removed. See [Subscription permissions](../concepts/subscriptions.md#subscription-permissions).
+:::
 
 :::tip[Confirm your subscription]
 After being added as a subscriber, check your email for a confirmation message from Amazon SNS. You must confirm the subscription before you will receive notifications.

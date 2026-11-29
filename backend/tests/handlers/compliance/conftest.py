@@ -65,13 +65,20 @@ import handlers.compliance.complianceNotifications as _notifications  # noqa: E4
 def notifications_aws():
     """Stub the notifications module's DynamoDB and SNS clients for every test in this directory, so a
     quarantine verdict or a cascade completion publishes to a mock rather than reaching AWS. Yields
-    the two mocks so a test can script the asset-topic lookup and assert on the publish."""
+    the two mocks so a test can script the asset-topic lookup and assert on the publish.
+
+    The subscriber check made before the publish (`clear_recipients`) is stubbed too, answering one
+    subscriber still notified, so a test of when a notification fires is not also a test of who may
+    receive it. `test_complianceNotificationRecipients.py` runs the real check."""
     dynamodb_client = MagicMock(name="notifications.dynamodb_client")
     dynamodb_client.query.return_value = {"Items": []}
     sns_client = MagicMock(name="notifications.sns_client")
+    clear_recipients = MagicMock(name="notifications.clear_recipients", return_value=1)
     with patch.object(_notifications, "dynamodb_client", dynamodb_client), \
-            patch.object(_notifications, "sns_client", sns_client):
-        yield types.SimpleNamespace(dynamodb_client=dynamodb_client, sns_client=sns_client)
+            patch.object(_notifications, "sns_client", sns_client), \
+            patch.object(_notifications, "clear_recipients", clear_recipients):
+        yield types.SimpleNamespace(dynamodb_client=dynamodb_client, sns_client=sns_client,
+                                    clear_recipients=clear_recipients)
 
 
 from common.compliance import databaseRetirement as _retirement  # noqa: E402

@@ -3,19 +3,29 @@
 
 """Each subscriber is checked against the asset when a change notification is sent.
 
-Before it publishes to the asset's topic, sendEmail reads the asset's subscription row and decides
-the asset GET object check as each subscriber who is a VAMS user (a user record or a role
-assignment). A subscriber the check refuses has their topic subscriptions removed (every page of
-ListSubscriptionsByTopic, the address matched without regard to case); the subscription row is not
-written. An address-only recipient is not checked. When the check cannot be completed, nothing is
-published for the change. Every behaviour case is paired with a positive control.
+Before it publishes to the asset's topic, sendEmail has the shared recipient check
+(`common/notificationRecipients.py`) read the asset's subscription row and decide, as each subscriber
+who is a VAMS user (a user record or a role assignment), both tiers of the asset GET: the API route
+and the asset object. A subscriber either check refuses has their topic subscriptions removed (every
+page of ListSubscriptionsByTopic, the address matched without regard to case); the subscription row
+is not written. An address-only recipient is not checked. When the check cannot be completed, nothing
+is published for the change. Every behaviour case is paired with a positive control.
+
+The harness patches the same fakes into sendEmail and the shared module, so each test reads the
+same whichever module makes a read.
 """
 
 import json
+import sys
 
 import pytest
+from botocore.exceptions import ClientError
 
 from backend.backend.handlers.sendEmail import sendEmail
+
+# The shared check, as sendEmail imports it (registered by tests/conftest.py). None on a build
+# without it: the tests then run against sendEmail alone and fail on behaviour.
+recipients = sys.modules.get("common.notificationRecipients")
 
 ASSET_ID = "turbine-blade"
 DATABASE_ID = "db1"
@@ -97,10 +107,12 @@ class FakeDynamo:
 class FakeSns:
     """A topic's subscriptions served in pages of `page_size`, with unsubscribe and publish recorded."""
 
-    def __init__(self, subscriptions, page_size=100, list_error=None):
+    def __init__(self, subscriptions, page_size=100, list_error=None, gone=()):
         self.subscriptions = subscriptions
         self.page_size = page_size
         self.list_error = list_error
+        # Subscriptions another send has already removed: Unsubscribe answers NotFound.
+        self.gone = set(gone)
         self.list_calls = []
         self.unsubscribed = []
         self.published = []
@@ -117,6 +129,9 @@ class FakeSns:
         return page
 
     def unsubscribe(self, **kwargs):
+        if kwargs["SubscriptionArn"] in self.gone:
+            raise ClientError({"Error": {"Code": "NotFound", "Message": "Subscription does not exist"}},
+                              "Unsubscribe")
         self.unsubscribed.append(kwargs["SubscriptionArn"])
 
     def publish(self, **kwargs):
@@ -129,18 +144,29 @@ def _subscription(n, endpoint):
             "TopicArn": TOPIC_ARN}
 
 
-def _install(monkeypatch, dynamo, sns, allowed, unavailable=()):
-    """Patch the clients and the engine. `allowed` holds the users whose asset GET passes;
-    `unavailable` the users whose policy could not be built. Returns the recorded checks."""
-    checks = []
+class Checks(list):
+    """The checks the fake engine was asked, with the audit records written beside them."""
+    audit = None
+
+
+def _install(monkeypatch, dynamo, sns, allowed, unavailable=(), route_denied=()):
+    """Patch the clients and the engine. `allowed` holds the users whose checks pass;
+    `route_denied` the users of those refused the API route check only; `unavailable` the users
+    whose policy could not be built. Returns the recorded checks and the audit records written."""
+    checks = Checks()
+    audit = []
 
     class FakeEnforcer:
         def __init__(self, claims_and_roles):
             self.user_id = claims_and_roles["tokens"][0]
             self.mfa_enabled = claims_and_roles["mfaEnabled"]
+            # The shared check calls the engine directly; a build without it calls enforce().
+            self.service_object = self
 
         def enforce(self, obj, act):
             checks.append((self.user_id, obj, act, self.mfa_enabled))
+            if obj.get("object__type") == "api" and self.user_id in route_denied:
+                return False
             return self.user_id in allowed
 
         def policy_unavailable(self):
@@ -150,14 +176,25 @@ def _install(monkeypatch, dynamo, sns, allowed, unavailable=()):
         cross_call = event["lambdaCrossCall"]
         return {"tokens": [cross_call["userName"]], "roles": [], "mfaEnabled": cross_call["mfaEnabled"]}
 
+    def record_audit(claims_and_roles, authorized, custom_data=None):
+        audit.append((claims_and_roles["tokens"][0], authorized, custom_data))
+
     monkeypatch.setattr(sendEmail, "dynamodb_client", dynamo)
     monkeypatch.setattr(sendEmail, "sns_client", sns)
-    # raising=False: the same test runs against a build without the check and fails on behaviour.
-    monkeypatch.setattr(sendEmail, "CasbinEnforcer", FakeEnforcer, raising=False)
-    monkeypatch.setattr(sendEmail, "request_to_claims", fake_request_to_claims, raising=False)
+    # raising=False: the same test runs against a build whose check lives elsewhere and fails on
+    # behaviour, not on a missing name.
+    modules = [sendEmail] + ([recipients] if recipients is not None else [])
+    for module in modules:
+        monkeypatch.setattr(module, "dynamodb_client", dynamo, raising=False)
+        monkeypatch.setattr(module, "sns_client", sns, raising=False)
+        monkeypatch.setattr(module, "CasbinEnforcer", FakeEnforcer, raising=False)
+        monkeypatch.setattr(module, "request_to_claims", fake_request_to_claims, raising=False)
+        monkeypatch.setattr(module, "log_authorization", record_audit, raising=False)
     for name, value in (("asset_table_name", ASSET_TABLE), ("subscription_table_name", SUBSCRIPTION_TABLE),
                         ("user_table_name", USER_TABLE), ("user_roles_table_name", USER_ROLES_TABLE)):
-        monkeypatch.setattr(sendEmail, name, value, raising=False)
+        for module in modules:
+            monkeypatch.setattr(module, name, value, raising=False)
+    checks.audit = audit
     return checks
 
 
@@ -189,8 +226,9 @@ class TestAllowedSubscribersAreNotified:
 
         _send()
 
-        assert len(checks) == 1
-        user_id, obj, act, mfa_enabled = checks[0]
+        object_checks = [check for check in checks if check[1]["object__type"] == "asset"]
+        assert len(object_checks) == 1
+        user_id, obj, act, mfa_enabled = object_checks[0]
         assert (user_id, act) == ("alice", "GET")
         assert obj["object__type"] == "asset"
         # The fields a constraint reads come from the stored row, not from the event.
@@ -369,3 +407,100 @@ class TestCheckErrorHoldsTheNotification:
 
         assert response["statusCode"] == 500
         assert sns.published == []
+
+
+@pytest.mark.unit
+class TestBothTiersOfTheAssetGet:
+    """"Can view the asset" is both checks every asset route makes: the API route and the object."""
+
+    def test_route_check_is_the_asset_route_as_the_subscriber(self, monkeypatch):
+        dynamo = FakeDynamo(["alice"], profiles={"alice": "alice@example.com"})
+        sns = FakeSns([_subscription(1, "alice@example.com")])
+        checks = _install(monkeypatch, dynamo, sns, allowed={"alice"})
+
+        _send()
+
+        route_checks = [check for check in checks if check[1]["object__type"] == "api"]
+        assert [(c[0], c[1], c[2]) for c in route_checks] == [
+            ("alice", {"object__type": "api", "route__path": f"/database/{DATABASE_ID}/assets/{ASSET_ID}"},
+             "GET")]
+
+    def test_subscriber_refused_the_route_is_removed(self, monkeypatch):
+        # The object check alone passes (a role granting the asset object but not the asset route).
+        dynamo = FakeDynamo(["alice", "carol"], profiles={"alice": "a@example.com", "carol": "c@example.com"})
+        sns = FakeSns([_subscription(1, "a@example.com"), _subscription(2, "c@example.com")])
+        _install(monkeypatch, dynamo, sns, allowed={"alice", "carol"}, route_denied={"carol"})
+
+        response = _send()
+
+        assert sns.unsubscribed == [_sub_arn(2)]
+        assert response["statusCode"] == 200
+        assert len(sns.published) == 1, "the subscriber who passes both checks is still notified"
+
+    def test_subscriber_passing_both_checks_is_kept(self, monkeypatch):
+        """Positive control for the route check: it does not refuse everyone."""
+        dynamo = FakeDynamo(["alice", "carol"], profiles={"alice": "a@example.com", "carol": "c@example.com"})
+        sns = FakeSns([_subscription(1, "a@example.com"), _subscription(2, "c@example.com")])
+        _install(monkeypatch, dynamo, sns, allowed={"alice", "carol"})
+
+        _send()
+
+        assert sns.unsubscribed == []
+        assert len(sns.published) == 1
+
+
+@pytest.mark.unit
+class TestConcurrentRemoval:
+    def test_subscription_already_removed_counts_as_removed(self, monkeypatch):
+        # Another send listed the same subscription and removed it first.
+        dynamo = FakeDynamo(["alice", "bob"], profiles={"alice": "a@example.com", "bob": "b@example.com"})
+        sns = FakeSns([_subscription(1, "a@example.com"), _subscription(2, "b@example.com")],
+                      gone={_sub_arn(2)})
+        _install(monkeypatch, dynamo, sns, allowed={"alice"})
+
+        response = _send()
+
+        assert response["statusCode"] == 200
+        assert len(sns.published) == 1, "the allowed subscriber is still notified"
+
+    def test_other_unsubscribe_errors_still_hold_the_publish(self, monkeypatch):
+        """Control: only NotFound is taken as done."""
+        dynamo = FakeDynamo(["alice", "bob"], profiles={"alice": "a@example.com", "bob": "b@example.com"})
+        sns = FakeSns([_subscription(1, "a@example.com"), _subscription(2, "b@example.com")])
+
+        def throttled(**kwargs):
+            raise ClientError({"Error": {"Code": "Throttled", "Message": "Rate exceeded"}}, "Unsubscribe")
+
+        sns.unsubscribe = throttled
+        _install(monkeypatch, dynamo, sns, allowed={"alice"})
+
+        response = _send()
+
+        assert response["statusCode"] == 500
+        assert sns.published == []
+
+
+@pytest.mark.unit
+class TestRefusalAuditRecord:
+    def test_refusal_is_recorded_once_and_marked_as_the_recipient_check(self, monkeypatch):
+        dynamo = FakeDynamo(["alice", "bob"], profiles={"alice": "a@example.com", "bob": "b@example.com"})
+        sns = FakeSns([_subscription(1, "a@example.com"), _subscription(2, "b@example.com")])
+        checks = _install(monkeypatch, dynamo, sns, allowed={"alice"})
+
+        _send()
+
+        assert [(user, authorized) for user, authorized, _data in checks.audit] == [("bob", False)]
+        record = checks.audit[0][2]
+        assert record["recipientCheck"] == "assetNotification"
+        assert record["action"] == "GET"
+        assert record["obj"]["object__type"] in ("api", "asset")
+
+    def test_allowed_subscribers_write_no_record(self, monkeypatch):
+        """Control: the marker is on refusals only, as data-level checks record refusals only."""
+        dynamo = FakeDynamo(["alice"], profiles={"alice": "a@example.com"})
+        sns = FakeSns([_subscription(1, "a@example.com")])
+        checks = _install(monkeypatch, dynamo, sns, allowed={"alice"})
+
+        _send()
+
+        assert checks.audit == []

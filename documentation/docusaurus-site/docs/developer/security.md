@@ -244,7 +244,7 @@ Both tiers evaluate the **caller** against an **object**. Where a handler accept
 
 Recipient lists of arbitrary addresses are authored in one place — the administrative Subscription Management page, reachable only by a role granted the `/auth/subscriptions` `web` route, which the seeded `admin` role has and no shipped role template grants. The self-subscribe toggle on an asset submits the caller's own identifier only, while the API route places no such restriction on a role that holds it. See [Notification Subscriptions](./backend.md#notification-subscriptions) for the resolution order and the storage shape.
 
-When a notification is sent, the notification handler decides the asset `GET` check as each subscriber who is a VAMS user and removes one it refuses from the asset's topic before it publishes. An address-only recipient has no identity in the model and is not checked.
+When a notification is sent (an asset change email or a compliance notification), the publisher decides both tiers of the asset `GET` as each subscriber who is a VAMS user (the asset's API route and the asset object) and removes one either tier refuses from the asset's topic before it publishes. An address-only recipient has no identity in the model and is not checked. Each refusal is recorded in the authorization audit log under the subscriber's ID, although the subscriber made no request; the record carries `recipientCheck`, so a query for refused requests can leave it out (see [Notification recipient records](./audit-logging.md#notification-recipient-records)).
 
 ## Related topics
 
