@@ -1606,7 +1606,9 @@ def delete_file_metadata_on_s3_delete(database_id: str, asset_id: str, relative_
     Args:
         database_id: The database ID
         asset_id: The asset ID
-        relative_file_path: The relative file path (without asset base prefix)
+        relative_file_path: The path the file is listed at (`relative_path_for_key`). A `/` is added
+            when it has none, and repeated leading slashes are kept, so `//x` (the key with an empty
+            segment after the location) is not `/x` (#1977, #2127)
     """
     try:
         # Skip if relative path is empty
@@ -1619,10 +1621,12 @@ def delete_file_metadata_on_s3_delete(database_id: str, asset_id: str, relative_
             logger.info(f"Skipping metadata deletion for folder: {relative_file_path}")
             return
 
-        # Construct the composite key for new metadata tables. Metadata and
-        # attribute rows key file paths asset-relative with exactly one leading
-        # slash (see backend Rule 13): {databaseId}:{assetId}:/{relative_file_path}
-        relative_file_path = "/" + relative_file_path.lstrip("/")
+        # Metadata and attribute rows are keyed by the path the file is listed at,
+        # {databaseId}:{assetId}:{path}, as metadataService.file_record_path and
+        # assetFiles.delete_files_metadata key them: a '/' is added only when there is
+        # none, so '//x' stays '//x' and never names the rows of '/x'.
+        if not relative_file_path.startswith("/"):
+            relative_file_path = "/" + relative_file_path
         composite_key = f"{database_id}:{asset_id}:{relative_file_path}"
         
         deleted_metadata_count = 0
