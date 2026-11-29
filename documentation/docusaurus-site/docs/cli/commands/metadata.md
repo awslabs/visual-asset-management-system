@@ -15,7 +15,7 @@ All metadata operations share a consistent request format and bulk semantics acr
 
 -   **List** commands return the complete metadata set as a `metadata` array.
 -   **Update** commands accept a `metadata` array wrapped in a JSON object and run as a bulk upsert or full replace.
--   **Delete** commands accept a `metadataKeys` array wrapped in a JSON object.
+-   **Delete** commands accept a `metadataKeys` array wrapped in a JSON object. A delete command exits non-zero when any key could not be deleted (for example a key that does not exist), so a script can detect a partial or total failure. The output is the same as before: with `--json-output` the body is the API response, whose `failureCount` and `failedItems` name each failed key, and the success banner is left out when any key failed.
 
 Update operations support two modes via `--update-type`:
 
