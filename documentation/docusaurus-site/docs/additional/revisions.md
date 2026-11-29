@@ -789,7 +789,6 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 
 **Known issues:**
 
--   **Comment and subscription routes** — These routes find an asset by its ID alone, so an asset ID that is live in two databases is refused on them, except `GET /subscriptions`, which leaves that asset's subscriptions out of its list. (issue #605)
 -   Natural-language search evaluates at most 100 candidates per vector query (the DynamoDB `SearchVectors` `TopK` ceiling) and has no cursor; the response reports `truncated` when a whole-file window filled and the `segments:window_full` warning when only a segment window did. (issue #316)
 -   Amazon Bedrock calls from Lambda functions use standard (non-FIPS) endpoints even when `app.useFips` is true. (issue #316)
 -   Vector search is supported only in the commercial and AWS GovCloud (US) partitions; configuration validation refuses `app.vectorSearch.enabled` elsewhere (DynamoDB vector search is not offered in the AWS European Sovereign Cloud). (issue #316)
@@ -811,6 +810,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   A file version that a newer version replaces before bucket sync processes its upload event has no change source in the file's version history, although its Amazon S3 metadata records one.
 -   Auxiliary-bucket versions hidden by permanent deletes on earlier releases, and staged export payloads under `assetExports/`, are not expired automatically.
 -   Staged upload copies that earlier releases left under `temp-uploads/` in the asset buckets are not removed; a lifecycle rule on that prefix that expires noncurrent versions reclaims the storage.
+-   An asset version revert with **Revert Metadata and Attributes** (`revertMetadata`) deletes the file metadata and attributes of every file of the asset before it writes the version's, so a current file that the version does not include, or that the revert skips, loses its file metadata and attributes. The behaviour is unchanged since 2.4.0.
 -   Build- and test-time dependencies that a package update alone does not fix: `braces`, `micromatch` and `postcss-selector-parser` 6.x through `tailwindcss` 3 (`web/`), `@typescript-eslint` 5 (root) and `cssnano` 6 in `@docusaurus/core` 3.10.2 (documentation site); `katex` 0.16 through `mermaid` 11 (documentation site); and `sprintf-js` 1.0.3 through `babel-jest` (`web/` tests) and `elliptic` through `vite-plugin-node-polyfills` (`web/`), which have no patched release. (issue #486)
 -   The documentation site lockfile keeps `http-cache-semantics` 4.2.0 (GHSA-ch52-4w7c-c8xp; its advisory names no patched version, and the 4.3.0 release of 2026-10-04 is younger than the repository's 7-day dependency intake floor) and `braces` 3.0.3 (GHSA-vfj7-8cjw-p6xm; no patched release). Both are build-time only. (issue #405)
 
