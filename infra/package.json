@@ -52,7 +52,10 @@
         "@istanbuljs/load-nyc-config": {
             "js-yaml": "^4.2.0"
         },
-        "minimatch@>=7.0.0 <11.0.1": "^11.0.9"
+        "minimatch@>=7.0.0 <11.0.1": "^11.0.9",
+        "test-exclude": {
+            "glob": "^13.0.7"
+        }
     },
     "optionalDependencies": {
         "@esbuild/darwin-arm64": "^0.28.2",
