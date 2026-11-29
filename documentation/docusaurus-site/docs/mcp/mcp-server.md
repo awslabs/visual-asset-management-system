@@ -177,6 +177,22 @@ The server registers each tool in one of three tiers (see [Tool tiers and annota
 
 File uploads, sync, and user, role and constraint administration have no tools. They stay in the [VAMS CLI](../cli/getting-started.md), and the server's instructions tell the agent to leave them to you. With both gates on, the server registers 148 core tools, and 191 with the EDH Workstations add-on; the four opt-in audit tools are additional. [Tool sets](#tool-sets) select fewer.
 
+### Pipeline and workflow write tools
+
+These nine tools belong to the `admin` [tool set](#tool-sets). The write tools need `VAMS_ENABLE_WRITES=true`, and the two unarchive tools also need `VAMS_ENABLE_DESTRUCTIVE=true`. They take the API's own JSON shape in `body`: read an existing pipeline, template or workflow first, copy it, and change what you need. The save result carries `warnings`, which the agent passes on to you; saving a pipeline also redeploys the workflows that reference it. The pipeline and workflow reads (`list_pipelines`, `get_pipeline`, `list_workflows`, `get_workflow` and the template and trigger reads) are in the table above.
+
+| Tool                               | Tier        | What it does                                                                                                                                                                    | Parameters                                                                                        |
+| ---------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `create_pipeline`                  | Write       | Creates a pipeline in a database from a full definition (`pipelineId`, `pipelineName`, `executionConfig`, `systemConfig`). The result carries save `warnings` the agent relays. | `database_id` (required), `body` (required)                                                       |
+| `create_pipeline_template`         | Write       | Adds a configuration template (`templateId`, `templateName`, `configFormat`, `configBody`, optional `inputInstructions`, `tagSchema` and `overrides`) to a pipeline.            | `database_id` (required), `pipeline_id` (required), `body` (required)                             |
+| `create_workflow`                  | Write       | Creates a workflow from pipelines.                                                                                                                                              | `database_id` (required), `body` (required)                                                       |
+| `set_pipeline_template_tag_schema` | Write       | Replaces the whole tag schema of a pipeline template with `fields`.                                                                                                             | `database_id` (required), `pipeline_id` (required), `template_id` (required), `fields` (required) |
+| `update_pipeline`                  | Write       | Changes a pipeline; only the fields in `body` change. A system pipeline accepts only `enabled` and its templates' `configBody`, `tagSchema` and `webFormJson`.                  | `database_id` (required), `pipeline_id` (required), `body` (required)                             |
+| `update_pipeline_template`         | Write       | Changes a pipeline template; only the fields in `body` change.                                                                                                                  | `database_id` (required), `pipeline_id` (required), `template_id` (required), `body` (required)   |
+| `update_workflow`                  | Write       | Changes a workflow; only the fields in `body` change. A system workflow accepts only its toggles.                                                                               | `database_id` (required), `workflow_id` (required), `body` (required)                             |
+| `unarchive_pipeline`               | Destructive | Restores an archived pipeline, enabled unless `keep_disabled` is set (archiving also disables it).                                                                              | `database_id` (required), `pipeline_id` (required), `keep_disabled`                               |
+| `unarchive_workflow`               | Destructive | Restores an archived workflow, enabled unless `keep_disabled` is set (archiving also disables it).                                                                              | `database_id` (required), `workflow_id` (required), `keep_disabled`                               |
+
 ## Configure
 
 The server is configured only through environment variables in the client's `env` block. It reads no `.env` file. None is required.
@@ -237,7 +253,7 @@ A result carries `queryId`, `status`, `statistics` and `warnings`. `truncated` a
 
 ### Add-on tools
 
-The tools of an optional add-on are registered only when the deployment enables that add-on. The server reads the deployment's feature switches from the profile's last sign-in, once, when it starts. After an administrator enables an add-on, sign in again with `vamscli auth login` and restart the server in the client to see its tools. See [Add-ons](../developer/addons-overview.md).
+The tools of an optional add-on are registered only when the deployment enables that add-on. The server reads the deployment's feature switches from the profile's last sign-in, once, when it starts. After an administrator enables an add-on, sign in again with `vamscli auth login` and restart the server in the client to see its tools. Each add-on's documentation lists its tools with their tiers and parameters. See [Add-ons](../developer/addons-overview.md).
 
 ## Check that it works
 

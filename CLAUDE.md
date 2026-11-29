@@ -17,7 +17,7 @@ VAMS is an AWS-native Visual Asset Management System for managing, visualizing, 
 
 VAMS version: see `infra/config/config.ts` and `tools/VamsCLI/vamscli/version.py`. Python 3.12 (Lambda), 3.13+ (dev). Node 22.x (Lambda). npm `>=11.10.0 <12` (11.10.0 adds min-release-age support; npm 12 skips dependency install scripts that no `allowScripts` entry approves, so `engines.npm` and `engine-strict` refuse it). React 18.3 (Vite build). Pydantic **1.10.13 (v1, NOT v2)** — uses `@root_validator`, `@validator`, `class Config`. CDK: `aws-cdk-lib`.
 
-**Rolling the VAMS version** — the version string is duplicated across seven files; update all of them together in the same change:
+**Rolling the VAMS version** — the version string is duplicated across eight files; update all of them together in the same change:
 
 1. Root `package.json` (`"version"` field)
 2. Root `package-lock.json` (both `project-root` `"version"` fields: top-level and `packages[""]`)
@@ -26,6 +26,7 @@ VAMS version: see `infra/config/config.ts` and `tools/VamsCLI/vamscli/version.py
 5. `tools/VamsCLI/tests/test_log_redaction.py` (the `vamscli/X.Y.Z` User-Agent fixture value and its assertion)
 6. `tools/VamsMCP/pyproject.toml` (`[project]` `version`)
 7. `tools/VamsMCP/vams_mcp/__init__.py` (`__version__` — what the running MCP server reports; Pattern 7 rule 6)
+8. `documentation/VAMS_API.yaml` (`info.version`; `infra/test/config/vamsVersionSync.test.ts` checks it)
 
 The sub-package `package.json`/`package-lock.json` files under `infra/`, `web/`, and `documentation/docusaurus-site/` carry their own versions and are not part of the roll, nor are third-party pins that happen to share the digits (`urllib3`, `pdal`, `cadquery`). Each release also gets a new `## [X.Y.Z] (YYYY-MM-DD)` section at the top of `CHANGELOG.md` and a matching row plus `### X.Y.Z` section in `documentation/docusaurus-site/docs/additional/revisions.md`.
 

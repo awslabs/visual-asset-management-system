@@ -509,6 +509,8 @@ VAMS generates a dynamic Content Security Policy for the web application based o
 The suffix comes from the partition's Amazon S3 hostname in the service table. The source admits every service host under that suffix. Synthesis fails, naming the partition, if a table row does not have the shape `s3.{region}.<suffix>` or its suffix has fewer than two labels or is a bare public suffix such as `com`, so a bad row can never emit `https://*.com`. Only the commercial partition has been verified in a live browser; the other partitions are verified by synthesis-time tests of the emitted policy.
 
 Trade-off: in those four directives the policy admits every AWS service host in the partition, including a bucket or API in another account. The earlier rule already admitted any bucket in the deployment Region, including one in another account. `script-src`, `worker-src`, `object-src`, `style-src` and `font-src` do not carry the wildcard, so a page cannot load script from these hosts. Operators who added another Region's S3 host to `cspAdditionalConfig.json` can remove it.
+
+**Accepted behaviour.** The project accepts the wildcard in `connect-src` as documented here ([#1616](https://github.com/awslabs/visual-asset-management-system/issues/1616)). Before this change `connect-src` named one regional Amazon S3 host; it now admits every service host of the partition so that presigned URLs for a bucket in any Region work. The directive limits where a page may send requests. It does not decide what runs in the page, and `script-src` is pinned to hashes, so a script that was not part of the build cannot run to use it.
 :::
 
 :::note[Web workers]
