@@ -351,6 +351,20 @@ class TestUnsubscribingKeepsAnotherEntrysAddress:
         assert _subscribers(aws) == [BOB]
         assert _topic_endpoints() == [BOB]
 
+    def test_a_user_the_batch_read_left_unprocessed_is_read_again(self, aws, monkeypatch):
+        _subscribe_as("user-a", SHARED_MAILBOX)
+        _subscribe_as("user-b", SHARED_MAILBOX)
+        real = unsub_svc.batch_get_items
+
+        def batch_leaving_b_unprocessed(resource, table, keys, **kwargs):
+            rows, unresolved = real(resource, table, keys, **kwargs)
+            kept = [row for row in rows if row["userId"] != "user-b"]
+            return kept, unresolved + [{"userId": "user-b"}]
+
+        monkeypatch.setattr(unsub_svc, "batch_get_items", batch_leaving_b_unprocessed)
+        assert _unsubscribe_as("user-a")["statusCode"] == 200
+        assert _topic_endpoints() == [SHARED_MAILBOX]
+
     def test_the_other_entries_are_read_in_one_batch(self, aws, monkeypatch):
         _subscribe_as("user-a", SHARED_MAILBOX)
         _seed_row(aws, ["user-a"] + [f"user-{n}" for n in range(150)])
