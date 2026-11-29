@@ -2152,6 +2152,25 @@ const CORE_RULES: Rule[] = [
             'An asset bucket assetLayout (app.assetBuckets or an externalAssetBuckets entry) must be "{assetId}" or "{databaseId}/{assetId}". Fixed leading folders belong in baseAssetsPrefix.',
     },
     {
+        // config.ts validateAssetLayouts (#1979): "autoCreateAssets / autoCreateDatabases must be a boolean (true or
+        // false, not a string)". The form writes booleans; an imported configuration can carry a string.
+        id: "assetbucket-auto-create-boolean",
+        severity: "error",
+        fieldPaths: [
+            "app.assetBuckets.autoCreateAssets",
+            "app.assetBuckets.autoCreateDatabases",
+            "app.assetBuckets.externalAssetBuckets",
+        ],
+        appliesWhen: (c) =>
+            assetLayoutEntries(c).some((entry) =>
+                ["autoCreateAssets", "autoCreateDatabases"].some(
+                    (flag) => entry[flag] !== undefined && typeof entry[flag] !== "boolean"
+                )
+            ),
+        message:
+            "autoCreateAssets and autoCreateDatabases on an asset bucket (app.assetBuckets or an externalAssetBuckets entry) must be a boolean (true or false, not a string).",
+    },
+    {
         // config.ts validateAssetLayouts (#1979): "autoCreateDatabases is true, which needs ... assetLayout set to
         // "{databaseId}/{assetId}"".
         id: "assetbucket-auto-create-databases-layout",

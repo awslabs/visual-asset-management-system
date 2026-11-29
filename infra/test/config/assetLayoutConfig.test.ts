@@ -170,6 +170,51 @@ describe("ConfigBuilder mirror", () => {
         expect(ids).not.toContain("assetbucket-auto-create-databases-layout");
     });
 
+    test("a string auto-create flag is an error, as getConfig() refuses it", () => {
+        const cases: Array<[string, (config: ConfigShape) => void]> = [
+            [
+                "created bucket autoCreateAssets",
+                (c) => (c.app.assetBuckets.autoCreateAssets = "false"),
+            ],
+            [
+                "created bucket autoCreateDatabases",
+                (c) => (c.app.assetBuckets.autoCreateDatabases = "true"),
+            ],
+            [
+                "external autoCreateAssets",
+                (c) =>
+                    (c.app.assetBuckets.externalAssetBuckets = [
+                        entry({ autoCreateAssets: "false" }),
+                    ]),
+            ],
+            [
+                "external autoCreateDatabases",
+                (c) =>
+                    (c.app.assetBuckets.externalAssetBuckets = [
+                        entry({ autoCreateDatabases: "no" }),
+                    ]),
+            ],
+        ];
+        for (const [label, mutate] of cases) {
+            const config = makeDefaultConfig("commercial");
+            mutate(config);
+            expect([label, ruleIds(config)]).toEqual([
+                label,
+                expect.arrayContaining(["assetbucket-auto-create-boolean"]),
+            ]);
+            expect(() => Config.validateAssetLayouts(config.app.assetBuckets)).toThrow(
+                "must be a boolean"
+            );
+        }
+        // [control] booleans and an unset flag raise neither side.
+        const config = makeDefaultConfig("commercial");
+        config.app.assetBuckets.externalAssetBuckets = [
+            entry({ autoCreateAssets: false, autoCreateDatabases: false }),
+        ];
+        expect(ruleIds(config)).not.toContain("assetbucket-auto-create-boolean");
+        expect(() => Config.validateAssetLayouts(config.app.assetBuckets)).not.toThrow();
+    });
+
     test("an unknown layout and autoCreateDatabases without the layout are errors", () => {
         const config = makeDefaultConfig("commercial");
         config.app.assetBuckets.externalAssetBuckets = [entry({ assetLayout: "{databaseId}" })];
