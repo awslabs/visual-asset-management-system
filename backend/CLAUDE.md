@@ -755,6 +755,8 @@ def get_single_item(event, item_id):
 
 All response functions accept an optional `event=` parameter for audit logging.
 
+The asset history route (`assetHistory.py`) and the asset execution list and detail routes (`executionService.get_executions`) decide Tier 2 on `asset_authorization_object(..., include_archived=True)` before they answer 404, so a refused caller gets the same 403 for a missing asset as for an existing one.
+
 `models/common.py` also defines two `VAMSGeneralErrorResponse` subclasses for single-asset routes that
 decide Tier-2 before existence (the assetFiles, assetVersions and assetExportService
 `get_asset_with_permissions` helpers): `VAMSAuthorizationDeniedResponse` (refused) and
