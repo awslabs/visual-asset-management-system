@@ -15,7 +15,7 @@ All metadata operations share a consistent request format and bulk semantics acr
 
 -   **List** commands return the complete metadata set as a `metadata` array.
 -   **Update** commands accept a `metadata` array wrapped in a JSON object and run as a bulk upsert or full replace.
--   **Delete** commands accept a `metadataKeys` array wrapped in a JSON object. A delete command exits non-zero when any key could not be deleted (for example a key that does not exist), so a script can detect a partial or total failure. The output is the same as before: with `--json-output` the body is the API response, whose `failureCount` and `failedItems` name each failed key, and the success banner is left out when any key failed.
+-   **Delete** commands accept a `metadataKeys` array wrapped in a JSON object. A delete command exits non-zero when any key could not be deleted (for example a key that does not exist), so a script can detect a partial or total failure. With `--json-output` the body is the API response, whose `failureCount` and `failedItems` name each failed key. In text mode, when any key failed, the success banner is left out and a closing line counts the keys that could not be deleted.
 
 Update operations support two modes via `--update-type`:
 
@@ -436,6 +436,10 @@ vamscli metadata-schema create [OPTIONS]
 vamscli metadata-schema create -d my-database -e assetMetadata -n "Asset core fields" -f '[{"metadataFieldKeyName":"projectCode","metadataFieldValueType":"string","required":true}]'
 vamscli metadata-schema create -d my-database -e fileMetadata -n "File fields" -f ./file-fields.json --disabled
 ```
+
+:::note[Schema names are unique]
+A schema name is unique within its database and entity type. Creating a second schema with the same name, or renaming one to a name another schema of that database and entity type carries, fails with `A metadata schema with this name already exists for this database and entity type`.
+:::
 
 :::note[File type restriction]
 `--file-key-type-restriction` takes each extension with its leading dot (`.glb,.usd`) and is available for `fileMetadata` and `fileAttribute` schemas only; an entry without the dot, with a second dot or with a path separator is rejected with a `400`. The extension is read from the file's name, so a dot in a folder name is not an extension, and a file with no extension is validated only against schemas with no file type restriction. See [File type restriction matching](../../user-guide/metadata-management.md#file-type-restriction-matching).

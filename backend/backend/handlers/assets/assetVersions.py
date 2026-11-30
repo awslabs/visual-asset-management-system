@@ -1651,8 +1651,10 @@ def revert_asset_metadata_version(databaseId: str, assetId: str, target_assetVer
         
         logger.info(f"Found {len(target_metadata)} metadata/attribute items in version {target_assetVersionId}")
         
-        # 2. Delete ALL current metadata/attributes for this asset using GSI query
+        # 2. Delete the current metadata/attributes the restore replaces: the reverted files' rows
+        # and the asset-level record. A file the revert does not restore keeps its own rows.
         composite_key = f"{databaseId}:{assetId}"
+        row_path_prefix = f"{composite_key}:"
         logger.info(f"Starting deletion of current metadata/attributes for composite key: {composite_key}")
         
         # Delete from assetFileMetadataStorageTable using GSI query
@@ -1673,6 +1675,9 @@ def revert_asset_metadata_version(databaseId: str, assetId: str, target_assetVer
                 
                 for item in page_iterator.get('Items', []):
                     deserialized = {k: deserializer.deserialize(v) for k, v in item.items()}
+                    row_path = deserialized['databaseId:assetId:filePath'][len(row_path_prefix):]
+                    if row_path not in versioned_file_paths:
+                        continue
                     items_to_delete.append({
                         'DeleteRequest': {
                             'Key': {
@@ -1714,6 +1719,9 @@ def revert_asset_metadata_version(databaseId: str, assetId: str, target_assetVer
                 
                 for item in page_iterator.get('Items', []):
                     deserialized = {k: deserializer.deserialize(v) for k, v in item.items()}
+                    row_path = deserialized['databaseId:assetId:filePath'][len(row_path_prefix):]
+                    if row_path not in versioned_file_paths:
+                        continue
                     items_to_delete.append({
                         'DeleteRequest': {
                             'Key': {
