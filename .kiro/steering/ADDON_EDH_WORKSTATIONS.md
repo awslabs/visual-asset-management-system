@@ -32,15 +32,15 @@ This document covers the EDH Workstations add-on: GPU workstations (Amazon DCV d
 
 The add-on reaches core only through the add-on lane files each core steering document describes; core files name no add-on (`infra/test/addon/addonCoreSeparation.test.ts`). Each invariant below names the test that pins it.
 
-| Component     | Source                                                                                         | Tests                                                                         |
-| ------------- | ---------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| Backend       | `backend/backend/handlers/addon/edh/`, `backend/backend/models/addon/edh.py`                   | `backend/tests/handlers/addon/edh/`                                           |
-| CDK           | `infra/lib/nestedStacks/addon/edhWorkstations/`, `infra/config/addon/edhWorkstationsConfig.ts` | `infra/test/addon/edh/` (synth helpers in `support/edhSynth.ts`)              |
-| Build sources | `backendAddons/edh/` (`buildspec.yml`, `amiRecipes/<recipeId>/`)                               | `infra/test/addon/edh/edhAl2023Recipe.test.ts`, `edhIsaacSimRecipe.test.ts`   |
-| Web           | `web/src/addons/edh/`                                                                          | beside their sources; `web/e2e/edh.workstations.spec.ts`, `edh.admin.spec.ts` |
-| CLI           | `tools/VamsCLI/vamscli/commands/addon/edh.py`, `tools/VamsCLI/vamscli/utils/addon/edh_*.py`    | `tools/VamsCLI/tests/addon/`                                                  |
-| MCP           | `tools/VamsMCP/vams_mcp/addon_tools/edh.py`                                                    | `tools/VamsMCP/tests/addon/test_edh_tools.py`                                 |
-| Documentation | `documentation/docusaurus-site/docs/developer/edh-workstations/` (seven pages)                 | `infra/test/addon/edh/docs/`                                                  |
+| Component     | Source                                                                                                | Tests                                                                         |
+| ------------- | ----------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Backend       | `backend/backend/handlers/addon/edh/`, `backend/backend/models/addon/edh.py`                          | `backend/tests/handlers/addon/edh/`                                           |
+| CDK           | `infra/lib/nestedStacks/addon/edhWorkstations/`, `infra/config/addon/edhWorkstationsConfig.ts`        | `infra/test/addon/edh/` (synth helpers in `support/edhSynth.ts`)              |
+| Build sources | `backendAddons/edh/` (`buildspec.yml`, `amiRecipes/<recipeId>/`)                                      | `infra/test/addon/edh/edhAl2023Recipe.test.ts`, `edhIsaacSimRecipe.test.ts`   |
+| Web           | `web/src/addons/edh/`                                                                                 | beside their sources; `web/e2e/edh.workstations.spec.ts`, `edh.admin.spec.ts` |
+| CLI           | `tools/VamsCLI/vamscli/commands/addon/edh.py`, `tools/VamsCLI/vamscli/utils/addon/edh_*.py`           | `tools/VamsCLI/tests/addon/`                                                  |
+| MCP           | `tools/VamsMCP/vams_mcp/addon_tools/edh.py`                                                           | `tools/VamsMCP/tests/addon/test_edh_tools.py`                                 |
+| Documentation | `documentation/docusaurus-site/docs/developer/edh-workstations/` (seven pages and the MCP tools page) | `infra/test/addon/edh/docs/`                                                  |
 
 ---
 

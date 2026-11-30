@@ -1,3 +1,8 @@
+---
+inclusion: fileMatch
+fileMatchPattern: ["web/**"]
+---
+
 # VAMS Web Frontend Development Workflow & Rules
 
 This document provides comprehensive guidelines for developing and extending the VAMS web frontend application. Follow these rules to ensure consistency, quality, and maintainability across all frontend implementations.
@@ -174,7 +179,8 @@ web/
     constants/uploadLimits.ts
     hooks/                  # usePageTitle.ts, useThemeSettings.ts,
                             #   useAssetPageAccess.ts (may the caller open an assets/asset page),
-                            #   useWebRouteAllowed.ts (does the POST /auth/routes decision allow a path)
+                            #   useWebRouteAllowed.ts (does the POST /auth/routes decision allow a path),
+                            #   useToastFocusReturn.ts (focus back to the page as a focused toast leaves; see Rule 13)
     layout/
       navigationRegistry.ts # The one navigation registry: core + add-on + custom, side/profile placement
       Navigation.tsx        # Left sidebar navigation (side entries)
@@ -454,6 +460,8 @@ const canDelete = can("DELETE", "/workflows/executions/{executionId}/permanent")
 <Button disabled={!canDelete}>Permanent Delete</Button>;
 ```
 
+`useAllowedRoutes()` also returns `userId`, the user ID the API read the listing for (undefined while it loads and after a failed fetch). Every subscription route acts only for the signed-in user, so the asset page's Subscribe toggle (`components/asset/AssetDetailsPane.tsx`) sends that `userId` as its one subscriber and in its check, never a value from `localStorage`. It asks about the subscription only once the listing has named the user, and it is disabled with a reason when the listing named no user or does not grant the route the toggle would call (`POST /subscriptions` to subscribe, `DELETE /unsubscribe` to unsubscribe). A refused unsubscribe shows an error and the toggle stays Subscribed. `pages/Subscription/` has no route and no menu entry; its files and the APIService functions only it calls are unreferenced (mirrors `web/CLAUDE.md` 6.4).
+
 System records (`isSystem: true` on a pipeline or workflow) are graded from the record rather than the route: the Pipelines and Workflows pages show a **System** badge and open them in a **View** page where locked fields and steps are disabled and greyed, the pipeline drag handle is locked, a template allows only its config body, web form and tag schema, the trigger editor allows only Enabled, and a save sends only `{enabled}`. View replaces Edit in the actions menu and is open to any role that may read the record, so on a pipeline or workflow View page **Enabled** and **Update**/**Save** follow the record's `PUT` route: a role without it sees them disabled with `routeDisabledReason` ("Your role does not allow changing this pipeline." / "… this workflow."). Every other action the API would refuse stays listed, disabled with its reason from `features/orchestration/permissions/systemRecordReasons.ts`: **Archive** in the Pipelines and Workflows menus (`ContextMenu` `disabledReason`), **Create Template** and **Delete** on the Templates board, and **Add** and **Delete** in the trigger list (`DisabledReasonButton`). A run a system feature started (its server `triggerType` starts with `System-`) lists **Rerun** in the executions row menu disabled with `SYSTEM_RECORD_REASONS.rerunSystemRun`, since the rerun route refuses it. The route check runs first: an action the role may not call stays hidden whatever the record. A disabled control with a reason stays focusable (`aria-disabled`, not `disabled`), is announced with its reason (`aria-description`), and shows the reason on hover and focus (`DisabledReasonTooltip`, which opens above the control, stays inside the viewport at any width, and Escape dismisses); choosing it does nothing. This is presentation only; the backend guards in `common/workflows/systemRecords.py` enforce it (mirrors `web/CLAUDE.md` 6.4).
 
 ### **Rule 13: Toast Notifications (Orchestration Module)**
@@ -474,7 +482,11 @@ try {
 }
 ```
 
-Match the app's message convention: a short header naming the outcome (`"Archive failed"` / `"Pipeline archived"`, mirroring `"Search failed"` / `"Search cleared"`), with the entity name and backend message in the `description` — never the entity in the header. Never leave a mutation's `catch` as `console.error` only and never use `alert()`. Always confirm success when the surface disappears (a form that closes, a page that navigates away). Keep an inline message as well where it has context; the toast is additive. `toastErrorMessage(err)` normalizes an `Error`, a raw string, or a `{message|error|detail}` object instead of rendering `[object Object]`. The provider adds lifecycle safety over the search hook: timers cleared on unmount, identical repeats collapsed, stack capped at four, and z-index 4000 so a failure raised inside a dialog (z 3001) is not painted underneath it.
+Match the app's message convention: a short header naming the outcome (`"Archive failed"` / `"Pipeline archived"`, mirroring `"Search failed"` / `"Search cleared"`), with the entity name and backend message in the `description` — never the entity in the header. Never leave a mutation's `catch` as `console.error` only and never use `alert()`. Always confirm success when the surface disappears (a form that closes, a page that navigates away). Keep an inline message as well where it has context; the toast is additive. `toastErrorMessage(err)` normalizes an `Error`, a raw string, or a `{message|error|detail}` object instead of rendering `[object Object]`. The provider adds lifecycle safety over the search hook: timers cleared on unmount; identical repeats collapsed (`notify()` then returns the id of the toast on screen and starts no second timer, so a caller that dismisses by id still dismisses it); the stack capped at four, with the dropped toasts' timers cleared; and z-index 4000 on both renderers so a failure raised inside a dialog (z 3001) is not painted underneath it. `useToast()` outside a provider degrades to a logging no-op rather than throwing.
+
+**Announcement and focus (both renderers).** `ToastViewport` and the search `ToastManager` set `ariaRole` by type (`alert` for an error, `status` otherwise) and a `dismissLabel`. Cloudscape moves focus to an `alert` added while other toasts show, so both wrap the `Flashbar` with `hooks/useToastFocusReturn(ids)`, passing the ids they render. The hook notes the control focused before focus entered the stack and the id of the focused toast (Cloudscape's `data-itemid`). In the render where that id leaves `ids` (its timer, a caller's `dismiss`/`dismissAll`, the cap), it returns focus to the control, also while other toasts stay and while Cloudscape's exit animation keeps the node on the page; focus the user moved off the stack is left alone. A toast's own close button is left to Cloudscape, which moves focus to the next toast (with none left, to the page's first `h1`, which takes focus only if it is focusable); the control is kept, so focus returns to it when that next toast leaves. A new toast renderer does the same.
+
+The asset page's `StatusMessage` (`components/common/StatusMessage.tsx`) is a Cloudscape `Alert`, which is not a live region, so it wraps the message in a `LiveRegion` (assertive for an error) and names its close button; a message that asks the user to act is shown without `autoDismiss`.
 
 ### **Rule 14: Use Dual-Mode Auth Token Utilities**
 
@@ -1152,20 +1164,20 @@ cases to `renderCases` there; never start another spec or harness.
 
 ### **Map viewer layout spec**
 
-`viewers.cogmap.layout.spec.ts` lives in the `chromium` project, counts the frame's stripe pixels through
+`viewers.cogmap.layout.spec.ts` lives in the `chromium` project, measures the share of the frame's stripe-colour pixels through
 `support/rasterViewerFixtures.ts`, and skips with a reason when location services are off. It opens a raster in
 the GeoTIFF Map Viewer on the View File page and in the File Viewer modal (the File Manager's Visualize File
 eye) and checks it fills its frame at 390, 820 and 1280 px, and in fullscreen on the page: canvas equal to its
-column, map, list and the viewer's own map controls inside the frame, and none of the frame backdrop's stripe
-colours visible. A third case hides and shows a raster with its **Visible** switch (one name,
+column, map, list and the viewer's own map controls inside the frame, and the frame backdrop's stripe colours
+below a small share of the frame (a photograph can hold a stray pixel). A third case hides and shows a raster with its **Visible** switch (one name,
 `Show "<label>" on the map`, the checked state, Space, the status line, Zoom disabled while hidden). It waits on
 the picker's options and on the layout settling (two equal reads of the boxes, canvas equal to its column)
 rather than on fixed sleeps. It finds a `.tif` through the API and skips, with the reason, when the file is not a
 raster the viewer draws.
 
-| Helper (`support/rasterViewerFixtures.ts`) | Use for                                                                 |
-| ------------------------------------------ | ----------------------------------------------------------------------- |
-| `stripePixels(page, png)`                  | Count of the visualizer frame backdrop's stripe colours in a screenshot |
+| Helper (`support/rasterViewerFixtures.ts`) | Use for                                                                                                             |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `stripeShare(page, png)`                   | Share of a screenshot's pixels in the visualizer frame backdrop's stripe colours; compare with `STRIPE_SHARE_LIMIT` |
 
 | Variable                              | Effect                                                                                  |
 | ------------------------------------- | --------------------------------------------------------------------------------------- |

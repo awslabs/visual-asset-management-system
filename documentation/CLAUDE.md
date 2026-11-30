@@ -78,6 +78,7 @@ Follow AWS documentation standards:
     - `deployment/update-the-solution.md` (the "Update the solution" / migration guide)
     - `additional/revisions.md` (the document revision history)
     - `pipelines/migrating-pipelines-v25-to-v26.md` (the custom-pipeline porting guide)
+    - `pipelines/migrating-pipelines-v26-to-v27.md` (the custom-pipeline porting guide for v2.6 to v2.7)
 
     A new page of the same kind — any upgrade, migration, or version-history guide — is covered by that reasoning and belongs on this list; add it here when you create it. The test is whether the page's purpose is to get the reader **across** a version boundary. A page that merely mentions a feature which happens to be recent is not such a page.
 
