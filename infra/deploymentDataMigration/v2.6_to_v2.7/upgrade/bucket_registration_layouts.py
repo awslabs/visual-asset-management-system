@@ -6,8 +6,9 @@
 From v2.7 each asset bucket registration (a row of the S3 asset buckets table) stores the folder layout of its
 new assets, ``assetLayout``: ``{assetId}`` (an asset's folder is ``{baseAssetsPrefix}{assetId}/``, the only
 layout before v2.7) or ``{databaseId}/{assetId}``. The stored layout wins: the v2.7 deployment writes the
-configured layout only on a row it creates, and stamps ``{assetId}`` on a row that has none, which is every
-row an earlier version wrote. Every reader treats a row without the attribute as ``{assetId}`` too.
+configured layout only on a row it creates, and stamps ``{assetId}`` on a row that has none only when the row
+belongs to a registration its configuration lists. A retired row and a run-time row (``source`` ``runtime``)
+are not written and can stay without the attribute. Every reader treats a row without it as ``{assetId}``.
 
 This step is the operator's check of that guarantee, not a required action. It reports every registration with
 its stored layout and, in a real run, stamps ``{assetId}`` on each row that has none, with one ``UpdateItem``

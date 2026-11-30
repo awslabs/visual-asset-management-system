@@ -35,7 +35,7 @@
     "workflow_storage_table_name_v2": null,
 
     "_comment_bucket_layouts_step": "===== STEP: bucketRegistrationLayouts (runs after orphanedTriggers) =====",
-    "_comment_bucket_layouts": "From v2.7 each asset bucket registration stores the folder layout of its new assets (assetLayout): {assetId}, the only layout before v2.7, or {databaseId}/{assetId}. The v2.7 deployment keeps a stored layout and stamps {assetId} on every row that stores none, so this step is a check, not a required action. It reads the S3 asset buckets table (one paged Scan) and reports every registration with its stored layout; a real run stamps {assetId} on each row that stores none, with one UpdateItem conditional on the attribute still being absent. It moves no file and changes nothing else. One JSON line per registration goes to bucketRegistrationLayouts-<dry-run|execute>-report-<UTC time>.jsonl in bucket_registration_layouts_output_dir (default: the working directory). A repeat stamps nothing. WRITES BUCKET REGISTRATION ROWS, so the account-id confirmation applies. s3_asset_buckets_storage_table_name is resolved from the prefix; set it only to override it.",
+    "_comment_bucket_layouts": "From v2.7 each asset bucket registration stores the folder layout of its new assets (assetLayout): {assetId}, the only layout before v2.7, or {databaseId}/{assetId}. The v2.7 deployment keeps a stored layout and stamps {assetId} on a row that stores none only for the registrations its configuration lists; a retired or run-time row stays without it and is read as {assetId}, and this step reports and stamps it. So this step is a check, not a required action. It reads the S3 asset buckets table (one paged Scan) and reports every registration with its stored layout; a real run stamps {assetId} on each row that stores none, with one UpdateItem conditional on the attribute still being absent. It moves no file and changes nothing else. One JSON line per registration goes to bucketRegistrationLayouts-<dry-run|execute>-report-<UTC time>.jsonl in bucket_registration_layouts_output_dir (default: the working directory). A repeat stamps nothing. WRITES BUCKET REGISTRATION ROWS, so the account-id confirmation applies. s3_asset_buckets_storage_table_name is resolved from the prefix; set it only to override it.",
     "bucket_registration_layouts_output_dir": null,
 
     "_comment_bucket_read_step": "===== STEP: bucketReadConstraints (runs after bucketRegistrationLayouts) =====",
@@ -135,7 +135,8 @@
         "  WorkflowStorageTableV2, and deletes rows whose workflow is archived or missing - including the two",
         "  retired built-ins' triggers, which otherwise keep firing into '400 Workflow is archived'.",
         "bucketRegistrationLayouts: reports each asset bucket registration with its stored layout and stamps",
-        "  {assetId} on each row that stores none (the v2.7 deployment stamps it too). Report goes to",
+        "  {assetId} on each row that stores none (the v2.7 deployment stamps it on the configured",
+        "  registrations' rows only; retired and run-time rows are read as {assetId}). Report goes to",
         "  bucket_registration_layouts_output_dir.",
         "bucketReadConstraints: gives each role whose constraints allow GET /buckets, POST /database or",
         "  PUT /database/{databaseId} and that has no bucket constraint the bucket read the shipped role templates",

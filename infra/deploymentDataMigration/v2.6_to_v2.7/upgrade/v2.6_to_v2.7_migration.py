@@ -79,7 +79,8 @@ The v2.7 release introduces:
      changing them, and a repeat writes nothing.
   7. A folder layout per asset bucket registration: from v2.7 each registration row stores ``assetLayout``
      (``{assetId}`` or ``{databaseId}/{assetId}``), and the deployment keeps a stored layout and stamps
-     ``{assetId}`` on a row that stores none. The ``bucketRegistrationLayouts`` step (module
+     ``{assetId}`` on a row that stores none only for a registration its configuration lists (a retired or
+     run-time row is read as ``{assetId}`` without it). The ``bucketRegistrationLayouts`` step (module
      ``bucket_registration_layouts.py``) reports every registration with its layout and stamps ``{assetId}``
      where it is missing, conditional on it still being absent. A check, not a required action.
 
@@ -3772,7 +3773,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             exit_code = rc
 
     # Reads and writes the S3 asset buckets table only, so the location steps never hold it. The v2.7 deployment
-    # stamps the same layout, so this is the operator's check of the stored layouts, not a required action.
+    # stamps the same layout on the configured registrations' rows (readers treat a retired or run-time row
+    # without it as {assetId}), so this is the operator's check of the stored layouts, not a required action.
     if run_bucket_registration_layouts:
         logger.info("")
         logger.info("##### STEP: Bucket registration layouts #####")
