@@ -27,7 +27,7 @@ from ..utils.download_manager import (
     DownloadManager, DownloadFileInfo, DownloadProgress, format_file_size, format_duration,
     parse_remote_timestamp, confined_local_paths, check_no_file_folder_collision, hint_lines,
     quoted_name, shell_quote, cli_cannot_name_asset, UNREQUESTABLE_ASSET_ID_SENTENCE, path_argument,
-    confined_local_path, UNPLACEABLE_ASSET_ID_SENTENCE,
+    confined_local_path, UNPLACEABLE_ASSET_ID_SENTENCE, file_folder_collision,
 )
 
 
@@ -309,9 +309,15 @@ async def download_export_files(
             paths_by_asset.setdefault(asset_id, []).append(file['relativePath'])
         for asset in export_result.get('assets', []):
             database_of.setdefault(asset.get('assetid'), asset.get('databaseid') or '<database-id>')
-        for asset_id, paths in paths_by_asset.items():
+        # Every asset is checked before the refusal, so it names each asset that holds such a pair; with more
+        # than one, the export options that cover them all are named once, before the assets
+        refused_assets = [(asset_id, paths) for asset_id, paths in paths_by_asset.items()
+                          if file_folder_collision(paths)]
+        several = len(refused_assets) > 1
+        refusals: List[str] = []
+        for asset_id, paths in refused_assets:
             def hint(file_path, folder, asset_id=asset_id):
-                flags = "" if nested else "Export with --flatten-downloads or --organize-by-asset. "
+                flags = "" if nested or several else "Export with --flatten-downloads or --organize-by-asset. "
                 if cli_cannot_name_asset(asset_id):
                     # Every command that downloads one asset names its id, which the CLI would refuse to send,
                     # so only the export options that need no such command are offered
@@ -328,7 +334,7 @@ async def download_export_files(
                 download = (f"vamscli assets download {path_argument(download_to)} "
                             f"-d {shell_quote(database_of.get(asset_id, '<database-id>'))} "
                             f"-a {shell_quote(asset_id)} --file-key")
-                sentence = ("Download the file or the folder on its own:" if nested else
+                sentence = ("Download the file or the folder on its own:" if nested or several else
                             "Export with --flatten-downloads or --organize-by-asset, or download the file or the "
                             "folder on its own:")
                 return hint_lines(sentence, f"{download} {shell_quote(file_path)}",
@@ -337,7 +343,13 @@ async def download_export_files(
                 check_no_file_folder_collision(paths, hint=hint)
             except FileDownloadError as e:
                 # The id as the refusal names its paths, so an id holding a control character prints escaped
-                raise FileDownloadError(f"Asset {quoted_name(asset_id)}: {e}") from e
+                refusals.append(f"Asset {quoted_name(asset_id)}: {e}")
+        if refusals:
+            if several and not nested:
+                refusals.insert(0, "These assets each hold a file and a folder of the same name, which no local folder "
+                                   "can hold both. Export with --flatten-downloads or --organize-by-asset, or download "
+                                   "the file or the folder of each asset on its own:")
+            raise FileDownloadError("\n".join(refusals))
 
     # No two files share a local path (confined_local_paths): '/x' and '//x' of one asset, or two files of
     # one name in a flattened or per-asset download, never replace each other on disk.

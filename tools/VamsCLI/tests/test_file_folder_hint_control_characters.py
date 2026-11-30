@@ -459,6 +459,27 @@ def export_of(*assets):
 PAIR = ['/model.glb', '/model.glb/notes.txt']
 
 
+def asset_blocks(text):
+    """The refusal's part for each asset it names, by asset id in order: the `Asset <id>: ...` line and the
+    command lines after it (the id read back as a shell reads it)."""
+    blocks, current = {}, None
+    for line in text.split('\n'):
+        match = re.match(r"(?:✗ Download Error: |Error: )?Asset ('(?:[^']*)'|\$'(?:[^'\\]|\\.)*'): ", line)
+        if match:
+            word = match.group(1)
+            current = word[1:-1] if word.startswith("'") else shell_words(word)[0]
+            if current in blocks:
+                # The plain output prints the error twice; the first copy is read
+                current = None
+                continue
+            blocks[current] = line
+        elif current is not None and line.startswith('  '):
+            blocks[current] += '\n' + line
+        else:
+            current = None
+    return blocks
+
+
 class TestTheExportHintDownloadsIntoTheFolderTheExportGivesTheAsset:
     """The default layout writes an asset's files under `<local path>/<asset id>/`, so the refusal's commands
     download into that folder, and the two assets of one export never share one (#2070)."""
@@ -489,17 +510,18 @@ class TestTheExportHintDownloadsIntoTheFolderTheExportGivesTheAsset:
     @pytest.mark.parametrize("order", [("asset-a", "asset-b"), ("asset-b", "asset-a")], ids=["a-first", "b-first"])
     def test_the_commands_name_the_refused_asset_s_folder(self, order, cli_runner, generic_command_mocks, tmp_path):
         result, _ = self._export(cli_runner, generic_command_mocks, tmp_path, *[(a, PAIR) for a in order])
-        text = refusal_text(result, ['--json-output'])
-        assert text.startswith(f"Asset '{order[0]}': Cannot download both"), text
-        assert_each_command_names_the_local_path(text, str(tmp_path / order[0]))
-        for words in printed_commands(text):
-            params, _ = click_params(words)
-            assert (params['database'], params['asset']) == ('test-db', order[0])
+        blocks = asset_blocks(refusal_text(result, ['--json-output']))
+        assert list(blocks) == list(order)
+        for asset_id, block in blocks.items():
+            assert_each_command_names_the_local_path(block, str(tmp_path / asset_id))
+            for words in printed_commands(block):
+                params, _ = click_params(words)
+                assert (params['database'], params['asset']) == ('test-db', asset_id)
 
     def test_running_a_command_writes_where_the_export_puts_the_file(self, cli_runner, generic_command_mocks,
                                                                      tmp_path):
         result, _ = self._export(cli_runner, generic_command_mocks, tmp_path, ('asset-a', PAIR), ('asset-b', PAIR))
-        file_command, folder_command = printed_commands(refusal_text(result, ['--json-output']))
+        file_command, folder_command = printed_commands(asset_blocks(refusal_text(result, ['--json-output']))['asset-a'])
         # Where the default-layout export writes each file of the refused asset when the other is not there
         _, alone_file = self._export(cli_runner, generic_command_mocks, tmp_path, ('asset-a', ['/model.glb']))
         _, alone_folder = self._export(cli_runner, generic_command_mocks, tmp_path,
@@ -543,3 +565,82 @@ class TestTheExportHintDownloadsIntoTheFolderTheExportGivesTheAsset:
         assert printed_commands(text) == [] and '--file-key' not in text, text
         assert '--flatten-downloads' in text and '--organize-by-asset' in text, text
         assert files == []
+
+
+# The sentence an export refusal opens with when more than one asset holds a file and a folder of one name
+SEVERAL = ("These assets each hold a file and a folder of the same name, which no local folder can hold both. "
+           "Export with --flatten-downloads or --organize-by-asset, or download the file or the folder of each "
+           "asset on its own:")
+
+
+@pytest.mark.parametrize("json_output", [['--json-output'], []], ids=["json", "text"])
+class TestTheRefusalNamesEveryAssetWithAPair:
+    """An export or a tree download checks every asset before it refuses, so the refusal names each asset that
+    holds a file and a folder of one name, each with its own commands, and nothing is downloaded (#2070)."""
+
+    def _export(self, cli_runner, generic_command_mocks, local, assets, json_output):
+        with generic_command_mocks('assetsExport') as mocks, fake_downloads('assetsExport') as manager:
+            mocks['api_client'].export_asset.return_value = export_of(*assets)
+            result = cli_runner.invoke(cli, ['assets', 'export', '-d', 'test-db', '-a', 'root-1', '--download-files',
+                                             '--local-path', str(local), *json_output])
+        assert manager.entered == 0
+        return refusal_text(result, json_output)
+
+    def test_an_export_names_both_assets_and_the_flags_once(self, json_output, cli_runner, generic_command_mocks,
+                                                           tmp_path):
+        text = self._export(cli_runner, generic_command_mocks, tmp_path,
+                            [('asset-a', PAIR), ('plain', ['/a.txt']), ('asset-b', PAIR)], json_output)
+        blocks = asset_blocks(text)
+        assert list(blocks) == ['asset-a', 'asset-b'], text
+        for asset_id, block in blocks.items():
+            assert_each_command_names_the_local_path(block, str(tmp_path / asset_id))
+            assert '--flatten-downloads' not in block, block
+        copies = 1 if json_output else 2
+        assert text.count(SEVERAL) == copies and text.count('--flatten-downloads') == copies, text
+        # The opening sentence comes before the first asset's line
+        assert text.index(SEVERAL) < text.index("Asset 'asset-a'"), text
+        if json_output:
+            # The opening sentence, then each asset's line and its two commands
+            assert len(text.split('\n')) == 7, repr(text)
+        assert list(tmp_path.iterdir()) == []
+
+    def test_an_export_with_a_pair_and_an_id_the_cli_cannot_request(self, json_output, cli_runner,
+                                                                    generic_command_mocks, tmp_path):
+        text = self._export(cli_runner, generic_command_mocks, tmp_path,
+                            [('asset-a', PAIR), ('asset\t1', PAIR)], json_output)
+        blocks = asset_blocks(text)
+        assert list(blocks) == ['asset-a', 'asset\t1'], text
+        assert_each_command_names_the_local_path(blocks['asset-a'], str(tmp_path / 'asset-a'))
+        assert CANNOT_REQUEST in blocks['asset\t1'] and printed_commands(blocks['asset\t1']) == []
+        assert text.count(SEVERAL) == (1 if json_output else 2), text
+        assert not [char for char in text if is_control(char) and char != '\n'], repr(text)
+
+    @patch('vamscli.commands.assets.asyncio.run', new_callable=CoroutineClosingMock)
+    @patch('vamscli.commands.assets.generate_presigned_urls')
+    def test_a_tree_download_names_both_linked_assets(self, mock_urls, mock_run, json_output, cli_runner,
+                                                      generic_command_mocks, tmp_path):
+        mock_run.return_value = [{'databaseId': 'db2', 'assetId': 'child-a', 'depth': 1},
+                                 {'databaseId': 'db2', 'assetId': 'plain', 'depth': 1},
+                                 {'databaseId': 'db3', 'assetId': 'child-b', 'depth': 2}]
+        listings = {'child-a': PAIR, 'plain': ['/a.txt'], 'child-b': PAIR}
+        with generic_command_mocks('assets') as mocks:
+            mocks['api_client'].list_asset_files.side_effect = lambda db, asset, params=None: {'items': [
+                {'relativePath': p, 'isFolder': False, 'size': 1} for p in listings[asset]]}
+            result = cli_runner.invoke(cli, ['assets', 'download', str(tmp_path), '-d', 'db1', '-a', 'root-1',
+                                             '--asset-link-children-tree-depth', '2', *json_output])
+            download_links = mocks['api_client'].download_asset_file.call_count
+        text = refusal_text(result, json_output)
+        blocks = asset_blocks(text)
+        assert list(blocks) == ['child-a', 'child-b'], text
+        for asset_id, database in (('child-a', 'db2'), ('child-b', 'db3')):
+            assert_each_command_names_the_local_path(blocks[asset_id], str(tmp_path / asset_id))
+            for words in printed_commands(blocks[asset_id]):
+                params, _ = click_params(words)
+                assert (params['database'], params['asset']) == (database, asset_id)
+        if json_output:
+            # Each asset's line and its two commands, nothing else
+            assert len(text.split('\n')) == 6, repr(text)
+        # Every linked asset is listed and checked before any download link is requested
+        assert download_links == 0
+        mock_urls.assert_not_called()
+        assert list(tmp_path.iterdir()) == []

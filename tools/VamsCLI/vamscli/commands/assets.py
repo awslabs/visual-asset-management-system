@@ -1498,7 +1498,11 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
                     
                     assets_to_download = asyncio.run(traverse_tree_async())
                     
-                    # For each asset in tree, get its files
+                    # For each asset in tree, get its files. Every linked asset is listed and checked before any
+                    # download link is requested, so a refusal names each asset that holds a file and a folder of
+                    # one name (#2070)
+                    listed_assets = []
+                    refusals: List[str] = []
                     for asset_info in assets_to_download:
                         asset_db = asset_info['databaseId']
                         asset_id = asset_info['assetId']
@@ -1536,8 +1540,13 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
                         except FileDownloadError as e:
                             # The id as the refusal names its paths, so an id holding a control character
                             # prints escaped and the message keeps its lines
-                            raise FileDownloadError(f"Asset {quoted_name(asset_id)}: {e}")
-                        
+                            refusals.append(f"Asset {quoted_name(asset_id)}: {e}")
+                            continue
+                        listed_assets.append((asset_db, asset_id, asset_dir, target_files))
+                    if refusals:
+                        raise FileDownloadError("\n".join(refusals))
+
+                    for asset_db, asset_id, asset_dir, target_files in listed_assets:
                         # Generate download info for each file. No two files share a local path
                         # (confined_local_paths), so '/x' and '//x' never replace each other on disk.
                         placements = confined_local_paths(
