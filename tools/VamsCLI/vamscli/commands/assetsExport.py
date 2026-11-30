@@ -27,6 +27,7 @@ from ..utils.download_manager import (
     DownloadManager, DownloadFileInfo, DownloadProgress, format_file_size, format_duration,
     parse_remote_timestamp, confined_local_paths, check_no_file_folder_collision, hint_lines,
     quoted_name, shell_quote, cli_cannot_name_asset, UNREQUESTABLE_ASSET_ID_SENTENCE, path_argument,
+    confined_local_path, UNPLACEABLE_ASSET_ID_SENTENCE,
 )
 
 
@@ -308,16 +309,22 @@ async def download_export_files(
             paths_by_asset.setdefault(asset_id, []).append(file['relativePath'])
         for asset in export_result.get('assets', []):
             database_of.setdefault(asset.get('assetid'), asset.get('databaseid') or '<database-id>')
-        # Under another command the local path is that command's own working folder, so the commands name
-        # the current directory instead
-        download_to = '.' if nested else str(local_path)
         for asset_id, paths in paths_by_asset.items():
             def hint(file_path, folder, asset_id=asset_id):
+                flags = "" if nested else "Export with --flatten-downloads or --organize-by-asset. "
                 if cli_cannot_name_asset(asset_id):
                     # Every command that downloads one asset names its id, which the CLI would refuse to send,
                     # so only the export options that need no such command are offered
-                    return (UNREQUESTABLE_ASSET_ID_SENTENCE if nested else
-                            f"Export with --flatten-downloads or --organize-by-asset. {UNREQUESTABLE_ASSET_ID_SENTENCE}")
+                    return f"{flags}{UNREQUESTABLE_ASSET_ID_SENTENCE}"
+                # The default layout writes the asset's files under the folder of its id, so the commands download
+                # into that folder; an id that names no folder inside the local path gets no command
+                asset_dir = confined_local_path(Path(local_path), asset_id)
+                if asset_dir is None:
+                    return f"{flags}{UNPLACEABLE_ASSET_ID_SENTENCE}"
+                relative = asset_dir.relative_to(Path(local_path))
+                # Under another command the local path is that command's own working folder, so the commands
+                # name the folder of the id in the current directory instead
+                download_to = f"./{relative.as_posix()}" if nested else Path(local_path) / relative
                 download = (f"vamscli assets download {path_argument(download_to)} "
                             f"-d {shell_quote(database_of.get(asset_id, '<database-id>'))} "
                             f"-a {shell_quote(asset_id)} --file-key")

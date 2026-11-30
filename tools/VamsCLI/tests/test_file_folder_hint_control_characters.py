@@ -23,7 +23,7 @@ import pytest
 
 from vamscli.main import cli
 from tests.conftest import CoroutineClosingMock
-from tests.test_export_sync_file_folder_collision import export_result, fake_downloads, setup_pull
+from tests.test_export_sync_file_folder_collision import export_file, export_result, fake_downloads, setup_pull
 
 # A command a name could forge on a line of its own after a line break
 FORGED = "vamscli database delete -d test-db --confirm"
@@ -125,7 +125,8 @@ class TestTheRefusalsPrintEachCommandOnOneLine:
         assert list(tmp_path.iterdir()) == []
 
     def test_assets_export(self, name, cli_runner, generic_command_mocks, tmp_path):
-        download = ['vamscli', 'assets', 'download', str(tmp_path), '-d', 'test-db', '-a', 'asset-1', '--file-key']
+        download = ['vamscli', 'assets', 'download', str(tmp_path / 'asset-1'), '-d', 'test-db', '-a', 'asset-1',
+                    '--file-key']
         expected = [download + [name], download + [f"{name}/", '--recursive']]
         for json_output in (['--json-output'], []):
             with generic_command_mocks('assetsExport') as mocks, fake_downloads('assetsExport') as manager:
@@ -303,7 +304,7 @@ class TestAnAssetIdTheCliCanRequestKeepsItsCommands:
     def test_assets_export(self, cli_runner, generic_command_mocks, tmp_path):
         text = refusal_text(export_download(cli_runner, generic_command_mocks, tmp_path, self.ASSET_ID,
                                             ['--json-output']), ['--json-output'])
-        download = ['vamscli', 'assets', 'download', str(tmp_path), '-d', 'test-db', '-a', self.ASSET_ID,
+        download = ['vamscli', 'assets', 'download', str(tmp_path / self.ASSET_ID), '-d', 'test-db', '-a', self.ASSET_ID,
                     '--file-key']
         assert_one_command_per_line(text, [download + ['/model.glb'], download + ['/model.glb/', '--recursive']])
         assert CANNOT_REQUEST not in text
@@ -404,7 +405,7 @@ class TestALocalPathThatStartsWithADash:
             mocks['api_client'].export_asset.return_value = export_result(['/model.glb', '/model.glb/notes.txt'])
             result = cli_runner.invoke(cli, ['assets', 'export', '-d', 'test-db', '-a', 'asset-1', '--download-files',
                                              '--local-path=-x', '--json-output'])
-        assert_each_command_names_the_local_path(refusal_text(result, ['--json-output']), '-x')
+        assert_each_command_names_the_local_path(refusal_text(result, ['--json-output']), '-x/asset-1')
         assert manager.entered == 0
 
     def test_a_pull_into_a_path_that_starts_with_a_dash(self, cli_runner, generic_command_mocks, tmp_path,
@@ -445,3 +446,100 @@ class TestATreeDownloadOfALinkedAssetTheCliCannotRequest:
         assert 'Cannot download both' not in error and CANNOT_REQUEST not in error
         assert client.session.method_calls == [] and not client.session.called
         assert list(tmp_path.iterdir()) == []
+
+
+def export_of(*assets):
+    """An export result holding ``assets``, each an (asset id, [paths]) pair, in one database."""
+    return {'assets': [{'assetid': asset_id, 'databaseid': 'test-db', 'assetname': asset_id,
+                        'files': [export_file(p) for p in paths]} for asset_id, paths in assets],
+            'relationships': [], 'NextToken': None, 'totalAssetsInTree': len(assets),
+            'assetsInThisPage': len(assets)}
+
+
+PAIR = ['/model.glb', '/model.glb/notes.txt']
+
+
+class TestTheExportHintDownloadsIntoTheFolderTheExportGivesTheAsset:
+    """The default layout writes an asset's files under `<local path>/<asset id>/`, so the refusal's commands
+    download into that folder, and the two assets of one export never share one (#2070)."""
+
+    def _export(self, cli_runner, generic_command_mocks, local, *assets, extra=()):
+        with generic_command_mocks('assetsExport') as mocks, fake_downloads('assetsExport') as manager:
+            mocks['api_client'].export_asset.return_value = export_of(*assets)
+            result = cli_runner.invoke(cli, ['assets', 'export', '-d', 'test-db', '-a', assets[0][0],
+                                             '--download-files', '--local-path', str(local), '--json-output',
+                                             *extra])
+        return result, list(manager.files)
+
+    def _run(self, cli_runner, generic_command_mocks, words, paths):
+        """Run a printed `vamscli assets download` command against a mocked API and return the local paths it
+        would write."""
+        assert words[:3] == ['vamscli', 'assets', 'download'], words
+        with generic_command_mocks('assets') as mocks, fake_downloads('assets') as manager, \
+                patch('vamscli.commands.assets.generate_presigned_urls',
+                      side_effect=lambda client, db, asset, keys, **kw: {
+                          k: {'downloadUrl': 'https://example.invalid'} for k in keys}):
+            mocks['api_client'].list_asset_files.return_value = {'items': [
+                {'relativePath': p, 'fileName': p.rsplit('/', 1)[-1], 'isFolder': False, 'size': 1} for p in paths]}
+            mocks['api_client'].download_asset_file.return_value = {'downloadUrl': 'https://example.invalid'}
+            result = cli_runner.invoke(cli, words[1:] + ['--json-output'])
+        assert result.exit_code == 0, result.output
+        return sorted(str(f.local_path) for f in manager.files)
+
+    @pytest.mark.parametrize("order", [("asset-a", "asset-b"), ("asset-b", "asset-a")], ids=["a-first", "b-first"])
+    def test_the_commands_name_the_refused_asset_s_folder(self, order, cli_runner, generic_command_mocks, tmp_path):
+        result, _ = self._export(cli_runner, generic_command_mocks, tmp_path, *[(a, PAIR) for a in order])
+        text = refusal_text(result, ['--json-output'])
+        assert text.startswith(f"Asset '{order[0]}': Cannot download both"), text
+        assert_each_command_names_the_local_path(text, str(tmp_path / order[0]))
+        for words in printed_commands(text):
+            params, _ = click_params(words)
+            assert (params['database'], params['asset']) == ('test-db', order[0])
+
+    def test_running_a_command_writes_where_the_export_puts_the_file(self, cli_runner, generic_command_mocks,
+                                                                     tmp_path):
+        result, _ = self._export(cli_runner, generic_command_mocks, tmp_path, ('asset-a', PAIR), ('asset-b', PAIR))
+        file_command, folder_command = printed_commands(refusal_text(result, ['--json-output']))
+        # Where the default-layout export writes each file of the refused asset when the other is not there
+        _, alone_file = self._export(cli_runner, generic_command_mocks, tmp_path, ('asset-a', ['/model.glb']))
+        _, alone_folder = self._export(cli_runner, generic_command_mocks, tmp_path,
+                                       ('asset-a', ['/model.glb/notes.txt']))
+        assert [str(f.local_path) for f in alone_file] == [str(tmp_path / 'asset-a' / 'model.glb')]
+        assert [str(f.local_path) for f in alone_folder] == [str(tmp_path / 'asset-a' / 'model.glb' / 'notes.txt')]
+        assert self._run(cli_runner, generic_command_mocks, file_command, PAIR) == \
+            [str(f.local_path) for f in alone_file]
+        assert self._run(cli_runner, generic_command_mocks, folder_command, PAIR) == \
+            [str(f.local_path) for f in alone_folder]
+
+    def test_an_id_that_starts_with_a_dash(self, cli_runner, generic_command_mocks, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / 'out').mkdir()
+        with generic_command_mocks('assetsExport') as mocks, fake_downloads('assetsExport') as manager:
+            mocks['api_client'].export_asset.return_value = export_of(('-old', PAIR))
+            result = cli_runner.invoke(cli, ['assets', 'export', '-d', 'test-db', '-a', 'root-1', '--download-files',
+                                             '--local-path', 'out', '--json-output'])
+        assert_each_command_names_the_local_path(refusal_text(result, ['--json-output']), 'out/-old')
+        assert manager.entered == 0
+
+    def test_under_another_command(self, cli_runner, generic_command_mocks, tmp_path):
+        with generic_command_mocks('industry.spatial.glb'), generic_command_mocks('assetsExport') as mocks, \
+                fake_downloads('assetsExport') as manager:
+            mocks['api_client'].export_asset.return_value = export_of(('-old', PAIR))
+            result = cli_runner.invoke(cli, ['industry', 'spatial', 'glbassetcombine', '-d', 'test-db', '-a',
+                                             'root-1', '--local-path', str(tmp_path), '--json-output'])
+        text = refusal_text(result, ['--json-output'])
+        # glbassetcombine exports in the default layout into its own working folder, so the commands name the
+        # folder of the id in the current directory
+        assert_each_command_names_the_local_path(text, './-old')
+        assert str(tmp_path) not in text
+        assert manager.entered == 0
+
+    @pytest.mark.parametrize("asset_id", ["..", "a/../.."], ids=["dot-dot", "dot-dot-segments"])
+    def test_an_id_that_names_no_folder_inside_the_local_path(self, asset_id, cli_runner, generic_command_mocks,
+                                                               tmp_path):
+        result, files = self._export(cli_runner, generic_command_mocks, tmp_path, (asset_id, PAIR))
+        text = refusal_text(result, ['--json-output'])
+        assert "does not name a folder inside the download folder" in text, text
+        assert printed_commands(text) == [] and '--file-key' not in text, text
+        assert '--flatten-downloads' in text and '--organize-by-asset' in text, text
+        assert files == []

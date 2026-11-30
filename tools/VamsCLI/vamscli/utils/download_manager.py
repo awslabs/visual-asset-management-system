@@ -179,6 +179,12 @@ UNREQUESTABLE_ASSET_ID_SENTENCE = ("This asset's id holds a control character an
                                    "so vamscli cannot download the file or the folder on its own.")
 
 
+# What a file-and-folder refusal says instead of those commands when the asset's id names no folder inside the
+# download folder (confined_local_path), so the download into the folder of its id has nowhere to go
+UNPLACEABLE_ASSET_ID_SENTENCE = ("This asset's id does not name a folder inside the download folder, so vamscli "
+                                 "cannot download the file or the folder on its own into it.")
+
+
 def cli_cannot_name_asset(asset_id: str) -> bool:
     """Whether no vamscli command can name the asset: its id holds a character a request path refuses
     (``api_client.has_control_character``), so a hint command with ``-a <id>`` would be refused too."""
