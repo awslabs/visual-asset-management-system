@@ -63,7 +63,9 @@ function pathsMatch(templatePath: string, queryPath: string): boolean {
 /**
  * Hook to check if the current user is allowed to call a given API route.
  * Fetches allowed routes once per SPA session (module-level cached promise).
- * Returns { loading, failed, retry, can(method, pathTemplate) }.
+ * Returns { loading, failed, retry, can(method, pathTemplate), userId }.
+ * `userId` is the signed-in user ID the API read the listing for, or undefined while loading and
+ * after a failed fetch.
  * Fail-closed: while loading or on error, can() returns false. `failed` is true when the last fetch
  * failed, and `retry()` fetches again (a failed fetch is never cached). A failed check is also
  * retried on window focus, when the page becomes visible, and when a disabled control is pressed.
@@ -71,6 +73,7 @@ function pathsMatch(templatePath: string, queryPath: string): boolean {
 export function useAllowedRoutes() {
     const [loading, setLoading] = useState(true);
     const [routes, setRoutes] = useState<AllowedRoute[]>([]);
+    const [userId, setUserId] = useState<string | undefined>(undefined);
     const [failed, setFailed] = useState(false);
     const [attempt, setAttempt] = useState(0);
 
@@ -84,19 +87,27 @@ export function useAllowedRoutes() {
             .then((result) => {
                 const [success, data] = result;
                 if (success && typeof data === "object" && "routes" in data) {
-                    setRoutes((data as AllowedRoutesData).routes);
+                    const listing = data as AllowedRoutesData;
+                    setRoutes(listing.routes);
+                    setUserId(
+                        typeof listing.userId === "string" && listing.userId
+                            ? listing.userId
+                            : undefined
+                    );
                     setFailed(false);
                 } else {
                     // Only a successful fetch is cached; a failure is dropped so the next mount
                     // retries instead of pinning every action closed for the SPA session.
                     if (cachedPromise === promise) cachedPromise = null;
                     setRoutes([]);
+                    setUserId(undefined);
                     setFailed(true);
                 }
             })
             .catch(() => {
                 if (cachedPromise === promise) cachedPromise = null;
                 setRoutes([]);
+                setUserId(undefined);
                 setFailed(true);
             })
             .finally(() => {
@@ -149,5 +160,5 @@ export function useAllowedRoutes() {
         });
     };
 
-    return { loading, failed, retry, can };
+    return { loading, failed, retry, can, userId };
 }
