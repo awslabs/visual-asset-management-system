@@ -19,6 +19,9 @@ import {
     isZipPackage,
     listZipEntryNames,
     normalizePackagedPath,
+    assetTreeDirectory,
+    pathInAssetTree,
+    runtimeReferencePath,
 } from "./usdDependencyPaths";
 import {
     dependencyDownloadKey,
@@ -219,12 +222,29 @@ const NeedleUSDViewerComponent: React.FC<ViewerPluginProps> = ({
         // WASM FILESYSTEM CLEANUP
         // ============================================================================
 
+        // The file-system paths the USD runtime will open that the viewer does not fill with a file of
+        // the asset: the target of a reference that leaves the asset, and a dependency whose download
+        // failed. Each gets an empty file before the driver opens the stage (holdUnfilledPaths), so
+        // the runtime finds a file and never falls back to fetching the path from the web origin
+        // (#2141). `heldOutsideTrees` lists those written outside the asset trees, for the cleanup.
+        const unfilledPaths = new Set<string>();
+        const referencesOutsideAsset = new Set<string>();
+        const heldOutsideTrees: string[] = [];
+
         /**
          * Clean up WASM filesystem to prevent memory leaks
          */
         const cleanupWASMFilesystem = (USD: any) => {
             try {
                 console.log("Cleaning WASM filesystem...");
+
+                for (const path of heldOutsideTrees) {
+                    try {
+                        USD.FS_unlink(path);
+                    } catch {
+                        // Already removed
+                    }
+                }
 
                 // Helper to recursively get all files in a directory
                 const getAllFiles = (path: string): string[] => {
@@ -385,78 +405,38 @@ const NeedleUSDViewerComponent: React.FC<ViewerPluginProps> = ({
         let assetLocationKey: string | null = null;
 
         /**
-         * Resolve relative path based on source file location
-         * Handles ./ and ../ paths correctly.
+         * The path in the asset a reference names, resolved as the USD runtime resolves it (#2087,
+         * #2141). The layer that holds it is stored at `{directory}/{sourcePath}`, its path in the
+         * asset, so a reference at, below or above the layer's folder that stays in the asset names a
+         * file of the asset tree. For example, from "scene/main.usda":
+         * - "./parts/part.usda" and "parts/part.usda" -> "scene/parts/part.usda"
+         * - "../parts/part.usda" -> "parts/part.usda"
+         * - "../../parts/part.usda" or "/parts/part.usda" -> leaves the asset: "" (not requested)
          *
-         * The boundary is the asset's folder - paths can go up to but not above it.
-         * For example:
-         * - Source: "source/asset/file.usd" (path in the asset)
-         * - Reference: "../../../data/pot.usd"
-         * - Result: "data/pot.usd" (relative to the asset's folder)
-         *
-         * The sourceFilePath is the file's key or its path in the asset (pathInAsset).
+         * A reference that leaves the asset is recorded with the file-system path the runtime will
+         * open (referencesOutsideAsset), which holdUnfilledPaths fills with an empty file.
          */
-        const resolveRelativePath = (
+        const resolveReference = (
             referencePath: string,
-            sourceFilePath: string,
-            baseDirectory = ""
+            sourcePath: string,
+            directory: string
         ): string => {
-            // Remove @ symbols if present
-            const cleanPath = referencePath.replace(/@/g, "").trim();
+            const target = runtimeReferencePath(`${directory}/${sourcePath}`, referencePath);
+            const resolvedPath = pathInAssetTree(target, directory);
 
-            const normalizedSourcePath = pathInAsset(sourceFilePath, assetLocationKey);
-
-            // Get directory of source file
-            const lastSlash = normalizedSourcePath.lastIndexOf("/");
-            const sourceDir = lastSlash >= 0 ? normalizedSourcePath.substring(0, lastSlash) : "";
-
-            let resolvedPath: string;
-
-            // Handle different path types
-            if (cleanPath.startsWith("./")) {
-                // Relative to current directory
-                resolvedPath = sourceDir
-                    ? `${sourceDir}/${cleanPath.substring(2)}`
-                    : cleanPath.substring(2);
-            } else if (cleanPath.startsWith("../")) {
-                // Parent directory reference
-                const sourceParts = sourceDir.split("/").filter((p) => p);
-                const refParts = cleanPath.split("/").filter((p) => p);
-
-                // Process parent references (..)
-                // Allow going up as far as needed - the boundary is at the assetId level
-                // Any additional .. beyond the root are simply consumed
-                while (refParts.length > 0 && refParts[0] === "..") {
-                    refParts.shift();
-                    if (sourceParts.length > 0) {
-                        sourceParts.pop();
-                    }
-                    // If sourceParts is empty, we've reached the assetId root
-                    // Continue consuming .. but don't go negative
-                }
-
-                resolvedPath = [...sourceParts, ...refParts].join("/");
-            } else if (cleanPath.startsWith("/")) {
-                // Absolute path from root (relative to assetId)
-                resolvedPath = cleanPath.substring(1);
-            } else {
-                // Relative path without ./ (same as ./)
-                resolvedPath = sourceDir ? `${sourceDir}/${cleanPath}` : cleanPath;
-            }
-
-            // Normalize the path (remove any double slashes, trailing slashes)
-            resolvedPath = resolvedPath
-                .replace(/\/+/g, "/") // Replace multiple slashes with single
-                .replace(/^\//, "") // Remove leading slash
-                .replace(/\/$/, ""); // Remove trailing slash
-
-            // Debug logging for relative path resolution
-            if (cleanPath.includes("../")) {
+            if (resolvedPath === null) {
                 console.log(
-                    `  [resolveRelativePath] "${referencePath}" from "${sourceFilePath}" -> "${resolvedPath}"`
+                    `  [resolveReference] "${referencePath}" from "${sourcePath}" leaves the asset; not requested`
+                );
+                referencesOutsideAsset.add(target);
+                unfilledPaths.add(target);
+                return "";
+            }
+            if (referencePath.includes("../")) {
+                console.log(
+                    `  [resolveReference] "${referencePath}" from "${sourcePath}" -> "${resolvedPath}"`
                 );
             }
-
             return resolvedPath;
         };
 
@@ -474,7 +454,7 @@ const NeedleUSDViewerComponent: React.FC<ViewerPluginProps> = ({
          */
         const extractFromText = (
             text: string,
-            sourceFilePath: string,
+            resolve: (reference: string) => string,
             dependencies: Set<string>,
             isPackaged: (path: string) => boolean = () => false
         ): void => {
@@ -490,7 +470,7 @@ const NeedleUSDViewerComponent: React.FC<ViewerPluginProps> = ({
                     refPath !== "@@" && // Skip empty asset references
                     !isPackaged(refPath) // Read by the USD runtime from inside the package
                 ) {
-                    const resolved = resolveRelativePath(refPath, sourceFilePath);
+                    const resolved = resolve(refPath);
                     if (resolved && isRequestableDependencyPath(resolved)) {
                         dependencies.add(resolved);
                     }
@@ -568,7 +548,7 @@ const NeedleUSDViewerComponent: React.FC<ViewerPluginProps> = ({
          */
         const extractFromBinary = (
             content: ArrayBuffer,
-            sourceFilePath: string,
+            resolve: (reference: string) => string,
             dependencies: Set<string>,
             isPackaged: (path: string) => boolean = () => false
         ): void => {
@@ -643,7 +623,7 @@ const NeedleUSDViewerComponent: React.FC<ViewerPluginProps> = ({
             // Process all found paths
             Array.from(foundPaths).forEach((path) => {
                 if (path && path.length > 0 && !isPackaged(path)) {
-                    const resolved = resolveRelativePath(path, sourceFilePath);
+                    const resolved = resolve(path);
                     if (resolved && isRequestableDependencyPath(resolved)) {
                         dependencies.add(resolved);
                         console.log(`    Binary extraction: ${path} -> ${resolved}`);
@@ -653,10 +633,18 @@ const NeedleUSDViewerComponent: React.FC<ViewerPluginProps> = ({
         };
 
         /**
-         * Extract all dependencies from a USD file (text or binary)
+         * Extract all dependencies from a USD file (text or binary), as paths in the asset.
+         * `sourceFilePath` is the file's path in the asset and `directory` the asset tree it is
+         * stored in (assetTreeDirectory).
          */
-        const extractDependencies = (content: ArrayBuffer, sourceFilePath: string): string[] => {
+        const extractDependencies = (
+            content: ArrayBuffer,
+            sourceFilePath: string,
+            directory: string
+        ): string[] => {
             const dependencies: Set<string> = new Set();
+            const resolve = (reference: string) =>
+                resolveReference(reference, sourceFilePath, directory);
 
             try {
                 // A .usdz package carries the files it references; the USD runtime reads those
@@ -679,9 +667,9 @@ const NeedleUSDViewerComponent: React.FC<ViewerPluginProps> = ({
 
                 if (format === "text") {
                     const text = new TextDecoder().decode(content);
-                    extractFromText(text, sourceFilePath, dependencies, isPackaged);
+                    extractFromText(text, resolve, dependencies, isPackaged);
                 } else {
-                    extractFromBinary(content, sourceFilePath, dependencies, isPackaged);
+                    extractFromBinary(content, resolve, dependencies, isPackaged);
                 }
             } catch (error) {
                 // Console logging only: a % specifier in the interpolated value can at most garble
@@ -770,6 +758,31 @@ const NeedleUSDViewerComponent: React.FC<ViewerPluginProps> = ({
 
             console.log(`    Stored in WASM: ${fullPath} (${content.byteLength} bytes)`);
             return fullPath;
+        };
+
+        /**
+         * Writes an empty file at each path in unfilledPaths that holds nothing yet, so the USD runtime
+         * finds a file there and reports it as unreadable instead of fetching the path from the web
+         * origin (#2141). A file already at the path, of the asset or of the runtime, is kept.
+         */
+        const holdUnfilledPaths = (USD: any) => {
+            for (const target of Array.from(unfilledPaths)) {
+                unfilledPaths.delete(target);
+                try {
+                    if (USD.FS_analyzePath(target).exists) continue;
+                } catch {
+                    // Unknown: try to write it
+                }
+                try {
+                    storeInWASM(target.slice(1), new ArrayBuffer(0), USD);
+                    if (!/^\/file_\d+\//.test(target)) heldOutsideTrees.push(target);
+                } catch (holdError) {
+                    // Console logging only: a % specifier in the interpolated value can at most
+                    // garble this one log line; nothing is executed, stored or returned from it.
+                    // nosemgrep: javascript.lang.security.audit.unsafe-formatstring.unsafe-formatstring
+                    console.warn(`    Could not hold ${target}:`, holdError);
+                }
+            }
         };
 
         /**
@@ -1181,6 +1194,8 @@ const NeedleUSDViewerComponent: React.FC<ViewerPluginProps> = ({
                     fileKey: string;
                     fileName: string;
                     directory: string;
+                    /** The file's path in the viewer's file system, which the driver opens. */
+                    openPath: string;
                     fileGroup: any;
                 }> = [];
 
@@ -1195,7 +1210,11 @@ const NeedleUSDViewerComponent: React.FC<ViewerPluginProps> = ({
 
                     const fileKey = filesToLoad[i];
                     const fileName = fileKey.split("/").pop() || `model_${i}.usd`;
-                    const directory = `/file_${i}`;
+                    const directory = assetTreeDirectory(i);
+                    // The file keeps its path in the asset in the viewer's file system, so a
+                    // reference above its folder that stays in the asset opens the file stored for
+                    // it (#2141).
+                    const mainPath = pathInAsset(fileKey, assetLocationKey) || fileName;
 
                     console.log(
                         `\n=== Loading primary file ${i + 1}/${filesToLoad.length}: ${fileKey} ===`
@@ -1210,17 +1229,10 @@ const NeedleUSDViewerComponent: React.FC<ViewerPluginProps> = ({
                         const arrayBuffer = await downloadFile(fileKey, true, isSingleFile);
                         if (!arrayBuffer) throw new Error("Failed to download file");
 
-                        // Store main file in WASM filesystem
-                        USD.FS_createPath("", directory, true, true);
-                        USD.FS_createDataFile(
-                            directory,
-                            fileName,
-                            new Uint8Array(arrayBuffer),
-                            true,
-                            true,
-                            true
-                        );
+                        // Store main file in WASM filesystem, at its path in the asset
+                        const openPath = storeInWASM(mainPath, arrayBuffer, USD, directory);
                         loadedFiles.add(fileKey);
+                        loadedFiles.add(mainPath);
 
                         console.log(
                             `Main file loaded: ${fileKey} (${arrayBuffer.byteLength} bytes)`
@@ -1230,7 +1242,11 @@ const NeedleUSDViewerComponent: React.FC<ViewerPluginProps> = ({
                         if (isUSDFile(fileKey)) {
                             setLoadingMessage(`Resolving dependencies for ${fileName}...`);
 
-                            const dependencies = extractDependencies(arrayBuffer, fileKey);
+                            const dependencies = extractDependencies(
+                                arrayBuffer,
+                                mainPath,
+                                directory
+                            );
                             const pendingFiles: string[] = [...dependencies];
 
                             if (pendingFiles.length > 0) {
@@ -1263,7 +1279,8 @@ const NeedleUSDViewerComponent: React.FC<ViewerPluginProps> = ({
                                             if (isUSDFile(depPath)) {
                                                 const subDeps = extractDependencies(
                                                     content,
-                                                    depPath
+                                                    depPath,
+                                                    directory
                                                 );
                                                 for (const subDep of subDeps) {
                                                     if (
@@ -1277,6 +1294,7 @@ const NeedleUSDViewerComponent: React.FC<ViewerPluginProps> = ({
                                             }
                                         } else {
                                             failedDownloads.add(depPath);
+                                            unfilledPaths.add(`${directory}/${depPath}`);
                                         }
                                     });
 
@@ -1295,7 +1313,7 @@ const NeedleUSDViewerComponent: React.FC<ViewerPluginProps> = ({
                         fileGroup.userData.sourceFile = fileKey;
                         scene.add(fileGroup);
 
-                        fileInfos.push({ fileKey, fileName, directory, fileGroup });
+                        fileInfos.push({ fileKey, fileName, directory, openPath, fileGroup });
                     } catch (fileError: any) {
                         // Console logging only: a % specifier in the interpolated value can at most
                         // garble this one log line; nothing is executed, stored or returned from
@@ -1340,16 +1358,12 @@ const NeedleUSDViewerComponent: React.FC<ViewerPluginProps> = ({
                     driver: () => driver,
                 };
 
+                holdUnfilledPaths(USD);
                 let renderInterface = new ThreeRenderDelegateInterface(delegateConfig);
-                driver = new USD.HdWebSyncDriver(
-                    renderInterface,
-                    mainFileInfo.directory + "/" + mainFileInfo.fileName
-                );
+                driver = new USD.HdWebSyncDriver(renderInterface, mainFileInfo.openPath);
                 if (driver instanceof Promise) driver = await driver;
 
-                console.log(
-                    `Driver created for: ${mainFileInfo.directory}/${mainFileInfo.fileName}`
-                );
+                console.log(`Driver created for: ${mainFileInfo.openPath}`);
 
                 await waitForWASMToSettle(1500);
 
@@ -1445,7 +1459,7 @@ const NeedleUSDViewerComponent: React.FC<ViewerPluginProps> = ({
                         const batch = newMissingAssets.slice(i, i + PARALLEL_LIMIT);
                         const batchPromises = batch.map(async (asset) => {
                             const { fileIndex, path: assetPath } = asset;
-                            const targetDirectory = `/file_${fileIndex}`;
+                            const targetDirectory = assetTreeDirectory(fileIndex);
 
                             console.log(
                                 `[Verification] Downloading: ${assetPath} for file_${fileIndex}`
@@ -1471,7 +1485,11 @@ const NeedleUSDViewerComponent: React.FC<ViewerPluginProps> = ({
 
                                     // Extract sub-dependencies from USD files
                                     if (isUSDFile(assetPath)) {
-                                        const subDeps = extractDependencies(content, assetPath);
+                                        const subDeps = extractDependencies(
+                                            content,
+                                            assetPath,
+                                            targetDirectory
+                                        );
                                         for (const subDep of subDeps) {
                                             if (
                                                 !loadedFiles.has(subDep) &&
@@ -1499,6 +1517,7 @@ const NeedleUSDViewerComponent: React.FC<ViewerPluginProps> = ({
                             } else {
                                 console.log(`[Verification] Failed to download: ${assetPath}`);
                                 failedDownloads.add(assetPath);
+                                unfilledPaths.add(`${targetDirectory}/${assetPath}`);
                             }
                         });
 
@@ -1520,18 +1539,14 @@ const NeedleUSDViewerComponent: React.FC<ViewerPluginProps> = ({
                     //Wait until we deleted the old driver
                     while (!oldDriver.isDeleted) {}
 
+                    holdUnfilledPaths(USD);
                     renderInterface = new ThreeRenderDelegateInterface(delegateConfig);
-                    driver = new USD.HdWebSyncDriver(
-                        renderInterface,
-                        mainFileInfo.directory + "/" + mainFileInfo.fileName
-                    );
+                    driver = new USD.HdWebSyncDriver(renderInterface, mainFileInfo.openPath);
                     if (driver instanceof Promise) driver = await driver;
 
                     await waitForWASMToSettle(1500);
 
-                    console.log(
-                        `Driver re-created for: ${mainFileInfo.directory}/${mainFileInfo.fileName}`
-                    );
+                    console.log(`Driver re-created for: ${mainFileInfo.openPath}`);
 
                     // Redraw driver to re-resolve references with newly added files
                     setLoadingMessage("Verifying dependencies...");
@@ -1591,15 +1606,18 @@ const NeedleUSDViewerComponent: React.FC<ViewerPluginProps> = ({
                 if (errors.length > 0) setFileErrors(errors);
                 if (loadedGroups.length === 0) throw new Error("No files loaded successfully");
 
+                // A reference that leaves the asset is not followed, so it counts as unresolved.
+                const unresolvedCount = remainingMissingCount + referencesOutsideAsset.size;
+
                 // Show warning if additional dependencies were loaded during verification
                 // These may not render properly in the Needle viewer
-                if (totalAdditionalDepsLoaded > 0 || remainingMissingCount > 0) {
+                if (totalAdditionalDepsLoaded > 0 || unresolvedCount > 0) {
                     setAdditionalDepsWarning({
                         loaded: totalAdditionalDepsLoaded,
-                        unresolved: remainingMissingCount,
+                        unresolved: unresolvedCount,
                     });
                     console.log(
-                        `Warning: ${totalAdditionalDepsLoaded} additional deep dependencies were loaded during verification. ${remainingMissingCount} dependencies could not be resolved.`
+                        `Warning: ${totalAdditionalDepsLoaded} additional deep dependencies were loaded during verification. ${unresolvedCount} dependencies could not be resolved.`
                     );
                 }
 

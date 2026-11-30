@@ -173,12 +173,19 @@ describe("NeedleUSDViewerComponent: references resolve against the asset's locat
         jest.restoreAllMocks();
     });
 
+    // "up" climbs from the file's folder exactly to the asset's folder; one more ".." would leave the
+    // asset, which the viewer does not follow (#2141, NeedleUSDViewerComponent.referencePaths.test).
     it.each([
-        ["under a base prefix, in a folder", "team1/asset-1/models/", "team1/asset-1/", "../../"],
-        ["under a base prefix, at the asset's root", "team1/asset-1/", "team1/asset-1/", "../"],
+        [
+            "under a base prefix, in a folder",
+            "team1/asset-1/models/sub/",
+            "team1/asset-1/",
+            "../../",
+        ],
+        ["under a base prefix, at the asset's root", "team1/asset-1/", "team1/asset-1/", "./"],
         [
             "on the {databaseId}/{assetId} layout, in a folder",
-            "db-1/asset-1/models/",
+            "db-1/asset-1/models/sub/",
             "db-1/asset-1/",
             "../../",
         ],
@@ -186,7 +193,7 @@ describe("NeedleUSDViewerComponent: references resolve against the asset's locat
             "on the {databaseId}/{assetId} layout, at the asset's root",
             "db-1/asset-1/",
             "db-1/asset-1/",
-            "../",
+            "./",
         ],
     ])(
         "a reference climbing to the asset's folder names the file there: %s",
@@ -202,9 +209,9 @@ describe("NeedleUSDViewerComponent: references resolve against the asset's locat
     );
 
     it("[control] resolves the same way at the root of an {assetId} registration", async () => {
-        const keys = await load(`asset-1/models/${SCENE}`, "../../data/pot.usda", "asset-1/");
+        const keys = await load(`asset-1/models/sub/${SCENE}`, "../../data/pot.usda", "asset-1/");
 
-        expect(keys).toEqual([`asset-1/models/${SCENE}`, "/data/pot.usda"]);
+        expect(keys).toEqual([`asset-1/models/sub/${SCENE}`, "/data/pot.usda"]);
         expect(storedIn("pot.usda")).toBe("/file_0/data");
     });
 

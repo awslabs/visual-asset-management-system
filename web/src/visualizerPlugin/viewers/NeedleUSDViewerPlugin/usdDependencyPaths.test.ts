@@ -4,10 +4,13 @@
  */
 
 import {
+    assetTreeDirectory,
     isRequestableDependencyPath,
     isZipPackage,
     listZipEntryNames,
     normalizePackagedPath,
+    pathInAssetTree,
+    runtimeReferencePath,
 } from "./usdDependencyPaths";
 
 /** Builds a stored (uncompressed) zip archive the way a .usdz package is laid out. */
@@ -151,5 +154,36 @@ describe("isRequestableDependencyPath", () => {
         expect(isRequestableDependencyPath("a/../b.png")).toBe(false);
         expect(isRequestableDependencyPath("dirt\u0007.png")).toBe(false);
         expect(isRequestableDependencyPath("")).toBe(false);
+    });
+});
+
+describe("runtimeReferencePath and pathInAssetTree (#2141)", () => {
+    const tree = "/file_0";
+    const layer = `${tree}/scene/main.usda`;
+    const inAsset = (reference: string) =>
+        pathInAssetTree(runtimeReferencePath(layer, reference), tree);
+
+    it("stores each primary file's asset under its own directory", () => {
+        expect(assetTreeDirectory(0)).toBe("/file_0");
+        expect(assetTreeDirectory(3)).toBe("/file_3");
+    });
+
+    it("names the file of the asset a reference at, below or above the layer's folder points at", () => {
+        expect(inAsset("./part.usda")).toBe("scene/part.usda");
+        expect(inAsset("part.usda")).toBe("scene/part.usda");
+        expect(inAsset("@./parts/part.usda@")).toBe("scene/parts/part.usda");
+        expect(inAsset("../parts/part.usda")).toBe("parts/part.usda");
+        expect(inAsset("../scene/../parts//part.usda")).toBe("parts/part.usda");
+    });
+
+    it("finds a reference that leaves the asset outside the tree", () => {
+        expect(runtimeReferencePath(layer, "../../outside.usda")).toBe("/outside.usda");
+        expect(runtimeReferencePath(layer, "../../../../../x/y.usda")).toBe("/x/y.usda");
+        expect(runtimeReferencePath(layer, "/parts/part.usda")).toBe("/parts/part.usda");
+        expect(inAsset("../../outside.usda")).toBeNull();
+        expect(inAsset("/parts/part.usda")).toBeNull();
+        expect(inAsset("../../file_1/scene/main.usda")).toBeNull();
+        // The tree's own folder is not a file of the asset.
+        expect(inAsset("../..")).toBeNull();
     });
 });
