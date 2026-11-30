@@ -419,3 +419,29 @@ class TestALocalPathThatStartsWithADash:
         assert manager.entered == 0
         assert os.listdir(tmp_path / '-x') == []
 
+
+class TestATreeDownloadOfALinkedAssetTheCliCannotRequest:
+    """With a real API client, a linked asset whose id holds a C0 control character stops a tree download at its
+    file listing: the request path refuses the id before anything is sent, so the file-and-folder check is not
+    reached (the same as before #2070)."""
+
+    @pytest.mark.parametrize("asset_id", list(ASSET_IDS.values()), ids=list(ASSET_IDS))
+    @patch('vamscli.commands.assets.asyncio.run', new_callable=CoroutineClosingMock)
+    def test_the_download_stops_and_sends_nothing(self, mock_run, asset_id, cli_runner, generic_command_mocks,
+                                                  tmp_path):
+        from unittest.mock import MagicMock
+        from vamscli.utils.api_client import APIClient
+        client = APIClient('https://vams.example.invalid/api', bearer_token='test-token')
+        client.session = MagicMock()
+        mock_run.return_value = [{'databaseId': 'db2', 'assetId': asset_id, 'depth': 1}]
+        with generic_command_mocks('assets') as mocks:
+            mocks['patches']['cmd_api'].return_value = client
+            mocks['patches']['dec_api'].return_value = client
+            result = cli_runner.invoke(cli, ['assets', 'download', str(tmp_path), '-d', 'db1', '-a', 'asset1',
+                                             '--asset-link-children-tree-depth', '1', '--json-output'])
+        assert result.exit_code == 1, result.output
+        error = json.loads(result.output)['error']
+        assert 'A request path may not contain a control character' in error, error
+        assert 'Cannot download both' not in error and CANNOT_REQUEST not in error
+        assert client.session.method_calls == [] and not client.session.called
+        assert list(tmp_path.iterdir()) == []

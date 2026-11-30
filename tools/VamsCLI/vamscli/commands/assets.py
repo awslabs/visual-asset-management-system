@@ -1522,6 +1522,7 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
                         # A tree download takes no --file-key, so the way out is a download of this asset alone,
                         # into the folder the tree gives it; an asset whose id no request can carry gets none
                         def tree_hint(file_path, folder, asset_db=asset_db, asset_id=asset_id, asset_dir=asset_dir):
+                            # Today the file listing above refuses such an id first; this guards a change in that order
                             if cli_cannot_name_asset(asset_id):
                                 return UNREQUESTABLE_ASSET_ID_SENTENCE
                             download = (f"vamscli assets download {path_argument(asset_dir)} "
