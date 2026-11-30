@@ -534,7 +534,7 @@ VAMS can notify you when asset versions change. This is useful for staying infor
 3. A confirmation message appears indicating successful unsubscription.
 
 :::tip
-Manage all your subscriptions from the **Subscription Management** page under **Admin - Data** in the side navigation.
+Each user subscribes and unsubscribes only themselves, on the asset detail page. See [Subscriptions](subscriptions.md) for what the button needs from your role and how the unsubscribe link in a notification email differs.
 :::
 
 ---
