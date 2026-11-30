@@ -52,7 +52,8 @@ HANDLER_DIR = os.path.join(
 CASES = {
     "unsubscribe": (
         "unsubscribeService.py",
-        ["SUBSCRIPTIONS_STORAGE_TABLE_NAME", "ASSET_STORAGE_TABLE_NAME"],
+        ["SUBSCRIPTIONS_STORAGE_TABLE_NAME", "ASSET_STORAGE_TABLE_NAME",
+         "USER_STORAGE_TABLE_NAME"],
     ),
     "subscription": (
         "subscriptionService.py",
