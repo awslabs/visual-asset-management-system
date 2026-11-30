@@ -442,6 +442,11 @@ when that version is still the current one. A web launch from the current asset 
 named version has since been deleted, the re-run is refused the way an execute naming that version
 is.
 
+A `SKIPPED` execution re-runs its recorded files as one execution. One that holds more than one
+file (repeated uploads into one asset) cannot be re-run on a workflow that takes one input file per
+execution: the command fails with the API's `400` message and launches nothing, so run the
+workflow on the files one at a time.
+
 A re-run reconstructs the original run's metadata sources along with its input files, so it reads the
 same metadata the first run did. It reports the same warnings an execute does — a database whose
 metadata could not be read, or metadata trimmed at the per-entity limit.
