@@ -369,13 +369,12 @@ append the input's `relativePath` without its first `/` to the output folder. Fo
 written to `/x.glb`. The same rule applies to `.metadata.json` and `.attribute.json` files under
 `outputS3AssetMetadataPath`: `/x.glb.metadata.json` below that folder is the metadata of `//x.glb`.
 
-:::note[Known limit: built-in pipelines and a `//x` input]
-The built-in pipelines remove every leading `/` from an input's `relativePath` when they build their
-output key. For a `//x.glb` input they write their output below the output folder at `x.glb`, or at a
-name derived from it, so it is written to `/x.glb` (or `/x.usdz`, for example) rather than beside
-`//x.glb`. A pipeline that writes its result at the input's own name, such as the CAD STEP agent in
-modify mode, then adds a version to `/x.glb` instead of `//x.glb`. The process-output step cannot tell
-this case from a pipeline that means to write `/x.glb`, so it writes every output at its staged path.
+:::note[Built-in pipelines and a `//x` input]
+The built-in pipelines follow this rule: for a `//x.glb` input they stage their outputs, metadata and
+previews at `/x.glb` or a name derived from it below each output folder, so they are written beside
+`//x.glb` (`//x.obj`, for example). A pipeline that writes its result at the input's own name, such as
+the CAD STEP agent in modify mode, adds a version to `//x.glb`. The process-output step writes every
+output at its staged path, so a custom pipeline that removes every leading `/` writes to `/x.glb`.
 :::
 
 ### Computing the relative subdirectory
