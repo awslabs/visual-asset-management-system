@@ -345,6 +345,8 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
+-   **Pipelines** The Splat Toolbox container image builds again: the image build no longer downloads COLMAP's ONNX Runtime archive, whose release URL now returns 404, because the pipeline does not use COLMAP's ONNX features. ([#2108](https://github.com/awslabs/visual-asset-management-system/issues/2108))
+-   **Pipelines** An Isaac Lab evaluation run always writes `<executionId>/metrics.csv`; when the run logs no TensorBoard events, as with Isaac Lab's built-in tasks, the file is a `metric,value` summary of the run. ([#1316](https://github.com/awslabs/visual-asset-management-system/issues/1316), [#2108](https://github.com/awslabs/visual-asset-management-system/issues/2108))
 -   **Permissions** Read-only roles can export assets: the `database-readonly` and `global-readonly` permission templates and the seeded `basicReadOnly` role grant `POST` on the asset export route, which failed with `403` for them. ([#1392](https://github.com/awslabs/visual-asset-management-system/issues/1392), [#1403](https://github.com/awslabs/visual-asset-management-system/issues/1403))
     -   Note: the seeded role receives the grant on the next deployment; a role imported from an earlier template version needs the template's `<role>-api-routes-export` constraint added.
 -   **Documentation** The build check in the coordinate transform troubleshooting step and the 2.7.0 upgrade notes uses `aws codebuild batch-get-builds` instead of a `latest` image tag that is never pushed. ([#565](https://github.com/awslabs/visual-asset-management-system/issues/565), [#574](https://github.com/awslabs/visual-asset-management-system/issues/574))
@@ -780,6 +782,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Chores
 
+-   **Pipelines** The remaining pipeline Lambdas and containers read the Region from `AWS_REGION` with no fallback to a commercial Region, so a missing variable fails where it is read. ([#2108](https://github.com/awslabs/visual-asset-management-system/issues/2108))
 -   **Documentation** The docs site names every MCP tool, including the EDH Workstations tools and the pipeline and workflow write tools ([#2110](https://github.com/awslabs/visual-asset-management-system/issues/2110))
 -   **Documentation** The update guide lists the defaults that turn on with no configuration key and the compatibility note for the moved comment routes; the networking guide explains the route to Amazon Cognito that `useForAllLambdas` needs and the two-step synth for an imported VPC ([#2110](https://github.com/awslabs/visual-asset-management-system/issues/2110))
 -   **CDK** VAMS creates no customer managed IAM policies of its own: the execution service's table reads, the workflow end-state completion event and the compliance engine's table reads are granted on their roles, and what does not fit a role's inline policy goes to the overflow policies CDK generates. ([#1499](https://github.com/awslabs/visual-asset-management-system/issues/1499))

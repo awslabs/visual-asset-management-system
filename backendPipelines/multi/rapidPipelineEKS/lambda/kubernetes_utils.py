@@ -572,7 +572,7 @@ def get_k8s_client():
 
                 session = boto3.Session()
                 credentials = session.get_credentials()
-                region = session.region_name or 'us-west-2'
+                region = session.region_name
                 sts_host = sts_host_for_region(region)
 
                 # Log credential details (without exposing secrets)
@@ -731,7 +731,7 @@ def get_k8s_client():
                     session = boto3.session.Session()
                     sts = session.client('sts', config=retry_config)
                     service_id = 'sts'
-                    region = session.region_name or 'us-west-2'
+                    region = session.region_name
 
                     logger.warning(f"⚠️ AUTH DEBUG: Using region {region} for token generation")
                     logger.warning(f"⚠️ AUTH DEBUG: Using cluster name {cluster_name}")
@@ -798,7 +798,7 @@ def get_k8s_client():
                         # Get session and credentials
                         session = boto3.Session()
                         credentials = session.get_credentials()
-                        region = session.region_name or 'us-west-2'
+                        region = session.region_name
                         sts_host = sts_host_for_region(region)
 
                         # Check credentials

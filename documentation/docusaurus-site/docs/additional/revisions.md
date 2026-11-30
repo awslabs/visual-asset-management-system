@@ -282,6 +282,8 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 
 **Key fixes:**
 
+-   **Splat Toolbox image builds again** — The image build no longer downloads COLMAP's ONNX Runtime archive, whose release URL now returns 404; the pipeline does not use COLMAP's ONNX features. (issue #2108)
+-   **Isaac Lab evaluation metrics.csv** — An evaluation run always writes `<executionId>/metrics.csv`; when the run logs no TensorBoard events, as with Isaac Lab's built-in tasks, it is a `metric,value` summary of the run. (issue #1316, issue #2108)
 -   **Read-only roles export assets** — The `database-readonly` and `global-readonly` permission templates and the seeded `basicReadOnly` role grant `POST` on the asset export route, which failed with `403` for them. The seeded role receives the grant on the next deployment; a role imported from an earlier template version needs the template's `<role>-api-routes-export` constraint added. (issue #1392, issue #1403)
 -   **CodeBuild build check** — The coordinate transform troubleshooting step and the CodeBuild stack outputs check the newest build's status instead of looking for a `latest` tag, and the 2.7.0 upgrade notes' build check no longer fails with `Invalid build ID`. (issues #565, #574)
 -   **Asset ID rule** — A new asset ID's last character now follows the same rule as the rest of the ID (not only `!` and `#`). Assets created earlier are not affected: an ID ending in `#` stays readable, editable and deletable. Upgrade note: bucket sync creates no asset for a new first-level folder whose name ends in a character the rule refuses there (such as `#` or `%`), and logs each file written there at INFO, as for any other folder name the rule refuses, so such a file belongs to no asset. To import the files, copy them to a folder whose name the rule accepts. (issue #1946)
@@ -637,6 +639,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 
 **Other changes:**
 
+-   **Pipeline Region without a fallback** — The remaining pipeline Lambdas and containers read the Region from `AWS_REGION` with no fallback to a commercial Region, so a missing variable fails where it is read. (issue #2108)
 -   **MCP tools on the docs site** — The docs site names every MCP tool, including the EDH Workstations tools and the pipeline and workflow write tools. (issue #2110)
 -   **Update and networking guides** — The update guide lists the defaults that turn on with no configuration key and the compatibility note for the moved comment routes; the networking guide explains the route to Amazon Cognito that `useForAllLambdas` needs and the two-step synth for an imported VPC. (issue #2110)
 -   **Core end-to-end specs** — Tag and viewer cases skip with a reason when their tag data or required viewer features are unavailable. (issue #765)

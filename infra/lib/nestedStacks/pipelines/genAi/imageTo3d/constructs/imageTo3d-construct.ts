@@ -1181,13 +1181,20 @@ aws s3 cp /var/log/imageto3d-efs-mount.log s3://${modelCacheBucket.bucketName}/m
         // TerminateJob. Without it an abort leaves the GPU job running to its attempt limit and the
         // execution reports stopped while the compute is still billing. DescribeJobs is granted
         // alongside it because the `.sync` integration reads the job's terminal state. Batch job ids
-        // are runtime-generated with no name pattern to scope on, so both actions take a wildcard
-        // resource. Matches the NVIDIA GPU pipelines.
+        // are generated at submit time, so TerminateJob is scoped to jobs in this account and Region
+        // (job/*, the narrowest ARN); DescribeJobs supports no resource-level permission.
         pipelineStateMachine.addToRolePolicy(
             new iam.PolicyStatement({
                 effect: iam.Effect.ALLOW,
-                actions: ["batch:DescribeJobs", "batch:TerminateJob"],
+                actions: ["batch:DescribeJobs"],
                 resources: ["*"],
+            })
+        );
+        pipelineStateMachine.addToRolePolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: ["batch:TerminateJob"],
+                resources: [`arn:${Partition()}:batch:${region}:${account}:job/*`],
             })
         );
 
@@ -1434,13 +1441,14 @@ aws s3 cp /var/log/imageto3d-efs-mount.log s3://${modelCacheBucket.bucketName}/m
             [
                 {
                     id: "AwsSolutions-IAM5",
-                    reason: "AWS Batch generates a job id at submit time, so the job this state machine describes and terminates cannot be named at synthesis.",
+                    reason: "AWS Batch generates a job id at submit time, so the job this state machine terminates cannot be named at synthesis: TerminateJob is scoped to job/* in this account and Region, and batch:DescribeJobs supports no resource-level permission.",
                     appliesTo: [
                         "Resource::*",
                         "Action::kms:GenerateDataKey*",
                         {
                             regex: "/^Resource::arn:<AWS::Partition>:batch:(?:[a-z0-9-]+|<AWS::Region>):(?:\\d{12}|<AWS::AccountId>):job-definition\\/\\*$/g",
                         },
+                        { regex: "/^Resource::arn:.*:batch:.*:job/\\*$/g" },
                         {
                             regex: "/^Resource::<.*Function.*.Arn>:.*$/g",
                         },
