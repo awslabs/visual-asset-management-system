@@ -22,7 +22,7 @@ from typing import Dict, List, Optional, Tuple
 from botocore.exceptions import ClientError
 from botocore.config import Config as BotoConfig
 from boto3.dynamodb.conditions import Key
-from common.validators import validate
+from common.validators import new_asset_id_regex, object_name_regex, validate
 from common.eventLogSummary import event_log_summary
 from common.s3MetadataKeys import (
     VAMS_CHANGE_SOURCE_METADATA_KEY,
@@ -40,7 +40,7 @@ from common.s3PathPatterns import (
     AUXILIARY_PREPARED_DOWNLOADS_PREFIX, RESERVED_S3_PREFIX_FOLDERS, key_has_reserved_segment,
 )
 from common.s3 import is_object_version_archived, region_routing_s3_client
-from common.bucketRegistrations import REGISTRATION_DUPLICATE_OF_FIELD, active_registrations
+from common.bucketRegistrations import REGISTRATION_DUPLICATE_OF_FIELD, active_registrations, find_registration
 from common.indexerEvents import BUCKET_ID_STAMP_FIELD
 from common.vamsObjectTags import emit_bucket_sync_count, tag_synced_version, tagging_enabled
 from models.common import AssetLocationInUseError
@@ -132,7 +132,9 @@ except Exception as e:
     logger.exception("Failed loading environment variables or resolving resource names")
     raise e
 
-if not database_id:
+# A function deployed for one registration (ASSET_BUCKET_NAME set) always has its fallback database in
+# the environment; the registration row carries it too (defaultSyncDatabaseId), and the row's value wins.
+if asset_bucket_name and not database_id:
     raise Exception('databaseId not configured')
 
 # This function's own name, used to recognize the ObjectCreated event of a metadata stamp copy an
@@ -425,8 +427,9 @@ def folder_holds_other_objects(bucket_name: str, folder: str, object_key: str) -
 
 
 def _sync_file_path(object_key: str, prefix: str, asset_id: str) -> str:
-    """The asset-relative file path in the form the API records name a file ('/dir/file.ext')."""
-    return "/" + extract_relative_file_path(object_key, prefix, asset_id).lstrip("/")
+    """The asset-relative file path in the form the API records name a file ('/dir/file.ext'): '/' + the key
+    after the asset's folder, so '{assetId}//x' is '//x', the listed path (#1977)."""
+    return "/" + extract_relative_file_path(object_key, prefix, asset_id)
 
 
 def _written_by_vams(object_metadata) -> bool:
@@ -526,6 +529,51 @@ def get_bucket_id(bucket_name: str, prefix: str) -> Optional[str]:
         logger.exception(f"Error getting bucket ID: {e}")
         return None
 
+def registrations_of_bucket_name(bucket_name: str) -> List[Dict]:
+    """Every registration row of one bucket (bucketNameGSI, paged), cached for the cache's TTL. A read
+    that fails is logged and answers [] (the record is then skipped and still forwarded, as when
+    get_bucket_id finds nothing)."""
+    cache_key = f"registrations:{bucket_name}"
+    cached = s3_buckets_cache.get(cache_key)
+    if cached is not None:
+        return cached
+    try:
+        table = dynamodb.Table(s3_asset_buckets_table)
+        query_kwargs = {'IndexName': "bucketNameGSI", 'KeyConditionExpression': Key('bucketName').eq(bucket_name)}
+        rows = []
+        while True:
+            response = table.query(**query_kwargs)
+            rows.extend(response.get('Items', []))
+            if 'LastEvaluatedKey' not in response:
+                break
+            query_kwargs['ExclusiveStartKey'] = response['LastEvaluatedKey']
+    except Exception as e:
+        logger.exception(f"Error reading the registrations of bucket {bucket_name}: {e}")
+        return []
+    s3_buckets_cache.set(cache_key, rows)
+    return rows
+
+
+def registration_for_key(bucket_name: str, object_key: str) -> Optional[Dict]:
+    """The registration an object belongs to: the active registration of its bucket with the longest
+    prefix that holds the key (common.bucketRegistrations.find_registration), or None."""
+    registration = find_registration(bucket_name, object_key, registrations_of_bucket_name(bucket_name))
+    if registration and registration.get('bucketId'):
+        s3_buckets_cache.set(f"{registration['bucketId']}:versioning",
+                             registration.get('isVersioningEnabled', False))
+    return registration
+
+
+def default_sync_database_id(bucket_id: str) -> Optional[str]:
+    """The registration's fallback database for bucket sync: the row's `defaultSyncDatabaseId`, or this
+    function's DEFAULT_DATABASE_ID for a row that does not carry it yet."""
+    row = get_bucket_info_from_bucket_id(bucket_id) if bucket_id else None
+    value = (row or {}).get('defaultSyncDatabaseId') if isinstance(row, dict) else None
+    if isinstance(value, str) and value:
+        return value
+    return database_id or None
+
+
 def is_versioning_enabled(bucket_id: str) -> bool:
     """
     Check if versioning is enabled for a bucket
@@ -542,23 +590,19 @@ def is_versioning_enabled(bucket_id: str) -> bool:
     if cached_result is not None:
         return cached_result
     
-    try:
-        # Query the S3 asset buckets table
-        table = dynamodb.Table(s3_asset_buckets_table)
-        response = table.get_item(Key={'bucketId': bucket_id})
-        
-        if 'Item' in response:
-            is_versioning_enabled = response['Item'].get('isVersioningEnabled', False)
-            
-            # Cache the result
-            s3_buckets_cache.set(cache_key, is_versioning_enabled)
-            
-            return is_versioning_enabled
-        
+    # The table's key is bucketId plus bucketName:baseAssetsPrefix, so the row is read by a query on
+    # bucketId (get_bucket_info_from_bucket_id), never by a get_item that names bucketId alone: that is
+    # refused with a ValidationException and made this answer False for every bucket (#1994).
+    registration = get_bucket_info_from_bucket_id(bucket_id)
+    if registration is None:
         return False
-    except Exception as e:
-        logger.exception(f"Error checking if versioning is enabled: {e}")
-        return False
+
+    versioning_enabled = bool(registration.get('isVersioningEnabled', False))
+
+    # Cache the result
+    s3_buckets_cache.set(cache_key, versioning_enabled)
+
+    return versioning_enabled
 
 def is_file_archived(bucket: str, key: str, version_id: str = None) -> bool:
     """Determine if file is archived based on S3 delete markers.
@@ -978,6 +1022,10 @@ def lookup_databases(bucket_id: str) -> List[Dict]:
         logger.exception(f"Error looking up databases: {e}")
         return []
 
+# The description of a database bucket sync creates: users who can read the database see it, so it names no registration id
+AUTO_CREATED_DATABASE_DESCRIPTION = "Created by bucket sync"
+
+
 def create_new_database(bucket_id: str, database_id: str) -> Optional[str]:
     """
     Create a new database
@@ -993,7 +1041,7 @@ def create_new_database(bucket_id: str, database_id: str) -> Optional[str]:
         # Create database request model
         request_model = CreateDatabaseRequestModel(
             databaseId=database_id,
-            description=f"Auto-created database for bucket {bucket_id}",
+            description=AUTO_CREATED_DATABASE_DESCRIPTION,
             defaultBucketId=bucket_id
         )
         
@@ -1003,7 +1051,7 @@ def create_new_database(bucket_id: str, database_id: str) -> Optional[str]:
         # Add the new database to the cache by databaseId
         new_db = {
             'databaseId': database_id,
-            'description': f"Auto-created database for bucket {bucket_id}",
+            'description': AUTO_CREATED_DATABASE_DESCRIPTION,
             'defaultBucketId': bucket_id
         }
         cache_key = f"database:{database_id}"
@@ -1070,6 +1118,9 @@ def get_or_create_database_for_bucket(bucket_id: str, bucket_name: str, prefix: 
         logger.info(f"Cache hit for database for bucket registration {bucket_id}")
         return None if cached_db_id == ARCHIVED_DATABASE_CACHE_VALUE else cached_db_id
     
+    # The registration's fallback database, read from its row.
+    fallback_database_id = default_sync_database_id(bucket_id)
+
     # The databases assigned to this registration: their defaultBucketId is its bucketId.
     matching_databases = [db for db in lookup_databases(bucket_id) if db.get('defaultBucketId') == bucket_id]
 
@@ -1081,21 +1132,25 @@ def get_or_create_database_for_bucket(bucket_id: str, bucket_name: str, prefix: 
         logger.info(f"Using database {only_db_id}, the one database assigned to bucket {bucket_name} prefix {prefix}")
         database_cache.set(cache_key, only_db_id)
         return only_db_id
-    default_db = next((db for db in matching_databases if db['databaseId'] == database_id), None)
+    default_db = next((db for db in matching_databases if db['databaseId'] == fallback_database_id), None)
     if default_db:
-        logger.info(f"Using default database {database_id} for bucket {bucket_name} prefix {prefix}")
+        logger.info(f"Using default database {fallback_database_id} for bucket {bucket_name} prefix {prefix}")
         database_cache.set(cache_key, default_db['databaseId'])
         return default_db['databaseId']
     if matching_databases:
         logger.info(f"{len(matching_databases)} databases are assigned to bucket {bucket_name} prefix {prefix} "
-                    f"and the default sync database {database_id} is not one of them; using the bucket's "
+                    f"and the default sync database {fallback_database_id} is not one of them; using the bucket's "
                     "auto-generated database")
+    if not fallback_database_id:
+        logger.error(f"Bucket registration {bucket_id} ({bucket_name} prefix {prefix}) has no fallback database "
+                     "(defaultSyncDatabaseId); no database is created for it")
+        return None
     
     # No matching database found - need to create one
     # Generate unique database ID based on bucket and prefix
     prefix_for_hash = prefix.rstrip('/') if prefix else 'root'
     prefix_hash = hashlib.md5(f"{bucket_name}:{prefix_for_hash}".encode()).hexdigest()[:8] # nosec B324
-    unique_db_id = f"{database_id}-{prefix_hash}"
+    unique_db_id = f"{fallback_database_id}-{prefix_hash}"
     
     # Check cache for this specific database ID
     db_cache_key = f"database:{unique_db_id}"
@@ -1251,10 +1306,38 @@ def restore_archived_asset(bucket_id: str, asset_id: str, archived_asset: Dict, 
         return None
 
 
+# The longest assetName and description an asset takes (CreateAssetRequestModel)
+AUTO_CREATED_ASSET_NAME_MAX_LENGTH = 256
+AUTO_CREATED_ASSET_DESCRIPTION_MAX_LENGTH = 256
+# What stands in for each folder-name character the asset name rule refuses
+AUTO_CREATED_ASSET_NAME_REPLACEMENT = "_"
+
+
+def auto_created_asset_name(asset_id: str) -> str:
+    """The name of the asset bucket sync creates for the first-level folder `asset_id` (#1813).
+
+    The asset ID is the folder name, which the asset ID rule (`filename_pattern`) admits with commas,
+    apostrophes and non-ASCII letters; the asset name rule (`object_name_pattern`) refuses those. The folder
+    name is not trusted to satisfy the name rule: each character the rule refuses is replaced by `_`, one for
+    one, so `site,a` is named `site_a` and a name the rule accepts is kept as it is.
+    """
+    name = "".join(character if object_name_regex.fullmatch(character) else AUTO_CREATED_ASSET_NAME_REPLACEMENT
+                   for character in asset_id)
+    return name[:AUTO_CREATED_ASSET_NAME_MAX_LENGTH]
+
+
+def auto_created_asset_description(asset_id: str) -> str:
+    """The description of the asset bucket sync creates for `asset_id`, cut to the description limit."""
+    return f"Auto-created asset for {asset_id}"[:AUTO_CREATED_ASSET_DESCRIPTION_MAX_LENGTH]
+
+
 def create_new_asset(bucket_id: str, database_id: str, asset_id: str) -> Optional[str]:
     """
     Create a new asset
-    
+
+    The asset ID is the folder name; the name and description are derived from it to the asset rules
+    (`auto_created_asset_name`, `auto_created_asset_description`).
+
     Args:
         bucket_id: The bucket ID
         database_id: The database ID
@@ -1269,16 +1352,27 @@ def create_new_asset(bucket_id: str, database_id: str, asset_id: str) -> Optiona
         AssetLocationInUseError: another asset's location holds the folder.
         RecordRedrive: the id could not be checked.
     """
+    # The folder name is a NEW asset id. Its last character must be one the rest
+    # of the id admits; the shared ASSET_ID rule stays broader so an id an
+    # earlier release stored (for example one ending in '#') stays addressable.
+    if not new_asset_id_regex.fullmatch(asset_id):
+        logger.warning(
+            f"Bucket sync cannot create asset {asset_id!r}: the last character must be "
+            "a letter, digit, underscore, comma, apostrophe or hyphen"
+        )
+        return None
     holders = database_asset_id_rows(database_id, asset_id)
     if holders:
         raise AssetIdInUseError(asset_id, holders)
+    asset_name = auto_created_asset_name(asset_id)
+    description = auto_created_asset_description(asset_id)
     try:
         # Create asset request model
         request_model = CreateAssetRequestModel(
             databaseId=database_id,
             assetId=asset_id,
-            assetName=asset_id,
-            description=f"Auto-created asset for {asset_id}",
+            assetName=asset_name,
+            description=description,
             isDistributable=True,
             tags=[]
         )
@@ -1293,8 +1387,8 @@ def create_new_asset(bucket_id: str, database_id: str, asset_id: str) -> Optiona
         new_asset = {
             'databaseId': database_id,
             'assetId': asset_id,
-            'assetName': asset_id,
-            'description': f"Auto-created asset for {asset_id}",
+            'assetName': request_model.assetName,
+            'description': request_model.description,
             'isDistributable': True,
             'tags': [],
             'bucketId': bucket_id
@@ -1512,7 +1606,9 @@ def delete_file_metadata_on_s3_delete(database_id: str, asset_id: str, relative_
     Args:
         database_id: The database ID
         asset_id: The asset ID
-        relative_file_path: The relative file path (without asset base prefix)
+        relative_file_path: The path the file is listed at (`relative_path_for_key`). A `/` is added
+            when it has none, and repeated leading slashes are kept, so `//x` (the key with an empty
+            segment after the location) is not `/x` (#1977, #2127)
     """
     try:
         # Skip if relative path is empty
@@ -1525,10 +1621,12 @@ def delete_file_metadata_on_s3_delete(database_id: str, asset_id: str, relative_
             logger.info(f"Skipping metadata deletion for folder: {relative_file_path}")
             return
 
-        # Construct the composite key for new metadata tables. Metadata and
-        # attribute rows key file paths asset-relative with exactly one leading
-        # slash (see backend Rule 13): {databaseId}:{assetId}:/{relative_file_path}
-        relative_file_path = "/" + relative_file_path.lstrip("/")
+        # Metadata and attribute rows are keyed by the path the file is listed at,
+        # {databaseId}:{assetId}:{path}, as metadataService.file_record_path and
+        # assetFiles.delete_files_metadata key them: a '/' is added only when there is
+        # none, so '//x' stays '//x' and never names the rows of '/x'.
+        if not relative_file_path.startswith("/"):
+            relative_file_path = "/" + relative_file_path
         composite_key = f"{database_id}:{asset_id}:{relative_file_path}"
         
         deleted_metadata_count = 0
@@ -2360,7 +2458,15 @@ def process_s3_record(record: Dict, binding_out: Optional[Dict] = None,
         # A missing bucket record (registration race / transient lookup failure) skips
         # VAMS-side processing but still forwards to the indexers — the file indexer
         # resolves bucket details independently via the object's S3 metadata.
-        bucket_id = get_bucket_id(bucket_name, prefix)
+        # A function deployed for one registration reads it by its configured bucket and prefix; one
+        # that serves any registration finds it by bucket name and the longest prefix holding the key.
+        if asset_bucket_name:
+            bucket_id = get_bucket_id(bucket_name, prefix)
+        else:
+            registration = registration_for_key(bucket_name, object_key)
+            bucket_id = (registration or {}).get('bucketId')
+            if bucket_id:
+                prefix = normalize_base_prefix(registration.get('baseAssetsPrefix')) or "/"
         if not bucket_id:
             logger.info(f"No bucket ID found for {bucket_name} with prefix {prefix}, skipping processing but forwarding to indexers")
             return False, True, f"No bucket ID found for {bucket_name} with prefix {prefix}"
@@ -2553,8 +2659,9 @@ def process_s3_record(record: Dict, binding_out: Optional[Dict] = None,
                     )
                     database_id_to_use = restored_database_id
             if not asset_data and not archived_asset:
-                # Auto-create an asset for a new first-level folder.
-                if not first_folder_valid:
+                # Auto-create an asset for a new first-level folder. The folder name is a new asset id,
+                # so it also follows the new-id rule; an existing asset was found by the lookups above.
+                if not first_folder_valid or not new_asset_id_regex.fullmatch(asset_id):
                     logger.info(f"Asset ID {asset_id} is not valid, skipping processing but forwarding to indexers")
                     return False, True, f"Asset ID {asset_id} is not valid"
                 derived_location = derive_location({'baseAssetsPrefix': base_prefix}, '', asset_id)
@@ -2617,7 +2724,7 @@ def process_s3_record(record: Dict, binding_out: Optional[Dict] = None,
         asset_location = asset_location_of(asset_data or archived_asset, base_prefix, owner_asset_id)
         relative_path = relative_path_in(asset_location, object_key)
         if relative_path is None:
-            relative_path = "/" + extract_relative_file_path(object_key, prefix, owner_asset_id).lstrip("/")
+            relative_path = "/" + extract_relative_file_path(object_key, prefix, owner_asset_id)
         if binding_out is not None:
             binding_out.update(build_binding(database_id_to_use, owner_asset_id, owner_bucket_id,
                                              relative_path, resolved_by))
@@ -2913,7 +3020,7 @@ def relative_path_for_key(asset_location: str, object_key: str, prefix: str, ass
     location does not hold it. A legacy first-folder match falls back to the path after the folder."""
     relative = relative_path_in(asset_location, object_key)
     if relative is None and resolved_by == RESOLVED_BY_FAST_PATH:
-        relative = "/" + extract_relative_file_path(object_key, prefix, asset_id).lstrip("/")
+        relative = "/" + extract_relative_file_path(object_key, prefix, asset_id)
     return relative
 
 

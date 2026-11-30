@@ -9,7 +9,7 @@
  * name under it, and files at existing paths are marked from the list-files API (advisory only).
  */
 import React from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 import ModifyAssetsUploadsPage from "./ModifyAssetsUploads";
 
@@ -74,6 +74,38 @@ describe("Add Files page", () => {
         await waitFor(() => expect(screen.getByText("/other/textures/a.png")).toBeTruthy());
         expect(screen.getByText("/other/b.txt")).toBeTruthy();
         expect(screen.queryByText("/scene/b.txt")).toBeNull();
+    });
+
+    it.each([
+        ["//", "/"],
+        ["/scene/", "/scene/"],
+        ["/scene//props/", "/scene/props/"],
+    ])(
+        "starts the field opened with the file-manager folder %p at the folder the files go to, %p",
+        (folder, shown) => {
+            // The file manager's "/" folder is "//"; uploads drop empty folder names (#1977)
+            mount({ folder });
+            expect(destinationInput().value).toBe(shown);
+        }
+    );
+
+    it("says the empty folder names are dropped and plans the files where they go", () => {
+        mount({ folder: "//" });
+        expect(
+            screen.getByText("Empty folder names are dropped, so the files go to /.")
+        ).toBeTruthy();
+        addFiles([makeFile("a.txt")]);
+        expect(screen.getByText("/a.txt")).toBeTruthy();
+
+        // A value the user types is kept as typed, and the note goes
+        fireEvent.change(destinationInput(), { target: { value: "/x//" } });
+        expect(destinationInput().value).toBe("/x//");
+        expect(screen.queryByText(/Empty folder names are dropped/)).toBeNull();
+    });
+
+    it("shows no note for a folder that keeps its name", () => {
+        mount({ folder: "/scene/" });
+        expect(screen.queryByText(/Empty folder names are dropped/)).toBeNull();
     });
 
     it("reads the destination from ?folder= when there is no navigation state", () => {
@@ -146,7 +178,8 @@ describe("Add Files page", () => {
             expect.objectContaining({
                 databaseId: "db1",
                 assetId: "a1",
-                prefix: "scene/",
+                // The destination as its path in the asset; the API drops its one leading "/" (#1977)
+                prefix: "/scene/",
                 includeArchived: true,
             })
         );
@@ -213,6 +246,23 @@ describe("Add Files page", () => {
         await waitFor(() => expect(screen.getByText("File upload restrictions")).toBeTruthy());
         expect(screen.getByText(".usda,.png")).toBeTruthy();
     });
+
+    it.each([".pdf,.all", " .all"])(
+        "shows no restrictions notice when the list %p lifts the restriction, as the upload pre-check does",
+        async (value) => {
+            const { fetchDatabase } = jest.requireMock("../../services/APIService");
+            fetchDatabase.mockResolvedValueOnce({
+                databaseId: "db1",
+                restrictFileUploadsToExtensions: value,
+            });
+            mount();
+            await waitFor(() => expect(fetchDatabase).toHaveBeenCalled());
+            await act(async () => {
+                await Promise.resolve();
+            });
+            expect(screen.queryByText("File upload restrictions")).toBeNull();
+        }
+    );
 
     it("names the asset, database and destination under the page header, with Cancel beside Finalize and Upload", async () => {
         mount({ folder: "/scene/" });

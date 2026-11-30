@@ -28,6 +28,7 @@ asset's own bucket, resolved independently by the end-state process-output lambd
 """
 
 import contextvars
+import hashlib
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -41,8 +42,8 @@ from aws_lambda_powertools.utilities.parser import parse, ValidationError
 
 from common.validators import validate
 from common.assetLocations import (
-    folder_listing_prefix, in_folder, is_folder_location, normalize_base_prefix, normalize_location, object_key_for,
-    relative_path_in,
+    folder_listing_prefix, in_folder, is_folder_location, normalize_base_prefix, normalize_location,
+    object_key_for_request, relative_path_in,
 )
 from common.fileAttribution import folder_input_exclude_locations, nested_locations_of_asset
 from common.resourceNames import get_table_name, get_bucket_name, ResourceKeys
@@ -846,8 +847,10 @@ def _expand_asset_selections(order, grouped, asset_records):
                 truncated.append((label, None, False))
                 continue
             if is_folder_location(root):
+                # Exactly one leading '/' marks the path, so '//' is the folder of the keys with an empty
+                # segment after the location ('A1//'), not the whole asset (#1977)
                 files, omitted, exact = _list_selection_files(
-                    bucket, root_prefix + selection.lstrip("/"), root_prefix, limit)
+                    bucket, root_prefix + selection[1:], root_prefix, limit)
             else:
                 files, omitted, exact = _list_selection_files(
                     bucket, folder_listing_prefix(root, selection), root_prefix, limit, location=root,
@@ -1801,19 +1804,15 @@ def _asset_root_key(asset):
 
 
 def _resolve_full_key(asset_root_key, relative_file_key):
-    """Full S3 key for an input file: the asset root key joined with the asset-relative key,
-    avoiding duplication when the relative key already starts with the root. A single-file asset
-    (`common.assetLocations`) resolves '' and '/' to its object, its file name to the object and any
-    other path to its companion folder."""
-    if asset_root_key and not is_folder_location(asset_root_key):
-        return object_key_for(asset_root_key, relative_file_key) or normalize_location(asset_root_key)
-    root = asset_root_key or ""
-    if root and not root.endswith("/"):
-        root += "/"
-    rel = (relative_file_key or "").lstrip("/")
-    if rel and rel.startswith(root):
-        return rel
-    return root + rel
+    """Full S3 key for an input file: the key the input's asset-relative path names in the asset's
+    location (`common.assetLocations.object_key_for_request`; the execute request's key always has a
+    leading '/', so it is a path in the asset, and `/{location}x` is the file of a subfolder named like
+    the location). A single-file asset (`common.assetLocations`) resolves '' and '/' to its object, its
+    file name to the object and any other path to its companion folder."""
+    key = object_key_for_request(asset_root_key, relative_file_key)
+    if key is None:
+        return normalize_location(asset_root_key)
+    return key
 
 
 def _input_key(asset_root_key, relative_file_key):
@@ -2680,6 +2679,40 @@ def _stop_started_execution(workflow_execution_arn):
         return el.sfn_execution_has_ended(sfn_client, workflow_execution_arn)
 
 
+class _DeploymentRefusal:
+    """A trigger launch refused because the workflow's state machine could not be brought up to date.
+    Shaped like el.ExecutionLockConflict for _record_skipped_launch, with no blocking run: the skip
+    record is keyed on the workflow, the launch's input assets and the refusal's reason. Repeated
+    uploads into one asset refused for one reason land on one record, as a perAsset lock conflict's
+    do; an upload into another asset, or a different reason, starts its own record, so each record's
+    read check and re-run cover only the assets of its own uploads."""
+    scope = "deployment"
+
+    def __init__(self, workflow, message, selected_inputs=()):
+        assets = ",".join(sorted({f"{item.get('databaseId', '')}:{item.get('assetId', '')}"
+                                  for item in selected_inputs or ()}))
+        self.lock_key = (f"deployment|{workflow.get('databaseId', '')}:"
+                         f"{workflow.get('workflowId', '')}|{assets}")
+        self.holder_execution_id = ""
+        self.record_key = hashlib.sha256((message or "").encode("utf-8")).hexdigest()[:32]
+        self.message = message
+
+
+def _refusal_message(error_response) -> str:
+    """The message of a general_error response ('' when it cannot be read)."""
+    try:
+        return str((json.loads(error_response.get("body") or "{}") or {}).get("message") or "")
+    except (TypeError, ValueError, AttributeError):
+        return ""
+
+
+def _is_trigger_dispatch_launch(event, request_model, system_execution) -> bool:
+    """Whether this launch is the upload-trigger dispatcher's (a fileUpload trigger by the system
+    caller, not a system-pipeline launch): the caller that drops a refusal."""
+    return (request_model.triggerType == "fileUpload" and system_execution is None
+            and _is_system_cross_call(event))
+
+
 def _record_skipped_launch(workflow, conflict, selected_inputs, asset_records,
                            output_location_type=OUTPUT_LOCATION_TYPE_ASSET, output_asset_id="",
                            output_database_id="", output_extension=None,
@@ -2704,16 +2737,19 @@ def _record_skipped_launch(workflow, conflict, selected_inputs, asset_records,
 
     The main row is what lists and details read, so it appears only once the rows its read check is
     evaluated over exist. A failure before step 3 writes no main row: the refusal is logged, uncounted,
-    and the caller answers the same 400. No pipeline or lock row is written.
+    and the caller answers the same 400 (409 for a deployment refusal). No pipeline or lock row is
+    written.
 
-    Best-effort and never raises: the caller answers the same 400 whatever happens here, so the trigger
-    dispatcher and every client keep the contract they had. A conflict whose holder is unknown names no
-    run to aggregate on, so nothing is recorded for it."""
+    Best-effort and never raises: the caller answers the same 400 (or 409) whatever happens here, so
+    the trigger dispatcher and every client keep the contract they had. A lock conflict whose holder is
+    unknown names no run to aggregate on, so nothing is recorded for it."""
     holder = conflict.holder_execution_id or ""
-    if not holder:
+    record_key = holder or getattr(conflict, "record_key", "")
+    refused_by = f"blocked by execution {holder}" if holder else f"refused ({conflict.scope})"
+    if not record_key:
         logger.info(f"Lock conflict on {conflict.lock_key} names no holder; no skip record written")
         return ""
-    skip_id = er.skip_record_execution_id(conflict.lock_key, holder)
+    skip_id = er.skip_record_execution_id(conflict.lock_key, record_key)
     skipped_at = er.iso_now()
     try:
         # 1) Configuration row, first refusal wins. Its executionStartDate is the record's first-skip
@@ -2780,7 +2816,7 @@ def _record_skipped_launch(workflow, conflict, selected_inputs, asset_records,
             logger.info(f"Skip record {skip_id} has listed its maximum of refusals; this one is only "
                         f"counted")
     except Exception as error:
-        logger.exception(f"Could not write the rows of the skipped trigger launch blocked by {holder}; "
+        logger.exception(f"Could not write the rows of the skipped trigger launch {refused_by}; "
                          f"no record was written for this refusal: {error}")
         return ""
 
@@ -2797,10 +2833,10 @@ def _record_skipped_launch(workflow, conflict, selected_inputs, asset_records,
         row = dynamodb.Table(workflow_execution_database_v2).update_item(**update).get(
             "Attributes", {}) or {}
         logger.info(f"Recorded skipped trigger launch on skip record {skip_id} (refusal "
-                    f"{er.stored_int(row.get('skippedLaunchCount'))}) blocked by execution {holder}")
+                    f"{er.stored_int(row.get('skippedLaunchCount'))}) {refused_by}")
         return skip_id
     except Exception as error:
-        logger.exception(f"Could not count the skipped trigger launch blocked by {holder}: {error}")
+        logger.exception(f"Could not count the skipped trigger launch {refused_by}: {error}")
         return ""
 
 
@@ -3108,13 +3144,22 @@ def execute_workflow(event, workflow_database_id, workflow_id, request_model):
     #     immutable, so a pipeline edit landing later in this request cannot change what this run
     #     executes, and the pipeline-execution rows below are derived from these same records.
     err = _ensure_current_deployment(workflow, pipeline_records, event)
+    deferred_deployment_refusal = None
     if err:
-        return err
+        if not _is_trigger_dispatch_launch(event, request_model, system_execution):
+            return err
+        # A fileUpload trigger launch has nobody waiting on its answer, so the refusal is recorded as a
+        # visible execution once the inputs are resolved (step 5), then answered with this same 409.
+        # A launch that fails a check before then (an input asset deleted or not readable, the
+        # workflow's file-count rule) answers that check's 400/403/404 instead and records nothing,
+        # as the same launch would on an up-to-date workflow.
+        deferred_deployment_refusal = err
 
     # The ASL's uuid-prefixed job names are only recoverable from the workflow record's jobNames; a
     # record that cannot supply them would send every pipeline's outputs to a folder the end-state
     # lambda never lists, so refuse to launch rather than orphaning the run's outputs.
-    job_names_reason = _stored_job_names_error(workflow, pipeline_records)
+    job_names_reason = ("" if deferred_deployment_refusal
+                        else _stored_job_names_error(workflow, pipeline_records))
     if job_names_reason:
         logger.error(f"Workflow {workflow_database_id}:{workflow_id} cannot be executed: "
                      f"{job_names_reason}")
@@ -3238,6 +3283,16 @@ def execute_workflow(event, workflow_database_id, workflow_id, request_model):
             selected_inputs, output_asset_id, output_database_id)
     if err:
         return err
+
+    if deferred_deployment_refusal:
+        _record_skipped_launch(
+            workflow, _DeploymentRefusal(workflow, _refusal_message(deferred_deployment_refusal),
+                                         selected_inputs),
+            selected_inputs, asset_records, output_location_type=output_location_type,
+            output_asset_id=output_asset_id, output_database_id=output_database_id,
+            output_extension=request_model.outputFileBaseExecutionPathExtension,
+            pipeline_execution_parameters=request_model.pipelineExecutionParameters or {})
+        return deferred_deployment_refusal
 
     # 5a) A run reads its input files' bytes, and its outputs can land in another asset or leave the
     #     deployment, so the quarantine block applies to the input assets of a caller's run as to a

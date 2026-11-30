@@ -304,6 +304,16 @@ def test_abort_execution_aborts_a_single_run(gated):
     client.api.abort_execution.assert_called_once_with("e1", group_id=None)
 
 
+def test_abort_execution_relays_the_not_running_message_of_a_finished_run(gated):
+    """Issue #344: the handler says a finished run was not aborted. The tool returns that sentence
+    unchanged, with its siblings, and adds no "aborted" claim of its own."""
+    server, client = gated
+    not_running = "Execution was not running (status SUCCEEDED), so it was not aborted."
+    client.api.abort_execution.return_value = {"message": not_running, "warnings": ["w1"]}
+    result = server.abort_execution("e1")
+    assert result == {"message": not_running, "warnings": ["w1"]}
+
+
 def test_abort_execution_forwards_warnings_and_not_abortable(gated):
     """D5 (Pattern 7). An abort that left a sub-process running answers `message` with two sibling
     arrays, `warnings` and `notAbortable`. A string `message` is not an envelope, so plain unwrapping
@@ -534,8 +544,7 @@ def test_create_subscription_forwards_an_explicit_event_and_entity(gated):
 
 
 def test_update_subscription_sends_the_list_as_given(gated):
-    """A REPLACEMENT: the tool must not read the current subscribers and merge, because a list
-    assembled from a stale read silently unsubscribes whoever joined in between."""
+    """The tool forwards the list as given and reads nothing first; the API decides the call."""
     server, client = gated
     client.api.update_subscription.return_value = {"message": "success"}
     server.update_subscription("db-1", "asset-1", ["only-user"])

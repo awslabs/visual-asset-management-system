@@ -350,6 +350,17 @@ viewer-support files rather than tracked asset outputs, so they exist in the aux
 corresponding output record.
 :::
 
+:::note[A file whose key has an empty segment]
+An asset can hold a file whose key has an empty segment right after the asset's folder, listed at
+`//x.glb` and separate from `/x.glb`. A pipeline that writes its output below the output folder at
+`/x.glb` writes it to `//x.glb`, and its metadata and attribute files follow the same rule (see
+[Preserving relative paths in output](../pipelines/custom-pipelines.md#preserving-relative-paths-in-output)).
+The built-in pipelines keep that empty segment, so their outputs, metadata and previews for a `//x.glb`
+input are written beside `//x.glb` (`//x.obj`, for example), never to `/x.glb`. A pipeline that writes
+its result at the input's own name, such as the CAD STEP agent in modify mode, adds a version to
+`//x.glb`.
+:::
+
 ## Related topics
 
 -   [Pipelines API](../api/pipelines.md) -- creating pipelines, templates, and tag schemas

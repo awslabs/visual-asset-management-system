@@ -252,9 +252,59 @@ describe("seeded basicReadOnly asset export grant", () => {
         expect(constraint.routeValuesOr).toEqual([]);
     });
 
-    it("is the last core constraint, so adding it moved no earlier core custom resource", () => {
-        // The seed custom resource ids are index-based; the add-on items follow the core items.
+    it("is followed only by later core items, so adding it moved no earlier core custom resource", () => {
+        // The seed custom resource ids are index-based; the add-on items follow the core items, and
+        // each core item is appended after the one added before it.
         const ids = constraints.map((c) => c.id);
-        expect(ids[ids.length - 1]).toEqual("allow_export_api");
+        expect(ids.slice(-3)).toEqual([
+            "allow_export_api",
+            "allow_all_buckets",
+            "allow_unsubscribe_api",
+        ]);
+    });
+});
+
+describe("seeded basicReadOnly bucket read (#1978)", () => {
+    it("is followed only by the later unsubscribe item and reads every registration", () => {
+        const ids = constraints.map((c) => c.id);
+        expect(ids.slice(-2)).toEqual(["allow_all_buckets", "allow_unsubscribe_api"]);
+        const bucketRead = SOURCE.slice(
+            SOURCE.indexOf("initial_${roleNameIDClean}_allow_all_buckets")
+        );
+        expect(bucketRead).toMatch(/field: \{\s*S: "bucketId"/);
+        expect(bucketRead).toMatch(/permission: \{\s*S: "GET"/);
+        expect(bucketRead).toMatch(/objectType: \{\s*S: "bucket"/);
+        expect(bucketRead.slice(0, bucketRead.indexOf('S: "bucket"'))).not.toMatch(
+            /S: "(PUT|POST|DELETE)"/
+        );
+    });
+});
+
+describe("seeded basicReadOnly unsubscribe grant", () => {
+    it("grants DELETE on /unsubscribe alone", () => {
+        // The route removes only the caller's own subscription entry and also needs GET on the
+        // asset, so the role unsubscribes itself and no one else.
+        const constraint = byId("allow_unsubscribe_api");
+        expect(constraint.permissions).toEqual([{ permission: "DELETE", permissionType: "allow" }]);
+        expect(constraint.routeCriteriaAnd).toEqual([
+            { operator: "equals", value: "/unsubscribe" },
+        ]);
+        expect(constraint.routeValuesOr).toEqual([]);
+    });
+
+    it("leaves subscribing and the subscriber-list writes ungranted", () => {
+        // The role reads /subscriptions through its GET constraint only: no POST, PUT or DELETE
+        // constraint names the route.
+        const writes = constraints.filter((c) =>
+            c.permissions.some(
+                (p) =>
+                    p.permissionType === "allow" && ["POST", "PUT", "DELETE"].includes(p.permission)
+            )
+        );
+        for (const constraint of writes) {
+            expect(constraint.routeValuesOr).not.toContain("/subscriptions");
+            expect(constraint.routeValuesAnd).not.toContain("/subscriptions");
+        }
+        expect(byId("allow_get_apis").routeValuesOr).toContain("/subscriptions");
     });
 });

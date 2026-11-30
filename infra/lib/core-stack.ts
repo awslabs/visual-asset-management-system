@@ -752,19 +752,21 @@ export class CoreVAMSStack extends cdk.Stack {
                 // python3.12 suppressed for all other lambdas. Latest version for non-breaking changes as of 03/2026.
                 // nodejs18.x suppressed for use of custom resource to deploy saml in CustomCognitoConfigConstruct
                 // nodejs20.x + nodejs22.x suppressed for use of custom resource to deploy saml in CustomCognitoConfigConstruct
+                // nodejs24.x suppressed for the CDK framework handlers (cr.Provider, AwsCustomResource), whose runtime the CDK sets
                 if (
                     fn.runtime.name === "python3.11" ||
                     fn.runtime.name === "python3.12" ||
                     fn.runtime.name === "python3.13" ||
                     fn.runtime.name === "nodejs18.x" ||
                     fn.runtime.name === "nodejs20.x" ||
-                    fn.runtime.name === "nodejs22.x"
+                    fn.runtime.name === "nodejs22.x" ||
+                    fn.runtime.name === "nodejs24.x"
                 ) {
                     //console.log(item.node.path,fn.runtime.name)
                     NagSuppressions.addResourceSuppressions(fn, [
                         {
                             id: "AwsSolutions-L1",
-                            reason: "The lambda function is configured with the appropriate runtime version",
+                            reason: "Accepted: Python 3.12 or Node.js 22 (VAMS-tested), or a runtime CDK pins.",
                         },
                     ]);
                 }

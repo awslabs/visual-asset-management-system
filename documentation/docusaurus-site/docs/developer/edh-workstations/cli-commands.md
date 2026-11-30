@@ -11,6 +11,8 @@ Launch, connect to, stop, start and delete GPU workstations (EDH virtual desktop
 The `workstation`, `catalog` and `admin` commands are gated on the `EDH_WORKSTATIONS` feature switch, the `admin ami-recipe` commands on `EDH_AMI_RECIPES`, and the `container` commands on `EDH_CONTAINERS`; the deployment publishes the last two only while the add-on itself is enabled. The switches are read from the deployment at `vamscli auth login` and stored in the profile, so a feature enabled after you logged in becomes visible only after another `vamscli auth login`. Check with `vamscli features check EDH_WORKSTATIONS` (or the switch the command needs).
 :::
 
+An AI agent can run the same operations through the VAMS MCP server; see [EDH Workstations MCP tools](mcp-tools.md).
+
 `SESSION_ID` is the workstation's `sessionId` as `edh workstation list` shows it. A launch that has not received a session id yet (state `CREATING`, or `ORPHANED` after EDH refused it) is addressed by its `bootstrapId` instead; the list marks such rows with a trailing `*`, and every workstation command accepts either value. The `bootstrapId` keeps addressing the workstation after EDH assigns it a session id, so a saved `bootstrapId` stays valid for the life of the workstation, and the API acts on and answers with the workstation's `sessionId` either way. The user commands act only on your own workstations — one owned by another user is reported as not found. The `admin` commands act on every user's sessions and require the EDH admin routes; the `admin instances` commands take either value too, but `admin instances stop` needs a session EDH is running (a launch that has no session id yet is refused with HTTP 409), while `admin instances deactivate` reclaims such a launch by its `bootstrapId`: an `ORPHANED` one at once, a `CREATING` one EDH does not list yet once 15 minutes have passed since its last change (earlier, HTTP 409).
 
 `workstation start`, `stop` and `delete`, `admin images register-vdi`, `register-simulation`, `delete-vdi` and `delete-simulation`, `admin instances stop` and `deactivate`, and `container job submit` and `kill` send a request EDH can carry out without confirming it. When EDH does not confirm it (HTTP 502 with `outcomeUnknown`, for an answer that did not come in time or a job submission EDH accepted without a readable answer, or HTTP 504), the command exits non-zero with `<operation> not confirmed (<status>): <message> Run '<list command>' to see its state.`, naming `edh workstation list`, `edh admin images list`, `edh admin instances list` or `edh container job list`, and `--json-output` prints an error object with `error_type` `EdhOutcomeUnknownError` and `"outcomeUnknown": true`. Run that listing before sending the request again; see [A Request Was Not Confirmed](cli-troubleshooting.md#a-request-was-not-confirmed).
@@ -874,7 +876,7 @@ vamscli edh admin instances stale --json-output
 
 ### edh admin instances stop
 
-Stop any user's workstation session. The owner can start it again with `edh workstation start`. With session bootstrap enabled, the session's VAMS API key is revoked at once. A session EDH no longer lists is refused with HTTP 409; `deactivate` reclaims its record.
+Stop any user's workstation session. The owner can start it again with `edh workstation start`. With session bootstrap enabled, the session's VAMS API key is revoked; VAMS briefly caches API key authorization, so the key can keep working for up to about 45 seconds. A session EDH no longer lists is refused with HTTP 409; `deactivate` reclaims its record.
 
 ```bash
 vamscli edh admin instances stop SESSION_ID [OPTIONS]
@@ -890,7 +892,7 @@ vamscli edh admin instances stop 3f9a1c2e-0b7d-4e6f-9a21-5c8d7e6f4b30
 
 ### edh admin instances deactivate
 
-Force-deactivate any user's workstation session. Irreversible; `--confirm` is required. EDH deletes the desktop and its AWS CloudFormation stack; the session's VAMS API key, if any, is revoked at once. A session EDH no longer lists is marked `DELETED` without an EDH call. `SESSION_ID` may be the session's `bootstrapId`, before or after EDH assigned the session id, and is how a launch that never received one is addressed; a `CREATING` launch EDH does not list whose record changed less than 15 minutes ago is refused with HTTP 409.
+Force-deactivate any user's workstation session. Irreversible; `--confirm` is required. EDH deletes the desktop and its AWS CloudFormation stack; the session's VAMS API key, if any, is revoked, and can keep working for up to about 45 seconds because VAMS briefly caches API key authorization. A session EDH no longer lists is marked `DELETED` without an EDH call. `SESSION_ID` may be the session's `bootstrapId`, before or after EDH assigned the session id, and is how a launch that never received one is addressed; a `CREATING` launch EDH does not list whose record changed less than 15 minutes ago is refused with HTTP 409.
 
 ```bash
 vamscli edh admin instances deactivate SESSION_ID --confirm [OPTIONS]

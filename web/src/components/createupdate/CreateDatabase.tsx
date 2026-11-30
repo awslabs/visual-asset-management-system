@@ -44,12 +44,14 @@ const COMPLIANCE_BIND_DATABASE_API_ROUTE = "/compliance/bind/{databaseId}";
 // this component mounted (as the create modal and as the edit modal of a selected row) for
 // callers who may only list databases.
 const BUCKETS_API_ROUTE = "/buckets";
+const NO_BUCKET_AVAILABLE_MESSAGE =
+    "No bucket is available to your role. Ask an administrator for a bucket permission.";
 
 interface CreateDatabaseProps {
     open: boolean;
     setOpen: (open: boolean) => void;
     setReload: (reload: boolean) => void;
-    initState?: DatabaseFields;
+    initState?: DatabaseRecord;
 }
 
 interface DatabaseFields {
@@ -58,6 +60,13 @@ interface DatabaseFields {
     defaultBucketId?: string;
     restrictMetadataOutsideSchemas?: boolean;
     restrictFileUploadsToExtensions?: string;
+}
+
+// The database as GET /database returns it: the saved fields plus the name and prefix of its bucket,
+// which the edit form shows for a bucket the role's bucket list does not include.
+interface DatabaseRecord extends DatabaseFields {
+    bucketName?: string;
+    baseAssetsPrefix?: string;
 }
 
 interface BucketOption {
@@ -120,8 +129,8 @@ function validateDatabaseDescriptionLength(description: string) {
         : `Between ${min} and ${max} characters`;
 }
 
-// Validate file extensions format
-function validateFileExtensions(extensions: string): string | null {
+// Validate file extensions format (the same rule as the API's database model)
+export function validateFileExtensions(extensions: string): string | null {
     if (!extensions || extensions.trim() === "") {
         return null; // Empty is valid (means no restrictions)
     }
@@ -143,9 +152,9 @@ function validateFileExtensions(extensions: string): string | null {
         if (ext.length < 2) {
             return "Extensions must have at least one character after the dot";
         }
-        // Only allow alphanumeric characters after the dot
-        if (!/^\.[a-zA-Z0-9]+$/.test(ext)) {
-            return "Extensions can only contain letters and numbers after the dot";
+        // Letters, digits, "_" (.x_t) and "." (a multi-part extension such as .tar.gz)
+        if (!/^\.[\p{L}\p{N}_.]+$/u.test(ext)) {
+            return "Extensions can only contain letters, numbers, underscores and dots after the leading dot";
         }
     }
 
@@ -199,6 +208,11 @@ export default function CreateDatabase({
     const [buckets, setBuckets] = useState<BucketOption[]>([]);
     const [selectedBucket, setSelectedBucket] = useState<SelectProps.Option | null>(null);
     const [loadingBuckets, setLoadingBuckets] = useState(false);
+    // Whether GET /buckets answered with a list. The API lists only the buckets the role may read, so
+    // an empty answer means no bucket is available to the role.
+    const [bucketsLoaded, setBucketsLoaded] = useState(false);
+    // Whether the bucket list request ended, with or without a list.
+    const [bucketsSettled, setBucketsSettled] = useState(false);
 
     const [groupOptions, setGroupOptions] = useState<MultiselectProps.Option[]>([]);
     const [loadingGroups, setLoadingGroups] = useState(true);
@@ -330,6 +344,7 @@ export default function CreateDatabase({
                     // API returns an object with Items array
                     const items: BucketOption[] = bucketsData.Items;
                     setBuckets(items);
+                    setBucketsLoaded(true);
                     console.log("Loaded buckets:", items);
 
                     // Show the bucket the database already uses as selected.
@@ -362,6 +377,7 @@ export default function CreateDatabase({
                 console.error("Error fetching buckets:", error);
             } finally {
                 setLoadingBuckets(false);
+                setBucketsSettled(true);
             }
         };
 
@@ -374,6 +390,27 @@ export default function CreateDatabase({
         permissionsFailed,
         formState.defaultBucketId,
     ]);
+
+    // The bucket list as the API answered it. With none, the role has no bucket to choose; a database
+    // whose bucket is not in the list keeps it, and the form shows the bucket name and prefix the
+    // database record carries instead of a placeholder.
+    const noBucketAvailable = bucketsLoaded && !loadingBuckets && buckets.length === 0;
+    const bucketListSettled =
+        bucketsSettled || (!permissionsLoading && !canListBuckets && !permissionsFailed);
+    const currentBucketNotListed =
+        !!initState?.databaseId &&
+        bucketListSettled &&
+        !!savedState?.defaultBucketId &&
+        formState.defaultBucketId === savedState.defaultBucketId &&
+        !loadingBuckets &&
+        !buckets.some((bucket) => bucket.bucketId === formState.defaultBucketId);
+    // The kept bucket as GET /database named it; never the internal bucket id.
+    const currentBucketLabel =
+        initState?.bucketName && initState.defaultBucketId === formState.defaultBucketId
+            ? `${initState.bucketName}${
+                  initState.baseAssetsPrefix ? ` - ${initState.baseAssetsPrefix}` : ""
+              }`
+            : `the bucket this ${Synonyms.database} uses now`;
 
     // An empty create form for the next database; it keeps the selected bucket so the selector and
     // the form agree.
@@ -582,13 +619,26 @@ export default function CreateDatabase({
                             </FormField>
                             <FormField
                                 label="Default Bucket and Prefix"
-                                constraintText={`Required. Select a bucket and prefix for this ${Synonyms.database}.`}
+                                constraintText={
+                                    currentBucketNotListed
+                                        ? undefined
+                                        : `Required. Select a bucket and prefix for this ${Synonyms.database}.`
+                                }
                                 errorText={
                                     !formState.defaultBucketId
-                                        ? "A default bucket is required"
+                                        ? noBucketAvailable
+                                            ? NO_BUCKET_AVAILABLE_MESSAGE
+                                            : "A default bucket is required"
                                         : null
                                 }
                             >
+                                {currentBucketNotListed && (
+                                    <Box margin={{ bottom: "xs" }}>
+                                        <span data-testid="database-bucket-current">
+                                            Current bucket: {currentBucketLabel}
+                                        </span>
+                                    </Box>
+                                )}
                                 <Select
                                     selectedOption={selectedBucket}
                                     onChange={({ detail }) => {
@@ -602,10 +652,16 @@ export default function CreateDatabase({
                                         label: bucketOptionLabel(bucket),
                                         value: bucket.bucketId,
                                     }))}
-                                    placeholder="Select a bucket"
+                                    placeholder={
+                                        currentBucketNotListed
+                                            ? "Keep the current bucket"
+                                            : "Select a bucket"
+                                    }
                                     empty={
                                         permissionsLoading || canListBuckets
-                                            ? undefined
+                                            ? noBucketAvailable
+                                                ? NO_BUCKET_AVAILABLE_MESSAGE
+                                                : undefined
                                             : permissionsFailed
                                             ? "The permissions check failed, so the bucket list could not be loaded. Close and reopen this form to try again."
                                             : "Your role does not allow listing buckets."

@@ -7,6 +7,7 @@ import sys
 from ..auth.cognito import CognitoAuthenticator
 from ..utils.decorators import requires_api_access, requires_setup_and_auth, get_profile_manager_from_context
 from ..utils.api_client import APIClient
+from ..utils.logging import log_warning
 from ..utils.json_output import output_status, output_result, output_error, output_warning, output_info, mask_url_key
 from ..utils.exceptions import (
     AuthenticationError, ConfigurationError, OverrideTokenError, AuthRoutesError,
@@ -211,6 +212,13 @@ def login(ctx: click.Context, username: str, password: str, password_stdin: bool
         api_client = APIClient(config['api_gateway_url'], profile_manager)
         output_status("Checking API version...", json_output)
         version_info = api_client.check_version()
+        try:
+            profile_manager.record_api_version(version_info['api_version'])
+        except Exception as e:
+            # The stored version only feeds the minimum-version check, so login goes on; the failed
+            # profile write is logged rather than dropped.
+            log_warning(f"Could not store the API version in profile '{profile_manager.profile_name}': {e}",
+                        show_console=False)
         
         if not version_info['match']:
             warning_msg = (
@@ -231,6 +239,11 @@ def login(ctx: click.Context, username: str, password: str, password_stdin: bool
                 output_info("Skipping version check confirmation (--skip-version-check enabled)", json_output)
         else:
             output_status(f"✓ Version match: {version_info['cli_version']}", json_output)
+    except click.Abort:
+        # Ctrl+C or end of input at the prompt is a "no". click.Abort is a RuntimeError, so the
+        # handler below would otherwise report it as a failed version check and sign the user in.
+        output_info("Authentication cancelled.", json_output)
+        return
     except Exception as e:
         # Version check failure shouldn't block authentication
         output_warning(f"Could not check API version: {e}", json_output)

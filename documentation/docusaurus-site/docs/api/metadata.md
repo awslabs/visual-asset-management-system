@@ -13,6 +13,7 @@ For asset management, see [Assets](assets.md). For file operations, see [Files](
 -   **File Metadata vs. File Attributes**: Both use the same API path with a `type` query parameter. File metadata stores descriptive information, while file attributes store operational data (e.g., `primaryType`).
 -   **Bulk Operations**: All create, update, and delete operations support bulk processing of multiple metadata items in a single request. Responses include partial success information.
 -   **Schema Validation**: When metadata schemas are configured, metadata values are validated against the schema on create and update operations.
+-   **Authorization Before Existence**: Every metadata endpoint decides whether the caller may act on the asset, the database or both linked assets before it reports whether they exist. A caller who is not allowed receives `403` whether or not they exist; only an allowed caller is told that an asset or database is not found. A role allowed assets only by asset name, type or tags receives `403` for an asset ID that does not exist.
 
 ### Supported Value Types
 
@@ -105,12 +106,11 @@ When a metadata schema applies to the entity, each metadata item is enriched wit
 
 **Error Responses:**
 
-| Status | Description                                     |
-| ------ | ----------------------------------------------- |
-| `400`  | Invalid parameters or pagination token.         |
-| `403`  | Not authorized to view metadata for this asset. |
-| `404`  | Asset not found.                                |
-| `500`  | Internal server error.                          |
+| Status | Description                                                                                                                                      |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `400`  | Invalid parameters or pagination token, or, for a caller allowed on the asset, the asset does not exist (`VAMS General Error: Asset not found`). |
+| `403`  | Not authorized to view metadata for this asset.                                                                                                  |
+| `500`  | Internal server error.                                                                                                                           |
 
 ---
 
@@ -170,13 +170,12 @@ Adds new metadata items to an asset. Supports bulk creation of multiple items in
 
 **Error Responses:**
 
-| Status | Description                                                                                |
-| ------ | ------------------------------------------------------------------------------------------ |
-| `400`  | Invalid parameters, validation error, or schema validation failure.                        |
-| `403`  | Not authorized to create metadata for this asset.                                          |
-| `404`  | Asset not found.                                                                           |
-| `500`  | Internal server error.                                                                     |
-| `503`  | The existing record count could not be checked, so nothing was written. Retry the request. |
+| Status | Description                                                                                                                                                                  |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid parameters, validation error, or schema validation failure, or, for a caller allowed on the asset, the asset does not exist (`VAMS General Error: Asset not found`). |
+| `403`  | Not authorized to create metadata for this asset.                                                                                                                            |
+| `500`  | Internal server error.                                                                                                                                                       |
+| `503`  | The existing record count could not be checked, so nothing was written. Retry the request.                                                                                   |
 
 ---
 
@@ -236,12 +235,11 @@ A `replace_all` that removes stored keys (keys the entity holds that the request
 
 **Error Responses:**
 
-| Status | Description                                       |
-| ------ | ------------------------------------------------- |
-| `400`  | Invalid parameters or validation error.           |
-| `403`  | Not authorized to update metadata for this asset. |
-| `404`  | Asset not found.                                  |
-| `500`  | Internal server error.                            |
+| Status | Description                                                                                                                                      |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `400`  | Invalid parameters or validation error, or, for a caller allowed on the asset, the asset does not exist (`VAMS General Error: Asset not found`). |
+| `403`  | Not authorized to update metadata for this asset.                                                                                                |
+| `500`  | Internal server error.                                                                                                                           |
 
 ---
 
@@ -287,12 +285,11 @@ Removes metadata items from an asset by key.
 
 **Error Responses:**
 
-| Status | Description                                       |
-| ------ | ------------------------------------------------- |
-| `400`  | Invalid parameters.                               |
-| `403`  | Not authorized to delete metadata for this asset. |
-| `404`  | Asset not found.                                  |
-| `500`  | Internal server error.                            |
+| Status | Description                                                                                                                  |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid parameters, or, for a caller allowed on the asset, the asset does not exist (`VAMS General Error: Asset not found`). |
+| `403`  | Not authorized to delete metadata for this asset.                                                                            |
+| `500`  | Internal server error.                                                                                                       |
 
 ---
 
@@ -300,7 +297,7 @@ Removes metadata items from an asset by key.
 
 File-level metadata is attached to individual files within an asset. The same endpoint path handles both file metadata and file attributes, distinguished by a `type` query parameter.
 
-A file's records are keyed by the path the file list shows the file at (`relativePath` in [List Files](files.md#list-files)). `filePath` names the file by that path or by the file's full S3 key (`key` in the file list), and both forms read and write the same records for every kind of asset: an asset in its own folder, an asset created on an existing folder or object, and an asset in a bucket with a base prefix. The exception is a file whose listed path starts with the asset ID as a folder (`/{assetId}/...`) or with the asset's location (`assetLocation.Key`): that listed path is read as another file's path, so name such a file by its full key.
+A file's records are keyed by the path the file list shows the file at (`relativePath` in [List Files](files.md#list-files)). `filePath` names the file by that path or by the file's full S3 key (`key` in the file list), and both forms read and write the same records for every kind of asset: an asset in its own folder, an asset created on an existing folder or object, and an asset in a bucket with a base prefix. `filePath` follows the [file path](files.md#concepts) rule: a value with a leading `/` is the file's path in the asset, so `/{assetId}/x.glb` in an asset stored at `{assetId}/` names the file in the subfolder `{assetId}/`, and a value without one is the file's full key when it is one of the asset's keys.
 
 ### Get File Metadata
 
@@ -341,12 +338,11 @@ Retrieves metadata for a specific file within an asset.
 
 **Error Responses:**
 
-| Status | Description                               |
-| ------ | ----------------------------------------- |
-| `400`  | Invalid parameters or missing `filePath`. |
-| `403`  | Not authorized.                           |
-| `404`  | Asset or file not found.                  |
-| `500`  | Internal server error.                    |
+| Status | Description                                                                                                                                        |
+| ------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid parameters or missing `filePath`, or, for a caller allowed on the asset, the asset does not exist (`VAMS General Error: Asset not found`). |
+| `403`  | Not authorized.                                                                                                                                    |
+| `500`  | Internal server error.                                                                                                                             |
 
 ---
 
@@ -391,13 +387,12 @@ Returns a bulk operation response (same format as asset metadata).
 
 **Error Responses:**
 
-| Status | Description                                                                                |
-| ------ | ------------------------------------------------------------------------------------------ |
-| `400`  | Invalid parameters.                                                                        |
-| `403`  | Not authorized.                                                                            |
-| `404`  | Asset or file not found.                                                                   |
-| `500`  | Internal server error.                                                                     |
-| `503`  | The existing record count could not be checked, so nothing was written. Retry the request. |
+| Status | Description                                                                                                                                                                                          |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid parameters, or, for a caller allowed on the asset, the asset does not exist (`VAMS General Error: Asset not found`) or the file does not exist (`VAMS General Error: File not found in S3`). |
+| `403`  | Not authorized.                                                                                                                                                                                      |
+| `500`  | Internal server error.                                                                                                                                                                               |
+| `503`  | The existing record count could not be checked, so nothing was written. Retry the request.                                                                                                           |
 
 ---
 
@@ -432,12 +427,11 @@ Returns a bulk operation response.
 
 **Error Responses:**
 
-| Status | Description              |
-| ------ | ------------------------ |
-| `400`  | Invalid parameters.      |
-| `403`  | Not authorized.          |
-| `404`  | Asset or file not found. |
-| `500`  | Internal server error.   |
+| Status | Description                                                                                                                                                                                          |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid parameters, or, for a caller allowed on the asset, the asset does not exist (`VAMS General Error: Asset not found`) or the file does not exist (`VAMS General Error: File not found in S3`). |
+| `403`  | Not authorized.                                                                                                                                                                                      |
+| `500`  | Internal server error.                                                                                                                                                                               |
 
 ---
 
@@ -465,12 +459,11 @@ Returns a bulk operation response.
 
 **Error Responses:**
 
-| Status | Description              |
-| ------ | ------------------------ |
-| `400`  | Invalid parameters.      |
-| `403`  | Not authorized.          |
-| `404`  | Asset or file not found. |
-| `500`  | Internal server error.   |
+| Status | Description                                                                                                                  |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid parameters, or, for a caller allowed on the asset, the asset does not exist (`VAMS General Error: Asset not found`). |
+| `403`  | Not authorized.                                                                                                              |
+| `500`  | Internal server error.                                                                                                       |
 
 ---
 
@@ -517,12 +510,11 @@ Retrieves metadata items for the specified database, one page at a time.
 
 **Error Responses:**
 
-| Status | Description                                        |
-| ------ | -------------------------------------------------- |
-| `400`  | Invalid parameters.                                |
-| `403`  | Not authorized to view metadata for this database. |
-| `404`  | Database not found.                                |
-| `500`  | Internal server error.                             |
+| Status | Description                                                                                                                           |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid parameters, or, for a caller allowed on the database, the database does not exist (`VAMS General Error: Database not found`). |
+| `403`  | Not authorized to view metadata for this database.                                                                                    |
+| `500`  | Internal server error.                                                                                                                |
 
 ---
 
@@ -558,13 +550,12 @@ Returns a bulk operation response.
 
 **Error Responses:**
 
-| Status | Description                                                                                |
-| ------ | ------------------------------------------------------------------------------------------ |
-| `400`  | Invalid parameters or schema validation failure.                                           |
-| `403`  | Not authorized.                                                                            |
-| `404`  | Database not found.                                                                        |
-| `500`  | Internal server error.                                                                     |
-| `503`  | The existing record count could not be checked, so nothing was written. Retry the request. |
+| Status | Description                                                                                                                                                        |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `400`  | Invalid parameters or schema validation failure, or, for a caller allowed on the database, the database does not exist (`VAMS General Error: Database not found`). |
+| `403`  | Not authorized.                                                                                                                                                    |
+| `500`  | Internal server error.                                                                                                                                             |
+| `503`  | The existing record count could not be checked, so nothing was written. Retry the request.                                                                         |
 
 ---
 
@@ -597,12 +588,11 @@ Returns a bulk operation response.
 
 **Error Responses:**
 
-| Status | Description            |
-| ------ | ---------------------- |
-| `400`  | Invalid parameters.    |
-| `403`  | Not authorized.        |
-| `404`  | Database not found.    |
-| `500`  | Internal server error. |
+| Status | Description                                                                                                                           |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid parameters, or, for a caller allowed on the database, the database does not exist (`VAMS General Error: Database not found`). |
+| `403`  | Not authorized.                                                                                                                       |
+| `500`  | Internal server error.                                                                                                                |
 
 ---
 
@@ -626,12 +616,11 @@ Returns a bulk operation response.
 
 **Error Responses:**
 
-| Status | Description            |
-| ------ | ---------------------- |
-| `400`  | Invalid parameters.    |
-| `403`  | Not authorized.        |
-| `404`  | Database not found.    |
-| `500`  | Internal server error. |
+| Status | Description                                                                                                                           |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid parameters, or, for a caller allowed on the database, the database does not exist (`VAMS General Error: Database not found`). |
+| `403`  | Not authorized.                                                                                                                       |
+| `500`  | Internal server error.                                                                                                                |
 
 ---
 
@@ -674,12 +663,11 @@ Retrieves metadata items for the specified asset link, one page at a time.
 
 **Error Responses:**
 
-| Status | Description                                          |
-| ------ | ---------------------------------------------------- |
-| `400`  | Invalid parameters or pagination token.              |
-| `403`  | Not authorized to view metadata for this asset link. |
-| `404`  | Asset link not found.                                |
-| `500`  | Internal server error.                               |
+| Status | Description                                                                                                                                                                                                                                |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `400`  | Invalid parameters or pagination token, or the asset link does not exist (`VAMS General Error: Asset link not found`), or, for a caller allowed on both linked assets, one of them does not exist (`VAMS General Error: Asset not found`). |
+| `403`  | Not authorized to view metadata for this asset link.                                                                                                                                                                                       |
+| `500`  | Internal server error.                                                                                                                                                                                                                     |
 
 ---
 
@@ -715,13 +703,12 @@ Returns a bulk operation response.
 
 **Error Responses:**
 
-| Status | Description                                                                                |
-| ------ | ------------------------------------------------------------------------------------------ |
-| `400`  | Invalid parameters or validation error.                                                    |
-| `403`  | Not authorized.                                                                            |
-| `404`  | Asset link not found.                                                                      |
-| `500`  | Internal server error.                                                                     |
-| `503`  | The existing record count could not be checked, so nothing was written. Retry the request. |
+| Status | Description                                                                                                                                                                                                                                |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `400`  | Invalid parameters or validation error, or the asset link does not exist (`VAMS General Error: Asset link not found`), or, for a caller allowed on both linked assets, one of them does not exist (`VAMS General Error: Asset not found`). |
+| `403`  | Not authorized.                                                                                                                                                                                                                            |
+| `500`  | Internal server error.                                                                                                                                                                                                                     |
+| `503`  | The existing record count could not be checked, so nothing was written. Retry the request.                                                                                                                                                 |
 
 ---
 
@@ -767,12 +754,11 @@ Returns a bulk operation response.
 
 **Error Responses:**
 
-| Status | Description                             |
-| ------ | --------------------------------------- |
-| `400`  | Invalid parameters or validation error. |
-| `403`  | Not authorized.                         |
-| `404`  | Asset link not found.                   |
-| `500`  | Internal server error.                  |
+| Status | Description                                                                                                                                                                                                                                |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `400`  | Invalid parameters or validation error, or the asset link does not exist (`VAMS General Error: Asset link not found`), or, for a caller allowed on both linked assets, one of them does not exist (`VAMS General Error: Asset not found`). |
+| `403`  | Not authorized.                                                                                                                                                                                                                            |
+| `500`  | Internal server error.                                                                                                                                                                                                                     |
 
 ---
 
@@ -802,12 +788,11 @@ Returns a bulk operation response.
 
 **Error Responses:**
 
-| Status | Description            |
-| ------ | ---------------------- |
-| `400`  | Invalid parameters.    |
-| `403`  | Not authorized.        |
-| `404`  | Asset link not found.  |
-| `500`  | Internal server error. |
+| Status | Description                                                                                                                                                                                                            |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid parameters, or the asset link does not exist (`VAMS General Error: Asset link not found`), or, for a caller allowed on both linked assets, one of them does not exist (`VAMS General Error: Asset not found`). |
+| `403`  | Not authorized.                                                                                                                                                                                                        |
+| `500`  | Internal server error.                                                                                                                                                                                                 |
 
 ---
 
@@ -817,7 +802,7 @@ A metadata schema declares the fields that metadata on a given entity type shoul
 
 On a user or API create or update, value types and controlled lists are checked for the keys the write adds or changes, and for schema defaults it adds. A stored value the schema would refuse (for example one a pipeline wrote back) does not refuse a write that leaves it unchanged, including a `replace_all` that sends it back as read, and changing it to the type the schema declares is not refused as a type change. Required fields and `dependsOnFieldKeyName` dependencies are checked on the whole record as it will be after the write.
 
-A schema is scoped to one database and one entity type. Use `GLOBAL` as the `databaseId` for a schema that applies across every database. Schemas are authorized with the `metadataSchema` object type on `databaseId`, `metadataSchemaName`, and `metadataSchemaEntityType`.
+A schema is scoped to one database and one entity type, and its name is unique within that pairing. Surrounding spaces are trimmed from a name on create and update, so `Building record` and `Building record ` are one name; letter case is significant. The check reads the pairing's schemas before the write, so two creates of one name sent at the same moment can both succeed. Use `GLOBAL` as the `databaseId` for a schema that applies across every database. Schemas are authorized with the `metadataSchema` object type on `databaseId`, `metadataSchemaName`, and `metadataSchemaEntityType`.
 
 ### Entity types
 
@@ -1008,11 +993,11 @@ Write each `fileKeyTypeRestriction` entry with its leading dot (for example `.gl
 
 #### Error responses
 
-| Status | Description                                                                                                                                                                                                           |
-| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | Validation error, a `fileKeyTypeRestriction` on an unsupported entity type, a `fileKeyTypeRestriction` entry with no leading dot, a bare dot, a second dot or a path separator, or a `databaseId` that does not exist |
-| `403`  | Not authorized                                                                                                                                                                                                        |
-| `500`  | Internal server error                                                                                                                                                                                                 |
+| Status | Description                                                                                                                                                                                                                                                                                                                                                                                          |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Validation error, a `fileKeyTypeRestriction` on an unsupported entity type, a `fileKeyTypeRestriction` entry with no leading dot, a bare dot, a second dot or a path separator, a `databaseId` that does not exist, or a `schemaName` that another schema of the same database and entity type already carries (`A metadata schema with this name already exists for this database and entity type`) |
+| `403`  | Not authorized                                                                                                                                                                                                                                                                                                                                                                                       |
+| `500`  | Internal server error                                                                                                                                                                                                                                                                                                                                                                                |
 
 ---
 
@@ -1050,12 +1035,12 @@ At least one field other than `metadataSchemaId` must be provided with a non-nul
 
 #### Error responses
 
-| Status | Description                                                                                                                                                                                                                                             |
-| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | Validation error, no updatable field supplied, a `fileKeyTypeRestriction` entry with no leading dot, a bare dot, a second dot or a path separator, or a `fileKeyTypeRestriction` on a schema whose entity type is not `fileMetadata` or `fileAttribute` |
-| `403`  | Not authorized                                                                                                                                                                                                                                          |
-| `404`  | Metadata schema not found                                                                                                                                                                                                                               |
-| `500`  | Internal server error                                                                                                                                                                                                                                   |
+| Status | Description                                                                                                                                                                                                                                                                                                                                          |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Validation error, no updatable field supplied, a `fileKeyTypeRestriction` entry with no leading dot, a bare dot, a second dot or a path separator, a `fileKeyTypeRestriction` on a schema whose entity type is not `fileMetadata` or `fileAttribute`, or a new `schemaName` that another schema of the same database and entity type already carries |
+| `403`  | Not authorized, including a rename to a `schemaName` the caller may not create schemas under (checked before the name's uniqueness)                                                                                                                                                                                                                  |
+| `404`  | Metadata schema not found                                                                                                                                                                                                                                                                                                                            |
+| `500`  | Internal server error                                                                                                                                                                                                                                                                                                                                |
 
 ---
 

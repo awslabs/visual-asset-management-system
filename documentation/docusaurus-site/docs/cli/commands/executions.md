@@ -109,7 +109,7 @@ example, the workflow was deleted), and a run started before versions were recor
 `not recorded`.
 
 A `SKIPPED` execution records file-upload trigger launches the workflow's concurrency restriction
-refused. `execution list` and `workflow list-executions` print its `Skipped launches` count and
+refused, or that were refused because the workflow could not be redeployed (scope `deployment`). `execution list` and `workflow list-executions` print its `Skipped launches` count and
 `Skip reason`, and `execution details` prints a `Skipped launches` section with the reason, the
 first and last refusal, the first files and, only when you may read it, `Blocked by` with the
 blocking execution's id. `--json-output` carries the API fields unchanged (`skippedLaunchCount`,
@@ -381,8 +381,13 @@ vamscli execution abort my-execution-id --group-id batch-2026-01 --yes
 vamscli execution abort my-execution-id --group-id batch-2026-01 --yes --json-output
 ```
 
-A single abort reports `message` and, when a registered sub-process could not be stopped, two
-sibling arrays: `warnings` (free text, one sentence per sub-process) and `notAbortable` -- one
+A single abort reports `message`, which is `Execution aborted` only when the call stopped the
+execution. An execution that was not running keeps its status, and the command prints the API's
+message naming that status (`Execution was not running (status SUCCEEDED), so it was not aborted.`).
+The command exits `0` in both cases. See
+[Abort a workflow execution](../../api/workflows.md#abort-a-workflow-execution) for the full wording.
+When a registered sub-process could not be stopped, the report also carries two sibling arrays:
+`warnings` (free text, one sentence per sub-process) and `notAbortable` -- one
 `{resourceType, label, stageName, locator}` entry per registered sub-process of a type VAMS has no
 stop API for (an externally owned pipeline's own job, for example). The execution still reads
 `ABORTED`; a non-empty `notAbortable` means that compute keeps running until its owner's heartbeat or
@@ -436,6 +441,11 @@ when that version is still the current one. A web launch from the current asset 
 `fileUpload` trigger launch are not pinned, so their re-runs take the current version. An execution recorded before versions were pinned re-runs every file on its current version. If a
 named version has since been deleted, the re-run is refused the way an execute naming that version
 is.
+
+A `SKIPPED` execution re-runs its recorded files as one execution. One that holds more than one
+file (repeated uploads into one asset) cannot be re-run on a workflow that takes one input file per
+execution: the command fails with the API's `400` message and launches nothing, so run the
+workflow on the files one at a time.
 
 A re-run reconstructs the original run's metadata sources along with its input files, so it reads the
 same metadata the first run did. It reports the same warnings an execute does — a database whose

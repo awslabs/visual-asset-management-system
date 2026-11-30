@@ -157,11 +157,14 @@ def _list_current_output_files_unversioned(s3_client, bucket, files_prefix):
 
 
 def _output_file_entry(key, files_prefix, version_id, size):
-    """One output-files listing entry. relativePath is asset-relative to the files prefix."""
+    """One output-files listing entry. relativePath is the path in the asset the output is written back
+    at: '/' and the key below the files prefix, an empty segment kept, as relative_path_in reads an asset
+    key (processWorkflowExecutionOutput writes it there). So 'files/x.glb' is '/x.glb' and 'files//x.glb'
+    is '//x.glb', another file (#2126)."""
     relative = key[len(files_prefix):] if key.startswith(files_prefix) else key
     return {
         "key": key,
-        "relativePath": er.normalize_file_key(relative),
+        "relativePath": "/" + relative,
         "versionId": version_id,
         "fileSize": size or 0,
         "contentType": "",
@@ -352,7 +355,7 @@ def record_pipeline_output_files(dynamo, output_files_table, pipeline_execution_
             batch.put_item(Item=er.build_output_file_record(
                 pipeline_execution_id=pipeline_execution_id,
                 file_type=f.get("fileType", "file"),
-                relative_file_path=f.get("relativePath", "").lstrip("/"),
+                relative_file_path=er.output_file_record_path(f.get("relativePath", "")),
                 s3_bucket=bucket, s3_key=f.get("key", ""),
                 file_size=f.get("fileSize", 0), content_type=f.get("contentType", ""),
                 s3_version_id=f.get("versionId", ""),

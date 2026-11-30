@@ -1,3 +1,8 @@
+---
+inclusion: fileMatch
+fileMatchPattern: ["infra/**"]
+---
+
 # VAMS CDK Development Workflow & Rules
 
 This document provides comprehensive guidelines for developing and extending the VAMS CDK infrastructure. Follow these rules to ensure consistency, quality, and maintainability across all CDK implementations.
@@ -452,11 +457,11 @@ order: that order follows the process's CDK token counter, so it moves with the 
 -   [ ] **Security Review**: Complete security review of new resources
 -   [ ] **Performance Impact**: Assess performance impact of changes
 
-## 🔧 **Implementation Standards**
+## 🔧 **Implementation Standards** (numbered "Standard N"; the Mandatory Rules below keep "Rule N")
 
 ### **Configuration Management**
 
-#### **Rule 1: All Features Must Be Configurable**
+#### **Standard 1: All Features Must Be Configurable**
 
 ```typescript
 // ✅ CORRECT - Add to ConfigPublic interface
@@ -507,9 +512,9 @@ if (config.app.newFeature.enabled && !config.app.newFeature.optionalSetting) {
 const featureEnabled = true; // BAD - should be configurable
 ```
 
-#### **Rule 2: Feature Switches Must Be Defined**
+#### **Standard 2: Feature Switches Must Be Defined**
 
-New features get a switch in `vamsAppFeatures.ts` and are gated by config in the core stack. The one accepted carve-out (root `CLAUDE.md` Rule 6): a feature that is inert until an operator configures it at runtime — none of its behavior applies until a record is written through its own API (an event-driven Lambda of the feature may run per event and no-op without that record, or keep the feature's own change bookkeeping current at no more than one write per change, so that bookkeeping is already correct when the record is written), nothing beyond idle storage, those invocations and that bookkeeping is billed, the core requests the feature observes cost exactly what they cost without it, and access is governed by Casbin like every other route — may deploy without a switch. Compliance is the example: its tables, Lambdas, the trigger's queue and `/compliance/*` routes always deploy; the trigger consumes the indexer topics through its own queue, records each metadata or link change on the asset row (one conditional UpdateItem per change, in every database, bound or not), removes a permanently deleted asset's compliance record, registers a new asset of a bound database, and evaluates nothing without a binding; the workflow callback no-ops without one. The metadata and link requests themselves do no compliance work, so no compliance behavior applies until a schema is bound. A feature that does work on its own (a poller, a scheduled job, an event consumer that acts on every event) does not qualify. Audit log search has a switch, on by default (owner decision 2026-11-18, root `CLAUDE.md` Rule 6): `app.auditLogging.search.enabled` (`VAMS_APP_FEATURES.AUDITLOGSEARCH`), off in the EU Sovereign template because Amazon CloudWatch Logs Insights is not available there, and refused as `true` in `aws-eusc`. Off removes the search capability only (`/audit/*` routes, the ApiBuilder3 stack, the Lambda, `AuditLogQueriesStorageTable`, the web page, CLI commands and MCP tools); audit recording, the `auditLog` object type and the admin's seeded constraint stay. Its routes carry `ApiRoute.addon_feature=CORE_FEATURE_AUDIT_LOG_SEARCH` and the core stack adds `AUDITLOGSEARCH` to `ADDON_FEATURES_ENABLED`, so the route listings and allowed-route checks leave them out when off.
+New features get a switch in `vamsAppFeatures.ts` and are gated by config in the core stack. The one accepted carve-out (root `CLAUDE.md` Rule 6): a feature that is inert until an operator configures it at runtime — none of its behavior applies until a record is written through its own API (an event-driven Lambda of the feature may run per event and no-op without that record, or keep the feature's own change bookkeeping current at no more than one write per change, so that bookkeeping is already correct when the record is written), nothing beyond idle storage, those invocations and that bookkeeping is billed, the core requests the feature observes cost exactly what they cost without it, and access is governed by Casbin like every other route — may deploy without a switch. Compliance is the example: its tables, Lambdas, the trigger's queue and `/compliance/*` routes always deploy; the trigger consumes the indexer topics through its own queue, records each metadata or link change on the asset row (one conditional UpdateItem per change, in every database, bound or not), removes a permanently deleted asset's compliance record, registers a new asset of a bound database, and evaluates nothing without a binding; the workflow callback no-ops without one. The metadata and link requests themselves do no compliance work, so no compliance behavior applies until a schema is bound. A feature that does work on its own (a poller, a scheduled job, an event consumer that acts on every event) does not qualify. Two features are recorded core carve-outs (owner, 2026-11-29): compliance, which deploys without a switch under the inert-until-configured rule above, and the large object copy engine (its state machine, jobs table and handler), which always deploys because it is part of the file write path and does work only when a workflow output over 1 GiB or an API upload over 5 GiB needs it. Audit log search has a switch, on by default (owner decision 2026-11-18, root `CLAUDE.md` Rule 6): `app.auditLogging.search.enabled` (`VAMS_APP_FEATURES.AUDITLOGSEARCH`), off in the EU Sovereign template because Amazon CloudWatch Logs Insights is not available there, and refused as `true` in `aws-eusc`. Off removes the search capability only (`/audit/*` routes, the ApiBuilder3 stack, the Lambda, `AuditLogQueriesStorageTable`, the web page, CLI commands and MCP tools); audit recording, the `auditLog` object type and the admin's seeded constraint stay. Its routes carry `ApiRoute.addon_feature=CORE_FEATURE_AUDIT_LOG_SEARCH` and the core stack adds `AUDITLOGSEARCH` to `ADDON_FEATURES_ENABLED`, so the route listings and allowed-route checks leave them out when off.
 
 ```typescript
 // ✅ CORRECT - Add to vamsAppFeatures.ts
@@ -529,7 +534,7 @@ In a fork, the switch goes in `infra/common/customAppFeatures.ts` (`CUSTOM_APP_F
 
 ### **Nested Stack Implementation Standards**
 
-#### **Rule 3: Follow Nested Stack Patterns**
+#### **Standard 3: Follow Nested Stack Patterns**
 
 ```typescript
 // ✅ CORRECT - Nested stack interface pattern
@@ -557,7 +562,7 @@ export class NewFeatureNestedStack extends cdk.NestedStack {
 }
 ```
 
-#### **Rule 4: Resource Sharing Through Interfaces**
+#### **Standard 4: Resource Sharing Through Interfaces**
 
 ```typescript
 // ✅ CORRECT - Define resource interfaces
@@ -577,7 +582,7 @@ export class NewFeatureNestedStack extends cdk.NestedStack {
 
 ### **Service Helper Integration Standards**
 
-#### **Rule 5: Use Service Helper for Cross-Stack Resources**
+#### **Standard 5: Use Service Helper for Cross-Stack Resources**
 
 ```typescript
 // ✅ CORRECT - Add to service helper
@@ -628,7 +633,7 @@ rule.addTarget(new targets.CloudWatchLogGroup(logGroup));
 
 The worked example is the orchestration bus audit rule in `storageBuilder-nestedStack.ts`, pinned by `infra/test/storage/orchestrationBusAuditLogPolicy.test.ts`. The CDK OpenSearch `Domain` still creates one account-level policy per provisioned domain for its logs.
 
-#### **Rule 6: CDK Nag Compliance Required**
+#### **Standard 6: CDK Nag Compliance Required**
 
 ```typescript
 // ✅ CORRECT - Add justified suppressions. IAM4/IAM5 go through addIamNagSuppressions
@@ -653,7 +658,7 @@ NagSuppressions.addResourceSuppressions(myResource, [
 NagSuppressions.addResourceSuppressions(myFunction, [iamSuppression], true);
 ```
 
-#### **Rule 7: Encryption Standards**
+#### **Standard 7: Encryption Standards**
 
 ```typescript
 // ✅ CORRECT - Choose the encryption type from the shared key
@@ -780,7 +785,7 @@ The compliance jobs that continue themselves (a deleted database's compliance mo
 
 ### **Dependency Management Standards**
 
-#### **Rule 8: Proper Stack Dependencies**
+#### **Standard 8: Proper Stack Dependencies**
 
 ```typescript
 // ✅ CORRECT - Explicit dependency management
@@ -973,7 +978,7 @@ def send_response(event: Dict[str, Any], context: Any, status: str, reason: str 
 
 ### **Where an Input Sits in Its Asset**
 
-Take an input's place in its asset from its manifest entry, never from its S3 key: an asset on a `bucketExistingKey` folder has keys without the asset ID, a `baseAssetsPrefix` sits in front of it, and a chained step's input is an earlier step's output in the run bucket. The entry's `relativePath` gives the output subfolder (its folder), `assetRootS3Key` the asset root, and `assetRootBucket` the bucket that root is in; join the root only with `assetRootBucket`, never with the entry's `bucket`. Thread the first entry's values as `inputRelativePath`, `inputAssetRootS3Key` and `inputAssetRootBucket` (vamsExecute → openPipeline → constructPipeline → container; a strict-dataclass image receives them as `inputAsset` in the second Batch command element), and search the key for the asset ID only for a launch without them. `backendPipelines/tests/test_pipeline_input_asset_location.py` calls each hop with stub events (add a new pipeline to its `MANIFEST_PATH_PIPELINES` and its own suite to `PER_PIPELINE_SUITES`); see `backendPipelines/CLAUDE.md` "`assetId` Threading".
+Take an input's place in its asset from its manifest entry, never from its S3 key: an asset on a `bucketExistingKey` folder has keys without the asset ID, a `baseAssetsPrefix` sits in front of it, and a chained step's input is an earlier step's output in the run bucket. The entry's `relativePath` gives the output subfolder (its folder with only the first `/` removed, every empty segment kept: `//x` is in the empty-named folder `/`, not at the root), `assetRootS3Key` the asset root, and `assetRootBucket` the bucket that root is in; join the root only with `assetRootBucket`, never with the entry's `bucket`. Thread the first entry's values as `inputRelativePath`, `inputAssetRootS3Key` and `inputAssetRootBucket` (vamsExecute → openPipeline → constructPipeline → container; a strict-dataclass image receives them as `inputAsset` in the second Batch command element), and search the key for the asset ID only for a launch without them. `backendPipelines/tests/test_pipeline_input_asset_location.py` calls each hop with stub events (add a new pipeline to its `MANIFEST_PATH_PIPELINES` and its own suite to `PER_PIPELINE_SUITES`); see `backendPipelines/CLAUDE.md` "`assetId` Threading".
 
 ### **Fetching Files an Input References**
 
@@ -1480,8 +1485,9 @@ write, including the latest/archived lifecycle of the item.
     An embeddings `InvokeModel` carries no guardrail of its own, so a producer that embeds file-derived text
     screens it first with `bedrockGuardrail.apply_guardrail_to_texts` (`ApplyGuardrail`, source `INPUT`, texts
     batched ten blocks / 20,000 characters per call) and embeds and stores the returned `GuardedText.text` — the
-    masked output — never the composed text; a `blocked` verdict is not embedded and is recorded as
-    `BedrockGuardrailIntervened` the way the analysis side records one. The builder grants
+    masked output — never the composed text; a `blocked` verdict is not embedded and is reported skipped
+    (`skipped: content filter`, a results record `analysis-skipped.json` or `embedding-skipped.json` with code
+    `BedrockGuardrailIntervened`, never `execution.status.json`), the way the analysis side reports one. The builder grants
     `bedrock:ApplyGuardrail` on the guardrail ARN to every function that names it (`grantApplyGuardrail`), and
     `infra/test/pipelines/systemGenAiMetadataGuardrail.test.ts` pins the three grantees and no others; the asset
     summary's `summarizeAsset` (built beside it, `systemGenAiAssetSummaryFunctions.ts`) is granted the same
@@ -1502,13 +1508,22 @@ write, including the latest/archived lifecycle of the item.
     the state's `videoSegmentSeconds` (0 = whole-file analysis only) / `contentChunking` (default `true`),
     which the media container reads from its payload with the same defaults.
 
+### **Contract Differences Between Releases** (mirrors `backendPipelines/CLAUDE.md`)
+
+The differences a pipeline, a fork or a script written for an earlier release can see (the input payload,
+`jobName`, retries, step validation, validation messages, execution statuses and fields, the Step Functions
+input) live in the porting guides, `documentation/docusaurus-site/docs/pipelines/migrating-pipelines-v25-to-v26.md`
+and `migrating-pipelines-v26-to-v27.md`, with a summary in `deployment/update-the-solution.md`. A change that
+alters any of them adds a line to the current porting guide and the update guide; steering describes the
+current contract only.
+
 ### **Pipeline Test Conventions**
 
 **A rule that must hold for EVERY pipeline goes in `backendPipelines/tests/`.** Pipelines are near-copies of one another, so a loose check spreads by copying — and a per-pipeline test structurally cannot catch that. `test_open_pipeline_extension_gates.py` is the worked example: it loads all eight `openPipeline.py` handlers by path and asserts each tests EXACT membership of its parsed `ALLOWED_INPUT_FILEEXTENSIONS` list, rather than `in` against the joined env string (which is substring containment — `.us` passes for `.usd,.usda`). When the test was written it covered seven pipelines: two had been fixed and five had not, with every per-pipeline suite green. The handler count is the `PIPELINES` tuple in that file (`grep -c '^    ("[A-Za-z0-9]*", "backendPipelines/' backendPipelines/tests/test_open_pipeline_extension_gates.py`).
 
 **Give every test module a suite-private basename.** `test_extension_gate.py`, `test_manifest_refactor.py`, `test_construct_pipeline_failure_reporting.py`, `test_open_pipeline_function_error.py`, `test_pipeline_end_token_routes.py`, `test_output_relative_subdir.py`, and both `pcPotreeViewer` `conftest.py` files each exist in two or more pipelines. No tests directory carries an `__init__.py`, so one pytest process collecting two same-named modules errors with `import file mismatch` — `pytest backendPipelines/` therefore cannot run as a single command, and under a different invocation order a suite can import another pipeline's same-named module and assert against the wrong file while passing. Prefix a new file with its pipeline (`test_splat_extension_gate.py`).
 
-**CI runs every tests directory, one process each.** The `pipelines-test` jobs in `.github/workflows/ci.yml` run `backendPipelines/ci/pipeline_tests.py`, which finds every directory named `tests` holding a `test_*.py` module and runs `python -m pytest tests -q` from its parent on Python 3.12, in a virtual environment built with uv (on `PATH`; CI installs the pinned version) from `ci/requirements-common.txt` (the export of `ci/uv.lock`: pytest plus the common base layer packages), then the nearest `requirements.txt` (the export of the directory's `uv.lock` where it has one, so the suite runs on the locked versions for the runner's Python 3.12; the coordinate transform lock forks by Python version, so its suites do not run on the 3.11 image's versions) above the tests directory (stopping below the use-case directory), then the directory's `extraRequirements` in `backendPipelines/ci/suite-settings.json` when present (test-only packages, or a pipeline Lambda layer via a repo-relative `-r backendPipelines/<use case>/<pipeline>/lambdaLayer/requirements.txt`, each with its reason). CI-only per-directory settings never go inside a pipeline folder: CDK packages those folders as Lambda code and container build contexts, so such a file changes the deployed asset. The directories are split into three groups, one job each; `pipeline_tests.py list` prints them and `run --group N --work-dir <dir>` runs one group as CI does (CI adds `--low-disk`: no pip cache, and each environment is removed after its last suite). A new tests directory runs without a workflow edit. One that cannot run on a CPU-only runner goes in `backendPipelines/ci/excluded-test-dirs.json` with its reason; a test needing an optional package the default image lacks skips with `pytest.importorskip` instead. A directory whose tests render (PyVista/VTK and the like) has a `headlessDisplay` entry in `suite-settings.json` stating why; the runner runs it under `xvfb-run -a` with the thumbnail image's rendering environment (`PYVISTA_OFF_SCREEN`, `MESA_GL_VERSION_OVERRIDE`, `VTK_DEFAULT_RENDER_WINDOW_OFFSCREEN`), and the job installs the packages `pipeline_tests.py system-packages --group N` prints (Xvfb plus Mesa, only for a group holding a rendering suite). Without a display VTK segfaults on the first render. `backendPipelines/tests/test_ci_pipeline_suites.py` fails when a test module sits outside a `tests` directory, an exclusion or a suite-settings entry is stale or has no reason, a `requirements-test.txt` or `ci-headless-display.txt` sits under `backendPipelines/`, the workflow's group matrix and `GROUP_COUNT` differ, a suite whose pipeline code opens a render window declares no headless display, or the display environment drifts from the thumbnail Dockerfile.
+**CI runs every tests directory, one process each.** The `pipelines-test` jobs in `.github/workflows/ci.yml` run `backendPipelines/ci/pipeline_tests.py`, which finds every directory named `tests` holding a `test_*.py` module and runs `python -m pytest tests -q` from its parent on Python 3.12, in a virtual environment built with uv (on `PATH`; CI installs the pinned version, and each suite's environment names it in `VAMS_PIPELINE_TESTS_UV`) from `ci/requirements-common.txt` (the export of `ci/uv.lock`: pytest plus the common base layer packages), then the nearest `requirements.txt` (the export of the directory's `uv.lock` where it has one, so the suite runs on the locked versions for the runner's Python 3.12; the coordinate transform lock forks by Python version, so its suites do not run on the 3.11 image's versions) above the tests directory (stopping below the use-case directory), then the directory's `extraRequirements` in `backendPipelines/ci/suite-settings.json` when present (test-only packages, or a pipeline Lambda layer via a repo-relative `-r backendPipelines/<use case>/<pipeline>/lambdaLayer/requirements.txt`, each with its reason). CI-only per-directory settings never go inside a pipeline folder: CDK packages those folders as Lambda code and container build contexts, so such a file changes the deployed asset. The directories are split into three groups, one job each; `pipeline_tests.py list` prints them and `run --group N --work-dir <dir>` runs one group as CI does (CI adds `--low-disk`: no pip cache, and each environment is removed after its last suite). A new tests directory runs without a workflow edit. One that cannot run on a CPU-only runner goes in `backendPipelines/ci/excluded-test-dirs.json` with its reason; a test needing an optional package the default image lacks skips with `pytest.importorskip` instead. A directory whose tests render (PyVista/VTK and the like) has a `headlessDisplay` entry in `suite-settings.json` stating why; the runner runs it under `xvfb-run -a` with the thumbnail image's rendering environment (`PYVISTA_OFF_SCREEN`, `MESA_GL_VERSION_OVERRIDE`, `VTK_DEFAULT_RENDER_WINDOW_OFFSCREEN`), and the job installs the packages `pipeline_tests.py system-packages --group N` prints (Xvfb plus Mesa, only for a group holding a rendering suite). Without a display VTK segfaults on the first render. `backendPipelines/tests/test_ci_pipeline_suites.py` fails when a test module sits outside a `tests` directory, an exclusion or a suite-settings entry is stale or has no reason, a `requirements-test.txt` or `ci-headless-display.txt` sits under `backendPipelines/`, the workflow's group matrix and `GROUP_COUNT` differ, a suite whose pipeline code opens a render window declares no headless display, or the display environment drifts from the thumbnail Dockerfile.
 
 **Container-level smoke scripts live in `backendPipelines/ci/smoke/`, not in the pipeline folder.** They need Docker and built images, so CI does not run them; they are run by hand when a converter or its base image changes, and keeping them out of the pipeline folder keeps the deployed asset unchanged. `ci/smoke/pcPotreeViewer-formats.sh` fetches public E57/LAS/LAZ/PLY samples at pinned commits and runs them through the Potree preview's PDAL and PotreeConverter images with the stages' own commands, one TSV row per file (exit codes, input and output LAS format, point count, colour and intensity ranges, the route PotreeConverter's input took, octree points, attributes and RGB range); run it on the old and new PDAL image and diff the two (#1203). Its LAS/LAZ routing mirrors constructPipeline's header rule (point formats 0-7 direct, 8-10 through PDAL, #1215; an Extra Bytes descriptor with an unterminated name or description through PDAL, #783), reading each header with the pipeline's own `lasHeader.py`; `LAS_ROUTING=extension` reproduces the routing before both.
 
@@ -2206,7 +2221,7 @@ Install a container's dependencies so that two builds of one commit ship the sam
 
 -   Python packages come from the hashed `uv export` of the directory's `uv.lock` (direct dependencies are in `pyproject.toml`; the export's header carries the command that regenerates it), installed with `pip install --require-hashes --only-binary :all:`. The export is `requirements.txt`, or `requirements.lock` where the Dockerfile installs that name (CAD STEP agent, video SOP BOM, zip archive, coordinate transform, Potree and Isaac Lab training): the CI audit regenerates it from the lock and fails on a difference, so no second, hand-made source of versions exists.
     -   A Lambda container image follows the same rule: the SYSTEM GenAI Blender image (`system/genAiMetadata/containers/blender/Dockerfile`) and media image (`system/genAiMetadata/containers/media/Dockerfile`) install their hashed `requirements.txt`, and the 3D render Lambda image (`preview/3dThumbnail/container/Dockerfile.lambda`) the hashed `lambdaImage/requirements.txt` (its own uv project, because it needs other versions than the Fargate image), with `--require-hashes --only-binary=:all:`. The Potree PDAL image installs `requirements.lock` into the interpreter its entrypoint runs; its conda build environment comes from `pdal-build.explicit.txt` and is outside the lock.
-    -   An image whose Python set is decided by an upstream repository's own requirements installs from one hashed lock per image, of the image's WHOLE installed set (the Image to 3D images, `genAi/imageTo3d/container/locks/<model>/`: `pyproject.toml`, `uv.lock`, the hashed exports `requirements.lock`, `requirements-build.lock` and `requirements-gpl.lock`, `frozen-set.txt`, `out-of-lock.json` and `upstream/*.recorded`). The set comes from a build of the image before the lock existed (`pip freeze --all`, kept as `frozen-set.txt`; for SAM 3D, whose development image no longer built, from uv's resolution at the `exclude-newer` cutoff in its `pyproject.toml`) and is written into `pyproject.toml` as `constraint-dependencies` by `locks/tools/sync_constraints.py`, so the lock reproduces the shipped versions and nothing moves unless `relock.md`'s "Move something on purpose" moves it. A dependency the image never runs is left out with an `override-dependencies` entry `"<name> ; sys_platform == 'never'"` (no platform matches it, so uv drops the package and everything only it needs) and a comment naming why it is unused, and the Dockerfile imports the modules a job runs at build time so leaving out a package the job needs fails the build: Stable3DGen leaves out gradio, which only the upstream demo `app.py` imports, and so installs pillow 13. One shared lock cannot do this: a shared file installed after upstream's own requirements moved numpy, pillow and scipy under images that compile extensions against them. The Dockerfile installs the build lock, then the main lock (`--require-hashes --no-deps`, torch from the explicit PyTorch index with `--extra-index-url`), then the GPL pair only when `ENABLE_GPL_MESH_REPAIR` is `true`; packages built from a pinned clone (torchmcubes, nvdiffrast, utils3d) are listed in `out-of-lock.json` and installed with `--no-deps --no-build-isolation`; a clone whose files carry no hash of their own (utils3d) also records `treeSha256` there, which the Dockerfile compares with the SHA-256 over the clone's tracked files; a prebuilt wheel (the TRELLIS.2 flash-attn wheel) is a `name @ <wheel URL>` line of the lock under the audit's allowed prefix, and the CUDA index of torch is per image (cu128, cu124 for TRELLIS.2, cu121 for SAM 3D). SAM 3D also locks its conda environment: `conda-explicit.txt` is upstream's `environments/default.yml` with `#sha256:<hex>` on every package line (micromamba 1.5.8 verifies it and refuses a mismatch; a line without one would install unchecked, so the Dockerfile fails on it), and kaolin, which PyPI does not carry, is NVIDIA's wheel checked by its SHA-256 (`wheelSha256` in `out-of-lock.json` instead of a commit). The shared `container/requirements.txt` and `vams_utils/requirements.txt` are gone; the container and benchmark test suites install the shared pipeline dependencies from the `imageto3d` group of `backendPipelines/ci/uv.lock` (`requirements-imageto3d.txt`, named in `ci/suite-settings.json`). Right after the upstream clone `locks/tools/check_upstream_requirements.py` compares the clone's requirements files (and SAM 3D's environment file) with the recorded copies, and after the last install `locks/tools/check_installed_set.py` plus `pip check` fail the build on any package that is missing, extra or at another version. A package with a local version label (`torch==2.10.0+cu128`) is audited as its public release. `infra/test/pipelines/imageTo3dLocks.test.ts` holds each converted image to this; re-lock steps are in `genAi/imageTo3d/container/locks/tools/relock.md`.
+    -   An image whose Python set is decided by an upstream repository's own requirements installs from one hashed lock per image, of the image's WHOLE installed set (the Image to 3D images, `genAi/imageTo3d/container/locks/<model>/`: `pyproject.toml`, `uv.lock`, the hashed exports `requirements.lock`, `requirements-build.lock` and `requirements-gpl.lock`, `frozen-set.txt`, `out-of-lock.json` and `upstream/*.recorded`). The set comes from a build of the image before the lock existed (`pip freeze --all`, kept as `frozen-set.txt`; for SAM 3D, whose development image no longer built, from uv's resolution at the `exclude-newer` cutoff in its `pyproject.toml`) and is written into `pyproject.toml` as `constraint-dependencies` by `locks/tools/sync_constraints.py`, so the lock reproduces the shipped versions and nothing moves unless `relock.md`'s "Move something on purpose" moves it. A dependency the image never runs is left out with an `override-dependencies` entry `"<name> ; sys_platform == 'never'"` (no platform matches it, so uv drops the package and everything only it needs) and a comment naming why it is unused, and the Dockerfile imports the modules a job runs at build time so leaving out a package the job needs fails the build: Stable3DGen leaves out gradio, which only the upstream demo `app.py` imports, and so installs pillow 13. One shared lock cannot do this: a shared file installed after upstream's own requirements moved numpy, pillow and scipy under images that compile extensions against them. The Dockerfile installs the build lock, then the main lock (`--require-hashes --no-deps`, torch from the explicit PyTorch index with `--extra-index-url`), then the GPL pair only when `ENABLE_GPL_MESH_REPAIR` is `true`; packages built from a pinned clone (torchmcubes, nvdiffrast, utils3d) are listed in `out-of-lock.json` and installed with `--no-deps --no-build-isolation`; a clone whose files carry no hash of their own (utils3d) also records `treeSha256` there, which the Dockerfile compares with the SHA-256 over the clone's tracked files; a prebuilt wheel (the TRELLIS.2 flash-attn wheel) is a `name @ <wheel URL>` line of the lock under the audit's allowed prefix, and the CUDA index of torch is per image (cu128, cu124 for TRELLIS.2, cu121 for SAM 3D). SAM 3D also locks its conda environment: `conda-explicit.txt` is upstream's `environments/default.yml` with `#sha256:<hex>` on every package line (micromamba 1.5.8 verifies it and refuses a mismatch; a line without one would install unchecked, so the Dockerfile fails on it), and kaolin, which PyPI does not carry, is NVIDIA's wheel checked by its SHA-256 (`wheelSha256` in `out-of-lock.json` instead of a commit). The shared `container/requirements.txt` and `vams_utils/requirements.txt` are gone; the container and benchmark test suites install the shared pipeline dependencies from the `imageto3d` group of `backendPipelines/ci/uv.lock` (`requirements-imageto3d.txt`, named in `ci/suite-settings.json`). Right after the upstream clone `locks/tools/check_upstream_requirements.py` compares the clone's requirements files (and SAM 3D's environment file) with the recorded copies, and after the last install `locks/tools/check_installed_set.py` plus `pip check` fail the build on any package that is missing, extra or at another version. Before any image is built, `locks/tools/check_resolvable.py` resolves each image's three exports together with the packages' real metadata (a hash-checked dry-run install, `uv pip install --dry-run --require-hashes` with the build lock as `--build-constraints`, for the image's Python, `x86_64-manylinux_2_35` and its PyTorch index; `uv pip compile` ignores `--hash` pins, so a source distribution the resolution builds, and the backend it is built with, would otherwise run unchecked), so an `override-dependencies` pin that a locked package's own requirements forbid, which `uv lock` accepts but `pip check` refuses, fails in CI (`container/tests/test_lock_exports_resolve.py`, marked `network`: an index that cannot be reached is retried once and then skips the image with uv's message, so only a conflict or another uv error fails). A package with a local version label (`torch==2.10.0+cu128`) is audited as its public release. `infra/test/pipelines/imageTo3dLocks.test.ts` holds each converted image to this; re-lock steps are in `genAi/imageTo3d/container/locks/tools/relock.md`.
     -   A container built on a vendor base image that ships its own Python packages (the Isaac Lab image, `simulation/isaacLabTraining/container/`) is a uv project whose `pyproject.toml` holds the base image's frozen package set (`base-constraints.txt`, the `pip freeze` of the digest-pinned base image) as `constraint-dependencies`, so the hashed `requirements.lock` export never changes a package the base ships. Regenerate `base-constraints.txt`, then the `pyproject.toml` constraints, then `uv lock` and the export, whenever the base image digest moves. MoviePy 1.0.3 publishes no wheel, so the Dockerfile builds it from its hashed source archive (`--no-binary moviepy`) with `--no-build-isolation`: the build uses the setuptools the base image ships, which `base-constraints.txt` pins, instead of a build environment fetched from PyPI without hashes.
 -   npm tools come from a committed `package-lock.json`, installed with `npm ci`.
 -   A release tarball (Node.js) is downloaded at a fixed version and its SHA-256 is checked in the same `RUN`.
@@ -2287,6 +2302,10 @@ Mirrors `infra/lib/nestedStacks/pipelines/CLAUDE.md` "Every Job a Pipeline Start
 -   AWS Batch and Amazon ECS tag on create in the commercial, GovCloud and EU Sovereign partitions alike; the grant renders through `ServiceHelper.Partition()`.
 
 Test: `infra/test/pipelines/pipelineJobTags.test.ts` reads every pipeline source (a disabled pipeline counts) and fails on a plain `tasks.BatchSubmitJob`, an ECS RunTask without a tagged, propagating task definition, a Lambda `submit_job` without `PIPELINE_JOB_TAGS` or without its construct's `configureLambdaBatchJobTagging`, and a Kubernetes Job without the label. Operator documentation: `documentation/docusaurus-site/docs/pipelines/overview.md` "Job Tags".
+
+#### **The HuggingFace Token Secret of a GPU Pipeline**
+
+Mirrors `infra/lib/nestedStacks/pipelines/CLAUDE.md` "The HuggingFace Token Secret of a GPU Pipeline" (`infra/lib/nestedStacks/pipelines/genAi/nvidia/customResources/huggingFaceTokenSecret.ts`). Cosmos Predict, Reason and Transfer, Cosmos 3, GR00T and Image to 3D build their token secret through `requireHuggingFaceTokenSecret()` / `huggingFaceTokenSecret()`, never with their own `new secretsmanager.Secret`. The token comes from the literal `huggingFaceToken` (the helper creates the secret and the populate custom resource, with each construct's own construct ids so an upgrade keeps its logical ids) or from `huggingFaceTokenSecretArn`, the complete ARN of a secret the operator owns (`Secret.fromSecretCompleteArn`: no secret, no populate Lambda, nothing written, so a rotated value survives a deploy). `validateHuggingFaceTokenSource()` in `config.ts` refuses both and, when a token is needed, neither; Image to 3D needs none when only `blenderagent` is enabled (that model's job definition gets no `HF_TOKEN`, and the helper returns `undefined`). Read access goes through the result's `grantRead(role)` on the ECS execution role: `GetSecretValue` on that one ARN plus, with the deployment CMK on, `kms:Decrypt` on that key conditioned on `kms:ViaService` Secrets Manager and `kms:EncryptionContext:SecretARN` equal to the secret. The `kms:ViaService` value is built from the deployment Region, so the secret must be in the deployment Region (replicate it there for a token held elsewhere). Tests: `test/pipelines/hfTokenSecretArn.test.ts`, `test/config/hfTokenSourceConfig.test.ts`.
 
 #### **Read Bits on COPY'd Source in a Non-Root Container**
 
@@ -2905,7 +2924,7 @@ Every deploy-time seed `AwsCustomResource` (the auth defaults, the system and ad
 -   **`kmsKeyLambdaPermissionAddToResourcePolicy`**: Grants KMS Decrypt/Encrypt/GenerateDataKey/ReEncrypt/ListKeys/CreateGrant/ListAliases on the VAMS KMS key
 -   **`setupSecurityAndLoggingEnvironmentAndPermissions`**: Grants read on auth/constraints/userRoles/roles tables. Grants CloudWatch PutLogEvents on all 9 audit log groups. **No longer injects table or log group environment variables** (non-pipeline handlers resolve these from SSM).
 -   **`globalLambdaEnvironmentsAndPermissions`**: Adds `VAMS_RESOURCE_PARAM_PREFIX` env var (SSM parameter prefix for resource name resolution) and grants ssm:GetParameter, ssm:GetParameters, ssm:GetParametersByPath on the deployment's resource-name parameter prefix, and ssm:GetParameters alone on the sibling chunk path `<prefix>Chunks/*`.
--   **`isCognitoMfaCheckEnabled`** (used by the authorizer builder only): computes whether the API Gateway authorizer can reach Cognito for the MFA-preference check (Cognito enabled and the authorizer running **outside** the VPC — `FALSE` when Lambdas run in the VPC via `useForAllLambdas`, regardless of partition, because VAMS creates no Cognito VPC interface endpoints). Sets `COGNITO_AUTH_ENABLED` on the **authorizer Lambda only**; the authorizer resolves MFA status via `AdminGetUser` and passes `vams:mfaEnabled` to handlers through the authorizer context, so handler Lambdas need no Cognito access.
+-   **`isCognitoMfaCheckEnabled`** (used by the authorizer builder only): computes whether the API Gateway authorizer can reach Cognito for the MFA-preference check (Cognito enabled and the authorizer running **outside** the VPC — `FALSE` when Lambdas run in the VPC via `useForAllLambdas`, regardless of partition, because VAMS creates no Cognito VPC interface endpoints). Sets `COGNITO_AUTH_ENABLED` on the **authorizer Lambda only**; the authorizer resolves MFA status via `AdminGetUser` and passes `vams:mfaEnabled` to handlers through the authorizer context, so handler Lambdas need no Cognito access. **Cognito with `useForAllLambdas` needs a route to Amazon Cognito that the admin provides.** The setting is allowed (owner, 2026-11-29; the real fix is #916), but the authorizer inside the VPC must also download Amazon Cognito's public signing keys (the JWKS), so without a NAT gateway or another egress path from the VPC to Amazon Cognito every authenticated call returns `500`. VAMS creates no such path, and no VAMS-created VPC layout provides one; an imported VPC with a NAT route does. The deployment guide and the configuration reference say so.
 -   **`suppressCdkNagLambda`**: Applies the standard per-Lambda IAM4/IAM5 suppressions (AWSLambdaBasicExecutionRole, AWSLambdaVPCAccessExecutionRole, wildcard KMS actions) on the function's role and policies, instead of the whole stack
 -   **`suppressCdkNagErrorsByGrantReadWrite`**: Suppresses AwsSolutions-IAM5 for S3 and resource wildcards, on the IAM policies under the scope
 -   **`addIamNagSuppressions`**: Adds IAM4/IAM5 suppressions to the IAM resources under a scope that each rule reads (roles for IAM4; policies, and roles with inline policies, for IAM5) instead of `NagSuppressions.addResourceSuppressions(scope, ..., true)`, which copies them onto every resource (#1647). Throws on any other rule id
@@ -3358,7 +3377,7 @@ CORS on the REST API is set in **three** places because REST responses come from
 
 ### **Custom Authorizer Development Rules**
 
-#### **Rule 9: Use Custom Authorizer Pattern**
+#### **Standard 9: Use Custom Authorizer Pattern**
 
 Register routes through `attachFunctionToApi()`; the REQUEST authorizer reaches each route through its OpenAPI security scheme, not through an authorizer construct on the route.
 
@@ -3387,7 +3406,7 @@ const builtInAuthorizer = new apigw.CognitoUserPoolsAuthorizer(this, "Authorizer
 const httpAuthorizer = new apigwAuthorizers.HttpUserPoolAuthorizer("Authorizer", userPool); // VIOLATION
 ```
 
-#### **Rule 10: Configure IP Restrictions Properly**
+#### **Standard 10: Configure IP Restrictions Properly**
 
 ```typescript
 // ✅ CORRECT - IP range configuration validation
@@ -3405,7 +3424,7 @@ if (config.app.authProvider.authorizerOptions.allowedIpRanges) {
 // No validation for IP ranges - VIOLATION
 ```
 
-#### **Rule 11: Handle Path Bypass Correctly**
+#### **Standard 11: Handle Path Bypass Correctly**
 
 ```typescript
 // ✅ CORRECT - Use constants for ignored paths
@@ -3891,7 +3910,7 @@ When adding or changing a storage resource (Amazon S3 bucket, Amazon DynamoDB ta
 1. **Removal on teardown** — `RemovalPolicy.RETAIN` (survives `cdk destroy`, needs manual deletion) vs. `RemovalPolicy.DESTROY` (removed automatically; pair S3 buckets with `autoDeleteObjects: true`).
 2. **Custom name (redeploy-collision flag)** — Whether the resource sets an explicit name (`bucketName`, `tableName`, `logGroupName`, including deterministic `generateUniqueNameHash` names). Only explicitly named resources can cause a **name collision on redeploy** with the same configuration name and account.
 
-These axes are independent. A resource that is **retained but auto-named** (for example, the VAMS asset, auxiliary, artefacts, and access logs buckets, and all DynamoDB tables) does **not** need to be deleted before redeploying with the same config — leave it unless you intend to remove the data. A resource with a **custom/fixed name** (for example, the ALB web app bucket and its access logs bucket, named for the domain host; and all `/aws/vendedlogs/...` log groups) **must** be flagged so operators delete any orphaned copy before redeploying.
+These axes are independent. A resource that is **retained but auto-named** (for example, the VAMS asset, auxiliary, artefacts, and access logs buckets, the web app access logs bucket on CloudFront, and all DynamoDB tables) does **not** need to be deleted before redeploying with the same config — leave it unless you intend to remove the data. A resource with a **custom/fixed name** (for example, the ALB web app bucket and its access logs bucket, named for the domain host, the access logs bucket retained by every teardown; and all `/aws/vendedlogs/...` log groups) **must** be flagged so operators delete any orphaned copy before redeploying.
 
 The **VAMS-generated KMS CMK** (`useKmsCmkEncryption.enabled` with no `optionalExternalCmkArn`) is `RemovalPolicy.RETAIN` — it must outlive the retained tables and buckets it encrypts, so deleting it is a deliberate operator step taken after that data is removed. It is **not** redeploy-collision relevant: it carries no `kms.Alias` and is addressed only by its generated key id, so a retained key never collides with the key a redeploy creates. Adding a `kms.Alias` would void that property.
 
@@ -3937,7 +3956,12 @@ where a `moto` table shape drifts from the real one without anything failing, an
 pytest never collects (no configuration, no `__init__.py`), so it decays silently. The repository-level
 contract for the scripts -- wrapper exit-status propagation, the README's IAM policy, the step names the
 upgrade guide documents -- lives in `infra/test/platform/migrationTooling.test.ts`; a new cross-cutting
-migration guarantee goes there. Guard: `infra/test/platform/migrationNoCommittedTests.test.ts`.
+migration guarantee goes there. A step's own read-only report logic can run against a fake table through a
+standard-library harness under `infra/test/platform/fixtures/` (`bucketReadConstraintsHarness.py`,
+`retirementConstraintReportHarness.py`), driven by a jest test beside `migrationTooling.test.ts`; the
+`systemPipelineRetirement` report also lists role and user constraints whose criteria name a retired
+pipeline id (`find_constraints_naming_retired_pipelines`; report only, nothing is repointed). Guard:
+`infra/test/platform/migrationNoCommittedTests.test.ts`.
 
 ## 📚 **Detailed Implementation Guide**
 
@@ -4137,7 +4161,7 @@ dependentStack.addDependency(newFeatureStack);
 ### **Pre-Deployment**
 
 -   [ ] Configuration validated
--   [ ] `npm run check.quotas [-- --config-file <name>]` (`infra/scripts/assertDeployQuotas.ts`) exits `0`: it checks the API Gateway `L-E5AE38E3` quota and, when `app.addStackCloudTrailLogs` is not `false`, the Region's CloudTrail trail count against the fixed 5-per-Region limit (`checkCloudTrailTrails`; a core stack that already holds a trail passes; fewer than 5 home-Region trails that reach 5 with shadow trails, i.e. multi-Region or organization trails homed elsewhere, is UNKNOWN, exit `2`, naming them). Exit `1` means the deploy would fail, `2` that a check could not run
+-   [ ] `npm run check.quotas [-- --config-file <name>]` (`infra/scripts/assertDeployQuotas.ts`) exits `0`: it checks the API Gateway `L-E5AE38E3` quota and, when `app.addStackCloudTrailLogs` is not `false`, the Region's CloudTrail trail count against the fixed 5-per-Region limit (`checkCloudTrailTrails`; a core stack that already holds a trail passes; fewer than 5 home-Region trails that reach 5 with shadow trails, i.e. multi-Region or organization trails homed elsewhere, is UNKNOWN, exit `2`, naming them). With `useGlobalVpc` importing a VPC and `useForAllLambdas` on, it also requires 100 free addresses in each `optionalExternalIsolatedSubnetIds` subnet (`checkImportedSubnetAddresses`; one network interface per in-VPC Lambda function per subnet; WARN when the core stack already exists). Exit `1` means the deploy would fail, `2` that a check could not run
 -   [ ] CDK synth successful
 -   [ ] CDK diff reviewed
 -   [ ] Security review completed

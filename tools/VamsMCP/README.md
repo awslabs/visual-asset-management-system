@@ -451,8 +451,12 @@ ignores, so neither tool offers one. `get_comment` reports a comment that does
 not exist as an error, because the endpoint answers 200 with an empty object
 rather than a 404.
 
-`check_subscription` answers one asset (`database_id`, `asset_id`) for one user
-without paging and returns `subscribed` alongside the endpoint's raw `message`.
+`list_subscriptions` returns only the caller's own subscriptions: the rows that
+list the caller, on assets the caller can read, each with the caller as its one
+subscriber. `check_subscription` answers one asset (`database_id`, `asset_id`)
+for the caller without paging and returns `subscribed` alongside the endpoint's
+raw `message`; a `user_id` other than the caller's own user ID is refused with
+a 403.
 Both real answers are HTTP 200 and the
 verdict is carried only in that string, so a successful call is not on its own an
 answer; `unrecognizedResponse` marks a message that is neither known value, which
@@ -532,7 +536,9 @@ the workflow's own database empties the result instead of erroring.
 Both list tools accept `exclude_status`, one status or a comma-separated list (for
 example `SKIPPED`), which the service drops before it cuts the page, so pages stay
 full. A `SKIPPED` row is not a run: it records file-upload trigger launches a
-concurrency restriction refused (`skippedLaunchCount`, `skipScope`, `skipReason`).
+concurrency restriction refused, or that were refused because the workflow could
+not be redeployed (`skipScope` `deployment`); it carries `skippedLaunchCount`,
+`skipScope` and `skipReason`.
 
 Both accept the same equality filters (`workflow_id`, `workflow_database_id`,
 `status`, `trigger_type`, `group_id`, `triggered_by_user_id`) and the same date
@@ -689,7 +695,13 @@ Keep all three out of `autoApprove`, and confirm a group abort with the user fir
 execution's group membership rather than selecting a group to re-run. It reads
 each input file at the version the original launch pinned (a `versionId` someone
 chose) and every other file at its current version; an execution recorded before
-versions were pinned re-runs every file on its current version.
+versions were pinned re-runs every file on its current version. A `SKIPPED`
+execution that holds more than one file is refused (`400`, nothing launched) when
+its workflow takes one input file per execution; run the files one at a time.
+`abort_execution` answers `message` "Execution aborted" only when it stopped the
+run; an execution that was not running answers a `message` that says so and
+names its status (`SUCCEEDED`, `FAILED`, `ABORTED` or `TIMED_OUT`, or `unknown`
+when the record is gone).
 `abort_execution` returns `warnings` and `notAbortable` beside `message` when a
 registered sub-process could not be stopped: each `notAbortable` entry
 (`resourceType`, `label`, `stageName`, `locator`) is compute of a type VAMS has no
@@ -745,13 +757,13 @@ comment is about and returns the `commentId` the API generates; `get_comment`,
 `asset_id` and `comment_id`. `update_comment` and `delete_comment` are
 creator-only — anyone else gets a 403 whatever their VAMS role.
 
-`update_subscription` REPLACES the subscriber list rather than adding to it: every
-user absent from the list is unsubscribed from the notification topic. Read the
-current list with `list_subscriptions` and send it back with the addition
-included; the tool deliberately does not do that read itself, because a list
-assembled from a stale read silently unsubscribes whoever joined in between.
-`create_subscription` treats an already-subscribed user as an error rather than a
-no-op, rejecting the whole call.
+Every subscription tool acts only for the caller; no role or permission lets it
+subscribe, list, check or remove another user. `create_subscription` takes
+exactly one subscriber, the caller's own user ID: another user's ID is refused
+with a 403, and more than one ID with a 400. It needs read access to the asset,
+and it treats an already-subscribed caller as an error rather than a no-op.
+`update_subscription` is refused with a 403 for every caller: subscriber lists
+cannot be edited or deleted.
 
 `create_metadata_schema` takes `fields` nested as `{"fields": [ ... ]}`, not a
 bare list, and `update_metadata_schema` replaces the whole field list rather than
@@ -768,7 +780,12 @@ the host's conversation log and telemetry. Keep both create tools out of
 `autoApprove`, and relay the value to the user once rather than repeating it.
 `create_api_key` (administrative) mints a key acting as ANY `user_id`;
 `create_user_api_key` (self-service) always binds the key to the authenticated
-user and requires an expiry within 365 days. `update_*_api_key` with
+user and requires an expiry within 365 days. A session whose `vamscli` profile is
+signed in with an API key cannot create keys or change an expiry: both create
+tools, and `update_*_api_key` with `expires_at`, are refused with `403` (the
+message says to sign in through the identity provider), while the reads, the
+deletes and `update_*_api_key` with only `description` or `is_active` work. A
+remote MCP session, signed in with OAuth, is unaffected. `update_*_api_key` with
 `is_active=False` is the reversible revoke: the key stops authenticating until it
 is re-enabled, and nothing is destroyed. VAMS briefly caches API key authorization
 in both directions (the API Gateway authorizer cache for 30 seconds and the
@@ -907,14 +924,13 @@ happened; those triggers need repointing and the warnings still need relaying.
 Comments, subscriptions, and metadata schemas: `delete_comment`,
 `delete_subscription`, `unsubscribe`, `delete_metadata_schema`.
 
-`delete_subscription` and `unsubscribe` are different routes and are not
-interchangeable. `delete_subscription` removes the WHOLE subscription and, for an
-asset, its notification topic — every subscriber, not the ones named; its
-`subscribers` argument is required by the endpoint, which validates it and then
-ignores it. `unsubscribe` removes ONE subscriber and leaves the subscription
-standing. `delete_comment` is a soft delete, but the listing tools never return
-deleted comments and the routes' `showDeleted` flag is ignored, so it is
-unrecoverable from an agent's position. `delete_metadata_schema` is not
+`unsubscribe` removes the caller's own entry and leaves the subscription and its
+other entries standing: `subscriber` must be the caller's own user ID (another
+user's ID is refused with a 403), and it needs read access to the asset.
+`delete_subscription` is refused with a 403 for every caller, so no subscription
+or notification topic is removed. `delete_comment` is a soft delete, but the
+listing tools never return deleted comments and the routes' `showDeleted` flag
+is ignored, so it is unrecoverable from an agent's position. `delete_metadata_schema` is not
 reversible and has no archived state; metadata already stored against the schema
 is left in place, unvalidated.
 
@@ -966,10 +982,10 @@ deletion is written to the audit trail as `schema_deleted`.
 -   `get_api_key`, `get_user_api_key`, `list_api_keys`, `list_user_api_keys`, and
     `list_subscriptions` are reads, but they return credential inventory and user
     identifiers respectively — API key names and the users they act as, or the
-    subscriber lists behind a deployment's notifications. None returns a usable
-    credential, and all are bound by the caller's own route permissions, but their
-    output lands in the host's conversation log like any other, so they are
-    deliberately absent from the `autoApprove` sample above.
+    caller's own user ID and the assets whose notifications it receives. None
+    returns a usable credential, and all are bound by the caller's own route
+    permissions, but their output lands in the host's conversation log like any
+    other, so they are deliberately absent from the `autoApprove` sample above.
 -   `create_api_key` and `create_user_api_key` (write tier) return a real
     credential: the one-time key VALUE, a bearer token carrying every permission
     of the user it acts as. It is returned as tool output, so it is recorded

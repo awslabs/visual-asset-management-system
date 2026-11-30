@@ -281,7 +281,15 @@ class TestObjectKeyFor:
     @pytest.mark.parametrize("path", ["/model.glb", "model.glb", FILE_LOCATION, "/" + FILE_LOCATION])
     def test_the_file_name_names_the_object(self, path):
         assert al.object_key_for(FILE_LOCATION, path) == FILE_LOCATION
+
+    @pytest.mark.parametrize("path", ["/model.glb", "model.glb", FILE_LOCATION])
+    def test_a_request_path_names_the_own_object_by_its_name_or_its_key(self, path):
         assert al.names_own_object(FILE_LOCATION, path) is True
+
+    def test_a_request_path_that_spells_the_key_after_a_slash_is_a_companion_entry(self):
+        """#1943: a leading '/' marks a path in the asset, so '/{file key}' is the companion entry
+        '{file key}/{file key}', not the object."""
+        assert al.names_own_object(FILE_LOCATION, "/" + FILE_LOCATION) is False
 
     @pytest.mark.parametrize("path", ["/model.glb.previewFile.png", "projects/model.glb.previewFile.png"])
     def test_a_preview_path_names_the_own_preview(self, path):
@@ -328,6 +336,204 @@ class TestObjectKeyFor:
     ])
     def test_object_key_for_inverts_relative_path_in(self, location, key):
         assert al.object_key_for(location, al.relative_path_in(location, key)) == key
+
+    @pytest.mark.parametrize("location,key", [
+        (FILE_LOCATION, FILE_LOCATION),
+        (FILE_LOCATION, "projects/model.glb/sub/x.obj"),
+        (FILE_LOCATION, "projects/model.glb.previewFile.png"),
+        (FILE_LOCATION, "projects/model.glb/model.glb"),
+        (FILE_LOCATION, "projects/model.glb/model.glb.previewFile.png"),
+        # A companion entry whose path spells one of the location's own keys
+        (FILE_LOCATION, "projects/model.glb/projects/model.glb/x.obj"),
+        (FILE_LOCATION, "projects/model.glb/projects/model.glb"),
+        (FOLDER_LOCATION, "projects/building-a/sub/m.glb"),
+        (FOLDER_LOCATION, "projects/building-a/projects/building-a/m.glb"),
+        (FOLDER_LOCATION, FOLDER_LOCATION),
+    ])
+    def test_object_key_for_path_inverts_relative_path_in_for_every_held_key(self, location, key):
+        """The path-only reading (#1855): every key a location holds is named by its own path, so a path
+        that spells another key of the location is that companion entry, not the key it spells."""
+        assert al.object_key_for_path(location, al.relative_path_in(location, key)) == key
+
+    @pytest.mark.parametrize("location,path,expected", [
+        (FILE_LOCATION, "/projects/model.glb/x.obj", "projects/model.glb/projects/model.glb/x.obj"),
+        (FILE_LOCATION, "/projects/model.glb", "projects/model.glb/projects/model.glb"),
+        (FILE_LOCATION, "/model.glb", FILE_LOCATION),
+        (FILE_LOCATION, "/model.glb.previewFile.png", "projects/model.glb.previewFile.png"),
+        (FILE_LOCATION, "/sub/x.obj", "projects/model.glb/sub/x.obj"),
+        (FOLDER_LOCATION, "/projects/building-a/m.glb", "projects/building-a/projects/building-a/m.glb"),
+        (FOLDER_LOCATION, "/sub/m.glb", "projects/building-a/sub/m.glb"),
+    ])
+    def test_object_key_for_path_never_takes_a_path_as_a_key(self, location, path, expected):
+        assert al.object_key_for_path(location, path) == expected
+
+    def test_object_key_for_path_names_nothing_for_the_whole_single_file_asset_or_no_location(self):
+        assert al.object_key_for_path(FILE_LOCATION, "/") is None
+        assert al.object_key_for_path("", "/model.glb") is None
+        assert al.object_key_for_path(None, "/model.glb") is None
+
+
+# Location shapes a request path is read against (#1943)
+REQUEST_LOCATIONS = [
+    "A1/",                          # {assetId}/
+    "vams/B/",                      # a registration's base prefix
+    "proj/site/",                   # a custom root on an existing folder
+    "assets/preview/",              # a folder named preview
+    FILE_LOCATION,                  # a single file
+    "projects/preview/model.glb",   # a single file with a preview segment
+    "model.glb",                    # a single file at the bucket root
+]
+
+
+def _request_values(location):
+    """Every value form a request can send for a location."""
+    return [
+        "/x.las", "/sub/x.las", "x.las", "sub/x.las",
+        location + "x.las", location + "/x.las", location + "/sub/x.las",
+        "/" + location + "x.las", "/" + location + "/x.las", "/" + location,
+        location, "/", "", None, "/../x.las", "../x.las", "sub/../../x.las",
+        "A10/x.las", "/A10/x.las", location + ".bak", "/" + location + ".bak",
+        "model.glb", "/model.glb", "/model.glb.previewFile.png", location + ".previewFile.png",
+    ]
+
+
+@pytest.mark.unit
+class TestObjectKeyForRequest:
+    """object_key_for_request (#1943): a leading '/' marks the file's path in the asset; a value without one
+    is the file's full key when the location holds it, else the path in the asset."""
+
+    @pytest.mark.parametrize("value,expected", [
+        # The subfolder named like the asset is a path, the root file's full key is its key
+        ("/A1/cloud.las", "A1/A1/cloud.las"),
+        ("/cloud.las", "A1/cloud.las"),
+        ("A1/cloud.las", "A1/cloud.las"),
+        ("A1/A1/cloud.las", "A1/A1/cloud.las"),
+        ("cloud.las", "A1/cloud.las"),
+        ("sub/cloud.las", "A1/sub/cloud.las"),
+        # A neighbour that only shares characters is a path in the asset
+        ("A10/x.las", "A1/A10/x.las"),
+        ("/A10/x.las", "A1/A10/x.las"),
+        # The whole asset
+        ("/", "A1/"),
+        ("", "A1/"),
+        (None, "A1/"),
+        ("A1/", "A1/"),
+        ("/A1/", "A1/A1/"),
+    ])
+    def test_an_asset_id_folder(self, value, expected):
+        assert al.object_key_for_request("A1/", value) == expected
+
+    @pytest.mark.parametrize("location,value,expected", [
+        ("vams/B/", "/vams/B/x.las", "vams/B/vams/B/x.las"),
+        ("vams/B/", "vams/B/x.las", "vams/B/x.las"),
+        ("vams/B/", "/x.las", "vams/B/x.las"),
+        ("vams/B/", "vams/C/x.las", "vams/B/vams/C/x.las"),
+        ("proj/site/", "/proj/site/m.glb", "proj/site/proj/site/m.glb"),
+        ("proj/site/", "proj/site/m.glb", "proj/site/m.glb"),
+        ("proj/site/", "proj/siteOTHER/m.glb", "proj/site/proj/siteOTHER/m.glb"),
+        ("assets/preview/", "/assets/preview/x.glb", "assets/preview/assets/preview/x.glb"),
+        ("assets/preview/", "/preview/x.glb", "assets/preview/preview/x.glb"),
+    ])
+    def test_a_prefixed_or_custom_folder(self, location, value, expected):
+        assert al.object_key_for_request(location, value) == expected
+
+    @pytest.mark.parametrize("value,expected", [
+        ("/model.glb", FILE_LOCATION),
+        ("model.glb", FILE_LOCATION),
+        (FILE_LOCATION, FILE_LOCATION),
+        # A leading '/' never names one of the location's keys: it is a companion entry
+        ("/" + FILE_LOCATION, "projects/model.glb/projects/model.glb"),
+        ("/" + FILE_LOCATION + "/x.obj", "projects/model.glb/projects/model.glb/x.obj"),
+        ("/" + FILE_LOCATION + ".previewFile.png", "projects/model.glb/projects/model.glb.previewFile.png"),
+        # Held keys without one are the keys
+        ("projects/model.glb/x.obj", "projects/model.glb/x.obj"),
+        ("projects/model.glb.previewFile.png", "projects/model.glb.previewFile.png"),
+        # Paths
+        ("/x.obj", "projects/model.glb/x.obj"),
+        ("x.obj", "projects/model.glb/x.obj"),
+        ("/model.glb.previewFile.png", "projects/model.glb.previewFile.png"),
+        ("/model.glb/model.glb", "projects/model.glb/model.glb"),
+        # A neighbour that only shares characters is a companion entry
+        ("projects/model.glb.bak", "projects/model.glb/projects/model.glb.bak"),
+        ("/model.glb.bak", "projects/model.glb/model.glb.bak"),
+        # The whole single-file asset is no single key
+        ("/", None),
+        ("", None),
+        (None, None),
+    ])
+    def test_a_single_file(self, value, expected):
+        assert al.object_key_for_request(FILE_LOCATION, value) == expected
+
+    @pytest.mark.parametrize("location,value,expected", [
+        ("projects/preview/model.glb", "/projects/preview/model.glb", "projects/preview/model.glb/projects/preview/model.glb"),
+        ("projects/preview/model.glb", "projects/preview/model.glb/preview/x.glb", "projects/preview/model.glb/preview/x.glb"),
+        ("projects/preview/model.glb", "/preview/x.glb", "projects/preview/model.glb/preview/x.glb"),
+        ("model.glb", "/model.glb", "model.glb"),
+        ("model.glb", "model.glb", "model.glb"),
+        ("model.glb", "model.glb/x.obj", "model.glb/x.obj"),
+        ("model.glb", "/model.glb/x.obj", "model.glb/model.glb/x.obj"),
+    ])
+    def test_a_single_file_with_a_preview_segment_or_at_the_bucket_root(self, location, value, expected):
+        assert al.object_key_for_request(location, value) == expected
+
+    @pytest.mark.parametrize("location,value,expected", [
+        # Exactly one leading '/' is the marker: '//x' is the path of the key with an empty segment (L4)
+        ("A1/", "//cloud.las", "A1//cloud.las"),
+        ("A1/", "///cloud.las", "A1///cloud.las"),
+        ("A1/", "//", "A1//"),
+        ("vams/B/", "//x.las", "vams/B//x.las"),
+        (FILE_LOCATION, "//x.obj", "projects/model.glb//x.obj"),
+        (FILE_LOCATION, "/model.glb", FILE_LOCATION),
+        ("A1/", "/cloud.las", "A1/cloud.las"),
+    ])
+    def test_one_leading_slash_is_the_marker(self, location, value, expected):
+        assert al.object_key_for_request(location, value) == expected
+        assert al.relative_path_in(location, expected) == value
+
+    @pytest.mark.parametrize("location", REQUEST_LOCATIONS)
+    def test_relative_path_in_and_the_path_reading_round_trip(self, location):
+        """Round trip: the path relative_path_in gives a key names that key again through object_key_for_path
+        and object_key_for_request, empty segments included."""
+        keys = [location + "x", location + "/x", location + "//x", location + "sub//x", location + "/sub/x"]
+        for key in keys:
+            path = al.relative_path_in(location, key)
+            if path is not None:
+                assert al.object_key_for_request(location, path) == key, (location, key, path)
+                assert al.object_key_for_path(location, path) == key, (location, key, path)
+
+    @pytest.mark.parametrize("location", REQUEST_LOCATIONS)
+    @pytest.mark.parametrize("value", ["/../x.las", "../x.las", "sub/../../x.las", "/sub/.."])
+    def test_a_parent_segment_names_nothing(self, location, value):
+        assert al.object_key_for_request(location, value) is None
+
+    @pytest.mark.parametrize("location", ["", None, "/"])
+    def test_no_location_names_nothing(self, location):
+        assert al.object_key_for_request(location, "/x.las") is None
+        assert al.object_key_for_request(location, "x.las") is None
+
+    @pytest.mark.parametrize("location", REQUEST_LOCATIONS)
+    def test_every_key_it_names_is_held_by_the_location(self, location):
+        """Confinement: whatever the value, the key stays inside the requesting asset's location."""
+        for value in _request_values(location):
+            key = al.object_key_for_request(location, value)
+            if key is not None:
+                assert al.contains(location, key) or key == location, (location, value, key)
+
+    @pytest.mark.parametrize("location", REQUEST_LOCATIONS)
+    def test_a_path_with_a_slash_is_the_path_of_its_key(self, location):
+        """A '/'-path names the key whose listed path it is, the inverse of relative_path_in."""
+        for value in _request_values(location):
+            if not value or not value.startswith("/"):
+                continue
+            key = al.object_key_for_request(location, value)
+            if key is not None:
+                assert key == al.object_key_for_path(location, value)
+
+    @pytest.mark.parametrize("location", REQUEST_LOCATIONS)
+    def test_a_held_key_without_a_slash_is_that_key(self, location):
+        for key in [location + "x.las", location + "/x.las", location + ".previewFile.png"]:
+            if al.contains(location, key):
+                assert al.object_key_for_request(location, key) == key
 
 
 @pytest.mark.unit
@@ -1161,6 +1367,100 @@ class TestIndexReadyReadsThroughTheBoundedLookup:
         assert al.index_ready(self.TABLE, clock=lambda: now["t"]) is True
         assert set(state.stub.calls) == {self.NAME}
         assert 1 < len(state.stub.calls) <= 2, "the expired answer was not read again exactly once"
+
+
+@pytest.mark.unit
+class TestIndexReadyAfterATransientReadError:
+    """A throttled or timed-out marker read never holds a ready index as not ready for longer than
+    common.ssmParameters' back-off window: the failure is not cached, a container that read the index
+    ready keeps that answer, and a cold container reads again once the window has passed. A marker
+    Parameter Store reports missing is still not ready for INDEX_READY_CACHE_TTL_SECONDS."""
+
+    NAME = TestIndexReady.NAME
+    TABLE = TestIndexReady.TABLE
+
+    @pytest.fixture
+    def parameter_store(self, monkeypatch):
+        """The shared common.ssmParameters, which index_ready reads through, on a fake clock with an
+        empty back-off window, over a stub Parameter Store. index_ready uses the same clock."""
+        monkeypatch.setenv("VAMS_RESOURCE_PARAM_PREFIX", TestIndexReady.PREFIX)
+        helper = sys.modules["common.ssmParameters"]
+        clock = install_clock(helper, FakeClock(), monkeypatch)
+        monkeypatch.setattr(helper, "_failed_reads", 0)
+        monkeypatch.setattr(helper, "_retry_after", 0.0)
+        monkeypatch.setattr(helper, "_ssm_client", None)
+        stub = ParameterStoreStub()
+        monkeypatch.setattr(boto3, "client", lambda service, *a, **k: stub if service == "ssm" else MagicMock())
+        monkeypatch.setattr(al, "logger", RecordingLogger())
+        monkeypatch.setattr(helper, "logger", RecordingLogger())
+        return types.SimpleNamespace(stub=stub, clock=clock, helper=helper)
+
+    def _complete(self):
+        return json.dumps({"version": 1, "status": "complete", "assetTable": self.TABLE})
+
+    def _ready(self, state):
+        return al.index_ready(self.TABLE, clock=state.clock.monotonic)
+
+    def test_a_throttled_read_after_a_ready_answer_keeps_it(self, parameter_store):
+        state = parameter_store
+        state.stub.values[self.NAME] = self._complete()
+        assert self._ready(state) is True
+
+        state.stub.fault = always(lambda: client_error("ThrottlingException"))
+        state.clock.advance(al.INDEX_READY_CACHE_TTL_SECONDS + 1)
+        assert self._ready(state) is True, "a throttled marker read made a ready index not ready"
+        assert state.helper._in_backoff_window()
+
+        # Inside the back-off window: no read, the ready answer still holds.
+        calls = len(state.stub.calls)
+        assert self._ready(state) is True
+        assert len(state.stub.calls) <= calls, "a check inside the back-off window read Parameter Store"
+
+    def test_a_cold_throttled_read_is_read_again_once_the_window_passes(self, parameter_store):
+        state = parameter_store
+        state.stub.fault = always(lambda: client_error("ThrottlingException"))
+        assert self._ready(state) is False
+        assert state.helper._in_backoff_window()
+
+        calls = len(state.stub.calls)
+        assert self._ready(state) is False
+        assert len(state.stub.calls) <= calls, "a check inside the back-off window read Parameter Store"
+
+        # Parameter Store recovers. The next check after the window reads the marker again, long
+        # before INDEX_READY_CACHE_TTL_SECONDS has passed.
+        state.stub.fault = None
+        state.stub.values[self.NAME] = self._complete()
+        state.clock.advance(state.helper.BACKOFF_MAX_SECONDS + 1)
+        assert state.helper.BACKOFF_MAX_SECONDS + 1 < al.INDEX_READY_CACHE_TTL_SECONDS
+        assert not state.helper._in_backoff_window()
+        assert self._ready(state) is True, "a throttled read was cached as not ready past the back-off window"
+        assert calls < len(state.stub.calls) <= calls + 1, "the marker was not read again exactly once"
+
+    def test_a_missing_marker_is_still_not_ready_for_the_cache_ttl(self, parameter_store):
+        state = parameter_store
+        assert self._ready(state) is False
+        calls = len(state.stub.calls)
+        assert 0 < calls <= 1
+
+        state.stub.values[self.NAME] = self._complete()
+        state.clock.advance(al.INDEX_READY_CACHE_TTL_SECONDS - 1)
+        assert self._ready(state) is False
+        assert len(state.stub.calls) <= calls, "a missing marker's answer was not cached"
+        state.clock.advance(2)
+        assert self._ready(state) is True
+
+    def test_access_denied_is_not_ready_for_the_cache_ttl(self, parameter_store):
+        # Not transient: no back-off window opens and a later read would be refused the same way.
+        state = parameter_store
+        state.stub.values[self.NAME] = self._complete()
+        assert self._ready(state) is True
+        state.stub.fault = always(lambda: client_error("AccessDeniedException"))
+        state.clock.advance(al.INDEX_READY_CACHE_TTL_SECONDS + 1)
+        assert self._ready(state) is False
+        calls = len(state.stub.calls)
+        state.clock.advance(al.INDEX_READY_CACHE_TTL_SECONDS - 1)
+        assert self._ready(state) is False
+        assert len(state.stub.calls) <= calls, "an AccessDenied answer was not cached"
 
 
 @pytest.mark.unit

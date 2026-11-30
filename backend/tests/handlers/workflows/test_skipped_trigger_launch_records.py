@@ -595,3 +595,107 @@ class TestActionsOnASkipRecord:
                         if c.args[0] == es.pipeline_execution_output_files_table]
         assert len(ledger_calls) == 1
         assert ledger_calls[0].args[1].get_expression()["values"][1] == es.eo.ingest_ledger_partition(SKIP_ID)
+
+
+# --------------------------------------------------------------------------- #
+# Re-run of a skip record holding more files than one execution of its workflow takes
+# --------------------------------------------------------------------------- #
+
+DEPLOYMENT_SKIP_ROW = dict(
+    SKIP_ROW, skipScope="deployment", blockingExecutionId="", skippedLaunchCount=2,
+    skipReason="The workflow's state machine could not be brought up to date.")
+GENERIC_ARITY_MESSAGE = {"executionValidationErrors": [
+    "Workflow accepts a single input file but multiple were provided."]}
+
+
+def _input_rows(execution_id, count):
+    return [er.build_workflow_execution_input_record(
+        workflow_execution_id=execution_id, database_id="db1", asset_id="a1",
+        input_asset_file_key=f"a1/f{n}.glb", execution_start_date="2026-11-06T10:00:00Z",
+        workflow_id=WF_ID, workflow_database_id=WF_DB, asset_root_s3_key="a1/")
+        for n in range(count)]
+
+
+def _payload(status_code, message):
+    return {"Payload": MagicMock(read=MagicMock(return_value=json.dumps(
+        {"statusCode": status_code, "body": json.dumps({"message": message})}).encode("utf-8")))}
+
+
+def _rerun(main_row, files, system_config, visible=True, launch=(200, {"executionId": "new"}), route_allowed=True):
+    """Re-run `main_row` holding `files` input rows on a workflow with `system_config`. The delegated
+    execute answers `launch`, standing in for the execute route's own answer. `route_allowed` is the
+    caller's API access to the workflow's execute route."""
+    with patch(f"{SVC}.get_execution_main_row", return_value=dict(main_row)), \
+            patch(f"{SVC}._execution_visible_to_caller", return_value=visible), \
+            patch(f"{SVC}._enforce_api_route", return_value=route_allowed), \
+            patch(f"{SVC}.get_workflow_execution_configuration_row", return_value={}), \
+            patch(f"{SVC}._query_all", return_value=_input_rows(main_row["workflowExecutionId"], files)), \
+            patch(f"{SVC}.get_pipeline_execution_rows", return_value=[]), \
+            patch(f"{SVC}.get_workflow_definition",
+                  return_value={"databaseId": WF_DB, "workflowId": WF_ID,
+                                "systemConfig": system_config}) as read_workflow, \
+            patch(f"{SVC}.log_actions"), \
+            patch.object(es, "execute_workflow_v2_function", "t-execv2"), \
+            patch.object(es, "claims_and_roles", {"tokens": ["user1"]}), \
+            patch.object(es.lambda_client, "invoke", return_value=_payload(*launch)) as invoke:
+        response = es.rerun_execution({"requestContext": {}}, main_row["workflowExecutionId"],
+                                      MagicMock(executionGroupId=None))
+    return response, invoke, read_workflow
+
+
+@pytest.mark.unit
+class TestRerunOfAMultiFileSkipRecord:
+    @pytest.mark.parametrize("main_row", [DEPLOYMENT_SKIP_ROW, SKIP_ROW], ids=["deployment", "asset-lock"])
+    @pytest.mark.parametrize("system_config", [{"inputFileArity": "one"}, {}], ids=["one", "default"])
+    def test_a_two_file_record_on_a_single_file_workflow_is_refused_with_its_cause(
+            self, main_row, system_config):
+        response, invoke, _read = _rerun(main_row, 2, system_config, launch=(400, GENERIC_ARITY_MESSAGE))
+        assert response["statusCode"] == 400
+        message = json.loads(response["body"])["message"]
+        assert message == ("This skipped record holds 2 input files, but its workflow takes one input "
+                           "file per execution, so the record cannot be re-run as one execution. Run "
+                           "the workflow on the files one at a time.")
+        invoke.assert_not_called()
+
+    @pytest.mark.parametrize("main_row", [DEPLOYMENT_SKIP_ROW, SKIP_ROW], ids=["deployment", "asset-lock"])
+    def test_a_single_file_record_re_runs_as_before(self, main_row):
+        response, invoke, read_workflow = _rerun(main_row, 1, {"inputFileArity": "one"})
+        assert response["statusCode"] == 200
+        invoke.assert_called_once()
+        sent = json.loads(json.loads(invoke.call_args.kwargs["Payload"])["body"])
+        assert sent["inputFiles"] == [{"databaseId": "db1", "assetId": "a1", "relativeFileKey": "/f0.glb"}]
+        read_workflow.assert_not_called()
+
+    @pytest.mark.parametrize("main_row", [DEPLOYMENT_SKIP_ROW, SKIP_ROW], ids=["deployment", "asset-lock"])
+    def test_a_multi_file_workflow_re_runs_every_file_as_one_execution(self, main_row):
+        response, invoke, _read = _rerun(main_row, 2, {"inputFileArity": "multi"})
+        assert response["statusCode"] == 200
+        sent = json.loads(json.loads(invoke.call_args.kwargs["Payload"])["body"])
+        assert [f["relativeFileKey"] for f in sent["inputFiles"]] == ["/f0.glb", "/f1.glb"]
+
+    def test_a_launched_run_with_two_files_is_answered_by_the_execute_route(self):
+        # Only a skip record is refused up front: an ordinary run's files were chosen together, so the
+        # execute route's own answer stands.
+        response, invoke, read_workflow = _rerun(OLD_ROW, 2, {"inputFileArity": "one"},
+                                                 launch=(400, GENERIC_ARITY_MESSAGE))
+        assert response["statusCode"] == 400
+        assert json.loads(response["body"])["message"] == GENERIC_ARITY_MESSAGE
+        invoke.assert_called_once()
+        read_workflow.assert_not_called()
+
+    def test_a_caller_who_cannot_see_the_record_gets_403_not_the_refusal(self):
+        response, invoke, read_workflow = _rerun(DEPLOYMENT_SKIP_ROW, 2, {"inputFileArity": "one"},
+                                                 visible=False)
+        assert response["statusCode"] == 403
+        invoke.assert_not_called()
+        read_workflow.assert_not_called()
+
+    def test_a_caller_who_sees_the_record_but_may_not_launch_its_workflow_gets_403_not_the_refusal(self):
+        # The execute-route check comes before the refusal too, so a caller without that access learns
+        # nothing about the record's files and the workflow is not read.
+        response, invoke, read_workflow = _rerun(DEPLOYMENT_SKIP_ROW, 2, {"inputFileArity": "one"},
+                                                 route_allowed=False)
+        assert response["statusCode"] == 403
+        assert "holds 2 input files" not in response["body"]
+        invoke.assert_not_called()
+        read_workflow.assert_not_called()
