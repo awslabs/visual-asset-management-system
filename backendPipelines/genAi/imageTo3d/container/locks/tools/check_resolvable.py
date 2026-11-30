@@ -12,7 +12,8 @@ together with the packages' real metadata (``uv pip compile``, the image's Pytho
 image's PyTorch index) and fails on any conflict, so the same mistake fails in CI.
 
 Usage: check_resolvable.py [<locks/<model> directory> ...]   (default: every image under locks/)
-Needs ``uv`` on PATH and network access to PyPI and download.pytorch.org. Standard library only.
+Needs ``uv`` on PATH and network access to PyPI and download.pytorch.org. A run that cannot reach them is retried
+once and then reported as not checked, never as a conflict. Standard library only.
 """
 
 import os
@@ -25,6 +26,22 @@ LOCKS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXPORTS = ("requirements-build.lock", "requirements.lock", "requirements-gpl.lock")
 # The oldest glibc of the image bases (Ubuntu 22.04, glibc 2.35; the others are Ubuntu 24.04 and Debian 12).
 PLATFORM = "x86_64-manylinux_2_35"
+# uv's message when the exports cannot be installed together.
+NO_SOLUTION = "No solution found"
+# uv's causes when PyPI or the PyTorch index cannot be reached. uv retries these itself before it reports them.
+NETWORK_ERRORS = (
+    "dns error",
+    "client error (Connect)",
+    "tcp connect error",
+    "operation timed out",
+    "error sending request",
+    "Request failed after",
+    "server error (5",
+    "429 Too Many Requests",
+    "Connection reset",
+    "Connection refused",
+    "Network connectivity is disabled",
+)
 
 
 def image_dirs(root=LOCKS_DIR):
@@ -64,11 +81,29 @@ def compile_command(image_dir, uv="uv"):
     return cmd
 
 
-def check(image_dir, uv="uv"):
-    """``(ok, message)`` for one image: ``ok`` when its exports resolve together."""
-    result = subprocess.run(compile_command(image_dir, uv), capture_output=True, text=True)
-    message = (result.stderr or result.stdout).strip()
-    return result.returncode == 0, message
+def classify(returncode, message):
+    """``ok``, ``conflict`` (the exports cannot be installed together), ``network`` (an index could not be
+    reached) or ``error`` (any other uv failure, such as a 404 on a pinned wheel URL)."""
+    if returncode == 0:
+        return "ok"
+    if NO_SOLUTION in message:
+        return "conflict"
+    if "client error (4" in message and "429" not in message:
+        return "error"
+    if any(text in message for text in NETWORK_ERRORS):
+        return "network"
+    return "error"
+
+
+def resolve(image_dir, uv="uv", attempts=2, run=subprocess.run):
+    """``(status, message)`` for one image (``classify``). An unreachable index is tried ``attempts`` times."""
+    for _ in range(attempts):
+        result = run(compile_command(image_dir, uv), capture_output=True, text=True)
+        message = (result.stderr or result.stdout).strip()
+        status = classify(result.returncode, message)
+        if status != "network":
+            break
+    return status, message
 
 
 def main(argv):
@@ -79,14 +114,19 @@ def main(argv):
     dirs = argv or image_dirs()
     failed = 0
     for image_dir in dirs:
-        ok, message = check(image_dir, uv)
+        status, message = resolve(image_dir, uv)
         name = os.path.basename(os.path.normpath(image_dir))
-        if ok:
+        if status == "ok":
             print(f"ok   {name}")
-        else:
-            failed += 1
+            continue
+        failed += 1
+        if status == "conflict":
             print(f"FAIL {name}: the exports cannot be installed together (the image's pip check would fail):")
-            print(message)
+        elif status == "network":
+            print(f"NOT CHECKED {name}: PyPI or the PyTorch index could not be reached:")
+        else:
+            print(f"FAIL {name}: uv pip compile failed:")
+        print(message)
     return 1 if failed else 0
 
 

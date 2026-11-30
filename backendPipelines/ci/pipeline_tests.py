@@ -27,7 +27,8 @@ from, in install order:
    any, for packages only the tests import: requirement lines, or ``-r <repo-relative path>``.
 
 Each environment is built with ``uv`` (``uv venv`` and ``uv pip install``), which must be on PATH; the
-CI job installs the version the pyproject files require. Directories with the same requirements share
+CI job installs the version the pyproject files require. Each suite runs with that uv's path in
+``VAMS_PIPELINE_TESTS_UV``, for a suite that runs uv itself. Directories with the same requirements share
 one virtual environment. A directory that cannot run on
 a CPU-only runner is listed in ``excluded-test-dirs.json`` beside this file with its reason.
 
@@ -91,6 +92,9 @@ XVFB_SCREEN = "-screen 0 1024x768x24"
 GROUP_COUNT = 3
 
 SKIPPED_PARTS = {"node_modules", ".venv", "venv", "__pycache__", ".pytest_cache", "build", "cdk.out"}
+
+# The variable that tells each suite which uv built its environment.
+UV_ENV = "VAMS_PIPELINE_TESTS_UV"
 
 
 @dataclass
@@ -273,6 +277,11 @@ def pytest_command(suite: Suite, interpreter: Path) -> List[str]:
 
 def pytest_env(suite: Suite) -> Dict[str, str]:
     env = dict(os.environ)
+    uv = shutil.which("uv")
+    if uv:
+        # The uv the environments are built with, for a suite that runs uv itself (the Image to 3D
+        # lock-resolution check), which then treats its absence in CI as a failure rather than a skip.
+        env[UV_ENV] = uv
     if suite.needs_display:
         env.update(HEADLESS_DISPLAY_ENV)
     return env
