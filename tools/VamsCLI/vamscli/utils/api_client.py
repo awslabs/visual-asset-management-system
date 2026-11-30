@@ -2751,6 +2751,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         Raises:
             AssetNotFoundError: When asset is not found
             DatabaseNotFoundError: When database doesn't exist
+            PermissionDeniedError: When the caller may not read the asset (403)
             APIError: When API call fails
         """
         try:
@@ -2768,7 +2769,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 else:
                     raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
 
-            elif e.response.status_code in [401, 403]:
+            elif e.response.status_code == 401:
                 raise AuthenticationError(f"Authentication failed: {e}")
             else:
                 raise APIError(f"Failed to get asset history: {e}")
@@ -5372,7 +5373,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 if 'asset' in msg.lower():
                     raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
                 raise DatabaseNotFoundError(f"Database '{database_id}' not found")
-            if e.response.status_code in (401, 403):
+            if e.response.status_code == 401:
                 raise AuthenticationError(f"Authentication failed: {e}")
             raise APIError(f"Failed to list workflow executions: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
