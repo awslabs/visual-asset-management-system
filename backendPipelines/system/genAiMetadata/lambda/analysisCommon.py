@@ -99,6 +99,20 @@ def uri_join(base_uri, name):
     return f"s3://{bucket}/{join_key(key, name)}"
 
 
+def file_document_uri(base_uri, relative_path, suffix):
+    """The URI of a file's ``.metadata.json`` or ``.attribute.json`` (``suffix``) in the run's metadata
+    folder ``base_uri``: the folder, then the file's asset-relative path without its first ``/``, then the
+    suffix. Every other ``/`` is kept, so the document of ``//x.glb`` (its own file, with an empty segment
+    after the asset's folder) is ``metadata//x.glb.metadata.json``, which the workflow's output step
+    applies to ``//x.glb``, never to the other file ``/x.glb``."""
+    bucket, key = manifestHelper.parse_s3_uri(base_uri)
+    if key and not key.endswith("/"):
+        key += "/"
+    relative = relative_path or ""
+    relative = relative[1:] if relative.startswith("/") else relative
+    return f"s3://{bucket}/{key}{relative}{suffix}"
+
+
 def read_json(s3_client, uri):
     """The JSON object at ``uri``. Raises ``ValueError`` when the body is not an object."""
     bucket, key = manifestHelper.parse_s3_uri(uri)

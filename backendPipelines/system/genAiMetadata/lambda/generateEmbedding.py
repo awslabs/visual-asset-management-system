@@ -443,10 +443,10 @@ def lambda_handler(event, context):
                                               event.get("assetId", ""), relative_path)
     asset_data = (view.get("VAMS") or {}).get("assetData") or {}
 
-    metadata_file_uri = event.get("metadataFileS3Location") or common.uri_join(
-        event["outputS3AssetMetadataPath"], relative_path.lstrip("/") + METADATA_FILE_SUFFIX)
-    attribute_file_uri = event.get("attributeFileS3Location") or common.uri_join(
-        event["outputS3AssetMetadataPath"], relative_path.lstrip("/") + ATTRIBUTE_FILE_SUFFIX)
+    metadata_file_uri = event.get("metadataFileS3Location") or common.file_document_uri(
+        event["outputS3AssetMetadataPath"], relative_path, METADATA_FILE_SUFFIX)
+    attribute_file_uri = event.get("attributeFileS3Location") or common.file_document_uri(
+        event["outputS3AssetMetadataPath"], relative_path, ATTRIBUTE_FILE_SUFFIX)
     # An attributes-only run (the GenAI layer off) wrote no genai_* rows and no provenance, so the source
     # text is the file's identity, attributes, existing metadata and text; nothing is read for them.
     genai_on = common.as_bool(event.get("genAiAnalysisEnabled"), True)

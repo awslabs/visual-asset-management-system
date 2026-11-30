@@ -1803,3 +1803,37 @@ class TestReasoningBlockBeforeTheAnswer:
         _mod, state = _run(_state(), s3, bedrock)
         assert state["analysisStatus"] == "SUCCEEDED" and len(bedrock.calls) == 2
         assert _rows(s3, METADATA_FILE_KEY)["genai_description"]["metadataValue"] == MODEL_REPLY["description"]
+
+
+@pytest.mark.unit
+class TestEmptySegmentPaths:
+    """The file's ``.metadata.json`` and ``.attribute.json`` are named after its asset path without only its
+    first ``/``. ``//pump.glb`` is its own file (an empty segment after the asset's folder), so its documents
+    are ``metadata//pump.glb.*``, which the workflow's output step applies to ``//pump.glb``;
+    ``metadata/pump.glb.*`` would write its rows onto the other file ``/pump.glb``."""
+
+    @pytest.mark.parametrize("relative_path, below", [
+        ("/pump.glb", "pump.glb"),
+        ("//pump.glb", "/pump.glb"),
+        ("///pump.glb", "//pump.glb"),
+        ("/a//pump.glb", "a//pump.glb"),
+        ("/sub/pump.glb", "sub/pump.glb"),
+    ])
+    def test_the_documents_are_named_at_the_files_own_path(self, relative_path, below):
+        s3 = _seed(h.FakeS3())
+        _mod, state = _run(_state(relativePath=relative_path,
+                                  inputS3AssetFilePath="s3://abkt/xidM/" + relative_path[1:]),
+                           s3, h.FakeBedrock([_reply()]))
+        assert state["attributeFileS3Location"] == f"s3://abkt/{META_PREFIX}{below}.attribute.json"
+        assert state["metadataFileS3Location"] == f"s3://abkt/{META_PREFIX}{below}.metadata.json"
+        assert s3.json_at("abkt", f"{META_PREFIX}{below}.attribute.json")["type"] == "attribute"
+        assert s3.json_at("abkt", f"{META_PREFIX}{below}.metadata.json")["metadata"]
+
+    def test_a_double_slash_file_beside_its_single_slash_neighbour_keeps_apart(self):
+        locations = []
+        for relative_path in ("//pump.glb", "/pump.glb"):
+            s3 = _seed(h.FakeS3())
+            _mod, state = _run(_state(relativePath=relative_path), s3, h.FakeBedrock([_reply()]))
+            locations.append(state["attributeFileS3Location"])
+        assert locations == [f"s3://abkt/{META_PREFIX}/pump.glb.attribute.json",
+                             f"s3://abkt/{META_PREFIX}pump.glb.attribute.json"]
