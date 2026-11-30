@@ -252,6 +252,8 @@ vamscli assets download /local/path -d my-db -a my-asset --file-key "/a.txt"
 vamscli assets download /local/path -d my-db -a my-asset --file-key "/a.txt/" --recursive
 ```
 
+A name that holds a line break, a tab or another control character is printed in the `$'...'` form that bash and zsh read, with the character escaped (for example `$'/a\nb.txt'`), so each command stays on one line.
+
 An asset converted from a single file by the v2.6 to v2.7 upgrade step `assetLocationFileToFolder` holds such a pair when its file had a companion folder (`/model.glb` and `/model.glb/...`). With `--flatten-download-tree` every file goes into one folder, so this check does not apply.
 
 With `--json-output`, `total_size` is the number of bytes written to disk by the downloads that completed, and `total_size_formatted` is the same figure for display. It is not the planned total: a file that failed adds nothing, so a partial transfer reports less than the sum of the file sizes, and a single `--file-key` or preview download reports its own size. Compare it with the expected size only after `overall_success` is `true`.
@@ -312,7 +314,7 @@ The two organization flags require `--download-files`, are mutually exclusive, a
 -   `--organize-by-asset` — files are written flat into `LOCAL_PATH/ASSET_ID/`.
 -   `--flatten-downloads` — files from every exported asset are written flat into `LOCAL_PATH/`.
 
-    In the default layout an asset that holds a file and a folder of the same name, such as `/model.glb` and `/model.glb/notes.txt` (an asset converted from a single file by the v2.6 to v2.7 upgrade step `assetLocationFileToFolder` holds such a pair when its file had a companion folder), is refused before any file is written, because no local folder can hold both. The error names both paths; export with `--flatten-downloads` or `--organize-by-asset`, or download the file and the folder separately with `assets download --file-key`.
+    In the default layout an asset that holds a file and a folder of the same name, such as `/model.glb` and `/model.glb/notes.txt` (an asset converted from a single file by the v2.6 to v2.7 upgrade step `assetLocationFileToFolder` holds such a pair when its file had a companion folder), is refused before any file is written, because no local folder can hold both. The error names both paths; export with `--flatten-downloads` or `--organize-by-asset`, or download the file and the folder separately with `assets download --file-key`. A name that holds a control character is printed in `$'...'` form, as for `assets download`.
     :::
 
 :::note[Exporting an asset with more files than one page carries]

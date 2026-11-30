@@ -1,0 +1,155 @@
+# Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""A file-and-folder refusal names a remote file whose name holds a control character on one line (#2070).
+
+`assets download`, `assets export --download-files` and `sync file pull` refuse a download that holds a file
+and a folder of one name, and print commands that download each on its own, one per line. A name can hold a
+line break, a tab or an escape character (an Amazon S3 key is any UTF-8 text). Such a name is printed in the
+ANSI-C form `$'...'` with the character escaped, in the commands and in the sentence that names both paths, so
+every command stays on its own line, no line of the output is a command the name forged, and no terminal
+sequence reaches the screen. The commands are read back here as a shell reads them: the `$'...'` words with the
+escapes bash and zsh apply, every other word with shlex.
+"""
+
+import json
+import re
+import shlex
+from unittest.mock import patch
+
+import pytest
+
+from vamscli.main import cli
+from tests.conftest import CoroutineClosingMock
+from tests.test_export_sync_file_folder_collision import export_result, fake_downloads, setup_pull
+
+# A command a name could forge on a line of its own after a line break
+FORGED = "vamscli database delete -d test-db --confirm"
+NAMES = {
+    "line-break": f"/report.txt\n{FORGED}",
+    "tab": "/scan\t01.e57",
+    "escape": "/model\x1b[2J\x1b[31m.glb",
+}
+
+ANSI_C_WORD = re.compile(r"(?<!\S)\$'((?:[^'\\]|\\.)*)'")
+SIMPLE_ESCAPES = {'n': b'\n', 't': b'\t', 'r': b'\r', "'": b"'", '\\': b'\\'}
+
+
+def decode_ansi_c(body):
+    """The value of a `$'...'` word's body: `\\xHH` is one byte, the other escapes their character."""
+    out, i = bytearray(), 0
+    while i < len(body):
+        if body[i] == '\\':
+            if body[i + 1] == 'x':
+                out.append(int(body[i + 2:i + 4], 16))
+                i += 4
+            else:
+                out += SIMPLE_ESCAPES[body[i + 1]]
+                i += 2
+        else:
+            out += body[i].encode('utf-8')
+            i += 1
+    return out.decode('utf-8')
+
+
+def shell_words(line):
+    """The words a shell reads from one printed line."""
+    values = []
+
+    def stash(match):
+        values.append(decode_ansi_c(match.group(1)))
+        return f"ANSICWORD{len(values) - 1}"
+
+    words = shlex.split(ANSI_C_WORD.sub(stash, line))
+    return [values[int(word[len("ANSICWORD"):])] if re.fullmatch(r"ANSICWORD\d+", word) else word
+            for word in words]
+
+
+def is_control(char):
+    return ord(char) < 0x20 or 0x7f <= ord(char) <= 0x9f
+
+
+def assert_one_command_per_line(text, expected, starts=('vamscli', '--file-key')):
+    """Every line of ``text`` that starts like a command is one of the ``expected`` commands, read back
+    exactly, and each of them is printed; ``text`` holds no control character but its line breaks."""
+    assert not [char for char in text if is_control(char) and char != '\n'], repr(text)
+    commands = [line.strip() for line in text.split('\n') if line.strip().startswith(starts)]
+    assert commands, repr(text)
+    assert all(shell_words(line) in expected for line in commands), repr(text)
+    assert all(words in [shell_words(line) for line in commands] for words in expected), repr(text)
+    assert not [line for line in text.split('\n') if line.strip().startswith(FORGED)]
+
+
+class TestShellQuote:
+    @pytest.mark.parametrize("value", list(NAMES.values()) + ["/q'\\\n", "/d\x7f", "/c\u0085.glb", "/\u00e9\n"],
+                             ids=list(NAMES) + ["quote-and-backslash", "del", "c1", "non-ascii"])
+    def test_a_value_with_a_control_character_is_one_escaped_word(self, value):
+        from vamscli.utils.download_manager import shell_quote
+        quoted = shell_quote(value)
+        assert quoted.startswith("$'") and not any(is_control(char) for char in quoted)
+        assert shell_words(f"--file-key {quoted} --recursive") == ['--file-key', value, '--recursive']
+
+    def test_the_escapes(self):
+        from vamscli.utils.download_manager import shell_quote
+        assert shell_quote("/a\nb\tc\x1bd'e\\f") == "$'/a\\nb\\tc\\x1bd\\'e\\\\f'"
+
+    @pytest.mark.parametrize("value", ["/a.txt", "/it's a $(touch pwned).glb", "/caf\u00e9 x"])
+    def test_any_other_value_is_shlex_quoted(self, value):
+        from vamscli.utils.download_manager import shell_quote
+        assert shell_quote(value) == shlex.quote(value)
+
+
+@pytest.mark.parametrize("name", list(NAMES.values()), ids=list(NAMES))
+class TestTheRefusalsPrintEachCommandOnOneLine:
+    @patch('vamscli.commands.assets.asyncio.run', new_callable=CoroutineClosingMock)
+    @patch('vamscli.commands.assets.generate_presigned_urls')
+    def test_assets_download(self, mock_urls, mock_run, name, cli_runner, generic_command_mocks, tmp_path):
+        expected = [['--file-key', name], ['--file-key', f"{name}/", '--recursive']]
+        for json_output in (['--json-output'], []):
+            with generic_command_mocks('assets') as mocks:
+                mocks['api_client'].list_asset_files.return_value = {'items': [
+                    {'relativePath': name, 'isFolder': False, 'size': 1},
+                    {'relativePath': f"{name}/notes.txt", 'isFolder': False, 'size': 1},
+                ]}
+                result = cli_runner.invoke(cli, ['assets', 'download', str(tmp_path), '-d', 'db1', '-a', 'asset1',
+                                                 '--recursive', *json_output])
+            assert result.exit_code == 1, result.output
+            text = json.loads(result.output)['error'] if json_output else result.output
+            assert_one_command_per_line(text, expected)
+            if json_output:
+                # The sentence and the two options, nothing else
+                assert len(text.split('\n')) == 3, repr(text)
+        mock_run.assert_not_called()
+        assert list(tmp_path.iterdir()) == []
+
+    def test_assets_export(self, name, cli_runner, generic_command_mocks, tmp_path):
+        download = ['vamscli', 'assets', 'download', str(tmp_path), '-d', 'test-db', '-a', 'asset-1', '--file-key']
+        expected = [download + [name], download + [f"{name}/", '--recursive']]
+        for json_output in (['--json-output'], []):
+            with generic_command_mocks('assetsExport') as mocks, fake_downloads('assetsExport') as manager:
+                mocks['api_client'].export_asset.return_value = export_result([name, f"{name}/notes.txt"])
+                result = cli_runner.invoke(cli, ['assets', 'export', '-d', 'test-db', '-a', 'asset-1',
+                                                 '--download-files', '--local-path', str(tmp_path), *json_output])
+            assert result.exit_code == 1, result.output
+            text = json.loads(result.output)['error'] if json_output else result.output
+            assert_one_command_per_line(text, expected)
+            if json_output:
+                assert len(text.split('\n')) == 3, repr(text)
+            assert manager.entered == 0
+
+    @pytest.mark.parametrize("extra", [[], ['--dryrun']], ids=["pull", "dry-run"])
+    def test_sync_file_pull(self, name, extra, cli_runner, generic_command_mocks, tmp_path):
+        target = [str(tmp_path), '-d', 'db1', '-a', 'asset1']
+        expected = [['vamscli', 'sync', 'file', 'pull', *target, '--asset-location', f"{name}/"],
+                    ['vamscli', 'assets', 'download', *target, '--file-key', name]]
+        for json_output in (['--json-output'], []):
+            with generic_command_mocks('sync') as mocks, fake_downloads('sync') as manager:
+                setup_pull(mocks['api_client'], [name, f"{name}/notes.txt"])
+                result = cli_runner.invoke(cli, ['sync', 'file', 'pull', *target, *json_output, *extra])
+            assert result.exit_code == 1, result.output
+            text = json.loads(result.output)['error'] if json_output else result.output
+            assert_one_command_per_line(text, expected)
+            if json_output:
+                assert len(text.split('\n')) == 3, repr(text)
+            assert manager.entered == 0
+            assert list(tmp_path.iterdir()) == []

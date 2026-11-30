@@ -123,9 +123,51 @@ def file_folder_collision(relative_paths: List[str]) -> Optional[tuple]:
     return None
 
 
+# The control characters (C0, DEL and C1) that shell_quote prints escaped; the named escapes, else \xHH
+_NAMED_ESCAPES = {'\n': '\\n', '\t': '\\t', '\r': '\\r'}
+
+
+def is_control_character(char: str) -> bool:
+    """Whether ``char`` is a C0 control character, DEL or a C1 control character (U+0000-U+001F, U+007F-U+009F)."""
+    code = ord(char)
+    return code < 0x20 or 0x7f <= code <= 0x9f
+
+
+def shell_quote(value: str) -> str:
+    """``value`` as one shell word that prints on one line.
+
+    A value holding a control character (``is_control_character``: a line break, a tab, an escape, ...) is
+    printed in the ANSI-C form ``$'...'`` that bash and zsh read, each such character escaped (``\\n``,
+    ``\\t``, ``\\r``, else ``\\xHH``, a C1 character as its two UTF-8 bytes) and a quote or a backslash as
+    ``\\'`` or ``\\\\``, so no line break or terminal sequence reaches the output and the shell reads the exact
+    value back. Any other value is ``shlex.quote``d."""
+    if not any(is_control_character(char) for char in value):
+        return shlex.quote(value)
+    escaped = []
+    for char in value:
+        if char in _NAMED_ESCAPES:
+            escaped.append(_NAMED_ESCAPES[char])
+        elif is_control_character(char):
+            escaped.append(''.join(f"\\x{byte:02x}" for byte in char.encode('utf-8')))
+        elif char in ("'", '\\'):
+            escaped.append('\\' + char)
+        else:
+            escaped.append(char)
+    return "$'" + ''.join(escaped) + "'"
+
+
+def quoted_name(value: str) -> str:
+    """A name in a sentence: in single quotes, or in ``shell_quote``'s ``$'...'`` form when it holds a control
+    character, so the sentence stays on one line."""
+    if any(is_control_character(char) for char in value):
+        return shell_quote(value)
+    return f"'{value}'"
+
+
 def hint_lines(sentence: str, *commands: str) -> str:
     """A refusal's way out: ``sentence``, then each command on a line of its own, so no sentence punctuation
-    touches a command. Every value interpolated into a command must be ``shlex.quote``d by the caller."""
+    touches a command. Every value interpolated into a command must be ``shell_quote``d by the caller, so each
+    command stays one line."""
     return sentence + ''.join(f"\n  {command}" for command in commands)
 
 
@@ -136,19 +178,22 @@ def check_no_file_folder_collision(relative_paths: List[str],
 
     ``hint(file_path, folder)`` gives that last part for a command whose options differ from
     ``assets download``'s (``--file-key``), such as ``assets export`` and ``sync file pull``. The commands and
-    options a hint names stand one per line (``hint_lines``), with every value they carry shell-quoted, so a
-    name holding a quote, a space or ``$(...)`` is pasted as one argument and never run."""
+    options a hint names stand one per line (``hint_lines``), with every value they carry shell-quoted
+    (``shell_quote``), so a name holding a quote, a space or ``$(...)`` is pasted as one argument and never run,
+    and a name holding a line break or another control character prints escaped, on the command's own line. The
+    sentence names both paths with ``quoted_name``."""
     collision = file_folder_collision(relative_paths)
     if collision:
         file_path, other_path = collision
         folder = file_path.rstrip('/') + '/'
         how = hint(file_path, folder) if hint else hint_lines(
             "Download the file or the folder on its own, with the same command and one of these options:",
-            f"--file-key {shlex.quote(file_path)}",
-            f"--file-key {shlex.quote(folder)} --recursive")
+            f"--file-key {shell_quote(file_path)}",
+            f"--file-key {shell_quote(folder)} --recursive")
+        file_name, other_name = quoted_name(file_path), quoted_name(other_path)
         raise FileDownloadError(
-            f"Cannot download both '{file_path}' and '{other_path}': '{file_path}' is a file and "
-            f"'{other_path}' is in a folder of the same name, and no local folder can hold both. {how}")
+            f"Cannot download both {file_name} and {other_name}: {file_name} is a file and "
+            f"{other_name} is in a folder of the same name, and no local folder can hold both. {how}")
 
 
 def parse_remote_timestamp(timestamp: Optional[str]) -> Optional[float]:

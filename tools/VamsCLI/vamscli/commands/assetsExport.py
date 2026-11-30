@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import shlex
 import sys
 import time
 from pathlib import Path
@@ -27,6 +26,7 @@ from ..utils.exceptions import (
 from ..utils.download_manager import (
     DownloadManager, DownloadFileInfo, DownloadProgress, format_file_size, format_duration,
     parse_remote_timestamp, confined_local_paths, check_no_file_folder_collision, hint_lines,
+    shell_quote,
 )
 
 
@@ -313,14 +313,14 @@ async def download_export_files(
         download_to = '.' if nested else str(local_path)
         for asset_id, paths in paths_by_asset.items():
             def hint(file_path, folder, asset_id=asset_id):
-                download = (f"vamscli assets download {shlex.quote(download_to)} "
-                            f"-d {shlex.quote(database_of.get(asset_id, '<database-id>'))} "
-                            f"-a {shlex.quote(asset_id)} --file-key")
+                download = (f"vamscli assets download {shell_quote(download_to)} "
+                            f"-d {shell_quote(database_of.get(asset_id, '<database-id>'))} "
+                            f"-a {shell_quote(asset_id)} --file-key")
                 sentence = ("Download the file or the folder on its own:" if nested else
                             "Export with --flatten-downloads or --organize-by-asset, or download the file or the "
                             "folder on its own:")
-                return hint_lines(sentence, f"{download} {shlex.quote(file_path)}",
-                                  f"{download} {shlex.quote(folder)} --recursive")
+                return hint_lines(sentence, f"{download} {shell_quote(file_path)}",
+                                  f"{download} {shell_quote(folder)} --recursive")
             try:
                 check_no_file_folder_collision(paths, hint=hint)
             except FileDownloadError as e:
