@@ -102,7 +102,7 @@ infra/
                                            # dynamodb-complianceschema-defaults
       staticWebApp/
         staticWebBuilder-nestedStack.ts    # S3 + CloudFront or ALB web hosting
-                                           # ALB: the load balancer DependsOn the access-log bucket's (WebAppAccessLogsBucket, versioned) auto-delete step, so an uninstall deletes the balancer before the bucket is emptied (alb-s3-website-albDeploy-construct.ts; test/storage/uninstallAndSwitchReuse.test.ts)
+                                           # WebAppAccessLogsBucket (versioned, 30-day rules) is RETAIN with no auto-delete in both web modes: an uninstall keeps it with its logs; on ALB its fixed name <domainHost>-webappaccesslogs blocks a redeploy with the same domainHost until deleted (test/storage/uninstallAndSwitchReuse.test.ts)
         constructs/                        # cloudfront-s3-website, alb-s3-website-albDeploy, gateway-albDeploy, custom-cognito-config
       searchAndIndexing/
         searchBuilder-nestedStack.ts       # OpenSearch serverless or provisioned; vector indexing; the reindexer whenever the system pipeline is on
@@ -798,7 +798,7 @@ Whenever you **add or change** an S3 bucket, DynamoDB table, or CloudWatch log g
 1. **Removal on teardown** — `RemovalPolicy.RETAIN` (survives `cdk destroy`; manual delete) vs. `RemovalPolicy.DESTROY` (auto; pair S3 with `autoDeleteObjects: true`).
 2. **Custom name (redeploy-collision flag)** — whether the resource sets an explicit name (`bucketName`, `tableName`, `logGroupName`, including deterministic `generateUniqueNameHash` names). Only explicitly named resources can collide on a redeploy into the same account/configuration.
 
-These axes are independent. **Retained + auto-named** resources (asset, auxiliary, artefacts, access logs buckets; all DynamoDB tables) survive teardown but do **not** block redeploy. **Custom/fixed-named** resources (the ALB web app bucket and its access logs bucket, named for the domain host; every `/aws/vendedlogs/...` log group; the SYSTEM GenAI metadata pipeline's Amazon Bedrock guardrail, `VAMS-SystemGenAiMetadata-<hash>`, whose name the API requires) **must** be flagged so operators delete any orphaned copy before redeploying.
+These axes are independent. **Retained + auto-named** resources (asset, auxiliary, artefacts, access logs buckets; the web app access logs bucket on CloudFront; all DynamoDB tables) survive teardown but do **not** block redeploy. **Custom/fixed-named** resources (the ALB web app bucket and its access logs bucket, named for the domain host, the access logs bucket retained by every teardown; every `/aws/vendedlogs/...` log group; the SYSTEM GenAI metadata pipeline's Amazon Bedrock guardrail, `VAMS-SystemGenAiMetadata-<hash>`, whose name the API requires) **must** be flagged so operators delete any orphaned copy before redeploying.
 
 **The VAMS-generated KMS CMK** (`useKmsCmkEncryption.enabled` with no `optionalExternalCmkArn`): `RemovalPolicy.RETAIN` — it must outlive the retained tables and buckets it encrypts, so deleting it is a deliberate operator step taken after that data is removed. **Not** redeploy-collision relevant: it carries no `kms.Alias` and is addressed only by its generated key id, so a retained key never collides with the key a redeploy creates. Adding a `kms.Alias` would void that property.
 

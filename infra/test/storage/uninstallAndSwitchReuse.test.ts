@@ -6,12 +6,10 @@
 /**
  * Two lifecycle defects of 2.7.0 found in the full review:
  *
- * 1. Uninstalling an ALB deployment failed on the ALB access-log bucket ("bucket not empty"). The
- *    load balancer keeps delivering logs, and CloudFormation deleted the bucket's auto-delete step in
- *    parallel with the load balancer, so the step could empty the bucket while logs were still
- *    arriving. The load balancer now depends on the auto-delete step; CloudFormation deletes a resource
- *    before the resources it depends on, so the load balancer is deleted first and the bucket is
- *    emptied after it. The log bucket stays versioned.
+ * 1. Uninstalling a deployment failed on the web app's access-log bucket ("bucket not empty"): its
+ *    auto-delete step emptied it while the load balancer, CloudFront standard logs or the web bucket's
+ *    server access logs could still deliver. The bucket is now kept on uninstall (RETAIN, no
+ *    auto-delete step) in both web modes, with its versioning and lifecycle rule unchanged.
  * 2. Turning `app.auditLogging.search.enabled` off and on left a retained, unreferenced
  *    AuditLogQueriesStorageTable behind on every cycle and created a new one. The table now stays in the
  *    stack whatever the switch says; only the Lambda, routes and the SSM table-name parameter follow it.
@@ -26,107 +24,94 @@ const albCell = (c: any) => {
     c.app.useGlobalVpc.enabled = true;
 };
 
-const dependsOn = (r: { raw: Record<string, any> }): string[] =>
-    ([] as string[]).concat(r.raw.DependsOn ?? []);
-
-describe("ALB access-log bucket and uninstall order", () => {
-    let alb: SynthResult;
-    let cloudFront: SynthResult;
+describe.each([
+    ["ALB", albCell],
+    ["CloudFront", undefined],
+] as const)("%s: the web app access-log bucket is kept on uninstall", (mode, mutate) => {
+    let s: SynthResult;
 
     beforeAll(() => {
-        alb = synthTemplate("commercial", { mutateKey: "uninstall-alb", mutate: albCell });
-        cloudFront = synthTemplate("commercial");
+        s = mutate
+            ? synthTemplate("commercial", { mutateKey: "uninstall-alb", mutate })
+            : synthTemplate("commercial");
     });
 
-    const logBucket = (s: SynthResult) =>
+    const logBucket = () =>
         s
             .ofType("AWS::S3::Bucket")
-            .find((b) => /^WebAppAccessLogsBucket[0-9A-F]{8}$/.test(b.logicalId));
-    const autoDelete = (s: SynthResult) =>
+            .find((b) => /^WebAppAccessLogsBucket[0-9A-F]{8}$/.test(b.logicalId))!;
+    const webBucket = () =>
+        s.ofType("AWS::S3::Bucket").find((b) => /^WebAppBucket[0-9A-F]{8}$/.test(b.logicalId))!;
+    const autoDeleteStepsFor = (bucketId: string) =>
         s
             .ofType("Custom::S3AutoDeleteObjects")
-            .find((r) =>
-                /^WebAppAccessLogsBucketAutoDeleteObjectsCustomResource/.test(r.logicalId)
+            .filter(
+                (r) => JSON.stringify(r.properties.BucketName) === JSON.stringify({ Ref: bucketId })
             );
+    const tagKeys = (b: { properties: Record<string, any> }): string[] =>
+        (b.properties.Tags ?? []).map((t: { Key: string }) => t.Key);
 
-    it("[control] the ALB cell has an ALB and the log bucket's auto-delete step", () => {
-        expect(alb.ofType("AWS::ElasticLoadBalancingV2::LoadBalancer").length).toBe(1);
-        expect(logBucket(alb)).toBeDefined();
-        expect(autoDelete(alb)).toBeDefined();
-    });
-
-    // Creation order is the dependency order; CloudFormation deletes in the reverse. A resource is
-    // deleted before everything it depends on, directly or through a Ref / GetAtt / DependsOn chain.
-    const deleteOrderDeps = (s: SynthResult, start: string): Set<string> => {
-        const stack = alb.ofType("AWS::ElasticLoadBalancingV2::LoadBalancer")[0].stack;
-        const byId = new Map(
-            s.resources.filter((r) => r.stack === stack).map((r) => [r.logicalId, r.raw])
+    it("[control] the cell has the web front it names and both web buckets", () => {
+        expect(s.ofType("AWS::ElasticLoadBalancingV2::LoadBalancer").length).toBe(
+            mode === "ALB" ? 1 : 0
         );
-        const ids = Array.from(byId.keys());
-        const edges = (id: string): string[] => {
-            const raw = byId.get(id)!;
-            const text = JSON.stringify({ ...raw, DependsOn: undefined });
-            const refs = ids.filter(
-                (other) =>
-                    other !== id &&
-                    (text.includes(`{"Ref":"${other}"}`) || text.includes(`["${other}","`))
-            );
-            return [...([] as string[]).concat(raw.DependsOn ?? []), ...refs];
-        };
-        const seen = new Set<string>();
-        const todo = [start];
-        while (todo.length) {
-            for (const dep of edges(todo.pop()!)) {
-                if (!seen.has(dep)) {
-                    seen.add(dep);
-                    todo.push(dep);
-                }
-            }
-        }
-        return seen;
-    };
-
-    it("the load balancer depends on the auto-delete step, so it is deleted first and the bucket is emptied after", () => {
-        const albId = alb.ofType("AWS::ElasticLoadBalancingV2::LoadBalancer")[0].logicalId;
-        const autoId = autoDelete(alb)!.logicalId;
-        expect(dependsOn(alb.ofType("AWS::ElasticLoadBalancingV2::LoadBalancer")[0])).toContain(
-            autoId
-        );
-        // The auto-delete step is deleted AFTER the load balancer: it is a dependency of the balancer ...
-        expect(deleteOrderDeps(alb, albId).has(autoId)).toBe(true);
-        // ... and the balancer is not a dependency of the step (the reversed edge deleted the step first).
-        expect(deleteOrderDeps(alb, autoId).has(albId)).toBe(false);
-        expect(dependsOn(autoDelete(alb)!)).not.toContain(albId);
+        expect(logBucket()).toBeDefined();
+        expect(webBucket()).toBeDefined();
     });
 
-    it("[control] the auto-delete step does not depend on the load balancer or its listeners", () => {
-        const albIds = [
-            ...alb.ofType("AWS::ElasticLoadBalancingV2::LoadBalancer"),
-            ...alb.ofType("AWS::ElasticLoadBalancingV2::Listener"),
-        ].map((r) => r.logicalId);
-        expect(albIds.length).toBeGreaterThan(1);
-        for (const id of albIds) {
-            expect(dependsOn(autoDelete(alb)!)).not.toContain(id);
-        }
+    it("the log bucket is retained on delete and on replacement", () => {
+        expect(logBucket().raw.DeletionPolicy).toBe("Retain");
+        expect(logBucket().raw.UpdateReplacePolicy).toBe("Retain");
     });
 
-    it("the auto-delete step runs after the bucket policy exists, so it is deleted before the policy", () => {
+    it("no delete step targets the log bucket, and it carries no auto-delete tag", () => {
+        expect(autoDeleteStepsFor(logBucket().logicalId)).toEqual([]);
         expect(
-            dependsOn(autoDelete(alb)!).some((d) => /^WebAppAccessLogsBucketPolicy/.test(d))
-        ).toBe(true);
+            s
+                .ofType("Custom::S3AutoDeleteObjects")
+                .some((r) => /^WebAppAccessLogsBucket/.test(r.logicalId))
+        ).toBe(false);
+        expect(tagKeys(logBucket())).not.toContain("aws-cdk:auto-delete-objects");
+        // The stack tags stay on the bucket, so the CDK handler's tag read still finds a tag set
+        // when an earlier version's delete step for this bucket is removed on upgrade.
+        expect(tagKeys(logBucket())).toContain("vams:stackname");
     });
 
-    it("the ALB log bucket stays versioned", () => {
-        expect(logBucket(alb)!.properties.VersioningConfiguration).toEqual({
-            Status: "Enabled",
+    it("no resource depends on a delete step for the log bucket", () => {
+        const steps = new Set(s.ofType("Custom::S3AutoDeleteObjects").map((r) => r.logicalId));
+        for (const lb of s.ofType("AWS::ElasticLoadBalancingV2::LoadBalancer")) {
+            const deps = ([] as string[]).concat(lb.raw.DependsOn ?? []);
+            expect(deps.filter((d) => steps.has(d))).toEqual([]);
+        }
+    });
+
+    it("the log bucket keeps its versioning and 30-day lifecycle rule", () => {
+        expect(logBucket().properties.VersioningConfiguration).toEqual({ Status: "Enabled" });
+        expect(logBucket().properties.LifecycleConfiguration).toEqual({
+            Rules: [
+                {
+                    ExpirationInDays: 30,
+                    NoncurrentVersionExpiration: { NoncurrentDays: 30 },
+                    Status: "Enabled",
+                },
+            ],
         });
     });
 
-    it("[control] the CloudFront cell has no ALB and a versioned log bucket", () => {
-        expect(cloudFront.ofType("AWS::ElasticLoadBalancingV2::LoadBalancer").length).toBe(0);
-        expect(logBucket(cloudFront)!.properties.VersioningConfiguration).toEqual({
-            Status: "Enabled",
-        });
+    it("[control] the web app bucket is still emptied and deleted on uninstall", () => {
+        expect(webBucket().raw.DeletionPolicy).toBe("Delete");
+        expect(autoDeleteStepsFor(webBucket().logicalId).length).toBe(1);
+        expect(tagKeys(webBucket())).toContain("aws-cdk:auto-delete-objects");
+    });
+
+    it("the log bucket has a fixed name only with the ALB", () => {
+        if (mode === "ALB") {
+            expect(JSON.stringify(logBucket().properties.BucketName)).toContain(
+                "-webappaccesslogs"
+            );
+        } else {
+            expect(logBucket().properties.BucketName).toBeUndefined();
+        }
     });
 });
 

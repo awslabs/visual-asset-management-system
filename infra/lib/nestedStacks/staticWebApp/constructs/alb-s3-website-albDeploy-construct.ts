@@ -168,19 +168,6 @@ export class AlbS3WebsiteAlbDeployConstruct extends Construct {
         //Add access logging on ALB
         alb.logAccessLogs(props.webAppAccessLogsBucket, "web-app-access-log-alb-logs");
 
-        // Delete order on uninstall: the load balancer goes first, then the log bucket is emptied.
-        // CloudFormation deletes a resource before the resources it depends on, so the load balancer
-        // depends on the bucket's auto-delete step. Without this edge the two were deleted in parallel,
-        // the step could empty the bucket while the load balancer was still delivering logs, and the
-        // bucket delete failed with "bucket not empty". On create the step does nothing and comes
-        // after the bucket policy, which the load balancer already waits for, so there is no cycle.
-        const accessLogsAutoDelete = props.webAppAccessLogsBucket.node.tryFindChild(
-            "AutoDeleteObjectsCustomResource"
-        );
-        if (accessLogsAutoDelete) {
-            (alb.node.defaultChild as cdk.CfnResource).node.addDependency(accessLogsAutoDelete);
-        }
-
         // Add a listener to the ALB
         const listener = alb.addListener("WebAppDistroALBListener", {
             port: 443, // The port on which the ALB listens
