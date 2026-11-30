@@ -393,13 +393,17 @@ only for a launch that carries no `relativePath`:
 
 ```python
 # relative_path is the input's manifest relativePath ("" when the launch named none)
-relative = (relative_path or "").strip("/")
+# Only the first "/" is dropped: "//pump.e57" is its own file in the empty-named folder "/", not "/pump.e57".
+relative = relative_path or ""
+relative = (relative[1:] if relative.startswith("/") else relative).rstrip("/")
 if relative:
-    relative_subdir = relative.rsplit("/", 1)[0] if "/" in relative else ""
+    relative_subdir = relative.rsplit("/", 1)[0] + "/" if "/" in relative else ""
 else:
     input_parts = stage_input.objectKey.split("/")
-    relative_subdir = ("/".join(input_parts[input_parts.index(assetId) + 1:-1])
+    relative_subdir = ("".join(part + "/" for part in input_parts[input_parts.index(assetId) + 1:-1])
                        if assetId and assetId in input_parts else "")  # "" at the asset root or for a key without the asset ID
+# relative_subdir is "" or ends in "/" ("scans/a/", "/" for "//pump.e57", "a//" for "/a//pump.e57");
+# append it and the file name to the output folder as they are: f"{output_dir}{relative_subdir}{name}"
 ```
 
 To read another file of the same asset, join its asset-relative path to the entry's `assetRootS3Key` in

@@ -191,7 +191,7 @@ def _run(relative_path, output_type):
     what it read and wrote. Nothing is hand-passed: the subdirectory that places the output is the one
     the module derives from the manifest itself."""
     module = _load()
-    input_key = f"{ASSET_ROOT}{relative_path.lstrip('/')}"
+    input_key = f"{ASSET_ROOT}{relative_path[1:] if relative_path.startswith('/') else relative_path}"
     manifest = {
         "inputFiles": [{
             "bucket": ASSET_BUCKET,
@@ -406,6 +406,39 @@ class TestFormatChangingConversionIsUnchanged:
 
 
 @pytest.mark.unit
+class TestEmptySegmentPaths:
+    """An input whose path holds an empty segment is converted beside its own file. ``//model.obj`` is
+    its own file in the empty-named folder, so its output is staged at ``files//model.glb`` (the
+    workflow's output step writes that to ``//model.glb``), never at ``files/model.glb``, which is
+    where the output of the other file ``/model.obj`` goes."""
+
+    @pytest.mark.parametrize("relative_path, staged", [
+        ("/model.obj", "model.glb"),
+        ("//model.obj", "/model.glb"),
+        ("///model.obj", "//model.glb"),
+        ("/a//model.obj", "a//model.glb"),
+        ("/sub/model.obj", "sub/model.glb"),
+    ])
+    def test_a_format_changing_output_is_staged_at_the_inputs_own_folder(self, relative_path, staged):
+        assert _run(relative_path, ".glb").output_relative_path == staged
+
+    @pytest.mark.parametrize("relative_path, staged", [
+        ("/model.glb", "optimized/model.glb"),
+        ("//model.glb", "/optimized/model.glb"),
+        ("/a//model.glb", "a//optimized/model.glb"),
+    ])
+    def test_a_same_format_output_is_staged_in_the_inputs_own_folder(self, relative_path, staged):
+        assert _same_format_subdir() == "optimized"
+        assert _run(relative_path, ".glb").output_relative_path == staged
+
+    def test_a_double_slash_file_beside_its_single_slash_neighbour_keeps_apart(self):
+        assert _run("//model.obj", ".glb").uploaded_key != _run("/model.obj", ".glb").uploaded_key
+
+    def test_the_double_slash_input_is_read_from_its_own_key(self):
+        assert _run("//model.obj", ".glb").downloaded["key"] == f"{ASSET_ROOT}/model.obj"
+
+
+@pytest.mark.unit
 class TestPlacementMatchesRapidPipeline:
     """The two conversion pipelines place a converted file the same way, asserted against
     ``multi/rapidPipeline``'s own source. A change to either one fails here rather than producing two
@@ -417,6 +450,9 @@ class TestPlacementMatchesRapidPipeline:
         "model.obj",
         "/a/b/c/model.obj",
         "/parts/housing/",
+        "//model.obj",
+        "///model.obj",
+        "/a//b.obj",
         "",
         None,
     ])
@@ -434,6 +470,9 @@ class TestPlacementMatchesRapidPipeline:
         ("", ".glb", ".glb"),
         ("", ".obj", ".glb"),
         ("/parts/housing/", ".stl", ".stl"),
+        ("/", ".glb", ".glb"),
+        ("/", ".obj", ".glb"),
+        ("a//", ".glb", ".glb"),
         (None, ".gltf", ".gltf"),
         (None, ".obj", ".glb"),
     ])

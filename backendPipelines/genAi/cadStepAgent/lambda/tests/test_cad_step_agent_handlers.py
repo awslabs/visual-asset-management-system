@@ -379,6 +379,12 @@ class TestConstructPipeline:
         ("projects/site-a/left/part.stp", "/left/part.stp", "left/"),
         ("projects/site-a/right/part.stp", "/right/part.stp", "right/"),
         ("projects/site-a/part.stp", "/part.stp", ""),
+        # An empty segment is its own folder: '//part.stp' is another file than '/part.stp', so a
+        # modify-mode result is staged at files//part.stp, a new version of '//part.stp' only.
+        ("projects/site-a//part.stp", "//part.stp", "/"),
+        ("projects/site-a///part.stp", "///part.stp", "//"),
+        ("projects/site-a/a//part.stp", "/a//part.stp", "a//"),
+        ("projects/site-a/sub/part.stp", "/sub/part.stp", "sub/"),
     ])
     def test_the_manifest_path_names_the_subfolder(self, key, relative_path, expected):
         mod = _load("constructPipeline.py")

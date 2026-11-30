@@ -275,7 +275,9 @@ def compute_relative_subdir(input_s3_path: str, asset_id: str, relative_path: st
     """The input's subdirectory within its asset, with a trailing slash ("" at the asset root): the
     folder of its manifest ``relativePath`` when the definition names one, else the key segments after
     the asset ID (a launch without a manifest entry)."""
-    relative = (relative_path or "").strip("/")
+    # Only the first '/' is removed: '//clip.mp4' is its own file in the empty-named folder ('/').
+    relative = str(relative_path or "")
+    relative = (relative[1:] if relative.startswith("/") else relative).rstrip("/")
     if relative:
         return relative.rsplit("/", 1)[0] + "/" if "/" in relative else ""
     _, key = parse_s3_uri(input_s3_path)
