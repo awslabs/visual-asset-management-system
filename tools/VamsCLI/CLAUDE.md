@@ -11,7 +11,7 @@ VamsCLI is a Python command-line interface built with the **Click** framework fo
 
 -   **Entry point**: `vamscli/main.py`
 -   **Version**: Defined in `vamscli/version.py` (`__version__` and `CLI_VERSION`)
--   **Minimum API version**: `2.7` (constant `MINIMUM_API_VERSION` in `constants.py`). `requires_setup_and_auth` refuses a command when the `api_version` stored in the profile config (written by `setup` and refreshed by `auth login` through `ProfileManager.record_api_version`) is older than it, with `api_version_too_old_message()`; no request is sent, and a profile with no or an unreadable stored version is not blocked. Raise it whenever a route the CLI calls is removed or moved without an alias. `setup` and `auth login` are not gated: they use `check_version()` (a warning and a prompt that is skipped for `--json-output`, `--skip-version-check` and stdin credentials), and `check_api_availability()` reports `compatible` without refusing.
+-   **Minimum API version**: `2.7` (constant `MINIMUM_API_VERSION` in `constants.py`). `requires_setup_and_auth` refuses a command when the `api_version` stored in the profile config (written by `setup` and refreshed by `auth login` through `ProfileManager.record_api_version`) is older than it, raising `VersionMismatchError` with `api_version_too_old_message()`, whose advice names the profile; no request is sent, and a profile with no or an unreadable stored version is not blocked. Raise it whenever a route the CLI calls is removed or moved without an alias. `setup` and `auth login` are not gated: they use `check_version()` (a warning and a prompt that is skipped for `--json-output`, `--skip-version-check` and stdin credentials), and `check_api_availability()` reports `compatible` without refusing.
 
 ---
 
@@ -111,7 +111,7 @@ tools/VamsCLI/
                              #   regenerate with the command in its header (infra/test/addon/edh/edhAmiRecipeLocks.test.ts)
 ```
 
-### Command Groups (27 core + add-on groups)
+### Command Groups (`setup` plus 26 core groups, and add-on groups)
 
 The core groups are registered in `main.py` via `cli.add_command()`:
 
@@ -138,7 +138,7 @@ Comment and subscription cover the comments and subscriptions APIs:
 
 -   `comment list|get|add|update|delete` -- every command takes `-d/--database-id` and `-a/--asset-id` (two databases may hold assets with the same asset ID). `list` takes `-v/--asset-version-id` as a query filter; `add` sends the version in the body and reports the `commentId` the API generates; `get`, `update` and `delete` address a comment by its own `-c/--comment-id`
 -   `subscription create|update|delete|unsubscribe|check` -- each takes a required `-d/--database-id`, sent as `databaseId` in the body
--   `subscription list|create|update|delete|unsubscribe|check` -- `delete` removes the whole subscription (and, for an asset, its notification topic); `unsubscribe` removes one subscriber and is a different route
+-   `subscription list|create|update|delete|unsubscribe|check` -- every command acts only for the signed-in user: `create` and `unsubscribe` take only the caller's own user ID (`unsubscribe` removes only that entry, through its own route), `list` and `check` show only the caller, and the API refuses `update` and `delete` with 403 for every caller
 
 Zip-download covers the Download as Zip (prepared downloads) API:
 
@@ -906,6 +906,8 @@ Follow this checklist:
     - **Credentials go to the CLI's stdin, never onto argv** (Rule 11). The connectors pipe the password and the override token to `--password-stdin` / `--token-override-stdin`.
 
     To validate the command surface, walk `cli.commands[group].commands[cmd].params` for every group/subcommand/flag the connectors pass, then spot-check a live `--json-output` response for the keys each connector parses.
+
+11. **Update every document the change touches, in the same change.** Step 7 covers the CLI pages; a CLI change also reaches the MCP pages, the API reference, the user guides, the steering of both families and the changelog files. Check each: `documentation/docusaurus-site/docs/cli/` (`command-reference.md`, the command's page under `commands/`, the troubleshooting page), `documentation/docusaurus-site/docs/mcp/` (and the add-on MCP page) when a tool is added, renamed or removed, so that every registered MCP tool is named on the docs site and not only in `tools/VamsMCP/README.md`, the API reference under `documentation/docusaurus-site/docs/api/` and `documentation/VAMS_API.yaml`, the user-guide pages that describe the operation, `tools/VamsCLI/CLAUDE.md` and `.kiro/steering/CLI_DEVELOPMENT_WORKFLOW.md`, and `CHANGELOG.md` with `documentation/docusaurus-site/docs/additional/revisions.md`. Do not type command, group or tool counts into prose unless a repo script derives them. Root `CLAUDE.md` Pattern 7 rule 8 is the canonical statement.
 
 ### Adding Commands in a Fork
 

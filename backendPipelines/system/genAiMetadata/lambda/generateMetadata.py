@@ -1263,10 +1263,19 @@ def lambda_handler(event, context):
             common.write_json(s3_client, metadata_uri, metadata_file_body(location_row, segments))
             event["metadataFileS3Location"] = metadata_uri
             summary["metadataFile"] = metadata_uri
-        common.write_execution_status(s3_client, event["outputS3AssetResultsPath"], failure.code, failure.cause)
-        summary["status"] = common.STATUS_FAILED
-        summary["error"] = failure.code
-        event["analysisStatus"] = common.STATUS_FAILED
+        if common.is_content_filter_block(failure.code):
+            # The guardrail's content filter refused this file. Report it skipped with the reason and let the run
+            # finish: no execution.status.json, so the execution is not recorded FAILED.
+            common.write_skipped_record(s3_client, event["outputS3AssetResultsPath"], failure.code, failure.cause)
+            summary["status"] = common.STATUS_SKIPPED
+            summary["error"] = failure.code
+            summary["skippedReason"] = common.SKIPPED_CONTENT_FILTER_REASON
+            event["analysisStatus"] = common.STATUS_SKIPPED
+        else:
+            common.write_execution_status(s3_client, event["outputS3AssetResultsPath"], failure.code, failure.cause)
+            summary["status"] = common.STATUS_FAILED
+            summary["error"] = failure.code
+            event["analysisStatus"] = common.STATUS_FAILED
 
     event["analysisSummaryS3Location"] = common.write_json(
         s3_client, common.uri_join(event["outputS3AssetResultsPath"], common.ANALYSIS_SUMMARY_RESULTS_FILENAME),

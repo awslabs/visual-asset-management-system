@@ -99,9 +99,9 @@ API_COMMENTS_ASSET = "/comments/database/{databaseId}/assets/{assetId}"
 API_COMMENTS_ASSET_COMMENT = "/comments/database/{databaseId}/assets/{assetId}/{commentId}"
 
 # Subscription API Endpoints
-# DELETE /subscriptions removes the whole subscription record (and its SNS topic); DELETE
-# /unsubscribe removes one subscriber from it. Two operations on the same record, not aliases.
-# Every write and the check name the asset's database (databaseId) in the body.
+# Every subscription route acts only for the caller: POST /subscriptions subscribes the caller,
+# DELETE /unsubscribe removes the caller's own entry, and PUT and DELETE /subscriptions are refused
+# (403) for every caller. Every write and the check name the asset's database (databaseId) in the body.
 API_SUBSCRIPTIONS = "/subscriptions"
 API_CHECK_SUBSCRIPTION = "/check-subscription"
 API_UNSUBSCRIBE = "/unsubscribe"

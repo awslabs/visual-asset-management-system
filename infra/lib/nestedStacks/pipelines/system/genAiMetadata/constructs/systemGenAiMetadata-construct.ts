@@ -455,14 +455,15 @@ export class SystemGenAiMetadataConstruct extends NestedStack {
         // BlenderRenderTask's next state is set with the Fargate render job below: with the renderer
         // sub-flag a DependencyOverflowChoice sits between the task and usdFallbackChoice.
 
-        // Embeddings follow a completed analysis only, and only when vector search is on.
+        // Embeddings follow a completed analysis only (not a failed or skipped one), and only when vector search is on.
         const vectorSearchChoice = new sfn.Choice(this, "VectorSearchChoice")
             .when(
                 sfn.Condition.and(
                     sfn.Condition.isPresent("$.vectorSearchEnabled"),
                     sfn.Condition.booleanEquals("$.vectorSearchEnabled", true),
                     sfn.Condition.isPresent("$.analysisStatus"),
-                    sfn.Condition.not(sfn.Condition.stringEquals("$.analysisStatus", "FAILED"))
+                    sfn.Condition.not(sfn.Condition.stringEquals("$.analysisStatus", "FAILED")),
+                    sfn.Condition.not(sfn.Condition.stringEquals("$.analysisStatus", "SKIPPED"))
                 ),
                 generateEmbeddingTask
             )

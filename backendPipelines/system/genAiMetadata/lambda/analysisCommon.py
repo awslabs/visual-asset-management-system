@@ -123,6 +123,25 @@ def write_execution_status(s3_client, results_prefix_uri, error, cause):
     return write_json(s3_client, uri_join(results_prefix_uri, EXECUTION_STATUS_RESULTS_FILENAME), body)
 
 
+SKIPPED_CONTENT_FILTER_REASON = "skipped: content filter"
+ANALYSIS_SKIPPED_RESULTS_FILENAME = "analysis-skipped.json"
+EMBEDDING_SKIPPED_RESULTS_FILENAME = "embedding-skipped.json"
+
+
+def is_content_filter_block(code):
+    """Whether a caught Bedrock failure code is the guardrail's content filter refusing the file."""
+    return code == ERROR_BEDROCK_GUARDRAIL_INTERVENED
+
+
+def write_skipped_record(s3_client, results_prefix_uri, error, cause, filename=ANALYSIS_SKIPPED_RESULTS_FILENAME):
+    """The run's results row for a file the guardrail's content filter blocked: reported as skipped with the reason,
+    not as a failure. It is not execution.status.json, so the process-output step does not record the execution
+    FAILED."""
+    body = {"status": STATUS_SKIPPED, "reason": SKIPPED_CONTENT_FILTER_REASON, "error": error,
+            "cause": str(cause)[:STATUS_CAUSE_MAX_CHARS]}
+    return write_json(s3_client, uri_join(results_prefix_uri, filename), body)
+
+
 def bedrock_error_code(exc):
     """The execution error code for a caught Bedrock exception."""
     error = (getattr(exc, "response", None) or {}).get("Error") or {}

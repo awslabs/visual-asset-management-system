@@ -28,6 +28,9 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 _CONTAINER = os.path.dirname(_HERE)
 sys.path.insert(0, _CONTAINER)
 
+# The container reads the Region from AWS_REGION with no fallback; the job definition sets it.
+os.environ.setdefault("AWS_REGION", "us-east-1")
+
 
 def _install_pipeline_stub():
     """Register a stand-in for coord_xform.pipeline so the local import in core.py resolves.

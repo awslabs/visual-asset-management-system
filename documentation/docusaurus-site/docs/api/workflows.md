@@ -864,15 +864,16 @@ A `fileUpload` trigger that fires twice for the same file version therefore laun
 
 #### Skipped trigger launches
 
-A `fileUpload` trigger launch refused by a lock is recorded as an execution with status `SKIPPED`, so the refusal shows in the asset's and the global executions lists. A manual or API launch is not recorded: its caller gets the `400` itself. The trigger dispatcher still receives the same `400`.
+A `fileUpload` trigger launch refused by a lock, or refused with `409` because the workflow's state machine could not be brought up to date, is recorded as an execution with status `SKIPPED`, so the refusal shows in the asset's and the global executions lists. A manual or API launch is not recorded: its caller gets the `400` or `409` itself. The trigger dispatcher still receives the same `400` or `409`.
 
 -   **One record per blocking execution and lock.** Every launch one running execution refuses on one lock key lands on the same `SKIPPED` record, which counts them. For example, 50 uploads into a `perAsset` workflow's asset give one `RUNNING` execution and one `SKIPPED` record with `skippedLaunchCount: 49`.
--   **List fields.** A `SKIPPED` row adds `skippedLaunchCount`, `skipScope` (`asset`, `assetFile` or `assetFileVersion`) and `skipReason` (the fixed message of the refused launch). Its start and stop date are the first refused launch. Other rows are unchanged.
+-   **One record per asset and reason for a failed redeploy.** A launch refused because the workflow's redeploy failed has no blocking execution. Every such launch of one workflow into one asset with the same reason lands on one record (`skipScope: deployment`); an upload into another asset, or a different reason, starts its own. The refusal is recorded only after the launch's input checks pass: a launch whose input asset is gone or not readable, or that breaks the workflow's file-count rule, gets that check's `400`, `403` or `404` and is not recorded. The next upload retries the redeploy.
+-   **List fields.** A `SKIPPED` row adds `skippedLaunchCount`, `skipScope` (`asset`, `assetFile`, `assetFileVersion` or `deployment`) and `skipReason` (the message of the refused launch: the fixed lock message, or the `409` message with the redeploy's reason). Its start and stop date are the first refused launch. Other rows are unchanged.
 -   **Details.** `GET /workflows/executions/{executionId}/details` adds a `skip` block: `reason`, `scope`, `count`, `firstSkippedDate`, `lastSkippedDate`, the first 20 `files` and `filesTruncated`. `inputFiles` and the details files route (`collection=input`) list every file recorded; files are recorded for the first 100 refused launches, and later ones are only counted. `blockingExecutionId` is present only when you may read the blocking execution; it is omitted alike when you may not and when that execution no longer exists.
 -   **Access.** A `SKIPPED` record is read under the same rule as any trigger-launched execution: `GET` on its workflow and on the assets of its files.
--   **Actions.** A `SKIPPED` record has no logs (the logs route says so), no pipelines and nothing to stop. **Re-run** launches its recorded files as a new execution, as you, through the normal checks, with the trigger's templates and output target. **Permanent delete** removes it. **Abort** answers `400` (`This execution was skipped and has nothing to abort.`) and writes nothing; a group abort leaves it alone and reports it as `skipped-terminal`.
+-   **Actions.** A `SKIPPED` record has no logs (the logs route says so), no pipelines and nothing to stop. **Re-run** launches its recorded files as one new execution, as you, through the normal checks, with the trigger's templates and output target. A record that holds more than one file (repeated uploads into one asset land on one `asset` or `deployment` record) cannot be re-run on a workflow that takes one input file per execution (`inputFileArity` `one`, the default): the re-run answers `400` naming the number of files and launches nothing, so run the workflow on the files one at a time. **Permanent delete** removes it. **Abort** answers `400` (`This execution was skipped and has nothing to abort.`) and writes nothing; a group abort leaves it alone and reports it as `skipped-terminal`.
 -   **Filtering.** Lists include `SKIPPED` records by default; `status=SKIPPED` lists only them, and `excludeStatus=SKIPPED` leaves them out. `excludeStatus` takes one status or a comma-separated list and is applied before the page is cut, so pages stay full; an unknown status, or excluding the status `status` selects, answers `400`. On an asset's list an execution is left out only once it has passed the same read check as the listing, so an execution you may not read is treated exactly as without the parameter; at most 200 executions are left out per page; a page that reaches that limit stops with a `NextToken` and a warning. The web app's **All except skipped** sends `excludeStatus=SKIPPED`.
--   **Retention.** Records are kept like other executions, with no expiry. Their number is bounded by the number of blocking executions.
+-   **Retention.** Records are kept like other executions, with no expiry. Their number is bounded by the number of blocking executions, plus one per asset and reason for each failed redeploy.
 
 :::note[Executions running during the update hold no lock]
 Locks are taken by the launch. An execution that started before the update that introduced them holds none, so a launch on the same scope is not refused until that execution ends.
@@ -1186,12 +1187,12 @@ All executions are returned, both completed and running. Completed executions us
 
 ### Error responses
 
-| Status | Description                                                                                    |
-| ------ | ---------------------------------------------------------------------------------------------- |
-| `400`  | Invalid path or filter parameter, or an invalid `startingToken`                                |
-| `403`  | Not authorized. A caller without read access also gets this for a missing asset.               |
-| `404`  | Asset not found, for a caller who may read the asset's archived record (in practice an admin). |
-| `500`  | Internal server error                                                                          |
+| Status | Description                                                                                                             |
+| ------ | ----------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid path or filter parameter, or an invalid `startingToken`                                                         |
+| `403`  | Not authorized. A caller without read access also gets this for a missing asset.                                        |
+| `404`  | Asset not found, for a caller who may read the asset's archived record (for example an admin or a database-admin role). |
+| `500`  | Internal server error                                                                                                   |
 
 ---
 
@@ -1763,7 +1764,7 @@ The metadata sources of the run are reported alongside its inputs. `metadataSour
 
 For executions whose output target is an asset, each output file carries the target asset identity — `assetId` and `databaseId` — derived from the execution's output target. When a matching file version-history record exists, `assetFileVersionId` is also added, identifying the specific S3 file version the execution wrote in the output asset. It is absent for an output with no history record. A `s3VersionId` may also be present, which is the version of the object as the execution staged it rather than as the asset holds it.
 
-An output file's `relativeFilePath` is relative to the output asset with no leading slash, and it reflects where the file landed — the run's output path prefix is already applied, so it always matches the write location.
+An output file's `relativeFilePath` is relative to the output asset with no leading slash, and it reflects where the file landed — the run's output path prefix is already applied, so it always matches the write location. A file whose key has an empty segment right after the asset's folder keeps its slashes: an output written to `//x.glb` is recorded as `//x.glb`, and one written to `/x.glb` as `x.glb`. Add a leading slash to a value that has none to get the file's path in the asset.
 
 `results` lists structured result files a pipeline emits to the execution's `results/` output folder (as opposed to asset files). Each entry carries the file's path relative to that folder (`relativeFilePath`), the file content (`resultsContent`), and `resultsContentTruncated`, which is `true` when the stored content was truncated to fit the field limit.
 :::

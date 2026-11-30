@@ -319,6 +319,7 @@ describe("SYSTEM GenAI metadata pipeline construct", () => {
             { Variable: "$.vectorSearchEnabled", BooleanEquals: true },
             { Variable: "$.analysisStatus", IsPresent: true },
             { Not: { Variable: "$.analysisStatus", StringEquals: "FAILED" } },
+            { Not: { Variable: "$.analysisStatus", StringEquals: "SKIPPED" } },
         ]);
         expect(choice.Default).toBe("EmbeddingSkippedPass");
         expect(asl.States.EmbeddingSkippedPass).toMatchObject({

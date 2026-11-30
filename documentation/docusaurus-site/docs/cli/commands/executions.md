@@ -109,7 +109,7 @@ example, the workflow was deleted), and a run started before versions were recor
 `not recorded`.
 
 A `SKIPPED` execution records file-upload trigger launches the workflow's concurrency restriction
-refused. `execution list` and `workflow list-executions` print its `Skipped launches` count and
+refused, or that were refused because the workflow could not be redeployed (scope `deployment`). `execution list` and `workflow list-executions` print its `Skipped launches` count and
 `Skip reason`, and `execution details` prints a `Skipped launches` section with the reason, the
 first and last refusal, the first files and, only when you may read it, `Blocked by` with the
 blocking execution's id. `--json-output` carries the API fields unchanged (`skippedLaunchCount`,
@@ -441,6 +441,11 @@ when that version is still the current one. A web launch from the current asset 
 `fileUpload` trigger launch are not pinned, so their re-runs take the current version. An execution recorded before versions were pinned re-runs every file on its current version. If a
 named version has since been deleted, the re-run is refused the way an execute naming that version
 is.
+
+A `SKIPPED` execution re-runs its recorded files as one execution. One that holds more than one
+file (repeated uploads into one asset) cannot be re-run on a workflow that takes one input file per
+execution: the command fails with the API's `400` message and launches nothing, so run the
+workflow on the files one at a time.
 
 A re-run reconstructs the original run's metadata sources along with its input files, so it reads the
 same metadata the first run did. It reports the same warnings an execute does — a database whose
