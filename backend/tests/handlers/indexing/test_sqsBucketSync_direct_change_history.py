@@ -16,8 +16,10 @@ import json
 from datetime import datetime, timezone
 from unittest.mock import MagicMock
 
+import boto3
 import pytest
 from botocore.exceptions import ClientError
+from moto import mock_aws
 
 from tests.handlers.indexing.test_sqsBucketSync_location_attribution import (  # noqa: F401
     BUCKET,
@@ -123,10 +125,10 @@ class TestAnImportRecordsEveryVersionOfAKey:
             "v3": "direct", "v2": "upload", "v1": "direct", "m0": "direct"}
         assert rows["v2"]["changeUserId"] == "alice"
         assert all(r["filePath"] == "/model.glb" and r["resolvedBy"] == "import" for r in rows.values())
-        # The marker's row never replaces a row VAMS wrote
+        # The marker's put is conditional (TestTheMarkerRowNeverReplacesARow proves what the condition does)
         marker_put = [c for c in m.asset_file_version_history_table.put_item.call_args_list
                       if c.kwargs["Item"]["versionId"] == "m0"]
-        assert marker_put[0].kwargs["ConditionExpression"] == "attribute_not_exists(versionId)"
+        assert "ConditionExpression" in marker_put[0].kwargs
         m.tag_version.assert_called_once()
         assert [r["s3"]["object"]["versionId"] for r in _sns_records(m)] == ["v3"]
 
@@ -165,7 +167,7 @@ class TestADeleteMadeStraightInS3:
         assert (row["databaseId:assetId:filePath"], row["versionId"], row["changeSource"]) == (
             "db1:a1:/model.glb", "dm1", "direct")
         assert "changeUserId" not in row
-        assert put.kwargs["ConditionExpression"] == "attribute_not_exists(versionId)"
+        assert "ConditionExpression" in put.kwargs
         assert len(_sns_records(m)) == 1
 
     def test_a_marker_vams_recorded_keeps_its_row(self):
@@ -205,3 +207,34 @@ class TestTheRowBuilderSharesTheReadRule:
                 row["changeWorkflowExecutionId"]) == ("workflowExecution", "SYSTEM_USER", "wf", "ex")
         assert "changeAssetIdFrom" not in row
 
+
+
+@pytest.mark.unit
+class TestTheMarkerRowNeverReplacesARow:
+    """Against a DynamoDB table: the direct row lands only where no row is, so a row VAMS wrote for its own marker
+    (fileArchive, fileMove, ...) survives bucket sync's event whichever arrives first."""
+
+    def _table(self):
+        ddb = boto3.resource("dynamodb", region_name="us-east-1")
+        return ddb.create_table(
+            TableName="history", BillingMode="PAY_PER_REQUEST",
+            AttributeDefinitions=[{"AttributeName": "databaseId:assetId:filePath", "AttributeType": "S"},
+                                  {"AttributeName": "versionId", "AttributeType": "S"}],
+            KeySchema=[{"AttributeName": "databaseId:assetId:filePath", "KeyType": "HASH"},
+                       {"AttributeName": "versionId", "KeyType": "RANGE"}])
+
+    def test_a_vams_row_is_kept_and_a_missing_one_is_written(self, monkeypatch):
+        m = _load()
+        with mock_aws():
+            table = self._table()
+            table.put_item(Item={"databaseId:assetId:filePath": "db1:a1:/model.glb", "versionId": "dm1",
+                                 "changeSource": "fileArchive", "changeUserId": "bob"})
+            monkeypatch.setattr(m, "asset_file_version_history_table", table)
+
+            assert m.write_direct_delete_marker_history("db1", "a1", "/model.glb", "dm1") is False
+            assert m.write_direct_delete_marker_history("db1", "a1", "/model.glb", "dm2") is True
+
+            kept = table.get_item(Key={"databaseId:assetId:filePath": "db1:a1:/model.glb", "versionId": "dm1"})
+            written = table.get_item(Key={"databaseId:assetId:filePath": "db1:a1:/model.glb", "versionId": "dm2"})
+            assert (kept["Item"]["changeSource"], kept["Item"]["changeUserId"]) == ("fileArchive", "bob")
+            assert written["Item"]["changeSource"] == "direct"
