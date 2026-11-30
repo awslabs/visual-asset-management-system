@@ -74,6 +74,11 @@ _VERSION_CHECK_DENIED_MESSAGE = (
     "That request carries no sign-in, so the deployment most likely restricts API access by source IP "
     "address and this machine's address is not in the allowed ranges. Contact your administrator."
 )
+# A version check answered with a body that is not a JSON object (an HTML page, an empty body, a list).
+_VERSION_CHECK_UNREADABLE_MESSAGE = (
+    "VAMS API is not responding correctly: its version check could not be read ({error}). "
+    "Check that the stored API Gateway URL points at a VAMS deployment (see 'vamscli profile info')."
+)
 # A per-call token handed to APIClient(bearer_token=...) is never refreshed, so its
 # rejection is reported at once, and in words that do not tell the caller to run a CLI login.
 _INJECTED_TOKEN_REJECTED_MESSAGE = (
@@ -230,15 +235,16 @@ def api_version_is_too_old(api_version) -> bool:
     return api_parts < min_parts
 
 
-def api_version_too_old_message(api_version) -> str:
-    """The refusal shown when the stored API version is older than this CLI supports."""
+def api_version_too_old_message(api_version, profile_name) -> str:
+    """The refusal shown when the API version stored in `profile_name` is older than this CLI supports."""
     return (
         f"VAMS API version {api_version} detected. VamsCLI {get_version()} requires "
         f"VAMS version {MINIMUM_API_VERSION} or higher. This API is older than the CLI: "
         "routes such as the comment and subscription routes moved in 2.7 and this API does "
         "not serve them. Install the VamsCLI release that matches the deployed VAMS "
         f"version ({api_version}), or update the deployment. If the deployment was updated "
-        "since this profile was set up, run 'vamscli auth login' to refresh the stored API version."
+        f"since this profile was set up, run 'vamscli --profile {profile_name} auth login' to refresh "
+        "the stored API version."
     )
 
 
@@ -1072,25 +1078,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except Exception as e:
             raise APIError(f"Failed to get Amplify configuration: {e}")
     
-    def _is_version_compatible(self, api_version: str) -> bool:
-        """Check if API version is compatible with CLI requirements."""
-        try:
-            # Parse version numbers for comparison
-            api_parts = [int(x) for x in api_version.split('.')]
-            min_parts = [int(x) for x in MINIMUM_API_VERSION.split('.')]
-            
-            # Pad shorter version with zeros
-            max_len = max(len(api_parts), len(min_parts))
-            api_parts.extend([0] * (max_len - len(api_parts)))
-            min_parts.extend([0] * (max_len - len(min_parts)))
-            
-            # Compare versions
-            return api_parts >= min_parts
-            
-        except (ValueError, AttributeError):
-            # If we can't parse the version, assume incompatible
-            return False
-    
     def check_api_availability(self) -> Dict[str, Any]:
         """Check if API is available and compatible."""
         try:
@@ -1103,8 +1090,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             
             if response.status_code == 404:
                 raise APIUnavailableError(
-                    "VAMS API version endpoint not found. You may be using the CLI against "
-                    f"a VAMS version older than {MINIMUM_API_VERSION}."
+                    "VAMS API version endpoint not found (HTTP 404). Check that the stored API Gateway "
+                    "URL points at a VAMS deployment (see 'vamscli profile info')."
                 )
             
             if response.status_code == 403:
@@ -1122,7 +1109,12 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                     raise PermissionDeniedError(_VERSION_CHECK_DENIED_MESSAGE)
 
             response.raise_for_status()
-            version_data = response.json()
+            try:
+                version_data = response.json()
+            except ValueError as e:
+                # requests raises its JSONDecodeError, a RequestException too, for a body that is not
+                # JSON, so it is caught here rather than by the RequestException handler below.
+                raise APIUnavailableError(_VERSION_CHECK_UNREADABLE_MESSAGE.format(error=type(e).__name__))
             api_version = version_data.get('version', 'unknown')
             
             # Availability only. An API older than MINIMUM_API_VERSION is refused for data commands by
@@ -1151,10 +1143,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 f"VAMS API is not currently available: {e}"
             )
         except Exception as e:
-            raise APIUnavailableError(
-                "VAMS API is not responding correctly. You may be using the CLI against "
-                f"a VAMS version older than {MINIMUM_API_VERSION}."
-            )
+            raise APIUnavailableError(_VERSION_CHECK_UNREADABLE_MESSAGE.format(error=type(e).__name__))
     
     def call_login_profile(self, user_id: str) -> Dict[str, Any]:
         """Call login profile API to refresh user profile and validate authentication."""
