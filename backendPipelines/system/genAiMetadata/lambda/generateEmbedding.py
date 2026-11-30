@@ -19,9 +19,11 @@ When a Bedrock guardrail is configured (``BEDROCK_GUARDRAIL_IDENTIFIER`` and ``B
 both or neither), the composed text and every content chunk are screened with ``ApplyGuardrail`` before the
 embeddings model receives them — an embeddings ``InvokeModel`` carries no guardrail of its own — and the
 guardrail's masked output is what is embedded and stored as ``sourceText``, so the vector table never holds
-an entity the analysis prompt was masked for. A text a filter blocks is not embedded: the whole-file text is a
-caught ``BedrockGuardrailIntervened`` failure like a blocked analysis prompt, a blocked chunk is skipped and
-recorded the way a chunk embedding failure is, and the embedding summary records ``guardrailMasked`` with the
+an entity the analysis prompt was masked for. A text a filter blocks is not embedded and does not fail the run: like a
+blocked analysis prompt, a blocked whole-file text is reported skipped in ``embedding-skipped.json``
+(``BedrockGuardrailIntervened``, reason ``skipped: content filter``) and no ``execution.status.json`` is
+written; a blocked chunk is reported skipped the same way, naming the chunk, while the other chunks are still
+embedded. The embedding summary records ``guardrailMasked`` with the
 masked entity types (types only).
 
 The event carries the manifest's ``bucketId`` as given. A manifest built from an earlier workflow step's

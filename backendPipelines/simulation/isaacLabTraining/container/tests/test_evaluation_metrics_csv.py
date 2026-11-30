@@ -27,8 +27,31 @@ class TestEvaluationMetricsCsv:
         rows = _rows(path)
         assert rows["source"] == "run-summary"
         assert rows["task"] == config.task and rows["rl_library"] == config.rl_library
-        assert rows["steps_played"] == str(config.num_episodes * config.steps_per_episode)
+        assert rows["steps_requested"] == str(config.num_episodes * config.steps_per_episode)
         assert rows["video_recorded"] == "true"
+
+    def test_the_step_count_is_named_as_requested_not_played(self, tmp_path):
+        # Play reports no step count, so the summary names the --video_length it was given, not a measurement.
+        rows = _rows(write_evaluation_summary_csv(str(tmp_path), make_config(num_episodes=3, steps_per_episode=7)))
+        assert rows["steps_requested"] == "21"
+        assert "steps_played" not in rows
+
+    @pytest.mark.parametrize("task", ["=1+1", "+cmd", "-2+3", "@SUM(A1)", "\tIsaac", "\rIsaac"])
+    def test_a_task_read_as_a_formula_is_written_as_text(self, tmp_path, task):
+        rows = _rows(write_evaluation_summary_csv(str(tmp_path), make_config(task=task)))
+        assert rows["task"] == "'" + task
+
+    @pytest.mark.parametrize("task", ['Isaac, "Cartpole"\nDirect', "Isaac-Cartpole-Direct"])
+    def test_a_task_with_delimiters_stays_in_one_cell(self, tmp_path, task):
+        path = write_evaluation_summary_csv(str(tmp_path), make_config(task=task))
+        with open(path, newline="") as handle:
+            records = list(csv.reader(handle))
+        assert all(len(record) == 2 for record in records)
+        assert dict(records[1:])["task"] == task
+
+    def test_numbers_are_not_prefixed(self, tmp_path):
+        rows = _rows(write_evaluation_summary_csv(str(tmp_path), make_config(num_envs=4)))
+        assert rows["num_envs"] == "4"
 
     def test_a_run_without_tensorboard_events_uploads_metrics_csv(self, main_module, monkeypatch, tmp_path):
         monkeypatch.setattr(main_module, "LOCAL_LOG_PATH", str(tmp_path))

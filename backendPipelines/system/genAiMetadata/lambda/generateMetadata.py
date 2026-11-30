@@ -33,9 +33,10 @@ The models and inference settings are deployment settings: a request with images
 one without to the text model (``BEDROCK_TEXT_MODEL_ID``, empty = the analysis model); ``BEDROCK_MAX_TOKENS``
 and ``BEDROCK_TEMPERATURE`` (sent only when set) shape it; ``ANALYSIS_MODEL_SUPPORTS_IMAGES`` false sends the
 attributes and text only. A caught
-Bedrock failure is recorded through ``execution.status.json`` on the results prefix and the handler
-returns normally, so the attributes and the deterministic metadata already written reach the asset and
-the process-output step records the execution FAILED. Only an unexpected fault raises.
+Bedrock failure other than a guardrail block (below) is recorded through ``execution.status.json`` on the
+results prefix and the handler returns normally, so the attributes and the deterministic metadata already
+written reach the asset and the process-output step records the execution FAILED. Only an unexpected fault
+raises.
 
 With the GenAI layer off (the state's ``genAiAnalysisEnabled``, from the deployment's
 ``useGenAiAnalysis``), the step ends after the deterministic layer: the attributes, the typed ``ext_*``
@@ -48,10 +49,12 @@ always together), every Converse call carries it and the parts of the prompt tha
 its metadata — the asset's name, description and tags, the file identity and attributes, the existing
 metadata and the text excerpt — travel in a ``guardContent`` block so the guardrail's input filters
 evaluate them; the instruction, the vocabulary and the render note stay in a plain text block. A
-guardrail intervention — a filter that blocked the prompt or the response — is a caught failure recorded as
-``BedrockGuardrailIntervened``. A response the sensitive-information filter only masked is a success: its
-text, with the filter's type tokens in place of the entities, is parsed as any other answer, and the
-analysis summary records ``guardrailMasked`` with the masked entity types.
+guardrail intervention — a filter that blocked the prompt or the response — is not a failure: the file is
+reported skipped in ``analysis-skipped.json`` (``BedrockGuardrailIntervened``, reason ``skipped: content
+filter``), no ``execution.status.json`` is written, and the execution is not recorded FAILED. A response
+the sensitive-information filter only masked is a success: its text, with the filter's type tokens in place
+of the entities, is parsed as any other answer, and the analysis summary records ``guardrailMasked`` with the
+masked entity types.
 """
 
 import datetime

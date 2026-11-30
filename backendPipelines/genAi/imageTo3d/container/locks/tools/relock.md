@@ -48,7 +48,9 @@ Use the repository's pinned uv (`required-version` in each `pyproject.toml`) and
    `frozen-set.txt`: the diff must be empty, or every difference must be one you meant.
 7. Run `python ../tools/check_resolvable.py .`: the exports must resolve together with the packages' own
    requirements, as the image's `pip check` reads them (an `override-dependencies` pin can hold a version a
-   locked package forbids; `uv lock` accepts it and the image build then fails).
+   locked package forbids; `uv lock` accepts it and the image build then fails). The check is a hash-checked
+   dry-run install, so it also fails when a source distribution it builds, or a build backend from
+   `requirements-build.lock`, does not match the lock's hash.
 8. Run `python .github/scripts/python_dependency_audit.py` from the repository root. An advisory in a version that
    stays is added to `.github/python-audit-allowlist.json` with a reason and a review date.
 

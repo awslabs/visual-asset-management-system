@@ -16,8 +16,9 @@ despite the tool is read as a prompt-JSON answer.
 
 The guardrail of a Converse call does not evaluate the tool input a model returns (it evaluates text and
 ``guardContent`` blocks only), so a tool answer is screened with ApplyGuardrail as OUTPUT before it is read:
-a block fails the analysis as a guardrail intervention, and masked values are what is written. Either way the
-answer is the same JSON text ``parse_model_json`` reads, and only the fields of the list survive it.
+a block is a guardrail intervention, which reports the file skipped, and masked values are what is written.
+Either way the answer is the same JSON text ``parse_model_json`` reads, and only the fields of the list survive
+it.
 """
 
 import json
