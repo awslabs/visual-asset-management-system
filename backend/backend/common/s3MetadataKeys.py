@@ -183,6 +183,36 @@ CHANGE_PROVENANCE_METADATA_KEYS: FrozenSet[str] = frozenset(
 )
 
 
+# The change-history column each provenance key fills, beside `changeSource` (the column of
+# VAMS_CHANGE_SOURCE_METADATA_KEY).
+CHANGE_PROVENANCE_COLUMNS = (
+    (VAMS_CHANGE_USER_ID_METADATA_KEY, "changeUserId"),
+    (VAMS_CHANGE_WORKFLOW_ID_METADATA_KEY, "changeWorkflowId"),
+    (VAMS_CHANGE_WORKFLOW_EXECUTION_ID_METADATA_KEY, "changeWorkflowExecutionId"),
+    (VAMS_CHANGE_ASSET_ID_FROM_METADATA_KEY, "changeAssetIdFrom"),
+    (VAMS_CHANGE_DATABASE_ID_FROM_METADATA_KEY, "changeDatabaseIdFrom"),
+    (VAMS_CHANGE_ASSET_FILE_PATH_FROM_METADATA_KEY, "changeAssetFilePathFrom"),
+    (VAMS_CHANGE_ASSET_FILE_VERSION_FROM_METADATA_KEY, "changeAssetFileVersionFrom"),
+)
+
+
+def change_fields_from_metadata(metadata) -> dict:
+    """The change fields one object version's own user metadata names: ``changeSource`` and the
+    provenance columns it carries (blank values left out). A version without a ``vams-changesource``
+    was written outside VAMS (straight to Amazon S3), so its source is ``direct`` and it has no
+    provenance. Bucket sync builds a version's change-history row from this, and the file routes
+    use it for a version that has no row (#2151)."""
+    metadata = metadata or {}
+    change_source = metadata.get(VAMS_CHANGE_SOURCE_METADATA_KEY) or VAMS_CHANGE_SOURCE_DIRECT
+    fields = {"changeSource": change_source}
+    if change_source != VAMS_CHANGE_SOURCE_DIRECT:
+        for meta_key, column in CHANGE_PROVENANCE_COLUMNS:
+            value = metadata.get(meta_key)
+            if value:
+                fields[column] = value
+    return fields
+
+
 def folder_marker_metadata(database_id: str, asset_id: str) -> dict:
     """Return the user metadata for a folder marker that VAMS writes under an asset's prefix.
 

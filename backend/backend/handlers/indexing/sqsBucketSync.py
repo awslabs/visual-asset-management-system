@@ -27,14 +27,8 @@ from common.eventLogSummary import event_log_summary
 from common.s3MetadataKeys import (
     VAMS_CHANGE_SOURCE_METADATA_KEY,
     VAMS_CHANGE_SOURCE_RELOCATION_VALUES,
-    VAMS_CHANGE_USER_ID_METADATA_KEY,
-    VAMS_CHANGE_WORKFLOW_ID_METADATA_KEY,
-    VAMS_CHANGE_WORKFLOW_EXECUTION_ID_METADATA_KEY,
-    VAMS_CHANGE_ASSET_ID_FROM_METADATA_KEY,
-    VAMS_CHANGE_DATABASE_ID_FROM_METADATA_KEY,
-    VAMS_CHANGE_ASSET_FILE_PATH_FROM_METADATA_KEY,
-    VAMS_CHANGE_ASSET_FILE_VERSION_FROM_METADATA_KEY,
     VAMS_CHANGE_SOURCE_DIRECT,
+    change_fields_from_metadata,
     normalize_history_file_path,
 )
 from common.s3PathPatterns import (
@@ -1990,7 +1984,8 @@ def build_history_record(database_id, asset_id, relative_file_path, version_id,
     `skipped`) with `vamsTagsReason` when a tag was skipped or left off. Each is written only when
     known; a registration with `tagSyncedObjects` off records no `vamsTags`.
     """
-    change_source = s3_metadata.get(VAMS_CHANGE_SOURCE_METADATA_KEY) or VAMS_CHANGE_SOURCE_DIRECT
+    change_fields = change_fields_from_metadata(s3_metadata)
+    change_source = change_fields["changeSource"]
     relative_file_path = normalize_history_file_path(relative_file_path)
     record = {
         "databaseId:assetId:filePath": f"{database_id}:{asset_id}:{relative_file_path}",
@@ -2013,20 +2008,7 @@ def build_history_record(database_id, asset_id, relative_file_path, version_id,
         record["vamsTags"] = vams_tags.status
         if vams_tags.reason:
             record["vamsTagsReason"] = vams_tags.reason
-    if change_source != VAMS_CHANGE_SOURCE_DIRECT:
-        col_map = {
-            VAMS_CHANGE_USER_ID_METADATA_KEY: "changeUserId",
-            VAMS_CHANGE_WORKFLOW_ID_METADATA_KEY: "changeWorkflowId",
-            VAMS_CHANGE_WORKFLOW_EXECUTION_ID_METADATA_KEY: "changeWorkflowExecutionId",
-            VAMS_CHANGE_ASSET_ID_FROM_METADATA_KEY: "changeAssetIdFrom",
-            VAMS_CHANGE_DATABASE_ID_FROM_METADATA_KEY: "changeDatabaseIdFrom",
-            VAMS_CHANGE_ASSET_FILE_PATH_FROM_METADATA_KEY: "changeAssetFilePathFrom",
-            VAMS_CHANGE_ASSET_FILE_VERSION_FROM_METADATA_KEY: "changeAssetFileVersionFrom",
-        }
-        for meta_key, col in col_map.items():
-            val = s3_metadata.get(meta_key)
-            if val:
-                record[col] = val
+    record.update(change_fields)
     return record
 
 
