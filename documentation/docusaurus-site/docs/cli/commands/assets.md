@@ -252,7 +252,7 @@ vamscli assets download /local/path -d my-db -a my-asset --file-key "/a.txt"
 vamscli assets download /local/path -d my-db -a my-asset --file-key "/a.txt/" --recursive
 ```
 
-A name or asset id that holds a line break, a tab or another control character is printed in the `$'...'` form that bash and zsh read, with the character escaped (for example `$'/a\nb.txt'`), so each command stays on one line. For a linked asset in an `--asset-link-children-tree-depth` download whose id holds a control character, which no CLI request can carry, the error offers no command and says so.
+A name or asset id that holds a line break, a tab or another control character is printed in the `$'...'` form that bash and zsh read, with the character escaped (for example `$'/a\nb.txt'`), so each command stays on one line. In an `--asset-link-children-tree-depth` download the commands download the linked asset alone, into the folder the tree gives it (`<local path>/<asset id>`), because a tree download takes no `--file-key`. For a linked asset whose id holds a control character, which no CLI request can carry, the error offers no command and says so.
 
 An asset converted from a single file by the v2.6 to v2.7 upgrade step `assetLocationFileToFolder` holds such a pair when its file had a companion folder (`/model.glb` and `/model.glb/...`). With `--flatten-download-tree` every file goes into one folder, so this check does not apply.
 

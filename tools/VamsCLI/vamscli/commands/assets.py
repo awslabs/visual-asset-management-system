@@ -31,7 +31,7 @@ from ..utils.download_manager import (
     FileTreeBuilder, AssetTreeTraverser, format_file_size, format_duration,
     parse_remote_timestamp, generate_presigned_urls, confined_local_path, confined_local_paths,
     DOWNLOAD_PATH_OUTSIDE_TARGET_REASON, check_no_file_folder_collision, quoted_name,
-    cli_cannot_name_asset, UNREQUESTABLE_ASSET_ID_SENTENCE,
+    cli_cannot_name_asset, UNREQUESTABLE_ASSET_ID_SENTENCE, hint_lines, shell_quote,
 )
 
 
@@ -1519,12 +1519,19 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
                         })
                         target_files = [f for f in asset_files if not f.get('isFolder')]
                         # Before any file is written: a file and a folder of one name (#2070)
+                        # A tree download takes no --file-key, so the way out is a download of this asset alone,
+                        # into the folder the tree gives it; an asset whose id no request can carry gets none
+                        def tree_hint(file_path, folder, asset_db=asset_db, asset_id=asset_id, asset_dir=asset_dir):
+                            if cli_cannot_name_asset(asset_id):
+                                return UNREQUESTABLE_ASSET_ID_SENTENCE
+                            download = (f"vamscli assets download {shell_quote(str(asset_dir))} "
+                                        f"-d {shell_quote(asset_db)} -a {shell_quote(asset_id)} --file-key")
+                            return hint_lines("Download the file or the folder of this asset on its own:",
+                                              f"{download} {shell_quote(file_path)}",
+                                              f"{download} {shell_quote(folder)} --recursive")
                         try:
-                            # A linked asset whose id no request can carry gets no command that names it
                             check_no_file_folder_collision(
-                                [f.get('relativePath', '') for f in target_files],
-                                hint=((lambda file_path, folder: UNREQUESTABLE_ASSET_ID_SENTENCE)
-                                      if cli_cannot_name_asset(asset_id) else None))
+                                [f.get('relativePath', '') for f in target_files], hint=tree_hint)
                         except FileDownloadError as e:
                             # The id as the refusal names its paths, so an id holding a control character
                             # prints escaped and the message keeps its lines

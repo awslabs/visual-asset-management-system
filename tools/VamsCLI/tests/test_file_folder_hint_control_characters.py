@@ -306,3 +306,22 @@ class TestAnAssetIdTheCliCanRequestKeepsItsCommands:
                     '--file-key']
         assert_one_command_per_line(text, [download + ['/model.glb'], download + ['/model.glb/', '--recursive']])
         assert CANNOT_REQUEST not in text
+
+
+class TestTheTreeDownloadHintNamesTheLinkedAsset:
+    """A tree download takes no --file-key (the tree is downloaded whatever else is given), so the refusal's way
+    out is a download of the linked asset alone, into the folder the tree gives it."""
+
+    @pytest.mark.parametrize("asset_id", ["child-1", "it's a $(id)"], ids=["plain", "quote-and-substitution"])
+    @patch('vamscli.commands.assets.asyncio.run', new_callable=CoroutineClosingMock)
+    @patch('vamscli.commands.assets.generate_presigned_urls')
+    def test_the_commands_download_the_linked_asset(self, mock_urls, mock_run, asset_id, cli_runner,
+                                                    generic_command_mocks, tmp_path):
+        result = tree_download(cli_runner, generic_command_mocks, tmp_path, mock_run, asset_id, ['--json-output'])
+        text = refusal_text(result, ['--json-output'])
+        download = ['vamscli', 'assets', 'download', str(tmp_path / asset_id), '-d', 'db1', '-a', asset_id,
+                    '--file-key']
+        assert_one_command_per_line(text, [download + ['/model.glb'], download + ['/model.glb/', '--recursive']])
+        assert 'with the same command' not in text
+        assert len(text.split('\n')) == 3, repr(text)
+        mock_urls.assert_not_called()
