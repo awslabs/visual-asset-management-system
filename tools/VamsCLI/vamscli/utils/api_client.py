@@ -7580,11 +7580,11 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
     # ------------------------------------------------------------------
     # Subscription API Methods
     # ------------------------------------------------------------------
-    # /subscriptions carries all four verbs and keys a subscription on
-    # (eventName, entityName, databaseId, entityId); the subscribers list is part of the record. The endpoint
-    # requires a non-empty subscribers list on DELETE as well, even though the delete removes the
-    # whole record. /unsubscribe is the different operation: it removes ONE subscriber from a
-    # record that otherwise stays. Both answer with the {"message": ...} envelope.
+    # A subscription is keyed on (eventName, entityName, databaseId, entityId) and carries a
+    # subscribers list. Every route acts only for the signed-in user: GET /subscriptions lists the
+    # caller's own entries, POST /subscriptions adds the caller and /unsubscribe removes the caller
+    # (each takes exactly one subscriber, the caller's own user ID), and PUT and DELETE
+    # /subscriptions answer 403 for every caller. All answer with the {"message": ...} envelope.
 
     def list_subscriptions(self, max_items: Optional[int] = None, page_size: Optional[int] = None,
                            starting_token: Optional[str] = None) -> Dict[str, Any]:
@@ -7597,8 +7597,9 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             starting_token: Pagination token (optional)
 
         Returns:
-            API response data: {"message": {"Items": [...], "NextToken": "..."}}. Each item
-            carries eventName, entityName, entityId, subscribers, entityValue and databaseId.
+            API response data: {"message": {"Items": [...], "NextToken": "..."}}. Each item is one
+            of the caller's own entries and carries eventName, entityName, entityId, subscribers
+            (the caller's user ID alone), entityValue and databaseId.
 
         Raises:
             AuthenticationError: When authentication fails
@@ -7634,9 +7635,9 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                            subscribers: List[str]) -> Dict[str, Any]:
         """The request body every /subscriptions and /unsubscribe write takes.
 
-        All five keys are required on all of them — the endpoint rejects a body missing any one,
-        including a DELETE, where the subscribers list is validated but not used. An asset is
-        identified by its database and asset id, so databaseId names the entity's database.
+        All five keys are required on the writes the API accepts (POST /subscriptions and DELETE
+        /unsubscribe); the endpoint rejects a body missing any one. An asset is identified by its
+        database and asset id, so databaseId names the entity's database.
         """
         return {
             'eventName': event_name,
@@ -7649,16 +7650,16 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
     def create_subscription(self, event_name: str, entity_name: str, database_id: str, entity_id: str,
                             subscribers: List[str]) -> Dict[str, Any]:
         """
-        Create a subscription, or add subscribers to an existing one, using the
-        /subscriptions POST endpoint.
+        Subscribe the signed-in user to an entity's events using the /subscriptions POST endpoint.
 
         Args:
             event_name: Event to subscribe to (the API accepts 'Asset Version Change')
             entity_name: Entity type (the API accepts 'Asset')
             database_id: Database ID of the entity's asset
             entity_id: ID of the entity — the assetId for an Asset subscription
-            subscribers: VAMS user IDs to subscribe. Each is resolved to the e-mail on the
-                user's profile, falling back to the user ID when it is itself an e-mail address.
+            subscribers: Exactly one value, the caller's own user ID (the API answers 400 for more
+                than one and 403 for anyone else). It is resolved to the e-mail on the user's
+                profile, falling back to the user ID when it is itself an e-mail address.
 
         Returns:
             API response data: {"message": "success"}
@@ -7702,10 +7703,9 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
     def update_subscription(self, event_name: str, entity_name: str, database_id: str, entity_id: str,
                             subscribers: List[str]) -> Dict[str, Any]:
         """
-        Replace a subscription's subscriber list using the /subscriptions PUT endpoint.
-
-        The list is a replacement, not an addition: subscribers absent from it are unsubscribed
-        from the underlying SNS topic.
+        Call the /subscriptions PUT endpoint, which answers 403 for every caller: a subscriber list
+        is never replaced. Each user subscribes (create_subscription) and unsubscribes
+        (unsubscribe) only themselves.
 
         Args:
             event_name: Event the subscription is for
@@ -7756,16 +7756,15 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
     def delete_subscription(self, event_name: str, entity_name: str, database_id: str, entity_id: str,
                             subscribers: List[str]) -> Dict[str, Any]:
         """
-        Delete a whole subscription using the /subscriptions DELETE endpoint. For an Asset
-        subscription this also deletes the asset's SNS topic, unsubscribing everyone.
+        Call the /subscriptions DELETE endpoint, which answers 403 for every caller: a
+        subscription is never deleted as a whole. Use unsubscribe to remove your own entry.
 
         Args:
             event_name: Event the subscription is for
             entity_name: Entity type
             database_id: Database ID of the entity's asset
             entity_id: ID of the entity
-            subscribers: Required by the endpoint, which validates the list and then removes the
-                whole record regardless of its contents
+            subscribers: Sent in the body as the endpoint's request shape defines it
 
         Returns:
             API response data: {"message": "success"}
@@ -7809,16 +7808,16 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
     def unsubscribe(self, event_name: str, entity_name: str, database_id: str, entity_id: str,
                     subscriber: str) -> Dict[str, Any]:
         """
-        Remove one subscriber from a subscription using the /unsubscribe DELETE endpoint. The
-        subscription itself stays, with the remaining subscribers.
+        Remove the signed-in user's own entry from a subscription using the /unsubscribe DELETE
+        endpoint. The subscription itself stays, with the remaining subscribers.
 
         Args:
             event_name: Event the subscription is for
             entity_name: Entity type
             database_id: Database ID of the entity's asset
             entity_id: ID of the entity
-            subscriber: The one VAMS user ID to remove. The endpoint reads only the first entry
-                of the list it is sent, so this takes a single value rather than a list.
+            subscriber: The caller's own user ID; the API answers 403 for anyone else. The
+                endpoint takes exactly one subscriber, so this is a single value rather than a list.
 
         Returns:
             API response data: {"message": "success"}

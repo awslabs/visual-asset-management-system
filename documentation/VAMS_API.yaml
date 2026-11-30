@@ -1298,7 +1298,8 @@ paths:
                 - DefaultCognitoAuthorizer: []
     /check-subscription:
         post:
-            summary: "Verify if subscription exists or not."
+            summary: "Check whether the caller is subscribed to an asset."
+            description: "Reports whether the caller is subscribed to the version change events of the asset that databaseId and assetId name. userId must be the caller's own user ID, for every caller, administrators included; any other value returns 403 with `You can only check your own subscription.` The caller needs the route and GET on the asset."
             requestBody:
                 required: true
                 content:
@@ -1307,7 +1308,7 @@ paths:
                             $ref: "#/components/schemas/checkSubscription"
             responses:
                 "200":
-                    description: OK
+                    description: "OK. `message` is `success` when the caller is subscribed and `Subscription doesn't exists.` when not."
                 "400":
                     description: Invalid parameters.
                     content:
@@ -1315,7 +1316,7 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Action not allowed or not authorized.
+                    description: "userId is not the caller's own user ID (`You can only check your own subscription.`), or the caller may not call the route or read the asset."
                     content:
                         application/json:
                             schema:
@@ -4824,7 +4825,10 @@ paths:
                         whose workflow was deployed from different pipeline settings redeploys it first
                         and starts on the published state machine version built from the current ones;
                         this is returned when that redeploy fails or a pipeline changed again during it.
-                        Retryable; the message carries any reason.
+                        Retryable; the message carries any reason. A fileUpload trigger launch refused
+                        this way is recorded as a SKIPPED execution with skipScope deployment once its
+                        input checks pass; a launch that fails one of them gets that check's response
+                        and is not recorded.
                     content:
                         application/json:
                             schema:
@@ -6597,7 +6601,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/metadataSchemaOperationResponse"
                 "400":
-                    description: Invalid parameters, validation error, or database does not exist.
+                    description: Invalid parameters, validation error, database does not exist, or a schema of the same database and entity type already carries the name.
                     content:
                         application/json:
                             schema:
@@ -6633,7 +6637,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/metadataSchemaOperationResponse"
                 "400":
-                    description: Invalid parameters or validation error.
+                    description: Invalid parameters, validation error, or a new schemaName that another schema of the same database and entity type already carries.
                     content:
                         application/json:
                             schema:
@@ -7416,7 +7420,8 @@ Several triggers of one type are supported: address each with its own key ('<typ
               - DefaultCognitoAuthorizer: []
     /subscriptions:
         get:
-            summary: "List all subscriptions."
+            summary: "List the caller's subscriptions."
+            description: "Returns only the subscriptions whose subscribers include the caller, for every caller, administrators included. Each returned subscription carries `subscribers` with the caller's own user ID as its one entry, and is returned only when the caller has GET on its asset."
             responses:
                 "200":
                     description: OK
@@ -7457,24 +7462,11 @@ Several triggers of one type are supported: address each with its own key ('<typ
             security:
               - DefaultCognitoAuthorizer: []
         delete:
-            summary: "Delete specified subscription."
-            requestBody:
-                required: true
-                content:
-                    application/json:
-                        schema:
-                            $ref: "#/components/schemas/subscription"
+            summary: "Delete a subscription (refused for every caller)."
+            description: "Refused for every caller, administrators included. A caller the route allows receives 403 with `Subscriber lists cannot be edited or deleted. Each user subscribes and unsubscribes themselves.`, whatever the request body holds; the body is not read. To remove your own entry, call DELETE /unsubscribe."
             responses:
-                "200":
-                    description: OK
-                "400":
-                    description: Invalid parameters.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/error'
                 "403":
-                    description: Action not allowed or not authorized.
+                    description: "Refused for every caller (`Subscriber lists cannot be edited or deleted. Each user subscribes and unsubscribes themselves.`), or the caller may not call the route."
                     content:
                         application/json:
                             schema:
@@ -7488,7 +7480,8 @@ Several triggers of one type are supported: address each with its own key ('<typ
             security:
               - DefaultCognitoAuthorizer: []
         post:
-            summary: "Create subscriptions."
+            summary: "Subscribe the caller to an asset."
+            description: "Subscribes the caller to the version change events of the asset that databaseId and entityId name. `subscribers` holds exactly one value, the caller's own user ID, for every caller, administrators included: more than one value returns 400 with `Exactly one subscriber is accepted: your own user ID.`, and a value that is not the caller's user ID returns 403 with `You can only subscribe or unsubscribe your own user ID.` The caller needs the route and GET on the asset. The address subscribed is the caller's profile email, or the user ID itself when the profile email is blank and the user ID is email-shaped. Amazon SNS sends a confirmation request to each new address."
             requestBody:
                 required: true
                 content:
@@ -7499,13 +7492,19 @@ Several triggers of one type are supported: address each with its own key ('<typ
                 "200":
                     description: OK
                 "400":
-                    description: Invalid parameters.
+                    description: "Invalid parameters, more than one subscriber (`Exactly one subscriber is accepted: your own user ID.`), the caller is already subscribed, or the caller has no valid email."
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Action not allowed or not authorized.
+                    description: "The subscriber is not the caller's own user ID (`You can only subscribe or unsubscribe your own user ID.`), or the caller may not call the route or read the asset."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "404":
+                    description: Asset not found.
                     content:
                         application/json:
                             schema:
@@ -7518,25 +7517,12 @@ Several triggers of one type are supported: address each with its own key ('<typ
                                 $ref: '#/components/schemas/error'
             security:
               - DefaultCognitoAuthorizer: []
-        put: 
-            summary: "Update subscriptions."
-            requestBody:
-                required: true
-                content:
-                    application/json:
-                        schema:
-                            $ref: "#/components/schemas/subscription"
+        put:
+            summary: "Update a subscription (refused for every caller)."
+            description: "Refused for every caller, administrators included. A caller the route allows receives 403 with `Subscriber lists cannot be edited or deleted. Each user subscribes and unsubscribes themselves.`, whatever the request body holds; the body is not read. Each user subscribes with POST /subscriptions and unsubscribes with DELETE /unsubscribe."
             responses:
-                "200":
-                    description: OK
-                "400":
-                    description: Invalid parameters.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/error'
                 "403":
-                    description: Action not allowed or not authorized.
+                    description: "Refused for every caller (`Subscriber lists cannot be edited or deleted. Each user subscribes and unsubscribes themselves.`), or the caller may not call the route."
                     content:
                         application/json:
                             schema:
@@ -7916,19 +7902,31 @@ Several triggers of one type are supported: address each with its own key ('<typ
               - DefaultCognitoAuthorizer: []
     /unsubscribe:
         delete:
-            summary: "Unsubscribe."
-            description: "eventName (object regex), entityName (object regex), databaseId (ID regex), entityId (asset ID regex), and the list of subscribers (email array regex) are required fields"
+            summary: "Unsubscribe the caller from an asset."
+            description: "eventName (object regex), entityName (object regex), databaseId (ID regex), entityId (asset ID regex), and subscribers (one user ID) are required fields. Removes the caller's own entry from the subscription of the asset that databaseId and entityId name, and releases the caller's address on the asset's Amazon SNS topic; other subscribers stay, and an address another entry still resolves to stays on the topic. `subscribers` holds exactly one value, the caller's own user ID, for every caller, administrators included: more than one value returns 400 with `Exactly one subscriber is accepted: your own user ID.`, and a value that is not the caller's user ID returns 403 with `You can only subscribe or unsubscribe your own user ID.` The caller needs the route and GET on the asset."
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/subscription"
             responses:
                 "200":
                     description: OK
                 "400":
-                    description: Invalid parameters.
+                    description: "Invalid parameters, more than one subscriber (`Exactly one subscriber is accepted: your own user ID.`), or no subscription exists for the asset."
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Action not allowed or not authorized.
+                    description: "The subscriber is not the caller's own user ID (`You can only subscribe or unsubscribe your own user ID.`), or the caller may not call the route or read the asset."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "404":
+                    description: Asset not found.
                     content:
                         application/json:
                             schema:
@@ -13464,7 +13462,7 @@ components:
             type: object
             properties:
                 userId:
-                    $ref: "#/components/schemas/email_pattern_regex"
+                    $ref: "#/components/schemas/userid_regex"
                 databaseId:
                     $ref: "#/components/schemas/id_regex"
                 assetId:
@@ -16160,14 +16158,14 @@ components:
                         output content appears on the list; read it with the detail routes.
                 skippedLaunchCount:
                     type: integer
-                    description: "SKIPPED records only: how many fileUpload trigger launches the blocking execution refused. Absent on every other row."
+                    description: "SKIPPED records only: how many fileUpload trigger launches the record counts (refused by the blocking execution, or refused because the workflow's state machine could not be brought up to date). Absent on every other row."
                 skipScope:
                     type: string
-                    enum: [asset, assetFile, assetFileVersion]
-                    description: "SKIPPED records only: the lock scope (perAsset, perInputFile or perInputFileVersion restriction)."
+                    enum: [asset, assetFile, assetFileVersion, deployment]
+                    description: "SKIPPED records only: the lock scope (perAsset, perInputFile or perInputFileVersion restriction), or deployment for launches refused with 409 because the workflow's state machine could not be brought up to date."
                 skipReason:
                     type: string
-                    description: "SKIPPED records only: the fixed message the refused launch was answered with, naming only the scope."
+                    description: "SKIPPED records only: the message the refused launch was answered with. For a lock scope it is the fixed message naming only the scope; for deployment it is the 409 message, which carries the redeploy's reason."
         executionDetails:
             type: object
             description: >-
@@ -16292,13 +16290,14 @@ components:
                 filesTruncated is true when some are not listed here or were not recorded).
                 blockingExecutionId, the execution that held the lock, is present only when the caller
                 passes the details read check on that execution; it is omitted alike for an execution
-                the caller cannot read and one that no longer exists.
+                the caller cannot read and one that no longer exists, and is never present for scope
+                deployment, which has no blocking execution.
             properties:
                 reason:
                     type: string
                 scope:
                     type: string
-                    enum: [asset, assetFile, assetFileVersion]
+                    enum: [asset, assetFile, assetFileVersion, deployment]
                 count:
                     type: integer
                 firstSkippedDate:
@@ -18076,8 +18075,11 @@ components:
             maxLength: 256
         subscribers:
             type: array
+            description: "Exactly one entry, the caller's own user ID."
+            minItems: 1
+            maxItems: 1
             items:
-                $ref: "#/components/schemas/email_pattern_regex"
+                $ref: "#/components/schemas/userid_regex"
         subscription:
             type: object
             properties:
@@ -19399,7 +19401,7 @@ components:
                 revertMetadata:
                     type: boolean
                     default: false
-                    description: "Whether to revert metadata and attributes to the target version state. When true, deletes all current metadata/attributes and restores from the target version."
+                    description: "Whether to revert metadata and attributes to the target version state. When true, replaces the asset-level metadata and the metadata/attributes of the files the revert restores with the target version's; other files keep theirs."
         
         bucket:
             type: object

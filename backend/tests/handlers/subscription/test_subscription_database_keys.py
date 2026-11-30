@@ -16,6 +16,9 @@ moto SNS, with two same-id assets in databases A and B:
 * a caller refused on database B gets the same 403 for an asset that exists there and one that does
   not, on every route, and the Tier 2 object carries database B;
 * `databaseId` is required and validated on every write and on the check.
+
+Each route acts for the caller only (tests/handlers/subscription/test_subscription_caller_only.py), so
+a test that subscribes or lists as another user switches the caller with `_as`.
 """
 
 import json
@@ -38,6 +41,15 @@ SHARED_ID = "xshared-asset"
 MISSING_ID = "xmissing-asset-4c1d"
 EVENT = "Asset Version Change"
 ALICE, BOB = "alice@example.com", "bob@example.com"
+
+
+class _Caller:
+    user_id = ALICE
+
+
+def _as(user_id):
+    """Make `user_id` the caller of the requests that follow."""
+    _Caller.user_id = user_id
 
 
 class _Enforcer:
@@ -89,10 +101,11 @@ def aws(monkeypatch):
 
         _Enforcer.allowed = {DB_A, DB_B}
         _Enforcer.objects = []
+        _as(ALICE)
         for module in (svc, check_svc, unsub_svc):
             monkeypatch.setattr(module, "dynamodb", resource)
             monkeypatch.setattr(module, "subscription_table_name", SUBSCRIPTIONS)
-            monkeypatch.setattr(module, "request_to_claims", lambda event: {"tokens": [ALICE]})
+            monkeypatch.setattr(module, "request_to_claims", lambda event: {"tokens": [_Caller.user_id]})
             monkeypatch.setattr(module, "CasbinEnforcer", _Enforcer)
             monkeypatch.setattr(module, "get_asset_object_from_id", lookup)
             # raising=False: the stand-in is installed whether or not the module imported the helper
@@ -103,8 +116,9 @@ def aws(monkeypatch):
             monkeypatch.setattr(module, "dynamodb_client", client)
             monkeypatch.setattr(module, "sns_client", sns)
             monkeypatch.setattr(module, "asset_table_name", ASSETS)
-        monkeypatch.setattr(svc, "user_table_name", USERS)
-        monkeypatch.setattr(svc, "batch_get_items", real_dynamodb.batch_get_items, raising=False)
+        for module in (svc, unsub_svc):
+            monkeypatch.setattr(module, "user_table_name", USERS, raising=False)
+            monkeypatch.setattr(module, "batch_get_items", real_dynamodb.batch_get_items, raising=False)
         monkeypatch.setattr(svc, "validate_pagination_info", lambda params: None)
         yield {"resource": resource, "assets": assets, "sns": sns,
                "subscriptions": resource.Table(SUBSCRIPTIONS)}
@@ -124,7 +138,12 @@ def _event(method, path, body=None, query=None):
 
 
 def _subscribe(database_id=DB_A, subscribers=(ALICE,)):
-    return svc.lambda_handler(_event("POST", "/subscriptions", _body(database_id, subscribers=subscribers)), None)
+    _as(subscribers[0])
+    try:
+        return svc.lambda_handler(_event("POST", "/subscriptions", _body(database_id, subscribers=subscribers)),
+                                  None)
+    finally:
+        _as(ALICE)
 
 
 def _check(database_id, user=ALICE, asset_id=SHARED_ID):
@@ -160,6 +179,7 @@ class TestOneDatabasesSubscriptionIsItsOwn:
         _subscribe(DB_A)
         assert _check(DB_A) == (200, "success")
         assert _check(DB_B) == (200, "Subscription doesn't exists.")
+        _as(BOB)
         assert _check(DB_A, user=BOB) == (200, "Subscription doesn't exists.")
 
     def test_two_databases_keep_separate_subscriber_lists(self, aws):
@@ -179,32 +199,25 @@ class TestOneDatabasesSubscriptionIsItsOwn:
         assert _row(aws, DB_A)["subscribers"] == []
         assert _row(aws, DB_B)["subscribers"] == [ALICE]
 
-    def test_update_and_delete_act_on_the_named_database_only(self, aws):
+    def test_update_and_delete_leave_both_databases_rows_alone(self, aws):
         _subscribe(DB_A, subscribers=(ALICE,))
         _subscribe(DB_B, subscribers=(ALICE,))
-        updated = svc.lambda_handler(_event("PUT", "/subscriptions", _body(DB_B, subscribers=(ALICE, BOB))), None)
-        assert updated["statusCode"] == 200
-        assert _row(aws, DB_B)["subscribers"] == [ALICE, BOB] and _row(aws, DB_A)["subscribers"] == [ALICE]
+        updated = svc.lambda_handler(_event("PUT", "/subscriptions", _body(DB_B)), None)
         deleted = svc.lambda_handler(_event("DELETE", "/subscriptions", _body(DB_B)), None)
-        assert deleted["statusCode"] == 200
-        assert _row(aws, DB_B) is None and _row(aws, DB_A)["subscribers"] == [ALICE]
-        assert "snsTopic" in aws["assets"].get_item(Key={"databaseId": DB_A, "assetId": SHARED_ID})["Item"]
-
-    def test_deleting_a_subscription_the_database_does_not_have_is_400(self, aws):
-        _subscribe(DB_A)
-        response = svc.lambda_handler(_event("DELETE", "/subscriptions", _body(DB_B)), None)
-        assert response["statusCode"] == 400
-        assert _row(aws, DB_A)["subscribers"] == [ALICE]
+        assert updated["statusCode"] == deleted["statusCode"] == 403
+        assert _row(aws, DB_B)["subscribers"] == [ALICE] and _row(aws, DB_A)["subscribers"] == [ALICE]
+        assert "snsTopic" in aws["assets"].get_item(Key={"databaseId": DB_B, "assetId": SHARED_ID})["Item"]
 
 
 @pytest.mark.unit
 class TestTheListing:
     def test_rows_list_with_their_databases(self, aws):
         _subscribe(DB_A)
+        _subscribe(DB_B)
         _subscribe(DB_B, subscribers=(BOB,))
         items = sorted(_list(aws), key=lambda item: item["databaseId"])
         assert [(i["databaseId"], i["entityId"], i["subscribers"], i["entityValue"]) for i in items] == [
-            (DB_A, SHARED_ID, [ALICE], f"{DB_A} asset"), (DB_B, SHARED_ID, [BOB], f"{DB_B} asset")]
+            (DB_A, SHARED_ID, [ALICE], f"{DB_A} asset"), (DB_B, SHARED_ID, [ALICE], f"{DB_B} asset")]
 
     def test_rows_the_caller_may_not_read_are_dropped(self, aws):
         _subscribe(DB_A)
@@ -231,10 +244,10 @@ class TestTheListing:
         assert sorted(i["databaseId"] for i in _list(aws)) == [DB_A, DB_B]
 
 
+# The routes that read the asset. PUT and DELETE /subscriptions are refused for every caller before
+# any of this (test_subscription_caller_only.py).
 ROUTES = [
     pytest.param(lambda body: svc.lambda_handler(_event("POST", "/subscriptions", body), None), id="create"),
-    pytest.param(lambda body: svc.lambda_handler(_event("PUT", "/subscriptions", body), None), id="update"),
-    pytest.param(lambda body: svc.lambda_handler(_event("DELETE", "/subscriptions", body), None), id="delete"),
     pytest.param(lambda body: unsub_svc.lambda_handler(_event("DELETE", "/unsubscribe", body), None),
                  id="unsubscribe"),
     pytest.param(lambda body: check_svc.lambda_handler(_event("POST", "/check-subscription", {

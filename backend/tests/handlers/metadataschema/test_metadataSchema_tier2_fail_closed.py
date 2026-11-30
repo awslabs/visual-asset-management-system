@@ -36,7 +36,7 @@ because "denied" alone is satisfied by a handler that denies everything.
 import json
 
 import pytest
-from unittest.mock import MagicMock, patch
+from unittest.mock import DEFAULT, MagicMock, patch
 
 from backend.backend.handlers.metadataschema import metadataSchemaService as svc
 
@@ -152,6 +152,9 @@ def schema_table():
     """The module-level table, replaced for the duration of one test."""
     table = MagicMock()
     table.query.return_value = {"Items": [_stored_schema()]}
+    # The name-uniqueness check reads the database + entity type index, where no other schema
+    # carries the name; every other query answers the stored schema.
+    table.query.side_effect = lambda **kw: {"Items": []} if kw.get("IndexName") else DEFAULT
     with patch.object(svc, "metadata_schema_table", table):
         yield table
 
