@@ -1038,7 +1038,7 @@ def get_file_info(
     include_archived: bool = False,
 ) -> results.FileInfo:
     """Use to read one file by file_key: size, contentType, lastModified, isArchived, primaryType,
-    previewFile. include_versions adds its versions; include_archived finds an archived asset's file."""
+    previewFile, changeSource. include_versions adds its versions; include_archived finds an archived asset's file."""
     params: Dict[str, Any] = {
         "filePath": file_key,
         "includeVersions": "true" if include_versions else "false",
