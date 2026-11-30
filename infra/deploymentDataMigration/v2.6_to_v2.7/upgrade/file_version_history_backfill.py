@@ -16,8 +16,16 @@ folders are left out) and, for each one without a row:
 
 -   a version: one HeadObject of that version, then a row from its own metadata (``vams-changesource`` and the
     provenance keys); a version without ``vams-changesource`` was written straight to Amazon S3: ``direct``.
--   a delete marker: a ``direct`` row (a marker carries no metadata; VAMS has written the row of the markers it
-    makes since the history table exists).
+-   a delete marker: a marker carries no metadata. Before this fix VAMS recorded the markers of its file and asset
+    archives, but not the marker a move or rename leaves at the source (of the file and of each preview file
+    that moves with it), the markers of the preview files an archive archives with their file, or the marker of
+    a preview companion an upload or a workflow output replaced. The step attributes a move or rename source
+    marker when the data names it deterministically: a version of another key of the same asset whose change
+    source is ``fileMove`` or ``fileRename`` names this asset, this file's path and a version of this file as
+    its copy source (``vams-changeassetidfrom``, ``vams-changedatabaseidfrom``, ``vams-changeassetfilepathfrom``,
+    ``vams-changeassetfileversionfrom``), and the marker is the entry right after that version in the file's
+    history. Such a marker gets that change source and the copying user. Every other marker, the preview files
+    a move carried included (their copies are not stamped with the move), is recorded as ``direct``.
 
 A row is written with a conditional PutItem (``attribute_not_exists``), so a row that exists, or one bucket sync
 writes while the step runs, is never replaced, and a repeat writes nothing. A dry run (the default) writes
@@ -64,15 +72,20 @@ RESERVED_S3_PREFIX_FOLDERS = frozenset({
     'pipeline', 'pipelines', 'preview', 'previews', 'temp-upload', 'temp-uploads', 'workspace', 'workspaces'})
 # The file version history table's index of one asset's rows (storageBuilder-nestedStack.ts).
 HISTORY_BY_ASSET_INDEX = 'DatabaseIdAssetIdIndex'
+# Mirrors common.s3MetadataKeys: the change sources whose copy leaves a delete marker at the source.
+MOVE_CHANGE_SOURCES = frozenset({'fileMove', 'fileRename'})
 # How a row this step wrote was found, in the row's resolvedBy (bucket sync writes fastPath, import, ...).
 RESOLVED_BY_BACKFILL = 'upgradeBackfill'
 
 PAGE_SIZE = 100
 _GONE_CODES = ('404', 'NoSuchKey', 'NoSuchVersion', 'NotFound', '405', 'MethodNotAllowed')
 _SERIALIZER = TypeSerializer()
+_EPOCH = datetime.min.replace(tzinfo=timezone.utc)
 
 COUNTERS = ('assets-scanned', 'assets-without-registration', 'versions', 'delete-markers', 'already-recorded',
-            'would-write', 'written', 'held-by-another-asset', 'ambiguous-owner', 'gone', 'errors')
+            'would-write', 'written', 'moves-attributed', 'held-by-another-asset', 'ambiguous-owner', 'gone',
+            'errors')
+_ASSET_COUNTERS = COUNTERS[2:]
 
 
 #######################
@@ -124,13 +137,51 @@ def is_system_key(key: str) -> bool:
     return any(part in RESERVED_S3_PREFIX_FOLDERS for part in key.split('/'))
 
 
-def recorded_versions(dynamodb_client, table: str, database_id: str, asset_id: str) -> set:
-    """(filePath, versionId) of every history row of one asset."""
+_MOVE_FIELDS = ('changeSource', 'changeUserId', 'changeAssetIdFrom', 'changeDatabaseIdFrom',
+                'changeAssetFilePathFrom', 'changeAssetFileVersionFrom')
+
+
+def recorded_versions(dynamodb_client, table: str, database_id: str, asset_id: str) -> Dict[Tuple[str, str], Dict]:
+    """Every history row of one asset by (filePath, versionId), with the change fields a move's copy names."""
     rows = file_to_folder._paginate(
         dynamodb_client.query, TableName=table, IndexName=HISTORY_BY_ASSET_INDEX,
         KeyConditionExpression='#k = :v', ExpressionAttributeNames={'#k': 'databaseId:assetId'},
         ExpressionAttributeValues={':v': {'S': f"{database_id}:{asset_id}"}})
-    return {(_plain(row.get('filePath')), _plain(row.get('versionId'))) for row in rows}
+    return {(_plain(row.get('filePath')), _plain(row.get('versionId'))): {f: _plain(row.get(f)) for f in _MOVE_FIELDS}
+            for row in rows}
+
+
+def move_source(fields: Dict, database_id: str, asset_id: str) -> Optional[Tuple[str, str, str, str]]:
+    """``(source path, source version id, change source, user)`` when a version's change fields say a move or rename
+    of a file of this asset copied it, else None."""
+    if (fields.get('changeSource') in MOVE_CHANGE_SOURCES and fields.get('changeAssetIdFrom') == asset_id
+            and fields.get('changeDatabaseIdFrom') == database_id and fields.get('changeAssetFilePathFrom')
+            and fields.get('changeAssetFileVersionFrom')):
+        return (fields['changeAssetFilePathFrom'], fields['changeAssetFileVersionFrom'], fields['changeSource'],
+                fields.get('changeUserId') or '')
+    return None
+
+
+def marker_after(entries: List[Dict], version_id: str) -> Optional[str]:
+    """The version id of the delete marker that is the entry right after version ``version_id`` in one key's
+    history (``exact_versions``), oldest first, or None when that entry is not a marker or the version is not
+    there. Amazon S3 lists a key's versions and its markers each newest first, so each list keeps that order (two
+    entries can share a time) and the two are merged by time; a version and a marker with one time put the
+    version first, as a move writes them."""
+    versions = [e for e in entries if not e['Marker']][::-1]
+    markers = [e for e in entries if e['Marker']][::-1]
+    ordered = []
+    while versions or markers:
+        if markers and (not versions or (markers[0].get('LastModified') or _EPOCH)
+                        < (versions[0].get('LastModified') or _EPOCH)):
+            ordered.append(markers.pop(0))
+        else:
+            ordered.append(versions.pop(0))
+    for index, entry in enumerate(ordered):
+        if not entry['Marker'] and entry.get('VersionId') == version_id:
+            following = ordered[index + 1] if index + 1 < len(ordered) else None
+            return following.get('VersionId') if following and following['Marker'] else None
+    return None
 
 
 #######################
@@ -197,7 +248,12 @@ def backfill_asset(dynamodb_client, s3_client, cfg: Dict, row: Dict,
                    registrations: Dict[str, Tuple[str, str]],
                    locations: Dict[str, file_to_folder.BucketLocations],
                    dry_run: bool, counts: Dict[str, int]) -> Dict:
-    """Record the versions and markers of one asset that have no history row. Returns its report line."""
+    """Record the versions and markers of one asset that have no history row. Returns its report line.
+
+    One listing of the asset's location: each row-less version is read and recorded as it is listed, and the
+    row-less markers are kept until every version is known, so a move or rename that left a marker can be found
+    from the copy's row or metadata (``move_source``). A key whose history cannot be read for that keeps its
+    markers unrecorded (``errors``) rather than recording them as direct."""
     database_id = file_to_folder._s(row, 'databaseId')
     asset_id = file_to_folder._s(row, 'assetId')
     live_database_id = file_to_folder._live_database_id(database_id)
@@ -209,10 +265,31 @@ def backfill_asset(dynamodb_client, s3_client, cfg: Dict, row: Dict,
         line['outcome'] = 'no-registration-or-location'
         return line
     line.update({'bucket': bucket, 'location': location})
-    found = {name: 0 for name in ('versions', 'delete-markers', 'already-recorded', 'would-write', 'written',
-                                  'held-by-another-asset', 'ambiguous-owner', 'gone', 'errors')}
-    recorded = recorded_versions(dynamodb_client, cfg['asset_file_version_history_storage_table_name'],
-                                 live_database_id, asset_id)
+    table = cfg['asset_file_version_history_storage_table_name']
+    found = {name: 0 for name in _ASSET_COUNTERS}
+    recorded = recorded_versions(dynamodb_client, table, live_database_id, asset_id)
+    # (source object key, source version id) -> (change source, user) of each move or rename copy of this asset
+    moves: Dict[Tuple[str, str], Tuple[str, str]] = {}
+
+    def note_move(fields: Dict, copy_key: str) -> None:
+        source = move_source(fields, live_database_id, asset_id)
+        if source:
+            source_key = file_to_folder.object_key_for(location, source[0])
+            if source_key and source_key != copy_key:
+                moves[(source_key, source[1])] = (source[2], source[3])
+
+    for (path, _vid), fields in recorded.items():
+        note_move(fields, file_to_folder.object_key_for(location, path) or '')
+
+    def record(file_path: str, entry: Dict, fields: Dict, head: Optional[Dict] = None) -> None:
+        if dry_run:
+            found['would-write'] += 1
+        elif put_row(dynamodb_client, table, history_row(live_database_id, asset_id, file_path, entry, fields, head)):
+            found['written'] += 1
+        else:
+            found['already-recorded'] += 1
+
+    pending_markers = []  # (key, file path, entry) of each row-less marker
     for entry in file_to_folder.list_versions(s3_client, bucket, location):
         key = entry.get('Key', '')
         if key.endswith('/') or not file_to_folder.contains(location, key) or is_system_key(key):
@@ -233,33 +310,60 @@ def backfill_asset(dynamodb_client, s3_client, cfg: Dict, row: Dict,
         if (file_path, version_id) in recorded:
             found['already-recorded'] += 1
             continue
+        if entry['Marker']:
+            pending_markers.append((key, file_path, entry))
+            continue
+        head_kwargs = {'Bucket': bucket, 'Key': key}
+        if version_id != 'null':
+            head_kwargs['VersionId'] = version_id
         try:
-            head = None
-            if entry['Marker']:
-                fields = {'changeSource': CHANGE_SOURCE_DIRECT}
-            else:
-                head_kwargs = {'Bucket': bucket, 'Key': key}
-                if version_id != 'null':
-                    head_kwargs['VersionId'] = version_id
-                try:
-                    head = s3_client.head_object(**head_kwargs)
-                except ClientError as e:
-                    if file_to_folder._error_code(e) in _GONE_CODES:
-                        found['gone'] += 1
-                        continue
-                    raise
-                fields = change_fields(head.get('Metadata'))
-            if dry_run:
-                found['would-write'] += 1
-                continue
-            if put_row(dynamodb_client, cfg['asset_file_version_history_storage_table_name'],
-                       history_row(live_database_id, asset_id, file_path, entry, fields, head)):
-                found['written'] += 1
-            else:
-                found['already-recorded'] += 1
+            try:
+                head = s3_client.head_object(**head_kwargs)
+            except ClientError as e:
+                if file_to_folder._error_code(e) in _GONE_CODES:
+                    found['gone'] += 1
+                    continue
+                raise
+            fields = change_fields(head.get('Metadata'))
+            note_move(fields, key)
+            record(file_path, entry, fields, head)
         except ClientError as e:
             found['errors'] += 1
             logger.error(f"{STEP}: {live_database_id}/{asset_id} {key} version {version_id}: "
+                         f"{file_to_folder._error_code(e)}")
+
+    # The marker right after each copied source version, for the keys that have a row-less marker
+    attributed: Dict[Tuple[str, str], Tuple[str, str]] = {}
+    unreadable_keys = set()
+    marker_keys = {key for key, _path, _entry in pending_markers}
+    for source_key in sorted({k for k, _v in moves if k in marker_keys}):
+        try:
+            history = file_to_folder.exact_versions(s3_client, bucket, source_key)
+        except ClientError as e:
+            unreadable_keys.add(source_key)
+            logger.error(f"{STEP}: {live_database_id}/{asset_id} {source_key}: its history could not be read to "
+                         f"attribute a move ({file_to_folder._error_code(e)}); its markers are left unrecorded")
+            continue
+        for (key, source_version), move in moves.items():
+            if key == source_key:
+                marker_version = marker_after(history, source_version)
+                if marker_version:
+                    attributed[(key, marker_version)] = move
+
+    for key, file_path, entry in pending_markers:
+        if key in unreadable_keys:
+            found['errors'] += 1
+            continue
+        move = attributed.get((key, entry.get('VersionId') or 'null'))
+        fields = ({'changeSource': move[0], **({'changeUserId': move[1]} if move[1] else {})} if move
+                  else {'changeSource': CHANGE_SOURCE_DIRECT})
+        try:
+            record(file_path, entry, fields)
+            if move:
+                found['moves-attributed'] += 1
+        except ClientError as e:
+            found['errors'] += 1
+            logger.error(f"{STEP}: {live_database_id}/{asset_id} {key} marker {entry.get('VersionId')}: "
                          f"{file_to_folder._error_code(e)}")
     for name, value in found.items():
         counts[name] += value
@@ -336,6 +440,7 @@ def summary_lines(counts: Dict[str, int], dry_run: bool) -> List[str]:
              f"{counts['assets-without-registration']})",
              f"Versions: {counts['versions']}   Delete markers: {counts['delete-markers']}",
              f"Already recorded: {counts['already-recorded']}",
+             f"Delete markers attributed to a move or rename: {counts['moves-attributed']}",
              (f"Would write: {counts['would-write']}" if dry_run else f"Written: {counts['written']}"),
              f"Held by another asset: {counts['held-by-another-asset']}   Shared location (not recorded): "
              f"{counts['ambiguous-owner']}   Gone while read: {counts['gone']}",
