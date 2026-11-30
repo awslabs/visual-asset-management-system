@@ -347,7 +347,9 @@ DUPLICATE_SCHEMA_NAME_MESSAGE = (
 
 def _schema_name_in_use(database_id, entity_type, schema_name, exclude_schema_id=None):
     """Whether another schema of this database and entity type already carries `schema_name`
-    (exact, case-sensitive match on the trimmed name, like the other name checks). Reads the
+    (exact, case-sensitive match, like the other name checks). The request models trim the name
+    they pass in; a stored name is compared as stored, so a schema saved with surrounding spaces
+    before names were trimmed does not match its trimmed form. Reads the
     database + entity type index, so the cost follows the schemas of that one pairing.
     `exclude_schema_id` leaves a schema's own row out when it is being renamed.
 

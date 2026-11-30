@@ -5,7 +5,7 @@ title: Migrating custom pipelines from v2.6 to v2.7
 
 # Migrating custom pipelines from v2.6 to v2.7
 
-A custom or fork pipeline written for v2.6.7 keeps working on v2.7.0. This page lists the differences such a pipeline, a fork, or a script that drives executions can see, so you can check your code against each one. [Building custom pipelines](custom-pipelines.md) is the reference for the current contract; the deployment and data migration steps are in [Update the solution](../deployment/update-the-solution.md#v26-to-v27).
+Most custom pipelines written for v2.6.7 run unchanged; check yours against each difference below. This page lists the differences a custom pipeline, a fork, or a script that drives executions can see. [Building custom pipelines](custom-pipelines.md) is the reference for the current contract; the deployment and data migration steps are in [Update the solution](../deployment/update-the-solution.md#v26-to-v27).
 
 :::info[Who needs this]
 Authors of custom pipelines, maintainers of a fork, and anyone whose scripts or connectors read execution records. If every pipeline in your deployment is a VAMS built-in and nothing reads the executions API, nothing here applies.
