@@ -697,7 +697,9 @@ Keep all three out of `autoApprove`, and confirm a group abort with the user fir
 execution's group membership rather than selecting a group to re-run. It reads
 each input file at the version the original launch pinned (a `versionId` someone
 chose) and every other file at its current version; an execution recorded before
-versions were pinned re-runs every file on its current version.
+versions were pinned re-runs every file on its current version. A `SKIPPED`
+execution that holds more than one file is refused (`400`, nothing launched) when
+its workflow takes one input file per execution; run the files one at a time.
 `abort_execution` answers `message` "Execution aborted" only when it stopped the
 run; an execution that was not running answers a `message` that says so and
 names its status (`SUCCEEDED`, `FAILED`, `ABORTED` or `TIMED_OUT`, or `unknown`

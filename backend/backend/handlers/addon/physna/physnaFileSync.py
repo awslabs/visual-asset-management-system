@@ -34,7 +34,7 @@ from customLogging.logger import safeLogger
 from customLogging.auditLogging import audited_handler, current_audit_context, log_action
 from common.s3PathPatterns import RESERVED_S3_PREFIX_FOLDERS, EXCLUDED_FILE_PATH_PATTERNS
 from common.s3MetadataKeys import VAMS_CHANGE_SOURCE_METADATA_KEY, VAMS_CHANGE_SOURCE_RELOCATION_VALUES
-from common.assetLocations import object_key_for
+from common.assetLocations import object_key_for_path
 from common.fileAttribution import AMBIGUOUS, attribute_object, binding_of, stored_location
 from common.s3 import region_routing_s3_client
 from common.syncTracking import (
@@ -1013,8 +1013,10 @@ def _s3_object_still_exists(
     if not bucket_details or not bucket_details.get("bucketName"):
         # Can't resolve the bucket — don't take destructive action on a guess.
         return None
-    s3_key = object_key_for(stored_location({**asset_details, "assetId": asset_id}, bucket_details),
-                            relative_path)
+    # The path is the one relative_path_in gives the key, so the key is that function's inverse, which drops
+    # exactly one leading slash: in the folder A1/, /x names A1/x and //x names A1//x, another file (#2128).
+    s3_key = object_key_for_path(stored_location({**asset_details, "assetId": asset_id}, bucket_details),
+                                 relative_path)
     if not s3_key:
         # The path names no single file of the asset; nothing in S3 answers for it.
         return False
@@ -1261,7 +1263,10 @@ def _handle_file_metadata_stream(record: Dict[str, Any]) -> bool:
     if not bucket_details or not bucket_details.get("bucketName"):
         return True
 
-    s3_key = object_key_for(stored_location({**asset_details, "assetId": asset_id}, bucket_details), relative)
+    # The record's path is relative_path_in's, so its key is that function's inverse (exactly one leading slash
+    # dropped): the metadata path reads the same key the S3 event path does (#2128).
+    s3_key = object_key_for_path(stored_location({**asset_details, "assetId": asset_id}, bucket_details),
+                                 relative)
     if not s3_key:
         return True
     bucket_name = bucket_details["bucketName"]

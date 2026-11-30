@@ -31,6 +31,7 @@ from common.workflows import subExecutionStages as ses
 from common.workflows import availableLogs as al
 from common.workflows import executionAccess as ea
 from common.workflows import executionLogCapture as elc
+from common.workflows import executionValidation as validation_rules
 from common.workflows import systemPipelines as sp
 from common import largeObjectCopy as loc
 from common.assetLocations import normalize_location, relative_path_in
@@ -6648,6 +6649,28 @@ def _reconstruct_execute_request(execution_id, main_item, config_row):
     return body
 
 
+def _skip_record_rerun_refusal(main_item, input_files):
+    """The 400 message for re-running a SKIPPED record whose files a single-file workflow cannot take
+    in one execution, else "".
+
+    A skip record collects the files of every launch it refused: repeated uploads into one asset land
+    on one `asset` or `deployment` record. Each of those launches carried one file, but a re-run
+    replays the record as one execution, which a workflow taking one input file per execution
+    (inputFileArity 'one', the default) refuses with its generic file-count message. Refusing up front
+    names the cause instead. Only the workflow's own arity is read: a first step whose template sets
+    'one' under a 'multi' workflow still gets the execute route's message naming that step. A record
+    whose workflow cannot be read is left to the execute route, which answers for it."""
+    if not er.is_skip_record(main_item) or len(input_files) < 2:
+        return ""
+    workflow = get_workflow_definition(main_item.get("workflowDatabaseId", ""),
+                                       main_item.get("workflowId", ""))
+    if not workflow or validation_rules._arity(workflow.get("systemConfig") or {}) != "one":
+        return ""
+    return (f"This skipped record holds {len(input_files)} input files, but its workflow takes one "
+            "input file per execution, so the record cannot be re-run as one execution. Run the "
+            "workflow on the files one at a time.")
+
+
 def rerun_execution(event, execution_id, request_model):
     """Reconstruct the execute request from the stored records and launch a NEW execution via the
     asset-less V2 execute handler (lambda cross-call). Re-validation of the caller's permissions on
@@ -6688,6 +6711,13 @@ def rerun_execution(event, execution_id, request_model):
 
     config_row = get_workflow_execution_configuration_row(execution_id)
     body = _reconstruct_execute_request(execution_id, main_item, config_row)
+    # Checked after the visibility and route checks, so the refusal reveals nothing to a caller who
+    # may not see the record or launch its workflow.
+    refusal = _skip_record_rerun_refusal(main_item, body["inputFiles"])
+    if refusal:
+        logger.info(f"Re-run refused for skip record {execution_id}: more files than one execution "
+                    f"of its workflow takes")
+        return validation_error(body={"message": refusal}, event=event)
     if request_model.executionGroupId:
         body["executionGroupId"] = request_model.executionGroupId
 

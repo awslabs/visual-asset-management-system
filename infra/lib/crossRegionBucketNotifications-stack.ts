@@ -210,7 +210,7 @@ export class CrossRegionBucketNotificationsStack extends cdk.Stack {
                 NagSuppressions.addResourceSuppressions(item, [
                     {
                         id: "AwsSolutions-L1",
-                        reason: "The lambda function is configured with the appropriate runtime version",
+                        reason: "The only function in this stack is the handler the CDK S3 bucket-notification construct generates, and CDK pins its runtime (a Python runtime that can trail the one VAMS builds on); VAMS cannot set it, and the stack holds no other function.",
                     },
                 ]);
             }
