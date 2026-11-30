@@ -294,3 +294,156 @@ class TestTheAssetVersionListingShowsTheSnapshotVersionsSource:
         assert (items["/a.glb"].changeSource, items["/a.glb"].changeUserId) == ("fileRevert", "dave")
         assert (items["/b.glb"].changeSource, items["/b.glb"].changeUserId) == ("direct", None)
         assert s3.version_heads == ["w1"]
+
+
+# --- A read that fails never becomes direct (#2151, in-dev D3) ------------------------------------------------
+
+_THROTTLED = ClientError({"Error": {"Code": "SlowDown", "Message": "Reduce your request rate"}}, "HeadObject")
+
+
+class _FailingS3(_S3):
+    """head_object of a version raises for the version ids in `failing`."""
+
+    def __init__(self, current, by_version, failing, archived=False):
+        super().__init__(current, by_version, archived=archived)
+        self.failing = set(failing)
+
+    def head_object(self, Bucket, Key, VersionId=None, **kwargs):
+        if VersionId in self.failing:
+            self.version_heads.append(VersionId)
+            raise _THROTTLED
+        return super().head_object(Bucket, Key, VersionId=VersionId, **kwargs)
+
+
+class _FailingHistory(_HistoryTable):
+    def query(self, **kwargs):
+        raise ClientError({"Error": {"Code": "ProvisionedThroughputExceededException", "Message": "x"}}, "Query")
+
+    def get_item(self, Key, **kwargs):
+        self.get_item_calls.append(Key)
+        raise ClientError({"Error": {"Code": "ProvisionedThroughputExceededException", "Message": "x"}}, "GetItem")
+
+
+@pytest.mark.unit
+class TestAReadErrorLeavesTheChangeSourceUnknown:
+    def test_a_version_whose_head_object_fails_has_no_change_source(self, monkeypatch):
+        s3 = _FailingS3({"VersionId": "v2", "Metadata": {"vams-changesource": "upload"}}, {"v1": {}}, failing={"v1"})
+        response, _ = _file_info(monkeypatch, [_row("v2", changeSource="upload")],
+                                 [_version("v2", latest=True), _version("v1")], s3, include_versions=True)
+
+        versions = {v.versionId: v for v in response.versions}
+        assert versions["v1"].changeSource is None
+        assert versions["v2"].changeSource == "upload"
+
+    def test_a_failed_history_query_leaves_every_version_and_marker_unknown(self, monkeypatch):
+        from backend.backend.handlers.assets import assetFiles as af
+
+        s3 = _S3({"VersionId": "v1", "Metadata": {}}, {"v1": {}})
+        entries = [_version("v1", latest=True), _marker("m1")]
+        _file_info(monkeypatch, [], entries, s3, include_versions=True)
+        monkeypatch.setattr(af, "asset_file_version_history_table", _FailingHistory([]))
+        s3.version_heads.clear()
+        response = af.get_file_info("db1", "x1", "/a.glb", True, CLAIMS)
+
+        assert {v.versionId: v.changeSource for v in response.versions} == {"v1": None, "m1": None}
+        assert response.changeSource is None  # the current version's row could not be read either
+        assert s3.version_heads == []  # nothing is read from Amazon S3 to stand in for the rows
+
+    def test_a_failed_row_read_leaves_the_current_version_unknown(self, monkeypatch):
+        from backend.backend.handlers.assets import assetFiles as af
+
+        s3 = _S3({"VersionId": "v1", "Metadata": {}}, {})
+        _file_info(monkeypatch, [], [_version("v1", latest=True)], s3, include_versions=False)
+        monkeypatch.setattr(af, "asset_file_version_history_table", _FailingHistory([]))
+        response = af.get_file_info("db1", "x1", "/a.glb", False, CLAIMS)
+
+        assert response.changeSource is None
+
+    def test_a_listed_file_whose_head_object_fails_has_no_change_source(self, monkeypatch):
+        from backend.backend.handlers.assets import assetFiles as af
+
+        s3 = MagicMock()
+        s3.list_objects_v2.return_value = {"Contents": [_object("proj/x1/a.bin")]}
+        s3.head_object.side_effect = _THROTTLED
+        monkeypatch.setattr(af, "s3_client", s3)
+        result = af.list_s3_objects_with_archive_status(BUCKET, BASE_KEY, {}, include_archived=False,
+                                                        basic_mode=False, history_owner=("db1", "x1"))
+
+        assert result["items"][0].get("changeSource") is None
+
+    @pytest.mark.parametrize("failure", ["raises", "unprocessed"])
+    def test_archived_items_whose_rows_cannot_be_read_have_no_change_source(self, monkeypatch, failure):
+        from backend.backend.handlers.assets import assetFiles as af
+
+        markers = [{"Key": "proj/x1/arch.bin", "VersionId": "m-arch", "IsLatest": True,
+                    "LastModified": datetime(2026, 11, 30)}]
+        items, _, resource, _ = _listing(monkeypatch, [], [], {},
+                                         version_pages=[{"DeleteMarkers": markers, "Versions": []}],
+                                         include_archived=True)
+        assert items["proj/x1/arch.bin"]["changeSource"] == "direct"  # the lookup succeeded and found none
+
+        class _Unreadable:
+            def batch_get_item(self, RequestItems):
+                if failure == "raises":
+                    raise ClientError({"Error": {"Code": "InternalServerError", "Message": "x"}}, "BatchGetItem")
+                return {"Responses": {HISTORY_TABLE: []}, "UnprocessedKeys": RequestItems}
+
+        monkeypatch.setattr(af, "dynamodb", _Unreadable())
+        result = af.list_s3_objects_with_archive_status(BUCKET, BASE_KEY, {}, include_archived=True,
+                                                        basic_mode=False, history_owner=("db1", "x1"))
+        assert result["items"][0]["changeSource"] is None
+
+
+def _snapshot_listing(monkeypatch, snapshot, listed, rows, s3, deleted=()):
+    from backend.backend.handlers.assets import assetFiles as af
+    from backend.backend.models.assetsV3 import ListAssetFilesRequestModel
+
+    monkeypatch.setattr(af, "validate_asset_version_exists", lambda *a, **kw: None)
+    monkeypatch.setattr(af, "get_asset_file_versions", lambda *a, **kw: {"files": snapshot})
+    monkeypatch.setattr(af, "nested_locations_for", lambda *a, **kw: None)
+    monkeypatch.setattr(af, "list_s3_objects_with_archive_status", lambda *a, **kw: {"items": listed})
+    monkeypatch.setattr(af, "s3_client", s3)
+    monkeypatch.setattr(af, "asset_file_version_history_table_name", HISTORY_TABLE)
+    monkeypatch.setattr(af, "dynamodb", _DynamoResource(rows))
+    response = af.list_asset_files_from_version("db1", "x1", {"assetId": "x1"}, BUCKET, BASE_KEY,
+                                                ListAssetFilesRequestModel(assetVersionId="2", basic=False))
+    return {item.relativePath: item for item in response.items}
+
+
+class _SnapshotS3(_S3):
+    """The snapshot listing's S3: version heads, and an empty version listing for a deleted file."""
+
+    def list_object_versions(self, **kwargs):
+        return {"Versions": [], "DeleteMarkers": []}
+
+
+def _listed(name, version_id, **fields):
+    return {"fileName": name, "key": f"proj/x1/{name}", "relativePath": f"/{name}", "isFolder": False, "size": 4,
+            "dateCreatedCurrentVersion": "2026-11-30T12:00:00", "versionId": version_id, "isArchived": False,
+            **fields}
+
+
+@pytest.mark.unit
+class TestTheSnapshotListingReadsEachVersionOnceAndOnlyWhenItExists:
+    def test_a_permanently_deleted_file_is_not_read_and_has_no_change_source(self, monkeypatch):
+        s3 = _SnapshotS3({}, {})
+        items = _snapshot_listing(monkeypatch, [
+            {"relativeKey": "gone.glb", "versionId": "g1", "size": 4, "lastModified": "2026-11-30T10:00:00"}],
+            [], [], s3)
+
+        assert items["/gone.glb"].isPermanentlyDeleted is True
+        assert items["/gone.glb"].changeSource is None
+        assert s3.version_heads == []
+
+    def test_the_current_version_the_listing_read_is_not_read_again(self, monkeypatch):
+        """D4: a snapshot that holds a file's current version reuses the fields the listing read."""
+        s3 = _SnapshotS3({}, {"v-old": {"vams-changesource": "upload", "vams-changeuserid": "alice"}})
+        items = _snapshot_listing(monkeypatch, [
+            {"relativeKey": "a.glb", "versionId": "v-cur", "size": 4, "lastModified": "2026-11-30T10:00:00"},
+            {"relativeKey": "b.glb", "versionId": "v-old", "size": 4, "lastModified": "2026-11-30T10:00:00"},
+        ], [_listed("a.glb", "v-cur", changeSource="direct"),
+            _listed("b.glb", "v-new", changeSource="workflowExecution")], [], s3)
+
+        assert items["/a.glb"].changeSource == "direct"
+        assert (items["/b.glb"].changeSource, items["/b.glb"].changeUserId) == ("upload", "alice")
+        assert s3.version_heads == ["v-old"]

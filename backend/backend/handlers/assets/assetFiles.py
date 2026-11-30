@@ -8,7 +8,7 @@ import re
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 from common.timestamps import utc_now
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 from botocore.config import Config
@@ -237,8 +237,8 @@ def query_asset_version_history_map(database_id, asset_id):
     """Fetch all change-history records for an asset, keyed by (filePath, versionId).
 
     Single bulk read on the DatabaseIdAssetIdIndex GSI so per-version enrichment is
-    an in-memory lookup (no N+1). Returns {} if the table is unconfigured or empty.
-    Best-effort: never raises.
+    an in-memory lookup (no N+1). Returns {} if the table is unconfigured or empty, and None when the read
+    fails, so no version is given a change source it was not read with (#2151). Best-effort: never raises.
     """
     if not asset_file_version_history_table:
         return {}
@@ -258,12 +258,17 @@ def query_asset_version_history_map(database_id, asset_id):
                 break
     except Exception as e:
         logger.exception(f"Failed querying version history for {database_id}:{asset_id}: {e}")
-        return {}
+        return None
     return result
 
 
+# get_version_history_row's answer when the row could not be read: neither a row nor "no row" (#2151).
+HISTORY_ROW_UNREADABLE = object()
+
+
 def get_version_history_row(database_id, asset_id, history_path, version_id):
-    """The change-history record of one (file, version), or None. Best-effort: never raises."""
+    """The change-history record of one (file, version), None when it has none, or HISTORY_ROW_UNREADABLE when the
+    read fails. Best-effort: never raises."""
     if not asset_file_version_history_table or not version_id:
         return None
     try:
@@ -273,14 +278,19 @@ def get_version_history_row(database_id, asset_id, history_path, version_id):
         }).get("Item")
     except Exception as e:
         logger.exception(f"Failed reading version history for {database_id}:{asset_id}: {e}")
-        return None
+        return HISTORY_ROW_UNREADABLE
 
 
 def apply_history_to_current_version(metadata, history_item):
     """Take the current version's provenance from its change-history record when it has one, as the version
     list does, so a file's info and its version list agree: a version the upgrade relocated shows the
     provenance of the version it was copied from and its relocatedBy, where the object metadata names only the
-    relocation. Without a record the object metadata stays."""
+    relocation. Without a record the object metadata stays. A record that could not be read
+    (HISTORY_ROW_UNREADABLE) leaves the fields unknown (None), never what the metadata or the rule would say."""
+    if history_item is HISTORY_ROW_UNREADABLE:
+        for col in CURRENT_CHANGE_COLUMNS:
+            metadata[col] = None
+        return metadata
     if not history_item:
         return metadata
     for col in CURRENT_CHANGE_COLUMNS:
@@ -309,17 +319,19 @@ def history_key(history_path, version_id):
 
 
 def get_version_history_rows(database_id, asset_id, keys):
-    """The change-history rows of the given (filePath, versionId) keys of one asset, keyed by them: one
-    BatchGetItem per VERSION_HISTORY_BATCH_GET_SIZE keys, never one read per version. Best-effort: a key whose
-    row cannot be read is left out (the version then shows the change source its metadata names)."""
-    rows = {}
+    """The change-history rows of the given (filePath, versionId) keys of one asset, keyed by them, and the set of
+    keys whose row could not be read (a failed batch, or keys still unprocessed after
+    VERSION_HISTORY_BATCH_GET_ATTEMPTS): one BatchGetItem per VERSION_HISTORY_BATCH_GET_SIZE keys, never one read
+    per version. Best-effort: never raises."""
+    rows, unread = {}, set()
     wanted = list(dict.fromkeys(history_key(path, vid) for path, vid in keys if path))
     if not asset_file_version_history_table_name or not wanted:
-        return rows
+        return rows, unread
     for start in range(0, len(wanted), VERSION_HISTORY_BATCH_GET_SIZE):
+        batch = wanted[start:start + VERSION_HISTORY_BATCH_GET_SIZE]
         request = {asset_file_version_history_table_name: {"Keys": [
             {"databaseId:assetId:filePath": f"{database_id}:{asset_id}:{path}", "versionId": vid}
-            for path, vid in wanted[start:start + VERSION_HISTORY_BATCH_GET_SIZE]]}}
+            for path, vid in batch]}}
         try:
             for _ in range(VERSION_HISTORY_BATCH_GET_ATTEMPTS):
                 response = dynamodb.batch_get_item(RequestItems=request)
@@ -328,55 +340,92 @@ def get_version_history_rows(database_id, asset_id, keys):
                 request = response.get("UnprocessedKeys") or {}
                 if not request:
                     break
+            prefix = f"{database_id}:{asset_id}:"
+            for left in (request.get(asset_file_version_history_table_name) or {}).get("Keys", []):
+                unread.add(history_key(str(left["databaseId:assetId:filePath"])[len(prefix):], left["versionId"]))
             if request:
                 logger.warning(f"Version history rows of {database_id}:{asset_id} left unread after "
                                f"{VERSION_HISTORY_BATCH_GET_ATTEMPTS} attempts")
         except Exception as e:
+            unread.update(batch)
             logger.warning(f"Failed reading version history rows of {database_id}:{asset_id}: {e}")
-    return rows
+    return rows, unread
 
 
 def version_metadata_change_fields(bucket, key, version_id):
-    """The change fields an object version's own user metadata names (one HeadObject of that version). A version
-    whose metadata cannot be read is treated as one without VAMS metadata: direct."""
+    """The change fields an object version's own user metadata names (one HeadObject of that version), or None
+    when the version cannot be read: its change source is then unknown, never direct (#2151)."""
     head_kwargs = {"Bucket": bucket, "Key": key}
     if version_id and version_id != "null":
         head_kwargs["VersionId"] = version_id
     try:
         metadata = s3_client.head_object(**head_kwargs).get("Metadata", {}) or {}
     except Exception as e:
-        logger.warning(f"Could not read the metadata of version {version_id} of {key}: {e}")
-        metadata = {}
+        logger.warning(f"Could not read the metadata of version {version_id} of {key}; its change source is "
+                       f"left unknown: {e}")
+        return None
     return change_fields_from_metadata(metadata)
 
 
-def fill_version_change_fields(bucket, entries, rows):
+class VersionEntry(NamedTuple):
+    """One file version or delete marker whose change fields fill_version_change_fields sets."""
+    target: Dict
+    key: str
+    history_path: str
+    version_id: Optional[str]
+    is_marker: bool
+    # The change fields already read from this version's own metadata, so it is not read again
+    known_fields: Optional[Dict] = None
+    # False for a version no longer in Amazon S3 (a permanently deleted snapshot file): it is not read
+    readable: bool = True
+
+
+def fill_version_change_fields(bucket, entries, rows, unread=frozenset()):
     """Give every file version or delete marker in `entries` its change fields, by one rule (#2151): its change-
     history row when it has one; else, for a version, the change source its own metadata names (one HeadObject of
-    that version, MAX_PARALLEL_S3_WORKERS at a time, only for versions without a row); else direct. A delete
-    marker carries no metadata, so one without a row is direct.
+    that version, MAX_PARALLEL_S3_WORKERS at a time, only for versions without a row and not already read); else
+    direct. A delete marker carries no metadata, so one whose row lookup found none is direct.
 
-    entries: (target dict, object key, history path, version id, is delete marker) per version.
-    rows: the change-history rows by history_key (query_asset_version_history_map or get_version_history_rows).
+    A read that fails never becomes direct: an entry whose row could not be read (rows None, or its key in
+    `unread`), a version whose HeadObject fails, and a version no longer in Amazon S3 without a row keep their
+    change fields None (unknown), and each is logged.
+
+    entries: VersionEntry per version or marker.
+    rows: the change-history rows by history_key (query_asset_version_history_map or get_version_history_rows),
+        or None when they could not be read.
+    unread: the history_key of each entry whose row could not be read.
     """
     needs_metadata = []
-    for target, key, history_path, version_id, is_marker in entries:
-        row = rows.get(history_key(history_path, version_id))
+    unknown = 0
+    for entry in entries:
+        target = entry.target
+        target.update({col: None for col in CHANGE_HISTORY_COLUMNS})
+        key = history_key(entry.history_path, entry.version_id)
+        if rows is None or key in unread:
+            unknown += 1
+            continue
+        row = rows.get(key)
         if row and row.get("changeSource"):
             for col in CHANGE_HISTORY_COLUMNS:
                 target[col] = row.get(col) or None
-        elif is_marker:
-            target.update({col: None for col in CHANGE_HISTORY_COLUMNS})
+        elif entry.is_marker:
             target["changeSource"] = VAMS_CHANGE_SOURCE_DIRECT
+        elif entry.known_fields is not None:
+            target.update(entry.known_fields)
+        elif not entry.readable:
+            unknown += 1
         else:
-            needs_metadata.append((target, key, version_id))
+            needs_metadata.append(entry)
+    if unknown:
+        logger.warning(f"{unknown} file version(s) of {bucket} keep no change source: their history row or object "
+                       "could not be read")
     if not needs_metadata:
         return
 
     def _fill(entry):
-        target, key, version_id = entry
-        target.update({col: None for col in CHANGE_HISTORY_COLUMNS})
-        target.update(version_metadata_change_fields(bucket, key, version_id))
+        fields = version_metadata_change_fields(bucket, entry.key, entry.version_id)
+        if fields is not None:
+            entry.target.update(fields)
 
     with ThreadPoolExecutor(max_workers=min(MAX_PARALLEL_S3_WORKERS, len(needs_metadata))) as executor:
         list(executor.map(_fill, needs_metadata))
@@ -1866,9 +1915,9 @@ def list_s3_objects_with_archive_status(bucket: str, prefix: str, query_params: 
                     logger.warning(f"Error getting version info for {item['key']}: {e}")
                     item['versionId'] = 'null'
                     item['primaryType'] = None
-                    if not is_folder:
-                        # Unreadable metadata is treated as none, as for a version without a row (#2151)
-                        item['changeSource'] = VAMS_CHANGE_SOURCE_DIRECT
+                    # The version could not be read, so its change source stays unknown, never direct (#2151)
+                    for col in CURRENT_CHANGE_COLUMNS:
+                        item[col] = None
                 return item
 
             max_workers = min(MAX_PARALLEL_S3_WORKERS, len(items_needing_enrichment))
@@ -1984,11 +2033,13 @@ def list_s3_objects_with_archive_status(bucket: str, prefix: str, query_params: 
             if archived_items:
                 marker_paths = [('/' + version_entry_key(relative_path_in(location, item['key']) or ''),
                                  item['versionId']) for item in archived_items]
-                marker_rows = (get_version_history_rows(history_owner[0], history_owner[1], marker_paths)
-                               if history_owner else {})
+                marker_rows, marker_unread = (
+                    get_version_history_rows(history_owner[0], history_owner[1], marker_paths)
+                    if history_owner else ({}, set()))
                 fill_version_change_fields(bucket, [
-                    (item, item['key'], path, version_id, True)
-                    for item, (path, version_id) in zip(archived_items, marker_paths)], marker_rows)
+                    VersionEntry(item, item['key'], path, version_id, True)
+                    for item, (path, version_id) in zip(archived_items, marker_paths)], marker_rows,
+                    unread=marker_unread)
     
     except ClientError as e:
         logger.exception(f"Error listing S3 objects: {e}")
@@ -3987,9 +4038,10 @@ def get_file_info(databaseId: str, assetId: str, file_path: str, include_version
             # Non-fatal: continue without assetVersionIds enrichment
 
         # Every version and delete marker gets a change source: its history row, else the version's own
-        # metadata, else direct (#2151)
+        # metadata, else direct; none when its row or object could not be read (#2151)
         fill_version_change_fields(bucket, [
-            (version, full_key, history_path_key, version.get('versionId'), bool(version.get('isArchived')))
+            VersionEntry(version, full_key, history_path_key, version.get('versionId'),
+                         bool(version.get('isArchived')))
             for version in metadata['versions']], history_map)
 
     # Add preview file information if this is not a preview file itself
@@ -4016,13 +4068,16 @@ def get_file_info(databaseId: str, assetId: str, file_path: str, include_version
     metadata['relativePath'] = relative_path_in(base_key, full_key) or '/' + relative_path_for_lookup
 
     # The current version's provenance as its version-list entry shows it: its history row when it has one,
-    # else what get_s3_object_metadata read from its metadata (direct when it has none, #2151)
+    # else what get_s3_object_metadata read from its metadata (direct when it has none, #2151). A row that could
+    # not be read leaves it unknown.
+    current_unknown = False
     if not metadata.get('isFolder', False) and current_s3_version_id:
         current_row = (history_map.get(history_key(history_path_key, current_s3_version_id))
                        if history_map is not None
                        else get_version_history_row(databaseId, assetId, history_path_key, current_s3_version_id))
         apply_history_to_current_version(metadata, current_row)
-    if not metadata.get('isFolder', False) and not metadata.get('changeSource'):
+        current_unknown = current_row is HISTORY_ROW_UNREADABLE
+    if not metadata.get('isFolder', False) and not metadata.get('changeSource') and not current_unknown:
         metadata['changeSource'] = VAMS_CHANGE_SOURCE_DIRECT
     
     # Return response model
@@ -4499,6 +4554,7 @@ def list_asset_files_from_version(databaseId: str, assetId: str, asset: Dict,
         file_items = []
         base_files = {}
         found_relative_keys = set()
+        listed_change_fields = {}  # file_items index -> the current version's change fields the listing read
 
         for s3_item in all_s3_items:
             # Extract relative key from full S3 key
@@ -4518,6 +4574,11 @@ def list_asset_files_from_version(databaseId: str, assetId: str, asset: Dict,
                     continue
 
                 version_info = versioned_file_lookup[relative_key]
+                # The change fields the listing already read for the current version, reused when the snapshot
+                # holds that version, so it is not read again (#2151)
+                listed_version_id = s3_item.get('versionId')
+                listed_fields = ({col: s3_item.get(col) for col in CURRENT_CHANGE_COLUMNS}
+                                 if s3_item.get('changeSource') and not s3_item.get('isArchived') else None)
                 # Overlay saved versionId and ETag from the version snapshot so they
                 # reflect the requested version rather than the current S3 object.
                 s3_item['versionId'] = version_info.get('versionId')
@@ -4529,6 +4590,8 @@ def list_asset_files_from_version(databaseId: str, assetId: str, asset: Dict,
                 file_items.append(AssetFileItemModel(**s3_item))
                 base_files[s3_item['key']] = len(file_items) - 1
                 found_relative_keys.add(relative_key)
+                if listed_fields and listed_version_id and listed_version_id == version_info.get('versionId'):
+                    listed_change_fields[len(file_items) - 1] = listed_fields
 
         # Check for permanently deleted files: versioned files not found in S3.
         # Since we used include_archived=True above, only truly missing files
@@ -4612,14 +4675,19 @@ def list_asset_files_from_version(databaseId: str, assetId: str, asset: Dict,
                 file_item.previewFile = ""
 
         # Each file shows the change fields of the version the snapshot holds, not of its current version: that
-        # version's history row, else its own metadata, else direct (#2151)
+        # version's history row, else its own metadata (already read when it is the current version; not read for a
+        # permanently deleted file), else direct; none when it could not be read (#2151)
         snapshot_fields = [{} for _ in file_items]
         snapshot_paths = [('/' + version_entry_key(relative_path_in(key, file_item.key) or ''),
                            file_item.versionId or 'null') for file_item in file_items]
+        snapshot_rows, snapshot_unread = get_version_history_rows(databaseId, assetId, snapshot_paths)
         fill_version_change_fields(bucket, [
-            (fields, file_item.key, path, version_id, False)
-            for fields, file_item, (path, version_id) in zip(snapshot_fields, file_items, snapshot_paths)],
-            get_version_history_rows(databaseId, assetId, snapshot_paths))
+            VersionEntry(fields, file_item.key, path, version_id, False,
+                         known_fields=listed_change_fields.get(index),
+                         readable=not file_item.isPermanentlyDeleted)
+            for index, (fields, file_item, (path, version_id))
+            in enumerate(zip(snapshot_fields, file_items, snapshot_paths))],
+            snapshot_rows, unread=snapshot_unread)
         for fields, file_item in zip(snapshot_fields, file_items):
             for col in CURRENT_CHANGE_COLUMNS:
                 setattr(file_item, col, fields.get(col))

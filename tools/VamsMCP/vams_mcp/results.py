@@ -160,7 +160,7 @@ class FileInfo(ToolResult):
     )
     versions: Optional[List[Any]] = Field(
         None, description="With include_versions: versionId, lastModified, size, isLatest, isArchived, "
-        "changeSource (set on every version and delete marker), relocatedBy."
+        "changeSource (null only when it could not be read), relocatedBy."
     )
 
 
