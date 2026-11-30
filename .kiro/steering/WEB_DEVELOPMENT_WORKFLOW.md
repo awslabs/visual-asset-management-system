@@ -1,3 +1,8 @@
+---
+inclusion: fileMatch
+fileMatchPattern: ["web/**"]
+---
+
 # VAMS Web Frontend Development Workflow & Rules
 
 This document provides comprehensive guidelines for developing and extending the VAMS web frontend application. Follow these rules to ensure consistency, quality, and maintainability across all frontend implementations.
@@ -1157,20 +1162,20 @@ cases to `renderCases` there; never start another spec or harness.
 
 ### **Map viewer layout spec**
 
-`viewers.cogmap.layout.spec.ts` lives in the `chromium` project, counts the frame's stripe pixels through
+`viewers.cogmap.layout.spec.ts` lives in the `chromium` project, measures the share of the frame's stripe-colour pixels through
 `support/rasterViewerFixtures.ts`, and skips with a reason when location services are off. It opens a raster in
 the GeoTIFF Map Viewer on the View File page and in the File Viewer modal (the File Manager's Visualize File
 eye) and checks it fills its frame at 390, 820 and 1280 px, and in fullscreen on the page: canvas equal to its
-column, map, list and the viewer's own map controls inside the frame, and none of the frame backdrop's stripe
-colours visible. A third case hides and shows a raster with its **Visible** switch (one name,
+column, map, list and the viewer's own map controls inside the frame, and the frame backdrop's stripe colours
+below a small share of the frame (a photograph can hold a stray pixel). A third case hides and shows a raster with its **Visible** switch (one name,
 `Show "<label>" on the map`, the checked state, Space, the status line, Zoom disabled while hidden). It waits on
 the picker's options and on the layout settling (two equal reads of the boxes, canvas equal to its column)
 rather than on fixed sleeps. It finds a `.tif` through the API and skips, with the reason, when the file is not a
 raster the viewer draws.
 
-| Helper (`support/rasterViewerFixtures.ts`) | Use for                                                                 |
-| ------------------------------------------ | ----------------------------------------------------------------------- |
-| `stripePixels(page, png)`                  | Count of the visualizer frame backdrop's stripe colours in a screenshot |
+| Helper (`support/rasterViewerFixtures.ts`) | Use for                                                                                                             |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `stripeShare(page, png)`                   | Share of a screenshot's pixels in the visualizer frame backdrop's stripe colours; compare with `STRIPE_SHARE_LIMIT` |
 
 | Variable                              | Effect                                                                                  |
 | ------------------------------------- | --------------------------------------------------------------------------------------- |

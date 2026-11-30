@@ -316,10 +316,10 @@ POST /database/{databaseId}/assets/{assetId}/revertAssetVersion/{assetVersionId}
 
 ### Request body
 
-| Field            | Type    | Required | Description                                                                        |
-| ---------------- | ------- | -------- | ---------------------------------------------------------------------------------- |
-| `comment`        | string  | Yes      | Comment for the new version created by the revert (1-256 characters).              |
-| `revertMetadata` | boolean | No       | When `true`, also revert the asset's metadata and attributes. Defaults to `false`. |
+| Field            | Type    | Required | Description                                                                                                                                                   |
+| ---------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `comment`        | string  | Yes      | Comment for the new version created by the revert (1-256 characters).                                                                                         |
+| `revertMetadata` | boolean | No       | When `true`, also revert the asset's metadata and the metadata and attributes of the files the revert restores; other files keep theirs. Defaults to `false`. |
 
 ### Request body example
 

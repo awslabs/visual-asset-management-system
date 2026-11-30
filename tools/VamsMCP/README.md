@@ -532,7 +532,9 @@ the workflow's own database empties the result instead of erroring.
 Both list tools accept `exclude_status`, one status or a comma-separated list (for
 example `SKIPPED`), which the service drops before it cuts the page, so pages stay
 full. A `SKIPPED` row is not a run: it records file-upload trigger launches a
-concurrency restriction refused (`skippedLaunchCount`, `skipScope`, `skipReason`).
+concurrency restriction refused, or that were refused because the workflow could
+not be redeployed (`skipScope` `deployment`); it carries `skippedLaunchCount`,
+`skipScope` and `skipReason`.
 
 Both accept the same equality filters (`workflow_id`, `workflow_database_id`,
 `status`, `trigger_type`, `group_id`, `triggered_by_user_id`) and the same date

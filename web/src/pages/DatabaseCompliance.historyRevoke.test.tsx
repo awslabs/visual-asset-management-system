@@ -33,7 +33,9 @@ let mockAllowed: string[] = [];
 jest.mock("../features/orchestration/permissions/useAllowedRoutes", () => ({
     useAllowedRoutes: () => ({
         loading: false,
-        can: (method: string, path: string) => mockAllowed.includes(`${method} ${path}`),
+        can: (method: string, path: string) =>
+            mockAllowed.includes(`${method} ${path}`) ||
+            (method === "GET" && path === "/compliance/state/{databaseId}"),
     }),
 }));
 

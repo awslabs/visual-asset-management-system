@@ -437,6 +437,10 @@ vamscli metadata-schema create -d my-database -e assetMetadata -n "Asset core fi
 vamscli metadata-schema create -d my-database -e fileMetadata -n "File fields" -f ./file-fields.json --disabled
 ```
 
+:::note[Schema names are unique]
+A schema name is unique within its database and entity type. Creating a second schema with the same name, or renaming one to a name another schema of that database and entity type carries, fails with `A metadata schema with this name already exists for this database and entity type`.
+:::
+
 :::note[File type restriction]
 `--file-key-type-restriction` takes each extension with its leading dot (`.glb,.usd`) and is available for `fileMetadata` and `fileAttribute` schemas only; an entry without the dot, with a second dot or with a path separator is rejected with a `400`. The extension is read from the file's name, so a dot in a folder name is not an extension, and a file with no extension is validated only against schemas with no file type restriction. See [File type restriction matching](../../user-guide/metadata-management.md#file-type-restriction-matching).
 :::

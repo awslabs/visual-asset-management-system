@@ -227,6 +227,10 @@ web/
 
       # Compliance pages — permission-filtered via webRoutes() like every other page (no feature
       # flag); each deploys unconditionally and the nav/routes filter hides them without access.
+      # DatabaseCompliance.tsx (`#/databases/<db>/compliance`) reads nothing and shows the no-access
+      # panel when the API's route listing (useAllowedRoutes) lacks GET /compliance/state/{databaseId}, so a
+      # role with /databases web routes and no compliance API routes opens no refused calls; when the
+      # listing itself cannot be fetched the page loads and the API answers each call.
       # A record action on them or on the asset Compliance tab (release, exception grant/revoke,
       # Evaluate, bind/change/remove, cascade approve/reject) re-reads what the page shows after
       # its outcome, success OR refusal (`finishAction`), and keeps the refusal in its own alert
@@ -423,15 +427,15 @@ Error: Cannot find native binding.
 
 ```json
 "optionalDependencies": {
-    "@esbuild/darwin-arm64": "^0.28.1",
-    "@esbuild/darwin-x64": "^0.28.1",
-    "@esbuild/linux-x64": "^0.28.1",
-    "@rolldown/binding-darwin-arm64": "^1.1.5",
-    "@rolldown/binding-darwin-x64": "^1.1.5",
-    "@rolldown/binding-linux-x64-gnu": "^1.1.5",
-    "lightningcss-darwin-arm64": "^1.32.0",
-    "lightningcss-darwin-x64": "^1.32.0",
-    "lightningcss-linux-x64-gnu": "^1.32.0"
+    "@esbuild/darwin-arm64": "^0.28.2",
+    "@esbuild/darwin-x64": "^0.28.2",
+    "@esbuild/linux-x64": "^0.28.2",
+    "@rolldown/binding-darwin-arm64": "~1.2.18",
+    "@rolldown/binding-darwin-x64": "~1.2.18",
+    "@rolldown/binding-linux-x64-gnu": "~1.2.18",
+    "lightningcss-darwin-arm64": "^1.33.0",
+    "lightningcss-darwin-x64": "^1.33.0",
+    "lightningcss-linux-x64-gnu": "^1.33.0"
 }
 ```
 

@@ -754,6 +754,31 @@ def _no_recorded_lambda_context():
     _clear_recorded_lambda_context()
 
 
+def _clear_location_attribution_caches():
+    """Forget what the shared attribution modules cache per process: bucket registrations, location
+    lookups, nested locations and the location-index readiness answer."""
+    for module_name, clearers in (
+        ("common.fileAttribution", ("clear_registration_cache",)),
+        ("common.assetLocations", ("clear_location_cache", "clear_nested_locations_cache",
+                                   "reset_index_ready_cache")),
+    ):
+        module = sys.modules.get(module_name)
+        for clearer in clearers:
+            fn = getattr(module, clearer, None)
+            if callable(fn) and not isinstance(fn, MagicMock):
+                fn()
+
+
+@pytest.fixture(autouse=True)
+def _isolated_location_attribution_caches():
+    """The attribution caches live in module state that every test in a worker shares, so a registration
+    or readiness answer one test caches would otherwise decide the next test's attribution (the vector
+    indexer's permanent-delete tests failed in a parallel run for this reason). Cleared around each test."""
+    _clear_location_attribution_caches()
+    yield
+    _clear_location_attribution_caches()
+
+
 @pytest.fixture(scope="function")
 def lambda_context():
     """
