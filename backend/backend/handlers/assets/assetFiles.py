@@ -1324,7 +1324,8 @@ def validate_cross_asset_permissions(source_asset: Dict, dest_asset: Dict, claim
 
     return True
 
-def move_s3_object(source_bucket: str, source_key: str, dest_bucket: str, dest_key: str, change_source: str = None, change_user_id: str = None, from_db: str = None, from_asset: str = None, from_path: str = None) -> bool:
+def move_s3_object(source_bucket: str, source_key: str, dest_bucket: str, dest_key: str, change_source: str = None, change_user_id: str = None, from_db: str = None, from_asset: str = None, from_path: str = None,
+                   marker_history: Optional[Dict] = None) -> bool:
     """Move an S3 object from one location to another
 
     Args:
@@ -1335,6 +1336,8 @@ def move_s3_object(source_bucket: str, source_key: str, dest_bucket: str, dest_k
         change_source: Change source for provenance tracking (optional)
         change_user_id: User ID for provenance tracking (optional)
         from_db/from_asset/from_path: Source provenance for move/rename (optional)
+        marker_history: databaseId, assetId, path (the source's listed path), changeSource and userId of the
+            delete marker the move leaves at the source, recorded in the file version history (optional)
 
     Returns:
         True if successful, False otherwise
@@ -1381,10 +1384,17 @@ def move_s3_object(source_bucket: str, source_key: str, dest_bucket: str, dest_k
             )
 
         # Delete the original object
-        s3_client.delete_object(
+        delete_response = s3_client.delete_object(
             Bucket=source_bucket,
             Key=source_key
         )
+
+        # On a versioned bucket the delete leaves a marker at the source, a version of that file: record who
+        # made it, so the version list does not read it as a delete made straight in Amazon S3 (#2151)
+        if marker_history and (delete_response or {}).get('DeleteMarker'):
+            write_marker_history(marker_history['databaseId'], marker_history['assetId'], marker_history['path'],
+                                 delete_response.get('VersionId'), marker_history['userId'],
+                                 marker_history['changeSource'])
 
         return True
     except Exception as e:
@@ -1402,7 +1412,8 @@ def process_preview_files(
     dest_asset_id: str = None,
     dest_database_id: str = None,
     dest_bucket: str = None,
-    source_location: str = None
+    source_location: str = None,
+    marker_change: Optional[Tuple[str, str]] = None
 ) -> List[str]:
     """Process preview files for move, copy, or rename operations
 
@@ -1418,6 +1429,8 @@ def process_preview_files(
         dest_database_id: Destination database ID (for copy operations)
         dest_bucket: Destination S3 bucket (defaults to source bucket if not provided)
         source_location: The source asset's location; preview files outside it are left alone
+        marker_change: (change source, user id) recorded for the delete marker a move or rename leaves at each
+            preview file's source, with source_database_id, source_asset_id and source_location (optional)
 
     Returns:
         List of affected preview file paths (source and destination for move/rename)
@@ -1447,7 +1460,13 @@ def process_preview_files(
         # Perform the operation based on type
         if operation == 'move' or operation == 'rename':
             # Use move_s3_object for move and rename operations
-            operation_success = move_s3_object(bucket, preview_file, bucket, preview_dest)
+            marker_history = None
+            if marker_change and source_database_id and source_asset_id and source_location:
+                marker_history = {'databaseId': source_database_id, 'assetId': source_asset_id,
+                                  'path': _relative_to_location(source_location, preview_file),
+                                  'changeSource': marker_change[0], 'userId': marker_change[1]}
+            operation_success = move_s3_object(bucket, preview_file, bucket, preview_dest,
+                                               marker_history=marker_history)
         elif operation == 'copy':
             # Use copy_s3_object for copy operations
             operation_success = copy_s3_object(
@@ -2961,12 +2980,15 @@ def delete_file(databaseId: str, assetId: str, file_path: str, is_prefix: bool, 
         affectedFiles=affected_files
     )
 
-def build_archive_history_record(database_id, asset_id, relative_file_path, version_id, user_id):
-    """Build a fileArchive change-history record.
+def build_archive_history_record(database_id, asset_id, relative_file_path, version_id, user_id,
+                                 change_source=VAMS_CHANGE_SOURCE_FILE_ARCHIVE):
+    """Build the change-history record of a delete marker VAMS made (fileArchive by default).
 
     Archive soft-deletes via an S3 delete marker, which carries no metadata, so
-    sqsBucketSync cannot derive this provenance. archive_file writes it directly.
-    version_id is the delete-marker VersionId when known, else "null".
+    sqsBucketSync cannot derive this provenance. archive_file writes it directly, and a
+    move or rename writes the one of the marker it leaves at the source (fileMove,
+    fileRename). sqsBucketSync records a marker no row names as direct and never
+    replaces this row (#2151). version_id is the delete-marker VersionId when known, else "null".
     """
     relative_file_path = normalize_history_file_path(relative_file_path)
     return {
@@ -2976,23 +2998,31 @@ def build_archive_history_record(database_id, asset_id, relative_file_path, vers
         "databaseId": database_id,
         "assetId": asset_id,
         "filePath": relative_file_path,
-        "changeSource": VAMS_CHANGE_SOURCE_FILE_ARCHIVE,
+        "changeSource": change_source,
         "changeUserId": user_id or "SYSTEM_USER",
         "recordCreated": utc_now().isoformat() + "Z",
         "s3LastModified": "",
     }
 
 
-def write_archive_history(database_id, asset_id, relative_file_path, version_id, user_id):
-    """Best-effort direct write of a fileArchive history record."""
+def write_marker_history(database_id, asset_id, relative_file_path, version_id, user_id, change_source):
+    """Best-effort direct write of the history record of a delete marker VAMS made. It replaces any row
+    sqsBucketSync wrote for the marker first (a marker no row names reads as direct)."""
     if not asset_file_version_history_table:
         return
     try:
         asset_file_version_history_table.put_item(
-            Item=build_archive_history_record(database_id, asset_id, relative_file_path, version_id, user_id)
+            Item=build_archive_history_record(database_id, asset_id, relative_file_path, version_id, user_id,
+                                              change_source=change_source)
         )
     except Exception as e:
-        logger.exception(f"Failed writing archive history for {relative_file_path}: {e}")
+        logger.exception(f"Failed writing {change_source} history for {relative_file_path}: {e}")
+
+
+def write_archive_history(database_id, asset_id, relative_file_path, version_id, user_id):
+    """Best-effort direct write of a fileArchive history record."""
+    write_marker_history(database_id, asset_id, relative_file_path, version_id, user_id,
+                         VAMS_CHANGE_SOURCE_FILE_ARCHIVE)
 
 
 def archive_file(databaseId: str, assetId: str, file_path: str, is_prefix: bool, claims_and_roles: Dict) -> FileOperationResponseModel:
@@ -3098,12 +3128,17 @@ def archive_file(databaseId: str, assetId: str, file_path: str, is_prefix: bool,
             preview_files = [preview_file for preview_file in find_preview_files_for_base(bucket, full_key)
                              if contains(base_key, preview_file) and nested.keep(preview_file)]
             for preview_file in preview_files:
-                if delete_s3_object(bucket, preview_file):
+                preview_marker_version_id = archive_s3_object(bucket, preview_file)
+                if preview_marker_version_id is not None:
                     # Get relative path for reporting
                     rel_preview_path = _relative_to_location(base_key, preview_file)
                     
                     affected_files.append(rel_preview_path)
                     logger.info(f"Archived preview file: {rel_preview_path}")
+                    # The preview file's marker is a version of that file too: record it as this archive (#2151)
+                    write_archive_history(
+                        databaseId, assetId, rel_preview_path, preview_marker_version_id, acting_user
+                    )
         
         # Archive the main file
         delete_marker_version_id = archive_s3_object(bucket, full_key)
@@ -3608,7 +3643,10 @@ def move_file(databaseId: str, assetId: str, source_path: str, dest_path: str, c
         change_user_id=acting_user,
         from_db=databaseId,
         from_asset=assetId,
-        from_path=source_path
+        from_path=source_path,
+        marker_history={'databaseId': databaseId, 'assetId': assetId,
+                        'path': _relative_to_location(base_key, source_key),
+                        'changeSource': change_source, 'userId': acting_user},
     )
 
     if not success:
@@ -3621,7 +3659,10 @@ def move_file(databaseId: str, assetId: str, source_path: str, dest_path: str, c
         source_key=source_key,
         dest_key=dest_key,
         base_key=base_key,
-        source_location=base_key
+        source_asset_id=assetId,
+        source_database_id=databaseId,
+        source_location=base_key,
+        marker_change=(change_source, acting_user),
     )
     
     # Move the file's own viewer data, not another file's in a folder named like it
