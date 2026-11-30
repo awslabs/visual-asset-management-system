@@ -119,7 +119,7 @@ GET /buckets
 | --------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `bucketId`            | string  | Identifier of the bucket configuration. This is the value to supply as `defaultBucketId` when creating or updating a database.                                                                                                          |
 | `bucketName`          | string  | Name of the Amazon S3 bucket used for asset storage.                                                                                                                                                                                    |
-| `baseAssetsPrefix`    | string  | Base prefix within the bucket under which assets are stored. Empty when assets are stored at the bucket root.                                                                                                                           |
+| `baseAssetsPrefix`    | string  | Base prefix within the bucket under which assets are stored, ending in `/`. `"/"` when assets are stored at the bucket root.                                                                                                            |
 | `isDefault`           | boolean | Whether this is the VAMS default asset bucket, which holds pipeline template data and execution-time run input and output under the `pipelines/` prefix. Exactly one bucket is default.                                                 |
 | `bucketRegion`        | string  | The AWS Region the bucket is in; presigned URLs and Amazon S3 requests for the bucket are signed for it. `null` on a row written without a Region, which is the deployment Region.                                                      |
 | `bucketAccountId`     | string  | The 12-digit AWS account that owns the bucket when it is not the deployment account; `null` otherwise.                                                                                                                                  |
@@ -150,7 +150,7 @@ GET /buckets
         {
             "bucketId": "b2c3d4e5-f6a7-8901-bcde-f12345678901",
             "bucketName": "east-coast-scans",
-            "baseAssetsPrefix": "",
+            "baseAssetsPrefix": "/",
             "isDefault": false,
             "bucketRegion": "us-east-1",
             "bucketAccountId": "222222222222",
