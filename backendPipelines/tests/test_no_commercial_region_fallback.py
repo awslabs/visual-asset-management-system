@@ -114,8 +114,8 @@ def test_every_exclusion_is_needed_and_says_why(entry):
     if not os.path.exists(path):
         # Only upstream source the CDK sync copies in at synth may be absent from a checkout.
         gitignore = os.path.join(os.path.dirname(path), ".gitignore")
-        ignored = os.path.isfile(gitignore) and f"/{os.path.basename(path)}/*" in open(gitignore, encoding="utf-8").read()
-        assert ignored, f"{entry} does not exist and is not synced upstream source"
+        patterns = open(gitignore, encoding="utf-8").read() if os.path.isfile(gitignore) else ""
+        assert f"/{os.path.basename(path)}/*" in patterns, f"{entry} does not exist and is not synced upstream source"
         return
     files = [path] if os.path.isfile(path) else [
         os.path.join(root, name) for root, _, names in os.walk(path) for name in names if name.endswith(".py")
