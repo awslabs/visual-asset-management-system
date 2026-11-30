@@ -1599,7 +1599,7 @@ def get_s3_object_metadata(bucket: str, key: str, include_versions: bool = False
             primary_type = metadata.get(VAMS_PRIMARY_TYPE_METADATA_KEY, '')
             result['primaryType'] = primary_type if primary_type else None
             change_fields = change_fields_from_metadata(metadata)
-            for col in ('changeSource', 'changeUserId', 'changeWorkflowId', 'changeWorkflowExecutionId'):
+            for col in CURRENT_CHANGE_COLUMNS:
                 result[col] = change_fields.get(col)
         else:
             result['primaryType'] = None
@@ -1899,8 +1899,7 @@ def list_s3_objects_with_archive_status(bucket: str, prefix: str, query_params: 
                         # which is also what bucket sync's row for it says (#2151)
                         change_fields = change_fields_from_metadata(metadata)
                         ct = metadata.get(VAMS_CHANGE_SOURCE_METADATA_KEY)
-                        for col in ('changeSource', 'changeUserId', 'changeWorkflowId',
-                                    'changeWorkflowExecutionId'):
+                        for col in CURRENT_CHANGE_COLUMNS:
                             item[col] = change_fields.get(col)
                         # A relocated version's own history row keeps the provenance of the version it was
                         # copied from and its relocatedBy; any other version's row says what its metadata says

@@ -447,3 +447,39 @@ class TestTheSnapshotListingReadsEachVersionOnceAndOnlyWhenItExists:
         assert items["/a.glb"].changeSource == "direct"
         assert (items["/b.glb"].changeSource, items["/b.glb"].changeUserId) == ("upload", "alice")
         assert s3.version_heads == ["v-old"]
+
+
+# --- A relocated version without a row shows relocatedBy from its metadata (#2151, in-dev D6) -----------------
+
+RELOCATED = {"vams-changesource": "fileRelocate", "vams-changeuserid": "SYSTEM_USER",
+             "vams-changeassetfileversionfrom": "src-1", "vams-changeassetfilepathfrom": "/a.glb"}
+
+
+@pytest.mark.unit
+class TestARelocatedVersionWithoutARowIsMarkedRelocated:
+    """The upgrade's backfill writes relocatedBy: fileRelocate for such a version; the read rule says the same
+    before the backfill has run."""
+
+    @pytest.mark.parametrize("include_versions", [True, False], ids=["with-versions", "info-only"])
+    def test_file_info_and_the_version_list(self, monkeypatch, include_versions):
+        s3 = _S3({"VersionId": "v2", "Metadata": RELOCATED}, {"v2": RELOCATED, "v1": RELOCATED})
+        response, _ = _file_info(monkeypatch, [], [_version("v2", latest=True), _version("v1")], s3,
+                                 include_versions)
+
+        assert (response.changeSource, response.relocatedBy) == ("fileRelocate", "fileRelocate")
+        if include_versions:
+            assert {v.versionId: (v.changeSource, v.relocatedBy, v.changeAssetFileVersionFrom)
+                    for v in response.versions} == {"v2": ("fileRelocate", "fileRelocate", "src-1"),
+                                                    "v1": ("fileRelocate", "fileRelocate", "src-1")}
+
+    def test_the_listing(self, monkeypatch):
+        items, _, _, _ = _listing(monkeypatch, [], [_object("proj/x1/a.glb")], {"proj/x1/a.glb": RELOCATED})
+
+        assert (items["proj/x1/a.glb"]["changeSource"], items["proj/x1/a.glb"]["relocatedBy"]) == (
+            "fileRelocate", "fileRelocate")
+
+    def test_any_other_version_has_no_relocation_mark(self, monkeypatch):
+        s3 = _S3({"VersionId": "v1", "Metadata": {"vams-changesource": "upload"}}, {})
+        response, _ = _file_info(monkeypatch, [], [_version("v1", latest=True)], s3, include_versions=False)
+
+        assert (response.changeSource, response.relocatedBy) == ("upload", None)
