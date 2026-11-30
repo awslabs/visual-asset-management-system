@@ -186,6 +186,8 @@ This software includes third party software subject to the following copyrights:
 | casbin                | 1.36.0     | Apache-2.0 |
 | locked-dict           | 2023.10.22 | MIT        |
 | boto3                 | 1.43.126   | Apache-2.0 |
+| botocore              | 1.43.126   | Apache-2.0 |
+| urllib3               | >=2.6.0,<3 | MIT        |
 
 ---
 
@@ -845,7 +847,7 @@ This software includes third party software subject to the following copyrights:
 | @opensearch-project/opensearch   | ^3.9.0           | Apache-2.0   |
 | @types/aws-lambda                | ^8.10.164        | MIT          |
 | @types/aws4                      | ^1.11.6          | MIT          |
-| aws-cdk-lib                      | ^2.275.0         | Apache-2.0   |
+| aws-cdk-lib                      | ^2.278.0         | Apache-2.0   |
 | aws4                             | ^1.13.2          | MIT          |
 | cdk-nag                          | ^2.38.2          | Apache-2.0   |
 | constructs                       | ^10.8.1          | Apache-2.0   |
@@ -865,18 +867,20 @@ This software includes third party software subject to the following copyrights:
 
 **VamsCLI Python Dependencies**
 
-| Name       | Version    | License      |
-| :--------- | :--------- | :----------- |
-| click      | >=8.0.0    | BSD-3-Clause |
-| requests   | >=2.25.0   | Apache-2.0   |
-| boto3      | >=1.26.0   | Apache-2.0   |
-| pycognito  | >=2024.5.1 | Apache-2.0   |
-| aiohttp    | >=3.8.0    | Apache-2.0   |
-| aiofiles   | >=23.0.0   | Apache-2.0   |
-| geojson    | >=3.2.0    | BSD-3-Clause |
-| rich       | >=14.2.0   | MIT          |
-| tqdm       | >=4.67.1   | MPL-2.0/MIT  |
-| defusedxml | >=0.7.1    | Python-2.0   |
+| Name       | Version     | License      |
+| :--------- | :---------- | :----------- |
+| click      | >=8.3.1     | BSD-3-Clause |
+| requests   | >=2.25.0    | Apache-2.0   |
+| boto3      | >=1.26.0    | Apache-2.0   |
+| botocore   | >=1.29.0    | Apache-2.0   |
+| pathspec   | >=0.12.0,<2 | MPL-2.0      |
+| pycognito  | >=2024.5.1  | Apache-2.0   |
+| aiohttp    | >=3.8.0     | Apache-2.0   |
+| aiofiles   | >=23.0.0    | Apache-2.0   |
+| geojson    | >=3.2.0     | BSD-3-Clause |
+| rich       | >=14.2.0    | MIT          |
+| tqdm       | >=4.67.1    | MPL-2.0/MIT  |
+| defusedxml | >=0.7.1     | Python-2.0   |
 
 ## THIRD PARTY COMPONENTS - TOOLS (VAMSMCP)
 
@@ -886,13 +890,14 @@ This software includes third party software subject to the following copyrights:
 
 **VamsMCP Python Dependencies**
 
-| Name         | Version                                      | License                    |
-| :----------- | :------------------------------------------- | :------------------------- |
-| mcp          | >=1.10.0,<3.0.0                              | MIT                        |
-| pydantic     | >=2.11.0,<3.0.0                              | MIT                        |
-| requests     | >=2.25.0                                     | Apache-2.0                 |
-| PyJWT        | ==2.15.1 (with the `crypto` extra)           | MIT                        |
-| cryptography | >=3.4.0 (required by PyJWT's `crypto` extra) | Apache-2.0 OR BSD-3-Clause |
+| Name         | Version                                           | License                    |
+| :----------- | :------------------------------------------------ | :------------------------- |
+| mcp          | >=1.10.0,<3.0.0                                   | MIT                        |
+| pydantic     | >=2.11.0,<3.0.0                                   | MIT                        |
+| requests     | >=2.25.0                                          | Apache-2.0                 |
+| vamscli      | the VAMS CLI in this repository (`tools/VamsCLI`) | Apache-2.0                 |
+| PyJWT        | ==2.15.1 (with the `crypto` extra)                | MIT                        |
+| cryptography | >=3.4.0 (required by PyJWT's `crypto` extra)      | Apache-2.0 OR BSD-3-Clause |
 
 ---
 

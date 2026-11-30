@@ -242,6 +242,8 @@ Each file is saved byte for byte as it is stored, as `aws s3 cp` saves it. A fil
 
 The command exits non-zero when any file did not arrive, so a partial transfer is distinguishable from a complete one. The report still goes to stdout: `overall_success` gives the outcome, and each entry in `failed_downloads` names a file in `relative_key` with the reason in `error`. A file the service declines to issue a download URL for is counted as a failure like any other — an asset that is not distributable, for example, lists its files but permits none of them to be fetched, and that reads as `failed_downloads` entries rather than an empty success. When nothing at all could be prepared, the error message names the reason.
 
+With `--json-output`, `total_size` is the number of bytes written to disk by the downloads that completed, and `total_size_formatted` is the same figure for display. It is not the planned total: a file that failed adds nothing, so a partial transfer reports less than the sum of the file sizes, and a single `--file-key` or preview download reports its own size. Compare it with the expected size only after `overall_success` is `true`.
+
 ---
 
 ## assets export

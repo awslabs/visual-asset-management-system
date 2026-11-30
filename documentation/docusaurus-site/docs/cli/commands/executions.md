@@ -109,7 +109,7 @@ example, the workflow was deleted), and a run started before versions were recor
 `not recorded`.
 
 A `SKIPPED` execution records file-upload trigger launches the workflow's concurrency restriction
-refused. `execution list` and `workflow list-executions` print its `Skipped launches` count and
+refused, or that were refused because the workflow could not be redeployed (scope `deployment`). `execution list` and `workflow list-executions` print its `Skipped launches` count and
 `Skip reason`, and `execution details` prints a `Skipped launches` section with the reason, the
 first and last refusal, the first files and, only when you may read it, `Blocked by` with the
 blocking execution's id. `--json-output` carries the API fields unchanged (`skippedLaunchCount`,

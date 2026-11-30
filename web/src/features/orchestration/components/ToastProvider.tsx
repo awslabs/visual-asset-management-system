@@ -7,6 +7,7 @@ import React from "react";
 // Subpath import per web/CLAUDE.md Rule 2 — the barrel export pulls in the whole library.
 import Flashbar, { FlashbarProps } from "@cloudscape-design/components/flashbar";
 import { ToastNotification } from "../../../components/search/types";
+import { useToastFocusReturn } from "../../../hooks/useToastFocusReturn";
 
 /**
  * Toast notifications for the orchestration module.
@@ -92,54 +93,68 @@ const nextId = () => `toast-${++counter}`;
 
 export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     const [toasts, setToasts] = React.useState<ToastNotification[]>([]);
+    // The stack as of the latest call, so `notify` can tell synchronously whether it adds a toast
+    // (a state updater may run after `notify` has returned).
+    const stack = React.useRef<ToastNotification[]>([]);
     // Timers are cleared on unmount so a dismissal never fires against an unmounted provider.
     const timers = React.useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
 
-    const dismiss = React.useCallback((id: string) => {
+    const setStack = React.useCallback((next: ToastNotification[]) => {
+        stack.current = next;
+        setToasts(next);
+    }, []);
+
+    const clearTimer = React.useCallback((id: string) => {
         const timer = timers.current.get(id);
         if (timer) {
             clearTimeout(timer);
             timers.current.delete(id);
         }
-        setToasts((prev) => prev.filter((t) => t.id !== id));
     }, []);
+
+    const dismiss = React.useCallback(
+        (id: string) => {
+            clearTimer(id);
+            setStack(stack.current.filter((t) => t.id !== id));
+        },
+        [clearTimer, setStack]
+    );
 
     const dismissAll = React.useCallback(() => {
         timers.current.forEach(clearTimeout);
         timers.current.clear();
-        setToasts([]);
-    }, []);
+        setStack([]);
+    }, [setStack]);
 
     const notify = React.useCallback(
         (variant: ToastVariant, title: string, options?: ToastOptions) => {
+            // Repeating an identical message (e.g. a retried mutation failing the same way) does not
+            // stack a duplicate. The caller gets the id of the toast on screen, so it can dismiss it,
+            // and no second timer is started for a toast that was never added.
+            const duplicate = stack.current.find(
+                (t) => t.type === variant && t.title === title && t.message === options?.description
+            );
+            if (duplicate) return duplicate.id;
+
             const id = nextId();
             const duration = options?.duration ?? DEFAULT_DURATION[variant];
-            setToasts((prev) => {
-                // Repeating an identical message (e.g. a retried mutation failing the same way) should
-                // not stack duplicates.
-                const duplicate = prev.find(
-                    (t) =>
-                        t.type === variant &&
-                        t.title === title &&
-                        t.message === options?.description
-                );
-                if (duplicate) return prev;
-                const next: ToastNotification[] = [
-                    ...prev,
-                    {
-                        id,
-                        type: variant,
-                        title,
-                        message: options?.description,
-                        dismissible: true,
-                        autoHide: duration > 0,
-                        duration,
-                    },
-                ];
-                // Cap the stack so a burst (a group abort over many executions) cannot fill the
-                // viewport; the oldest are dropped first.
-                return next.length > 4 ? next.slice(next.length - 4) : next;
-            });
+            const next: ToastNotification[] = [
+                ...stack.current,
+                {
+                    id,
+                    type: variant,
+                    title,
+                    message: options?.description,
+                    dismissible: true,
+                    autoHide: duration > 0,
+                    duration,
+                },
+            ];
+            // Cap the stack so a burst (a group abort over many executions) cannot fill the
+            // viewport; the oldest are dropped first, with their timers.
+            const dropped = next.length > 4 ? next.slice(0, next.length - 4) : [];
+            dropped.forEach((t) => clearTimer(t.id));
+            setStack(dropped.length > 0 ? next.slice(dropped.length) : next);
             if (duration > 0) {
                 timers.current.set(
                     id,
@@ -148,7 +163,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             }
             return id;
         },
-        [dismiss]
+        [clearTimer, dismiss, setStack]
     );
 
     React.useEffect(() => {
@@ -185,14 +200,17 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
  * Fixed top-right stack, mirroring `SearchNotifications/ToastManager.tsx` so both notification sources
  * appear in the same place with the same Cloudscape styling, icons, and dark-mode behavior.
  *
- * The z-index is the one deviation from that component (which uses 1000): the orchestration module's
- * dialogs and drawers sit at 3001 and the app's fixed TopNavigation at 2000, so a failure raised from
- * inside a modal would otherwise be painted underneath it.
+ * Both use z-index 4000: the orchestration module's dialogs and drawers sit at 3001 and the app's
+ * fixed TopNavigation at 2000, so a failure raised from inside a modal would otherwise be painted
+ * underneath it.
  */
 const ToastViewport: React.FC<{
     toasts: ToastNotification[];
     onDismiss: (id: string) => void;
 }> = ({ toasts, onDismiss }) => {
+    // An error toast takes focus (ariaRole "alert"); focus returns to the page when it hides itself.
+    const { stackProps, onCloseButton } = useToastFocusReturn(toasts.map((toast) => toast.id));
+
     if (toasts.length === 0) return null;
 
     const items: FlashbarProps.MessageDefinition[] = toasts.map((toast) => ({
@@ -204,13 +222,17 @@ const ToastViewport: React.FC<{
         // Cloudscape renders the dismiss control without an accessible name unless one is supplied,
         // so screen-reader users would hear an unlabelled button.
         dismissLabel: `Dismiss ${toast.type} notification`,
-        onDismiss: () => onDismiss(toast.id),
+        onDismiss: () => {
+            onCloseButton();
+            onDismiss(toast.id);
+        },
         // Cloudscape announces the item to assistive technology; an error is delivered assertively.
         ariaRole: toast.type === "error" ? "alert" : "status",
     }));
 
     return (
         <div
+            {...stackProps}
             aria-label="Notifications"
             style={{
                 position: "fixed",

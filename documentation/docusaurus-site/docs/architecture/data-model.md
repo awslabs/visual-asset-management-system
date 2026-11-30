@@ -408,9 +408,12 @@ existed has no attribute and is listed as a user run). Deliberately carries no o
 configuration fields — those live on the configuration rows below, so a status list never pays to read
 them.
 
-A `SKIPPED` main row records the `fileUpload` trigger launches a concurrency lock refused. Its id is a
-uuid5 of the lock key and the blocking execution's id, so every refusal by one blocking execution on one
-lock lands on the same record. Each refusal writes the record's configuration row first (the trigger's
+A `SKIPPED` main row records the `fileUpload` trigger launches a concurrency lock refused, or that were
+refused because the workflow's state machine could not be brought up to date. For a lock refusal its id
+is a uuid5 of the lock key and the blocking execution's id, so every refusal by one blocking execution on
+one lock lands on the same record. For a redeploy refusal (`skipScope` `deployment`, no blocking
+execution) it is a uuid5 of the workflow, the launch's input assets and a hash of the refusal's message,
+so the refusals of one workflow into one asset for one reason land on the same record. Each refusal writes the record's configuration row first (the trigger's
 output target and its `pipelineExecutionParameters`, which a re-run replays; kept from the first
 refusal), then its workflow-input rows (the refused launches' files, for the first 100 refusals), and
 last the main row, with one `UpdateItem` that sets the identity fields only if absent and adds one to

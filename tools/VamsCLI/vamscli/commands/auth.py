@@ -7,6 +7,7 @@ import sys
 from ..auth.cognito import CognitoAuthenticator
 from ..utils.decorators import requires_api_access, requires_setup_and_auth, get_profile_manager_from_context
 from ..utils.api_client import APIClient
+from ..utils.logging import log_warning
 from ..utils.json_output import output_status, output_result, output_error, output_warning, output_info, mask_url_key
 from ..utils.exceptions import (
     AuthenticationError, ConfigurationError, OverrideTokenError, AuthRoutesError,
@@ -211,6 +212,13 @@ def login(ctx: click.Context, username: str, password: str, password_stdin: bool
         api_client = APIClient(config['api_gateway_url'], profile_manager)
         output_status("Checking API version...", json_output)
         version_info = api_client.check_version()
+        try:
+            profile_manager.record_api_version(version_info['api_version'])
+        except Exception as e:
+            # The stored version only feeds the minimum-version check, so login goes on; the failed
+            # profile write is logged rather than dropped.
+            log_warning(f"Could not store the API version in profile '{profile_manager.profile_name}': {e}",
+                        show_console=False)
         
         if not version_info['match']:
             warning_msg = (
