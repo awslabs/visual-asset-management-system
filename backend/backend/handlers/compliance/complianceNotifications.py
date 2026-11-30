@@ -208,7 +208,7 @@ def _publish(topic_arn: str, message: str, subject: str, *, database_id: str, as
     try:
         notified = clear_recipients(topic_arn, asset_row, database_id, asset_id)
     except Exception as e:
-        logger.exception(f"Subscriber check failed; the notification for asset {asset_id} is held: {e}")
+        logger.exception(f"Subscriber check failed; the notification for asset {asset_id} is not sent: {e}")
         return
     if notified == 0:
         logger.info(f"No subscriber of asset {asset_id} to notify")

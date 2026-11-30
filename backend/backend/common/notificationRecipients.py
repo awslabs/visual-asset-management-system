@@ -24,8 +24,8 @@ For each value on the asset's subscription row (`Asset Version Change`, `Asset:<
   mailbox) and is not checked.
 
 Any failure raises: a read, an SNS call, or a subscriber whose policy could not be read or built (a
-denial that is not the policy's answer). Nothing is removed for that subscriber, and the caller holds
-the notification. A subscription the topic no longer has when it is removed (another send removed it
+denial that is not the policy's answer). Nothing is removed for that subscriber, and the caller does not
+send the notification. A subscription the topic no longer has when it is removed (another send removed it
 first) counts as removed.
 
 A refusal is written to the authorization audit log as the record of a refused check, attributed to
@@ -83,7 +83,7 @@ except Exception as e:
 
 
 class RecipientCheckError(Exception):
-    """The check could not decide a subscriber; the notification is held."""
+    """The check could not decide a subscriber; the notification is not sent."""
 
 
 def _subscribers(database_id: str, asset_id: str) -> List[str]:
@@ -157,7 +157,7 @@ def _may_view_asset(user_id: str, checks: Iterable) -> bool:
         try:
             log_authorization(claims_and_roles, False, {
                 "action": action, "obj": obj, "recipientCheck": RECIPIENT_CHECK_AUDIT_VALUE})
-        except Exception as e:  # never hold a notification on its audit record
+        except Exception as e:  # a failed audit record never stops a notification
             logger.exception(f"Failed to log the refused recipient check: {e}")
         return False
     return True
@@ -202,7 +202,7 @@ def clear_recipients(topic_arn: str, asset_row: Dict[str, Any], database_id: str
     address-only recipient, and an endpoint stored under an earlier profile email is not matched;
     both are covered when delivery is decided per recipient instead of per topic.
 
-    Any error propagates, so the caller holds the notification."""
+    Any error propagates, so the caller does not send the notification."""
     checks = (
         (asset_route_object(database_id, asset_id), GET),
         (asset_authorization_object(asset_row, database_id, asset_id), GET),

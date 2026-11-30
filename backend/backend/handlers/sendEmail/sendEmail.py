@@ -80,7 +80,7 @@ def lambda_handler(event, context):
                 asset_row = {name: deserializer.deserialize(value) for name, value in asset_obj.items()}
                 notified = clear_recipients(topic_name, asset_row, databaseId, assetId)
             except Exception as e:
-                logger.exception(f"Subscriber check failed; the notification for asset {assetId} is held")
+                logger.exception(f"Subscriber check failed; the notification for asset {assetId} is not sent")
                 response['statusCode'] = 500
                 response['body'] = json.dumps({"message": 'Internal Server Error'})
                 return response
