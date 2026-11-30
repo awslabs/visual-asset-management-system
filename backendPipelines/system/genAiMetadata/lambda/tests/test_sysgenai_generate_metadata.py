@@ -41,6 +41,7 @@ METADATA_FILE_KEY = META_PREFIX + "models/pump.glb.metadata.json"
 ASSET_METADATA_KEY = META_PREFIX + "asset.metadata.json"
 SUMMARY_KEY = RESULTS_PREFIX + "analysis-summary.json"
 STATUS_KEY = RESULTS_PREFIX + "execution.status.json"
+SKIPPED_KEY = RESULTS_PREFIX + "analysis-skipped.json"
 PLAN_KEY = AUX_PREFIX + "segments/plan.json"
 
 
@@ -661,8 +662,8 @@ class TestGuardrail:
                               {"type": "PROMPT_ATTACK", "confidence": "HIGH", "action": "BLOCKED", "detected": True}]}}}}}}
         bedrock = h.FakeBedrock([intervened])
         mod, state = _run(_state(), s3, bedrock, env=GUARDRAIL_ENV)
-        assert state["analysisStatus"] == "FAILED"
-        status = s3.json_at("abkt", STATUS_KEY)
+        assert state["analysisStatus"] == "SKIPPED"
+        status = s3.json_at("abkt", SKIPPED_KEY)
         assert status["error"] == "BedrockGuardrailIntervened"
         for fragment in ("CREDIT_DEBIT_CARD_NUMBER", "PROMPT_ATTACK", "HIGH", "BLOCKED", "wordPolicy",
                          "Blocked by the guardrail."):
@@ -683,17 +684,43 @@ class TestGuardrail:
         mod, state = _run(_state(), s3, bedrock, env=GUARDRAIL_ENV)
         assert len(bedrock.calls) == 1
         mod.time.sleep.assert_not_called()
-        assert state["analysisStatus"] == "FAILED"
-        status = s3.json_at("abkt", STATUS_KEY)
-        assert status["status"] == "FAILED" and status["error"] == "BedrockGuardrailIntervened"
+        assert state["analysisStatus"] == "SKIPPED"
+        status = s3.json_at("abkt", SKIPPED_KEY)
+        assert status["status"] == "SKIPPED" and status["error"] == "BedrockGuardrailIntervened"
         assert "PROMPT_ATTACK" in status["cause"] and "Blocked by the guardrail." in status["cause"]
         assert ("abkt", ATTRIBUTE_KEY) in s3.puts
         assert [key for key in _keys(s3, ATTRIBUTE_KEY) if key.startswith("ext_")] == MESH_EXT_KEYS
         assert ("abkt", METADATA_FILE_KEY) not in s3.puts
         summary = s3.json_at("abkt", SUMMARY_KEY)
-        assert summary["status"] == "FAILED" and summary["error"] == "BedrockGuardrailIntervened"
+        assert summary["status"] == "SKIPPED" and summary["error"] == "BedrockGuardrailIntervened"
         assert summary["metadataFile"] is None and summary["promotedFieldCount"] == 11
         assert summary["guardrailMasked"] is False and summary["guardrailMaskedTypes"] == []
+
+    def test_a_file_the_content_filter_blocks_is_reported_skipped_and_the_run_is_not_failed(self):
+        """A file the guardrail's content filter refuses is a skipped file with a reason in the run's results, not a
+        failed run: no execution.status.json (which the process-output step reads as FAILED) is written."""
+        s3 = _seed(h.FakeS3())
+        intervened = {"output": {"message": {"role": "assistant", "content": [{"text": "Blocked by the guardrail."}]}},
+                      "stopReason": "guardrail_intervened",
+                      "usage": {"inputTokens": 10, "outputTokens": 5, "totalTokens": 15},
+                      "trace": {"guardrail": {"inputAssessment": {"gr-abc123": {"contentPolicy": {"filters": [
+                          {"type": "PROMPT_ATTACK", "confidence": "HIGH", "action": "BLOCKED"}]}}}}}}
+        _mod, state = _run(_state(), s3, h.FakeBedrock([intervened]), env=GUARDRAIL_ENV)
+        assert state["analysisStatus"] == "SKIPPED"
+        assert ("abkt", STATUS_KEY) not in s3.puts
+        record = s3.json_at("abkt", SKIPPED_KEY)
+        assert record["status"] == "SKIPPED" and record["reason"] == "skipped: content filter"
+        assert record["error"] == "BedrockGuardrailIntervened" and "PROMPT_ATTACK" in record["cause"]
+        summary = s3.json_at("abkt", SUMMARY_KEY)
+        assert summary["status"] == "SKIPPED" and summary["skippedReason"] == "skipped: content filter"
+
+    def test_other_bedrock_failures_still_fail_the_run(self):
+        s3 = _seed(h.FakeS3())
+        denied = h.client_error("AccessDeniedException", "no model access")
+        _mod, state = _run(_state(), s3, h.FakeBedrock([denied]), env=GUARDRAIL_ENV)
+        assert state["analysisStatus"] == "FAILED"
+        assert s3.json_at("abkt", STATUS_KEY)["status"] == "FAILED"
+        assert ("abkt", SKIPPED_KEY) not in s3.puts
 
     def test_an_anonymized_only_reply_is_a_masked_success(self):
         """Bedrock returns stopReason guardrail_intervened when the sensitive-information filter masks the reply;
@@ -740,8 +767,8 @@ class TestGuardrail:
                         "outputAssessments": {"gr-abc123": [{"contentPolicy": {"filters": [
                             {"type": "PROMPT_ATTACK", "confidence": "HIGH", "action": "BLOCKED"}]}}]}}}}
         _mod, state = _run(_state(), s3, h.FakeBedrock([response]), env=GUARDRAIL_ENV)
-        assert state["analysisStatus"] == "FAILED"
-        status = s3.json_at("abkt", STATUS_KEY)
+        assert state["analysisStatus"] == "SKIPPED"
+        status = s3.json_at("abkt", SKIPPED_KEY)
         assert status["error"] == "BedrockGuardrailIntervened"
         assert "BLOCKED" in status["cause"] and "ANONYMIZED" in status["cause"] and "x@example.com" not in status["cause"]
         assert [key for key in _keys(s3, ATTRIBUTE_KEY) if key.startswith("ext_")] == MESH_EXT_KEYS
@@ -753,8 +780,8 @@ class TestGuardrail:
         response = _reply()
         response["stopReason"] = "guardrail_intervened"
         _mod, state = _run(_state(), s3, h.FakeBedrock([response]), env=GUARDRAIL_ENV)
-        assert state["analysisStatus"] == "FAILED"
-        assert s3.json_at("abkt", STATUS_KEY)["error"] == "BedrockGuardrailIntervened"
+        assert state["analysisStatus"] == "SKIPPED"
+        assert s3.json_at("abkt", SKIPPED_KEY)["error"] == "BedrockGuardrailIntervened"
         assert [key for key in _keys(s3, ATTRIBUTE_KEY) if key.startswith("ext_")] == MESH_EXT_KEYS
         assert ("abkt", METADATA_FILE_KEY) not in s3.puts
 

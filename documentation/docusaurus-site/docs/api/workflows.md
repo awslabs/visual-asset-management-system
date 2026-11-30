@@ -1187,12 +1187,12 @@ All executions are returned, both completed and running. Completed executions us
 
 ### Error responses
 
-| Status | Description                                                                                    |
-| ------ | ---------------------------------------------------------------------------------------------- |
-| `400`  | Invalid path or filter parameter, or an invalid `startingToken`                                |
-| `403`  | Not authorized. A caller without read access also gets this for a missing asset.               |
-| `404`  | Asset not found, for a caller who may read the asset's archived record (in practice an admin). |
-| `500`  | Internal server error                                                                          |
+| Status | Description                                                                                                             |
+| ------ | ----------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid path or filter parameter, or an invalid `startingToken`                                                         |
+| `403`  | Not authorized. A caller without read access also gets this for a missing asset.                                        |
+| `404`  | Asset not found, for a caller who may read the asset's archived record (for example an admin or a database-admin role). |
+| `500`  | Internal server error                                                                                                   |
 
 ---
 
