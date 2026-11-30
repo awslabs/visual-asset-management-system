@@ -361,6 +361,23 @@ Correct output: {outputS3AssetFilesPath}test/pump.e57.previewFile.gif
 Wrong output:   {outputS3AssetFilesPath}pump.e57.previewFile.gif   (relative path lost)
 ```
 
+The key below the output folder is the file's path in the asset without its leading `/`, every segment
+kept. An asset can hold a file whose key has an empty segment right after the asset's folder: its
+`relativePath` is `//x.glb`, and it is another file than `/x.glb`. To write an output at an input's path,
+append the input's `relativePath` without its first `/` to the output folder. For `//x.glb` that is
+`{outputS3AssetFilesPath}/x.glb`, which is written to `//x.glb`. `{outputS3AssetFilesPath}x.glb` is
+written to `/x.glb`. The same rule applies to `.metadata.json` and `.attribute.json` files under
+`outputS3AssetMetadataPath`: `/x.glb.metadata.json` below that folder is the metadata of `//x.glb`.
+
+:::note[Known limit: built-in pipelines and a `//x` input]
+The built-in pipelines remove every leading `/` from an input's `relativePath` when they build their
+output key. For a `//x.glb` input they write their output below the output folder at `x.glb`, or at a
+name derived from it, so it is written to `/x.glb` (or `/x.usdz`, for example) rather than beside
+`//x.glb`. A pipeline that writes its result at the input's own name, such as the CAD STEP agent in
+modify mode, then adds a version to `/x.glb` instead of `//x.glb`. The process-output step cannot tell
+this case from a pipeline that means to write `/x.glb`, so it writes every output at its staged path.
+:::
+
 ### Computing the relative subdirectory
 
 Take the subdirectory from the input file's manifest entry, not from its Amazon S3 key. The key does not

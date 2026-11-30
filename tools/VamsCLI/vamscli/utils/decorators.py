@@ -9,7 +9,7 @@ from .profile import ProfileManager, read_active_profile_name
 from .api_client import APIClient, api_version_is_too_old, api_version_too_old_message
 from .exceptions import (
     APIUnavailableError, SetupRequiredError, AuthenticationError,
-    GlobalInfrastructureError, RequestBlockedError, PermissionDeniedError
+    GlobalInfrastructureError, RequestBlockedError, PermissionDeniedError, VersionMismatchError
 )
 from ..constants import DEFAULT_PROFILE_NAME
 
@@ -119,7 +119,7 @@ def requires_setup_and_auth(func):
         except Exception:
             stored_api_version = None
         if stored_api_version and api_version_is_too_old(stored_api_version):
-            raise APIUnavailableError(api_version_too_old_message(stored_api_version))
+            raise VersionMismatchError(api_version_too_old_message(stored_api_version, profile_manager.profile_name))
 
         # API availability check (global infrastructure concern)
         try:

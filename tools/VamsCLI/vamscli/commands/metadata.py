@@ -159,9 +159,9 @@ def output_delete_result(result: Dict[str, Any], json_output: bool, success_mess
                          cli_formatter) -> None:
     """Print a bulk metadata delete result and exit non-zero when any item failed.
 
-    The output is unchanged (the JSON body is the API response as returned). The success banner is
-    left out when any item failed, and the process exits 1 so scripts can detect a partial or total
-    failure, as `file upload` does.
+    With --json-output the body is the API response as returned. In text mode, when any item failed,
+    the success banner is left out and a closing line counts the failed items. The process exits 1
+    when any item failed, so scripts can detect a partial or total failure, as `file upload` does.
     """
     failed = (result or {}).get('failureCount', 0) if isinstance(result, dict) else 0
     try:

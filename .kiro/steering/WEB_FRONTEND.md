@@ -233,6 +233,10 @@ web/
 
       # Compliance pages — permission-filtered via webRoutes() like every other page (no feature
       # flag); each deploys unconditionally and the nav/routes filter hides them without access.
+      # DatabaseCompliance.tsx (`#/databases/<db>/compliance`) reads nothing and shows the no-access
+      # panel when the API's route listing (useAllowedRoutes) lacks GET /compliance/state/{databaseId}, so a
+      # role with /databases web routes and no compliance API routes opens no refused calls; when the
+      # listing itself cannot be fetched the page loads and the API answers each call.
       ComplianceSchemas.tsx
       ComplianceQuarantine.tsx
       ComplianceCascades.tsx
