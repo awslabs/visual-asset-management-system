@@ -1090,9 +1090,14 @@ def find_existing_preview_files(bucket: str, base_file_key: str) -> List[str]:
     return preview_files
 
 def record_preview_marker(marker_history: Dict, preview_file: str, marker_version_id: str) -> None:
-    """Record the delete marker an upload leaves on a replaced preview file in the file version history, with the
-    upload's change fields (upload or workflowExecution), so it does not read as a delete made straight in Amazon
-    S3 (#2151). It replaces any row bucket sync wrote for the marker first. Best-effort: never raises."""
+    """Record the delete marker the external completion leaves on a replaced preview file of another extension in
+    the file version history, with the completion's change fields, so it does not read as a delete made straight in
+    Amazon S3 (#2151). It replaces any row bucket sync wrote for the marker first. Best-effort: never raises.
+
+    Reached only from _complete_claimed_external_upload, whose one caller, the workflow output step, always sends
+    the workflow and execution ids, so the row is workflowExecution. The completion falls back to upload change
+    metadata for an external completion without them, which no caller sends today; this writer records whatever
+    the completion stamps. The API completion (complete_upload) replaces no preview of another extension."""
     if not asset_file_version_history_table or not marker_version_id or marker_version_id == "null":
         return
     relative_path = relative_path_in(marker_history["location"], preview_file)

@@ -19,7 +19,7 @@ folders are left out) and, for each one without a row:
 -   a delete marker: a marker carries no metadata. Before this fix VAMS recorded the markers of its file and asset
     archives, but not the marker a move or rename leaves at the source (of the file and of each preview file
     that moves with it), the markers of the preview files an archive archives with their file, or the marker of
-    a preview companion an upload or a workflow output replaced. The step attributes a move or rename source
+    a preview companion of another extension a workflow output replaced. The step attributes a move or rename source
     marker when the data names it deterministically: a version of another key of the same asset whose change
     source is ``fileMove`` or ``fileRename`` names this asset, this file's path and a version of this file as
     its copy source (``vams-changeassetidfrom``, ``vams-changedatabaseidfrom``, ``vams-changeassetfilepathfrom``,

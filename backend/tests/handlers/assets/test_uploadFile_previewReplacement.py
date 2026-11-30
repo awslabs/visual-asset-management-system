@@ -86,7 +86,7 @@ def test_the_external_completion_keeps_the_key_its_copy_overwrites():
     cleanup.assert_called_once()
     assert cleanup.call_args.args == (ASSET_BUCKET, "asset-1/model.glb")
     assert cleanup.call_args.kwargs["keep"] == "asset-1/model.glb.previewFile.gif"
-    # The markers it leaves are recorded as this upload's change (#2151)
+    # The markers it leaves are recorded as this completion's change (#2151)
     marker_history = cleanup.call_args.kwargs["marker_history"]
     assert (marker_history["databaseId"], marker_history["assetId"], marker_history["location"]) == (
         "db-1", "asset-1", "asset-1/")
@@ -111,9 +111,11 @@ class _History:
       "vams-changeworkflowid": "wf1", "vams-changeworkflowexecutionid": "ex1"},
      {"changeSource": "workflowExecution", "changeUserId": "SYSTEM_USER", "changeWorkflowId": "wf1",
       "changeWorkflowExecutionId": "ex1"}),
-], ids=["upload", "workflow-output"])
+], ids=["external-completion-without-workflow-ids", "workflow-output"])
 def test_the_marker_of_a_replaced_preview_records_the_uploads_change(versioned_bucket, change_metadata, expected):
-    """A replaced preview's delete marker would otherwise read as a delete made straight in Amazon S3 (#2151)."""
+    """A replaced preview's delete marker would otherwise read as a delete made straight in Amazon S3 (#2151). The
+    workflow output step is the one caller; the first case is the completion's fallback stamp, which no caller
+    sends today."""
     uf, s3 = versioned_bucket
     history = _History()
     with patch.object(uf, "asset_file_version_history_table", history):
