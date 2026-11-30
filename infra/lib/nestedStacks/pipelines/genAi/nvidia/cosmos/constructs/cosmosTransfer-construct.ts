@@ -46,7 +46,7 @@ import {
     TaggedBatchSubmitJob,
     VAMS_PIPELINE_TAG_VALUES,
 } from "../../../../constructs/pipelineJobTags";
-import { populateHuggingFaceTokenSecret } from "../../customResources/populateHuggingFaceTokenSecret";
+import { requireHuggingFaceTokenSecret } from "../../customResources/huggingFaceTokenSecret";
 import { DockerImageAsset, Platform } from "aws-cdk-lib/aws-ecr-assets";
 
 export interface CosmosTransferConstructProps extends cdk.StackProps {
@@ -89,38 +89,15 @@ export class CosmosTransferConstruct extends Construct {
          * resource that carries the token in its code asset, so the token never lands in the
          * synthesized CloudFormation template.
          */
-        const hfTokenSecret = new secretsmanager.Secret(this, "CosmosTransferHfTokenSecret", {
+        const hfToken = requireHuggingFaceTokenSecret(this, "useNvidiaCosmos", {
+            secretId: "CosmosTransferHfTokenSecret",
+            populateId: "CosmosTransferHfTokenSecretPopulate",
             description: "HuggingFace API token for downloading NVIDIA Cosmos Transfer models",
-            // Imported by ARN, not passed as the key object: the grants CDK derives from
-            // grantRead/grantWrite then land only on each grantee's own policy. Passing the object
-            // writes those grantees into the key's resource policy, which makes the storage stack
-            // that owns the key reference this pipeline stack and forms a circular dependency.
-            encryptionKey: props.storageResources.encryption.kmsKey
-                ? kms.Key.fromKeyArn(
-                      this,
-                      "HfTokenSecretKmsKeyRef",
-                      props.storageResources.encryption.kmsKey.keyArn
-                  )
-                : undefined,
+            literalToken: cosmosConfig.huggingFaceToken,
+            secretArn: cosmosConfig.huggingFaceTokenSecretArn,
+            kmsKeyArn: props.storageResources.encryption.kmsKey?.keyArn,
         });
-
-        populateHuggingFaceTokenSecret(
-            this,
-            "CosmosTransferHfTokenSecretPopulate",
-            hfTokenSecret,
-            cosmosConfig.huggingFaceToken
-        );
-
-        NagSuppressions.addResourceSuppressions(
-            hfTokenSecret,
-            [
-                {
-                    id: "AwsSolutions-SMG4",
-                    reason: "HuggingFace API token is externally managed by the user. Automatic rotation is not applicable as the token lifecycle is controlled by the HuggingFace account holder, not AWS.",
-                },
-            ],
-            true
-        );
+        const hfTokenSecret = hfToken.secret;
 
         /**
          * Shared Cosmos resources (provided by CosmosCommonConstruct)
@@ -222,7 +199,7 @@ export class CosmosTransferConstruct extends Construct {
         });
 
         // Grant execution role access to read the HF token secret (required for Batch secrets injection)
-        hfTokenSecret.grantRead(containerExecutionRole);
+        hfToken.grantRead(containerExecutionRole);
 
         const efsClientPolicy = new iam.PolicyDocument({
             statements: [

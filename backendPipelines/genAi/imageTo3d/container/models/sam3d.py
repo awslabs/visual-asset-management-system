@@ -706,7 +706,8 @@ class Sam3dAdapter(ModelAdapter):
         if not os.environ.get("HF_TOKEN"):
             raise RuntimeError(
                 "Meta SAM 3D Objects weights are gated on HuggingFace. Set "
-                "app.pipelines.useImageTo3d.huggingFaceToken to a token whose account has accepted "
+                "app.pipelines.useImageTo3d.huggingFaceToken, or huggingFaceTokenSecretArn (the ARN "
+                "of a Secrets Manager secret that holds it), to a token whose account has accepted "
                 "the Meta SAM License for facebook/sam-3d-objects. The licence also carries "
                 "trade-control restrictions and requires that any redistribution keep the same "
                 "terms."
