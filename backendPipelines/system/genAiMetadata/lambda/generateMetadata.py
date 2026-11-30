@@ -366,10 +366,6 @@ class BedrockAnalysisFailure(Exception):
         self.cause = cause
 
 
-def relative_key(relative_path):
-    return (relative_path or "").lstrip("/")
-
-
 def _row(key, value, value_type):
     return {"metadataKey": key, "metadataValue": value, "metadataValueType": value_type}
 
@@ -407,7 +403,7 @@ def file_attributes(manifest):
 
 
 def write_attribute_file(manifest, metadata_prefix_uri, relative_path, promoted_items=(), genai_attribute_rows=()):
-    uri = common.uri_join(metadata_prefix_uri, relative_key(relative_path) + ATTRIBUTE_FILE_SUFFIX)
+    uri = common.file_document_uri(metadata_prefix_uri, relative_path, ATTRIBUTE_FILE_SUFFIX)
     common.write_json(s3_client, uri,
                       attribute_file_body(file_attributes(manifest), promoted_items, genai_attribute_rows))
     return uri
@@ -1055,8 +1051,8 @@ def lambda_handler(event, context):
     location_row = location_item(attributes, file_class, vams.get("fileMetadata") or {}) if extract_geo else None
     promoted_count = len(promoted) + (1 if location_row else 0)
     segments = segment_rows(load_segment_plan(event, warnings))
-    metadata_uri = common.uri_join(event["outputS3AssetMetadataPath"],
-                                   relative_key(event["relativePath"]) + METADATA_FILE_SUFFIX)
+    metadata_uri = common.file_document_uri(event["outputS3AssetMetadataPath"], event["relativePath"],
+                                            METADATA_FILE_SUFFIX)
 
     # The existing metadata of the four envelope scopes, rendered once by the shared helper; the switch
     # decides only whether the prompt sees it — the summary counts it either way.

@@ -65,22 +65,25 @@ def derived_output_name(input_name: str) -> str:
 
 
 def relative_subdir(object_key: str, asset_id: str, relative_path: str = "") -> str:
-    """The input's folder within the asset ('' at the asset root).
+    """The input's folder within the asset as a key prefix ('' at the asset root, else ending in '/').
 
-    The input's manifest ``relativePath`` names it for every input: `/maps/north/site.tif` gives `maps/north`,
+    The input's manifest ``relativePath`` names it for every input: `/maps/north/site.tif` gives `maps/north/`,
     whether the key is under the asset ID, under an existing bucket folder the asset was created on, or under
-    the run's output folder (an earlier workflow step's output). Without one (a launch that named none) the
-    key is sliced at the threaded assetId segment, and a key without that segment gives ''."""
-    relative = (relative_path or "").strip("/")
+    the run's output folder (an earlier workflow step's output). Only its first '/' is removed and empty
+    segments are kept: `//site.tif` is its own file in the empty-named folder (`/`), not `/site.tif`. Without
+    one (a launch that named none) the key is sliced at the threaded assetId segment, and a key without that
+    segment gives ''."""
+    relative = relative_path or ""
+    relative = (relative[1:] if relative.startswith("/") else relative).rstrip("/")
     if relative:
-        return relative.rsplit("/", 1)[0] if "/" in relative else ""
+        return relative.rsplit("/", 1)[0] + "/" if "/" in relative else ""
     if not asset_id:
         return ""
     parts = object_key.split("/")
     if asset_id not in parts:
         logger.warning(f"assetId {asset_id} is not a segment of {object_key}; output goes to the output prefix root")
         return ""
-    return "/".join(parts[parts.index(asset_id) + 1:-1])
+    return "".join(part + "/" for part in parts[parts.index(asset_id) + 1:-1])
 
 
 def join_key(*segments: str) -> str:
@@ -89,8 +92,24 @@ def join_key(*segments: str) -> str:
 
 
 def asset_relative_path(subdir: str, file_name: str) -> str:
-    """The asset-relative file path with a leading slash, as the attribute catalogue names a file."""
-    return "/" + join_key(subdir, file_name)
+    """The asset-relative file path with a leading slash, as the attribute catalogue names a file: '/' then
+    the folder prefix (``relative_subdir``) and the name, so `/` + `/` + `site.tif` is `//site.tif`."""
+    return "/" + _as_prefix(subdir) + file_name
+
+
+def _as_prefix(subdir: str) -> str:
+    subdir = subdir or ""
+    return subdir if not subdir or subdir.endswith("/") else subdir + "/"
+
+
+def key_under(directory: str, subdir: str, file_name: str) -> str:
+    """The key of ``file_name`` in the folder prefix ``subdir`` below the output folder ``directory``. The
+    folder prefix is kept as it is, so an empty-named folder stays: ``files/`` + ``/`` + ``x.tif`` is
+    ``files//x.tif``, which the workflow's output step writes to ``//x.tif``."""
+    base = directory or ""
+    if base and not base.endswith("/"):
+        base += "/"
+    return f"{base}{_as_prefix(subdir)}{file_name}"
 
 
 def parse_params(raw) -> Dict[str, str]:
