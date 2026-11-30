@@ -173,8 +173,8 @@ def assert_the_prefix_is_escaped(text, asset_id, json_output):
     assert shell_words(match.group(1)) == [asset_id]
     assert not [line for line in text.split('\n') if line.strip().startswith(FORGED)], repr(text)
     if json_output:
-        # The sentence and the two commands or options, nothing else
-        assert len(text.split('\n')) == 3, repr(text)
+        # The sentences only: no command can name such an asset (TestNoHintNamesAnAssetTheCliCannotRequest)
+        assert len(text.split('\n')) == 1, repr(text)
 
 
 @pytest.mark.parametrize("asset_id", list(ASSET_IDS.values()), ids=list(ASSET_IDS))
@@ -213,3 +213,96 @@ class TestTheAssetIdPrefixIsEscaped:
             text = json.loads(result.output)['error'] if json_output else result.output
             assert_the_prefix_is_escaped(text, asset_id, bool(json_output))
             assert manager.entered == 0
+
+
+# What the refusal says instead of a command that names an asset whose id no CLI request can carry
+CANNOT_REQUEST = "This asset's id holds a control character and cannot be used in a CLI request"
+
+
+def refusal_text(result, json_output):
+    assert result.exit_code == 1, result.output
+    return json.loads(result.output)['error'] if json_output else result.output
+
+
+def assert_no_command_names_the_asset(text, asset_id, json_output):
+    """The refusal names the asset (escaped, D26) and says why no command is offered, and offers none that
+    downloads one asset: every such command names the id, which the CLI refuses in a request path."""
+    assert_the_prefix_is_escaped(text, asset_id, json_output=False)
+    assert CANNOT_REQUEST in text, repr(text)
+    lines = [line.strip() for line in text.split('\n')]
+    assert not [line for line in lines if line.startswith(('vamscli', '--file-key'))], repr(text)
+    assert 'assets download' not in text and '--file-key' not in text, repr(text)
+    if json_output:
+        # One line: the sentences, with no command lines after them
+        assert len(text.split('\n')) == 1, repr(text)
+
+
+def tree_download(cli_runner, generic_command_mocks, tmp_path, mock_run, asset_id, json_output):
+    # The tree traversal answers one linked asset, whose files hold a file and a folder of one name
+    mock_run.return_value = [{'databaseId': 'db1', 'assetId': asset_id, 'depth': 1}]
+    with generic_command_mocks('assets') as mocks:
+        mocks['api_client'].list_asset_files.return_value = {'items': [
+            {'relativePath': '/model.glb', 'isFolder': False, 'size': 1},
+            {'relativePath': '/model.glb/notes.txt', 'isFolder': False, 'size': 1},
+        ]}
+        return cli_runner.invoke(cli, ['assets', 'download', str(tmp_path), '-d', 'db1', '-a', 'asset1',
+                                       '--asset-link-children-tree-depth', '1', *json_output])
+
+
+def export_download(cli_runner, generic_command_mocks, tmp_path, asset_id, json_output):
+    result_assets = export_result(['/model.glb', '/model.glb/notes.txt'])
+    result_assets['assets'][0]['assetid'] = asset_id
+    with generic_command_mocks('assetsExport') as mocks, fake_downloads('assetsExport') as manager:
+        mocks['api_client'].export_asset.return_value = result_assets
+        result = cli_runner.invoke(cli, ['assets', 'export', '-d', 'test-db', '-a', 'asset-1', '--download-files',
+                                         '--local-path', str(tmp_path), *json_output])
+    assert manager.entered == 0
+    return result
+
+
+@pytest.mark.parametrize("json_output", [['--json-output'], []], ids=["json", "text"])
+@pytest.mark.parametrize("asset_id", list(ASSET_IDS.values()), ids=list(ASSET_IDS))
+class TestNoHintNamesAnAssetTheCliCannotRequest:
+    @patch('vamscli.commands.assets.asyncio.run', new_callable=CoroutineClosingMock)
+    @patch('vamscli.commands.assets.generate_presigned_urls')
+    def test_assets_download_of_an_asset_tree(self, mock_urls, mock_run, asset_id, json_output, cli_runner,
+                                              generic_command_mocks, tmp_path):
+        result = tree_download(cli_runner, generic_command_mocks, tmp_path, mock_run, asset_id, json_output)
+        assert_no_command_names_the_asset(refusal_text(result, json_output), asset_id, bool(json_output))
+        mock_urls.assert_not_called()
+        assert list(tmp_path.iterdir()) == []
+
+    def test_assets_export(self, asset_id, json_output, cli_runner, generic_command_mocks, tmp_path):
+        text = refusal_text(export_download(cli_runner, generic_command_mocks, tmp_path, asset_id, json_output),
+                            json_output)
+        assert_no_command_names_the_asset(text, asset_id, bool(json_output))
+        # The export options need no command that names the asset, so they are still offered
+        assert '--flatten-downloads' in text and '--organize-by-asset' in text, repr(text)
+
+    def test_under_another_command(self, asset_id, json_output, cli_runner, generic_command_mocks, tmp_path):
+        result_assets = export_result(['/model.glb', '/model.glb/notes.txt'])
+        result_assets['assets'][0]['assetid'] = asset_id
+        with generic_command_mocks('industry.spatial.glb'), generic_command_mocks('assetsExport') as mocks, \
+                fake_downloads('assetsExport') as manager:
+            mocks['api_client'].export_asset.return_value = result_assets
+            result = cli_runner.invoke(cli, ['industry', 'spatial', 'glbassetcombine', '-d', 'test-db', '-a',
+                                             'asset-1', '--local-path', str(tmp_path), *json_output])
+        text = refusal_text(result, json_output)
+        assert_no_command_names_the_asset(text, asset_id, bool(json_output))
+        assert '--flatten-downloads' not in text and '--organize-by-asset' not in text, repr(text)
+        assert manager.entered == 0
+
+
+class TestAnAssetIdTheCliCanRequestKeepsItsCommands:
+    """A C1 control character (here NEL, U+0085) is escaped in print but is not one a request path refuses, so
+    the commands that name the asset are still offered, and they read back as the exact id."""
+
+    ASSET_ID = "asset\u00851"
+
+    def test_assets_export(self, cli_runner, generic_command_mocks, tmp_path):
+        text = refusal_text(export_download(cli_runner, generic_command_mocks, tmp_path, self.ASSET_ID,
+                                            ['--json-output']), ['--json-output'])
+        download = ['vamscli', 'assets', 'download', str(tmp_path), '-d', 'test-db', '-a', self.ASSET_ID,
+                    '--file-key']
+        assert_one_command_per_line(text, [download + ['/model.glb'], download + ['/model.glb/', '--recursive']])
+        assert CANNOT_REQUEST not in text

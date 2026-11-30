@@ -15,7 +15,7 @@ from ..constants import (
     MAX_DOWNLOAD_KEYS_PER_REQUEST
 )
 from .exceptions import FileDownloadError, DownloadError
-from .api_client import APIClient
+from .api_client import APIClient, has_control_character
 
 
 class DownloadFileInfo(NamedTuple):
@@ -162,6 +162,18 @@ def quoted_name(value: str) -> str:
     if any(is_control_character(char) for char in value):
         return shell_quote(value)
     return f"'{value}'"
+
+
+# What a file-and-folder refusal says instead of the commands that would download the file or the folder of an
+# asset on its own, when the asset's id holds a character no request path may carry (cli_cannot_name_asset)
+UNREQUESTABLE_ASSET_ID_SENTENCE = ("This asset's id holds a control character and cannot be used in a CLI request, "
+                                   "so vamscli cannot download the file or the folder on its own.")
+
+
+def cli_cannot_name_asset(asset_id: str) -> bool:
+    """Whether no vamscli command can name the asset: its id holds a character a request path refuses
+    (``api_client.has_control_character``), so a hint command with ``-a <id>`` would be refused too."""
+    return has_control_character(asset_id or '')
 
 
 def hint_lines(sentence: str, *commands: str) -> str:

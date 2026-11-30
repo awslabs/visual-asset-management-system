@@ -31,6 +31,7 @@ from ..utils.download_manager import (
     FileTreeBuilder, AssetTreeTraverser, format_file_size, format_duration,
     parse_remote_timestamp, generate_presigned_urls, confined_local_path, confined_local_paths,
     DOWNLOAD_PATH_OUTSIDE_TARGET_REASON, check_no_file_folder_collision, quoted_name,
+    cli_cannot_name_asset, UNREQUESTABLE_ASSET_ID_SENTENCE,
 )
 
 
@@ -1519,7 +1520,11 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
                         target_files = [f for f in asset_files if not f.get('isFolder')]
                         # Before any file is written: a file and a folder of one name (#2070)
                         try:
-                            check_no_file_folder_collision([f.get('relativePath', '') for f in target_files])
+                            # A linked asset whose id no request can carry gets no command that names it
+                            check_no_file_folder_collision(
+                                [f.get('relativePath', '') for f in target_files],
+                                hint=((lambda file_path, folder: UNREQUESTABLE_ASSET_ID_SENTENCE)
+                                      if cli_cannot_name_asset(asset_id) else None))
                         except FileDownloadError as e:
                             # The id as the refusal names its paths, so an id holding a control character
                             # prints escaped and the message keeps its lines

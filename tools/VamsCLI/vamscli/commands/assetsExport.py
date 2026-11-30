@@ -26,7 +26,7 @@ from ..utils.exceptions import (
 from ..utils.download_manager import (
     DownloadManager, DownloadFileInfo, DownloadProgress, format_file_size, format_duration,
     parse_remote_timestamp, confined_local_paths, check_no_file_folder_collision, hint_lines,
-    quoted_name, shell_quote,
+    quoted_name, shell_quote, cli_cannot_name_asset, UNREQUESTABLE_ASSET_ID_SENTENCE,
 )
 
 
@@ -313,6 +313,11 @@ async def download_export_files(
         download_to = '.' if nested else str(local_path)
         for asset_id, paths in paths_by_asset.items():
             def hint(file_path, folder, asset_id=asset_id):
+                if cli_cannot_name_asset(asset_id):
+                    # Every command that downloads one asset names its id, which the CLI would refuse to send,
+                    # so only the export options that need no such command are offered
+                    return (UNREQUESTABLE_ASSET_ID_SENTENCE if nested else
+                            f"Export with --flatten-downloads or --organize-by-asset. {UNREQUESTABLE_ASSET_ID_SENTENCE}")
                 download = (f"vamscli assets download {shell_quote(download_to)} "
                             f"-d {shell_quote(database_of.get(asset_id, '<database-id>'))} "
                             f"-a {shell_quote(asset_id)} --file-key")
