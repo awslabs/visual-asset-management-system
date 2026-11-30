@@ -846,7 +846,7 @@ Two constraints apply to the redirect target:
 
 Returns the lifecycle history records for an asset, newest first. Each record captures one lifecycle operation (create, edit, archive, unarchive, or permanent delete) with the acting user, the origin of the change, and an open-schema snapshot of the asset fields as they stood after the operation.
 
-History records persist across permanent deletion. If an asset is permanently deleted and later recreated with the same asset ID, the prior history (including the `permanentDelete` record) is returned again for that ID. When no asset record exists (live or archived) for the ID, the endpoint returns `403` to a caller without read access (the same answer as for an existing asset they may not read) and `404` only to a caller who may read the asset's archived record, in practice an admin.
+History records persist across permanent deletion. If an asset is permanently deleted and later recreated with the same asset ID, the prior history (including the `permanentDelete` record) is returned again for that ID. When no asset record exists (live or archived) for the ID, the endpoint returns `403` to a caller without read access (the same answer as for an existing asset they may not read) and `404` only to a caller who may read the asset's archived record (for example an admin or a database-admin role).
 
 **Request Parameters:**
 
@@ -910,12 +910,12 @@ The `assetSnapshot` object is open-schema: snapshot fields may grow over time, a
 
 **Error Responses:**
 
-| Status | Description                                                                                                   |
-| ------ | ------------------------------------------------------------------------------------------------------------- |
-| `400`  | Invalid parameters or pagination token.                                                                       |
-| `403`  | Not authorized to view this asset's history. A caller without read access also gets this for a missing asset. |
-| `404`  | Asset not found, for a caller who may read the asset's archived record (in practice an admin).                |
-| `500`  | Internal server error.                                                                                        |
+| Status | Description                                                                                                             |
+| ------ | ----------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid parameters or pagination token.                                                                                 |
+| `403`  | Not authorized to view this asset's history. A caller without read access also gets this for a missing asset.           |
+| `404`  | Asset not found, for a caller who may read the asset's archived record (for example an admin or a database-admin role). |
+| `500`  | Internal server error.                                                                                                  |
 
 ---
 

@@ -61,3 +61,4 @@ for _name in _OPTIONAL_MODULES:
 def pytest_configure(config):
     config.addinivalue_line("markers", "unit: standalone unit test (no AWS calls)")
     config.addinivalue_line("markers", "integration: drives a locally installed tool (Blender); skipped where absent")
+    config.addinivalue_line("markers", "network: needs uv and PyPI/PyTorch index access; an unreachable index skips")

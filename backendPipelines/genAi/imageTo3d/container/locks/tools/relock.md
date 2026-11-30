@@ -46,7 +46,10 @@ Use the repository's pinned uv (`required-version` in each `pyproject.toml`) and
    `uv lock --check` then fails. Then `uv lock`, then the three exports above.
 6. Build the image. The build runs both checks. Compare `pip freeze --all` of the new image with
    `frozen-set.txt`: the diff must be empty, or every difference must be one you meant.
-7. Run `python .github/scripts/python_dependency_audit.py` from the repository root. An advisory in a version that
+7. Run `python ../tools/check_resolvable.py .`: the exports must resolve together with the packages' own
+   requirements, as the image's `pip check` reads them (an `override-dependencies` pin can hold a version a
+   locked package forbids; `uv lock` accepts it and the image build then fails).
+8. Run `python .github/scripts/python_dependency_audit.py` from the repository root. An advisory in a version that
    stays is added to `.github/python-audit-allowlist.json` with a reason and a review date.
 
 ## Two cases the steps above do not cover

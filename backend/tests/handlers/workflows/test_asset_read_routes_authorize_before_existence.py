@@ -29,6 +29,16 @@ ROLES = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _restore_module_state(monkeypatch):
+    """The helpers below set the executions module's claims and the history module's enforcer, claims
+    and tables; monkeypatch puts the values each test found back afterwards."""
+    monkeypatch.setattr(le, "claims_and_roles", le.claims_and_roles)
+    m = hist._load()
+    for name in ("CasbinEnforcer", "request_to_claims", "asset_table", "history_table"):
+        monkeypatch.setattr(m, name, getattr(m, name))
+
+
 def _enforcer(role):
     e = MagicMock()
     e.enforceAPI.return_value = True
