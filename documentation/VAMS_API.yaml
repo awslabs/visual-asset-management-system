@@ -16517,7 +16517,7 @@ components:
                     pattern: "^[-_a-zA-Z0-9]{3,63}$"
                 assetId:
                     type: string
-                    description: "Asset identifier, ASCII characters only. Every file relativeKey must begin with '{assetId}/'. When the asset already exists the identifier must match it exactly; a new asset's identifier must end with a letter, digit, underscore, comma, apostrophe or hyphen."
+                    description: "Asset identifier, ASCII characters only. Every file relativeKey must begin with '{assetId}/'; the rest is the file's path in the asset, stored in the asset's folder whatever the bucket registration's prefix and layout. When the asset already exists the identifier must match it exactly; a new asset's identifier must end with a letter, digit, underscore, comma, apostrophe or hyphen."
                     minLength: 2
                     maxLength: 255
                 assetName:
