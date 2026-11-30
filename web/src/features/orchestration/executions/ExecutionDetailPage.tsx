@@ -30,6 +30,7 @@ import ResultText from "./ResultText";
 import OutputIngestionProgress, { IngestedBadge } from "./OutputIngestionProgress";
 import SkippedLaunchPanel from "./SkippedLaunchPanel";
 import { ResultDownloadButton } from "./ResultDownloadButton";
+import { InputFilePath, useInputFilePathInAsset } from "./InputFilePath";
 import type { ExecutionStatus } from "../types";
 import { type ColumnDef } from "@tanstack/react-table";
 import { PREVIEW_FILE_PATTERN } from "../../../common/constants/fileFormats";
@@ -609,6 +610,28 @@ const TABS: { key: TabKey; label: string; hidden?: boolean }[] = [
 ];
 
 /**
+ * The input row's deep link: to the file in the file manager when the row names one file and its path
+ * in the asset is known, otherwise to the asset. Whole-asset and folder selections have no single file.
+ */
+const InputFileOpenLink: React.FC<{ file: any }> = ({ file }) => {
+    const { key, path } = useInputFilePathInAsset(file);
+    if (!file?.assetId || !file?.databaseId) return null;
+    const isFile = !!path && !!key && path !== "/" && !key.endsWith("/");
+    return (
+        <a
+            href={buildFileManagerLink(
+                file.databaseId,
+                file.assetId,
+                isFile ? (path as string) : ""
+            )}
+            className="text-sm text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
+        >
+            {isFile ? "Open in file manager" : "Open asset"}
+        </a>
+    );
+};
+
+/**
  * Column sets for the (potentially long) input/output file and metadata tables.
  *
  * Module constants rather than render-body arrays: `DataTable` passes `columns` straight into
@@ -622,16 +645,9 @@ const inputFileColumns: ColumnDef<any, any>[] = [
     {
         accessorKey: "inputAssetFileKey",
         header: "File",
-        // The stored key is asset-root-relative and begins with the assetId segment
-        // ("/{assetId}/folder/file.laz"). The row already names the asset in its own column, so
-        // show only the path within the asset.
-        cell: (c) => {
-            const f = c.row.original as any;
-            const key: string = c.getValue() || "";
-            const prefix = `/${f.assetId}`;
-            const shown = f.assetId && key.startsWith(prefix) ? key.slice(prefix.length) : key;
-            return <span className="font-mono text-sm">{shown || "/"}</span>;
-        },
+        // The stored key is the file's full bucket key. The row already names the asset in its own
+        // column, so show only the path within the asset, read against its stored location (#2139).
+        cell: (c) => <InputFilePath file={c.row.original} className="font-mono text-sm" />,
     },
     // The concrete S3 version the run read (resolved at launch). Blank for folder/whole-asset
     // selections, which have no single version.
@@ -639,21 +655,7 @@ const inputFileColumns: ColumnDef<any, any>[] = [
     {
         id: "open",
         header: "",
-        cell: (c) => {
-            const f = c.row.original;
-            if (!f.assetId || !f.databaseId) return null;
-            // Whole-asset/folder selections have no single file to deep-link to → open the asset.
-            const key = f.inputAssetFileKey;
-            const isFile = key && key !== "/" && !key.endsWith("/");
-            return (
-                <a
-                    href={buildFileManagerLink(f.databaseId, f.assetId, isFile ? key : "")}
-                    className="text-sm text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
-                >
-                    {isFile ? "Open in file manager" : "Open asset"}
-                </a>
-            );
-        },
+        cell: (c) => <InputFileOpenLink file={c.row.original} />,
     },
 ];
 

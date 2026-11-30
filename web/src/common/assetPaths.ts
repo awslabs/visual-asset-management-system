@@ -13,10 +13,11 @@
  * `{databaseId}/{assetId}/`. The viewers that resolve the files a model references read the location
  * once (`readAssetLocationKey`), resolve every reference against the file's path in the asset
  * (`pathInAsset`), so nothing above the asset's folder is named, and request a referenced file by its
- * path in the asset with its leading "/" (`dependencyDownloadKey`).
+ * path in the asset with its leading "/" (`dependencyDownloadKey`). The workflow execution views show
+ * an input file's path in the asset from its stored full key (`storedKeyPathInAsset`).
  */
 
-import { fetchAsset } from "../../services/APIService";
+import { fetchAsset } from "../services/APIService";
 
 /**
  * The path of a file in its asset, without a leading "/". A key the location does not hold is a path in
@@ -33,6 +34,29 @@ export const pathInAsset = (fileKey: string, assetLocationKey?: string | null): 
     }
     if (fileKey === location) return location.split("/").pop() || location;
     return fileKey.startsWith(`${location}/`) ? fileKey.slice(location.length + 1) : fileKey;
+};
+
+/**
+ * The path in the asset ("/models/a.obj", "/" for the asset's folder itself) of a key the API stores
+ * as the file's full bucket key, with or without a leading "/" (a workflow execution's input
+ * `inputAssetFileKey`), read against the asset's stored location as the file manager reads it (#2139).
+ * A single-file asset's own object is "/{file name}" and its other files sit under `{location}/`.
+ * Null when the location is unknown or does not hold the key: the caller then shows the key as stored,
+ * never a path guessed from the asset id.
+ */
+export const storedKeyPathInAsset = (
+    storedKey: string | null | undefined,
+    assetLocationKey?: string | null
+): string | null => {
+    const location = (assetLocationKey || "").replace(/^\/+/, "");
+    if (!location) return null;
+    const body = (storedKey || "").replace(/^\/+/, "");
+    if (location.endsWith("/")) {
+        if (body === location || body === location.slice(0, -1)) return "/";
+        return body.startsWith(location) ? `/${body.slice(location.length)}` : null;
+    }
+    if (body === location) return `/${location.split("/").pop() || location}`;
+    return body.startsWith(`${location}/`) ? `/${body.slice(location.length + 1)}` : null;
 };
 
 /**

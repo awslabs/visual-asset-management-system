@@ -12,6 +12,7 @@ import {
     searchAssets,
 } from "../../../services/APIService";
 import { appCache } from "../../../services/appCache";
+import { readAssetLocationKey } from "../../../common/assetPaths";
 
 /**
  * Asset / file / version lookups for the execute wizard's selectors. These are core-entity reads, so
@@ -312,6 +313,14 @@ export async function listAssetFilesPage(
     } catch (e: any) {
         return [false, e?.message || "Failed to load files."];
     }
+}
+
+/** The asset's stored location key, or null when the asset cannot be read (src/common/assetPaths). */
+export async function getAssetLocationKey(
+    databaseId: string,
+    assetId: string
+): Promise<string | null> {
+    return readAssetLocationKey(databaseId, assetId);
 }
 
 /** One page of file results, shaped like AssetSearchPage so the pickers read the same. */

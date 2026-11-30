@@ -22,7 +22,7 @@ import { loadWithDependencies, USD_NO_GEOMETRY_MESSAGE } from "./utils/dependenc
 import { applySceneEnvironment, applySceneLighting, SceneEnvironment } from "./utils/sceneLighting";
 import { ApiRefusalError, isApiRefusalError } from "../../core/streamFailure";
 import { fetchPresignedFile } from "../../core/presignedFetch";
-import { readAssetLocationKey } from "../../core/assetPaths";
+import { readAssetLocationKey } from "../../../common/assetPaths";
 import {
     applySelectionHighlight,
     createHighlightMaterial,

@@ -14,7 +14,7 @@
  * Path rules (security):
  * - A name resolves relative to the directory of the file that names it, within the asset: the
  *   naming file's key is read as its path in the asset against the asset's stored location
- *   (`core/assetPaths.ts`), never by an `{assetId}/` folder, so the root is the asset's own folder
+ *   (`src/common/assetPaths.ts`), never by an `{assetId}/` folder, so the root is the asset's own folder
  *   wherever the registration puts it (#2087). The resolved file is requested by that path with its
  *   leading "/".
  * - A name that climbs above the asset root, is absolute (`/x`, `C:\x`, `//host/x`) or carries a
@@ -27,7 +27,7 @@
  * is kept, and the remaining names are recorded so the viewer can say what was not loaded.
  */
 
-import { dependencyDownloadKey, pathInAsset } from "../../../core/assetPaths";
+import { dependencyDownloadKey, pathInAsset } from "../../../../common/assetPaths";
 import { fetchPresignedFile, PresignedReadError } from "../../../core/presignedFetch";
 import { isApiRefusalError } from "../../../core/streamFailure";
 

@@ -20,7 +20,11 @@ import {
     listZipEntryNames,
     normalizePackagedPath,
 } from "./usdDependencyPaths";
-import { dependencyDownloadKey, pathInAsset, readAssetLocationKey } from "../../core/assetPaths";
+import {
+    dependencyDownloadKey,
+    pathInAsset,
+    readAssetLocationKey,
+} from "../../../common/assetPaths";
 import { ApiRefusalError, isApiRefusalError } from "../../core/streamFailure";
 import { fetchPresignedFile } from "../../core/presignedFetch";
 

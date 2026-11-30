@@ -3,10 +3,15 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { dependencyDownloadKey, pathInAsset, readAssetLocationKey } from "./assetPaths";
-import { fetchAsset } from "../../services/APIService";
+import {
+    dependencyDownloadKey,
+    pathInAsset,
+    readAssetLocationKey,
+    storedKeyPathInAsset,
+} from "./assetPaths";
+import { fetchAsset } from "../services/APIService";
 
-jest.mock("../../services/APIService", () => ({ fetchAsset: jest.fn() }));
+jest.mock("../services/APIService", () => ({ fetchAsset: jest.fn() }));
 
 describe("pathInAsset", () => {
     it("reads a full key against the asset's folder, not the asset id (#2087)", () => {
@@ -30,6 +35,49 @@ describe("pathInAsset", () => {
     it("keeps a full key whole when the location is unknown", () => {
         expect(pathInAsset("team1/a1/models/a.usd", null)).toBe("team1/a1/models/a.usd");
         expect(pathInAsset("team1/a1/models/a.usd", "")).toBe("team1/a1/models/a.usd");
+    });
+});
+
+describe("storedKeyPathInAsset", () => {
+    it.each([
+        ["no prefix", "/x1/models/top.obj", "x1/", "/models/top.obj"],
+        ["a base prefix", "/fr-t1/x1/top.obj", "fr-t1/x1/", "/top.obj"],
+        ["the {databaseId}/{assetId} layout", "/db1/x1/top.obj", "db1/x1/", "/top.obj"],
+        [
+            "a base prefix and the database layout",
+            "/fr-t1/db1/x1/a/b.obj",
+            "fr-t1/db1/x1/",
+            "/a/b.obj",
+        ],
+        [
+            "a key stored without its leading slash",
+            "fr-t1/db1/x1/top.obj",
+            "/fr-t1/db1/x1/",
+            "/top.obj",
+        ],
+    ])("reads the path in the asset under %s (#2139)", (_label, key, location, path) => {
+        expect(storedKeyPathInAsset(key, location)).toBe(path);
+    });
+
+    it("gives the asset's folder itself as /", () => {
+        expect(storedKeyPathInAsset("/fr-t1/db1/x1/", "fr-t1/db1/x1/")).toBe("/");
+        expect(storedKeyPathInAsset("/fr-t1/db1/x1", "fr-t1/db1/x1/")).toBe("/");
+    });
+
+    it("reads a single-file asset's object and its companion files", () => {
+        expect(storedKeyPathInAsset("/fr-t1/x1/scene.usd", "fr-t1/x1/scene.usd")).toBe(
+            "/scene.usd"
+        );
+        expect(storedKeyPathInAsset("/fr-t1/x1/scene.usd/tex/a.png", "fr-t1/x1/scene.usd")).toBe(
+            "/tex/a.png"
+        );
+    });
+
+    it("is null when the location is unknown or does not hold the key", () => {
+        expect(storedKeyPathInAsset("/fr-t1/x1/top.obj", null)).toBeNull();
+        expect(storedKeyPathInAsset("/fr-t1/x1/top.obj", "")).toBeNull();
+        expect(storedKeyPathInAsset("/fr-t1/x10/top.obj", "fr-t1/x1/")).toBeNull();
+        expect(storedKeyPathInAsset("/x1/top.obj", "fr-t1/x1/")).toBeNull();
     });
 });
 
