@@ -115,8 +115,6 @@ VAMS_CHANGE_SOURCE_ASSET_ARCHIVE = "assetArchive"
 VAMS_CHANGE_SOURCE_ASSET_UNARCHIVE = "assetUnarchive"
 VAMS_CHANGE_SOURCE_FILE_REVERT = "fileRevert"
 VAMS_CHANGE_SOURCE_FILE_METADATA_UPDATE = "fileMetadataUpdate"
-# An asset-version revert: each file it restores is copied from the version the asset version recorded
-VAMS_CHANGE_SOURCE_ASSET_VERSION_REVERT = "assetVersionRevert"
 # Written only by the v2.6 to v2.7 upgrade step assetLocationFileToFolder (its `move`): see
 # VAMS_CHANGE_SOURCE_RELOCATION_VALUES.
 VAMS_CHANGE_SOURCE_FILE_RELOCATE = "fileRelocate"
@@ -136,7 +134,6 @@ VAMS_CHANGE_SOURCE_VALUES: FrozenSet[str] = frozenset(
         VAMS_CHANGE_SOURCE_FILE_REVERT,
         VAMS_CHANGE_SOURCE_FILE_METADATA_UPDATE,
         VAMS_CHANGE_SOURCE_FILE_RELOCATE,
-        VAMS_CHANGE_SOURCE_ASSET_VERSION_REVERT,
     }
 )
 
@@ -144,8 +141,8 @@ VAMS_CHANGE_SOURCE_VALUES: FrozenSet[str] = frozenset(
 # newest content version forward under a new version id, so the bytes, the metadata and every vector
 # item derived from them already exist. Consumers that react to a new version (workflow triggers, the
 # vector indexer's latest-version rule) treat such a version as the same content, not as a new one.
-# ``fileRevert`` and ``assetVersionRevert`` are deliberately absent: the version a revert copies forward may
-# predate the triggers or a run of it may have failed, so a revert stays an ordinary new version.
+# ``fileRevert`` is deliberately absent: the version it copies forward may predate the triggers or a
+# run of it may have failed, so a revert stays an ordinary new version.
 VAMS_CHANGE_SOURCE_RESTORE_VALUES: FrozenSet[str] = frozenset(
     {
         VAMS_CHANGE_SOURCE_FILE_UNARCHIVE,

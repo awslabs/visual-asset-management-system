@@ -47,8 +47,8 @@ ARITY_NONE = "none"
 # Change sources that never fire a trigger, whatever the workflow's flags say. An unarchive writes a
 # new S3 version whose content the file already had, and every trigger that applied to that content
 # fired when it was first written; re-firing would re-run every workflow (a Bedrock analysis, a render)
-# on unchanged bytes and rewrite their outputs. `upload`, `direct`, `fileCopy`, `fileMove`, `fileRename`,
-# `fileRevert` and `assetVersionRevert` stay eligible.
+# on unchanged bytes and rewrite their outputs. `upload`, `direct`, `fileCopy`, `fileMove`, `fileRename`
+# and `fileRevert` stay eligible.
 RESTORE_CHANGE_SOURCES = VAMS_CHANGE_SOURCE_RESTORE_VALUES
 # Change sources that never fire a trigger either: a relocation (`fileRelocate`, the upgrade step that moves
 # a single-file asset's file into its own folder) copies versions the file already held to a new key at the

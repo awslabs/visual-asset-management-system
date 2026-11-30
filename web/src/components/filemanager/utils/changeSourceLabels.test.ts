@@ -26,7 +26,6 @@ const BACKEND_CHANGE_SOURCE_VALUES = [
     "fileRevert",
     "fileMetadataUpdate",
     "fileRelocate",
-    "assetVersionRevert",
 ];
 
 describe("getChangeSourceLabel", () => {
@@ -71,11 +70,5 @@ describe("getProvenanceLabel (#1888 in-dev D23)", () => {
     it("is the change source label for any other version", () => {
         expect(getProvenanceLabel("upload", undefined)).toBe("Upload");
         expect(getProvenanceLabel(undefined, undefined)).toBe("");
-    });
-});
-
-describe("asset version revert change source (#1888 in-dev D24)", () => {
-    it("labels the asset version revert source", () => {
-        expect(getChangeSourceLabel("assetVersionRevert")).toBe(`${Synonyms.Asset} Version Revert`);
     });
 });

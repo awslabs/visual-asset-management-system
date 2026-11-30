@@ -142,7 +142,7 @@ class TestCounting:
         monkeypatch.setattr(av, "asset_file_versions_table", _versions_table(ROWS))
         copies = []
 
-        def _copy(source_bucket, source_key, source_version_id, dest_bucket, dest_key, change_user_id=None):
+        def _copy(source_bucket, source_key, source_version_id, dest_bucket, dest_key):
             copies.append((source_key, source_version_id))
             return f"new-{source_version_id}"
 

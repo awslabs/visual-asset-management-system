@@ -7,15 +7,14 @@
 the asset-level counterpart. Both carry content the file already had, on which every applicable trigger
 has already fired, so neither is trigger-eligible -- whatever wrote the content originally and whatever
 `allowWorkflowTriggerChaining` says. Every other change source keeps its existing eligibility: `upload`,
-`direct`, `fileCopy`, `fileMove`, `fileRename`, `fileRevert` and `assetVersionRevert` fire,
-`workflowExecution` follows the chaining rule. One case per source value, for both the decision function and the matcher.
+`direct`, `fileCopy`, `fileMove`, `fileRename` and `fileRevert` fire, `workflowExecution` follows the
+chaining rule. One case per source value, for both the decision function and the matcher.
 """
 
 import pytest
 
 from common.s3MetadataKeys import (
     VAMS_CHANGE_SOURCE_ASSET_UNARCHIVE,
-    VAMS_CHANGE_SOURCE_ASSET_VERSION_REVERT,
     VAMS_CHANGE_SOURCE_DIRECT,
     VAMS_CHANGE_SOURCE_FILE_COPY,
     VAMS_CHANGE_SOURCE_FILE_METADATA_UPDATE,
@@ -43,7 +42,6 @@ ELIGIBLE_SOURCES = [
     VAMS_CHANGE_SOURCE_FILE_MOVE,
     VAMS_CHANGE_SOURCE_FILE_RENAME,
     VAMS_CHANGE_SOURCE_FILE_REVERT,
-    VAMS_CHANGE_SOURCE_ASSET_VERSION_REVERT,
     "",  # an object written before provenance was stamped
 ]
 
@@ -70,7 +68,6 @@ class TestRestoreSourceSet:
     def test_revert_is_not_a_restore(self):
         """A reverted version may predate the triggers or come from a failed run, so it stays eligible."""
         assert VAMS_CHANGE_SOURCE_FILE_REVERT not in RESTORE_CHANGE_SOURCES
-        assert VAMS_CHANGE_SOURCE_ASSET_VERSION_REVERT not in RESTORE_CHANGE_SOURCES
 
     def test_every_change_source_is_classified(self):
         """Each recognized value is a restore, workflow output, a metadata-only rewrite (which fires

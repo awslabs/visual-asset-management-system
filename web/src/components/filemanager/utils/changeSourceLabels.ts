@@ -23,7 +23,6 @@ const CHANGE_SOURCE_LABELS: Record<string, string> = {
     fileRevert: "File Revert",
     fileMetadataUpdate: "File Metadata Update",
     fileRelocate: "File Relocate (upgrade)",
-    assetVersionRevert: `${Synonyms.Asset} Version Revert`,
 };
 
 // The note added to a version's own change source when the version was relocated (its relocatedBy).
