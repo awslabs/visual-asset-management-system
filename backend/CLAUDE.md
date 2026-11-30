@@ -528,7 +528,10 @@ backend/
     paths (DynamoDB composite keys like `databaseId:assetId:filePath`, the `filePath`
     attribute, file-path provenance values) are asset-relative and begin with a single `/`
     (e.g. `/folder/file.txt`). Normalize inputs before storing or comparing:
-    `file_path = "/" + raw_path.lstrip("/")`.
+    `file_path = "/" + raw_path.lstrip("/")`. A file's metadata and attribute rows are keyed by
+    the path the file is listed at (`relative_path_in`), so code that already holds that path adds
+    a `/` only when it has none and never strips repeated ones: `//x` is the key `{location}/x`,
+    not `/x` (#1977, #2127).
 
     **Exception: an asset version's file entries.** The asset file versions table's `fileKey`
     (sort key, read back as `relativeKey`) is the asset-relative path WITHOUT its leading `/`
