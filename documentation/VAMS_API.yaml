@@ -9011,7 +9011,11 @@ Several triggers of one type are supported: address each with its own key ('<typ
                 template tag values, the custom configuration body of a template-less step, or the
                 execution's metadata source asset list — cannot
                 be reproduced exactly, so the re-run is answered 400 instead of launching a run that
-                differs from the original. Start a new execution supplying those values.
+                differs from the original. Start a new execution supplying those values. A SKIPPED
+                record that holds more than one input file (repeated uploads into one asset) is
+                answered 400 when its workflow takes one input file per execution (inputFileArity
+                one, the default), and nothing is launched; run the workflow on the files one at a
+                time.
 
 
                 A system pipeline run (a triggerType that starts with System-, launched by VAMS for a system
