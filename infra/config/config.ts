@@ -74,6 +74,13 @@ export const CUSTOM_AUTHORIZER_IGNORED_PATHS = ["/api/amplify-config", "/api/ver
 export const API_TYPE_APIGATEWAY_REST = "APIGATEWAY_REST";
 export const SUPPORTED_API_TYPES = [API_TYPE_APIGATEWAY_REST];
 
+/**
+ * Secrets Manager secret ARN shape accepted for a HuggingFace token secret: the complete ARN,
+ * including the random six-character suffix Secrets Manager appends to the name, in any partition.
+ */
+export const HUGGING_FACE_TOKEN_SECRET_ARN_PATTERN =
+    /^arn:aws(?:-[a-z]+)*:secretsmanager:[a-z0-9-]+:\d{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$/;
+
 // Fixed REST API deployment stage name. This is intentionally NOT a per-deployment config
 // option: the value is also baked into the VamsCLI endpoint constants and the web app's
 // /api/* fronting, so it must stay constant across the stack and clients. The web
@@ -1666,6 +1673,44 @@ export function isAuditSearchEnabled(config: ConfigPublic): boolean {
     return typeof value === "boolean" ? value : config.env?.partition !== "aws-eusc";
 }
 
+/**
+ * Validate where a pipeline's HuggingFace token comes from: the literal `huggingFaceToken` or an
+ * existing secret named by `huggingFaceTokenSecretArn`. Never both. When the pipeline needs a token
+ * (`tokenRequired`), exactly one of the two must be set.
+ */
+export function validateHuggingFaceTokenSource(
+    pipelineKey: string,
+    cfg: { huggingFaceToken?: string; huggingFaceTokenSecretArn?: string },
+    tokenRequired: boolean
+): void {
+    const hasLiteral =
+        typeof cfg.huggingFaceToken === "string" && cfg.huggingFaceToken.trim() !== "";
+    const arn =
+        typeof cfg.huggingFaceTokenSecretArn === "string"
+            ? cfg.huggingFaceTokenSecretArn.trim()
+            : "";
+    const hasArn = arn !== "";
+    if (hasLiteral && hasArn) {
+        throw new Error(
+            `Configuration Error: ${pipelineKey} sets both huggingFaceToken and huggingFaceTokenSecretArn. ` +
+                "Set exactly one: the token value itself, or the ARN of an existing Secrets Manager secret that holds it."
+        );
+    }
+    if (hasArn && !HUGGING_FACE_TOKEN_SECRET_ARN_PATTERN.test(arn)) {
+        throw new Error(
+            `Configuration Error: ${pipelineKey}.huggingFaceTokenSecretArn must be the complete ARN of a Secrets Manager secret ` +
+                "(arn:<partition>:secretsmanager:<region>:<account>:secret:<name>-<6 characters>)."
+        );
+    }
+    if (tokenRequired && !hasLiteral && !hasArn) {
+        throw new Error(
+            `Configuration Error: ${pipelineKey} requires a HuggingFace token for model downloads. ` +
+                "Set huggingFaceToken (the token value itself) or huggingFaceTokenSecretArn " +
+                "(the ARN of an existing Secrets Manager secret that holds the token as plain text), not both."
+        );
+    }
+}
+
 export function getConfig(app: cdk.App): Config {
     // CDK context `configFile` names the file (`-c configFile=config.staging.json`); default config.json.
     const configFilePath = resolveConfigFilePath(app.node.tryGetContext(CONFIG_FILE_CONTEXT_KEY));
@@ -2408,6 +2453,7 @@ export function getConfig(app: cdk.App): Config {
         config.app.pipelines.useNvidiaCosmos = {
             enabled: false,
             huggingFaceToken: "",
+            huggingFaceTokenSecretArn: "",
             useCodeBuild: false,
             useWarmInstances: false,
             warmInstanceCount: 1,
@@ -2475,6 +2521,7 @@ export function getConfig(app: cdk.App): Config {
         config.app.pipelines.useNvidiaCosmos3 = {
             enabled: false,
             huggingFaceToken: "",
+            huggingFaceTokenSecretArn: "",
             useCodeBuild: false,
             useWarmInstances: false,
             warmInstanceCount: 1,
@@ -2531,6 +2578,7 @@ export function getConfig(app: cdk.App): Config {
         config.app.pipelines.useNvidiaGr00t = {
             enabled: false,
             huggingFaceToken: "",
+            huggingFaceTokenSecretArn: "",
             useCodeBuild: false,
             useWarmInstances: false,
             warmInstanceCount: 1,
@@ -2553,6 +2601,7 @@ export function getConfig(app: cdk.App): Config {
         config.app.pipelines.useImageTo3d = {
             enabled: false,
             huggingFaceToken: "",
+            huggingFaceTokenSecretArn: "",
             useCodeBuild: true,
             autoRegisterWithVAMS: true,
             autoTriggerOnFileExtensionsUpload: "",
@@ -3530,15 +3579,11 @@ export function getConfig(app: cdk.App): Config {
             );
         }
 
-        if (
-            !config.app.pipelines.useNvidiaCosmos.huggingFaceToken ||
-            config.app.pipelines.useNvidiaCosmos.huggingFaceToken.trim() === ""
-        ) {
-            throw new Error(
-                "Configuration Error: useNvidiaCosmos requires huggingFaceToken " +
-                    "(the HuggingFace access token value itself) for model downloads."
-            );
-        }
+        validateHuggingFaceTokenSource(
+            "useNvidiaCosmos",
+            config.app.pipelines.useNvidiaCosmos,
+            true
+        );
 
         if (
             cosmosModels.text2world2B_v2.enabled &&
@@ -3624,14 +3669,11 @@ export function getConfig(app: cdk.App): Config {
                     "Enable at least one model in useNvidiaCosmos3.modelsOmni."
             );
         }
-        if (
-            !config.app.pipelines.useNvidiaCosmos3.huggingFaceToken ||
-            config.app.pipelines.useNvidiaCosmos3.huggingFaceToken.trim() === ""
-        ) {
-            throw new Error(
-                "Configuration Error: useNvidiaCosmos3 requires huggingFaceToken when enabled."
-            );
-        }
+        validateHuggingFaceTokenSource(
+            "useNvidiaCosmos3",
+            config.app.pipelines.useNvidiaCosmos3,
+            true
+        );
         if (
             c3?.nano16B?.enabled &&
             (!c3.nano16B.instanceTypes || c3.nano16B.instanceTypes.length === 0)
@@ -3744,15 +3786,7 @@ export function getConfig(app: cdk.App): Config {
             );
         }
 
-        if (
-            !config.app.pipelines.useNvidiaGr00t.huggingFaceToken ||
-            config.app.pipelines.useNvidiaGr00t.huggingFaceToken.trim() === ""
-        ) {
-            throw new Error(
-                "Configuration Error: useNvidiaGr00t requires huggingFaceToken " +
-                    "for model downloads from HuggingFace."
-            );
-        }
+        validateHuggingFaceTokenSource("useNvidiaGr00t", config.app.pipelines.useNvidiaGr00t, true);
 
         if (
             gr00tModels.gr00tN1_5_3B.enabled &&
@@ -3808,15 +3842,17 @@ export function getConfig(app: cdk.App): Config {
             );
         }
 
-        if (
-            !config.app.pipelines.useImageTo3d.huggingFaceToken ||
-            config.app.pipelines.useImageTo3d.huggingFaceToken.trim() === ""
-        ) {
-            throw new Error(
-                "Configuration Error: useImageTo3d requires huggingFaceToken " +
-                    "for model downloads from HuggingFace."
-            );
-        }
+        // The Blender agent downloads only ungated weights and gets no token, so a deployment that
+        // enables it alone needs none. Any other enabled model needs the token.
+        const imageTo3dNeedsToken = Object.entries(imageTo3dModels ?? {}).some(
+            ([modelKey, model]) =>
+                modelKey !== "blenderagent" && (model as { enabled?: boolean })?.enabled === true
+        );
+        validateHuggingFaceTokenSource(
+            "useImageTo3d",
+            config.app.pipelines.useImageTo3d,
+            imageTo3dNeedsToken
+        );
 
         if (
             !config.app.pipelines.useImageTo3d.instanceTypes ||
@@ -6871,6 +6907,8 @@ export interface ConfigPublic {
             useNvidiaCosmos: {
                 enabled: boolean;
                 huggingFaceToken: string;
+                /** Existing Secrets Manager secret (complete ARN) holding the token; exactly one of this and huggingFaceToken. */
+                huggingFaceTokenSecretArn?: string;
                 useCodeBuild: boolean;
                 useWarmInstances: boolean;
                 warmInstanceCount: number;
@@ -6931,6 +6969,8 @@ export interface ConfigPublic {
             useNvidiaCosmos3: {
                 enabled: boolean;
                 huggingFaceToken: string;
+                /** Existing Secrets Manager secret (complete ARN) holding the token; exactly one of this and huggingFaceToken. */
+                huggingFaceTokenSecretArn?: string;
                 useCodeBuild: boolean;
                 useWarmInstances: boolean;
                 warmInstanceCount: number;
@@ -6967,6 +7007,8 @@ export interface ConfigPublic {
             useNvidiaGr00t: {
                 enabled: boolean;
                 huggingFaceToken: string;
+                /** Existing Secrets Manager secret (complete ARN) holding the token; exactly one of this and huggingFaceToken. */
+                huggingFaceTokenSecretArn?: string;
                 useCodeBuild: boolean;
                 useWarmInstances: boolean;
                 warmInstanceCount: number;
@@ -6982,6 +7024,8 @@ export interface ConfigPublic {
             useImageTo3d: {
                 enabled: boolean;
                 huggingFaceToken: string;
+                /** Existing Secrets Manager secret (complete ARN) holding the token; exactly one of this and huggingFaceToken. */
+                huggingFaceTokenSecretArn?: string;
                 useCodeBuild: boolean;
                 autoRegisterWithVAMS: boolean;
                 autoTriggerOnFileExtensionsUpload: string;

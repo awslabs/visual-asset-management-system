@@ -138,8 +138,11 @@ export class StaticWebBuilderNestedStack extends NestedStack {
                     noncurrentVersionExpiration: cdk.Duration.days(30),
                 },
             ],
-            autoDeleteObjects: true,
-            removalPolicy: cdk.RemovalPolicy.DESTROY,
+            // Kept on uninstall, with its logs. Emptying it on delete failed with "bucket not
+            // empty" whenever a writer (the load balancer, CloudFront standard logs or the web
+            // bucket's server access logs) delivered after the emptying. With the ALB the bucket has
+            // a fixed name, so a redeploy with the same domainHost needs it deleted first.
+            removalPolicy: cdk.RemovalPolicy.RETAIN,
         });
         requireTLSAndAdditionalPolicyAddToResourcePolicy(webAppAccessLogsBucket, props.config);
 
