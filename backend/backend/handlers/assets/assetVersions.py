@@ -36,6 +36,14 @@ from common.assetLocations import (
 )
 from common.fileAttribution import nested_locations_of_asset
 from common.s3 import is_object_version_archived, list_all_object_versions, region_routing_s3_client, region_routing_s3_resource, bucket_region_fields
+from common.s3MetadataKeys import (
+    CHANGE_PROVENANCE_METADATA_KEYS,
+    VAMS_CHANGE_ASSET_FILE_VERSION_FROM_METADATA_KEY,
+    VAMS_CHANGE_SOURCE_ASSET_VERSION_REVERT,
+    VAMS_CHANGE_SOURCE_METADATA_KEY,
+    VAMS_CHANGE_USER_ID_METADATA_KEY,
+    replace_metadata_copy_args,
+)
 from models.assetsV3 import (
     AssetFileVersionItemModel, CreateAssetVersionRequestModel, RevertAssetVersionRequestModel,
     GetAssetVersionRequestModel, GetAssetVersionsRequestModel, AssetVersionFileModel,
@@ -538,9 +546,25 @@ def validate_s3_files_exist(bucket: str, prefix: str, files: List[AssetFileVersi
     
     return invalid_files
 
+def asset_version_revert_metadata(source_head: Dict, change_user_id: Optional[str],
+                                  source_version_id: str) -> Dict[str, str]:
+    """The user metadata of a version an asset-version revert writes: the source version's metadata, its change
+    provenance replaced by the revert's own (``assetVersionRevert``, the acting user, the source version). No
+    provenance the source carried (``fileRelocate`` from the v2.6 to v2.7 upgrade included) is carried forward:
+    the copy is a new version, so workflow triggers, the vector indexer and compliance treat it as one."""
+    metadata = {key: value for key, value in (source_head.get('Metadata') or {}).items()
+                if key not in CHANGE_PROVENANCE_METADATA_KEYS}
+    metadata.update({
+        VAMS_CHANGE_SOURCE_METADATA_KEY: VAMS_CHANGE_SOURCE_ASSET_VERSION_REVERT,
+        VAMS_CHANGE_USER_ID_METADATA_KEY: change_user_id or "SYSTEM_USER",
+        VAMS_CHANGE_ASSET_FILE_VERSION_FROM_METADATA_KEY: source_version_id,
+    })
+    return metadata
+
+
 def copy_s3_object_version(source_bucket: str, source_key: str, source_version_id: str, 
-                          dest_bucket: str, dest_key: str) -> Optional[str]:
-    """Copy a specific version of an S3 object
+                          dest_bucket: str, dest_key: str, change_user_id: Optional[str] = None) -> Optional[str]:
+    """Copy a specific version of an S3 object as an asset-version revert's new version
     
     Args:
         source_bucket: Source bucket name
@@ -548,12 +572,15 @@ def copy_s3_object_version(source_bucket: str, source_key: str, source_version_i
         source_version_id: Source object version ID
         dest_bucket: Destination bucket name
         dest_key: Destination object key
+        change_user_id: The acting user, recorded on the new version (asset_version_revert_metadata)
         
     Returns:
         New version ID if successful, None otherwise
     """
     try:
-        # Copy the object with the specified version using managed transfer for large files
+        source_head = s3_client.head_object(Bucket=source_bucket, Key=source_key, VersionId=source_version_id)
+        # Copy the object with the specified version using managed transfer for large files, with the revert's
+        # own change provenance
         s3_resource.meta.client.copy(
             CopySource={
                 'Bucket': source_bucket,
@@ -562,9 +589,13 @@ def copy_s3_object_version(source_bucket: str, source_key: str, source_version_i
             },
             Bucket=dest_bucket,
             Key=dest_key,
-            # Grant the bucket owner full control so a version written into a
-            # cross-account asset bucket is owned/readable by that account.
-            ExtraArgs={'ACL': 'bucket-owner-full-control'}
+            ExtraArgs={
+                **replace_metadata_copy_args(
+                    source_head, asset_version_revert_metadata(source_head, change_user_id, source_version_id)),
+                # Grant the bucket owner full control so a version written into a
+                # cross-account asset bucket is owned/readable by that account.
+                'ACL': 'bucket-owner-full-control'
+            }
         )
         
         # Get the new version ID by checking the object after copy
@@ -2052,7 +2083,7 @@ def revert_asset_version(databaseId: str, assetId: str, request_model: RevertAss
             # Copy the file version to make it current
             new_version_id = copy_s3_object_version(
                 bucket, full_key, source_version_id,
-                bucket, full_key
+                bucket, full_key, change_user_id=username
             )
 
             if not new_version_id:

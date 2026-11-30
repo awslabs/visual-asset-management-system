@@ -23,6 +23,7 @@ const CHANGE_SOURCE_LABELS: Record<string, string> = {
     fileRevert: "File Revert",
     fileMetadataUpdate: "File Metadata Update",
     fileRelocate: "File Relocate (upgrade)",
+    assetVersionRevert: `${Synonyms.Asset} Version Revert`,
 };
 
 /**
