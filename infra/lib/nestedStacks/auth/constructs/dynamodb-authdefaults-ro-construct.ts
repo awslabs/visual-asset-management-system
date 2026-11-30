@@ -1602,6 +1602,69 @@ export class DynamoDbAuthDefaultsROConstructStack extends Construct {
                     S: "bucket",
                 },
             },
+            // Appended after the bucket item for the same index-based reason. Unsubscribing yourself
+            // from an asset's notifications: the route removes only the caller's own entry and also
+            // needs GET on the asset. The role holds no POST /subscriptions, so it cannot subscribe.
+            {
+                entityType: {
+                    S: "constraint",
+                },
+                sk: {
+                    S: `initial_${roleNameIDClean}_allow_unsubscribe_api`,
+                },
+                constraintId: {
+                    S: `initial_${roleNameIDClean}_allow_unsubscribe_api`,
+                },
+                criteriaAnd: {
+                    L: [
+                        {
+                            M: {
+                                field: {
+                                    S: "route__path",
+                                },
+                                id: {
+                                    S: `0_${roleNameIDClean}_api_paths_unsubscribe`,
+                                },
+                                operator: {
+                                    S: "equals",
+                                },
+                                value: {
+                                    S: "/unsubscribe",
+                                },
+                            },
+                        },
+                    ],
+                },
+                description: {
+                    S: "Allow DELETE on /unsubscribe for basic read only - users unsubscribe themselves from asset notifications",
+                },
+                groupPermissions: {
+                    L: [
+                        {
+                            M: {
+                                groupId: {
+                                    S: roleName,
+                                },
+                                id: {
+                                    S: `${roleNameIDClean}-allow-unsubscribe-api`,
+                                },
+                                permission: {
+                                    S: "DELETE",
+                                },
+                                permissionType: {
+                                    S: "allow",
+                                },
+                            },
+                        },
+                    ],
+                },
+                name: {
+                    S: `${roleNameIDClean}-allow-unsubscribe-api`,
+                },
+                objectType: {
+                    S: "api",
+                },
+            },
             ...addonReadOnlyDefaultConstraints(props.config, roleName, roleNameIDClean),
         ];
 

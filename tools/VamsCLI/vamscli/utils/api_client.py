@@ -74,6 +74,11 @@ _VERSION_CHECK_DENIED_MESSAGE = (
     "That request carries no sign-in, so the deployment most likely restricts API access by source IP "
     "address and this machine's address is not in the allowed ranges. Contact your administrator."
 )
+# A version check answered with a body that is not a JSON object (an HTML page, an empty body, a list).
+_VERSION_CHECK_UNREADABLE_MESSAGE = (
+    "VAMS API is not responding correctly: its version check could not be read ({error}). "
+    "Check that the stored API Gateway URL points at a VAMS deployment (see 'vamscli profile info')."
+)
 # A per-call token handed to APIClient(bearer_token=...) is never refreshed, so its
 # rejection is reported at once, and in words that do not tell the caller to run a CLI login.
 _INJECTED_TOKEN_REJECTED_MESSAGE = (
@@ -230,15 +235,16 @@ def api_version_is_too_old(api_version) -> bool:
     return api_parts < min_parts
 
 
-def api_version_too_old_message(api_version) -> str:
-    """The refusal shown when the stored API version is older than this CLI supports."""
+def api_version_too_old_message(api_version, profile_name) -> str:
+    """The refusal shown when the API version stored in `profile_name` is older than this CLI supports."""
     return (
         f"VAMS API version {api_version} detected. VamsCLI {get_version()} requires "
         f"VAMS version {MINIMUM_API_VERSION} or higher. This API is older than the CLI: "
         "routes such as the comment and subscription routes moved in 2.7 and this API does "
         "not serve them. Install the VamsCLI release that matches the deployed VAMS "
         f"version ({api_version}), or update the deployment. If the deployment was updated "
-        "since this profile was set up, run 'vamscli auth login' to refresh the stored API version."
+        f"since this profile was set up, run 'vamscli --profile {profile_name} auth login' to refresh "
+        "the stored API version."
     )
 
 
@@ -1072,25 +1078,6 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except Exception as e:
             raise APIError(f"Failed to get Amplify configuration: {e}")
     
-    def _is_version_compatible(self, api_version: str) -> bool:
-        """Check if API version is compatible with CLI requirements."""
-        try:
-            # Parse version numbers for comparison
-            api_parts = [int(x) for x in api_version.split('.')]
-            min_parts = [int(x) for x in MINIMUM_API_VERSION.split('.')]
-            
-            # Pad shorter version with zeros
-            max_len = max(len(api_parts), len(min_parts))
-            api_parts.extend([0] * (max_len - len(api_parts)))
-            min_parts.extend([0] * (max_len - len(min_parts)))
-            
-            # Compare versions
-            return api_parts >= min_parts
-            
-        except (ValueError, AttributeError):
-            # If we can't parse the version, assume incompatible
-            return False
-    
     def check_api_availability(self) -> Dict[str, Any]:
         """Check if API is available and compatible."""
         try:
@@ -1103,8 +1090,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             
             if response.status_code == 404:
                 raise APIUnavailableError(
-                    "VAMS API version endpoint not found. You may be using the CLI against "
-                    f"a VAMS version older than {MINIMUM_API_VERSION}."
+                    "VAMS API version endpoint not found (HTTP 404). Check that the stored API Gateway "
+                    "URL points at a VAMS deployment (see 'vamscli profile info')."
                 )
             
             if response.status_code == 403:
@@ -1122,7 +1109,12 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                     raise PermissionDeniedError(_VERSION_CHECK_DENIED_MESSAGE)
 
             response.raise_for_status()
-            version_data = response.json()
+            try:
+                version_data = response.json()
+            except ValueError as e:
+                # requests raises its JSONDecodeError, a RequestException too, for a body that is not
+                # JSON, so it is caught here rather than by the RequestException handler below.
+                raise APIUnavailableError(_VERSION_CHECK_UNREADABLE_MESSAGE.format(error=type(e).__name__))
             api_version = version_data.get('version', 'unknown')
             
             # Availability only. An API older than MINIMUM_API_VERSION is refused for data commands by
@@ -1151,10 +1143,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 f"VAMS API is not currently available: {e}"
             )
         except Exception as e:
-            raise APIUnavailableError(
-                "VAMS API is not responding correctly. You may be using the CLI against "
-                f"a VAMS version older than {MINIMUM_API_VERSION}."
-            )
+            raise APIUnavailableError(_VERSION_CHECK_UNREADABLE_MESSAGE.format(error=type(e).__name__))
     
     def call_login_profile(self, user_id: str) -> Dict[str, Any]:
         """Call login profile API to refresh user profile and validate authentication."""
@@ -2751,6 +2740,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         Raises:
             AssetNotFoundError: When asset is not found
             DatabaseNotFoundError: When database doesn't exist
+            PermissionDeniedError: When the caller may not read the asset (403)
             APIError: When API call fails
         """
         try:
@@ -2768,7 +2758,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 else:
                     raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
 
-            elif e.response.status_code in [401, 403]:
+            elif e.response.status_code == 401:
                 raise AuthenticationError(f"Authentication failed: {e}")
             else:
                 raise APIError(f"Failed to get asset history: {e}")
@@ -5372,7 +5362,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 if 'asset' in msg.lower():
                     raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
                 raise DatabaseNotFoundError(f"Database '{database_id}' not found")
-            if e.response.status_code in (401, 403):
+            if e.response.status_code == 401:
                 raise AuthenticationError(f"Authentication failed: {e}")
             raise APIError(f"Failed to list workflow executions: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
@@ -7591,11 +7581,11 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
     # ------------------------------------------------------------------
     # Subscription API Methods
     # ------------------------------------------------------------------
-    # /subscriptions carries all four verbs and keys a subscription on
-    # (eventName, entityName, databaseId, entityId); the subscribers list is part of the record. The endpoint
-    # requires a non-empty subscribers list on DELETE as well, even though the delete removes the
-    # whole record. /unsubscribe is the different operation: it removes ONE subscriber from a
-    # record that otherwise stays. Both answer with the {"message": ...} envelope.
+    # A subscription is keyed on (eventName, entityName, databaseId, entityId) and carries a
+    # subscribers list. Every route acts only for the signed-in user: GET /subscriptions lists the
+    # caller's own entries, POST /subscriptions adds the caller and /unsubscribe removes the caller
+    # (each takes exactly one subscriber, the caller's own user ID), and PUT and DELETE
+    # /subscriptions answer 403 for every caller. All answer with the {"message": ...} envelope.
 
     def list_subscriptions(self, max_items: Optional[int] = None, page_size: Optional[int] = None,
                            starting_token: Optional[str] = None) -> Dict[str, Any]:
@@ -7608,8 +7598,9 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             starting_token: Pagination token (optional)
 
         Returns:
-            API response data: {"message": {"Items": [...], "NextToken": "..."}}. Each item
-            carries eventName, entityName, entityId, subscribers, entityValue and databaseId.
+            API response data: {"message": {"Items": [...], "NextToken": "..."}}. Each item is one
+            of the caller's own entries and carries eventName, entityName, entityId, subscribers
+            (the caller's user ID alone), entityValue and databaseId.
 
         Raises:
             AuthenticationError: When authentication fails
@@ -7645,9 +7636,9 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                            subscribers: List[str]) -> Dict[str, Any]:
         """The request body every /subscriptions and /unsubscribe write takes.
 
-        All five keys are required on all of them — the endpoint rejects a body missing any one,
-        including a DELETE, where the subscribers list is validated but not used. An asset is
-        identified by its database and asset id, so databaseId names the entity's database.
+        All five keys are required on the writes the API accepts (POST /subscriptions and DELETE
+        /unsubscribe); the endpoint rejects a body missing any one. An asset is identified by its
+        database and asset id, so databaseId names the entity's database.
         """
         return {
             'eventName': event_name,
@@ -7660,16 +7651,16 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
     def create_subscription(self, event_name: str, entity_name: str, database_id: str, entity_id: str,
                             subscribers: List[str]) -> Dict[str, Any]:
         """
-        Create a subscription, or add subscribers to an existing one, using the
-        /subscriptions POST endpoint.
+        Subscribe the signed-in user to an entity's events using the /subscriptions POST endpoint.
 
         Args:
             event_name: Event to subscribe to (the API accepts 'Asset Version Change')
             entity_name: Entity type (the API accepts 'Asset')
             database_id: Database ID of the entity's asset
             entity_id: ID of the entity — the assetId for an Asset subscription
-            subscribers: VAMS user IDs to subscribe. Each is resolved to the e-mail on the
-                user's profile, falling back to the user ID when it is itself an e-mail address.
+            subscribers: Exactly one value, the caller's own user ID (the API answers 400 for more
+                than one and 403 for anyone else). It is resolved to the e-mail on the user's
+                profile, falling back to the user ID when it is itself an e-mail address.
 
         Returns:
             API response data: {"message": "success"}
@@ -7713,10 +7704,9 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
     def update_subscription(self, event_name: str, entity_name: str, database_id: str, entity_id: str,
                             subscribers: List[str]) -> Dict[str, Any]:
         """
-        Replace a subscription's subscriber list using the /subscriptions PUT endpoint.
-
-        The list is a replacement, not an addition: subscribers absent from it are unsubscribed
-        from the underlying SNS topic.
+        Call the /subscriptions PUT endpoint, which answers 403 for every caller: a subscriber list
+        is never replaced. Each user subscribes (create_subscription) and unsubscribes
+        (unsubscribe) only themselves.
 
         Args:
             event_name: Event the subscription is for
@@ -7767,16 +7757,15 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
     def delete_subscription(self, event_name: str, entity_name: str, database_id: str, entity_id: str,
                             subscribers: List[str]) -> Dict[str, Any]:
         """
-        Delete a whole subscription using the /subscriptions DELETE endpoint. For an Asset
-        subscription this also deletes the asset's SNS topic, unsubscribing everyone.
+        Call the /subscriptions DELETE endpoint, which answers 403 for every caller: a
+        subscription is never deleted as a whole. Use unsubscribe to remove your own entry.
 
         Args:
             event_name: Event the subscription is for
             entity_name: Entity type
             database_id: Database ID of the entity's asset
             entity_id: ID of the entity
-            subscribers: Required by the endpoint, which validates the list and then removes the
-                whole record regardless of its contents
+            subscribers: Sent in the body as the endpoint's request shape defines it
 
         Returns:
             API response data: {"message": "success"}
@@ -7820,16 +7809,16 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
     def unsubscribe(self, event_name: str, entity_name: str, database_id: str, entity_id: str,
                     subscriber: str) -> Dict[str, Any]:
         """
-        Remove one subscriber from a subscription using the /unsubscribe DELETE endpoint. The
-        subscription itself stays, with the remaining subscribers.
+        Remove the signed-in user's own entry from a subscription using the /unsubscribe DELETE
+        endpoint. The subscription itself stays, with the remaining subscribers.
 
         Args:
             event_name: Event the subscription is for
             entity_name: Entity type
             database_id: Database ID of the entity's asset
             entity_id: ID of the entity
-            subscriber: The one VAMS user ID to remove. The endpoint reads only the first entry
-                of the list it is sent, so this takes a single value rather than a list.
+            subscriber: The caller's own user ID; the API answers 403 for anyone else. The
+                endpoint takes exactly one subscriber, so this is a single value rather than a list.
 
         Returns:
             API response data: {"message": "success"}

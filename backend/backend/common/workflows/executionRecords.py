@@ -147,6 +147,17 @@ def normalize_file_key(file_key: str) -> str:
     return file_key if file_key.startswith("/") else "/" + file_key
 
 
+def output_file_record_path(file_path: str) -> str:
+    """The relativeFilePath a workflow output is recorded and keyed under, for its path in the asset.
+
+    The path without its leading ``/`` (``/a/x.glb`` is ``a/x.glb``), the form output rows have always
+    used, except a path with an empty segment right after the asset's location (``//x.glb``), which is
+    kept whole: without its first ``/`` it would read as ``/x.glb``, another file. ``normalize_file_key``
+    gives back the path in the asset for every value this returns (#2126)."""
+    path = normalize_file_key(file_path)
+    return path if path.startswith("//") else path[1:]
+
+
 def workflow_composite_key(workflow_database_id: str, workflow_id: str) -> str:
     """Clean 'workflowDatabaseId:workflowId' (no legacy '$' prefix)."""
     return f"{workflow_database_id}:{workflow_id}"

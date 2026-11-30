@@ -14,9 +14,10 @@ from common.auth.apiEvent import normalize_event
 from handlers.authz import CasbinEnforcer
 from common.dynamodb import get_asset_object_from_id, asset_authorization_object
 from common.commentSubscriptionKeys import subscription_key
+from common.subscriptionCaller import CHECK_SELF_ONLY_MESSAGE, is_caller, refusal_audit_data
 from models.common import VAMSGeneralErrorResponse
 from customLogging.logger import safeLogger
-from customLogging.auditLogging import audited_handler, log_action
+from customLogging.auditLogging import audited_handler, log_action, log_authorization
 
 claims_and_roles = {}
 logger = safeLogger(service="CheckSubscriptionService")
@@ -124,6 +125,14 @@ def lambda_handler(event, context):
         if not method_allowed_on_api:
             response['statusCode'] = 403
             response['body'] = json.dumps({"message": "Not Authorized"})
+            return response
+
+        # The check answers for the caller only, decided before the asset is read
+        if not is_caller(body['userId'], claims_and_roles):
+            log_authorization(claims_and_roles, False, refusal_audit_data(
+                httpMethod, "/check-subscription", body["databaseId"], body["assetId"]))
+            response['statusCode'] = 403
+            response['body'] = json.dumps({"message": CHECK_SELF_ONLY_MESSAGE})
             return response
 
         # Tier 2 on the asset of the named database, decided before its existence is revealed
