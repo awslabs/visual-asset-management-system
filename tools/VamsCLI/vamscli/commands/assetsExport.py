@@ -26,7 +26,7 @@ from ..utils.exceptions import (
 from ..utils.download_manager import (
     DownloadManager, DownloadFileInfo, DownloadProgress, format_file_size, format_duration,
     parse_remote_timestamp, confined_local_paths, check_no_file_folder_collision, hint_lines,
-    shell_quote,
+    quoted_name, shell_quote,
 )
 
 
@@ -324,7 +324,8 @@ async def download_export_files(
             try:
                 check_no_file_folder_collision(paths, hint=hint)
             except FileDownloadError as e:
-                raise FileDownloadError(f"Asset '{asset_id}': {e}") from e
+                # The id as the refusal names its paths, so an id holding a control character prints escaped
+                raise FileDownloadError(f"Asset {quoted_name(asset_id)}: {e}") from e
 
     # No two files share a local path (confined_local_paths): '/x' and '//x' of one asset, or two files of
     # one name in a flattened or per-asset download, never replace each other on disk.

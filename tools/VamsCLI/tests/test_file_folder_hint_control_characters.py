@@ -1,7 +1,8 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""A file-and-folder refusal names a remote file whose name holds a control character on one line (#2070).
+"""A file-and-folder refusal names a remote file or an asset whose name holds a control character on one line
+(#2070).
 
 `assets download`, `assets export --download-files` and `sync file pull` refuse a download that holds a file
 and a folder of one name, and print commands that download each on its own, one per line. A name can hold a
@@ -153,3 +154,62 @@ class TestTheRefusalsPrintEachCommandOnOneLine:
                 assert len(text.split('\n')) == 3, repr(text)
             assert manager.entered == 0
             assert list(tmp_path.iterdir()) == []
+
+
+# An asset id a refusal names in its prefix (`Asset '<id>': ...`): a tab, and a line break before a forged command
+ASSET_IDS = {
+    "tab": "asset\t1",
+    "line-break": f"asset-1\n{FORGED}",
+}
+
+
+def assert_the_prefix_is_escaped(text, asset_id, json_output):
+    """The refusal names the asset id in `$'...'` form, on the first line, and prints no raw control
+    character but its own line breaks, so no line is a command the id forged."""
+    assert not [char for char in text if is_control(char) and char != '\n'], repr(text)
+    first = next(line for line in text.split('\n') if 'Cannot download both' in line)
+    match = re.search(r"Asset (\$'(?:[^'\\]|\\.)*'): Cannot download both", first)
+    assert match, repr(text)
+    assert shell_words(match.group(1)) == [asset_id]
+    assert not [line for line in text.split('\n') if line.strip().startswith(FORGED)], repr(text)
+    if json_output:
+        # The sentence and the two commands or options, nothing else
+        assert len(text.split('\n')) == 3, repr(text)
+
+
+@pytest.mark.parametrize("asset_id", list(ASSET_IDS.values()), ids=list(ASSET_IDS))
+class TestTheAssetIdPrefixIsEscaped:
+    @patch('vamscli.commands.assets.asyncio.run', new_callable=CoroutineClosingMock)
+    @patch('vamscli.commands.assets.generate_presigned_urls')
+    def test_assets_download_of_an_asset_tree(self, mock_urls, mock_run, asset_id, cli_runner,
+                                              generic_command_mocks, tmp_path):
+        # The tree traversal answers one linked asset whose id holds the control character
+        mock_run.return_value = [{'databaseId': 'db1', 'assetId': asset_id, 'depth': 1}]
+        for json_output in (['--json-output'], []):
+            with generic_command_mocks('assets') as mocks:
+                mocks['api_client'].list_asset_files.return_value = {'items': [
+                    {'relativePath': '/model.glb', 'isFolder': False, 'size': 1},
+                    {'relativePath': '/model.glb/notes.txt', 'isFolder': False, 'size': 1},
+                ]}
+                result = cli_runner.invoke(cli, ['assets', 'download', str(tmp_path), '-d', 'db1', '-a', 'asset1',
+                                                 '--asset-link-children-tree-depth', '1', *json_output])
+            assert result.exit_code == 1, result.output
+            text = json.loads(result.output)['error'] if json_output else result.output
+            assert_the_prefix_is_escaped(text, asset_id, bool(json_output))
+        mock_urls.assert_not_called()
+        # One traversal per invocation, and no download run after the refusal
+        assert mock_run.call_count == 2
+        assert list(tmp_path.iterdir()) == []
+
+    def test_assets_export(self, asset_id, cli_runner, generic_command_mocks, tmp_path):
+        result_assets = export_result(['/model.glb', '/model.glb/notes.txt'])
+        result_assets['assets'][0]['assetid'] = asset_id
+        for json_output in (['--json-output'], []):
+            with generic_command_mocks('assetsExport') as mocks, fake_downloads('assetsExport') as manager:
+                mocks['api_client'].export_asset.return_value = result_assets
+                result = cli_runner.invoke(cli, ['assets', 'export', '-d', 'test-db', '-a', 'asset-1',
+                                                 '--download-files', '--local-path', str(tmp_path), *json_output])
+            assert result.exit_code == 1, result.output
+            text = json.loads(result.output)['error'] if json_output else result.output
+            assert_the_prefix_is_escaped(text, asset_id, bool(json_output))
+            assert manager.entered == 0

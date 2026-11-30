@@ -30,7 +30,7 @@ from ..utils.download_manager import (
     DownloadManager, DownloadFileInfo, DownloadProgress, StreamingDownloadProgress,
     FileTreeBuilder, AssetTreeTraverser, format_file_size, format_duration,
     parse_remote_timestamp, generate_presigned_urls, confined_local_path, confined_local_paths,
-    DOWNLOAD_PATH_OUTSIDE_TARGET_REASON, check_no_file_folder_collision,
+    DOWNLOAD_PATH_OUTSIDE_TARGET_REASON, check_no_file_folder_collision, quoted_name,
 )
 
 
@@ -1521,7 +1521,9 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
                         try:
                             check_no_file_folder_collision([f.get('relativePath', '') for f in target_files])
                         except FileDownloadError as e:
-                            raise FileDownloadError(f"Asset '{asset_id}': {e}")
+                            # The id as the refusal names its paths, so an id holding a control character
+                            # prints escaped and the message keeps its lines
+                            raise FileDownloadError(f"Asset {quoted_name(asset_id)}: {e}")
                         
                         # Generate download info for each file. No two files share a local path
                         # (confined_local_paths), so '/x' and '//x' never replace each other on disk.
