@@ -457,6 +457,8 @@ def export_of(*assets):
 
 
 PAIR = ['/model.glb', '/model.glb/notes.txt']
+# A pair whose file names no other test asset uses, so a flattened download still gives every file its own path
+OTHER_PAIR = ['/scan.e57', '/scan.e57/meta.txt']
 
 
 def asset_blocks(text):
@@ -563,7 +565,9 @@ class TestTheExportHintDownloadsIntoTheFolderTheExportGivesTheAsset:
         text = refusal_text(result, ['--json-output'])
         assert "does not name a folder inside the download folder" in text, text
         assert printed_commands(text) == [] and '--file-key' not in text, text
-        assert '--flatten-downloads' in text and '--organize-by-asset' in text, text
+        # --organize-by-asset would write under the folder of that id too, so only --flatten-downloads is offered
+        assert "Export with --flatten-downloads. This asset's id" in text, text
+        assert '--organize-by-asset' not in text, text
         assert files == []
 
 
@@ -589,7 +593,7 @@ class TestTheRefusalNamesEveryAssetWithAPair:
     def test_an_export_names_both_assets_and_the_flags_once(self, json_output, cli_runner, generic_command_mocks,
                                                            tmp_path):
         text = self._export(cli_runner, generic_command_mocks, tmp_path,
-                            [('asset-a', PAIR), ('plain', ['/a.txt']), ('asset-b', PAIR)], json_output)
+                            [('asset-a', PAIR), ('plain', ['/a.txt']), ('asset-b', OTHER_PAIR)], json_output)
         blocks = asset_blocks(text)
         assert list(blocks) == ['asset-a', 'asset-b'], text
         for asset_id, block in blocks.items():
@@ -607,7 +611,7 @@ class TestTheRefusalNamesEveryAssetWithAPair:
     def test_an_export_with_a_pair_and_an_id_the_cli_cannot_request(self, json_output, cli_runner,
                                                                     generic_command_mocks, tmp_path):
         text = self._export(cli_runner, generic_command_mocks, tmp_path,
-                            [('asset-a', PAIR), ('asset\t1', PAIR)], json_output)
+                            [('asset-a', PAIR), ('asset\t1', OTHER_PAIR)], json_output)
         blocks = asset_blocks(text)
         assert list(blocks) == ['asset-a', 'asset\t1'], text
         assert_each_command_names_the_local_path(blocks['asset-a'], str(tmp_path / 'asset-a'))
@@ -644,3 +648,71 @@ class TestTheRefusalNamesEveryAssetWithAPair:
         assert download_links == 0
         mock_urls.assert_not_called()
         assert list(tmp_path.iterdir()) == []
+
+
+
+def run_export(cli_runner, generic_command_mocks, local, assets, *extra):
+    """`assets export --download-files` of ``assets`` (asset id, [paths]) into ``local``; the result and the files
+    the download was asked to write."""
+    with generic_command_mocks('assetsExport') as mocks, fake_downloads('assetsExport') as manager:
+        mocks['api_client'].export_asset.return_value = export_of(*assets)
+        result = cli_runner.invoke(cli, ['assets', 'export', '-d', 'test-db', '-a', 'root-1', '--download-files',
+                                         '--local-path', str(local), *extra])
+    return result, list(manager.files)
+
+
+def offered_flags(text):
+    return [flag for flag in ('--flatten-downloads', '--organize-by-asset') if flag in text]
+
+
+@pytest.mark.parametrize("json_output", [['--json-output'], []], ids=["json", "text"])
+class TestTheExportOffersOnlyTheLayoutsThatPlaceEveryFile:
+    """The export's file-and-folder refusal offers --flatten-downloads or --organize-by-asset only when that layout
+    gives every file of the export a local path of its own, so the export it offers downloads every file (#2070)."""
+
+    def _refuse_then_follow(self, cli_runner, generic_command_mocks, tmp_path, assets, json_output):
+        result, files = run_export(cli_runner, generic_command_mocks, tmp_path, assets, *json_output)
+        text = refusal_text(result, json_output)
+        assert files == [] and list(tmp_path.iterdir()) == []
+        expected = sum(len(paths) for _, paths in assets)
+        for flag in offered_flags(text):
+            followed, written = run_export(cli_runner, generic_command_mocks, tmp_path, assets, flag, '--json-output')
+            assert followed.exit_code == 0, (flag, followed.output)
+            assert len({str(f.local_path) for f in written}) == len(written) == expected, (flag, written)
+        return text
+
+    def test_two_assets_whose_files_share_names(self, json_output, cli_runner, generic_command_mocks, tmp_path):
+        text = self._refuse_then_follow(cli_runner, generic_command_mocks, tmp_path,
+                                        [('asset-a', PAIR), ('asset-b', PAIR)], json_output)
+        assert offered_flags(text) == ['--organize-by-asset'], text
+        assert ("hold both. Export with --organize-by-asset, or download the file or the folder of each asset on "
+                "its own:") in text, text
+        assert list(asset_blocks(text)) == ['asset-a', 'asset-b'], text
+
+    def test_an_id_whose_folder_is_outside_the_local_path(self, json_output, cli_runner, generic_command_mocks,
+                                                          tmp_path):
+        text = self._refuse_then_follow(cli_runner, generic_command_mocks, tmp_path, [('..', PAIR)], json_output)
+        assert offered_flags(text) == ['--flatten-downloads'], text
+
+    def test_neither_layout_places_every_file(self, json_output, cli_runner, generic_command_mocks, tmp_path):
+        text = self._refuse_then_follow(cli_runner, generic_command_mocks, tmp_path,
+                                        [('asset-1', ['/a/x.txt', '/b/x.txt'] + PAIR)], json_output)
+        assert offered_flags(text) == [], text
+        assert "Download the file or the folder on its own:" in text, text
+        # The commands that download the file and the folder on their own are still offered
+        assert_each_command_names_the_local_path(asset_blocks(text)['asset-1'], str(tmp_path / 'asset-1'))
+
+    def test_neither_layout_places_every_file_of_several_assets(self, json_output, cli_runner,
+                                                                 generic_command_mocks, tmp_path):
+        text = self._refuse_then_follow(cli_runner, generic_command_mocks, tmp_path,
+                                        [('asset-a', ['/a/x.txt', '/b/x.txt'] + PAIR), ('asset-b', OTHER_PAIR)],
+                                        json_output)
+        assert offered_flags(text) == [], text
+        assert ("hold both. Download the file or the folder of each asset on its own:") in text, text
+        assert list(asset_blocks(text)) == ['asset-a', 'asset-b'], text
+
+    def test_both_layouts_place_every_file(self, json_output, cli_runner, generic_command_mocks, tmp_path):
+        text = self._refuse_then_follow(cli_runner, generic_command_mocks, tmp_path,
+                                        [('asset-a', PAIR), ('asset-b', OTHER_PAIR)], json_output)
+        assert offered_flags(text) == ['--flatten-downloads', '--organize-by-asset'], text
+        assert SEVERAL in text, text

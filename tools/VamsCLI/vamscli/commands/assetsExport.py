@@ -31,6 +31,26 @@ from ..utils.download_manager import (
 )
 
 
+def layout_target(layout: str, asset_id: str, file: Dict[str, Any]) -> str:
+    """The path under the local path at which a download writes ``file`` of ``asset_id`` in ``layout``:
+    ``flatten`` (--flatten-downloads), ``organize`` (--organize-by-asset) or ``default`` (the asset paths)."""
+    if layout == 'flatten':
+        return file['fileName']
+    if layout == 'organize':
+        return f"{asset_id}/{file['fileName']}"
+    # Preserve full structure
+    return f"{asset_id}/{file['relativePath'].lstrip('/')}"
+
+
+def layout_places_every_file(local_path: Path, candidates: List[tuple]) -> bool:
+    """Whether a download of ``candidates`` (asset id, file, target) writes every file: each target gets a local
+    path of its own (``confined_local_paths``, the rule the download applies) and no file's path is also a folder
+    of another's (``file_folder_collision``)."""
+    placements = confined_local_paths(local_path, [(file['relativePath'], target) for _, file, target in candidates])
+    return (all(path is not None for path, _ in placements)
+            and file_folder_collision([target for _, _, target in candidates]) is None)
+
+
 def parse_json_input(json_input: str) -> Dict[str, Any]:
     """Parse JSON input from string or file."""
     # Handle None, empty string, or Click Sentinel objects
@@ -290,14 +310,8 @@ async def download_export_files(
                 continue
             
             # Determine local path based on organization strategy
-            if flatten_downloads:
-                relative_target = file['fileName']
-            elif organize_by_asset:
-                relative_target = f"{asset_id}/{file['fileName']}"
-            else:
-                # Preserve full structure
-                relative_target = f"{asset_id}/{file['relativePath'].lstrip('/')}"
-            candidates.append((asset_id, file, relative_target))
+            layout = 'flatten' if flatten_downloads else 'organize' if organize_by_asset else 'default'
+            candidates.append((asset_id, file, layout_target(layout, asset_id, file)))
 
     # Before any file is written: keeping the asset paths, no asset may hold a file and a folder of one name,
     # such as '/model.glb' and '/model.glb/notes.txt', which no local folder can hold both (#2070). A
@@ -314,10 +328,16 @@ async def download_export_files(
         refused_assets = [(asset_id, paths) for asset_id, paths in paths_by_asset.items()
                           if file_folder_collision(paths)]
         several = len(refused_assets) > 1
+        # A layout option is offered only when that layout gives every file of the export a local path of its
+        # own, as the download then places them (confined_local_paths), so following it downloads every file
+        options = "" if nested or not refused_assets else " or ".join(
+            option for option, layout in (("--flatten-downloads", 'flatten'), ("--organize-by-asset", 'organize'))
+            if layout_places_every_file(local_path, [(asset_id, file, layout_target(layout, asset_id, file))
+                                                     for asset_id, file, _ in candidates]))
         refusals: List[str] = []
         for asset_id, paths in refused_assets:
             def hint(file_path, folder, asset_id=asset_id):
-                flags = "" if nested or several else "Export with --flatten-downloads or --organize-by-asset. "
+                flags = f"Export with {options}. " if options and not several else ""
                 if cli_cannot_name_asset(asset_id):
                     # Every command that downloads one asset names its id, which the CLI would refuse to send,
                     # so only the export options that need no such command are offered
@@ -334,9 +354,8 @@ async def download_export_files(
                 download = (f"vamscli assets download {path_argument(download_to)} "
                             f"-d {shell_quote(database_of.get(asset_id, '<database-id>'))} "
                             f"-a {shell_quote(asset_id)} --file-key")
-                sentence = ("Download the file or the folder on its own:" if nested or several else
-                            "Export with --flatten-downloads or --organize-by-asset, or download the file or the "
-                            "folder on its own:")
+                sentence = (f"Export with {options}, or download the file or the folder on its own:"
+                            if options and not several else "Download the file or the folder on its own:")
                 return hint_lines(sentence, f"{download} {shell_quote(file_path)}",
                                   f"{download} {shell_quote(folder)} --recursive")
             try:
@@ -346,9 +365,9 @@ async def download_export_files(
                 refusals.append(f"Asset {quoted_name(asset_id)}: {e}")
         if refusals:
             if several and not nested:
+                way_out = (f"Export with {options}, or download" if options else "Download")
                 refusals.insert(0, "These assets each hold a file and a folder of the same name, which no local folder "
-                                   "can hold both. Export with --flatten-downloads or --organize-by-asset, or download "
-                                   "the file or the folder of each asset on its own:")
+                                   f"can hold both. {way_out} the file or the folder of each asset on its own:")
             raise FileDownloadError("\n".join(refusals))
 
     # No two files share a local path (confined_local_paths): '/x' and '//x' of one asset, or two files of
