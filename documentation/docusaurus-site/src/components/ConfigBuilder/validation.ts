@@ -618,6 +618,22 @@ function assetLayoutEntries(cfg: ConfigShape): any[] {
     return [g(cfg, "app.assetBuckets") || {}, ...externalBuckets(cfg)];
 }
 
+/**
+ * The layout entries with the path config.ts `validateAssetLayouts` names them by: `app.assetBuckets`, and
+ * `app.assetBuckets.externalAssetBuckets[i]` with `i` the entry's index in the configured array.
+ */
+function assetLayoutEntryPaths(cfg: ConfigShape): Array<{ path: string; entry: any }> {
+    const value = g(cfg, "app.assetBuckets.externalAssetBuckets");
+    const external = (Array.isArray(value) ? value : [])
+        .map((entry, index) => ({ path: `app.assetBuckets.externalAssetBuckets[${index}]`, entry }))
+        .filter(({ entry }) => !!entry);
+    return [{ path: "app.assetBuckets", entry: g(cfg, "app.assetBuckets") || {} }, ...external];
+}
+
+/** An entry that turns autoCreateDatabases on without the {databaseId}/{assetId} layout (config.ts #1979). */
+const autoCreatesDatabasesWithoutLayout = (entry: any): boolean =>
+    entry.autoCreateDatabases === true && entry.assetLayout !== ASSET_LAYOUT_DATABASE_ASSET_ID;
+
 /** True when S3 Transfer Acceleration is requested on the created bucket or any external entry. */
 function s3taRequested(cfg: ConfigShape): boolean {
     return (
@@ -2180,14 +2196,20 @@ const CORE_RULES: Rule[] = [
             "app.assetBuckets.assetLayout",
             "app.assetBuckets.externalAssetBuckets",
         ],
-        appliesWhen: (c) =>
-            assetLayoutEntries(c).some(
-                (entry) =>
-                    entry.autoCreateDatabases === true &&
-                    entry.assetLayout !== ASSET_LAYOUT_DATABASE_ASSET_ID
-            ),
+        appliesWhen: (c) => assetLayoutEntries(c).some(autoCreatesDatabasesWithoutLayout),
         message:
             'autoCreateDatabases is true on an asset bucket (app.assetBuckets or an externalAssetBuckets entry) whose assetLayout is not set to "{databaseId}/{assetId}". A registration with the "{assetId}" layout never names a database in its folders.',
+        // Names each entry as getConfig() names the first one it refuses (D9).
+        describe: (c) =>
+            [
+                ...assetLayoutEntryPaths(c)
+                    .filter(({ entry }) => autoCreatesDatabasesWithoutLayout(entry))
+                    .map(
+                        ({ path }) =>
+                            `${path}.autoCreateDatabases is true, which needs ${path}.assetLayout set to "${ASSET_LAYOUT_DATABASE_ASSET_ID}".`
+                    ),
+                'A registration with the "{assetId}" layout never names a database in its folders.',
+            ].join(" "),
     },
     {
         id: "externalbucket-sync-database-required",
@@ -4757,6 +4779,14 @@ export function evaluateRules(config: ConfigShape): Rule[] {
         } catch {
             // A predicate that throws on an unexpected shape should not crash the UI.
             return false;
+        }
+    }).map((rule) => {
+        if (!rule.describe) return rule;
+        try {
+            return { ...rule, message: rule.describe(config) };
+        } catch {
+            // The static message still says what is wrong.
+            return rule;
         }
     });
 }

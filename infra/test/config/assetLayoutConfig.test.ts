@@ -226,4 +226,78 @@ describe("ConfigBuilder mirror", () => {
         ];
         expect(ruleIds(config)).not.toContain("assetbucket-auto-create-databases-layout");
     });
+
+    describe("the autoCreateDatabases message names the entry, as getConfig() does (D9)", () => {
+        const RULE_ID = "assetbucket-auto-create-databases-layout";
+        const builderMessage = (config: ConfigShape): string | undefined =>
+            evaluateRules(config).find((rule) => rule.id === RULE_ID)?.message;
+        const deployMessage = (config: ConfigShape): string => {
+            try {
+                Config.validateAssetLayouts(config.app.assetBuckets);
+            } catch (error) {
+                return (error as Error).message;
+            }
+            throw new Error("validateAssetLayouts accepted the configuration");
+        };
+
+        test.each([
+            [
+                "an external entry",
+                "app.assetBuckets.externalAssetBuckets[1]",
+                (c: ConfigShape) =>
+                    (c.app.assetBuckets.externalAssetBuckets = [
+                        entry({ baseAssetsPrefix: "other/" }),
+                        entry({ autoCreateDatabases: true, assetLayout: "{assetId}" }),
+                    ]),
+            ],
+            [
+                "an external entry after an empty slot",
+                "app.assetBuckets.externalAssetBuckets[1]",
+                (c: ConfigShape) =>
+                    (c.app.assetBuckets.externalAssetBuckets = [
+                        null,
+                        entry({ autoCreateDatabases: true }),
+                    ]),
+            ],
+            [
+                "the created bucket",
+                "app.assetBuckets",
+                (c: ConfigShape) => {
+                    c.app.assetBuckets.autoCreateDatabases = true;
+                    c.app.assetBuckets.assetLayout = "{assetId}";
+                },
+            ],
+        ])("%s", (_label, path, mutate) => {
+            const config = makeDefaultConfig("commercial");
+            mutate(config);
+            const message = builderMessage(config);
+            expect(message).toContain(`${path}.autoCreateDatabases is true`);
+            expect(`Configuration Error: ${message}`).toBe(deployMessage(config));
+        });
+
+        test("every entry it refuses is named", () => {
+            const config = makeDefaultConfig("commercial");
+            config.app.assetBuckets.externalAssetBuckets = [
+                entry({ autoCreateDatabases: true }),
+                entry({
+                    baseAssetsPrefix: "ok/",
+                    autoCreateDatabases: true,
+                    assetLayout: "{databaseId}/{assetId}",
+                }),
+                entry({
+                    baseAssetsPrefix: "two/",
+                    autoCreateDatabases: true,
+                    assetLayout: "{assetId}",
+                }),
+            ];
+            const message = builderMessage(config) || "";
+            expect(message).toContain(
+                "app.assetBuckets.externalAssetBuckets[0].autoCreateDatabases"
+            );
+            expect(message).toContain(
+                "app.assetBuckets.externalAssetBuckets[2].autoCreateDatabases"
+            );
+            expect(message).not.toContain("externalAssetBuckets[1]");
+        });
+    });
 });
