@@ -621,12 +621,13 @@ def _payload(status_code, message):
         {"statusCode": status_code, "body": json.dumps({"message": message})}).encode("utf-8")))}
 
 
-def _rerun(main_row, files, system_config, visible=True, launch=(200, {"executionId": "new"})):
+def _rerun(main_row, files, system_config, visible=True, launch=(200, {"executionId": "new"}), route_allowed=True):
     """Re-run `main_row` holding `files` input rows on a workflow with `system_config`. The delegated
-    execute answers `launch`, standing in for the execute route's own answer."""
+    execute answers `launch`, standing in for the execute route's own answer. `route_allowed` is the
+    caller's API access to the workflow's execute route."""
     with patch(f"{SVC}.get_execution_main_row", return_value=dict(main_row)), \
             patch(f"{SVC}._execution_visible_to_caller", return_value=visible), \
-            patch(f"{SVC}._enforce_api_route", return_value=True), \
+            patch(f"{SVC}._enforce_api_route", return_value=route_allowed), \
             patch(f"{SVC}.get_workflow_execution_configuration_row", return_value={}), \
             patch(f"{SVC}._query_all", return_value=_input_rows(main_row["workflowExecutionId"], files)), \
             patch(f"{SVC}.get_pipeline_execution_rows", return_value=[]), \
@@ -686,5 +687,15 @@ class TestRerunOfAMultiFileSkipRecord:
         response, invoke, read_workflow = _rerun(DEPLOYMENT_SKIP_ROW, 2, {"inputFileArity": "one"},
                                                  visible=False)
         assert response["statusCode"] == 403
+        invoke.assert_not_called()
+        read_workflow.assert_not_called()
+
+    def test_a_caller_who_sees_the_record_but_may_not_launch_its_workflow_gets_403_not_the_refusal(self):
+        # The execute-route check comes before the refusal too, so a caller without that access learns
+        # nothing about the record's files and the workflow is not read.
+        response, invoke, read_workflow = _rerun(DEPLOYMENT_SKIP_ROW, 2, {"inputFileArity": "one"},
+                                                 route_allowed=False)
+        assert response["statusCode"] == 403
+        assert "holds 2 input files" not in response["body"]
         invoke.assert_not_called()
         read_workflow.assert_not_called()

@@ -1579,7 +1579,7 @@ const CORE_FIELDS: FieldMeta[] = [
             { value: "anonymize", label: "anonymize" },
             { value: "block", label: "block" },
         ],
-        help: "How the created guardrail treats personal data and credentials it detects in a prompt: anonymize masks them before the model reads the prompt, block fails the analysis, off adds no PII filter.",
+        help: "How the created guardrail treats personal data and credentials it detects in a prompt: anonymize masks them before the model reads the prompt, block refuses the file, which is reported skipped without failing the execution, off adds no PII filter.",
         visibleWhen: systemGenAi,
     },
     {
