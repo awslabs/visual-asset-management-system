@@ -291,6 +291,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 
 **Key fixes:**
 
+-   **A change source for every file version** — Every version of an asset file and every delete marker shows a change source in file info, the file listing, File Versions, VamsCLI and the MCP tools. A file written or deleted straight in Amazon S3 reads "Direct S3" for its first version and later changes, a folder import records every version of its existing files, and the new `fileVersionHistoryBackfill` migration step records the versions written before the upgrade. (issue #2151)
 -   **Splat Toolbox image builds again** — The image build no longer downloads COLMAP's ONNX Runtime archive, whose release URL now returns 404; the pipeline does not use COLMAP's ONNX features. (issue #2108)
 -   **Isaac Lab evaluation metrics.csv** — An evaluation run always writes `<executionId>/metrics.csv`; when the run logs no TensorBoard events, as with Isaac Lab's built-in tasks, it is a `metric,value` summary of the run. (issue #1316, issue #2108)
 -   **Read-only roles export assets** — The `database-readonly` and `global-readonly` permission templates and the seeded `basicReadOnly` role grant `POST` on the asset export route, which failed with `403` for them. The seeded role receives the grant on the next deployment; a role imported from an earlier template version needs the template's `<role>-api-routes-export` constraint added. (issue #1392, issue #1403)

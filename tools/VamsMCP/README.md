@@ -313,8 +313,9 @@ list and a `note` saying none are known.
 `get_file_info` reads one file by `file_key` (its `relativePath`): size, content type,
 last-modified time, archive state, `primaryType`, preview file and how its current version
 was made (`changeSource`; `relocatedBy` is `fileRelocate` when the v2.6 to v2.7 upgrade
-relocated it, and `changeSource` then still names how the content was first written).
-`include_versions` adds the file's versions, and
+relocated it, and `changeSource` then still names how the content was first written;
+`direct` is a version written or deleted straight in Amazon S3). `include_versions` adds
+the file's versions and delete markers, each with its `changeSource`, and
 `include_archived` reads a file of an archived asset.
 
 `get_file_metadata` reads one file's metadata rows, or with `metadata_type="attribute"` its

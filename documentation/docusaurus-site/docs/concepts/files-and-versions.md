@@ -204,7 +204,7 @@ Each tracked file version records a change source, the responsible user, and -- 
 
 | Change source        | Description                                                                                                                                                                     |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `direct`             | The version was changed outside VAMS (a direct Amazon S3 upload).                                                                                                               |
+| `direct`             | The version was written, or the delete marker made, straight in Amazon S3 (outside VAMS), for a new file and for a later overwrite or delete. Shown as "Direct S3".             |
 | `upload`             | The version was created through a VAMS file upload.                                                                                                                             |
 | `workflowExecution`  | The version was produced by a pipeline workflow execution.                                                                                                                      |
 | `fileCopy`           | The version was created by copying a file.                                                                                                                                      |
@@ -213,6 +213,7 @@ Each tracked file version records a change source, the responsible user, and -- 
 | `fileArchive`        | The version is a delete marker created by archiving the file.                                                                                                                   |
 | `fileUnarchive`      | The version was created by unarchiving (restoring) the file.                                                                                                                    |
 | `assetArchive`       | The version is a delete marker created by archiving the asset.                                                                                                                  |
+| `assetUnarchive`     | The version was restored by unarchiving the asset.                                                                                                                              |
 | `fileRevert`         | The version was created by reverting the file to a prior version.                                                                                                               |
 | `fileMetadataUpdate` | The version was created by changing the file's primary type.                                                                                                                    |
 | `fileRelocate`       | The version was copied to a new key by the v2.7 upgrade step `assetLocationFileToFolder` (a `move`) from a source version that had no provenance record; it starts no workflow. |
@@ -226,7 +227,9 @@ Provenance is recorded as each version is created, and is surfaced in two places
 -   **File listings and current-file details** show the current version's change source and the user who created it.
 -   **Version history** (file details requested with versions included) shows the full per-version provenance, including workflow and source-location fields.
 
-A version that carries no provenance record returns its change fields blank or absent.
+Every file version and every delete marker has a change source, by one rule: its provenance record; else, for a version, the change source its own Amazon S3 object metadata names (a version VAMS wrote keeps what VAMS stamped on it); else `direct`. A delete marker carries no metadata, so one without a record was made straight in Amazon S3 and reads `direct`; VAMS records the markers it makes itself (archive, and the source of a move or rename). Only a folder has no change source.
+
+Bucket sync records the change source of a file written straight to Amazon S3 for its first version and every later one, of each version of a folder's existing files when the folder becomes an asset's location (a `bucketExistingKey` asset), and of a delete marker made straight in Amazon S3. A version deleted by its version id leaves the version list, so it gets no record. Versions written before the record existed are recorded by the v2.6 to v2.7 upgrade step `fileVersionHistoryBackfill`.
 
 The same per-version provenance is available from the CLI for scripted review -- see [CLI: Files](../cli/commands/files.md#file-info). For how the records are stored, see the [Asset File Version History Storage Table](../architecture/data-model.md#asset-file-version-history-storage-table).
 
