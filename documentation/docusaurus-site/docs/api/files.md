@@ -76,7 +76,7 @@ Returns a list of all files in the specified asset, including file metadata, siz
 
 `key` is the full Amazon S3 object key, which starts with the asset's base key. `relativePath` is the file's path under that base key, which is also what File Info returns. An asset whose base key names one object (created before v2.7 with a `bucketExistingKey` that named a file, and not yet converted to a folder by the upgrade step `assetLocationFileToFolder`) holds that object at `relativePath` `/{file name}`, every key under `{key}/` at the path after the key (`{key}/sub/x.obj` is `/sub/x.obj`), and its previews `{key}.previewFile.{ext}`. A file under `{key}/` named exactly like the object is listed one level down, at `/{file name}/{file name}` (its previews at `/{file name}/{file name}.previewFile.{ext}`), so every file has its own path. Other keys that start with the same characters are not part of it. A path of such an asset never names a key outside it, an upload at `/{file name}` writes a new version of the object (a workflow output at that path is refused), its file cannot be moved or renamed, and a file route given `/` alone answers `400`: delete and archive with a `message` that contains `Cannot delete the top-level asset folder` or `Cannot archive the top-level asset folder`, and the other file and stream routes with one that contains `Requested file is not part of this asset`. Download resolves `/` to the object.
 
-`changeSource` and `changeUserId` describe how the current version of each file was created. When `changeSource` is `workflowExecution`, `changeWorkflowId` and `changeWorkflowExecutionId` name the workflow and execution that wrote it; they are `null` for every other change source, and in `basic` mode, which performs no per-object read.
+`changeSource` and `changeUserId` describe how the current version of each file was created. When `changeSource` is `workflowExecution`, `changeWorkflowId` and `changeWorkflowExecutionId` name the workflow and execution that wrote it; they are `null` for every other change source, and in `basic` mode, which performs no per-object read. A file whose current version the v2.6 to v2.7 upgrade step `assetLocationFileToFolder` relocated (a `move`) returns the provenance of the version it was copied from, plus `relocatedBy: fileRelocate`; `relocatedBy` is `null` for every other file.
 
 **Error Responses:**
 
@@ -136,7 +136,7 @@ Retrieves detailed information about a specific file, including S3 metadata, ver
 }
 ```
 
-The `versions` list is present only when `includeVersions` is `true`. `changeWorkflowId` and `changeWorkflowExecutionId` name the workflow and execution that wrote the current version when `changeSource` is `workflowExecution`, and are `null` otherwise; each entry in `versions` carries the same pair for that version.
+The `versions` list is present only when `includeVersions` is `true`. `changeWorkflowId` and `changeWorkflowExecutionId` name the workflow and execution that wrote the current version when `changeSource` is `workflowExecution`, and are `null` otherwise; each entry in `versions` carries the same pair for that version. `relocatedBy` is `fileRelocate` on the current version and on each entry in `versions` that the v2.6 to v2.7 upgrade step `assetLocationFileToFolder` relocated (a `move`); `changeSource` then still names how the content was first written. It is `null` otherwise.
 
 **Error Responses:**
 

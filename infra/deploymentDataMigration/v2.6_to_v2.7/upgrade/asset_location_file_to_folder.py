@@ -163,6 +163,10 @@ CHANGE_FILE_PATH_FROM_METADATA_KEY = 'vams-changeassetfilepathfrom'
 CHANGE_FILE_VERSION_FROM_METADATA_KEY = 'vams-changeassetfileversionfrom'
 CHANGE_SOURCE_FILE_RELOCATE = 'fileRelocate'
 SYSTEM_USER = 'SYSTEM_USER'
+# The file version history column that marks a version the move relocated (backend handlers/assets/assetFiles.py
+# CHANGE_HISTORY_COLUMNS): its value is the relocating change source, and the row's other change columns keep the
+# provenance of the version it was copied from.
+RELOCATED_BY_FIELD = 'relocatedBy'
 # The asset history change source of a location change (the one the web app labels "Edited").
 HISTORY_CHANGE_SOURCE = 'edit'
 
@@ -184,7 +188,7 @@ _SHA256_HEX_LENGTH = 64
 REINDEX_METADATA_RECORD_KEY = 'REINDEX_METADATA_RECORD'
 
 COUNTERS = ('scanned', 'candidates', 'skipped-complete', 'would-convert', 'converted', 'resumed', 'paths-moved',
-            'records-moved', 'records-gone', 'records-kept', 'versions-rewritten', 'objects-copied',
+            'records-moved', 'records-gone', 'records-kept', 'versions-rewritten', 'history-written', 'objects-copied',
             'auxiliary-moved', 'move-versions', 'move-bytes', 'vectors-moved', 'vectors-dropped', 'vectors-left',
             'search-reindexed',
             'search-stale') + tuple(f"mode:{m}" for m in CONVERSION_MODES) + LAYOUT_REFUSALS + FAILURE_OUTCOMES
@@ -1165,7 +1169,7 @@ class RecordMover:
     def _outcome(self, label: str, old: str, new: str, outcome: str, detail: str = '') -> None:
         key = {'moved': 'records-moved', 'would move': 'records-moved', 'clash': 'record-clash',
                'gone': 'records-gone', 'left': 'records-left', 'kept': 'records-kept',
-               'rewritten': 'versions-rewritten',
+               'rewritten': 'versions-rewritten', 'written': 'history-written', 'would write': 'history-written',
                'would rewrite': 'versions-rewritten', 'failed': 'errors', 'changed': 'changed'}[outcome]
         self.counts[key] += 1
         record = dict(self.base, part='records', table=label, **{'from': old, 'to': new}, action=outcome)
@@ -1413,12 +1417,51 @@ class RecordMover:
                             'assetId:assetVersionId': item['assetId:assetVersionId'], 'fileKey': item['fileKey']})
         table = self.cfg.get('asset_file_version_history_storage_table_name')
         if table:
+            # Each moved row keeps the provenance of the version it was copied from (who wrote that content, how
+            # and when) and is marked relocated; a copy whose source version has no row gets one that names the
+            # relocation as its change source
+            with_row = set()
             for form in forms:
                 for item in _query_all(self.client, table, 'databaseId:assetId:filePath', f"{self.asset}:{form}"):
-                    new = mapped(_s(item, 'versionId'))
+                    version = _s(item, 'versionId')
+                    with_row.add(version)
+                    new = mapped(version)
                     if new is not None:
                         self._move('file version history', table, item, ('databaseId:assetId:filePath', 'versionId'),
-                                   {'versionId': new}, f"{form}@{_s(item, 'versionId')}", f"{form}@{new}")
+                                   {'versionId': new, RELOCATED_BY_FIELD: CHANGE_SOURCE_FILE_RELOCATE},
+                                   f"{form}@{version}", f"{form}@{new}")
+            for source, copy in version_map.items():
+                if source not in with_row and copy not in with_row:
+                    self._write_relocation_history(table, path, source, copy)
+
+    def _write_relocation_history(self, table: str, path: str, source: str, copy: str) -> None:
+        """Write the history row of a copy whose source version had none: the relocation is its change source,
+        as the copy's object metadata says. Written only if no row is at its key, so a rerun writes nothing."""
+        database_id, _, _ = self.asset.partition(':')
+        shown_old, shown_new = f"{path}@{source}", f"{path}@{copy}"
+        if self.dry_run:
+            self._outcome('file version history', shown_old, shown_new, 'would write')
+            return
+        values = {
+            'databaseId:assetId:filePath': f"{self.asset}:{path}", 'versionId': copy, 'databaseId:assetId': self.asset,
+            'databaseId': database_id, 'assetId': self.asset_id, 'filePath': path,
+            'changeSource': CHANGE_SOURCE_FILE_RELOCATE, 'changeUserId': SYSTEM_USER,
+            'changeDatabaseIdFrom': database_id, 'changeAssetIdFrom': self.asset_id, 'changeAssetFilePathFrom': path,
+            'changeAssetFileVersionFrom': source, RELOCATED_BY_FIELD: CHANGE_SOURCE_FILE_RELOCATE,
+            'recordCreated': datetime.now(timezone.utc).isoformat(), 's3LastModified': '',
+        }
+        try:
+            self.client.put_item(TableName=table, Item={name: {'S': value} for name, value in values.items()},
+                                 ConditionExpression='attribute_not_exists(#k)',
+                                 ExpressionAttributeNames={'#k': 'databaseId:assetId:filePath'})
+            self._outcome('file version history', shown_old, shown_new, 'written')
+        except ClientError as e:
+            if _error_code(e) == 'ConditionalCheckFailedException':
+                # Written meanwhile (a run of the step that overlapped this one): that row stands
+                self.report(dict(self.base, part='records', table='file version history',
+                                 **{'from': shown_old, 'to': shown_new}, action='left: a row is already there'))
+            else:
+                self._outcome('file version history', shown_old, shown_new, 'failed', str(e))
 
 
 #######################

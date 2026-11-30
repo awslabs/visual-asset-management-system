@@ -2036,8 +2036,9 @@ def write_file_version_history(database_id, asset_id, relative_file_path, versio
     put_item overwrites the same PK+SK (last-write-wins, idempotent on re-sync).
 
     A relocated version (`VAMS_CHANGE_SOURCE_RELOCATION_VALUES`) gets no row here: its writer moves the
-    row of the version it was copied from to it, with that version's provenance, so a row written here
-    would replace that provenance or make the writer's move find its target taken.
+    row of the version it was copied from to it, with that version's provenance and a `relocatedBy` mark,
+    or writes one naming the relocation when that version had none, so a row written here would replace
+    that provenance or make the writer's move find its target taken.
     """
     if not asset_file_version_history_table:
         return

@@ -202,21 +202,23 @@ VAMS records change provenance for each file version, capturing how the version 
 
 Each tracked file version records a change source, the responsible user, and -- where applicable -- the workflow or source location that produced it. The change source is returned as the `changeSource` field on file and version responses.
 
-| Change source        | Description                                                                                                                 |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `direct`             | The version was changed outside VAMS (a direct Amazon S3 upload).                                                           |
-| `upload`             | The version was created through a VAMS file upload.                                                                         |
-| `workflowExecution`  | The version was produced by a pipeline workflow execution.                                                                  |
-| `fileCopy`           | The version was created by copying a file.                                                                                  |
-| `fileMove`           | The version was created by moving a file.                                                                                   |
-| `fileRename`         | The version was created by renaming a file.                                                                                 |
-| `fileArchive`        | The version is a delete marker created by archiving the file.                                                               |
-| `fileUnarchive`      | The version was created by unarchiving (restoring) the file.                                                                |
-| `assetArchive`       | The version is a delete marker created by archiving the asset.                                                              |
-| `fileRevert`         | The version was created by reverting the file to a prior version.                                                           |
-| `fileMetadataUpdate` | The version was created by changing the file's primary type.                                                                |
-| `assetVersionRevert` | The version was created by reverting the asset to a prior asset version.                                                    |
-| `fileRelocate`       | The version was copied to a new key by the v2.7 upgrade step `assetLocationFileToFolder` (a `move`); it starts no workflow. |
+| Change source        | Description                                                                                                                                                                     |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `direct`             | The version was changed outside VAMS (a direct Amazon S3 upload).                                                                                                               |
+| `upload`             | The version was created through a VAMS file upload.                                                                                                                             |
+| `workflowExecution`  | The version was produced by a pipeline workflow execution.                                                                                                                      |
+| `fileCopy`           | The version was created by copying a file.                                                                                                                                      |
+| `fileMove`           | The version was created by moving a file.                                                                                                                                       |
+| `fileRename`         | The version was created by renaming a file.                                                                                                                                     |
+| `fileArchive`        | The version is a delete marker created by archiving the file.                                                                                                                   |
+| `fileUnarchive`      | The version was created by unarchiving (restoring) the file.                                                                                                                    |
+| `assetArchive`       | The version is a delete marker created by archiving the asset.                                                                                                                  |
+| `fileRevert`         | The version was created by reverting the file to a prior version.                                                                                                               |
+| `fileMetadataUpdate` | The version was created by changing the file's primary type.                                                                                                                    |
+| `assetVersionRevert` | The version was created by reverting the asset to a prior asset version.                                                                                                        |
+| `fileRelocate`       | The version was copied to a new key by the v2.7 upgrade step `assetLocationFileToFolder` (a `move`) from a source version that had no provenance record; it starts no workflow. |
+
+A version that the upgrade step `assetLocationFileToFolder` copied to a new key (a `move`) keeps the provenance of the version it was copied from, so its `changeSource` still says who wrote that content and how, and it also carries `relocatedBy: fileRelocate`, which file listings, file details and version history return. The web app shows both, for example "Direct S3 · relocated (upgrade)". When the source version had no provenance record, the step writes one for the copy with `changeSource` `fileRelocate`, so the copy reads "File Relocate (upgrade)". Every other version returns `relocatedBy` as `null`.
 
 For copy, move, and rename operations, the source location (`changeAssetIdFrom`, `changeDatabaseIdFrom`, `changeAssetFilePathFrom`) and the source Amazon S3 version (`changeAssetFileVersionFrom`) are recorded. For file revert and asset version revert operations, `changeAssetFileVersionFrom` records the Amazon S3 version that was reverted to; for a primary type change, the version whose content the new version keeps. For workflow-produced versions, the originating `changeWorkflowId` and `changeWorkflowExecutionId` are recorded.
 

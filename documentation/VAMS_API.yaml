@@ -18812,7 +18812,7 @@ components:
                     description: "Path to the preview file for this file: the newest non-archived `.previewFile.` object, or, in a listing with includeArchived=true, the newest archived one when the file has no other. Empty string if no preview file exists."
                 changeSource:
                     type: string
-                    description: "How the current file version was created (direct, upload, workflowExecution, fileCopy, fileMove, fileRename, fileUnarchive, fileRevert, fileMetadataUpdate, assetVersionRevert, fileRelocate). Blank or absent for versions created before change provenance tracking was introduced."
+                    description: "How the current file version was created (direct, upload, workflowExecution, fileCopy, fileMove, fileRename, fileUnarchive, fileRevert, fileMetadataUpdate, assetVersionRevert, fileRelocate). For a version the v2.6 to v2.7 upgrade step assetLocationFileToFolder relocated, the change source of the version it was copied from (see relocatedBy). Blank or absent for versions created before change provenance tracking was introduced."
                 changeUserId:
                     type: string
                     description: "User (or SYSTEM_USER) that created the current file version. Blank or absent for legacy versions."
@@ -18823,6 +18823,10 @@ components:
                 changeWorkflowExecutionId:
                     type: string
                     description: "Workflow execution ID that created the current file version, when changeSource is workflowExecution; null for every other change source and in basic mode, which performs no per-object read."
+                    nullable: true
+                relocatedBy:
+                    type: string
+                    description: "fileRelocate when the v2.6 to v2.7 upgrade step assetLocationFileToFolder relocated the current file version (a move); changeSource and changeUserId then keep the provenance of the version it was copied from. null for every other file and in basic mode."
                     nullable: true
             required:
                 - fileName
@@ -18886,7 +18890,7 @@ components:
                     description: "Path to the preview file for this file: the newest non-archived `.previewFile.` object when several exist. Empty string if no preview file exists."
                 changeSource:
                     type: string
-                    description: "How the current file version was created (direct, upload, workflowExecution, fileCopy, fileMove, fileRename, fileUnarchive, fileRevert, fileMetadataUpdate, assetVersionRevert, fileRelocate). Blank or absent for versions created before change provenance tracking was introduced."
+                    description: "How the current file version was created (direct, upload, workflowExecution, fileCopy, fileMove, fileRename, fileUnarchive, fileRevert, fileMetadataUpdate, assetVersionRevert, fileRelocate). For a version the v2.6 to v2.7 upgrade step assetLocationFileToFolder relocated, the change source of the version it was copied from (see relocatedBy). Blank or absent for versions created before change provenance tracking was introduced."
                 changeUserId:
                     type: string
                     description: "User (or SYSTEM_USER) that created the current file version. Blank or absent for legacy versions."
@@ -18897,6 +18901,10 @@ components:
                 changeWorkflowExecutionId:
                     type: string
                     description: "Workflow execution ID that created the current file version, when changeSource is workflowExecution; null otherwise."
+                    nullable: true
+                relocatedBy:
+                    type: string
+                    description: "fileRelocate when the v2.6 to v2.7 upgrade step assetLocationFileToFolder relocated the current file version (a move); changeSource and changeUserId then keep the provenance of the version it was copied from. null otherwise."
                     nullable: true
                 versions:
                     type: array
@@ -18936,7 +18944,7 @@ components:
                                 nullable: true
                             changeSource:
                                 type: string
-                                description: "How this file version was created (direct, upload, workflowExecution, fileCopy, fileMove, fileRename, fileArchive, fileUnarchive, assetArchive, fileRevert, fileMetadataUpdate, assetVersionRevert, fileRelocate). Blank or absent for legacy versions."
+                                description: "How this file version was created (direct, upload, workflowExecution, fileCopy, fileMove, fileRename, fileArchive, fileUnarchive, assetArchive, fileRevert, fileMetadataUpdate, assetVersionRevert, fileRelocate). For a version the v2.6 to v2.7 upgrade step assetLocationFileToFolder relocated, the change source of the version it was copied from (see relocatedBy). Blank or absent for legacy versions."
                             changeUserId:
                                 type: string
                                 description: "User (or SYSTEM_USER) that created this version. Blank or absent for legacy versions."
@@ -18958,6 +18966,10 @@ components:
                             changeAssetFileVersionFrom:
                                 type: string
                                 description: "Source S3 version ID this version was copied, moved, renamed, or reverted from, when applicable."
+                            relocatedBy:
+                                type: string
+                                description: "fileRelocate when the v2.6 to v2.7 upgrade step assetLocationFileToFolder relocated this version (a move); the change fields above then keep the provenance of the version it was copied from. null otherwise."
+                                nullable: true
             required:
                 - fileName
                 - key

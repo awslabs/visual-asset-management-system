@@ -153,8 +153,12 @@ class FileInfo(ToolResult):
     previewFile: Optional[Any] = None
     changeSource: Optional[Any] = Field(None, description="How the current version was created.")
     changeUserId: Optional[Any] = None
+    relocatedBy: Optional[Any] = Field(
+        None, description="fileRelocate: the v2.7 upgrade relocated the version; changeSource is the original."
+    )
     versions: Optional[List[Any]] = Field(
-        None, description="With include_versions: versionId, lastModified, size, isLatest, isArchived."
+        None, description="With include_versions: versionId, lastModified, size, isLatest, isArchived, "
+        "changeSource, relocatedBy."
     )
 
 

@@ -738,6 +738,7 @@ class AssetFileItemModel(BaseModel, extra='ignore'):
     changeUserId: Optional[str] = None  # Who created the current version
     changeWorkflowId: Optional[str] = None  # Source workflow id of the current version (workflowExecution only)
     changeWorkflowExecutionId: Optional[str] = None  # Source execution id of the current version (workflowExecution only)
+    relocatedBy: Optional[str] = None  # The current version's relocatedBy (FileVersionModel)
 
 class ListAssetFilesRequestModel(BaseModel, extra='ignore'):
     """Query parameters for listing asset files"""
@@ -782,6 +783,9 @@ class FileVersionModel(BaseModel, extra='ignore'):
     changeDatabaseIdFrom: Optional[str] = None  # Source database id (copy/move/rename)
     changeAssetFilePathFrom: Optional[str] = None  # Source file path (copy/move/rename)
     changeAssetFileVersionFrom: Optional[str] = None  # Source S3 version id (copy/move/rename/revert)
+    # The change source that relocated this version (fileRelocate: the v2.6 to v2.7 upgrade moved the file into
+    # its folder); the change fields above keep the provenance of the version it was copied from
+    relocatedBy: Optional[str] = None
 
 class FileInfoResponseModel(BaseModel, extra='ignore'):
     """Response model for detailed file information"""
@@ -801,6 +805,7 @@ class FileInfoResponseModel(BaseModel, extra='ignore'):
     changeUserId: Optional[str] = None  # Who created the current version
     changeWorkflowId: Optional[str] = None  # Source workflow id of the current version (workflowExecution only)
     changeWorkflowExecutionId: Optional[str] = None  # Source execution id of the current version (workflowExecution only)
+    relocatedBy: Optional[str] = None  # The current version's relocatedBy (FileVersionModel)
     versions: Optional[List[FileVersionModel]] = None
 
 class MoveFileRequestModel(BaseModel, extra='ignore'):
