@@ -156,6 +156,15 @@ def shell_quote(value: str) -> str:
     return "$'" + ''.join(escaped) + "'"
 
 
+def path_argument(path) -> str:
+    """A local path as the positional argument of a printed command: ``shell_quote``d, with ``./`` in front
+    when it starts with ``-``, which the command would read as an option."""
+    text = str(path)
+    if text.startswith('-'):
+        text = './' + text
+    return shell_quote(text)
+
+
 def quoted_name(value: str) -> str:
     """A name in a sentence: in single quotes, or in ``shell_quote``'s ``$'...'`` form when it holds a control
     character, so the sentence stays on one line."""

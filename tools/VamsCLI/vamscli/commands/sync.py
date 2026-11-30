@@ -33,7 +33,7 @@ from ..utils.file_processor import (
 from ..utils.upload_manager import UploadManager, failed_file_reasons, format_duration
 from ..utils.download_manager import (
     DownloadManager, DownloadFileInfo, StreamingDownloadProgress, parse_remote_timestamp,
-    generate_presigned_urls, check_no_file_folder_collision, hint_lines, shell_quote
+    generate_presigned_urls, check_no_file_folder_collision, hint_lines, shell_quote, path_argument
 )
 from ..utils.sync_engine import (
     apply_conflict_checks, build_sync_plan, collect_local_files, is_syncable_key, map_remote_files,
@@ -627,7 +627,7 @@ def pull(ctx: click.Context, local_directory, database_id, asset_id, asset_locat
         # Before any file is written or deleted: the files the pull mirrors may not hold a file and a folder
         # of one name, such as '/model.glb' and '/model.glb/notes.txt', which no local folder can hold both
         # (#2070). Ignored and unsupported remote files are not written, so they take no part.
-        target = (f"{shell_quote(str(directory))} -d {shell_quote(database_id)} "
+        target = (f"{path_argument(directory)} -d {shell_quote(database_id)} "
                   f"-a {shell_quote(asset_id)}")
         try:
             check_no_file_folder_collision(

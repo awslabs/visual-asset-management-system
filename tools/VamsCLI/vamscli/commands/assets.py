@@ -31,7 +31,7 @@ from ..utils.download_manager import (
     FileTreeBuilder, AssetTreeTraverser, format_file_size, format_duration,
     parse_remote_timestamp, generate_presigned_urls, confined_local_path, confined_local_paths,
     DOWNLOAD_PATH_OUTSIDE_TARGET_REASON, check_no_file_folder_collision, quoted_name,
-    cli_cannot_name_asset, UNREQUESTABLE_ASSET_ID_SENTENCE, hint_lines, shell_quote,
+    cli_cannot_name_asset, UNREQUESTABLE_ASSET_ID_SENTENCE, hint_lines, shell_quote, path_argument,
 )
 
 
@@ -1524,7 +1524,7 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
                         def tree_hint(file_path, folder, asset_db=asset_db, asset_id=asset_id, asset_dir=asset_dir):
                             if cli_cannot_name_asset(asset_id):
                                 return UNREQUESTABLE_ASSET_ID_SENTENCE
-                            download = (f"vamscli assets download {shell_quote(str(asset_dir))} "
+                            download = (f"vamscli assets download {path_argument(asset_dir)} "
                                         f"-d {shell_quote(asset_db)} -a {shell_quote(asset_id)} --file-key")
                             return hint_lines("Download the file or the folder of this asset on its own:",
                                               f"{download} {shell_quote(file_path)}",

@@ -14,6 +14,7 @@ escapes bash and zsh apply, every other word with shlex.
 """
 
 import json
+import os
 import re
 import shlex
 from unittest.mock import patch
@@ -325,3 +326,96 @@ class TestTheTreeDownloadHintNamesTheLinkedAsset:
         assert 'with the same command' not in text
         assert len(text.split('\n')) == 3, repr(text)
         mock_urls.assert_not_called()
+
+
+def click_params(words):
+    """The parameters click gives a printed `vamscli ...` command, as a run of it would get them."""
+    import click
+    assert words[0] == 'vamscli', words
+    command, args = cli, list(words[1:])
+    while isinstance(command, click.Group):
+        name, args = args[0], args[1:]
+        command = command.get_command(click.Context(command), name)
+    return command.make_context(name, args).params, command
+
+
+def printed_commands(text):
+    return [shell_words(line.strip()) for line in text.split('\n') if line.strip().startswith('vamscli')]
+
+
+def assert_each_command_names_the_local_path(text, expected_local_path):
+    """Every printed command parses, and its positional local path is ``expected_local_path``: one that starts
+    with `-` is printed with `./` in front, so it is never read as an option."""
+    import click
+    commands = printed_commands(text)
+    assert len(commands) == 2, repr(text)
+    for words in commands:
+        params, command = click_params(words)
+        argument = next(p.name for p in command.params if isinstance(p, click.Argument))
+        assert not str(params[argument]).startswith('-'), words
+        assert os.path.normpath(str(params[argument])) == os.path.normpath(expected_local_path), words
+
+
+class TestALocalPathThatStartsWithADash:
+    """A printed command's positional local path never starts with `-` (#2070): a tree download into `.` names a
+    linked asset's folder after its id, which can start with `-`, and a user can give `-- -x` as the path."""
+
+    @pytest.mark.parametrize("local", [".", "./"], ids=["dot", "dot-slash"])
+    @patch('vamscli.commands.assets.asyncio.run', new_callable=CoroutineClosingMock)
+    @patch('vamscli.commands.assets.generate_presigned_urls')
+    def test_a_tree_download_into_the_current_folder(self, mock_urls, mock_run, local, cli_runner,
+                                                     generic_command_mocks, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        mock_run.return_value = [{'databaseId': 'db2', 'assetId': '-old', 'depth': 1}]
+        with generic_command_mocks('assets') as mocks:
+            mocks['api_client'].list_asset_files.return_value = {'items': [
+                {'relativePath': '/model.glb', 'isFolder': False, 'size': 1},
+                {'relativePath': '/model.glb/notes.txt', 'isFolder': False, 'size': 1},
+            ]}
+            result = cli_runner.invoke(cli, ['assets', 'download', local, '-d', 'db1', '-a', 'asset1',
+                                             '--asset-link-children-tree-depth', '1', '--json-output'])
+        text = refusal_text(result, ['--json-output'])
+        assert_each_command_names_the_local_path(text, '-old')
+        for words in printed_commands(text):
+            params, _ = click_params(words)
+            assert (params['database'], params['asset']) == ('db2', '-old')
+        assert os.listdir(tmp_path) == []
+
+    @patch('vamscli.commands.assets.asyncio.run', new_callable=CoroutineClosingMock)
+    @patch('vamscli.commands.assets.generate_presigned_urls')
+    def test_a_tree_download_into_a_path_that_starts_with_a_dash(self, mock_urls, mock_run, cli_runner,
+                                                                 generic_command_mocks, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        mock_run.return_value = [{'databaseId': 'db2', 'assetId': 'child-1', 'depth': 1}]
+        with generic_command_mocks('assets') as mocks:
+            mocks['api_client'].list_asset_files.return_value = {'items': [
+                {'relativePath': '/model.glb', 'isFolder': False, 'size': 1},
+                {'relativePath': '/model.glb/notes.txt', 'isFolder': False, 'size': 1},
+            ]}
+            result = cli_runner.invoke(cli, ['assets', 'download', '-d', 'db1', '-a', 'asset1',
+                                             '--asset-link-children-tree-depth', '1', '--json-output', '--', '-x'])
+        assert_each_command_names_the_local_path(refusal_text(result, ['--json-output']), '-x/child-1')
+
+    def test_an_export_into_a_path_that_starts_with_a_dash(self, cli_runner, generic_command_mocks, tmp_path,
+                                                           monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / '-x').mkdir()
+        with generic_command_mocks('assetsExport') as mocks, fake_downloads('assetsExport') as manager:
+            mocks['api_client'].export_asset.return_value = export_result(['/model.glb', '/model.glb/notes.txt'])
+            result = cli_runner.invoke(cli, ['assets', 'export', '-d', 'test-db', '-a', 'asset-1', '--download-files',
+                                             '--local-path=-x', '--json-output'])
+        assert_each_command_names_the_local_path(refusal_text(result, ['--json-output']), '-x')
+        assert manager.entered == 0
+
+    def test_a_pull_into_a_path_that_starts_with_a_dash(self, cli_runner, generic_command_mocks, tmp_path,
+                                                        monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / '-x').mkdir()
+        with generic_command_mocks('sync') as mocks, fake_downloads('sync') as manager:
+            setup_pull(mocks['api_client'], ['/model.glb', '/model.glb/notes.txt'])
+            result = cli_runner.invoke(cli, ['sync', 'file', 'pull', '-d', 'db1', '-a', 'asset1', '--json-output',
+                                             '--', '-x'])
+        assert_each_command_names_the_local_path(refusal_text(result, ['--json-output']), '-x')
+        assert manager.entered == 0
+        assert os.listdir(tmp_path / '-x') == []
+
