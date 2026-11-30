@@ -189,6 +189,13 @@ class TestGuards:
         mod.events_client.put_events.assert_not_called()
         mod.embeddings.embed_text.assert_not_called()
 
+    def test_skipped_when_the_analysis_was_skipped_by_the_content_filter(self):
+        s3 = _seed(h.FakeS3())
+        mod, state = _run(_state(analysisStatus="SKIPPED"), s3)
+        assert state["embeddingStatus"] == "SKIPPED"
+        assert s3.puts == []
+        mod.events_client.put_events.assert_not_called()
+
     def test_skipped_when_the_analysis_failed(self):
         """The Choice state already routes around this task; the handler guards the same rule so a
         direct invoke can never publish a vector for a version the workflow records FAILED."""
