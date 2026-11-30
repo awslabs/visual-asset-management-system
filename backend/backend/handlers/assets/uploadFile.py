@@ -9,7 +9,7 @@ import time
 import re
 import zlib
 from concurrent.futures import ThreadPoolExecutor
-from typing import List, Optional
+from typing import Dict, List, Optional
 from datetime import timedelta
 from common.timestamps import utc_now
 from botocore.config import Config
@@ -32,6 +32,8 @@ from common.s3MetadataKeys import (
     VAMS_CHANGE_WORKFLOW_EXECUTION_ID_METADATA_KEY,
     VAMS_CHANGE_SOURCE_WORKFLOW_EXECUTION,
     VAMS_COPY_UPLOAD_TOKEN_METADATA_KEY,
+    change_fields_from_metadata,
+    normalize_history_file_path,
     replace_metadata_copy_args,
 )
 from common.s3PathPatterns import (
@@ -51,7 +53,7 @@ from common.dynamodb import to_update_expr
 from common.validators import validate, exceeds_s3_object_key_limit
 from common.assetLocations import (
     NESTED_PATH_REFUSAL, OWN_FILE_OUTPUT_REFUSAL, SHARED_LOCATION_WRITE_REFUSAL, contains, held_objects,
-    names_own_object, normalize_base_prefix, object_key_for_request,
+    names_own_object, normalize_base_prefix, object_key_for_request, relative_path_in,
 )
 from common.fileAttribution import nested_locations_for_asset_type, nested_locations_of_asset
 from common.workflows.defaultBucket import DefaultBucketNotFoundError, resolve_default_bucket
@@ -136,6 +138,10 @@ try:
     send_email_function_name = os.environ["SEND_EMAIL_FUNCTION_NAME"]
     token_timeout = os.environ["PRESIGNED_URL_TIMEOUT_SECONDS"]
     large_file_processing_queue_url = os.environ.get("LARGE_FILE_PROCESSING_QUEUE_URL")
+    try:
+        asset_file_version_history_table_name = get_table_name(ResourceKeys.ASSET_FILE_VERSION_HISTORY_STORAGE_TABLE)
+    except Exception:
+        asset_file_version_history_table_name = None
 except Exception as e:
     logger.exception("Failed loading environment variables or resolving resource names")
     raise e
@@ -144,6 +150,8 @@ except Exception as e:
 buckets_table = dynamodb.Table(s3_asset_buckets_table)
 asset_table = dynamodb.Table(asset_storage_table_name)
 asset_upload_table = dynamodb.Table(asset_upload_table_name)
+asset_file_version_history_table = (dynamodb.Table(asset_file_version_history_table_name)
+                                    if asset_file_version_history_table_name else None)
 
 #######################
 # Utility Functions
@@ -1081,13 +1089,43 @@ def find_existing_preview_files(bucket: str, base_file_key: str) -> List[str]:
     
     return preview_files
 
-def delete_existing_preview_files(bucket: str, base_file_key: str, keep: Optional[str] = None) -> List[str]:
+def record_preview_marker(marker_history: Dict, preview_file: str, marker_version_id: str) -> None:
+    """Record the delete marker an upload leaves on a replaced preview file in the file version history, with the
+    upload's change fields (upload or workflowExecution), so it does not read as a delete made straight in Amazon
+    S3 (#2151). It replaces any row bucket sync wrote for the marker first. Best-effort: never raises."""
+    if not asset_file_version_history_table or not marker_version_id or marker_version_id == "null":
+        return
+    relative_path = relative_path_in(marker_history["location"], preview_file)
+    if relative_path is None:
+        return
+    relative_path = normalize_history_file_path(relative_path)
+    database_id, asset_id = marker_history["databaseId"], marker_history["assetId"]
+    try:
+        asset_file_version_history_table.put_item(Item={
+            "databaseId:assetId:filePath": f"{database_id}:{asset_id}:{relative_path}",
+            "versionId": marker_version_id,
+            "databaseId:assetId": f"{database_id}:{asset_id}",
+            "databaseId": database_id,
+            "assetId": asset_id,
+            "filePath": relative_path,
+            "recordCreated": utc_now().isoformat() + "Z",
+            "s3LastModified": "",
+            **change_fields_from_metadata(marker_history["changeMetadata"]),
+        })
+    except Exception as e:
+        logger.warning(f"Could not record the delete marker of replaced preview file {preview_file}: {e}")
+
+
+def delete_existing_preview_files(bucket: str, base_file_key: str, keep: Optional[str] = None,
+                                  marker_history: Optional[Dict] = None) -> List[str]:
     """Delete existing preview files for a base file
     
     Args:
         bucket: The S3 bucket name
         base_file_key: The base file key
         keep: A preview key the caller is about to overwrite; it is not deleted
+        marker_history: databaseId, assetId, location (the asset's location key) and changeMetadata (the upload's
+            change metadata) of the delete markers to record in the file version history (optional)
         
     Returns:
         List of deleted preview file keys
@@ -1106,8 +1144,10 @@ def delete_existing_preview_files(bucket: str, base_file_key: str, keep: Optiona
             continue
         try:
             # Add delete marker (soft delete)
-            s3.delete_object(Bucket=bucket, Key=preview_file)
+            response = s3.delete_object(Bucket=bucket, Key=preview_file)
             deleted_files.append(preview_file)
+            if marker_history and (response or {}).get('DeleteMarker'):
+                record_preview_marker(marker_history, preview_file, response.get('VersionId'))
             logger.info(f"Deleted preview file: {preview_file}")
         except Exception as e:
             logger.warning(f"Error deleting preview file {preview_file}: {e}")
@@ -2207,8 +2247,10 @@ def _complete_claimed_external_upload(uploadId: str, request_model: CompleteExte
             if uploadType == "assetFile" and is_preview_file(file_detail['relativeKey']):
                 base_file_path = get_base_file_path(file_detail['relativeKey'])
                 base_file_key = normalize_s3_path(asset_base_key, base_file_path)
-                deleted_files = delete_existing_preview_files(bucket_name, base_file_key,
-                                                             keep=file_detail['final_s3_key'])
+                deleted_files = delete_existing_preview_files(
+                    bucket_name, base_file_key, keep=file_detail['final_s3_key'],
+                    marker_history={'databaseId': databaseId, 'assetId': assetId, 'location': asset_base_key,
+                                    'changeMetadata': change_metadata})
                 if deleted_files:
                     logger.info(f"Deleted {len(deleted_files)} existing preview files for {base_file_path}")
 
