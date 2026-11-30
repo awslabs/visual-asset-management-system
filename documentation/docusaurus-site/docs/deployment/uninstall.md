@@ -185,7 +185,7 @@ The web app's access-log bucket (logical ID `WebAppAccessLogsBucket…` in the S
 -   With the Application Load Balancer front end (`app.useAlb.enabled: true`) the bucket is named `<app.useAlb.domainHost>-webappaccesslogs`. A later deployment with the same `app.useAlb.domainHost` fails with `AlreadyExists` on that name until you delete the bucket.
 -   With Amazon CloudFront the bucket is auto-named, so it does not block a redeploy, but each uninstall leaves one more bucket in the account.
 
-Its lifecycle rule expires a log object 30 days after it is written and the noncurrent version 30 days after that. The delete markers those expirations leave stay in the bucket, so it never empties by itself.
+Its lifecycle rule expires a log object 30 days after it is written and the noncurrent version 30 days after that, and Amazon S3 then removes the leftover delete markers, so once nothing writes to the bucket it is empty after about 60 days. The bucket itself stays until you delete it.
 
 If the StaticWeb nested stack still lists a resource whose logical ID starts with `WebAppAccessLogsBucketAutoDeleteObjectsCustomResource`, the stack empties and deletes this bucket on destroy, and the destroy can stop on it with `The bucket you tried to delete is not empty`. Deploying the current templates over the stack removes that resource and keeps the bucket. If such a destroy stops on the bucket, confirm the load balancer or distribution is already gone so nothing writes new logs, empty and delete the bucket with the commands below, and run the destroy again.
 

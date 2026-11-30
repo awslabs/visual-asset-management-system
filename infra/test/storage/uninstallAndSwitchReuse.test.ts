@@ -72,8 +72,9 @@ describe.each([
                 .some((r) => /^WebAppAccessLogsBucket/.test(r.logicalId))
         ).toBe(false);
         expect(tagKeys(logBucket())).not.toContain("aws-cdk:auto-delete-objects");
-        // The stack tags stay on the bucket, so the CDK handler's tag read still finds a tag set
-        // when an earlier version's delete step for this bucket is removed on upgrade.
+        // The bucket keeps its stack tags. When the removed step's handler can read them (the
+        // shipped policies refuse it, because the same update removes its grant), it finds a tag
+        // set without the auto-delete tag and skips; a bucket with no tags would make that read fail.
         expect(tagKeys(logBucket())).toContain("vams:stackname");
     });
 
