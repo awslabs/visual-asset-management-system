@@ -29,6 +29,10 @@
     "vector_embeddings_storage_table_name": null,
     "asset_auxiliary_bucket_name": null,
 
+    "_comment_file_version_history_step": "===== STEP: fileVersionHistoryBackfill (runs right after assetLocationFileToFolder) =====",
+    "_comment_file_version_history": "Gives every existing version of an asset file, and every delete marker, a file version history row, so it shows a change source. For every asset row (archived rows included) it lists the versions and delete markers the asset's location holds (ListObjectVersions; keys of another asset whose location is deeper, folder markers and VAMS system folders left out) and reads the asset's rows (Query on the history table's DatabaseIdAssetIdIndex). For each version or marker with no row it writes one, with a PutItem conditional on no row being there: a version's from its own metadata after one HeadObject of that version (direct when it has no vams-changesource), a marker's as direct. It reads the asset and bucket registration tables named above and writes asset_file_version_history_storage_table_name only; no Amazon S3 object is changed, a row is never replaced and a repeat writes nothing. A real run is skipped when a location step did not finish in the same run. Report: fileVersionHistoryBackfill-<dry-run|execute>-report-<UTC time>.jsonl, one line per asset, in file_version_history_output_dir (default: asset_location_output_dir, else the working directory); the scan position is saved there after every page and --resume continues from it. WRITES ROWS, so the account-id confirmation applies.",
+    "file_version_history_output_dir": null,
+
     "_comment_triggers_step": "===== STEP: orphanedTriggers =====",
     "_comment_triggers": "Deletes WorkflowTriggersStorageTable rows whose workflow is archived, missing, or one of the two retired built-ins (genai-metadata-3d-labeling-obj-glb-fbx-ply-stl-usd, metadata-extraction-cad-mesh under GLOBAL). Idempotent. DELETES ROWS, so the account-id confirmation applies.",
     "workflow_triggers_storage_table_name": null,

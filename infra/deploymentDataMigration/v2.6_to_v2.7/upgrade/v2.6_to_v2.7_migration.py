@@ -137,10 +137,12 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(_HERE, "..", "..", "tools"))
 from ssm_resource_lookup import ResourceParamKeys, SsmResourceLookup  # noqa: E402
 
-# The assetLocationFileToFolder and bucketReadConstraints steps live in their own modules beside this script.
+# The assetLocationFileToFolder, fileVersionHistoryBackfill and bucketReadConstraints steps live in their own
+# modules beside this script.
 sys.path.insert(0, _HERE)
 import asset_location_file_to_folder as file_to_folder  # noqa: E402
 import bucket_read_constraints  # noqa: E402
+import file_version_history_backfill as history_backfill  # noqa: E402
 
 logging.basicConfig(
     level=logging.INFO,
@@ -1116,6 +1118,65 @@ def run_asset_location_file_to_folder_step(config: dict, args, base_param_prefix
         logger.info(f"  {line}")
     logger.info("=" * 80)
     return file_to_folder.exit_status(counts, dry_run)
+
+
+FILE_VERSION_HISTORY_STEP = history_backfill.STEP
+FILE_VERSION_HISTORY_SKIPPED_AFTER_LOCATIONS = ('skipped: a location step did not finish in this run; re-run it until '
+                                                'it exits 0, then run this step')
+
+
+def run_file_version_history_backfill_step(config: dict, args, base_param_prefix, profile, region,
+                                           dry_run) -> int:
+    """Write the file version history rows existing asset files and delete markers lack (#2151): a version's from
+    its own metadata (direct when it has none), a marker's as direct. Conditional writes only; no Amazon S3
+    object is changed. Returns 0 when nothing failed."""
+    try:
+        resolve = make_resolver(config, base_param_prefix, profile, region)
+        cfg = {
+            'asset_storage_table_name': resolve(
+                'asset_storage_table_name', ResourceParamKeys.ASSET_STORAGE_TABLE),
+            's3_asset_buckets_storage_table_name': resolve(
+                's3_asset_buckets_storage_table_name', ResourceParamKeys.S3_ASSET_BUCKETS_STORAGE_TABLE),
+            'asset_file_version_history_storage_table_name': resolve(
+                'asset_file_version_history_storage_table_name',
+                ResourceParamKeys.ASSET_FILE_VERSION_HISTORY_STORAGE_TABLE),
+            'output_dir': (config.get('file_version_history_output_dir')
+                           or config.get('asset_location_output_dir') or os.getcwd()),
+        }
+    except Exception as e:
+        logger.error(f"Failed resolving resource names for the {FILE_VERSION_HISTORY_STEP} step: {e}")
+        return 1
+
+    limit = args.limit if args.limit is not None else config.get('limit')
+    session = _session(profile, region)
+    dynamodb_client = session.client('dynamodb', config=_DYNAMODB_CLIENT_CONFIG)
+    s3_client = session.client('s3', config=_S3_CLIENT_CONFIG)
+
+    logger.info("=" * 80)
+    logger.info("VAMS v2.6 -> v2.7 FILE VERSION HISTORY BACKFILL")
+    logger.info(f"Asset table:   {cfg['asset_storage_table_name']}")
+    logger.info(f"History table: {cfg['asset_file_version_history_storage_table_name']}")
+    logger.info(f"Output dir:    {cfg['output_dir']}")
+    logger.info(f"Dry Run: {dry_run}   Limit: {limit}   Resume: {args.resume}")
+    logger.info("=" * 80)
+
+    start = datetime.now(timezone.utc)
+    try:
+        counts = history_backfill.run_backfill(dynamodb_client, s3_client, cfg, dry_run, resume=args.resume,
+                                               limit=limit)
+    except Exception as e:
+        logger.error(f"{FILE_VERSION_HISTORY_STEP} step failed: {e}. Run it again (with --resume to continue from "
+                     "the last saved position); a row is never written twice.")
+        return 1
+    duration = (datetime.now(timezone.utc) - start).total_seconds()
+
+    logger.info("=" * 80)
+    logger.info("FILE VERSION HISTORY BACKFILL SUMMARY")
+    logger.info(f"  Duration: {duration:.1f}s   Dry Run: {dry_run}")
+    for line in history_backfill.summary_lines(counts, dry_run):
+        logger.info(f"  {line}")
+    logger.info("=" * 80)
+    return history_backfill.exit_status(counts)
 
 
 #######################
@@ -3438,15 +3499,16 @@ def run_comment_subscription_keys_step(config: dict, args, base_param_prefix, pr
 # CLI
 #######################
 
-STEP_CHOICES = ('commentSubscriptionKeys', 'assetLocationFolderKeys', 'assetLocationFileToFolder', 'orphanedTriggers',
-                'bucketReadConstraints', 'vectorBackfill', 'metadataBackfill', 'systemPipelineRetirement',
-                'assetLocationIndex', 'all')
+STEP_CHOICES = ('commentSubscriptionKeys', 'assetLocationFolderKeys', 'assetLocationFileToFolder',
+                'fileVersionHistoryBackfill', 'orphanedTriggers', 'bucketReadConstraints', 'vectorBackfill',
+                'metadataBackfill', 'systemPipelineRetirement', 'assetLocationIndex', 'all')
 
 
 def _gated_summary(deletes_triggers: bool, backfills_vectors: bool, clears_vectors: bool,
                    backfills_metadata: bool = False, fixes_locations: bool = False,
                    indexes_locations: bool = False, converts_locations: bool = False,
-                   copies_comments: bool = False, adds_bucket_reads: bool = False) -> str:
+                   copies_comments: bool = False, adds_bucket_reads: bool = False,
+                   backfills_history: bool = False) -> str:
     """What a real run changes, deletes, bills or rewrites, phrased to follow "This run will"."""
     parts = []
     if fixes_locations:
@@ -3456,6 +3518,9 @@ def _gated_summary(deletes_triggers: bool, backfills_vectors: bool, clears_vecto
         parts.append("convert asset locations that name a file into folders, moving their records, vector "
                      "items and search entries, and, for the assets the resolutions file names, copying a file "
                      "into its companion folder (assetLocationFileToFolder)")
+    if backfills_history:
+        parts.append('write the missing file version history rows of existing asset files and delete markers '
+                     '(fileVersionHistoryBackfill)')
     if deletes_triggers:
         parts.append('delete orphaned workflow-trigger rows (orphanedTriggers)')
     if copies_comments:
@@ -3499,7 +3564,8 @@ def _account_id(value: str) -> str:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description='VAMS v2.6 to v2.7 data migration (asset location folder keys, orphaned trigger cleanup, '
+        description='VAMS v2.6 to v2.7 data migration (asset location folder keys, file version history backfill, '
+                    'orphaned trigger cleanup, '
                     'bucket read constraints, vector index backfill, system-pipeline retirement report, comment '
                     'and subscription keys, asset location index backfill). '
                     'Dry run by default.',
@@ -3520,6 +3586,9 @@ Examples:
 
   # Convert assets whose location names a file into folder assets (after assetLocationFolderKeys)
   python v2.6_to_v2.7_migration.py --config v2.6_to_v2.7_migration_config.json --execute --steps assetLocationFileToFolder
+
+  # Write the file version history rows existing files and delete markers lack (after the location steps)
+  python v2.6_to_v2.7_migration.py --config v2.6_to_v2.7_migration_config.json --execute --steps fileVersionHistoryBackfill
 
   # Delete orphaned trigger rows only
   python v2.6_to_v2.7_migration.py --config v2.6_to_v2.7_migration_config.json --execute --steps orphanedTriggers
@@ -3584,7 +3653,14 @@ Notes:
     or wrong, paced), verifies them with strongly consistent passes, writes a report of the rows it could
     not index, and writes the completion marker last. It resumes from its checkpoint file after an
     interruption, and a second run writes no row.
-  - --limit caps asset rows examined (assetLocationFolderKeys, assetLocationIndex; a limited index run never
+  - fileVersionHistoryBackfill runs right after assetLocationFileToFolder (and is skipped in a real run when a
+    location step did not finish): for every asset row it lists the versions and delete markers its location
+    holds and, for each one with no file version history row, writes one (conditional PutItem, never over a
+    row): a version's from its own metadata after one HeadObject, 'direct' when it carries no vams-changesource,
+    a marker's as 'direct'. It changes no Amazon S3 object, writes fileVersionHistoryBackfill-<mode>-report-
+    <UTC time>.jsonl, saves its scan position after every page (--resume continues from it), and a second run
+    writes no row.
+  - --limit caps asset rows examined (assetLocationFolderKeys, fileVersionHistoryBackfill, assetLocationIndex; a limited index run never
     writes the completion marker), trigger rows examined (orphanedTriggers), is forwarded as the reindexer's
     limit (vectorBackfill), caps rows listed per section (systemPipelineRetirement), and caps V1 rows examined
     per table (commentSubscriptionKeys).
@@ -3626,7 +3702,8 @@ Notes:
     parser.add_argument('--limit', type=int,
                         help='Cap on rows examined / files enqueued (testing)')
     parser.add_argument('--resume', action='store_true',
-                        help='assetLocationFolderKeys, assetLocationFileToFolder and commentSubscriptionKeys: '
+                        help='assetLocationFolderKeys, assetLocationFileToFolder, fileVersionHistoryBackfill and '
+                             'commentSubscriptionKeys: '
                              'continue from the checkpoint a stopped run of the same mode (dry run or real) '
                              'saved. Default: start over.')
     parser.add_argument('--clear-vectors', dest='clear_vectors', action='store_true',
@@ -3663,6 +3740,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     run_location_keys = args.steps in ('assetLocationFolderKeys', 'all')
     run_file_to_folder = args.steps in ('assetLocationFileToFolder', 'all')
+    run_history_backfill = args.steps in ('fileVersionHistoryBackfill', 'all')
     run_orphaned_triggers = args.steps in ('orphanedTriggers', 'all')
     run_vector_backfill = args.steps in ('vectorBackfill', 'all')
     run_metadata_backfill = args.steps in ('metadataBackfill', 'all')
@@ -3712,6 +3790,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         step_plan.append('assetLocationFolderKeys')
     if run_file_to_folder:
         step_plan.append('assetLocationFileToFolder')
+    if run_history_backfill:
+        step_plan.append('fileVersionHistoryBackfill')
     if run_orphaned_triggers:
         step_plan.append('orphanedTriggers')
     if run_bucket_read_constraints:
@@ -3754,13 +3834,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         dry_run=dry_run,
         args_dry_run=args.dry_run,
         gated=run_location_keys or run_file_to_folder or run_orphaned_triggers or backfills_vectors or backfills_metadata
-        or run_asset_location_index or run_comment_subscription_keys or run_bucket_read_constraints,
+        or run_asset_location_index or run_comment_subscription_keys or run_bucket_read_constraints
+        or run_history_backfill,
         gated_summary=_gated_summary(run_orphaned_triggers, backfills_vectors, clears_vectors,
                                      backfills_metadata, fixes_locations=run_location_keys,
                                      indexes_locations=run_asset_location_index,
                                      converts_locations=run_file_to_folder,
                                      copies_comments=run_comment_subscription_keys,
-                                     adds_bucket_reads=run_bucket_read_constraints),
+                                     adds_bucket_reads=run_bucket_read_constraints,
+                                     backfills_history=run_history_backfill),
         confirm_account=args.confirm_account,
         step_plan=step_plan,
     ):
@@ -3824,6 +3906,22 @@ def main(argv: Optional[List[str]] = None) -> int:
     # A billed backfill waits for a conversion that did not finish, so no file is analysed at a path that
     # is about to change. When assetLocationFolderKeys did not finish, the hold below already covers them.
     backfills_wait = file_to_folder_failed and not dry_run and not location_keys_unfinished
+
+    # After the location steps: the rows are keyed by each file's path in its asset, which they settle. A real run
+    # whose location step did not finish holds it, so no row is written at a path that is about to change.
+    if run_history_backfill and not dry_run and (location_keys_unfinished or file_to_folder_failed):
+        logger.info("")
+        logger.error(f"{FILE_VERSION_HISTORY_STEP} skipped: a location step did not finish in this run. Re-run it "
+                     f"until it exits 0, then run --steps {FILE_VERSION_HISTORY_STEP}.")
+        outcomes.append((FILE_VERSION_HISTORY_STEP, FILE_VERSION_HISTORY_SKIPPED_AFTER_LOCATIONS))
+        exit_code = exit_code or 1
+    elif run_history_backfill:
+        logger.info("")
+        logger.info("##### STEP: File version history backfill #####")
+        rc = run_file_version_history_backfill_step(config, args, base_param_prefix, profile, region, dry_run)
+        _record(FILE_VERSION_HISTORY_STEP, rc)
+        if rc != 0:
+            exit_code = rc
 
     if run_orphaned_triggers:
         logger.info("")
