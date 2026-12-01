@@ -303,11 +303,12 @@ def failure_cause(error, gpu_out_of_memory=False) -> str:
 
     Carries the exit status rather than the launched command: the command is the launcher source, which
     would fill the whole cause and leave the status out of it. A run whose output reported a GPU
-    out-of-memory error says so, with the model and Gaussian cap it trained with.
+    out-of-memory error says so, with the model and Gaussian cap it ran with. It names no stage:
+    reconstruction, background removal and object erasure also run on the GPU before training does.
     """
     status = getattr(error, 'returncode', 'unknown')
     if gpu_out_of_memory:
-        cause = (f"The GPU ran out of memory during training (exit status {status}, model "
+        cause = (f"The GPU ran out of memory (exit status {status}, model "
                  f"{os.environ.get('MODEL', 'splatfacto')}, NUM_GAUSSIANS "
                  f"{os.environ.get('NUM_GAUSSIANS', 'unset')}). Lower NUM_GAUSSIANS (splatfacto-mcmc), "
                  f"use fewer or smaller images, or a GPU with more memory.")

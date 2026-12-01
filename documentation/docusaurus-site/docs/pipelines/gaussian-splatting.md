@@ -168,9 +168,10 @@ Gaussians at step 14,000 of 15,000 and ran out of GPU memory after about 70 minu
 templates therefore train `splatfacto-mcmc`, which keeps at most `NUM_GAUSSIANS` Gaussians (3,000,000
 by default).
 
--   **Out of GPU memory.** The execution fails with `The GPU ran out of memory during training`, naming
-    the model and the cap it trained with. Lower **Maximum number of Gaussians** on the execute form,
-    use fewer or smaller photos, or run on a GPU with more memory.
+-   **Out of GPU memory.** The execution fails with `The GPU ran out of memory`, naming the exit status,
+    the model and the cap the run used. Camera reconstruction, background removal and object erasure
+    also run on the GPU, so the message does not name a stage. Lower **Maximum number of Gaussians** on
+    the execute form, use fewer or smaller photos, or run on a GPU with more memory.
 -   **More detail.** On a GPU with more memory, raise **Maximum number of Gaussians**.
 -   **Another model.** Set `MODEL` in the configuration body. `NUM_GAUSSIANS` caps only
     `splatfacto-mcmc`. A run that resumes training or exports from an earlier run's archive sets

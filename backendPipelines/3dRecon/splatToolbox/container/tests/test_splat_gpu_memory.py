@@ -114,8 +114,11 @@ class TestGpuOutOfMemoryIsReported:
 
         cause = container_main.failure_cause(error, gpu_out_of_memory=True)
 
-        assert cause.startswith("The GPU ran out of memory during training (exit status 27")
+        assert cause.startswith("The GPU ran out of memory (exit status 27, model splatfacto-mcmc,")
         assert "NUM_GAUSSIANS 3000000" in cause
+        assert "Lower NUM_GAUSSIANS" in cause
+        # The markers match an out-of-memory line from any GPU stage, not only training.
+        assert "during training" not in cause
         assert len(cause) <= container_main.FAILURE_CAUSE_MAX_LENGTH
 
     def test_any_other_failure_keeps_the_exit_status_cause(self, container_main):
