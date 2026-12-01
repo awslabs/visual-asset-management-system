@@ -626,12 +626,36 @@ class TestTheSubfolderComesFromTheManifestPath(_CustomRootChain):
 
 
 @pytest.mark.unit
+class TestEmptySegmentPaths(_CustomRootChain):
+    """``//pump.glb`` is its own file (an empty segment after the asset's folder), so its output is staged
+    at ``files//pump-gltf.gltf``, which the workflow's output step writes beside it; ``files/pump-gltf.gltf``
+    would land beside the other file ``/pump.glb``."""
+
+    @pytest.mark.parametrize("relative_path, staged", [
+        ("/pump.glb", "pump-gltf.gltf"),
+        ("//pump.glb", "/pump-gltf.gltf"),
+        ("///pump.glb", "//pump-gltf.gltf"),
+        ("/a//pump.glb", "a//pump-gltf.gltf"),
+        ("/sub/pump.glb", "sub/pump-gltf.gltf"),
+    ])
+    def test_the_output_is_staged_at_the_inputs_own_folder(self, relative_path, staged):
+        assert _output_relative_path(self.run(relative_path)) == staged
+
+    def test_a_double_slash_file_beside_its_single_slash_neighbour_keeps_apart(self):
+        assert (_output_relative_path(self.run("//pump.glb")),
+                _output_relative_path(self.run("/pump.glb"))) == ("/pump-gltf.gltf", "pump-gltf.gltf")
+
+
+@pytest.mark.unit
 class TestInputRelativeSubdirOf:
     @pytest.mark.parametrize("event,key,expected", [
-        ({"inputRelativePath": "/a/b/m.glb", "assetId": "xidM"}, "projects/site-a/a/b/m.glb", "a/b"),
-        ({"inputRelativePath": "/a/m.glb", "assetId": "xidM"}, "pipelines/p0/J/output/E1/files/a/m.glb", "a"),
+        ({"inputRelativePath": "/a/b/m.glb", "assetId": "xidM"}, "projects/site-a/a/b/m.glb", "a/b/"),
+        ({"inputRelativePath": "/a/m.glb", "assetId": "xidM"}, "pipelines/p0/J/output/E1/files/a/m.glb", "a/"),
         ({"inputRelativePath": "/m.glb", "assetId": "xidM"}, "projects/site-a/m.glb", ""),
-        ({"inputRelativePath": "", "assetId": "xidM"}, "xidM/a/m.glb", "a"),
+        ({"inputRelativePath": "//m.glb", "assetId": "xidM"}, "projects/site-a//m.glb", "/"),
+        ({"inputRelativePath": "/a//m.glb", "assetId": "xidM"}, "projects/site-a/a//m.glb", "a//"),
+        ({"inputRelativePath": "", "assetId": "xidM"}, "xidM/a/m.glb", "a/"),
+        ({"inputRelativePath": "", "assetId": "xidM"}, "xidM//m.glb", "/"),
         ({"assetId": "xidM"}, "projects/site-a/a/m.glb", ""),
     ])
     def test_the_manifest_path_wins_and_the_asset_id_is_the_fallback(self, event, key, expected):

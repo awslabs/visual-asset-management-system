@@ -143,7 +143,7 @@ def _observe_world(enforcer):
             patch.object(store, "run_evaluation", return_value={
                 "evaluationId": "e-new", "verdict": "compliant", "complianceState": "compliant"}),
             patch.object(evaluate_svc, "check_and_trigger_cascade", MagicMock()),
-            patch.object(notifications, "_get_asset_topic", return_value=(f"Asset {PARENT}", TOPIC)),
+            patch.object(notifications, "_get_asset_topic", return_value=(f"Asset {PARENT}", TOPIC, {})),
             patch.object(notifications, "_publish", publish),
         ]
         for active in patches:
@@ -518,7 +518,7 @@ def test_an_unreadable_per_database_record_counts_nothing():
 
 @pytest.mark.unit
 def test_an_empty_summary_is_notified_as_none():
-    with patch.object(notifications, "_get_asset_topic", return_value=("Parent", TOPIC)), \
+    with patch.object(notifications, "_get_asset_topic", return_value=("Parent", TOPIC, {})), \
             patch.object(notifications, "_publish") as publish:
         notifications.notify_cascade_completed(DB, PARENT, CASCADE_ID, {})
     message = publish.call_args.args[1]

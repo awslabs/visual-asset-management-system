@@ -406,14 +406,17 @@ class TestGuardrail:
                                         {"type": "PROMPT_ATTACK", "confidence": "HIGH", "action": "BLOCKED"}]}}}}})
         module = _load(monkeypatch, s3, FakeBedrockRuntime([blocked]), events, env=GUARDRAIL_ENV)
         response = _run(module)
-        assert response == {"segmentKey": "t0000010000", "status": "FAILED", "error": "BedrockGuardrailIntervened",
+        assert response == {"segmentKey": "t0000010000", "status": "SKIPPED", "error": "BedrockGuardrailIntervened",
                             "documentS3Location": None}
-        status = _status(s3)
-        assert status["status"] == "FAILED" and status["error"] == "BedrockGuardrailIntervened"
+        status = _failed_record(s3)
+        assert status["status"] == "SKIPPED" and status["error"] == "BedrockGuardrailIntervened"
         assert status["cause"].startswith("segment t0000010000: ")
         assert "PROMPT_ATTACK" in status["cause"] and "Blocked by the guardrail." in status["cause"]
         assert len(status["cause"]) <= 1024
         assert _failed_record(s3)["error"] == "BedrockGuardrailIntervened"
+        # Reported skipped with the reason; no execution.status.json, so the execution is not recorded FAILED.
+        assert _failed_record(s3)["status"] == "SKIPPED" and _failed_record(s3)["reason"] == "skipped: content filter"
+        assert (_RUN, _RESULTS + "execution.status.json") not in s3.objects
         assert events.entries == [] and _embedding_puts(s3) == []
         module.embeddings.embed_text.assert_not_called()
 
@@ -433,11 +436,11 @@ class TestGuardrail:
         module = _load(monkeypatch, s3, FakeBedrockRuntime([blocked]), FakeEvents(), env=GUARDRAIL_ENV)
         response = _run(module)
         assert response["error"] == "BedrockGuardrailIntervened"
-        recorded = [_status(s3)["cause"], _failed_record(s3)["cause"]]
+        recorded = [_failed_record(s3)["cause"]]
         for cause in recorded:
             for fragment in ("CREDIT_DEBIT_CARD_NUMBER", "wordPolicy", "BLOCKED", "Blocked by the guardrail."):
                 assert fragment in cause, fragment
-        logged = " ".join(str(call) for call in module.logger.error.call_args_list)
+        logged = " ".join(str(call) for call in module.logger.warning.call_args_list)
         assert "BedrockGuardrailIntervened" in logged
         for leaked in ("4111", "Jane", "match"):
             assert all(leaked not in cause for cause in recorded), leaked
@@ -482,8 +485,8 @@ class TestGuardrail:
                                           {"type": "PROMPT_ATTACK", "confidence": "HIGH", "action": "BLOCKED"}]}}]}}})
         module = _load(monkeypatch, s3, FakeBedrockRuntime([mixed]), FakeEvents(), env=GUARDRAIL_ENV)
         response = _run(module)
-        assert response["status"] == "FAILED" and response["error"] == "BedrockGuardrailIntervened"
-        assert "BLOCKED" in _status(s3)["cause"] and "x@example.com" not in _status(s3)["cause"]
+        assert response["status"] == "SKIPPED" and response["error"] == "BedrockGuardrailIntervened"
+        assert "BLOCKED" in _failed_record(s3)["cause"] and "x@example.com" not in _failed_record(s3)["cause"]
         module.embeddings.embed_text.assert_not_called()
 
     def test_the_stop_reason_without_a_trace_is_an_intervention(self, monkeypatch):
@@ -492,7 +495,7 @@ class TestGuardrail:
         response["stopReason"] = "guardrail_intervened"
         module = _load(monkeypatch, s3, FakeBedrockRuntime([response]), FakeEvents(), env=GUARDRAIL_ENV)
         result = _run(module)
-        assert result["status"] == "FAILED" and result["error"] == "BedrockGuardrailIntervened"
+        assert result["status"] == "SKIPPED" and result["error"] == "BedrockGuardrailIntervened"
         module.embeddings.embed_text.assert_not_called()
 
     def test_an_ordinary_reply_records_no_masking(self, monkeypatch):
@@ -605,11 +608,11 @@ class TestEmbeddedTextScreening:
         bedrock = FakeBedrockRuntime([_reply()], guardrail_script=[blocked])
         module = _load(monkeypatch, s3, bedrock, events, env=GUARDRAIL_ENV)
         response = _run(module)
-        assert response == {"segmentKey": "t0000010000", "status": "FAILED", "error": "BedrockGuardrailIntervened",
+        assert response == {"segmentKey": "t0000010000", "status": "SKIPPED", "error": "BedrockGuardrailIntervened",
                             "documentS3Location": None}
         module.embeddings.embed_text.assert_not_called()
         assert events.entries == [] and _embedding_puts(s3) == []
-        status = _status(s3)
+        status = _failed_record(s3)
         assert status["error"] == "BedrockGuardrailIntervened"
         prefix = "segment t0000010000: guardrail intervened: Blocked by the guardrail. "
         assert status["cause"].startswith(prefix) and len(status["cause"]) <= 1024

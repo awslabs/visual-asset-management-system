@@ -33,7 +33,8 @@ from botocore.exceptions import ClientError
 from customLogging.logger import safeLogger
 from customLogging.auditLogging import audited_handler, current_audit_context, log_action
 from common.s3PathPatterns import RESERVED_S3_PREFIX_FOLDERS, EXCLUDED_FILE_PATH_PATTERNS
-from common.assetLocations import object_key_for
+from common.s3MetadataKeys import VAMS_CHANGE_SOURCE_METADATA_KEY, VAMS_CHANGE_SOURCE_RELOCATION_VALUES
+from common.assetLocations import object_key_for_path
 from common.fileAttribution import AMBIGUOUS, attribute_object, binding_of, stored_location
 from common.s3 import region_routing_s3_client
 from common.syncTracking import (
@@ -227,6 +228,7 @@ def _resolve_asset_from_s3_event(bucket_name: str, s3_key: str,
         "bucketName": bucket_name,
         "s3Key": s3_key,
         "assetDetails": attribution.asset_row,
+        "changeSource": str((head.get("Metadata") or {}).get(VAMS_CHANGE_SOURCE_METADATA_KEY) or ""),
     }
 
 
@@ -1011,8 +1013,10 @@ def _s3_object_still_exists(
     if not bucket_details or not bucket_details.get("bucketName"):
         # Can't resolve the bucket — don't take destructive action on a guess.
         return None
-    s3_key = object_key_for(stored_location({**asset_details, "assetId": asset_id}, bucket_details),
-                            relative_path)
+    # The path is the one relative_path_in gives the key, so the key is that function's inverse, which drops
+    # exactly one leading slash: in the folder A1/, /x names A1/x and //x names A1//x, another file (#2128).
+    s3_key = object_key_for_path(stored_location({**asset_details, "assetId": asset_id}, bucket_details),
+                                 relative_path)
     if not s3_key:
         # The path names no single file of the asset; nothing in S3 answers for it.
         return False
@@ -1194,6 +1198,17 @@ def _handle_s3_record(record: Dict[str, Any]) -> bool:
         )
         return True
 
+    if resolved.get("changeSource") in VAMS_CHANGE_SOURCE_RELOCATION_VALUES:
+        # A relocation (the upgrade step that moves a single-file asset's file into its own folder)
+        # copies versions the file already held to a new key at the same asset path. The Physna copy is
+        # keyed by that path and holds the same bytes, so it is kept: a re-upload would re-run Physna's
+        # processing once per copied version.
+        logger.info(
+            f"Keeping the Physna copy of {resolved['databaseId']}/{resolved['assetId']}{relative}: "
+            f"the object was written by '{resolved['changeSource']}', which relocates a stored version."
+        )
+        return True
+
     client = PhysnaClient()
 
     # Default: treat as upload/create/update
@@ -1248,7 +1263,10 @@ def _handle_file_metadata_stream(record: Dict[str, Any]) -> bool:
     if not bucket_details or not bucket_details.get("bucketName"):
         return True
 
-    s3_key = object_key_for(stored_location({**asset_details, "assetId": asset_id}, bucket_details), relative)
+    # The record's path is relative_path_in's, so its key is that function's inverse (exactly one leading slash
+    # dropped): the metadata path reads the same key the S3 event path does (#2128).
+    s3_key = object_key_for_path(stored_location({**asset_details, "assetId": asset_id}, bucket_details),
+                                 relative)
     if not s3_key:
         return True
     bucket_name = bucket_details["bucketName"]

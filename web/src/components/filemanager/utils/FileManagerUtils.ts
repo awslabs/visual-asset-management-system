@@ -335,6 +335,8 @@ export function mergeFiles(
                         update.changeWorkflowExecutionId !== undefined
                             ? update.changeWorkflowExecutionId
                             : newNode.changeWorkflowExecutionId;
+                    newNode.relocatedBy =
+                        update.relocatedBy !== undefined ? update.relocatedBy : newNode.relocatedBy;
                 }
             }
 
@@ -488,6 +490,7 @@ export function addFiles(fileKeys: FileKey[], root: FileTree, expandedFolders?: 
                     changeUserId: fileKey.changeUserId,
                     changeWorkflowId: fileKey.changeWorkflowId,
                     changeWorkflowExecutionId: fileKey.changeWorkflowExecutionId,
+                    relocatedBy: fileKey.relocatedBy,
                 });
             } else {
                 // For nested files, find or create parent directories
@@ -567,6 +570,7 @@ export function addFiles(fileKeys: FileKey[], root: FileTree, expandedFolders?: 
                     changeUserId: fileKey.changeUserId,
                     changeWorkflowId: fileKey.changeWorkflowId,
                     changeWorkflowExecutionId: fileKey.changeWorkflowExecutionId,
+                    relocatedBy: fileKey.relocatedBy,
                 });
             }
 

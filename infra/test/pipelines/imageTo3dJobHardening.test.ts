@@ -213,6 +213,29 @@ describe("Image to 3D jobs with a GPU model and the Blender agent enabled", () =
         expect(JSON.stringify(queues[0])).toContain("ImageTo3dCpuBatchJobQueue");
     });
 
+    it("the state machine terminates Batch jobs in this account and Region only, never on a wildcard", () => {
+        const policies = Object.values(template.findResources("AWS::IAM::Policy")) as any[];
+        const statements = policies.flatMap((p) => {
+            const doc = p.Properties.PolicyDocument.Statement;
+            return Array.isArray(doc) ? doc : [doc];
+        });
+        const actionsOf = (st: any) => (Array.isArray(st.Action) ? st.Action : [st.Action]);
+        const terminate = statements.filter((st) => actionsOf(st).includes("batch:TerminateJob"));
+        expect(terminate.length).toBeGreaterThan(0);
+        for (const st of terminate) {
+            // Image to 3D's own state machine statement: one action, a job ARN in this account and Region.
+            if (actionsOf(st).length === 1 && JSON.stringify(st.Resource).includes(":job/*")) {
+                expect(JSON.stringify(st.Resource)).toContain(`${REGION}:${ACCOUNT}:job/*`);
+            }
+            expect(st.Resource).not.toBe("*");
+        }
+        const describe = statements.filter((st) => actionsOf(st).includes("batch:DescribeJobs"));
+        expect(describe.length).toBeGreaterThan(0);
+        for (const st of describe) {
+            expect(actionsOf(st)).not.toContain("batch:TerminateJob");
+        }
+    });
+
     it("the execution role holds only the ECS execution policy, no data access", () => {
         const executionRoleId = roleId(jobs.triposr, "ExecutionRoleArn");
         const role = template.findResources("AWS::IAM::Role")[executionRoleId] as any;
