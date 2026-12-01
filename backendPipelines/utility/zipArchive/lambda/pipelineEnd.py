@@ -118,18 +118,27 @@ def token_wait_timeout_error(job_name, now_ms=None):
 # internal error text and stays in the pipeline's log.
 CONTAINER_CAUSE_PREFIX = "ZIPDOWNLOAD: "
 GENERIC_CAUSE = "See AWS cloudwatch logs for error cause."
+# The container's catch-all for an unexpected error (runner.py, run()). Its text is no more useful
+# than the pointer to the logs, which an operator needs for that one case.
+CONTAINER_CATCH_ALL_REASON = "The archive job failed"
 
 
 def failure_cause(event):
     """The cause to report for a failed run: the container's user-safe reason when it gave one.
 
     Only a cause that carries the container's marker is passed on, so an internal error text
-    (a stack trace, an endpoint) never reaches the execution."""
+    (a stack trace, an endpoint) never reaches the execution. The marker itself is the container's
+    signal to VAMS and is left out, as the zip download path does (container_reason() in
+    backend/backend/common/zipDownloads.py), so a run reads the same reason a Download as Zip shows.
+    """
     error = event.get("error") or {}
     cause = error.get("Cause") if isinstance(error, dict) else None
-    if isinstance(cause, str) and cause.startswith(CONTAINER_CAUSE_PREFIX):
-        return cause[:256]
-    return GENERIC_CAUSE
+    if not (isinstance(cause, str) and cause.startswith(CONTAINER_CAUSE_PREFIX)):
+        return GENERIC_CAUSE
+    reason = cause[len(CONTAINER_CAUSE_PREFIX):].strip()[:256]
+    if not reason or reason == CONTAINER_CATCH_ALL_REASON:
+        return GENERIC_CAUSE
+    return reason
 
 
 def lambda_handler(event, context):
