@@ -433,8 +433,9 @@ def folder_database(database_folder: str, bucket_id: str, registration: Optional
     """The database rules of a `{databaseId}/{assetId}` registration for the first folder of a key no stored
     location holds:
 
-    - not a valid database id (the database create rules, `database_id_creatable`), or a reserved folder name:
-      rejected (`invalidDatabaseId`, `reservedDatabaseId`);
+    - not a valid database id, or a reserved folder name: rejected (`invalidDatabaseId`, `reservedDatabaseId`);
+      a folder that names no database and that database create would refuse (`database_id_creatable`) is
+      rejected as `invalidDatabaseId` too;
     - a database assigned to this registration: that database;
     - a database assigned to another registration: rejected (`databaseOnOtherBucket`), logged at ERROR;
     - an archived database: rejected (`archivedDatabase`); nothing is created in it or over it;
@@ -445,8 +446,6 @@ def folder_database(database_folder: str, bucket_id: str, registration: Optional
         return FolderDatabase('reject', reason=REJECTED_REASON_INVALID_DATABASE_ID)
     if database_id_reserved_on(registration, database_folder):
         return FolderDatabase('reject', reason=REJECTED_REASON_RESERVED_DATABASE_ID)
-    if not database_id_creatable(database_folder):
-        return FolderDatabase('reject', reason=REJECTED_REASON_INVALID_DATABASE_ID)
     database, archived = lookup_database_row(database_folder)
     if database:
         assigned_id = str(database.get('defaultBucketId') or '')
@@ -457,6 +456,10 @@ def folder_database(database_folder: str, bucket_id: str, registration: Optional
         return FolderDatabase('reject', reason=REJECTED_REASON_DATABASE_ON_OTHER_BUCKET)
     if archived:
         return FolderDatabase('reject', reason=REJECTED_REASON_ARCHIVED_DATABASE)
+    # No such database: a folder database create would refuse names none it may create (a database that
+    # exists keeps its id, so a live one from before the create rules were tightened is used above)
+    if not database_id_creatable(database_folder):
+        return FolderDatabase('reject', reason=REJECTED_REASON_INVALID_DATABASE_ID)
     if (registration or {}).get('autoCreateDatabases') is True:
         return FolderDatabase('create', database_id=database_folder)
     return FolderDatabase('fallback')

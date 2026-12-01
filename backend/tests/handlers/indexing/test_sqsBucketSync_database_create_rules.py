@@ -60,6 +60,24 @@ class TestAFolderDatabaseCreateWouldRefuse:
 
 
 @pytest.mark.unit
+class TestALiveDatabaseTheCreateRulesWouldRefuse:
+    def test_is_not_rejected_as_an_invalid_database(self, monkeypatch, _restore_module_attrs):  # noqa: F811
+        # A database created when the rules allowed 3 characters, assigned to this registration, is the folder's
+        # database: only a folder that names no database is checked against the create rules, so the record is
+        # not sent to the rejected-record queue as `invalidDatabaseId` and no database is created.
+        m = _load()
+        _layout(m, [], monkeypatch, _restore_module_attrs, registration=AUTO_CREATE)
+        monkeypatch.setattr(m, "lookup_database_row", lambda database_id: (
+            {"databaseId": "abc", "defaultBucketId": "bucket-1"} if database_id == "abc" else None, False),
+            raising=False)
+        decision = m.folder_database("abc", "bucket-1", AUTO_CREATE)
+        assert (decision.action, decision.database_id) == ("use", "abc")
+        _handle(m, "abc/asset9/model.glb")
+        assert [body["reason"] for body in _rejections(m)] == []
+        m.create_new_database.assert_not_called()
+
+
+@pytest.mark.unit
 class TestDatabaseIdCreatable:
     @pytest.mark.parametrize("database_id,creatable", [
         ("abcd", True), ("team_1-x", True), ("x" * 63, True),
