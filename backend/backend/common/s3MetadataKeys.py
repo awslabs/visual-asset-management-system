@@ -199,8 +199,8 @@ CHANGE_PROVENANCE_COLUMNS = (
 def change_fields_from_metadata(metadata) -> dict:
     """The change fields one object version's own user metadata names: ``changeSource`` and the
     provenance columns it carries (blank values left out). A version without a ``vams-changesource``
-    was written outside VAMS (straight to Amazon S3), so its source is ``direct`` and it has no
-    provenance. A relocated version (VAMS_CHANGE_SOURCE_RELOCATION_VALUES) also gets ``relocatedBy``,
+    was written outside VAMS (straight to Amazon S3) or by VAMS before v2.6.0, which stamped no change
+    source; its data does not say which, so its source is ``direct`` and it has no provenance. A relocated version (VAMS_CHANGE_SOURCE_RELOCATION_VALUES) also gets ``relocatedBy``,
     its change source, as the row assetLocationFileToFolder and fileVersionHistoryBackfill write for
     it. Bucket sync builds a version's change-history row from this, and the file routes use it for a
     version that has no row (#2151)."""

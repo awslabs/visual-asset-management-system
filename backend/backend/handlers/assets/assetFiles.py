@@ -1592,7 +1592,7 @@ def get_s3_object_metadata(bucket: str, key: str, include_versions: bool = False
         # ids come straight from the live object metadata already fetched here — no
         # extra DynamoDB read; get_file_info then takes them from the version's history
         # row when it has one. A version without a vams-changesource was written straight
-        # to Amazon S3, so its source is direct (#2151). The workflow ids are stamped only
+        # to Amazon S3 or by VAMS before v2.6.0, which stamped none, so its source is direct (#2151). The workflow ids are stamped only
         # by workflow output writes and are blank on every other change source.
         if not result['isFolder']:
             metadata = response.get('Metadata', {})
@@ -1895,8 +1895,8 @@ def list_s3_objects_with_archive_status(bucket: str, prefix: str, query_params: 
                         primary_type = metadata.get(VAMS_PRIMARY_TYPE_METADATA_KEY, '')
                         item['primaryType'] = primary_type if primary_type else None
                         # Current-version change provenance from live S3 metadata (no DynamoDB read). A
-                        # version without a vams-changesource was written straight to Amazon S3: direct,
-                        # which is also what bucket sync's row for it says (#2151)
+                        # version without a vams-changesource was written straight to Amazon S3 (or by VAMS
+                        # before v2.6.0, which stamped none): direct, as bucket sync's row for it says (#2151)
                         change_fields = change_fields_from_metadata(metadata)
                         ct = metadata.get(VAMS_CHANGE_SOURCE_METADATA_KEY)
                         for col in CURRENT_CHANGE_COLUMNS:

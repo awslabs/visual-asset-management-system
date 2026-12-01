@@ -152,7 +152,8 @@ class FileInfo(ToolResult):
     primaryType: Optional[Any] = None
     previewFile: Optional[Any] = None
     changeSource: Optional[Any] = Field(
-        None, description="How the current version was created; direct: written or deleted straight in Amazon S3."
+        None, description="How the current version was created; direct: no VAMS stamp (written or deleted straight in "
+        "Amazon S3, or by VAMS before v2.6.0)."
     )
     changeUserId: Optional[Any] = None
     relocatedBy: Optional[Any] = Field(
