@@ -90,7 +90,8 @@ jobs:
     # .github/python-audit-allowlist.json for its project fails the job, as does an allowlist entry with
     # no reason, no projects, a past review date or a project with no matching finding, and an advisory
     # service that cannot be reached. One job loops over the projects (no matrix): each check takes
-    # seconds, and one job writes one summary.
+    # seconds, and one job writes one summary. Before the audit, the job checks that every ignore rule
+    # in .grype.yaml is exact-scoped and cites an allowlist entry for its package and project.
     python-dependency-audit:
         if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release/')) }}
         runs-on: ubuntu-latest
@@ -106,6 +107,10 @@ jobs:
               uses: actions/setup-python@v7
               with:
                   python-version: 3.13
+
+            # Static: reads .grype.yaml, the allowlist and the tracked uv.lock files; no grype, no network.
+            - name: Check .grype.yaml against the allowlist
+              run: python .github/scripts/grype_ignore_check.py
 
             # The uv version every pyproject.toml requires (`[tool.uv] required-version`), checked
             # against the SHA-256 of its release archive. No cache: the audit resolves nothing new.
