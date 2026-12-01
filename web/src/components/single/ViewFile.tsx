@@ -3,7 +3,13 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { CSSProperties, useEffect, useMemo, useRef, useState } from "react";
+import {
+    fontSizeHeadingXl,
+    fontWeightHeadingXl,
+    letterSpacingHeadingXl,
+    lineHeightHeadingXl,
+} from "@cloudscape-design/design-tokens";
 import { archiveFile } from "../../services/FileOperationsService";
 import {
     Alert,
@@ -40,6 +46,18 @@ import {
     previewIsOfLatestVersionOnly,
 } from "./singleViewerEntry";
 import "./ViewFile.css";
+
+// The page heading is a raw h1 inside a Box, which sets the body line-height; it takes Cloudscape's
+// h1 metrics, as a Header variant="h1" has, so a wrapped name keeps even line spacing, and a name
+// with no spaces breaks anywhere instead of overflowing its column.
+const FILE_TITLE_STYLE: CSSProperties = {
+    margin: "9px 0 0 0",
+    fontSize: fontSizeHeadingXl,
+    lineHeight: lineHeightHeadingXl,
+    fontWeight: fontWeightHeadingXl,
+    letterSpacing: letterSpacingHeadingXl,
+    overflowWrap: "anywhere",
+};
 
 // TypeScript interfaces
 interface FileInfo {
@@ -1087,7 +1105,7 @@ function ViewFileForAsset() {
                                         ]}
                                     >
                                         <Box>
-                                            <h1 className="viewfile-title">
+                                            <h1 style={FILE_TITLE_STYLE}>
                                                 {getHeaderText()}{" "}
                                                 {asset?.status === "archived" && (
                                                     <span

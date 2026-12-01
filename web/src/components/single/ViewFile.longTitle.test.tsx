@@ -4,18 +4,21 @@
  */
 
 /**
- * The file page heading with a long file name (#1360).
+ * The file page heading with a long file name.
  *
  * The heading is a raw h1 inside a Cloudscape Box, which sets a fixed body line-height; the h1
  * inherited it at its larger font size, so a name wrapping onto a second line overlapped the first.
  * jsdom does no layout, so what is pinned here is the contract the layout rests on: the heading
- * carries the class whose rule sets its own line-height and breaks a name with no spaces, it shows the
- * full name, and on a narrow screen the title takes the full width instead of half of it.
+ * sets its own line-height from the Cloudscape design tokens and breaks a name with no spaces, it
+ * shows the full name, and on a narrow screen the title takes the full width instead of half of it.
  */
 
-import fs from "fs";
-import path from "path";
 import React from "react";
+import {
+    fontSizeHeadingXl,
+    fontWeightHeadingXl,
+    lineHeightHeadingXl,
+} from "@cloudscape-design/design-tokens";
 import { render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 
@@ -65,8 +68,6 @@ jest.mock("../../visualizerPlugin/components/DynamicViewer", () => ({
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const ViewFile = require("./ViewFile").default;
 
-const viewFileCss = fs.readFileSync(path.join(__dirname, "ViewFile.css"), "utf8");
-
 const openFile = async (name: string) => {
     render(
         <MemoryRouter
@@ -88,10 +89,9 @@ const openFile = async (name: string) => {
 };
 
 describe("ViewFile heading with a long file name", () => {
-    it("shows the full name in a heading with the wrapping class", async () => {
+    it("shows the full name in the heading", async () => {
         const heading = await openFile(LONG_NAME);
 
-        expect(heading).toHaveClass("viewfile-title");
         expect(heading.textContent).not.toContain("…");
     });
 
@@ -108,12 +108,13 @@ describe("ViewFile heading with a long file name", () => {
         expect(column.className).not.toMatch(/colspan-6/);
     });
 
-    it("styles the heading with its own line-height and breaks a name with no spaces", () => {
-        const rule = viewFileCss.match(/\.viewfile-title\s*\{([^}]*)\}/);
-        expect(rule).not.toBeNull();
-        const body = rule ? rule[1] : "";
-        expect(body).toMatch(/line-height:\s*var\(--line-height-heading-xl-[a-z0-9]+,\s*30px\)/);
-        expect(body).toMatch(/font-size:\s*var\(--font-size-heading-xl-[a-z0-9]+,\s*24px\)/);
-        expect(body).toMatch(/overflow-wrap:\s*anywhere/);
+    it("styles the heading with the h1 design tokens and breaks a name with no spaces", async () => {
+        const heading = await openFile(LONG_NAME);
+        const style = heading.getAttribute("style") ?? "";
+
+        expect(style).toContain(`line-height: ${lineHeightHeadingXl}`);
+        expect(style).toContain(`font-size: ${fontSizeHeadingXl}`);
+        expect(style).toContain(`font-weight: ${fontWeightHeadingXl}`);
+        expect(style).toContain("overflow-wrap: anywhere");
     });
 });
