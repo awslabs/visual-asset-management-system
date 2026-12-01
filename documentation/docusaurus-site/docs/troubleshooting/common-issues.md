@@ -46,8 +46,9 @@ Perform a staged "drain, redeploy, re-enable" procedure so the dependent ENIs ar
 
 1. In `infra/config/config.json`, disable everything that requires VPC networking so the dependent ENIs are torn down. This includes:
     - Amazon OpenSearch Service provisioned (`openSearch.useProvisioned.enabled = false`)
+    - A private Amazon OpenSearch Serverless collection (`openSearch.useServerless.allowPublic = false`). It keeps the search functions in the VPC, and the VPC cannot be turned off while it is private
     - All pipelines that use AWS Batch, Amazon ECS, or Amazon EKS (Splat Toolbox, Isaac Lab Training, NVIDIA Cosmos, NVIDIA Gr00t, Image to 3D, ModelOps, RapidPipeline, GenAI CAD STEP agent on its `fargate` runtime, point cloud / 3D thumbnail / media previews / GenAI labeling previews)
-    - `useGlobalVpc.useForAllLambdas = false` so Lambda functions are removed from the VPC. Their network interfaces stay in the VPC afterwards; step 2 removes them
+    - `useGlobalVpc.useForAllLambdas = false` so Lambda functions are removed from the VPC
     - The ALB public subnet if it is being removed (`useAlb.usePublicSubnet = false`), or the ALB itself if the web tier is changing
 2. Remove any Lambda functions and their VPC ENIs. Deploy with networking disabled so AWS CloudFormation detaches the Lambda functions from the VPC and deletes their ENIs:
 
@@ -93,7 +94,7 @@ Turning `app.useGlobalVpc.enabled` off removes the VPC and these permissions in 
     ```bash
     aws ec2 describe-network-interfaces \
         --filters Name=vpc-id,Values=<VAMS_VPC_ID> Name=status,Values=available "Name=description,Values=AWS Lambda VPC ENI-*" \
-        --query 'NetworkInterfaces[].[NetworkInterfaceId,InterfaceType,Description,SubnetId,Groups[0].GroupId]' --output text
+        --query 'NetworkInterfaces[].[NetworkInterfaceId,InterfaceType,RequesterId,Description,SubnetId,Groups[0].GroupId]' --output text
     ```
 
 2. For each interface, check that:
@@ -108,12 +109,20 @@ Turning `app.useGlobalVpc.enabled` off removes the VPC and these permissions in 
     aws ec2 delete-network-interface --network-interface-id <ENI_ID>
     ```
 
-4. If the stack is still in `UPDATE_COMPLETE_CLEANUP_IN_PROGRESS`, AWS CloudFormation deletes the old security groups on its next retry. If the update has already finished, the groups are left in the VPC, tagged with the `aws:cloudformation:stack-name` of the core stack or one of its nested stacks. Delete a group once no interface uses it:
+4. If the stack is still in `UPDATE_COMPLETE_CLEANUP_IN_PROGRESS`, AWS CloudFormation deletes the old security groups on its next retry. If the update has already finished, the old groups stay in the VPC, tagged with the `aws:cloudformation:stack-name` of the core stack or one of its nested stacks. Delete a group only when every check passes:
+
+    - its description starts with `Automatic security group for Lambda Function`;
+    - no network interface uses it;
+    - no stack owns it any more: `describe-stack-resources` with the group's ID fails with "does not exist". A group that a stack still owns can have no network interfaces, for example the AWS Batch compute environment group of a GPU pipeline that has no job running; leave those alone.
 
     ```bash
+    aws ec2 describe-security-groups --group-ids <SECURITY_GROUP_ID> --query 'SecurityGroups[0].Description'
     aws ec2 describe-network-interfaces --filters Name=group-id,Values=<SECURITY_GROUP_ID> --query 'NetworkInterfaces[].NetworkInterfaceId'
+    aws cloudformation describe-stack-resources --physical-resource-id <SECURITY_GROUP_ID>
     aws ec2 delete-security-group --group-id <SECURITY_GROUP_ID>
     ```
+
+    The delete fails with `DependencyViolation` while a rule in another security group still references the group.
 
 5. If an uninstall failed on the subnets, delete the stack again.
 
