@@ -108,8 +108,9 @@ class TestAssetsExportDownloadFiles:
         message = json.loads(result.output)['error']
         assert message.startswith("Asset 'asset-1': Cannot download both '/model.glb' and '/model.glb/notes.txt'")
         assert "--flatten-downloads or --organize-by-asset" in message
-        # Complete commands, one per line: the local path, -d and -a (#2070)
-        download = ['vamscli', 'assets', 'download', str(tmp_path), '-d', 'test-db', '-a', 'asset-1', '--file-key']
+        # Complete commands, one per line: the folder the export gives the asset, -d and -a (#2070)
+        download = ['vamscli', 'assets', 'download', str(tmp_path / 'asset-1'), '-d', 'test-db', '-a', 'asset-1',
+                    '--file-key']
         assert hint_commands(message) == [download + ['/model.glb'], download + ['/model.glb/', '--recursive']]
         assert manager.entered == 0
         assert list(tmp_path.iterdir()) == []
@@ -207,8 +208,9 @@ class TestUnderAnotherCommand:
         message = json.loads(result.output)['error']
         assert "Cannot download both '/model.glb' and '/model.glb/model.glb'" in message
         assert '--flatten-downloads' not in message and '--organize-by-asset' not in message
-        # The download goes to the current directory, not to the combine's own working folder
-        download = ['vamscli', 'assets', 'download', '.', '-d', 'test-db', '-a', 'asset-1', '--file-key']
+        # The download goes to the folder of the asset id in the current directory, not to the combine's own
+        # working folder
+        download = ['vamscli', 'assets', 'download', './asset-1', '-d', 'test-db', '-a', 'asset-1', '--file-key']
         assert hint_commands(message) == [download + ['/model.glb'], download + ['/model.glb/', '--recursive']]
         assert str(tmp_path) not in message
         assert manager.entered == 0
@@ -226,7 +228,8 @@ class TestTheHintsAreShellQuoted:
             result = cli_runner.invoke(cli, ['assets', 'export', '-d', 'test-db', '-a', 'asset-1', '--download-files',
                                              '--local-path', str(local), '--json-output'])
         assert result.exit_code == 1, result.output
-        download = ['vamscli', 'assets', 'download', str(local), '-d', 'test-db', '-a', 'asset-1', '--file-key']
+        download = ['vamscli', 'assets', 'download', str(local / 'asset-1'), '-d', 'test-db', '-a', 'asset-1',
+                    '--file-key']
         assert hint_commands(json.loads(result.output)['error']) == [
             download + [AWKWARD], download + [f"{AWKWARD}/", '--recursive']]
         assert manager.entered == 0

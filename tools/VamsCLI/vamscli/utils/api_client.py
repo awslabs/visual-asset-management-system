@@ -422,7 +422,9 @@ from .logging import scrub_text
 _BUSINESS_REFUSAL_429_MESSAGES = (ZIP_DOWNLOAD_CAP_REACHED_API_MESSAGE,) + tuple(ADDON_BUSINESS_REFUSAL_429_MESSAGES)
 
 
-def _has_control_character(text: str) -> bool:
+def has_control_character(text: str) -> bool:
+    """Whether ``text`` holds a C0 control character or DEL, which no request path may carry
+    (``_request_path``): a command whose request path names such a value is refused before any request."""
     return any(ord(char) < 0x20 or ord(char) == 0x7F for char in text)
 
 
@@ -441,7 +443,7 @@ def _request_path(endpoint: str) -> str:
         decoded = segment
         while unquote(decoded) != decoded:
             decoded = unquote(decoded)
-        if _has_control_character(segment) or _has_control_character(decoded):
+        if has_control_character(segment) or has_control_character(decoded):
             raise InvalidRequestPathError(
                 "A request path may not contain a control character: it would address another route")
         # A dot segment behind an encoded slash, or before a ';' parameter, is refused too.

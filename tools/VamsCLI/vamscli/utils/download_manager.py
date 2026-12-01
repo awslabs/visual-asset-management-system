@@ -15,7 +15,7 @@ from ..constants import (
     MAX_DOWNLOAD_KEYS_PER_REQUEST
 )
 from .exceptions import FileDownloadError, DownloadError
-from .api_client import APIClient
+from .api_client import APIClient, has_control_character
 
 
 class DownloadFileInfo(NamedTuple):
@@ -156,12 +156,39 @@ def shell_quote(value: str) -> str:
     return "$'" + ''.join(escaped) + "'"
 
 
+def path_argument(path) -> str:
+    """A local path as the positional argument of a printed command: ``shell_quote``d, with ``./`` in front
+    when it starts with ``-``, which the command would read as an option."""
+    text = str(path)
+    if text.startswith('-'):
+        text = './' + text
+    return shell_quote(text)
+
+
 def quoted_name(value: str) -> str:
     """A name in a sentence: in single quotes, or in ``shell_quote``'s ``$'...'`` form when it holds a control
     character, so the sentence stays on one line."""
     if any(is_control_character(char) for char in value):
         return shell_quote(value)
     return f"'{value}'"
+
+
+# What a file-and-folder refusal says instead of the commands that would download the file or the folder of an
+# asset on its own, when the asset's id holds a character no request path may carry (cli_cannot_name_asset)
+UNREQUESTABLE_ASSET_ID_SENTENCE = ("This asset's id holds a control character and cannot be used in a CLI request, "
+                                   "so vamscli cannot download the file or the folder on its own.")
+
+
+# What a file-and-folder refusal says instead of those commands when the asset's id names no folder inside the
+# download folder (confined_local_path), so the download into the folder of its id has nowhere to go
+UNPLACEABLE_ASSET_ID_SENTENCE = ("This asset's id does not name a folder inside the download folder, so vamscli "
+                                 "cannot download the file or the folder on its own into it.")
+
+
+def cli_cannot_name_asset(asset_id: str) -> bool:
+    """Whether no vamscli command can name the asset: its id holds a character a request path refuses
+    (``api_client.has_control_character``), so a hint command with ``-a <id>`` would be refused too."""
+    return has_control_character(asset_id or '')
 
 
 def hint_lines(sentence: str, *commands: str) -> str:
