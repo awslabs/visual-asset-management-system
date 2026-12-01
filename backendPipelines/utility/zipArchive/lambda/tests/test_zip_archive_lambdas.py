@@ -312,3 +312,45 @@ class TestPipelineEndAfterTheTokenWaitTimesOut:
         error, batch = self._end([], error="States.TaskFailed")
         assert error == "Pipeline Failure: States.TaskFailed"
         batch.list_jobs.assert_not_called()
+
+
+class TestPipelineEndReportsTheContainersReason:
+    """A run started as a workflow: the container's user-safe refusal reason reaches the execution
+    (#2059). The container reports a refusal as ZipArchivePipelineError with a 'ZIPDOWNLOAD: ' cause;
+    before, the cause sent to the workflow was always the generic one."""
+
+    REASON = "/assets/a/macro.docm has a blocked file type (.docm)"
+    GENERIC = "See AWS cloudwatch logs for error cause."
+
+    def _failure(self, error):
+        sfn = MagicMock()
+        event = {"externalSfnTaskToken": "tok", "jobName": "ZipArchiveJob_1", "error": error}
+        with patch.object(pipeline_end, "sfn", sfn):
+            pipeline_end.lambda_handler(event, None)
+        return sfn.send_task_failure.call_args.kwargs
+
+    def test_the_containers_refusal_reason_is_sent_as_the_cause(self):
+        sent = self._failure({"Error": "ZipArchivePipelineError", "Cause": "ZIPDOWNLOAD: " + self.REASON})
+        assert sent["cause"] == "ZIPDOWNLOAD: " + self.REASON
+        assert sent["error"] == "Pipeline Failure: ZipArchivePipelineError"
+
+    def test_an_internal_error_text_stays_out_of_the_execution(self):
+        # Not the container's marker: an internal cause stays in the log and the execution gets
+        # the generic message, as before.
+        sent = self._failure({"Error": "States.TaskFailed",
+                              "Cause": "Connect timeout on endpoint URL: https://internal"})
+        assert sent["cause"] == self.GENERIC
+
+    def test_the_marker_must_start_the_cause(self):
+        sent = self._failure({"Error": "ZipArchivePipelineError",
+                              "Cause": "retrying: ZIPDOWNLOAD: " + self.REASON})
+        assert sent["cause"] == self.GENERIC
+
+    def test_no_cause_keeps_the_generic_message(self):
+        assert self._failure({"Error": "States.Timeout", "Cause": ""})["cause"] == self.GENERIC
+        assert self._failure({"Error": "States.AllottedTimeExceeded"})["cause"] == self.GENERIC
+
+    def test_the_cause_keeps_the_token_limits_length(self):
+        long_reason = "ZIPDOWNLOAD: " + "x" * 600
+        assert self._failure({"Error": "ZipArchivePipelineError",
+                              "Cause": long_reason})["cause"] == long_reason[:256]

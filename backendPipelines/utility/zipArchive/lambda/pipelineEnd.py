@@ -110,6 +110,28 @@ def token_wait_timeout_error(job_name, now_ms=None):
     return HEARTBEAT_LOST_ERROR
 
 
+# The Zip Archive container reports a refusal (a blocked file type, a member it cannot read) with
+# this prefix on the cause, followed by a user-safe reason that names the asset-relative path
+# (container runner.py REASON_PREFIX; docs/pipelines/zip-archive.md, "Checks Before Writing"). The
+# backend's zip finalizer shows that reason for a zip download; a run started as a workflow ends
+# here, so it is passed on for the workflow execution to show (#2059). Every other cause is an
+# internal error text and stays in the pipeline's log.
+CONTAINER_CAUSE_PREFIX = "ZIPDOWNLOAD: "
+GENERIC_CAUSE = "See AWS cloudwatch logs for error cause."
+
+
+def failure_cause(event):
+    """The cause to report for a failed run: the container's user-safe reason when it gave one.
+
+    Only a cause that carries the container's marker is passed on, so an internal error text
+    (a stack trace, an endpoint) never reaches the execution."""
+    error = event.get("error") or {}
+    cause = error.get("Cause") if isinstance(error, dict) else None
+    if isinstance(cause, str) and cause.startswith(CONTAINER_CAUSE_PREFIX):
+        return cause[:256]
+    return GENERIC_CAUSE
+
+
 def lambda_handler(event, context):
     """
     PipelineEnd - zipArchive
@@ -141,7 +163,7 @@ def lambda_handler(event, context):
                 sfn.send_task_failure(
                     taskToken=externalSfnTaskToken,
                     error='Pipeline Failure: ' + error_name,
-                    cause='See AWS cloudwatch logs for error cause.'
+                    cause=failure_cause(event)
                 )
                 logger.info("Sent external task token: error")
             except Exception as e:
