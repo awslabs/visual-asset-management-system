@@ -591,7 +591,7 @@ describe("cross-Region S3 interface endpoint partition gate", () => {
             expect(message).toBeDefined();
             // Names the affected Lambdas, both fixes, and the dead-letter redrive (#2112).
             expect(message).toMatch(/the search and indexing Lambdas run in the VPC/);
-            // Only those Lambdas are in the VPC; uploads and downloads still work (#2162 review).
+            // Only those Lambdas are in the VPC; uploads and downloads still work.
             expect(message).toMatch(/indexing and search of those buckets fail/);
             expect(message).not.toMatch(/uploads, downloads and indexing/);
             expect(message).toMatch(/turn app\.useGlobalVpc\.addCrossRegionS3Endpoints on/);
@@ -870,7 +870,7 @@ describe("ConfigBuilder mirror of the cross-Region S3 endpoint rules", () => {
         expect(rule?.message).toMatch(
             /To fix it, give the VPC its own path to Amazon S3 in that Region; in the commercial partition, app\.useGlobalVpc\.addCrossRegionS3Endpoints can instead be turned on/
         );
-        // With useForAllLambdas false only indexing and search fail (#2162 review).
+        // With useForAllLambdas false only indexing and search fail.
         expect(rule?.message).toMatch(
             /indexing and search of that bucket fail \(and with app\.useGlobalVpc\.useForAllLambdas, its uploads and downloads too\)/
         );
