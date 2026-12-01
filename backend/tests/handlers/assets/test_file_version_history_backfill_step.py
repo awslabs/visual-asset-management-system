@@ -16,13 +16,19 @@ committed tests (infra Development Rule 6). The step module is loaded by path, w
     marker stays ``direct``; a source key whose history cannot be read keeps its markers unrecorded.
 -   A version whose HeadObject is refused counts as an error and the step exits 1, so a re-run records it.
 -   ``--resume`` continues after the last asset processed and appends to the run's report, so each asset is reported
-    once and the counts are the whole scan's; a ``--limit`` run that stops before the scan's end says so (in-dev D7).
+    once and the counts are the whole scan's; a ``--limit`` run that stops before the scan's end says so (in-dev D7),
+    also when it failed too. A run stopped between an asset's checkpoint and its report line, or while writing
+    the line, or before the checkpoint, still reports each asset once and the report agrees with the counts.
+-   The ``null`` version (written before the bucket had versioning) is read by that id, so a later version or a
+    delete marker that is current does not stand in for it (in-dev D8).
+-   The runner refuses a ``--limit`` below 1.
 """
 
 import importlib.util
 import json
 import os
 import pathlib
+import subprocess
 import sys
 from unittest.mock import patch
 
@@ -414,3 +420,88 @@ class TestResumeAndLimit:
         HB.run_backfill(ddb, s3, cfg, dry_run=True, limit=2)
         second = HB.run_backfill(ddb, s3, cfg, dry_run=True, resume=True, limit=2)
         assert (second["assets-scanned"], second[HB.RESUMED_ASSETS], second[HB.STOPPED_AT_LIMIT]) == (4, 2, 1)
+
+    def test_a_limit_run_that_also_failed_says_both(self, world, monkeypatch):
+        ddb, s3, _, cfg, _ = world
+        _more_assets(ddb, s3, 5)
+        refused = ClientError({"Error": {"Code": "AccessDenied", "Message": "denied"}}, "HeadObject")
+        with patch.object(s3, "head_object", side_effect=refused):
+            counts = HB.run_backfill(ddb, s3, cfg, dry_run=False, limit=4)
+        assert counts["errors"] and counts[HB.STOPPED_AT_LIMIT]
+        result = HB.outcome(counts)
+        assert result.startswith("failed (exit 1); stopped at --limit after 4 assets")
+        assert "--resume" in result and "retry the errors" in result
+
+
+def _stop_at_checkpoint(monkeypatch, tmp_path, at, when):
+    """Stop the run at the `at`-th checkpoint it saves: `before` saving it, `after` saving it, or `mid-line` (after
+    saving it, leaving half a report line in the report, as a stop while writing the line does)."""
+    real = HB._write_checkpoint
+    calls = []
+
+    def _stop(*args, **kwargs):
+        calls.append(1)
+        if len(calls) != at:
+            return real(*args, **kwargs)
+        if when == "before":
+            raise RuntimeError("stopped")
+        real(*args, **kwargs)
+        if when == "mid-line":
+            report = [name for name in os.listdir(tmp_path) if name.endswith(".jsonl")][0]
+            with open(tmp_path / report, "a", encoding="utf-8") as f:
+                f.write('{"databaseId": "db3", "assetId": "x0')
+        raise RuntimeError("stopped")
+
+    monkeypatch.setattr(HB, "_write_checkpoint", _stop)
+    return real
+
+
+@pytest.mark.unit
+class TestAStopAroundTheCheckpoint:
+    """L-B1: whenever the run stops, the resumed run reports each asset once and its report agrees with its
+    counts."""
+
+    @pytest.mark.parametrize("when", ["before", "after", "mid-line"])
+    def test_each_asset_is_reported_once_and_the_report_agrees_with_the_counts(self, world, monkeypatch, when):
+        ddb, s3, _, cfg, tmp_path = world
+        _more_assets(ddb, s3, 5)  # 7 assets in all
+        monkeypatch.setattr(HB, "PAGE_SIZE", 3)
+        real = _stop_at_checkpoint(monkeypatch, tmp_path, 4, when)  # the first asset of the second page
+        with pytest.raises(RuntimeError):
+            HB.run_backfill(ddb, s3, cfg, dry_run=False)
+        monkeypatch.setattr(HB, "_write_checkpoint", real)
+        resumed = HB.run_backfill(ddb, s3, cfg, dry_run=False, resume=True)
+
+        reports, lines = _report_lines(tmp_path)  # every line is whole JSON
+        assert len(reports) == 1
+        assert len(lines) == 7 == len({line["assetId"] for line in lines}) == resumed["assets-scanned"]
+        for name in ("versions", "delete-markers", "already-recorded", "written"):
+            assert sum(line.get(name, 0) for line in lines) == resumed[name], name
+        assert resumed["written"] + resumed["already-recorded"] == len(_rows(ddb))
+        if when != "before":
+            # The asset was saved before the stop, so its rows are counted as written, once
+            assert resumed["written"] == len(_rows(ddb)) - 1  # every row but bucket sync's one
+
+
+RUNNER = UPGRADE_DIR / "v2.6_to_v2.7_migration.py"
+
+
+@pytest.mark.unit
+class TestTheRunnerRefusesALimitBelowOne:
+    """I-B1: --limit 0 or less would stop every step before its first row."""
+
+    @staticmethod
+    def _parse(*argv):
+        # --help after the arguments: the parser converts each value as it reaches it, then prints the help
+        return subprocess.run([sys.executable, str(RUNNER), *argv, "--help"], capture_output=True, text=True,
+                              env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, timeout=120)
+
+    @pytest.mark.parametrize("value", ["0", "-1", "two"])
+    def test_a_limit_below_one_is_refused(self, value):
+        result = self._parse("--limit", value)
+        assert result.returncode == 2
+        assert "at least 1" in result.stderr
+
+    def test_a_limit_of_one_is_accepted(self):
+        result = self._parse("--limit", "1")
+        assert result.returncode == 0, result.stderr

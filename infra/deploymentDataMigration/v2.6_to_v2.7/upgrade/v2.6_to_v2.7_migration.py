@@ -3564,6 +3564,18 @@ def _account_id(value: str) -> str:
     return value
 
 
+def _positive_int(value: str) -> int:
+    """argparse type for --limit: a whole number of at least 1 (0 or less would stop every step before its first
+    row)."""
+    try:
+        number = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected a whole number of at least 1, not {value!r}")
+    if number < 1:
+        raise argparse.ArgumentTypeError(f"expected a whole number of at least 1, not {number}")
+    return number
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description='VAMS v2.6 to v2.7 data migration (asset location folder keys, file version history backfill, '
@@ -3664,10 +3676,10 @@ Notes:
     S3 object, writes fileVersionHistoryBackfill-<mode>-report-
     <UTC time>.jsonl, saves its scan position after every asset (--resume continues after the last asset saved and
     reports each asset once), and a second run writes no row. A run that stops at --limit before the end says so.
-  - --limit caps asset rows examined (assetLocationFolderKeys, fileVersionHistoryBackfill, assetLocationIndex; a limited index run never
-    writes the completion marker), trigger rows examined (orphanedTriggers), is forwarded as the reindexer's
-    limit (vectorBackfill), caps rows listed per section (systemPipelineRetirement), and caps V1 rows examined
-    per table (commentSubscriptionKeys).
+  - --limit (at least 1) caps asset rows examined (assetLocationFolderKeys, fileVersionHistoryBackfill,
+    assetLocationIndex; a limited index run never writes the completion marker), trigger rows examined
+    (orphanedTriggers), is forwarded as the reindexer's limit (vectorBackfill), caps rows listed per section
+    (systemPipelineRetirement), and caps V1 rows examined per table (commentSubscriptionKeys).
   - commentSubscriptionKeys is required after the v2.7 deploy on a deployment with comments or subscriptions,
     and runs first under --steps all: until it runs, existing comments do not show and existing subscriptions
     read as not subscribed (change e-mails keep arriving: they use each asset's topic). Run it right after the
@@ -3703,8 +3715,8 @@ Notes:
                         help='Run for real. Without it the migration is a dry run that reports what '
                              'would change and deletes or launches nothing. The config\'s dry_run '
                              'must also be false (the shipped config sets it true).')
-    parser.add_argument('--limit', type=int,
-                        help='Cap on rows examined / files enqueued (testing)')
+    parser.add_argument('--limit', type=_positive_int,
+                        help='Cap on rows examined / files enqueued, at least 1 (testing)')
     parser.add_argument('--resume', action='store_true',
                         help='assetLocationFolderKeys, assetLocationFileToFolder, fileVersionHistoryBackfill and '
                              'commentSubscriptionKeys: '

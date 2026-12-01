@@ -391,30 +391,64 @@ STOPPED_AT_LIMIT = 'stopped-at-limit'
 
 
 def _write_checkpoint(path: str, asset_table: str, start_key: Optional[Dict], counts: Dict[str, int],
-                      report_path: str, stopped_at_limit: bool = False) -> None:
-    """Save the scan position: the key of the last asset processed (or the page's LastEvaluatedKey), the counts so
-    far and the report, through a temporary file, so a stopped write never leaves half a checkpoint."""
+                      report_path: str, report_offset: int, last_line: Optional[str],
+                      stopped_at_limit: bool = False) -> None:
+    """Save the scan position: the key of the last asset processed (None once the scan is done), the counts so far,
+    the report, the report's size once that asset's line is in it and that line, through a temporary file, so a
+    stopped write never leaves half a checkpoint."""
     temp = path + '.tmp'
     with open(temp, 'w', encoding='utf-8') as f:
         json.dump({'assetTable': asset_table, 'startKey': start_key,
                    'counts': {k: counts[k] for k in COUNTERS}, 'report': report_path,
+                   'reportOffset': report_offset, 'lastLine': last_line,
                    'stoppedAtLimit': stopped_at_limit}, f)
     os.replace(temp, path)
+
+
+def _settle_report(report_path: str, report_offset: int, last_line: str) -> None:
+    """Make a resumed run's report agree with its checkpoint. The checkpoint is saved before the asset's report line
+    is written, so a run that stopped between the two, or while writing the line, left the report short of the
+    saved size: the partial line is cut and the saved line written. Lines past the saved size belong to no saved
+    asset and are cut."""
+    data = last_line.encode('utf-8')
+    size = os.path.getsize(report_path) if os.path.exists(report_path) else 0
+    if size == report_offset:
+        return
+    if size > report_offset:
+        logger.warning(f"{STEP}: {report_path} runs past the position the checkpoint saved; the lines after it are "
+                       "cut")
+        os.truncate(report_path, report_offset)
+        return
+    start = report_offset - len(data)
+    if size < start:
+        logger.warning(f"{STEP}: {report_path} is shorter than the position the checkpoint saved; earlier lines are "
+                       "missing from it")
+        start = size
+    if size > start:
+        os.truncate(report_path, start)
+    with open(report_path, 'ab') as f:
+        f.write(data)
+    logger.info(f"{STEP}: the last run stopped before the report line of the last asset it saved was written; "
+                "that line is written now")
 
 
 def run_backfill(dynamodb_client, s3_client, cfg: Dict, dry_run: bool, resume: bool = False,
                  limit: Optional[int] = None) -> Dict[str, int]:
     """Scan the asset table page by page and record each asset's missing rows.
 
-    The scan position is saved after each asset, once its report line is written: the asset's key, the counts so
-    far and the report. ``resume`` continues after the last asset saved, appends to that run's report and keeps
-    its counts, so each asset is reported once and the counts are the whole scan's (D7). ``limit`` caps the assets
-    this run scans; a run that stops there before the scan's end says so (``STOPPED_AT_LIMIT``) and keeps its
-    position for ``--resume``. ``RESUMED_ASSETS`` is the number of assets the run it resumed had scanned."""
+    The scan position is saved after each asset, before its report line is written: the asset's key, the counts
+    so far, the report, and the report's size with that line and the line itself. ``resume`` continues after the
+    last asset saved, first writing its line again if the run stopped before that line was in the report, appends
+    to that run's report and keeps its counts, so each asset is reported once and the counts are the whole scan's
+    (D7, L-B1). An asset the run stopped in the middle of is processed again; the rows it had written by then are
+    counted as already recorded. ``limit`` caps the assets this run scans; a run that stops there before the
+    scan's end says so (``STOPPED_AT_LIMIT``) and keeps its position for ``--resume``. ``RESUMED_ASSETS`` is the
+    number of assets the run it resumed had scanned."""
     checkpoint_path, report_path = _files(cfg['output_dir'], dry_run)
     counts = {name: 0 for name in COUNTERS}
     start_key = None
     resumed_assets = 0
+    last_line = None
     if resume and os.path.exists(checkpoint_path):
         with open(checkpoint_path, 'r', encoding='utf-8') as f:
             saved = json.load(f)
@@ -423,6 +457,9 @@ def run_backfill(dynamodb_client, s3_client, cfg: Dict, dry_run: bool, resume: b
             counts.update({k: int(v) for k, v in (saved.get('counts') or {}).items() if k in counts})
             report_path = saved.get('report') or report_path
             resumed_assets = counts['assets-scanned']
+            last_line = saved.get('lastLine')
+            if last_line and saved.get('reportOffset') is not None:
+                _settle_report(report_path, int(saved['reportOffset']), last_line)
             logger.info(f"{STEP}: resuming after {resumed_assets} assets, from the position saved in "
                         f"{checkpoint_path}")
         else:
@@ -434,7 +471,8 @@ def run_backfill(dynamodb_client, s3_client, cfg: Dict, dry_run: bool, resume: b
         kwargs['ExclusiveStartKey'] = start_key
     scanned_this_run = 0
     stopped = False
-    with open(report_path, 'a', encoding='utf-8') as report:
+    report_offset = os.path.getsize(report_path) if os.path.exists(report_path) else 0
+    with open(report_path, 'ab') as report:
         while not stopped:
             page = dynamodb_client.scan(**kwargs)
             for row in page.get('Items', []):
@@ -453,20 +491,27 @@ def run_backfill(dynamodb_client, s3_client, cfg: Dict, dry_run: bool, resume: b
                             'assetId': file_to_folder._s(row, 'assetId'), 'outcome': 'errors',
                             'error': file_to_folder._error_code(e)}
                     logger.error(f"{STEP}: {line['databaseId']}/{line['assetId']} could not be read: {line['error']}")
-                report.write(json.dumps(line) + '\n')
-                report.flush()
+                # The checkpoint first, then the line: a run that stops between the two left the report short of
+                # the saved size, which --resume completes; the other order would report the asset twice (L-B1)
+                last_line = json.dumps(line) + '\n'
+                data = last_line.encode('utf-8')
+                report_offset += len(data)
                 start_key = {'databaseId': row['databaseId'], 'assetId': row['assetId']}
-                _write_checkpoint(checkpoint_path, cfg['asset_storage_table_name'], start_key, counts, report_path)
+                _write_checkpoint(checkpoint_path, cfg['asset_storage_table_name'], start_key, counts, report_path,
+                                  report_offset, last_line)
+                report.write(data)
+                report.flush()
             if stopped:
                 break
             next_key = page.get('LastEvaluatedKey')
             if not next_key:
-                _write_checkpoint(checkpoint_path, cfg['asset_storage_table_name'], None, counts, report_path)
+                _write_checkpoint(checkpoint_path, cfg['asset_storage_table_name'], None, counts, report_path,
+                                  report_offset, last_line)
                 break
             kwargs['ExclusiveStartKey'] = next_key
     if stopped:
         _write_checkpoint(checkpoint_path, cfg['asset_storage_table_name'], start_key, counts, report_path,
-                          stopped_at_limit=True)
+                          report_offset, last_line, stopped_at_limit=True)
         logger.warning(f"{STEP}: stopped at --limit {limit} after {scanned_this_run} assets this run; the scan is not "
                        f"finished. Run it again with --resume to continue after the last asset processed.")
     logger.info(f"{STEP}: report {report_path}")
@@ -493,13 +538,16 @@ def summary_lines(counts: Dict[str, int], dry_run: bool) -> List[str]:
 
 
 def outcome(counts: Dict[str, int]) -> str:
-    """The run summary's outcome for the step: completed, failed, or stopped at --limit (with what to run next)."""
-    if exit_status(counts):
-        return f"failed (exit {exit_status(counts)})"
-    if counts.get(STOPPED_AT_LIMIT):
-        return (f"stopped at --limit after {counts['assets-scanned'] - counts.get(RESUMED_ASSETS, 0)} assets; "
-                "run it again with --resume to continue")
-    return "completed"
+    """The run summary's outcome for the step: completed, failed, stopped at --limit (with what to run next), or
+    failed and stopped at --limit, which says both."""
+    failed = f"failed (exit {exit_status(counts)})" if exit_status(counts) else None
+    if not counts.get(STOPPED_AT_LIMIT):
+        return failed or "completed"
+    stopped = (f"stopped at --limit after {counts['assets-scanned'] - counts.get(RESUMED_ASSETS, 0)} assets; "
+               "run it again with --resume to continue")
+    # A resumed run does not read the assets before its position again: the errors are retried by a run of the
+    # whole scan once it has finished
+    return f"{failed}; {stopped}, then once more to retry the errors" if failed else stopped
 
 
 def exit_status(counts: Dict[str, int]) -> int:
