@@ -185,3 +185,36 @@ describe("FileVersionsTable — a version the upgrade relocated (#1888 in-dev D2
         expect(screen.getByText("File Relocate (upgrade)")).toBeInTheDocument();
     });
 });
+
+describe("FileVersionsTable — versions written or deleted straight in Amazon S3 (#2151)", () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockCan.mockReturnValue(true);
+    });
+
+    it("labels a direct write and a direct delete marker as Direct S3", async () => {
+        renderTable([
+            version({
+                versionId: "dm-1",
+                isArchived: true,
+                size: 0,
+                etag: null,
+                changeSource: "direct",
+                changeUserId: undefined,
+                changeWorkflowId: undefined,
+                changeWorkflowExecutionId: undefined,
+            }),
+            version({
+                versionId: "v-direct",
+                isLatest: false,
+                changeSource: "direct",
+                changeUserId: undefined,
+                changeWorkflowId: undefined,
+                changeWorkflowExecutionId: undefined,
+            }),
+        ]);
+
+        expect(await screen.findAllByText("Direct S3")).toHaveLength(2);
+        expect(screen.queryByText("Unknown")).toBeNull();
+    });
+});

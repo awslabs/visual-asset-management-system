@@ -1,6 +1,7 @@
 # Copyright 2023 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+import collections
 import json
 import os
 import shutil
@@ -298,15 +299,89 @@ def extract_within_limits(archive, extractall, *args, **kwargs):
 FAILURE_CAUSE_MAX_LENGTH = 256
 
 
-def failure_cause(error) -> str:
+def failure_cause(error, gpu_out_of_memory=False) -> str:
     """The `SendTaskFailure` cause for a failed `main.py` run, within the length the peer pipelines use.
 
     Carries the exit status rather than the launched command: the command is the launcher source, which
-    would fill the whole cause and leave the status out of it.
+    would fill the whole cause and leave the status out of it. A run whose output reported a GPU
+    out-of-memory error says so, with the model and Gaussian cap it ran with. It names no stage:
+    reconstruction, background removal and object erasure also run on the GPU before training does.
     """
-    cause = ("Pipeline execution failed with exit status "
-             f"{getattr(error, 'returncode', 'unknown')}")
+    status = getattr(error, 'returncode', 'unknown')
+    if gpu_out_of_memory:
+        cause = (f"The GPU ran out of memory (exit status {status}, model "
+                 f"{os.environ.get('MODEL', 'splatfacto')}, NUM_GAUSSIANS "
+                 f"{os.environ.get('NUM_GAUSSIANS', 'unset')}). Lower NUM_GAUSSIANS (splatfacto-mcmc), "
+                 f"use fewer or smaller images, or a GPU with more memory.")
+    else:
+        cause = f"Pipeline execution failed with exit status {status}"
     return cause[:FAILURE_CAUSE_MAX_LENGTH]
+
+
+# What PyTorch and CUDA print when a GPU allocation fails. Every GPU stage runs under `main.py`, so its
+# output reaches this process through `_run_streaming`.
+GPU_OUT_OF_MEMORY_MARKERS = ("CUDA out of memory", "torch.OutOfMemoryError", "CUDA error: out of memory")
+
+# Enough lines to carry a Python traceback plus the output that preceded it. Bounded because a job that
+# prints a progress line per step would otherwise grow this process's memory for the whole run, and the
+# failure message needs the END of the output, not all of it.
+_TAIL_LINES = 80
+# A single line can be arbitrarily long (a full command echo, a serialized tensor shape), so the line
+# bound above is only a real memory bound with a per-line one beside it.
+_TAIL_LINE_CHARS = 2000
+
+
+def _run_streaming(cmd, env=None, cwd=None, tail_lines=_TAIL_LINES):
+    """Run `cmd`, streaming its output onward while keeping a bounded copy of the tail.
+
+    Returns `(returncode, tail_text, gpu_out_of_memory)`.
+
+    The helper the NVIDIA inference containers carry (`backendPipelines/CLAUDE.md`, "Capturing a Child
+    Process's Output"), with one addition: `gpu_out_of_memory` is True when any line of the output
+    carried one of GPU_OUT_OF_MEMORY_MARKERS. Every line is checked, because the error can be followed
+    by more output than the tail holds.
+
+    One pipe, drained incrementally as the child writes, which keeps the live log and still leaves this
+    process holding the tail. Reading before waiting is what keeps a full pipe buffer from blocking the
+    child. stderr is merged into stdout because with two pipes and a single reader the unread pipe is
+    exactly the one that fills.
+    """
+    tail = collections.deque(maxlen=tail_lines)
+    gpu_out_of_memory = False
+    proc = subprocess.Popen(  # nosemgrep: dangerous-subprocess-use-audit
+        cmd, env=env, cwd=cwd,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    )  # nosemgrep: dangerous-subprocess-use-audit
+    try:
+        for raw in iter(lambda: proc.stdout.readline(), b""):
+            # errors="replace": container output can carry non-UTF-8 bytes, and a decode error must not
+            # abort a run whose real work already succeeded.
+            line = raw.decode("utf-8", "replace").rstrip("\r\n")
+            # Forwarded to this process's stdout so CloudWatch still receives the child's output.
+            print(line, flush=True)
+            if line.strip():
+                tail.append(line[:_TAIL_LINE_CHARS])
+            if not gpu_out_of_memory and any(marker in line for marker in GPU_OUT_OF_MEMORY_MARKERS):
+                gpu_out_of_memory = True
+    finally:
+        if proc.stdout:
+            proc.stdout.close()
+        proc.wait()
+    return proc.returncode, "\n".join(tail), gpu_out_of_memory
+
+
+def gaussian_cap_cause(value):
+    """Why a NUM_GAUSSIANS setting cannot cap training, or None when it can or is not set.
+
+    `main.py` reads the value with `int()` only when training starts, after camera reconstruction, so a
+    value it cannot read is refused before the run starts instead.
+    """
+    if value is None:
+        return None
+    text = str(value).strip()
+    if text.isascii() and text.isdigit() and int(text) > 0:
+        return None
+    return f"NUM_GAUSSIANS must be a positive whole number of Gaussians, not {text[:40]!r}"
 
 
 # `main.py` extracts the input archive through `zipfile.ZipFile.extractall`, at more than one site and
@@ -553,6 +628,18 @@ def main():
 
     # Set config parameters from metadata and parameters (metadata takes priority)
     set_config_parameters(input_parameters_obj, metadata_config)
+
+    # A Gaussian cap main.py cannot read would otherwise fail the run only after camera reconstruction.
+    gaussian_cap_failure = gaussian_cap_cause(os.environ.get('NUM_GAUSSIANS'))
+    if gaussian_cap_failure:
+        print(gaussian_cap_failure)
+        if pipeline_def.get('externalSfnTaskToken'):
+            sfn_client = boto3.client('stepfunctions', region_name=os.environ['AWS_REGION'],
+                                      config=retry_config)
+            sfn_client.send_task_failure(taskToken=pipeline_def['externalSfnTaskToken'],
+                                         error='Pipeline Failure',
+                                         cause=gaussian_cap_failure[:FAILURE_CAUSE_MAX_LENGTH])
+        sys.exit(1)
     
     # Extract the input file information from the first stage
     if not pipeline_def.get('stages') or len(pipeline_def['stages']) == 0:
@@ -641,14 +728,15 @@ def main():
     env['PYTHONPATH'] = '/opt/ml/code'
     
     # Call the existing main.py from the directory, under the archive extraction limits
+    gpu_out_of_memory = False
     try:
         print("Starting main.py with real-time output...")
         launcher = _GUARDED_MAIN_LAUNCHER.format(
             entry_path=os.path.abspath(__file__), script_path='main.py')
-        result = subprocess.run([sys.executable, '-c', launcher], # nosemgrep: dangerous-subprocess-use-audit
-                              cwd='/opt/ml/code',
-                              env=env,
-                              check=True)
+        returncode, _, gpu_out_of_memory = _run_streaming([sys.executable, '-c', launcher],
+                                                          env=env, cwd='/opt/ml/code')
+        if returncode != 0:
+            raise subprocess.CalledProcessError(returncode, 'main.py')
         print("Pipeline completed successfully")
 
         # A zero exit status does not mean the run uploaded anything (see missing_output_cause)
@@ -692,7 +780,7 @@ def main():
             sfn_client.send_task_failure(
                 taskToken=task_token,
                 error='Pipeline Failure',
-                cause=failure_cause(e)
+                cause=failure_cause(e, gpu_out_of_memory)
             )
             print("Failure callback sent")
         

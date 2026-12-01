@@ -27,14 +27,8 @@ from common.eventLogSummary import event_log_summary
 from common.s3MetadataKeys import (
     VAMS_CHANGE_SOURCE_METADATA_KEY,
     VAMS_CHANGE_SOURCE_RELOCATION_VALUES,
-    VAMS_CHANGE_USER_ID_METADATA_KEY,
-    VAMS_CHANGE_WORKFLOW_ID_METADATA_KEY,
-    VAMS_CHANGE_WORKFLOW_EXECUTION_ID_METADATA_KEY,
-    VAMS_CHANGE_ASSET_ID_FROM_METADATA_KEY,
-    VAMS_CHANGE_DATABASE_ID_FROM_METADATA_KEY,
-    VAMS_CHANGE_ASSET_FILE_PATH_FROM_METADATA_KEY,
-    VAMS_CHANGE_ASSET_FILE_VERSION_FROM_METADATA_KEY,
     VAMS_CHANGE_SOURCE_DIRECT,
+    change_fields_from_metadata,
     normalize_history_file_path,
 )
 from common.s3PathPatterns import (
@@ -2201,7 +2195,8 @@ def build_history_record(database_id, asset_id, relative_file_path, version_id,
     `skipped`) with `vamsTagsReason` when a tag was skipped or left off. Each is written only when
     known; a registration with `tagSyncedObjects` off records no `vamsTags`.
     """
-    change_source = s3_metadata.get(VAMS_CHANGE_SOURCE_METADATA_KEY) or VAMS_CHANGE_SOURCE_DIRECT
+    change_fields = change_fields_from_metadata(s3_metadata)
+    change_source = change_fields["changeSource"]
     relative_file_path = normalize_history_file_path(relative_file_path)
     record = {
         "databaseId:assetId:filePath": f"{database_id}:{asset_id}:{relative_file_path}",
@@ -2224,20 +2219,7 @@ def build_history_record(database_id, asset_id, relative_file_path, version_id,
         record["vamsTags"] = vams_tags.status
         if vams_tags.reason:
             record["vamsTagsReason"] = vams_tags.reason
-    if change_source != VAMS_CHANGE_SOURCE_DIRECT:
-        col_map = {
-            VAMS_CHANGE_USER_ID_METADATA_KEY: "changeUserId",
-            VAMS_CHANGE_WORKFLOW_ID_METADATA_KEY: "changeWorkflowId",
-            VAMS_CHANGE_WORKFLOW_EXECUTION_ID_METADATA_KEY: "changeWorkflowExecutionId",
-            VAMS_CHANGE_ASSET_ID_FROM_METADATA_KEY: "changeAssetIdFrom",
-            VAMS_CHANGE_DATABASE_ID_FROM_METADATA_KEY: "changeDatabaseIdFrom",
-            VAMS_CHANGE_ASSET_FILE_PATH_FROM_METADATA_KEY: "changeAssetFilePathFrom",
-            VAMS_CHANGE_ASSET_FILE_VERSION_FROM_METADATA_KEY: "changeAssetFileVersionFrom",
-        }
-        for meta_key, col in col_map.items():
-            val = s3_metadata.get(meta_key)
-            if val:
-                record[col] = val
+    record.update(change_fields)
     return record
 
 
@@ -2272,6 +2254,55 @@ def write_file_version_history(database_id, asset_id, relative_file_path, versio
         logger.exception(f"Failed writing file version history for {asset_id}/{relative_file_path}: {e}")
 
 
+def build_delete_marker_history_record(database_id, asset_id, relative_file_path, marker_version_id,
+                                       event_time=None, resolved_by=None):
+    """The change-history row of a delete marker made straight in Amazon S3: change source direct, no provenance
+    (a marker carries no metadata). Keyed like every row, by the file's path and the marker's version id."""
+    relative_file_path = normalize_history_file_path(relative_file_path)
+    record = {
+        "databaseId:assetId:filePath": f"{database_id}:{asset_id}:{relative_file_path}",
+        "versionId": marker_version_id,
+        "databaseId:assetId": f"{database_id}:{asset_id}",
+        "databaseId": database_id,
+        "assetId": asset_id,
+        "filePath": relative_file_path,
+        "changeSource": VAMS_CHANGE_SOURCE_DIRECT,
+        "recordCreated": utc_now().isoformat() + "Z",
+        "s3LastModified": str(event_time or ""),
+    }
+    if resolved_by:
+        record["resolvedBy"] = resolved_by
+    return record
+
+
+def write_direct_delete_marker_history(database_id, asset_id, relative_file_path, marker_version_id,
+                                       event_time=None, resolved_by=None) -> bool:
+    """Record a delete marker as a direct change (#2151), only when no row has the marker yet: a conditional put
+    (attribute_not_exists), so the row VAMS writes for a marker it made (fileArchive, assetArchive, fileMove,
+    fileRename) is never replaced, and VAMS's own write, which replaces any row, wins when it lands after this one.
+    A delete by version id removes a version rather than adding one and is not recorded here: VAMS deletes
+    versions by id itself (permanent deletes, unarchives, rolled-back uploads) and writes no row for them, so
+    the event cannot say who made it. Best-effort: returns whether a row was written and never raises."""
+    if not asset_file_version_history_table or not marker_version_id or marker_version_id == "null":
+        return False
+    try:
+        asset_file_version_history_table.put_item(
+            Item=build_delete_marker_history_record(database_id, asset_id, relative_file_path, marker_version_id,
+                                                    event_time=event_time, resolved_by=resolved_by),
+            ConditionExpression="attribute_not_exists(versionId)",
+        )
+        return True
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            logger.info(f"Delete marker {marker_version_id} of {asset_id}/{relative_file_path} already has a "
+                        "history row; kept")
+            return False
+        logger.exception(f"Failed writing delete marker history for {asset_id}/{relative_file_path}: {e}")
+    except Exception as e:
+        logger.exception(f"Failed writing delete marker history for {asset_id}/{relative_file_path}: {e}")
+    return False
+
+
 #######################
 # Folder import
 #######################
@@ -2288,6 +2319,11 @@ def write_file_version_history(database_id, asset_id, relative_file_path, versio
 # message starts no further message), so a chain is two invocations long, plus one per continuation.
 IMPORT_RECORD_FIELD = "vamsImport"
 IMPORT_REQUEST_FIELD = "vamsImportRequest"
+# Every version and delete marker of an imported key gets its change-history row (#2151); the current version
+# alone is tagged and forwarded to the indexers, as before. An older version or a marker is queued with this field.
+IMPORT_HISTORY_ONLY_FIELD = "vamsImportHistoryOnly"
+IMPORT_HISTORY_ONLY_VERSION = "version"
+IMPORT_HISTORY_ONLY_DELETE_MARKER = "deleteMarker"
 IMPORT_RECORDS_PER_MESSAGE = 200
 IMPORT_LIST_PAGE_SIZE = 1000
 IMPORT_LIST_TIME_RESERVE_MS = 120_000
@@ -2320,10 +2356,12 @@ def import_owner_of(database_id: str, asset_id: str, bucket_id: str) -> Dict[str
     return {"databaseId": database_id, "assetId": asset_id, "bucketId": bucket_id}
 
 
-def import_record(bucket_name: str, entry: Dict, owner: Dict[str, str]) -> Dict:
-    """An ObjectCreated record for one listed object version, keyed as S3 notifications encode keys."""
+def import_record(bucket_name: str, entry: Dict, owner: Dict[str, str], history_only: Optional[str] = None) -> Dict:
+    """An ObjectCreated record for one listed object version, keyed as S3 notifications encode keys.
+    `history_only` (IMPORT_HISTORY_ONLY_VERSION or IMPORT_HISTORY_ONLY_DELETE_MARKER) marks an older version or a
+    delete marker of the key, which gets only its change-history row."""
     last_modified = entry.get("LastModified")
-    return {
+    record = {
         "eventVersion": "2.1",
         "eventSource": "aws:s3",
         "awsRegion": os.environ.get("AWS_REGION", ""),
@@ -2338,6 +2376,9 @@ def import_record(bucket_name: str, entry: Dict, owner: Dict[str, str]) -> Dict:
         },
         IMPORT_RECORD_FIELD: dict(owner),
     }
+    if history_only:
+        record[IMPORT_HISTORY_ONLY_FIELD] = history_only
+    return record
 
 
 def _send_to_own_queue(body: Dict) -> None:
@@ -2379,8 +2420,9 @@ def held_by_nested(nested: NestedLocations, location: str, object_key: str) -> b
 
 def import_folder(bucket_name: str, location: str, owner: Dict[str, str], prefix: str,
                   key_marker: Optional[str] = None, version_id_marker: Optional[str] = None) -> int:
-    """Queue the current version of every object `location` holds (folder markers and VAMS system
-    folders left out) for processing as `owner`'s files. Returns the number queued.
+    """Queue every version and delete marker of every object `location` holds (folder markers and VAMS
+    system folders left out) for processing as `owner`'s files: the current version as an imported file,
+    each older version and marker for its change-history row only (#2151). Returns the number queued.
 
     Before the location index is ready, the keys held by the stored locations of the registration's
     other live assets inside `location` are left out (`nested_locations`, read once per listing); once
@@ -2396,12 +2438,15 @@ def import_folder(bucket_name: str, location: str, owner: Dict[str, str], prefix
     queued, page = 0, []
     while True:
         response = s3_client.list_object_versions(**kwargs)
-        for entry in response.get("Versions", []):
+        entries = ([(entry, None if entry.get("IsLatest") else IMPORT_HISTORY_ONLY_VERSION)
+                    for entry in response.get("Versions", [])]
+                   + [(entry, IMPORT_HISTORY_ONLY_DELETE_MARKER) for entry in response.get("DeleteMarkers", [])])
+        for entry, history_only in entries:
             key = entry.get("Key", "")
-            if (not entry.get("IsLatest") or key.endswith("/") or not contains(location, key)
+            if (key.endswith("/") or not contains(location, key)
                     or _is_system_key(key, prefix) or held_by_nested(nested, location, key)):
                 continue
-            page.append(import_record(bucket_name, entry, owner))
+            page.append(import_record(bucket_name, entry, owner, history_only=history_only))
             if len(page) >= IMPORT_RECORDS_PER_MESSAGE:
                 _send_import_page(page)
                 queued, page = queued + len(page), []
@@ -2544,6 +2589,34 @@ def imported_key_held_elsewhere(bucket_name: str, object_key: str, location: str
         nested, location, object_key) else None
 
 
+def import_version_history(record: Dict, bucket_name: str, object_key: str, database_id_value: str,
+                           asset_id: str, relative_path: str, history_only: str) -> Tuple[bool, bool, str]:
+    """The change-history row of an older version or a delete marker of an imported key (#2151): a version's
+    from its own metadata (direct when it has none), a marker's as direct. Nothing else is done for it: no
+    tag, no indexer record, no event. A version the ledger already has is skipped."""
+    version_id = (record["s3"].get("object") or {}).get("versionId") or "null"
+    if version_already_synced(database_id_value, asset_id, relative_path, version_id):
+        return True, False, f"Version {version_id} of {object_key} is already synced"
+    if history_only == IMPORT_HISTORY_ONLY_DELETE_MARKER:
+        write_direct_delete_marker_history(database_id_value, asset_id, relative_path, version_id,
+                                           record.get("eventTime"), resolved_by=RESOLVED_BY_IMPORT)
+        return True, False, f"Recorded delete marker {version_id} of {object_key}"
+    # By version id, "null" included: an older null version is not the key's current version (#2151)
+    head_kwargs = {"Bucket": bucket_name, "Key": object_key, "VersionId": version_id}
+    try:
+        head = s3_client.head_object(**head_kwargs)
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") in ("404", "NoSuchKey", "NoSuchVersion", "405"):
+            return True, False, f"Imported version {version_id} of {object_key} no longer exists"
+        raise
+    last_modified = head.get("LastModified")
+    write_file_version_history(database_id_value, asset_id, relative_path, head.get("VersionId") or version_id,
+                               head.get("Metadata", {}) or {}, last_modified.isoformat() if last_modified else "",
+                               etag=head.get("ETag"), size=head.get("ContentLength"),
+                               resolved_by=RESOLVED_BY_IMPORT)
+    return True, False, f"Recorded version {version_id} of {object_key}"
+
+
 def process_imported_record(record: Dict, bucket_name: str, object_key: str, prefix: str, owner: Dict,
                             binding_out: Optional[Dict], bucket_id: str = "",
                             receive_count: Optional[int] = None,
@@ -2572,6 +2645,10 @@ def process_imported_record(record: Dict, bucket_name: str, object_key: str, pre
     if holder:
         logger.info(f"{object_key} is held by {holder}, not by the importing asset {asset_id}; not imported")
         return True, False, f"{object_key} is held by another asset; not imported"
+    history_only = record.get(IMPORT_HISTORY_ONLY_FIELD)
+    if history_only:
+        return import_version_history(record, bucket_name, object_key, database_id_value, asset_id,
+                                      relative_path, history_only)
     event_version_id = (record["s3"].get("object") or {}).get("versionId")
     head_kwargs = {"Bucket": bucket_name, "Key": object_key}
     if event_version_id and event_version_id != "null":
@@ -3712,6 +3789,15 @@ def lambda_handler_deleted(event, context):
                     if relative_path is not None:
                         bindings[record_identity(record)] = build_binding(
                             live_database_id, owner_asset_id, owner_bucket_id, relative_path, resolved_by)
+
+                    # A delete marker is a version of the file the version list shows: one made straight in
+                    # Amazon S3 is recorded as a direct change; a marker VAMS made keeps the row VAMS wrote (#2151)
+                    marker_version_id = (record['s3'].get('object') or {}).get('versionId')
+                    if (relative_path is not None and marker_version_id
+                            and str(record.get('eventName') or '') == 'ObjectRemoved:DeleteMarkerCreated'):
+                        write_direct_delete_marker_history(live_database_id, owner_asset_id, relative_path,
+                                                           marker_version_id, record.get('eventTime'),
+                                                           resolved_by=resolved_by)
 
                     # Update asset type based on remaining files (a live asset only)
                     if asset_is_live:

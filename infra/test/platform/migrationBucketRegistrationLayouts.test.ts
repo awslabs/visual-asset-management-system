@@ -176,7 +176,7 @@ describe("the main script runs the step", () => {
             /run_bucket_registration_layouts and not location_keys_unfinished/
         );
         // A real run is confirmed against the account.
-        expect(main).toMatch(/or run_bucket_registration_layouts,/);
+        expect(main).toMatch(/\bor run_bucket_registration_layouts\b[^\n]*,\n/);
     });
 
     it("as a dry run by default", () => {

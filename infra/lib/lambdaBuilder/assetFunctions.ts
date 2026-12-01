@@ -323,6 +323,10 @@ export function buildUploadFileFunction(
     storageResources.s3.assetAuxiliaryBucket.grantReadWrite(fun);
     storageResources.dynamo.assetStorageTable.grantReadWriteData(fun);
     storageResources.dynamo.assetUploadsStorageTable.grantReadWriteData(fun);
+    // Records the change source of the delete marker a workflow output leaves on a replaced preview file (#2151): one
+    // PutItem per marker; the table's customer managed key permissions come from
+    // kmsKeyLambdaPermissionAddToResourcePolicy.
+    storageResources.dynamo.assetFileVersionHistoryStorageTable.grant(fun, "dynamodb:PutItem");
     sendEmailFunction.grantInvoke(fun);
 
     grantReadWritePermissionsToAllAssetBuckets(fun);

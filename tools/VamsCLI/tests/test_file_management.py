@@ -1142,6 +1142,53 @@ class TestFileInfoCommand:
             assert result.output.count('Relocated By: fileRelocate') == 2
             assert 'Change Source: upload' in result.output
 
+    def test_info_prints_the_source_of_every_version_and_delete_marker(self, cli_runner, file_command_mocks):
+        """Test file info prints a change source for an archived file, its marker and each version (#2151)."""
+        with file_command_mocks as mocks:
+            mocks['api_client'].get_file_info.return_value = {
+                'fileName': 'scan.e57',
+                'relativePath': '/scan.e57',
+                'isFolder': False,
+                'isArchived': True,
+                'changeSource': 'direct',
+                'versions': [
+                    {'versionId': 'dm1', 'isLatest': True, 'isArchived': True, 'lastModified': '2026-11-30T10:03:00Z',
+                     'size': 0, 'changeSource': 'direct'},
+                    {'versionId': 'v2', 'isLatest': False, 'lastModified': '2026-11-30T10:02:00Z', 'size': 20,
+                     'changeSource': 'direct'},
+                    {'versionId': 'v1', 'isLatest': False, 'lastModified': '2026-11-30T10:01:00Z', 'size': 10,
+                     'changeSource': 'upload', 'changeUserId': 'alice'},
+                ]
+            }
+
+            result = cli_runner.invoke(cli, [
+                'file', 'info', '-d', 'test-db', '-a', 'test-asset', '-p', '/scan.e57', '--include-versions'
+            ])
+
+            assert result.exit_code == 0
+            # The file's current version (its marker), the marker's row and the direct overwrite
+            assert result.output.count('Change Source: direct') == 3
+            assert 'Change Source: upload' in result.output
+
+    def test_list_prints_direct_for_a_direct_write_and_an_archived_file(self, cli_runner, file_command_mocks):
+        """Test file list prints the direct change source of a direct write and of a direct delete (#2151)."""
+        with file_command_mocks as mocks:
+            mocks['api_client'].list_asset_files.return_value = {
+                'items': [
+                    {'fileName': 'a.bin', 'relativePath': '/a.bin', 'isFolder': False, 'size': 3,
+                     'isArchived': False, 'changeSource': 'direct'},
+                    {'fileName': 'b.bin', 'relativePath': '/b.bin', 'isFolder': False, 'size': 3,
+                     'isArchived': True, 'changeSource': 'direct'},
+                ]
+            }
+
+            result = cli_runner.invoke(cli, ['file', 'list', '-d', 'test-db', '-a', 'test-asset',
+                                             '--include-archived'])
+
+            assert result.exit_code == 0
+            assert '/a.bin (3 bytes) [direct]' in result.output
+            assert '/b.bin (3 bytes) [direct] (archived)' in result.output
+
 
 class TestFileOperationCommands:
     """Test file operation commands (move, copy, archive, delete, etc.)."""
