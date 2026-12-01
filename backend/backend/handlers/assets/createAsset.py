@@ -949,9 +949,9 @@ def create_asset(request_model: CreateAssetRequestModel, claims_and_roles, s3Ext
 
         # On a `{databaseId}/{assetId}` registration the key names a folder inside the caller's database folder,
         # `{prefix}{databaseId}/`, never that folder itself, as the registration root is refused above (#1979).
-        # Checked before any S3 read and any ownership read, with one message, so the answer is the same whatever
-        # the bucket holds outside that folder. Bucket sync's own create (s3ExternalGenerated) places an asset of
-        # the fallback database at a folder that names a database that does not exist, and is not checked here.
+        # Checked here, before the S3 reads and the ownership checks below, with one message. Bucket sync's own
+        # create (s3ExternalGenerated) places an asset of the fallback database at a folder that names a database
+        # that does not exist, and is not checked here.
         if (names_database(bucketDetails) and not s3ExternalGenerated
                 and not existing_key_in_database_folder(s3_key, s3_bucket_prefix, databaseId)):
             logger.error(f"bucketExistingKey {s3_key} is not inside the folder of database {databaseId}")

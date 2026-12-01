@@ -7,8 +7,8 @@ caller's database folder (#1979).
 The registration keeps every asset of database D in `{prefix}D/`. A create in database `db-one` with a
 bucketExistingKey is accepted only for a folder strictly inside `{prefix}db-one/`. A key in another database's
 folder, another database's folder itself, `{prefix}db-one/` itself and every other key under the prefix answer
-one 400 message, before any Amazon S3 read and before the ownership check, so the answer is the same whatever
-the bucket holds there. An `{assetId}` registration keeps its rules. Bucket sync's own create
+one 400 message, before any Amazon S3 read and before the ownership check. An `{assetId}` registration keeps its
+rules. Bucket sync's own create
 (`s3ExternalGenerated`), which places an asset of the fallback database at a folder that names a database that
 does not exist, is not checked.
 """
@@ -147,13 +147,13 @@ class TestDatabaseFolderExistingKey:
             assert error is None, error
 
     @pytest.mark.parametrize("key_exists,folder_has_objects", [(True, True), (False, True), (False, False)])
-    def test_the_answer_does_not_depend_on_what_the_bucket_holds(self, key_exists, folder_has_objects):
+    def test_the_refusal_comes_before_the_s3_checks(self, key_exists, folder_has_objects):
         for existing_key in ("db-two/x/", "db-two/"):
             m, error = _create(existing_key, key_exists=key_exists, folder_has_objects=folder_has_objects)
             assert _refused(error), (existing_key, error)
             _assert_no_location_read(m)
 
-    def test_the_answer_does_not_depend_on_another_asset_owning_the_folder(self):
+    def test_the_refusal_comes_before_the_ownership_checks(self):
         m, error = _create("db-two/x/")
         assert _refused(error), error
         m.assert_existing_key_not_owned.assert_not_called()
