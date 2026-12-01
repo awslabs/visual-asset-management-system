@@ -10,8 +10,12 @@
 #
 # The allowlist stays the record. CI fails an entry whose reviewBy date has passed; grype has no such
 # date, so when an entry is removed or its package is updated, remove the matching rules here in the
-# same change. A rule stops matching when the package version in its lock changes, and the finding is
-# reported again until the rules are updated.
+# same change. A rule matches only the version it names: after a version change, any advisory the new
+# version still has is reported until rules for that version are added, and the old rules then match
+# nothing and are removed. A rule is added only for a Critical or High match that an allowlist entry
+# covers for the same package and project, in the form of the rules below. The CI job
+# python-dependency-audit runs .github/scripts/grype_ignore_check.py, which fails a rule that is not in
+# that form or whose reason cites an id with no allowlist entry for its package and project.
 #
 # Not suppressed: Medium and Low matches, every match in any other file, and any match the CI allowlist
 # does not cover. These rules are a maintainer-approved exception (owner decision, 2026-12-01) to the
