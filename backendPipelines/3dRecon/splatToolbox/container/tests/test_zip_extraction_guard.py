@@ -538,7 +538,7 @@ class TestGuardedLauncherIsWhatRunsMainPy:
     def test_the_entry_point_launches_main_py_through_the_guarded_launcher(self, main_module):
         source = _entry_point_source()
         assert "_GUARDED_MAIN_LAUNCHER.format(" in source
-        assert "run_streaming([sys.executable, '-c', launcher]" in source
+        assert "_run_streaming([sys.executable, '-c', launcher]" in source
         assert "[sys.executable, 'main.py']" not in source
 
     def test_the_launcher_routes_extraction_through_the_limits(self, main_module):

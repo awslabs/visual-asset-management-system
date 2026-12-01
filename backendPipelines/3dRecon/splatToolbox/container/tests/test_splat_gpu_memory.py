@@ -12,7 +12,6 @@ is capped by `NUM_GAUSSIANS`, a template tag. A run whose training still runs ou
 reports that as its failure cause instead of a bare exit status.
 """
 
-import io
 import json
 import os
 import re
@@ -80,32 +79,77 @@ class TestGaussianCapValidation:
 
 @pytest.mark.unit
 class TestGpuOutOfMemoryIsReported:
-    def _run(self, container_main, script):
-        out = io.BytesIO()
-        status, out_of_memory = container_main.run_streaming(
-            [sys.executable, "-c", script], cwd=os.getcwd(), env=dict(os.environ), out=out)
-        return status, out_of_memory, out.getvalue()
+    def _run(self, container_main, capsys, script):
+        status, tail, out_of_memory = container_main._run_streaming(
+            [sys.executable, "-c", script], env=dict(os.environ), cwd=os.getcwd())
+        return status, out_of_memory, tail, capsys.readouterr().out
 
-    def test_output_is_passed_through_and_an_out_of_memory_error_is_noticed(self, container_main):
+    def test_output_is_passed_through_and_an_out_of_memory_error_is_noticed(self, container_main, capsys):
         script = ("import sys\n"
                   "print('Step 13700: 109893 GSs pruned. Now having 8000128 GSs.', flush=True)\n"
                   "sys.stderr.write('torch.OutOfMemoryError: CUDA out of memory. Tried to allocate "
                   "1.43 GiB.\\n')\n"
                   "sys.exit(27)\n")
 
-        status, out_of_memory, output = self._run(container_main, script)
+        status, out_of_memory, tail, output = self._run(container_main, capsys, script)
 
         assert status == 27
         assert out_of_memory is True
-        assert b"Now having 8000128 GSs." in output
-        assert b"CUDA out of memory" in output
+        assert "Now having 8000128 GSs." in output
+        assert "CUDA out of memory" in output
+        assert tail.endswith("CUDA out of memory. Tried to allocate 1.43 GiB.")
 
-    def test_a_run_without_the_error_is_not_reported_as_one(self, container_main):
-        status, out_of_memory, output = self._run(
-            container_main, "import sys\nprint('Training finished')\nsys.exit(3)\n")
+    def test_a_run_without_the_error_is_not_reported_as_one(self, container_main, capsys):
+        status, out_of_memory, tail, output = self._run(
+            container_main, capsys, "import sys\nprint('Training finished')\nsys.exit(3)\n")
 
         assert (status, out_of_memory) == (3, False)
-        assert output == b"Training finished\n"
+        assert output == "Training finished\n"
+        assert tail == "Training finished"
+
+    def test_an_error_followed_by_more_output_than_the_tail_holds_is_still_noticed(
+            self, container_main, capsys):
+        script = ("print('torch.OutOfMemoryError: CUDA out of memory.', flush=True)\n"
+                  "for step in range(200):\n"
+                  "    print('cleanup line %d' % step, flush=True)\n")
+
+        status, out_of_memory, tail, _ = self._run(container_main, capsys, script)
+
+        assert (status, out_of_memory) == (0, True)
+        assert len(tail.splitlines()) == container_main._TAIL_LINES
+        assert "CUDA out of memory" not in tail
+
+    def test_output_that_is_not_utf8_is_forwarded_with_replacement(self, container_main, capsys):
+        script = "import sys\nsys.stdout.buffer.write(b'caf\\xe9 done\\n')\n"
+
+        status, out_of_memory, _, output = self._run(container_main, capsys, script)
+
+        assert (status, out_of_memory) == (0, False)
+        assert output == "caf\ufffd done\n"
+
+    def test_the_child_is_waited_for_when_forwarding_its_output_fails(self, container_main, monkeypatch):
+        started = []
+        real_popen = subprocess.Popen
+
+        def recording_popen(*args, **kwargs):
+            started.append(real_popen(*args, **kwargs))
+            return started[-1]
+
+        class _ForwardingFailed(Exception):
+            pass
+
+        def failing_print(*_args, **_kwargs):
+            raise _ForwardingFailed()
+
+        monkeypatch.setattr(container_main.subprocess, "Popen", recording_popen)
+        monkeypatch.setattr(container_main, "print", failing_print, raising=False)
+
+        with pytest.raises(_ForwardingFailed):
+            container_main._run_streaming([sys.executable, "-c", "print('first line', flush=True)"])
+
+        (child,) = started
+        assert child.returncode is not None
+        assert child.stdout.closed
 
     def test_the_failure_cause_names_gpu_memory_and_the_cap(self, container_main, monkeypatch):
         monkeypatch.setenv("MODEL", "splatfacto-mcmc")
@@ -130,5 +174,5 @@ class TestGpuOutOfMemoryIsReported:
         with open(os.path.join(container_dir, "__main__.py")) as f:
             source = f.read()
 
-        assert re.search(r"run_streaming\(\s*\[sys\.executable, '-c', launcher\]", source)
+        assert re.search(r"_run_streaming\(\s*\[sys\.executable, '-c', launcher\]", source)
         assert "failure_cause(e, gpu_out_of_memory)" in source

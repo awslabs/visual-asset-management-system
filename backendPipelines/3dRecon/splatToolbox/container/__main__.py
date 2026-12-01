@@ -1,6 +1,7 @@
 # Copyright 2023 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+import collections
 import json
 import os
 import shutil
@@ -317,29 +318,56 @@ def failure_cause(error, gpu_out_of_memory=False) -> str:
     return cause[:FAILURE_CAUSE_MAX_LENGTH]
 
 
-# What PyTorch and CUDA print when a GPU allocation fails. The training step runs under `main.py`, so
-# its output reaches the job log through the launcher's.
-GPU_OUT_OF_MEMORY_MARKERS = (b"CUDA out of memory", b"torch.OutOfMemoryError", b"CUDA error: out of memory")
+# What PyTorch and CUDA print when a GPU allocation fails. Every GPU stage runs under `main.py`, so its
+# output reaches this process through `_run_streaming`.
+GPU_OUT_OF_MEMORY_MARKERS = ("CUDA out of memory", "torch.OutOfMemoryError", "CUDA error: out of memory")
+
+# Enough lines to carry a Python traceback plus the output that preceded it. Bounded because a job that
+# prints a progress line per step would otherwise grow this process's memory for the whole run, and the
+# failure message needs the END of the output, not all of it.
+_TAIL_LINES = 80
+# A single line can be arbitrarily long (a full command echo, a serialized tensor shape), so the line
+# bound above is only a real memory bound with a per-line one beside it.
+_TAIL_LINE_CHARS = 2000
 
 
-def run_streaming(command, cwd, env, out=None) -> tuple:
-    """Run ``command`` with its output and errors copied to ``out`` line by line as they arrive.
+def _run_streaming(cmd, env=None, cwd=None, tail_lines=_TAIL_LINES):
+    """Run `cmd`, streaming its output onward while keeping a bounded copy of the tail.
 
-    Returns (exit status, whether a line reported a GPU out-of-memory error). Lines are copied as bytes,
-    so progress output and text in any encoding reach the job log unchanged.
+    Returns `(returncode, tail_text, gpu_out_of_memory)`.
+
+    The helper the NVIDIA inference containers carry (`backendPipelines/CLAUDE.md`, "Capturing a Child
+    Process's Output"), with one addition: `gpu_out_of_memory` is True when any line of the output
+    carried one of GPU_OUT_OF_MEMORY_MARKERS. Every line is checked, because the error can be followed
+    by more output than the tail holds.
+
+    One pipe, drained incrementally as the child writes, which keeps the live log and still leaves this
+    process holding the tail. Reading before waiting is what keeps a full pipe buffer from blocking the
+    child. stderr is merged into stdout because with two pipes and a single reader the unread pipe is
+    exactly the one that fills.
     """
-    out = out if out is not None else sys.stdout.buffer
-    sys.stdout.flush()
+    tail = collections.deque(maxlen=tail_lines)
     gpu_out_of_memory = False
-    process = subprocess.Popen(command, cwd=cwd, env=env,  # nosemgrep: dangerous-subprocess-use-audit
-                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    for line in process.stdout:
-        out.write(line)
-        out.flush()
-        if not gpu_out_of_memory and any(marker in line for marker in GPU_OUT_OF_MEMORY_MARKERS):
-            gpu_out_of_memory = True
-    process.stdout.close()
-    return process.wait(), gpu_out_of_memory
+    proc = subprocess.Popen(  # nosemgrep: dangerous-subprocess-use-audit
+        cmd, env=env, cwd=cwd,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    )  # nosemgrep: dangerous-subprocess-use-audit
+    try:
+        for raw in iter(lambda: proc.stdout.readline(), b""):
+            # errors="replace": container output can carry non-UTF-8 bytes, and a decode error must not
+            # abort a run whose real work already succeeded.
+            line = raw.decode("utf-8", "replace").rstrip("\r\n")
+            # Forwarded to this process's stdout so CloudWatch still receives the child's output.
+            print(line, flush=True)
+            if line.strip():
+                tail.append(line[:_TAIL_LINE_CHARS])
+            if not gpu_out_of_memory and any(marker in line for marker in GPU_OUT_OF_MEMORY_MARKERS):
+                gpu_out_of_memory = True
+    finally:
+        if proc.stdout:
+            proc.stdout.close()
+        proc.wait()
+    return proc.returncode, "\n".join(tail), gpu_out_of_memory
 
 
 def gaussian_cap_cause(value):
@@ -705,8 +733,8 @@ def main():
         print("Starting main.py with real-time output...")
         launcher = _GUARDED_MAIN_LAUNCHER.format(
             entry_path=os.path.abspath(__file__), script_path='main.py')
-        returncode, gpu_out_of_memory = run_streaming([sys.executable, '-c', launcher],
-                                                      cwd='/opt/ml/code', env=env)
+        returncode, _, gpu_out_of_memory = _run_streaming([sys.executable, '-c', launcher],
+                                                          env=env, cwd='/opt/ml/code')
         if returncode != 0:
             raise subprocess.CalledProcessError(returncode, 'main.py')
         print("Pipeline completed successfully")
