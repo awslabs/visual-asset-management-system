@@ -605,7 +605,7 @@ def main():
     if gaussian_cap_failure:
         print(gaussian_cap_failure)
         if pipeline_def.get('externalSfnTaskToken'):
-            sfn_client = boto3.client('stepfunctions', region_name=os.environ.get('AWS_REGION', 'us-east-1'),
+            sfn_client = boto3.client('stepfunctions', region_name=os.environ['AWS_REGION'],
                                       config=retry_config)
             sfn_client.send_task_failure(taskToken=pipeline_def['externalSfnTaskToken'],
                                          error='Pipeline Failure',
