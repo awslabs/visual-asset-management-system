@@ -590,7 +590,10 @@ describe("cross-Region S3 interface endpoint partition gate", () => {
                 .find((call) => /addCrossRegionS3Endpoints is false/.test(call));
             expect(message).toBeDefined();
             // Names the affected Lambdas, both fixes, and the dead-letter redrive (#2112).
-            expect(message).toMatch(/the search and vector indexing Lambdas run in the VPC/);
+            expect(message).toMatch(/the search and indexing Lambdas run in the VPC/);
+            // Only those Lambdas are in the VPC; uploads and downloads still work (#2162 review).
+            expect(message).toMatch(/indexing and search of those buckets fail/);
+            expect(message).not.toMatch(/uploads, downloads and indexing/);
             expect(message).toMatch(/turn app\.useGlobalVpc\.addCrossRegionS3Endpoints on/);
             expect(message).toMatch(
                 /redrive the file indexer and vector indexer dead-letter queues/
@@ -621,15 +624,65 @@ describe("cross-Region S3 interface endpoint partition gate", () => {
             expect(
                 warn.mock.calls.some(
                     (call) =>
-                        /the search and vector indexing Lambdas run in the VPC/.test(
-                            String(call[0])
-                        ) && /addCrossRegionS3Endpoints is false/.test(String(call[0]))
+                        /the search and indexing Lambdas run in the VPC/.test(String(call[0])) &&
+                        /indexing and search of those buckets fail/.test(String(call[0])) &&
+                        /addCrossRegionS3Endpoints is false/.test(String(call[0]))
                 )
             ).toBe(true);
         } finally {
             warn.mockRestore();
         }
     });
+
+    // Outside the commercial partition getConfig() rejects addCrossRegionS3Endpoints with a
+    // cross-Region bucket (the error above), so the warning must not offer it as a fix there:
+    // the only fix is the VPC's own path. Both VPC placements, both restricted partitions.
+    test.each(restrictedArms)(
+        "%s (%s) does not offer the flag as a fix, for useForAllLambdas and for search only",
+        (region, partition, bucketRegion, base) => {
+            const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+            try {
+                // The same shape as the config the preset helpers hand to their callbacks.
+                const arms: [string, (c: ReturnType<typeof makeDefaultConfig>) => void][] = [
+                    ["useForAllLambdas", (c) => (c.app.useGlobalVpc.useForAllLambdas = true)],
+                    [
+                        "search only",
+                        (c) => {
+                            c.app.useGlobalVpc.useForAllLambdas = false;
+                            // Both restricted templates ship a provisioned OpenSearch domain, so
+                            // their search and indexer Lambdas run in the VPC as it is.
+                        },
+                    ],
+                ];
+                for (const [label, extra] of arms) {
+                    warn.mockClear();
+                    const run = loadConfig(
+                        base(),
+                        region,
+                        withCrossRegionBucket(bucketRegion, partition, (c) => {
+                            c.app.useGlobalVpc.enabled = true;
+                            c.app.useGlobalVpc.addCrossRegionS3Endpoints = false;
+                            c.app.openSearch.useServerless.allowPublic = false;
+                            extra(c);
+                        })
+                    );
+                    expect(run).not.toThrow();
+                    const message = warn.mock.calls
+                        .map(String)
+                        .find((call) => /addCrossRegionS3Endpoints is false/.test(call));
+                    expect(message).toBeDefined();
+                    // The label prefixes the value so a failure names the arm that produced it.
+                    expect(`${label}: ${message}`).not.toMatch(
+                        /turn app\.useGlobalVpc\.addCrossRegionS3Endpoints on/
+                    );
+                    // It still names the fix that works there.
+                    expect(message).toMatch(/give the VPC its own path/);
+                }
+            } finally {
+                warn.mockRestore();
+            }
+        }
+    );
 
     // A private Serverless collection requires the VPC (config.ts rejects it otherwise), so the
     // control with no Lambda in the VPC is a public collection with useForAllLambdas false.
@@ -807,6 +860,19 @@ describe("ConfigBuilder mirror of the cross-Region S3 endpoint rules", () => {
         expect(rule?.severity).toBe("warning");
         expect(rule?.message).toMatch(
             /redrive the file indexer and vector indexer dead-letter queues/
+        );
+        // One message serves every partition and both placements. It must not tell a restricted
+        // partition to turn the flag on, which getConfig() rejects there, so the flag is offered
+        // only as the commercial-partition alternative to the VPC's own path.
+        expect(rule?.message).not.toMatch(
+            /To fix it, turn app\.useGlobalVpc\.addCrossRegionS3Endpoints on/
+        );
+        expect(rule?.message).toMatch(
+            /To fix it, give the VPC its own path to Amazon S3 in that Region; in the commercial partition, app\.useGlobalVpc\.addCrossRegionS3Endpoints can instead be turned on/
+        );
+        // With useForAllLambdas false only indexing and search fail (#2162 review).
+        expect(rule?.message).toMatch(
+            /indexing and search of that bucket fail \(and with app\.useGlobalVpc\.useForAllLambdas, its uploads and downloads too\)/
         );
     });
 

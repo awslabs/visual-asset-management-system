@@ -4406,16 +4406,28 @@ export function getConfig(app: cdk.App): Config {
                 config.env.region
             );
             // With useForAllLambdas every Lambda is affected and the message reads as it always
-            // has; otherwise only the search and indexing Lambdas are in the VPC, so it names them.
-            const affected = config.app.useGlobalVpc.useForAllLambdas
+            // has; otherwise only the search and indexing Lambdas are in the VPC, so it names them
+            // and only their failure.
+            const useForAllLambdas = config.app.useGlobalVpc.useForAllLambdas;
+            const affected = useForAllLambdas
                 ? "app.useGlobalVpc.useForAllLambdas is true and "
-                : "the search and vector indexing Lambdas run in the VPC (provisioned OpenSearch or a private OpenSearch Serverless collection) and ";
+                : "the search and indexing Lambdas run in the VPC (provisioned OpenSearch or a private OpenSearch Serverless collection) and ";
+            const impact = useForAllLambdas
+                ? "uploads, downloads and indexing of those buckets fail"
+                : "indexing and search of those buckets fail";
+            // getConfig() rejects addCrossRegionS3Endpoints outside the commercial partition when
+            // a cross-Region bucket is configured (the error above), so there the only fix is the
+            // VPC's own path, and the message must not offer the flag.
+            const fix =
+                config.env.partition === "aws"
+                    ? "turn app.useGlobalVpc.addCrossRegionS3Endpoints on, or give the VPC its own path to Amazon S3 in each of those Regions"
+                    : "give the VPC its own path (a NAT gateway, a proxy, or an interface endpoint created outside VAMS) to Amazon S3 in each of those Regions";
             console.warn(
                 `Configuration Warning: ${affected}app.useGlobalVpc.addCrossRegionS3Endpoints is false, but external asset buckets are configured in ${regions
                     .map((region) => `'${region}'`)
                     .join(
                         ", "
-                    )}. Lambdas in the VPC's isolated subnets have no route to Amazon S3 in another Region, so uploads, downloads and indexing of those buckets fail unless the VPC provides its own path (interface endpoint, NAT gateway or proxy) to Amazon S3 in each of those Regions. To fix it, turn app.useGlobalVpc.addCrossRegionS3Endpoints on, or give the VPC its own path to Amazon S3 in each of those Regions. If records from those buckets have already failed, redrive the file indexer and vector indexer dead-letter queues to their source queues after the path exists; records that used all their retries do not recover on their own.`
+                    )}. Lambdas in the VPC's isolated subnets have no route to Amazon S3 in another Region, so ${impact} unless the VPC provides its own path (interface endpoint, NAT gateway or proxy) to Amazon S3 in each of those Regions. To fix it, ${fix}. If records from those buckets have already failed, redrive the file indexer and vector indexer dead-letter queues to their source queues after the path exists; records that used all their retries do not recover on their own.`
             );
         }
     }
