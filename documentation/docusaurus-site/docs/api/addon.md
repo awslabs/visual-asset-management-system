@@ -24,11 +24,11 @@ The token is returned to the browser so the iframe can load Physna's hosted view
 
 #### Query parameters
 
-| Parameter      | Type   | Required | Description                                                     |
-| -------------- | ------ | -------- | --------------------------------------------------------------- |
-| `databaseId`   | string | Yes      | VAMS database ID the asset belongs to.                          |
-| `assetId`      | string | Yes      | VAMS asset ID.                                                  |
-| `relativePath` | string | Yes      | Relative path of the file within the asset, beginning with `/`. |
+| Parameter      | Type   | Required | Description                                                                                                                                                       |
+| -------------- | ------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `databaseId`   | string | Yes      | VAMS database ID the asset belongs to.                                                                                                                            |
+| `assetId`      | string | Yes      | VAMS asset ID.                                                                                                                                                    |
+| `relativePath` | string | Yes      | Relative path of the file within the asset, beginning with `/`. For an asset record with no stored location, the file's key `/{assetId}/{path}` is also accepted. |
 
 #### Responses
 

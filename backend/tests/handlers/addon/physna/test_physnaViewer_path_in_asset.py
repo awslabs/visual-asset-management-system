@@ -7,8 +7,9 @@ The Physna file sync registers a file at ``{databaseId}/{assetId}/{path in asset
 ``relative_path_in`` gives against the asset's stored location. The viewer route used to strip only a leading
 ``{assetId}/`` from the key the web viewer sent, so for an asset under a base prefix (``team1/asset-1/``) or on the
 ``{databaseId}/{assetId}`` layout (``db-one/asset-1/``) the lookup path kept the extra folders and matched no record.
-The route now reads the value against the stored location: the path in the asset the web viewer sends, and the
-full key a viewer sends when it could not read the location. For an asset at ``{assetId}/`` the strip stays.
+For an asset with a stored location the route now takes the value as the path in the asset, which the web viewer
+reads against the location and sends; a path that repeats the asset's own folders names that file. Only an asset
+record with no stored location keeps the earlier key form, whose leading ``/{assetId}`` is removed.
 """
 
 import json
@@ -59,54 +60,43 @@ def _lookup_path(asset_id, location, relative_path):
 
 @pytest.mark.unit
 class TestViewerLooksUpThePathInTheAsset:
-    @pytest.mark.parametrize("location,relative_path", [
-        # The path in the asset, as the web viewer sends it
-        ("team1/asset-1/", "/models/x.glb"),
-        ("db-one/asset-1/", "/models/x.glb"),
-        ("team1/db-one/asset-1/", "/models/x.glb"),
-        # The full key with its "/", as a viewer sends it when it could not read the location (the route
-        # requires the leading "/")
-        ("team1/asset-1/", "/team1/asset-1/models/x.glb"),
-        ("db-one/asset-1/", "/db-one/asset-1/models/x.glb"),
-        ("team1/db-one/asset-1/", "/team1/db-one/asset-1/models/x.glb"),
-    ])
-    def test_an_asset_not_at_the_bucket_root_is_looked_up_by_its_path_in_the_asset(self, location, relative_path):
-        assert _lookup_path("asset-1", location, relative_path) == "db-one/asset-1/models/x.glb"
-
-    def test_a_folder_named_like_the_asset_keeps_its_name(self):
-        assert _lookup_path("asset-1", "db-one/asset-1/", "/asset-1/x.glb") == "db-one/asset-1/asset-1/x.glb"
-        assert _lookup_path("asset-1", "team1/asset-1/", "/asset-1/x.glb") == "db-one/asset-1/asset-1/x.glb"
+    @pytest.mark.parametrize("location", ["team1/asset-1/", "db-one/asset-1/", "team1/db-one/asset-1/", "asset-1/"])
+    def test_the_path_in_the_asset_is_looked_up_as_sent(self, location):
+        assert _lookup_path("asset-1", location, "/models/x.glb") == "db-one/asset-1/models/x.glb"
 
     @pytest.mark.parametrize("location,relative_path,path", [
-        # A single-file asset: its own object and a file of its companion folder
-        ("team1/model.glb", "/model.glb", "db-one/asset-1/model.glb"),
-        ("team1/model.glb", "/team1/model.glb", "db-one/asset-1/model.glb"),
-        ("team1/model.glb", "/parts/p.glb", "db-one/asset-1/parts/p.glb"),
+        # A path in the asset that repeats the asset's own folders (key `{location}{path}`)
+        ("db-one/asset-1/", "/db-one/asset-1/x.glb", "db-one/asset-1/db-one/asset-1/x.glb"),
+        ("team1/asset-1/", "/team1/asset-1/x.glb", "db-one/asset-1/team1/asset-1/x.glb"),
+        # A folder named like the asset, also at the root of an {assetId} registration
+        ("asset-1/", "/asset-1/x.glb", "db-one/asset-1/asset-1/x.glb"),
+        ("db-one/asset-1/", "/asset-1/x.glb", "db-one/asset-1/asset-1/x.glb"),
     ])
-    def test_a_single_file_asset_is_looked_up_as_the_file_sync_registers_it(self, location, relative_path, path):
+    def test_a_path_that_repeats_the_asset_folders_names_that_file(self, location, relative_path, path):
         assert _lookup_path("asset-1", location, relative_path) == path
 
     @pytest.mark.parametrize("relative_path,path", [
-        # The full key form, which the web viewer sends for an asset at `{assetId}/`, and the path form
+        # A single-file asset: its own object (path `/{file name}`) and a file of its companion folder
+        ("/model.glb", "db-one/asset-1/model.glb"),
+        ("/parts/p.glb", "db-one/asset-1/parts/p.glb"),
+    ])
+    def test_a_single_file_asset_is_looked_up_as_the_file_sync_registers_it(self, relative_path, path):
+        assert _lookup_path("asset-1", "team1/model.glb", relative_path) == path
+
+    @pytest.mark.parametrize("relative_path,path", [
         ("/asset-1/models/x.glb", "db-one/asset-1/models/x.glb"),
         ("/models/x.glb", "db-one/asset-1/models/x.glb"),
-        # A folder named like the asset, in the full key form
-        ("/asset-1/asset-1/x.glb", "db-one/asset-1/asset-1/x.glb"),
     ])
-    def test_control_an_asset_at_the_root_keeps_the_strip(self, relative_path, path):
-        assert _lookup_path("asset-1", "asset-1/", relative_path) == path
-
-    def test_control_without_a_stored_location_the_strip_is_the_fallback(self):
-        assert _lookup_path("asset-1", None, "/asset-1/models/x.glb") == "db-one/asset-1/models/x.glb"
+    def test_control_a_record_without_a_stored_location_keeps_the_key_form(self, relative_path, path):
+        assert _lookup_path("asset-1", None, relative_path) == path
 
 
 @pytest.mark.unit
 class TestViewerPathInAsset:
     @pytest.mark.parametrize("relative_path,location,path", [
         ("/x.glb", "team1/asset-1/", "/x.glb"),
-        ("/team1/asset-1/x.glb", "team1/asset-1/", "/x.glb"),
-        ("/team1/asset-1/x.glb", "/team1/asset-1/", "/x.glb"),
-        ("/asset-1/x.glb", "asset-1/", "/x.glb"),
+        ("/team1/asset-1/x.glb", "team1/asset-1/", "/team1/asset-1/x.glb"),
+        ("/asset-1/x.glb", "asset-1/", "/asset-1/x.glb"),
         ("/asset-1/x.glb", "", "/x.glb"),
         ("/asset-1/x.glb", None, "/x.glb"),
     ])

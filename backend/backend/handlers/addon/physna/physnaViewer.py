@@ -44,7 +44,6 @@ import boto3
 from aws_lambda_powertools.utilities.typing import LambdaContext
 from botocore.config import Config as BotoConfig
 
-from common.assetLocations import normalize_location, relative_path_in
 from common.resourceNames import get_table_name, ResourceKeys
 from customLogging.logger import safeLogger
 from customLogging.auditLogging import audited_handler, log_action
@@ -184,22 +183,17 @@ def _strip_leading_asset_id(relative_path: str, asset_id: str) -> str:
 
 
 def viewer_path_in_asset(relative_path: str, asset_id: str, location: Optional[str]) -> str:
-    """The file's path in its asset (leading ``/``) from the viewer's ``relativePath``, read against the
-    asset's stored location (#2166), as the Physna file sync registers it (``relative_path_in``).
+    """The file's path in its asset (leading ``/``) from the viewer's ``relativePath`` (#2166), as the Physna
+    file sync registers it.
 
-    The web viewer sends the path in the asset (``web/src/common/assetPaths.ts``). For an asset at the root of
-    an ``{assetId}`` registration (location ``{assetId}/``) it sends the full key form ``/{assetId}/{path}``,
-    which ``_strip_leading_asset_id`` turns into the path, so a folder in the asset named like the asset keeps
-    its name. For any other location, a value that names a key the location holds (the full key a viewer sends
-    when it could not read the location) is read against the location; any other value is the path in the
-    asset. Without a location the strip is the fallback."""
-    loc = normalize_location(location) if location else ""
-    if not loc or loc == f"{asset_id}/":
-        return _strip_leading_asset_id(relative_path, asset_id)
-    resolved = relative_path_in(loc, (relative_path or "").lstrip("/"))
-    if resolved is not None:
-        return resolved
-    return relative_path
+    For an asset with a stored location the value is the path in the asset, used as it is: the web viewer reads
+    the key against the location (``web/src/common/assetPaths.ts``) and sends only that path, so a path that
+    repeats the asset's own folders (``/db1/a1/x.glb`` in the asset at ``db1/a1/``) names that file. Only an
+    asset record with no stored location keeps the earlier form, the file's key ``/{assetId}/{path}``, whose
+    leading ``/{assetId}`` is removed."""
+    if location:
+        return relative_path
+    return _strip_leading_asset_id(relative_path, asset_id)
 
 
 # ---------------------------------------------------------------------------
@@ -262,7 +256,7 @@ def _authorize_and_lookup(
             None,
         )
 
-    # The path in the asset, read against the stored location once the caller may see the asset (#2166)
+    # The path in the asset, once the caller may see the asset (#2166)
     relative_path = viewer_path_in_asset(
         relative_path, asset_id, (asset.get("assetLocation") or {}).get("Key")
     )

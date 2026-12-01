@@ -11,17 +11,14 @@ import { pathInAsset } from "../../../common/assetPaths";
  * registers the file. The asset's folder is `{assetId}/` only at the root of an `{assetId}` registration; under a
  * base prefix it is `team1/{assetId}/`, on the database layout `{databaseId}/{assetId}/`.
  *
- * For an asset at `{assetId}/` the route strips a leading `/{assetId}/`, so the path is sent in that form and a
- * folder in the asset named like the asset keeps its name. Without the location the file's key is sent as it is,
- * with its "/", and the route reads it against the location it stores.
+ * The route takes the value as the path in the asset whenever the asset has a stored location, so a path that
+ * repeats the asset's own folders names that file. Without the location there is no path to send: null, and the
+ * viewer says it cannot read the asset's location.
  */
 export const physnaRelativePath = (
     assetKey: string,
-    assetId: string,
     assetLocationKey?: string | null
-): string => {
-    if (!assetLocationKey) return assetKey.startsWith("/") ? assetKey : `/${assetKey || ""}`;
-    const path = pathInAsset(assetKey, assetLocationKey);
-    const atAssetIdRoot = assetLocationKey.replace(/^\/+/, "") === `${assetId}/`;
-    return atAssetIdRoot ? `/${assetId}/${path}` : `/${path}`;
+): string | null => {
+    if (!assetLocationKey) return null;
+    return `/${pathInAsset(assetKey, assetLocationKey)}`;
 };

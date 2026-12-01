@@ -9790,7 +9790,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                 - name: relativePath
                   in: query
                   required: true
-                  description: "Relative path of the file within the asset, beginning with `/`."
+                  description: "Relative path of the file within the asset, beginning with `/`. For an asset record with no stored location, the file's key `/{assetId}/{path}` is also accepted."
                   schema:
                       type: string
             responses:
