@@ -456,7 +456,8 @@ export class CoreVAMSStack extends cdk.Stack {
                 configureApiCloudWatchRoleReuse(
                     this,
                     apiNestedStack.apiImplementation.restApi,
-                    awsEnv ? awsEnv["IamRoleNamePrefix"] : undefined
+                    awsEnv ? awsEnv["IamRoleNamePrefix"] : undefined,
+                    props.config.app.iamRoleConfig?.useCustomVamsStackRoles === true
                 );
             }
             apiNestedStack.addStackDependency(storageResourcesNestedStack);

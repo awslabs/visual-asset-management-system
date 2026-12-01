@@ -844,6 +844,40 @@ function iam5IsReadOnDefaultPolicy(resource: CfnResource, targets: Set<CfnResour
     return defaultPolicy instanceof iam.CfnPolicy && targets.has(defaultPolicy);
 }
 
+/** The construct path suffix of a role's default policy resource. */
+const ROLE_DEFAULT_POLICY_PATH_SUFFIX = "/DefaultPolicy/Resource";
+
+/**
+ * `NagSuppressions.addResourceSuppressionsByPath` for a role's default policy
+ * (`<role path>/DefaultPolicy/Resource`), skipped when the role has no default policy.
+ *
+ * With VAMS stack role customization (`app.iamRoleConfig.useCustomVamsStackRoles`, which calls
+ * `iam.Role.customizeRoles`), AWS CDK records a role's statements in the IAM policy report and never
+ * creates its `DefaultPolicy`, in both `generateReportOnly` modes. A suppression by path on that policy
+ * then matches nothing and cdk-nag stops the synth. With no policy there is no finding to suppress, so
+ * the call is skipped. Any other path, including one whose role does not exist, goes to cdk-nag
+ * unchanged, so a mistyped path still fails the synth. Every suppression on a role's default policy
+ * path goes through here (`test/security/nagSuppressionScope.test.ts`).
+ */
+export function addRoleDefaultPolicySuppressionsByPath(
+    stack: Stack,
+    path: string,
+    suppressions: NagPackSuppression[],
+    applyToChildren?: boolean
+): void {
+    if (!path.endsWith(ROLE_DEFAULT_POLICY_PATH_SUFFIX)) {
+        throw new Error(
+            `addRoleDefaultPolicySuppressionsByPath: "${path}" does not end in ${ROLE_DEFAULT_POLICY_PATH_SUFFIX}`
+        );
+    }
+    const rolePath = path.slice(0, -ROLE_DEFAULT_POLICY_PATH_SUFFIX.length).replace(/^\//, "");
+    const role = stack.node.findAll().find((node) => node.node.path === rolePath);
+    if (role instanceof iam.Role && !role.node.tryFindChild("DefaultPolicy")) {
+        return;
+    }
+    NagSuppressions.addResourceSuppressionsByPath(stack, path, suppressions, applyToChildren);
+}
+
 /**
  * Applies the standard CDK Nag suppressions required by every VAMS Lambda function,
  * scoped to the function's own execution role and policies rather than the whole stack.
