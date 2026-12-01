@@ -440,9 +440,9 @@ def run_backfill(dynamodb_client, s3_client, cfg: Dict, dry_run: bool, resume: b
     The scan position is saved after each asset, before its report line is written: the asset's key, the counts
     so far, the report, and the report's size with that line and the line itself. ``resume`` continues after the
     last asset saved, first writing its line again if the run stopped before that line was in the report, appends
-    to that run's report and keeps its counts, so each asset is reported once and the counts are the whole scan's
-    (D7, L-B1). An asset the run stopped in the middle of is processed again; the rows it had written by then are
-    counted as already recorded. ``limit`` caps the assets this run scans; a run that stops there before the
+    to that run's report and keeps its counts, so each asset is reported once and the counts are the whole scan's.
+    An asset the run stopped in the middle of is processed again; the rows it had written by then are counted as
+    already recorded. ``limit`` caps the assets this run scans; a run that stops there before the
     scan's end says so (``STOPPED_AT_LIMIT``) and keeps its position for ``--resume``. ``RESUMED_ASSETS`` is the
     number of assets the run it resumed had scanned."""
     checkpoint_path, report_path = _files(cfg['output_dir'], dry_run)
@@ -493,7 +493,7 @@ def run_backfill(dynamodb_client, s3_client, cfg: Dict, dry_run: bool, resume: b
                             'error': file_to_folder._error_code(e)}
                     logger.error(f"{STEP}: {line['databaseId']}/{line['assetId']} could not be read: {line['error']}")
                 # The checkpoint first, then the line: a run that stops between the two left the report short of
-                # the saved size, which --resume completes; the other order would report the asset twice (L-B1)
+                # the saved size, which --resume completes; the other order would report the asset twice
                 last_line = json.dumps(line) + '\n'
                 data = last_line.encode('utf-8')
                 report_offset += len(data)

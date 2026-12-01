@@ -144,8 +144,8 @@ class TestAnImportRecordsEveryVersionOfAKey:
         m.s3_client.head_object.assert_not_called()
 
     def test_an_older_null_version_is_read_by_its_id(self):
-        """D8: the version written before the bucket had versioning is read as VersionId "null"; without an id the
-        read would get the current version, a later upload."""
+        """The version written before the bucket had versioning is read as VersionId "null"; without an id the read
+        would get the current version, a later upload."""
         m = _load()
         _wire(m, live=_row())
         m.dynamodb.Table.return_value.get_item.return_value = {"Item": _row()}

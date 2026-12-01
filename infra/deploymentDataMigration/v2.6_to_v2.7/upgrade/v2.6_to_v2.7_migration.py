@@ -1130,8 +1130,8 @@ def run_file_version_history_backfill_step(config: dict, args, base_param_prefix
     """Write the file version history rows existing asset files and delete markers lack (#2151): a version's from
     its own metadata (direct when it has none), a marker's as the move or rename that left it when a moved copy
     names its source version, else as direct. Conditional writes only; no Amazon S3 object is changed. Returns its
-    exit code (0 when nothing failed) and its outcome, which says when a --limit run stopped before the scan's end
-    (D7)."""
+    exit code (0 when nothing failed) and its outcome, which says when a --limit run stopped before the scan's
+    end."""
     try:
         resolve = make_resolver(config, base_param_prefix, profile, region)
         cfg = {

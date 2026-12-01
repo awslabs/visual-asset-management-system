@@ -1560,7 +1560,7 @@ describe("the v2.6 to v2.7 fileVersionHistoryBackfill step", () => {
         expect(body).toMatch(/or run_history_backfill,/);
     });
 
-    it("puts the step's own outcome in the run summary, so a --limit stop is not 'completed' (D7)", () => {
+    it("puts the step's own outcome in the run summary, so a --limit stop is not 'completed'", () => {
         const body = script.slice(script.indexOf("def main("));
         expect(body).toContain("outcomes.append((FILE_VERSION_HISTORY_STEP, result.outcome))");
         expect(body).not.toMatch(/_record\(FILE_VERSION_HISTORY_STEP, /);
@@ -1637,7 +1637,7 @@ describe("the v2.6 to v2.7 fileVersionHistoryBackfill step", () => {
         expect(readme).toContain(
             "fileVersionHistoryBackfill-<dry-run|execute>-report-<UTC time>.jsonl"
         );
-        // Every HeadObject the step makes names a version id, "null" included (in-dev D8)
+        // Every HeadObject the step makes names a version id, "null" included
         expect(readme).toContain(
             "authorizes a read of a version by its id with `s3:GetObjectVersion`"
         );

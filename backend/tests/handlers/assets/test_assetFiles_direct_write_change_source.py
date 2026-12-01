@@ -296,7 +296,7 @@ class TestTheAssetVersionListingShowsTheSnapshotVersionsSource:
         assert s3.version_heads == ["w1"]
 
 
-# --- A read that fails never becomes direct (#2151, in-dev D3) ------------------------------------------------
+# --- A read that fails never becomes direct (#2151) -----------------------------------------------------------
 
 _THROTTLED = ClientError({"Error": {"Code": "SlowDown", "Message": "Reduce your request rate"}}, "HeadObject")
 
@@ -436,7 +436,7 @@ class TestTheSnapshotListingReadsEachVersionOnceAndOnlyWhenItExists:
         assert s3.version_heads == []
 
     def test_the_current_version_the_listing_read_is_not_read_again(self, monkeypatch):
-        """D4: a snapshot that holds a file's current version reuses the fields the listing read."""
+        """A snapshot that holds a file's current version reuses the fields the listing read."""
         s3 = _SnapshotS3({}, {"v-old": {"vams-changesource": "upload", "vams-changeuserid": "alice"}})
         items = _snapshot_listing(monkeypatch, [
             {"relativeKey": "a.glb", "versionId": "v-cur", "size": 4, "lastModified": "2026-11-30T10:00:00"},
@@ -449,7 +449,7 @@ class TestTheSnapshotListingReadsEachVersionOnceAndOnlyWhenItExists:
         assert s3.version_heads == ["v-old"]
 
 
-# --- The null version is read by its id (#2151, in-dev D8) ----------------------------------------------------
+# --- The null version is read by its id (#2151) ---------------------------------------------------------------
 
 UPLOADED = {"vams-changesource": "upload", "vams-changeuserid": "alice"}
 
@@ -493,7 +493,7 @@ class TestTheNullVersionIsReadByItsId:
         assert s3.version_heads == ["null"]
 
 
-# --- A relocated version without a row shows relocatedBy from its metadata (#2151, in-dev D6) -----------------
+# --- A relocated version without a row shows relocatedBy from its metadata (#2151) ----------------------------
 
 RELOCATED = {"vams-changesource": "fileRelocate", "vams-changeuserid": "SYSTEM_USER",
              "vams-changeassetfileversionfrom": "src-1", "vams-changeassetfilepathfrom": "/a.glb"}

@@ -12,16 +12,16 @@ committed tests (infra Development Rule 6). The step module is loaded by path, w
     its own metadata (``direct`` without a ``vams-changesource``) and a marker's as ``direct``, never over a row,
     and changes no object; a second run writes none.
 -   A move or rename made before 2.7.0 left a row-less marker at the source: the marker right after the version a
-    ``fileMove`` / ``fileRename`` copy names gets that change source and the copying user (in-dev D2); every other
+    ``fileMove`` / ``fileRename`` copy names gets that change source and the copying user; every other
     marker stays ``direct``; a source key whose history cannot be read keeps its markers unrecorded.
 -   A version whose HeadObject is refused counts as an error and the step exits 1, so a re-run records it.
 -   ``--resume`` continues after the last asset processed and appends to the run's report, so each asset is reported
-    once and the counts are the whole scan's; a ``--limit`` run that stops before the scan's end says so (in-dev D7),
-    also when it failed too. A run stopped between an asset's checkpoint and its report line, or while writing
+    once and the counts are the whole scan's; a ``--limit`` run that stops before the scan's end says so, also when
+    it failed too. A run stopped between an asset's checkpoint and its report line, or while writing
     the line, or before the checkpoint, still reports each asset once and the report agrees with the counts.
 -   The ``null`` version (written before the bucket had versioning) is read by that id, so a later version or a
-    delete marker that is current does not stand in for it (in-dev D8).
--   The runner refuses a ``--limit`` below 1.
+    delete marker that is current does not stand in for it.
+-   The runner refuses a ``--limit`` below 1, and a config file ``limit`` below 1.
 """
 
 import importlib.util
@@ -244,7 +244,7 @@ def _null_versions(ddb, s3):
 
 @pytest.mark.unit
 class TestTheNullVersionIsReadByItsId:
-    """D8: a read without a version id gets the key's current version, not the null version."""
+    """A read without a version id gets the key's current version, not the null version."""
 
     def test_a_null_version_a_later_upload_overwrote_is_direct(self, world):
         ddb, s3, _, cfg, _ = world
@@ -385,8 +385,8 @@ class TestResumeAndLimit:
         assert resumed[HB.RESUMED_ASSETS] == 4 and not resumed[HB.STOPPED_AT_LIMIT]
 
     def test_a_limit_run_says_it_stopped_and_resume_reports_each_asset_once(self, world, monkeypatch):
-        """D7: the first run stops in the middle of a page; it says so, and the resumed run neither reports
-        those assets again nor counts their rows twice."""
+        """The first run stops in the middle of a page; it says so, and the resumed run neither reports those
+        assets again nor counts their rows twice."""
         ddb, s3, _, cfg, tmp_path = world
         _more_assets(ddb, s3, 5)
         monkeypatch.setattr(HB, "PAGE_SIZE", 3)
@@ -458,8 +458,7 @@ def _stop_at_checkpoint(monkeypatch, tmp_path, at, when):
 
 @pytest.mark.unit
 class TestAStopAroundTheCheckpoint:
-    """L-B1: whenever the run stops, the resumed run reports each asset once and its report agrees with its
-    counts."""
+    """Whenever the run stops, the resumed run reports each asset once and its report agrees with its counts."""
 
     @pytest.mark.parametrize("when", ["before", "after", "mid-line"])
     def test_each_asset_is_reported_once_and_the_report_agrees_with_the_counts(self, world, monkeypatch, when):
