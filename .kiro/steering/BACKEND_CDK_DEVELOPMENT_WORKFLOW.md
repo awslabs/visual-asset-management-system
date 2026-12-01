@@ -940,8 +940,8 @@ is not subscriptable/iterable` → **500**. `normalize_event` coerces a present-
 -   **The authorizer owns the `vams:` context namespace**: `authenticate_request` copies a
     verified token's claims into the context except every key under the reserved `vams:` prefix
     (`RESERVED_CONTEXT_KEY_PREFIX`, matched without regard to case), then sets `vams:tokens` to
-    `[username]` (the one id `resolve_user_id` returns: `cognito:username`, then `username`, then `sub`,
-    or in external mode the configured `JWT_USER_ID_CLAIM` -- the value roles, MFA and audit use), `vams:roles`, `vams:mfaEnabled` and `vams:externalAttributes` (`[]`). A
+    `[username]` (the one id `resolve_user_id` returns: the first of `cognito:username`, `username`, `sub`
+    that is a non-empty string, or in external mode the configured `JWT_USER_ID_CLAIM` -- the value roles, MFA and audit use), `vams:roles`, `vams:mfaEnabled` and `vams:externalAttributes` (`[]`). A
     verified token with no username is unauthenticated (401). A new value the authorizer passes
     to handlers takes the `vams:` prefix and is written after the claim copy; never treat a token
     claim as identity, role, MFA or credential-type input.

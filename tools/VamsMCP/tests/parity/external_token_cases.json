@@ -306,6 +306,54 @@
             },
             "expectUser": null,
             "audienceClaims": ["client_id"]
+        },
+        {
+            "name": "chain skips a numeric username",
+            "claims": {
+                "aud": "vams-mcp",
+                "username": 12345,
+                "sub": "user-a"
+            },
+            "expectUser": "user-a"
+        },
+        {
+            "name": "chain skips a list username",
+            "claims": {
+                "aud": "vams-mcp",
+                "username": ["user-a"],
+                "sub": "user-a"
+            },
+            "expectUser": "user-a"
+        },
+        {
+            "name": "chain skips a non-string cognito:username",
+            "claims": {
+                "aud": "vams-mcp",
+                "cognito:username": 7,
+                "username": "un",
+                "sub": "s"
+            },
+            "expectUser": "un"
+        },
+        {
+            "name": "no claim of the chain is a string",
+            "claims": {
+                "aud": "vams-mcp",
+                "cognito:username": 1,
+                "username": ["x"],
+                "sub": 99
+            },
+            "expectUser": null
+        },
+        {
+            "name": "chain falls through to a sub equal to client_id",
+            "claims": {
+                "aud": "vams-mcp",
+                "username": 12345,
+                "sub": "app-client",
+                "client_id": "app-client"
+            },
+            "expectUser": null
         }
     ]
 }
