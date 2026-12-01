@@ -11,13 +11,17 @@
  *
  * - Unit: `LambdaVpcEniPermissionsAspect` on a small stack: the policy on in-VPC and out-of-VPC roles
  *   once each, the function-code Deny inline and only outside the VPC, no customer managed policy,
- *   imported roles untouched, role names and permissions boundaries unchanged.
+ *   imported roles untouched, role names and permissions boundaries unchanged; with pre-created roles
+ *   (`app.iamRoleConfig.useCustomVamsStackRoles`) no policy is emitted for them and the IAM policy report
+ *   lists the policy and the Deny instead.
  * - T1: between `useForAllLambdas` on and off (VPC on), no role loses the policy, and every function that
  *   is in the VPC with it on keeps the policy on its role with it off; outside the VPC the Deny is there.
  *   With no VPC nothing is added. The GovCloud and EU Sovereign templates (VPC on by default) get the
  *   same, with a partition-aware policy ARN. CDK Nag reports nothing for the new grants.
  */
 
+import * as fs from "fs";
+import * as path from "path";
 import * as cdk from "aws-cdk-lib";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as iam from "aws-cdk-lib/aws-iam";
@@ -101,8 +105,22 @@ const withoutPolicy = (s: SynthResult) =>
         .map((p) => key(p.fn));
 
 describe("LambdaVpcEniPermissionsAspect (unit)", () => {
-    function build(opts: { aspect: boolean; roleTransform?: boolean }) {
+    /** Construct path of each role the small stack creates -> the name of a pre-created role. */
+    const PRECREATED_ROLES: Record<string, string> = {
+        "S/InVpc/ServiceRole": "customer-in-vpc-role",
+        "S/OutOfVpc/ServiceRole": "customer-out-of-vpc-role",
+        "S/SharedRole": "customer-shared-role",
+    };
+
+    /**
+     * `precreated` maps every role to a pre-created one, as `app.iamRoleConfig.useCustomVamsStackRoles`
+     * does (`iam.Role.customizeRoles`, role synthesis prevented).
+     */
+    function synthesize(opts: { aspect: boolean; roleTransform?: boolean; precreated?: boolean }) {
         const app = newTestApp();
+        if (opts.precreated) {
+            iam.Role.customizeRoles(app, { usePrecreatedRoles: PRECREATED_ROLES });
+        }
         const stack = new cdk.Stack(app, "S", {
             env: { account: "123456789012", region: "us-east-1" },
         });
@@ -119,6 +137,7 @@ describe("LambdaVpcEniPermissionsAspect (unit)", () => {
         });
         new lambda.Function(stack, "SharedInVpc", { ...props, vpc, role: shared });
         new lambda.Function(stack, "SharedOut", { ...props, role: shared });
+        new lambda.Function(stack, "SharedOut2", { ...props, role: shared });
         new lambda.Function(stack, "Imported", {
             ...props,
             role: iam.Role.fromRoleArn(
@@ -137,8 +156,11 @@ describe("LambdaVpcEniPermissionsAspect (unit)", () => {
                 priority: cdk.AspectPriority.MUTATING,
             });
         }
-        return Template.fromStack(stack).toJSON().Resources as Record<string, any>;
+        const resources = Template.fromStack(stack).toJSON().Resources as Record<string, any>;
+        return { resources, outdir: app.outdir };
     }
+    const build = (opts: { aspect: boolean; roleTransform?: boolean }) =>
+        synthesize(opts).resources;
 
     const roleOf = (res: Record<string, any>, fnPrefix: string) => {
         const fn = Object.entries(res).find(
@@ -251,6 +273,58 @@ describe("LambdaVpcEniPermissionsAspect (unit)", () => {
             expect(v.name).toMatch(/^pfx/);
             expect(v.boundary).toBe("arn:aws:iam::123456789012:policy/boundary");
         }
+    });
+
+    describe("pre-created roles (app.iamRoleConfig.useCustomVamsStackRoles)", () => {
+        // The customer creates these roles and VAMS must not write to them: a policy the stack emitted
+        // for one would fail on a deploy role that may not write IAM, or edit a customer-owned role.
+        // CDK lists each role's policies in the IAM policy report instead, for the customer to apply.
+        const precreated = () => synthesize({ aspect: true, precreated: true });
+        const reportOf = (outdir: string) =>
+            JSON.parse(fs.readFileSync(path.join(outdir, "iam-policy-report.json"), "utf8"))
+                .roles as any[];
+
+        test("no AWS::IAM::Policy names a pre-created role", () => {
+            const { resources } = precreated();
+            // Control: role synthesis is prevented, so the stack emits no role of its own.
+            expect(Object.values(resources).filter((r) => r.Type === "AWS::IAM::Role")).toEqual([]);
+            const names = Object.values(PRECREATED_ROLES);
+            expect(
+                Object.entries(resources)
+                    .filter(
+                        ([, r]) =>
+                            r.Type === "AWS::IAM::Policy" &&
+                            ((r.Properties.Roles ?? []) as any[]).some((ref) => names.includes(ref))
+                    )
+                    .map(([id, r]) => `${id}: ${JSON.stringify(r.Properties.Roles)}`)
+            ).toEqual([]);
+        });
+
+        test("the IAM policy report lists the policy for every role and the Deny outside the VPC", () => {
+            const report = reportOf(precreated().outdir);
+            const byName = new Map(report.map((r) => [r.roleName, r]));
+            const denyOf = (name: string) =>
+                ((byName.get(name)?.identityPolicyStatements ?? []) as any[]).filter(
+                    (st) => st.Sid === DENY_SID
+                );
+            for (const name of Object.values(PRECREATED_ROLES)) {
+                expect(byName.get(name)?.managedPolicyArns).toContain(
+                    `arn:(PARTITION):${VPC_ACCESS}`
+                );
+            }
+            expect(denyOf("customer-in-vpc-role")).toEqual([]);
+            for (const name of ["customer-out-of-vpc-role", "customer-shared-role"]) {
+                expect(denyOf(name)).toEqual([
+                    {
+                        Sid: DENY_SID,
+                        Effect: "Deny",
+                        Action: [...LAMBDA_ENI_CHANGE_ACTIONS].sort(),
+                        Resource: "*",
+                        Condition: { Null: { "lambda:SourceFunctionArn": "false" } },
+                    },
+                ]);
+            }
+        });
     });
 });
 

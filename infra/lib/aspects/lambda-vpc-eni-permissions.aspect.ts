@@ -70,17 +70,22 @@ export class LambdaVpcEniPermissionsAspect implements cdk.IAspect {
         LAMBDA_VPC_ACCESS_POLICY_NAME
     );
     private readonly codeDenyPolicies = new WeakMap<cdk.Stack, iam.Policy>();
+    private readonly deniedRoles = new WeakSet<iam.Role>();
 
     public visit(node: IConstruct): void {
-        // Imported roles are managed outside VAMS; precreated roles (iamRoleConfig) record these in the
-        // policy report through the same calls.
+        // Imported roles are managed outside VAMS. A pre-created role (app.iamRoleConfig.useCustomVamsStackRoles)
+        // is a customer's: `addManagedPolicy` and `attachInlinePolicy` record the policy and the Deny in the
+        // IAM policy report and emit nothing for it. `policy.attachToRole` would name it in the policy's
+        // `Roles` and write the Deny onto the customer's role.
         if (!(node instanceof lambda.Function) || !(node.role instanceof iam.Role)) {
             return;
         }
         const role = node.role;
         role.addManagedPolicy(this.vpcAccessPolicy);
-        if (!node.isBoundToVpc) {
-            this.codeDenyPolicy(cdk.Stack.of(role)).attachToRole(role);
+        // Once per role: the report would repeat the statement, and its Sid, for each function sharing it.
+        if (!node.isBoundToVpc && !this.deniedRoles.has(role)) {
+            this.deniedRoles.add(role);
+            role.attachInlinePolicy(this.codeDenyPolicy(cdk.Stack.of(role)));
         }
     }
 
