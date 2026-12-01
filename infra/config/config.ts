@@ -15,6 +15,7 @@ import { region_info } from "aws-cdk-lib";
 import { oidcSettings } from "./oidc-config";
 import { samlSettings } from "./saml-config";
 import type { ConfigAddonLane } from "./addon/addonConfig";
+import { searchLambdasInVpc } from "../lib/helper/searchPlacement";
 import {
     addonVpcRequiringFeatures,
     applyAddonConfigDefaults,
@@ -4394,16 +4395,10 @@ export function getConfig(app: cdk.App): Config {
         // the cross-Region endpoint: useForAllLambdas, and also the search and indexer Lambdas that
         // searchLambdasInVpc (infra/lib/helper/searchPlacement.ts) places there for a provisioned
         // OpenSearch domain or a private Serverless collection. That helper imports ConfigPublic
-        // from this file, so its predicate is repeated here rather than imported; the sync test
-        // (configPartitionValidation.test.ts) keeps the two equal.
-        const searchLambdasInVpc =
-            config.app.openSearch.useProvisioned.enabled ||
-            (config.app.useGlobalVpc.enabled && config.app.useGlobalVpc.useForAllLambdas) ||
-            (config.app.openSearch.useServerless.enabled &&
-                !config.app.openSearch.useServerless.allowPublic);
+        // from this file as a type only, so there is no runtime import cycle.
         if (
             config.app.useGlobalVpc.enabled &&
-            searchLambdasInVpc &&
+            searchLambdasInVpc(config) &&
             !config.app.useGlobalVpc.addCrossRegionS3Endpoints
         ) {
             const regions = crossRegionExternalBucketRegions(
