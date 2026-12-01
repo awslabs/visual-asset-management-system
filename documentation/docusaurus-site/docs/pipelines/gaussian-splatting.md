@@ -112,7 +112,7 @@ with `--` is not tag-backed and is set by editing the configuration body.
 | Parameter                  | Template tag         | Description                                                                                          | Default                                                                |
 | :------------------------- | :------------------- | :--------------------------------------------------------------------------------------------------- | :--------------------------------------------------------------------- |
 | `MODEL`                    | --                   | Splatting model type (for example `splatfacto-mcmc`, `splatfacto`, `splatfacto-big`)                 | `splatfacto-mcmc` in both templates; `splatfacto` when a body omits it |
-| `NUM_GAUSSIANS`            | `NUM_GAUSSIANS`      | Most Gaussians `splatfacto-mcmc` keeps while training; bounds GPU memory ([GPU memory](#gpu-memory)) | `3000000`                                                              |
+| `NUM_GAUSSIANS`            | `NUM_GAUSSIANS`      | Most Gaussians `splatfacto-mcmc` keeps while training; bounds GPU memory ([GPU memory](#gpu-memory)) | `3000000` in both templates; `1000000` when a body omits it            |
 | `MAX_STEPS`                | --                   | Number of training iterations                                                                        | `15000`                                                                |
 | `RECON_SOFTWARE_NAME`      | --                   | Reconstruction software (`colmap`, `glomap`, `hloc`, `map_anything`)                                 | `glomap`                                                               |
 | `SPHERICAL_CAMERA`         | --                   | Treat the input as a 360/spherical capture                                                           | `False`                                                                |
@@ -174,8 +174,8 @@ by default).
     the execute form, use fewer or smaller photos, or run on a GPU with more memory.
 -   **More detail.** On a GPU with more memory, raise **Maximum number of Gaussians**.
 -   **Another model.** Set `MODEL` in the configuration body. `NUM_GAUSSIANS` caps only
-    `splatfacto-mcmc`. A run that resumes training or exports from an earlier run's archive sets
-    `MODEL` to the model that archive was trained with.
+    `splatfacto-mcmc`. To resume training or export from an earlier run's archive, set `MODEL` to the
+    model that archive was trained with.
 
 When a run reconstructs camera poses, the input images are first scaled down to at most 3840 pixels on
 the long side (`AUTOSCALE_DATASET`, on by default), and further when the toolbox estimates that the
