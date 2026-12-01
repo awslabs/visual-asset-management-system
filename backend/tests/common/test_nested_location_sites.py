@@ -38,6 +38,9 @@ REVIEWED = {
         "the asset's files come from its file metadata rows (keyed by asset id), not from a listing",
     "handlers/addon/physna/physnaFileSync.py":
         "attributes each file event with fileAttribution.attribute_object (the deepest owner)",
+    "handlers/addon/physna/physnaViewer.py":
+        "reads the viewer's file path against the asset's own location (relative_path_in) to name the Physna "
+        "record of a file the caller already chose; it lists, reads and writes no S3 key",
     "handlers/assets/assetExportService.py":
         "exports asset rows, links and metadata rows keyed by asset id; lists no S3 keys",
     "handlers/assets/createAsset.py":
