@@ -697,12 +697,13 @@ export default function CreateDatabase({
                             >
                                 <Checkbox
                                     checked={formState.restrictMetadataOutsideSchemas || false}
-                                    onChange={({ detail }) =>
+                                    onChange={({ detail }) => {
+                                        setIsFormTouched(true);
                                         setFormState({
                                             ...formState,
                                             restrictMetadataOutsideSchemas: detail.checked,
-                                        })
-                                    }
+                                        });
+                                    }}
                                     disabled={inProgress}
                                 >
                                     Enable metadata schema restrictions
@@ -718,12 +719,13 @@ export default function CreateDatabase({
                             >
                                 <Input
                                     value={formState.restrictFileUploadsToExtensions || ""}
-                                    onChange={({ detail }) =>
+                                    onChange={({ detail }) => {
+                                        setIsFormTouched(true);
                                         setFormState({
                                             ...formState,
                                             restrictFileUploadsToExtensions: detail.value,
-                                        })
-                                    }
+                                        });
+                                    }}
                                     placeholder="e.g., .jpg,.png,.pdf or leave blank for all"
                                     disabled={inProgress}
                                     data-testid="database-file-extensions"
@@ -751,13 +753,14 @@ export default function CreateDatabase({
                                 >
                                     <Select
                                         selectedOption={selectedSchema}
-                                        onChange={({ detail }) =>
+                                        onChange={({ detail }) => {
+                                            setIsFormTouched(true);
                                             setSelectedSchema(
                                                 detail.selectedOption?.value
                                                     ? detail.selectedOption
                                                     : null
-                                            )
-                                        }
+                                            );
+                                        }}
                                         options={[
                                             ...(canUnbindComplianceSchema || !initialSchemaValue
                                                 ? [
