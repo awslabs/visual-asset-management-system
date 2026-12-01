@@ -488,7 +488,8 @@ RUNNER = UPGRADE_DIR / "v2.6_to_v2.7_migration.py"
 
 @pytest.mark.unit
 class TestTheRunnerRefusesALimitBelowOne:
-    """I-B1: --limit 0 or less would stop every step before its first row."""
+    """A limit of 0 or less, given as --limit or as the config file's limit, would stop every step before its
+    first row."""
 
     @staticmethod
     def _parse(*argv):
@@ -505,3 +506,24 @@ class TestTheRunnerRefusesALimitBelowOne:
     def test_a_limit_of_one_is_accepted(self):
         result = self._parse("--limit", "1")
         assert result.returncode == 0, result.stderr
+
+    @pytest.mark.parametrize("value", [0, -1, "two", True, 2.5], ids=["0", "-1", "two", "true", "2.5"])
+    def test_a_config_limit_below_one_is_refused_before_anything_is_read(self, tmp_path, value):
+        config = tmp_path / "config.json"
+        config.write_text(json.dumps({"limit": value, "dry_run": True}))
+        # No AWS access: the config's limit is checked right after the file loads
+        result = subprocess.run([sys.executable, str(RUNNER), "--config", str(config)], capture_output=True,
+                                text=True, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, timeout=120)
+        assert result.returncode == 2, result.stdout + result.stderr
+        assert f"limit in {config}: expected a whole number of at least 1" in result.stderr
+
+    def test_a_config_limit_of_null_or_at_least_one_is_kept(self):
+        # The runner is read in its own process: importing it puts its folder on sys.path and sets up logging
+        code = ("import importlib.util, sys; "
+                f"spec = importlib.util.spec_from_file_location('runner', {str(RUNNER)!r}); "
+                "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); "
+                "print([m._config_limit(v) for v in (None, 1, 25, '3')])")
+        result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                                env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}, timeout=120)
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip().splitlines()[-1] == "[None, 1, 25, 3]"

@@ -3576,6 +3576,16 @@ def _positive_int(value: str) -> int:
     return number
 
 
+def _config_limit(value) -> Optional[int]:
+    """The config file's limit by the --limit rule: null, or a whole number of at least 1. Every step reads it when
+    --limit is not given."""
+    if value is None:
+        return None
+    if isinstance(value, (bool, float)):
+        raise argparse.ArgumentTypeError(f"expected a whole number of at least 1, not {value!r}")
+    return _positive_int(str(value))
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description='VAMS v2.6 to v2.7 data migration (asset location folder keys, file version history backfill, '
@@ -3749,11 +3759,18 @@ Notes:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
 
     logging.getLogger().setLevel(getattr(logging, args.log_level))
 
     config = load_config_from_file(args.config)
+    # The config's limit follows the --limit rule, so a 0 or a negative there cannot stop a step before its first
+    # row either; refused before anything is read
+    try:
+        config['limit'] = _config_limit(config.get('limit'))
+    except argparse.ArgumentTypeError as e:
+        parser.error(f"limit in {args.config}: {e}")
 
     run_location_keys = args.steps in ('assetLocationFolderKeys', 'all')
     run_file_to_folder = args.steps in ('assetLocationFileToFolder', 'all')
