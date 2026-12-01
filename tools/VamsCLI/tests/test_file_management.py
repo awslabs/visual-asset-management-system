@@ -428,6 +428,45 @@ class TestFileListCommand:
             # The upload row carries no workflow ids, so the sub-lines appear exactly once.
             assert result.output.count('Change Execution:') == 1
 
+    def test_list_shows_relocation_mark(self, cli_runner, file_command_mocks):
+        """Test file list keeps a moved version's change source and adds its relocation mark."""
+        with file_command_mocks as mocks:
+            mocks['api_client'].list_asset_files.return_value = {
+                'items': [
+                    {
+                        'fileName': 'model.gltf',
+                        'relativePath': '/model.gltf',
+                        'isFolder': False,
+                        'size': 1024,
+                        'isArchived': False,
+                        'changeSource': 'direct',
+                        'relocatedBy': 'fileRelocate'
+                    },
+                    {
+                        'fileName': 'notes.txt',
+                        'relativePath': '/notes.txt',
+                        'isFolder': False,
+                        'size': 10,
+                        'isArchived': False,
+                        'changeSource': 'fileRelocate',
+                        'changeUserId': 'SYSTEM_USER',
+                        'relocatedBy': 'fileRelocate'
+                    }
+                ]
+            }
+
+            result = cli_runner.invoke(cli, [
+                'file', 'list',
+                '-d', 'test-db',
+                '-a', 'test-asset'
+            ])
+
+            assert result.exit_code == 0
+            assert '[direct, relocated by fileRelocate]' in result.output
+            # A row the relocation wrote itself names the relocation once, not twice.
+            assert '[fileRelocate by SYSTEM_USER]' in result.output
+            assert result.output.count('relocated by') == 1
+
     def test_list_shows_file_detail_fields(self, cli_runner, file_command_mocks):
         """Test file list shows detail sub-lines for fields returned by the API."""
         with file_command_mocks as mocks:
@@ -1058,6 +1097,50 @@ class TestFileInfoCommand:
             assert 'Changed By: alice' in result.output
             assert 'Changed From: db-source/asset-source//source/file.gltf' in result.output
             assert 'Changed From Version: srcver-9' in result.output
+
+    def test_info_shows_relocation_mark(self, cli_runner, file_command_mocks):
+        """Test file info prints the relocation mark next to the original change source."""
+        with file_command_mocks as mocks:
+            mocks['api_client'].get_file_info.return_value = {
+                'fileName': 'model.gltf',
+                'relativePath': '/model.gltf',
+                'isFolder': False,
+                'size': 1024,
+                'changeSource': 'direct',
+                'relocatedBy': 'fileRelocate',
+                'versions': [
+                    {
+                        'versionId': 'v2',
+                        'isLatest': True,
+                        'lastModified': '2023-01-01T00:00:00Z',
+                        'size': 1024,
+                        'changeSource': 'direct',
+                        'relocatedBy': 'fileRelocate'
+                    },
+                    {
+                        'versionId': 'v1',
+                        'isLatest': False,
+                        'lastModified': '2022-12-31T00:00:00Z',
+                        'size': 1000,
+                        'changeSource': 'upload',
+                        'changeUserId': 'alice'
+                    }
+                ]
+            }
+
+            result = cli_runner.invoke(cli, [
+                'file', 'info',
+                '-d', 'test-db',
+                '-a', 'test-asset',
+                '-p', '/model.gltf',
+                '--include-versions'
+            ])
+
+            assert result.exit_code == 0
+            assert 'Change Source: direct' in result.output
+            # Once for the file's current version, once for the moved version row.
+            assert result.output.count('Relocated By: fileRelocate') == 2
+            assert 'Change Source: upload' in result.output
 
 
 class TestFileOperationCommands:

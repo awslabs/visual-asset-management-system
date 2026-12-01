@@ -20,7 +20,7 @@ import Popover from "@cloudscape-design/components/popover";
 import { downloadAsset, revertFileVersion } from "../../../services/APIService";
 import { downloadRefusalReason } from "../../../visualizerPlugin/core/streamFailure";
 import { fetchFileVersions } from "../../../services/AssetVersionService";
-import { getChangeSourceLabel } from "../utils/changeSourceLabels";
+import { getProvenanceLabel } from "../utils/changeSourceLabels";
 import {
     EXECUTION_DETAILS_API_ROUTE,
     executionDetailPath,
@@ -50,6 +50,7 @@ interface FileVersion {
     changeDatabaseIdFrom?: string;
     changeAssetFilePathFrom?: string;
     changeAssetFileVersionFrom?: string;
+    relocatedBy?: string;
 }
 
 interface FileVersionsTableProps {
@@ -396,7 +397,7 @@ export const FileVersionsTable: React.FC<FileVersionsTableProps> = ({
             id: "change",
             header: "Change Source",
             cell: (item: FileVersion) => {
-                const changeSourceLabel = getChangeSourceLabel(item.changeSource);
+                const changeSourceLabel = getProvenanceLabel(item.changeSource, item.relocatedBy);
 
                 // Build the list of populated provenance detail rows. Each field is
                 // independent — any one of them may be present without the others.

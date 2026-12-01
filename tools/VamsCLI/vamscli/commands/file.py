@@ -1009,6 +1009,8 @@ def list_files(ctx: click.Context, database_id: str, asset_id: str, prefix: str,
                     change_info = f" [{item.get('changeSource')}"
                     if item.get('changeUserId'):
                         change_info += f" by {item.get('changeUserId')}"
+                    if item.get('relocatedBy') and item.get('relocatedBy') != item.get('changeSource'):
+                        change_info += f", relocated by {item.get('relocatedBy')}"
                     change_info += "]"
 
                 lines.append(f"  {file_type} {item.get('relativePath', '')}{size_info}{primary_type}{change_info}{archived}")
@@ -1449,6 +1451,8 @@ def file_info(ctx: click.Context, database_id: str, asset_id: str, file_path: st
 
             if data.get('changeSource'):
                 lines.append(f"Change Source: {data.get('changeSource')}")
+            if data.get('relocatedBy'):
+                lines.append(f"Relocated By: {data.get('relocatedBy')}")
             if data.get('changeUserId'):
                 lines.append(f"Changed By: {data.get('changeUserId')}")
             if data.get('changeWorkflowId'):
@@ -1470,6 +1474,8 @@ def file_info(ctx: click.Context, database_id: str, asset_id: str, file_path: st
                         lines.append(f"    Asset Versions: {', '.join(labels)}")
                     if version.get('changeSource'):
                         lines.append(f"    Change Source: {version.get('changeSource')}")
+                    if version.get('relocatedBy'):
+                        lines.append(f"    Relocated By: {version.get('relocatedBy')}")
                     if version.get('changeUserId'):
                         lines.append(f"    Changed By: {version.get('changeUserId')}")
                     if version.get('changeWorkflowId'):
