@@ -24,6 +24,13 @@
 
 import * as fs from "fs";
 import { SynthResult, TemplateName, synthTemplate } from "../support/templateSynth";
+
+/** Whether the synth emitted a nested template for the construct. */
+const hasNestedTemplate = (s: SynthResult, construct: string): boolean =>
+    Object.keys(s.templates).some(
+        (key) =>
+            key.endsWith(".nested") && key.replace(/[0-9A-F]{8}\.nested$/, "").endsWith(construct)
+    );
 import {
     IAM_INLINE_POLICY_LIMIT,
     IAM_MANAGED_POLICY_LIMIT,
@@ -36,13 +43,29 @@ jest.setTimeout(900_000);
 
 /** 90% of the IAM limit. */
 const INLINE_POLICY_BUDGET = 9216;
-/** 90% of IAM's per-managed-policy limit, for the customer managed policies these roles carry. */
+/**
+ * 90% of IAM's per-managed-policy limit, for a managed policy still on one of these roles. VAMS creates
+ * none (noCustomerManagedPolicies.test.ts); the one left is CDK's overflow policy on the asset service
+ * role, a waived exception (#1264) named there in WAIVED_OVERFLOW_POLICIES.
+ */
 const MANAGED_POLICY_BUDGET = 5530;
 
 interface Cell {
     name: string;
     template: TemplateName;
     mutate?: (c: any) => void;
+    /**
+     * A cell with Download as Zip on. The zip download service registers no terminal callback (a job
+     * follows its run by the stored execution id), so the three terminal-writer roles' inline sizes
+     * must equal those of the named twin (feature off) and they carry no callback invoke policy.
+     */
+    zipOnTwinOf?: string;
+}
+
+/** Download as Zip on; its zipArchive pipeline requires the global VPC (Lambdas stay outside it). */
+function enableZipDownloads(c: any): void {
+    c.app.pipelines.useZipDownloads.enabled = true;
+    c.app.useGlobalVpc.enabled = true;
 }
 
 /**
@@ -69,12 +92,52 @@ const CELLS: Cell[] = [
             c.app.pipelines.deadlineCloudExecutionTypeEnabled = true;
             c.app.useGlobalVpc.enabled = true;
             c.app.useGlobalVpc.useForAllLambdas = true;
+            // The quarantine block adds a state-table read to the download, copy and execute roles.
+            c.app.compliance.quarantineBlocksDownload = true;
         },
+    },
+    {
+        name: "commercial-zip",
+        template: "commercial",
+        mutate: enableZipDownloads,
+        zipOnTwinOf: "commercial",
+    },
+    {
+        name: "govcloud-zip",
+        template: "govcloud",
+        mutate: enableZipDownloads,
+        zipOnTwinOf: "govcloud",
+    },
+    {
+        name: "eusovereign-zip",
+        template: "eusovereign",
+        mutate: enableZipDownloads,
+        zipOnTwinOf: "eusovereign",
+    },
+    {
+        name: "commercial-worst-zip",
+        template: "commercial",
+        mutate: (c) => {
+            c.app.useKmsCmkEncryption.enabled = true;
+            c.app.pipelines.deadlineCloudExecutionTypeEnabled = true;
+            c.app.useGlobalVpc.enabled = true;
+            c.app.useGlobalVpc.useForAllLambdas = true;
+            c.app.compliance.quarantineBlocksDownload = true;
+            c.app.pipelines.useZipDownloads.enabled = true;
+        },
+        zipOnTwinOf: "commercial-worst",
     },
 ];
 
+/** The roles of the three functions that run the system pipeline terminal writers. */
+const TERMINAL_WRITER_ROLES = [
+    "processWorkflowExecutionOutputServiceRole",
+    "handleExecutionErrorServiceRole",
+    "executionServiceServiceRole",
+];
+
 /** The nested stacks whose roles this budget covers: every API Lambda. */
-const API_STACKS = ["ApiBuilder", "ApiBuilder2"];
+const API_STACKS = ["ApiBuilder", "ApiBuilder2", "ApiBuilder3"];
 
 /**
  * Roles above the budget in at least one cell, keyed by the role's logical id prefix (the Lambda's
@@ -83,22 +146,11 @@ const API_STACKS = ["ApiBuilder", "ApiBuilder2"];
  * with a reason the reviewer accepts; MAX_EXCEPTIONS pins its length.
  */
 const BUDGET_EXCEPTIONS: Record<string, { ceiling: number; reason: string }> = {
-    processWorkflowExecutionOutputServiceRole: {
-        ceiling: 9550,
-        reason:
-            "The workflow end-state handler writes the output records of every pipeline, so its role " +
-            "reads and writes most execution tables; above the budget in the GovCloud and EU Sovereign " +
-            "templates only. To be narrowed the way the execution service's role was.",
-    },
-    assetServiceServiceRole: {
-        ceiling: 9300,
-        reason:
-            "The asset service reads and writes the asset, version and link tables and every asset " +
-            "bucket; above the budget in the GovCloud template only. To be narrowed the way the " +
-            "execution service's role was.",
-    },
+    // Empty since #1499: with the ARN size estimate in cdk.json, CDK moves what does not fit a role's
+    // inline budget into its generated overflow policies, so the end-state handler (was 9,550) and the
+    // asset service (was 9,300) are back under the budget in every cell.
 };
-const MAX_EXCEPTIONS = 2;
+const MAX_EXCEPTIONS = 0;
 
 const synthCell = (cell: Cell): SynthResult =>
     cell.mutate
@@ -130,9 +182,16 @@ describe.each(CELLS)("API Lambda role inline policy budget ($name)", (cell) => {
 
     beforeAll(() => {
         const synth = synthCell(cell);
-        sizes = API_STACKS.flatMap((construct) =>
-            roleInlineSizesInStack(synth, nestedTemplateKeyFor(synth, construct))
-        ).sort((a, b) => b.total - a.total);
+        // ApiBuilder3 (audit log search) is built only when app.auditLogging.search.enabled, so the
+        // EU Sovereign cells, where the template turns it off, have two API stacks.
+        const present = API_STACKS.filter(
+            (construct) => construct !== "ApiBuilder3" || hasNestedTemplate(synth, construct)
+        );
+        sizes = present
+            .flatMap((construct) =>
+                roleInlineSizesInStack(synth, nestedTemplateKeyFor(synth, construct))
+            )
+            .sort((a, b) => b.total - a.total);
         report[cell.name] = Object.fromEntries(sizes.map((s) => [s.roleId, s.total]));
         for (const s of sizes) {
             for (const [policyId, size] of s.managed) {
@@ -183,6 +242,30 @@ describe.each(CELLS)("API Lambda role inline policy budget ($name)", (cell) => {
         expect(over).toEqual([]);
     });
 });
+
+/** Construct id of the terminal writers' callback invoke policy (lambdaBuilder/systemPipelineCallbacks.ts). */
+const CALLBACK_INVOKE_POLICY_ID = "SystemPipelineCallbackInvokePolicy";
+
+test.each(CELLS.filter((c) => c.zipOnTwinOf))(
+    "Download as Zip adds nothing to the terminal writers' roles ($name)",
+    (cell) => {
+        // Runs after the cells above have filled the report.
+        const registered = report[cell.name];
+        const base = report[cell.zipOnTwinOf!];
+        for (const prefix of TERMINAL_WRITER_ROLES) {
+            const re = new RegExp(`^${prefix}[0-9A-F]{8}$`);
+            const roleId = Object.keys(registered).find((k) => re.test(k));
+            expect(roleId).toBeDefined();
+            expect(registered[roleId!]).toBe(base[roleId!]);
+            // No terminal callback is registered, so no callback invoke policy is attached.
+            expect(
+                Object.keys(registered).some(
+                    (k) => k.startsWith(`${roleId}:`) && k.includes(CALLBACK_INVOKE_POLICY_ID)
+                )
+            ).toBe(false);
+        }
+    }
+);
 
 test("every exception is still above the budget in some cell", () => {
     // Runs after the cells above have filled the report.

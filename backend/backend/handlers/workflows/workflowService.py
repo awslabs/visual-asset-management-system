@@ -42,7 +42,8 @@ from common.dynamodb import validate_pagination_info, to_update_expr, batch_get_
 from handlers.auth import request_to_claims
 from handlers.authz import CasbinEnforcer
 from customLogging.logger import safeLogger
-from customLogging.auditLogging import log_actions
+from common.eventLogSummary import event_log_summary
+from customLogging.auditLogging import audited_handler, log_action, log_actions
 from models.common import (
     APIGatewayProxyResponseV2,
     success,
@@ -402,13 +403,18 @@ def _deploy_fields(database_id, workflow_id, ref_records, item=None):
                         if _same_steps(item.get("specifiedPipelines"), ref_records) else None)
     workflow_arn, job_names, version_arn = workflowAsl.deploy_state_machine(
         database_id, workflow_id, ref_records, existing_arn=item.get("workflow_arn", ""),
-        job_names=stored_job_names)
+        job_names=stored_job_names, recorded_version_arn=item.get("workflowVersionArn", ""))
     return {
         "workflow_arn": workflow_arn or item.get("workflow_arn", ""),
         "workflowVersionArn": version_arn or "",
         "jobNames": job_names or [],
         "pipelineFingerprints": workflowAsl.workflow_pipeline_fingerprints(
             [rec for _ref, rec in ref_records]),
+        # The schema the definition was generated with; an older one is redeployed at next launch.
+        "aslSchemaVersion": str(workflowAsl.ASL_SCHEMA_VERSION),
+        # The maximum output-ingestion wait the definition was generated with (compared by the
+        # deployment check, like the schema version).
+        "outputIngestionWaitHours": str(workflowAsl._max_wait_hours()),
         "deploymentRevision": int(item.get("deploymentRevision") or 0) + 1,
         "deploymentStale": False,
         "deploymentStaleReason": "",
@@ -468,6 +474,8 @@ def _deployment_view(item):
         "workflowVersionArn": item.get("workflowVersionArn", ""),
         "jobNames": list(item.get("jobNames") or []),
         "pipelineFingerprints": dict(item.get("pipelineFingerprints") or {}),
+        "aslSchemaVersion": str(item.get("aslSchemaVersion") or ""),
+        "outputIngestionWaitHours": str(item.get("outputIngestionWaitHours") or ""),
     }
 
 
@@ -1228,6 +1236,7 @@ def handle_internal_action(event):
     return validation_error(body={"message": "Unknown internal action."})
 
 
+@audited_handler
 def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     if _is_internal_action_event(event):
         try:
@@ -1241,7 +1250,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                 raise
             return internal_error()
     normalize_event(event)
-    logger.info(event)
+    logger.info(f"Event: {event_log_summary(event)}")
     try:
         path_parameters = event.get("pathParameters", {}) or {}
         query_parameters = event.get("queryStringParameters", {}) or {}
@@ -1294,15 +1303,19 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                 if item.get("archived") and not include_archived:
                     return validation_error(status_code=404, body={"message": "Workflow not found"}, event=event)
                 triggers = get_workflow_triggers(database_id, workflow_id)
+                log_action(event, "workflowGet", database_id=database_id, workflowId=workflow_id,
+                           request_parameters={"includeArchived": include_archived})
                 return success(body={"message": _item_to_response(
                     item, triggers=triggers,
                     pipeline_system_configs=_ordered_pipeline_system_configs(
                         item, _batch_pipeline_system_configs([item]))).dict()})
             if database_id:
-                return success(body={"message": get_database_workflows(
-                    database_id, query_parameters, include_archived, claims_and_roles).dict()})
-            return success(body={"message": get_all_workflows(
-                query_parameters, include_archived, claims_and_roles).dict()})
+                listing = get_database_workflows(database_id, query_parameters, include_archived, claims_and_roles)
+            else:
+                listing = get_all_workflows(query_parameters, include_archived, claims_and_roles)
+            log_action(event, "workflowList", database_id=database_id, item_count=len(listing.Items),
+                       request_parameters={**query_parameters, "includeArchived": include_archived})
+            return success(body={"message": listing.dict()})
 
         # The importer's marked cross-call is the one caller that may set isSystem and that is exempt
         # from the system-record guards. The request models ignore the key, so it is read from the

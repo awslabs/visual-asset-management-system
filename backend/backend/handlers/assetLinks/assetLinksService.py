@@ -16,6 +16,7 @@ from common.validators import validate, parse_show_archived, SHOW_ARCHIVED_INVAL
 from handlers.auth import request_to_claims
 from handlers.authz import CasbinEnforcer
 from customLogging.logger import safeLogger
+from customLogging.auditLogging import audited_handler, log_action
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, authorization_error, general_error, VAMSGeneralErrorResponse, validation_error_message
 from models.assetLinks import (
     GetAssetLinksRequestModel,
@@ -172,6 +173,28 @@ def check_asset_permission(asset: Dict, claims_and_roles: Dict, action: str = "G
         logger.exception(f"Error checking asset permission: {e}")
         return False
 
+def authorize_link_ends(link_item: Dict, claims_and_roles: Dict, action: str, refusal_message: str) -> None:
+    """Decide Tier 2 on both ends of an asset link before reporting that either no longer exists
+
+    Each end is read, then decided on its common.dynamodb.asset_authorization_object (the record, or
+    the link's stored ids when the asset is gone), so a refused caller gets the same 403 whether or
+    not an end exists. Only a caller allowed both ends is told that one no longer exists.
+
+    Raises:
+        PermissionError: With refusal_message, if the caller is refused either end
+        ValueError: If the caller is allowed both ends and one of them no longer exists
+    """
+    ends = [(link_item['fromAssetDatabaseId'], link_item['fromAssetId']),
+            (link_item['toAssetDatabaseId'], link_item['toAssetId'])]
+    records = [get_asset_details(asset_id, database_id) for database_id, asset_id in ends]
+    for record, (database_id, asset_id) in zip(records, ends):
+        if not check_asset_permission(asset_authorization_object(record, database_id, asset_id),
+                                      claims_and_roles, action):
+            raise PermissionError(refusal_message)
+    if not all(records):
+        raise ValueError("One or both linked assets no longer exist")
+
+
 def delete_asset_link_metadata(asset_link_id: str):
     """Delete all metadata associated with an asset link"""
     try:
@@ -215,17 +238,8 @@ def get_single_asset_link(asset_link_id: str, claims_and_roles: Dict) -> GetSing
             
         link_item = response['Item']
         
-        # Check permissions for both assets
-        from_asset = get_asset_details(link_item['fromAssetId'], link_item['fromAssetDatabaseId'])
-        to_asset = get_asset_details(link_item['toAssetId'], link_item['toAssetDatabaseId'])
-        
-        if not from_asset or not to_asset:
-            raise ValueError("One or both linked assets no longer exist")
-            
-        # Check permissions
-        if not (check_asset_permission(from_asset, claims_and_roles) and 
-                check_asset_permission(to_asset, claims_and_roles)):
-            raise PermissionError("Not authorized to view this asset link")
+        # Both linked assets are authorized before either's existence is reported
+        authorize_link_ends(link_item, claims_and_roles, "GET", "Not authorized to view this asset link")
         
         # Create response model
         asset_link = AssetLinkModel(
@@ -255,24 +269,19 @@ def get_asset_links_for_asset(asset_id: str, database_id: str, child_tree_view: 
     try:
         asset_key = f"{database_id}:{asset_id}"
         
-        # Verify the target asset exists and user has permission
+        # Authorization on the target asset is decided before its existence is reported, on the record
+        # or, when there is none, the requested ids, so a refused caller gets the same 403 for an
+        # existing and a missing asset (with showArchived, for an archived one too)
         if show_archived:
-            # Authorization is decided before existence, so a refused caller cannot tell an
-            # archived asset from a missing one
             target_asset = get_asset_record(asset_storage_table, database_id, asset_id, include_archived=True)
-            if not check_asset_permission(
-                    asset_authorization_object(target_asset, database_id, asset_id, include_archived=True),
-                    claims_and_roles):
-                raise PermissionError("Not authorized to view links for this asset")
-            if not target_asset:
-                raise ValueError("Asset not found in database")
         else:
             target_asset = get_asset_details(asset_id, database_id)
-            if not target_asset:
-                raise ValueError("Asset not found in database")
-                
-            if not check_asset_permission(target_asset, claims_and_roles):
-                raise PermissionError("Not authorized to view links for this asset")
+        if not check_asset_permission(
+                asset_authorization_object(target_asset, database_id, asset_id, include_archived=show_archived),
+                claims_and_roles):
+            raise PermissionError("Not authorized to view links for this asset")
+        if not target_asset:
+            raise ValueError("Asset not found in database")
         
         # Get all links where this asset is the 'from' asset (children/related going out)
         from_items = query_all_items(
@@ -377,6 +386,9 @@ def get_asset_links_for_asset(asset_id: str, database_id: str, child_tree_view: 
                             assetLinkId=link['assetLinkId'],
                             assetLinkAliasId=alias_id if alias_id else None
                         ))
+                    elif child_tree_view:
+                        # build_child_tree walks the root's child links again and counts them there
+                        pass
                     elif to_key in unresolved:
                         unresolved_counts.children += 1
                     else:
@@ -560,7 +572,16 @@ def build_child_tree(root_asset_id: str, root_database_id: str, claims_and_roles
 # PUT Operations
 #######################
 
-def update_asset_link(asset_link_id: str, request_model: UpdateAssetLinkRequestModel, claims_and_roles: dict) -> UpdateAssetLinkResponseModel:
+
+def _link_ids(link_item):
+    """The record ids of both ends of an asset link: the source as databaseId/assetId, the target
+    as targetDatabaseId/targetAssetId."""
+    return {"database_id": link_item.get("fromAssetDatabaseId"), "asset_id": link_item.get("fromAssetId"),
+            "targetDatabaseId": link_item.get("toAssetDatabaseId"), "targetAssetId": link_item.get("toAssetId")}
+
+
+def update_asset_link(asset_link_id: str, request_model: UpdateAssetLinkRequestModel, claims_and_roles: dict,
+                      event=None) -> UpdateAssetLinkResponseModel:
     """Update an asset link (tags and assetLinkAliasId can be updated)"""
     try:
         # Get the asset link first
@@ -573,17 +594,9 @@ def update_asset_link(asset_link_id: str, request_model: UpdateAssetLinkRequestM
             
         link_item = response['Item']
         
-        # Check permissions for both assets
-        from_asset = get_asset_details(link_item['fromAssetId'], link_item['fromAssetDatabaseId'])
-        to_asset = get_asset_details(link_item['toAssetId'], link_item['toAssetDatabaseId'])
-        
-        if not from_asset or not to_asset:
-            raise ValueError("One or both linked assets no longer exist")
-            
-        # Check permissions - user must have PUT permission on both assets
-        if not (check_asset_permission(from_asset, claims_and_roles, "PUT") and 
-                check_asset_permission(to_asset, claims_and_roles, "PUT")):
-            raise PermissionError("Not authorized to update this asset link")
+        # The user must have PUT permission on both linked assets, decided before either's
+        # existence is reported
+        authorize_link_ends(link_item, claims_and_roles, "PUT", "Not authorized to update this asset link")
         
         # Check if assetLinkAliasId is being updated
         if request_model.assetLinkAliasId is not None:
@@ -663,7 +676,12 @@ def update_asset_link(asset_link_id: str, request_model: UpdateAssetLinkRequestM
             )
         
         logger.info(f"Updated asset link {asset_link_id}")
-        
+        if event is not None:
+            log_action(event, "assetLinkUpdate", assetLinkId=asset_link_id, **_link_ids(link_item),
+                       changes=request_model.dict(exclude_unset=True),
+                       previous={field: link_item.get(field)
+                                 for field in request_model.dict(exclude_unset=True) if field in link_item})
+
         return UpdateAssetLinkResponseModel(
             message="Asset link updated successfully"
         )
@@ -676,7 +694,8 @@ def update_asset_link(asset_link_id: str, request_model: UpdateAssetLinkRequestM
 # DELETE Operations
 #######################
 
-def delete_asset_link(asset_link_id: str, claims_and_roles: dict) -> DeleteAssetLinkResponseModel:
+
+def delete_asset_link(asset_link_id: str, claims_and_roles: dict, event=None) -> DeleteAssetLinkResponseModel:
     """Delete an asset link by ID"""
     try:
         # Get the asset link first
@@ -712,7 +731,9 @@ def delete_asset_link(asset_link_id: str, claims_and_roles: dict) -> DeleteAsset
         )
         
         logger.info(f"Deleted asset link {asset_link_id} between {link_item['fromAssetId']} and {link_item['toAssetId']}")
-        
+        if event is not None:
+            log_action(event, "assetLinkDelete", assetLinkId=asset_link_id, **_link_ids(link_item))
+
         return DeleteAssetLinkResponseModel(
             message="Asset link deleted successfully"
         )
@@ -755,6 +776,7 @@ def handle_get_request(event):
             
             # Get the single asset link
             response = get_single_asset_link(request_model.assetLinkId, claims_and_roles)
+            log_action(event, "assetLinkGet", assetLinkId=request_model.assetLinkId)
             return success(body=response.dict())
         
         # Case 2: Get asset links for a specific asset
@@ -802,6 +824,9 @@ def handle_get_request(event):
                 claims_and_roles,
                 show_archived=show_archived
             )
+            log_action(event, "assetLinkList", database_id=request_model.databaseId, asset_id=request_model.assetId,
+                       request_parameters={"childTreeView": request_model.childTreeView,
+                                           "showArchived": show_archived})
             return success(body=response.dict())
             
         else:
@@ -877,7 +902,7 @@ def handle_put_request(event):
         request_model = parse(body, model=UpdateAssetLinkRequestModel)
         
         # Update the asset link
-        response = update_asset_link(path_request_model.assetLinkId, request_model, claims_and_roles)
+        response = update_asset_link(path_request_model.assetLinkId, request_model, claims_and_roles, event=event)
         return success(body=response.dict())
         
     # pydantic's ValidationError SUBCLASSES ValueError, so without this arm ABOVE the one
@@ -929,7 +954,7 @@ def handle_delete_request(event):
         logger.info(f"Deleting asset link {request_model.assetLinkId}")
 
         # Delete the asset link
-        response = delete_asset_link(request_model.assetLinkId, claims_and_roles)
+        response = delete_asset_link(request_model.assetLinkId, claims_and_roles, event=event)
         return success(body=response.dict())
         
     # pydantic's ValidationError SUBCLASSES ValueError, so without this arm ABOVE the one
@@ -955,6 +980,8 @@ def handle_delete_request(event):
 # Lambda Handler
 #######################
 
+
+@audited_handler
 def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     """Lambda handler for asset links operations (GET, PUT, and DELETE)"""
     global claims_and_roles

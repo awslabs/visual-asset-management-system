@@ -27,6 +27,8 @@ buckets (each manifest entry carries its own bucket). Output-target write-back t
 asset's own bucket, resolved independently by the end-state process-output lambda.
 """
 
+import contextvars
+import hashlib
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -39,6 +41,11 @@ from aws_lambda_powertools.utilities.typing import LambdaContext
 from aws_lambda_powertools.utilities.parser import parse, ValidationError
 
 from common.validators import validate
+from common.assetLocations import (
+    folder_listing_prefix, in_folder, is_folder_location, normalize_base_prefix, normalize_location,
+    object_key_for_request, relative_path_in,
+)
+from common.fileAttribution import folder_input_exclude_locations, nested_locations_of_asset
 from common.resourceNames import get_table_name, get_bucket_name, ResourceKeys
 from common.apiRoutes import (
     API_ASSET_METADATA,
@@ -56,7 +63,8 @@ from common.auth.apiEvent import normalize_event
 from handlers.auth import request_to_claims
 from handlers.authz import CasbinEnforcer
 from customLogging.logger import safeLogger
-from customLogging.auditLogging import log_actions
+from customLogging.auditLogging import (AUDIT_INTERNAL_CALL_KEY, audited_handler, internal_call_marker,
+                                        log_actions, skip_route_outcome)
 from common.workflows import executionRecords as er
 from common.workflows import executionValidation as ev
 from common.workflows import templateResolution as tres
@@ -66,7 +74,12 @@ from common.workflows import workflowRecords as wr
 from common.workflows import templateBodyStorage as tbs
 from common.workflows import outputPathExtension as ope
 from common.workflows import executionLocks as el
+from common.workflows import systemPipelines as sp
 from common.workflows import workflowAsl
+from common.compliance.quarantineGuard import (
+    QUARANTINE_WORKFLOW_INPUT_BLOCK_MESSAGE, QuarantineBlockedResponse, check_quarantine_block,
+    quarantine_refusal,
+)
 from common.s3 import region_routing_s3_client, bucket_region_fields
 from common.workflows.defaultBucket import (
     resolve_default_bucket,
@@ -75,6 +88,7 @@ from common.workflows.defaultBucket import (
 )
 from models.common import (
     APIGatewayProxyResponseV2,
+    commonHeaders,
     internal_error,
     success,
     validation_error,
@@ -101,6 +115,8 @@ _bucket_details_cache = {}
 GLOBAL_DATABASE = "GLOBAL"
 # The identity workflowTriggerDispatch launches fired triggers as (lambdaCrossCall userName).
 SYSTEM_USER = "SYSTEM_USER"
+# The answer to a request that names a trigger type other than "manual" without being a system launch.
+SYSTEM_TRIGGER_TYPE_MESSAGE = "triggerType must be 'manual' or omitted."
 OBJECT_TYPE_WORKFLOW = "workflow"
 OBJECT_TYPE_PIPELINE = "pipeline"
 OBJECT_TYPE_ASSET = "asset"
@@ -342,10 +358,7 @@ def _asset_bucket_details(bucket_id):
     base_prefix = bucket.get("baseAssetsPrefix") or ""
     if not bucket_name:
         raise VAMSGeneralErrorResponse("Asset bucket details could not be resolved.")
-    if base_prefix and not base_prefix.endswith("/"):
-        base_prefix += "/"
-    if base_prefix.startswith("/"):
-        base_prefix = base_prefix[1:]
+    base_prefix = normalize_base_prefix(base_prefix)
     details = {"bucketName": bucket_name, "baseAssetsPrefix": base_prefix, **bucket_region_fields(bucket)}
     _bucket_details_cache[bucket_id] = details
     return details
@@ -520,6 +533,7 @@ def _metadata_service_payload(path, path_parameters, event):
     else:
         payload["requestContext"]["authorizer"] = (
             event.get("requestContext") or {}).get("authorizer")
+        payload[AUDIT_INTERNAL_CALL_KEY] = internal_call_marker(event)
     return payload
 
 
@@ -668,14 +682,19 @@ def _simplify_metadata_array(metadata_array, entity_label="", truncated=None):
 def _run_bounded(jobs):
     """Run zero-arg callables through a bounded worker pool, returning results in job order. A single
     job runs inline (no pool). Keeps the per-input fan-out inside the request window without an
-    unbounded burst of child invocations."""
+    unbounded burst of child invocations.
+
+    Each pooled job runs in a copy of the caller's context, so it sees the request audit context (the
+    forwarded metadata reads carry the caller's request id); one copy per job, as a context cannot be
+    entered by two threads at once."""
     if not jobs:
         return []
     if len(jobs) == 1:
         return [jobs[0]()]
     workers = min(MAX_PARALLEL_INPUT_WORKERS, len(jobs))
+    contexts = [contextvars.copy_context() for _ in jobs]
     with ThreadPoolExecutor(max_workers=workers) as executor:
-        return list(executor.map(lambda job: job(), jobs))
+        return list(executor.map(lambda ctx, job: ctx.run(job), contexts, jobs))
 
 
 def _derive_metadata_source_databases(selected_inputs, metadata_source_assets,
@@ -729,7 +748,7 @@ def _collapse_selections(selections):
     return [s for s in distinct if s in kept]
 
 
-def _list_selection_files(bucket, prefix, asset_root_prefix, limit):
+def _list_selection_files(bucket, prefix, asset_root_prefix, limit, location=None, folder=None):
     """The current files under one whole-asset or folder selection: (files, omitted, exact).
 
     `files` are asset-relative keys ('/sub/m.glb') in S3 key order, at most `limit` of them; `omitted`
@@ -738,7 +757,11 @@ def _list_selection_files(bucket, prefix, asset_root_prefix, limit):
 
     ListObjectsV2 returns current objects only, so an archived file (whose current version is a delete
     marker) is never listed. Folder markers (keys ending in '/') and generated preview files
-    (PREVIEW_FILE_PATTERN) are skipped; neither is a file of the asset a pipeline should describe."""
+    (PREVIEW_FILE_PATTERN) are skipped; neither is a file of the asset a pipeline should describe.
+
+    For a folder of a single-file `location`, `prefix` is `folder_listing_prefix(location, folder)`: a key is
+    kept when `in_folder` places it in `folder`, and its path is `relative_path_in`, so the copy named like the
+    file (`/{name}/{name}`) is part of the folder `/{name}/` and every key keeps its one path."""
     files = []
     omitted = 0
     scanned = 0
@@ -748,10 +771,18 @@ def _list_selection_files(bucket, prefix, asset_root_prefix, limit):
         for obj in response.get("Contents", []) or []:
             scanned += 1
             key = obj.get("Key", "") or ""
-            if key.endswith("/") or PREVIEW_FILE_PATTERN in key or not key.startswith(asset_root_prefix):
+            if key.endswith("/") or PREVIEW_FILE_PATTERN in key:
+                continue
+            if location is not None:
+                if not in_folder(location, folder, key):
+                    continue
+                relative = relative_path_in(location, key)
+            elif key.startswith(asset_root_prefix):
+                relative = "/" + key[len(asset_root_prefix):]
+            else:
                 continue
             if len(files) < limit:
-                files.append("/" + key[len(asset_root_prefix):])
+                files.append(relative)
             else:
                 omitted += 1
         token = response.get("NextContinuationToken")
@@ -800,6 +831,11 @@ def _expand_asset_selections(order, grouped, asset_records):
                            f"not expanded into per-file records.")
             continue
         root_prefix = root.rstrip("/") + "/"
+        if not is_folder_location(root):
+            # A single-file asset's whole-asset selection is its object, not a folder to expand
+            selections = [selection for selection in selections if selection not in ("", "/")]
+            if not selections:
+                continue
         expansion = {"selections": selections, "files": [], "omitted": 0, "exact": True}
         for selection in selections:
             # {database}:{asset}:{selection}, so the asset id and the selection read apart.
@@ -810,8 +846,15 @@ def _expand_asset_selections(order, grouped, asset_records):
                 expansion["exact"] = False
                 truncated.append((label, None, False))
                 continue
-            files, omitted, exact = _list_selection_files(
-                bucket, root_prefix + selection.lstrip("/"), root_prefix, limit)
+            if is_folder_location(root):
+                # Exactly one leading '/' marks the path, so '//' is the folder of the keys with an empty
+                # segment after the location ('A1//'), not the whole asset (#1977)
+                files, omitted, exact = _list_selection_files(
+                    bucket, root_prefix + selection[1:], root_prefix, limit)
+            else:
+                files, omitted, exact = _list_selection_files(
+                    bucket, folder_listing_prefix(root, selection), root_prefix, limit, location=root,
+                    folder=selection)
             files = [f for f in files if f not in explicit]
             budget -= len(files)
             expansion["files"].extend(files)
@@ -1761,15 +1804,24 @@ def _asset_root_key(asset):
 
 
 def _resolve_full_key(asset_root_key, relative_file_key):
-    """Full S3 key for an input file: the asset root key joined with the asset-relative key,
-    avoiding duplication when the relative key already starts with the root."""
+    """Full S3 key for an input file: the key the input's asset-relative path names in the asset's
+    location (`common.assetLocations.object_key_for_request`; the execute request's key always has a
+    leading '/', so it is a path in the asset, and `/{location}x` is the file of a subfolder named like
+    the location). A single-file asset (`common.assetLocations`) resolves '' and '/' to its object, its
+    file name to the object and any other path to its companion folder."""
+    key = object_key_for_request(asset_root_key, relative_file_key)
+    if key is None:
+        return normalize_location(asset_root_key)
+    return key
+
+
+def _input_key(asset_root_key, relative_file_key):
+    """The S3 key an input selection names: the asset's folder for a whole-asset selection ('' or
+    '/'), else the file's key. A single-file asset's whole-asset selection is its object."""
     root = asset_root_key or ""
-    if root and not root.endswith("/"):
-        root += "/"
-    rel = (relative_file_key or "").lstrip("/")
-    if rel and rel.startswith(root):
-        return rel
-    return root + rel
+    if relative_file_key in ("", "/") and (not root or is_folder_location(root)):
+        return root.rstrip("/") + "/"
+    return _resolve_full_key(root, relative_file_key)
 
 
 def _verify_inputs_exist(selected_inputs, asset_records):
@@ -1794,10 +1846,13 @@ def _verify_inputs_exist(selected_inputs, asset_records):
             continue
         root = _asset_root_key(asset)
         relative = item["relativeFileKey"]
-        if relative in ("", "/"):
-            key = root.rstrip("/") + "/"
-        else:
-            key = _resolve_full_key(root, relative)
+        key = _input_key(root, relative)
+        # A key the location of another asset nested in this one holds is that asset's file
+        nested = nested_locations_of_asset(_asset_table(), _buckets_table(), asset, bucket, root,
+                                           asset_table_name=asset_table_name)
+        if nested.holder(key) is not None:
+            missing.append(f"{item['assetId']}{item['relativeFileKey']}")
+            continue
         checks.append(item)
         jobs.append(lambda b=bucket, k=key, v=item.get("versionId", ""): _input_exists_in_s3(b, k, v))
 
@@ -1823,7 +1878,7 @@ def _lock_keys_for_launch(workflow, selected_inputs, asset_records):
         asset = asset_records[(item["databaseId"], item["assetId"])]
         root = _asset_root_key(asset)
         relative = item["relativeFileKey"]
-        full_key = root.rstrip("/") + "/" if relative in ("", "/") else _resolve_full_key(root, relative)
+        full_key = _input_key(root, relative)
         key = el.build_lock_key(
             workflow["databaseId"], workflow["workflowId"], item["databaseId"], item["assetId"],
             er.normalize_file_key(full_key), item.get("resolvedVersionId", ""), scope=scope)
@@ -1838,28 +1893,36 @@ def _lock_keys_for_launch(workflow, selected_inputs, asset_records):
 
 def _build_input_manifest_entries(selected_inputs, asset_records):
     """Build pipeline 1's manifest input-file entries from the selected inputs. Each entry carries
-    its own asset bucket + full key + version + asset identity + per-file aux preview prefix, so a
-    multi-asset selection resolves each file from its own bucket."""
+    its own asset bucket (registration id + name) + full key + version + asset identity + per-file
+    aux preview prefix, so a multi-asset selection resolves each file from its own bucket."""
     entries = []
     for item in selected_inputs:
         database_id = item["databaseId"]
         asset_id = item["assetId"]
         asset = asset_records[(database_id, asset_id)]
-        bucket_details = _asset_bucket_details(asset.get("bucketId"))
+        bucket_id = asset.get("bucketId")
+        bucket_details = _asset_bucket_details(bucket_id)
         bucket = bucket_details["bucketName"]
         root = _asset_root_key(asset)
         relative = item["relativeFileKey"]
-        full_key = root.rstrip("/") + "/" if relative in ("", "/") else _resolve_full_key(root, relative)
+        full_key = _input_key(root, relative)
         aux_preview_prefix = er.aux_preview_file_prefix(database_id, full_key)
         # The concrete S3 version the run reads (stamped by _verify_inputs_exist), so the manifest
         # and the persisted input row name the same version.
         version_id = item.get("resolvedVersionId") or item.get("versionId", "")
+        # A folder input (or the whole asset) names the locations of assets nested in it: a pipeline that
+        # lists the folder leaves their keys out. The interim step recomputes them for steps 2+ by the
+        # same rule (folder_input_exclude_locations).
+        exclude_locations = folder_input_exclude_locations(_asset_table(), bucket, root, full_key,
+                                                           asset_table_name=asset_table_name)
         entries.append(er.build_manifest_entry(
             relative_path=relative, bucket=bucket, key=full_key,
             version_id=version_id, database_id=database_id, asset_id=asset_id,
             asset_root_s3_key=root, aux_preview_prefix=aux_preview_prefix,
+            bucket_id=bucket_id or "",
             bucket_region=bucket_details.get("bucketRegion", ""),
-            bucket_account_id=bucket_details.get("bucketAccountId", "")))
+            bucket_account_id=bucket_details.get("bucketAccountId", ""),
+            exclude_locations=exclude_locations))
     return entries
 
 
@@ -2097,7 +2160,8 @@ STALE_DEPLOYMENT_MESSAGE = (
     "to redeploy it.")
 
 # Deployment attributes a redeploy returns and the launch reads back onto the workflow.
-_DEPLOYMENT_FIELDS = ("workflow_arn", "workflowVersionArn", "jobNames", "pipelineFingerprints")
+_DEPLOYMENT_FIELDS = ("workflow_arn", "workflowVersionArn", "jobNames", "pipelineFingerprints",
+                      "aslSchemaVersion", "outputIngestionWaitHours")
 
 
 def _request_redeploy(workflow_database_id, workflow_id):
@@ -2152,6 +2216,14 @@ def _ensure_current_deployment(workflow, pipeline_records, event):
         # The redeploy read different pipeline records than this launch did: one changed in between.
         logger.warning(f"Workflow {workflow_database_id}:{workflow_id} pipelines changed during the "
                        "launch-time redeploy")
+    if (result.get("outcome") in (None, "failed")
+            and workflowAsl.fingerprints_match(workflow, pipeline_records)):
+        # Only the definition's ASL schema is older, and moving it to the current one failed. The
+        # stored version still runs these pipelines' current settings, so the launch is not refused
+        # over it: it starts on that version, whose outputs the copy engine finalizes.
+        logger.warning(f"Workflow {workflow_database_id}:{workflow_id} could not move to ASL schema "
+                       f"{workflowAsl.ASL_SCHEMA_VERSION}; launching its stored version")
+        return None
     message = STALE_DEPLOYMENT_MESSAGE
     if result.get("outcome") == "failed" and result.get("reason"):
         message = f"{STALE_DEPLOYMENT_MESSAGE} {result['reason']}"
@@ -2168,9 +2240,15 @@ def _launch_workflow(workflow, pipeline_records, resolved_configs, selected_inpu
                      output_location_type=OUTPUT_LOCATION_TYPE_ASSET, output_extension="/",
                      filtered_inputs_by_composite=None, metadata_source_assets=None,
                      metadata_source_database_id="", metadata_source_databases=None,
-                     run_prefix=""):
+                     run_prefix="", system_slot_keys=None, system_execution_context="", run_bucket_id=""):
     """Build the first-pipeline manifest, start the Step Functions execution, and persist all V2
-    records. Run I/O (manifest, config files, output/aux prefixes) lives in run_bucket; input files
+    records. run_bucket_id is the run bucket's registration (bucketId), recorded on each
+    pipeline-execution row beside the bucket name.
+
+    system_execution_context is the serialized server-only context of a system-pipeline launch ("" for
+    every other run). When set it is added to pipeline 1's manifest and to the main execution row, and
+    nowhere else: the Step Functions input below never carries it, because the workflow lambdas log
+    their input. Run I/O (manifest, config files, output/aux prefixes) lives in run_bucket; input files
     are read from their own asset buckets (carried per manifest entry). Returns the executionId.
 
     run_prefix is the VAMS-owned area within run_bucket (its normalized baseAssetsPrefix, "" for a
@@ -2285,6 +2363,10 @@ def _launch_workflow(workflow, pipeline_records, resolved_configs, selected_inpu
             database_id=output_database_id,
             file_base_execution_path_extension=output_extension),
     )
+    # A system-pipeline run hands its pipeline the server-only context in a reserved manifest key of its
+    # own, never inside systemConfig. Every other run's manifest is unchanged (no key at all).
+    if system_execution_context:
+        first_manifest[sp.SYSTEM_EXECUTION_CONTEXT_MANIFEST_KEY] = json.loads(system_execution_context)
 
     # Render pipeline 1's resolved config against its manifest now; pipelines 2+ keep their resolved
     # (but un-rendered-against-task-manifest) config text — the interim lambda re-renders per task.
@@ -2363,6 +2445,24 @@ def _launch_workflow(workflow, pipeline_records, resolved_configs, selected_inpu
             el.lock_ttl_seconds(pipeline_records),
             stranded_after_seconds=_launch_timeout_seconds() + el.LOCK_TAKEOVER_MARGIN_SECONDS,
             holder_has_record=_holder_has_execution_record(workflow_database_id, workflow_id))
+    # A system-pipeline launch that asked for a concurrency slot also claims one of the workflow's slots,
+    # so at most the count it named of such runs hold one at a time. With every candidate held, the locks
+    # just taken are released and SystemSlotsBusy tells the launcher to wait. The slot then travels with
+    # the locks: released from memory below, or by the terminal steps through the holder index. Its row
+    # outlives the run's output-ingestion wait too, which the definition adds after the pipelines (#1141).
+    if system_slot_keys:
+        try:
+            slot_key = el.acquire_system_slot(
+                dynamodb.Table(workflow_execution_locks_table), system_slot_keys, execution_id,
+                el.system_slot_ttl_seconds(
+                    pipeline_records, ingestion_wait_seconds=workflowAsl._max_wait_hours() * 3600),
+                stranded_after_seconds=_launch_timeout_seconds() + el.LOCK_TAKEOVER_MARGIN_SECONDS,
+                holder_has_record=_holder_still_running(workflow_database_id, workflow_id))
+        except Exception:
+            if lock_keys:
+                el.release_locks(dynamodb.Table(workflow_execution_locks_table), lock_keys, execution_id)
+            raise
+        lock_keys = list(lock_keys or []) + [slot_key]
     keep_locks = False
     try:
         input_locations = _write_execution_input_files(
@@ -2444,7 +2544,9 @@ def _launch_workflow(workflow, pipeline_records, resolved_configs, selected_inpu
                 metadata_source_database_id=metadata_source_database_id,
                 metadata_source_databases=metadata_source_databases,
                 filtered_inputs_by_composite=filtered_inputs_by_composite,
-                step_metadata_gates=step_metadata_gates)
+                step_metadata_gates=step_metadata_gates,
+                system_execution_context=system_execution_context,
+                run_bucket_id=run_bucket_id)
         except Exception:
             logger.exception(
                 f"Failed persisting execution records for {execution_id}; stopping the started execution "
@@ -2501,6 +2603,64 @@ def _holder_has_execution_record(workflow_database_id, workflow_id):
     return _has_record
 
 
+# Main-row statuses a run has ended in; a slot holder in one of them runs no further.
+_HOLDER_ENDED_STATUSES = frozenset({"SUCCEEDED", "FAILED", "ABORTED", "TIMED_OUT", er.EXECUTION_STATUS_SKIPPED})
+
+
+def _holder_still_running(workflow_database_id, workflow_id):
+    """For the system slot acquire: whether a slot holder of this workflow may still be running. False
+    when it wrote no main execution row, when the row is in an ended status, or when its state machine
+    has ended (a run stopped outside VAMS). A failed read answers True, so the slot is not taken."""
+    main_table = dynamodb.Table(workflow_execution_database_v2)
+    sort_key = er.workflow_composite_key(workflow_database_id, workflow_id)
+
+    def _running(holder_execution_id):
+        try:
+            item = main_table.get_item(
+                Key={"workflowExecutionId": holder_execution_id, "workflowDatabaseId:workflowId": sort_key},
+                ConsistentRead=True,
+                ProjectionExpression="executionStatus, workflow_execution_arn").get("Item")
+        except Exception as error:
+            logger.warning(f"Could not read the execution record of slot holder {holder_execution_id}: {error}")
+            return True
+        if not item:
+            return False
+        if (item.get("executionStatus") or "") in _HOLDER_ENDED_STATUSES:
+            return False
+        arn = item.get("workflow_execution_arn") or ""
+        return not (arn and el.sfn_execution_has_ended(sfn_client, arn))
+
+    return _running
+
+
+def _system_slot_wait_response():
+    """The 429 a system-pipeline launch gets when every concurrency slot it named is held: the launcher's
+    cue to send it again later. No outcome of the launch, so it writes no audit record of any group (the
+    handler marks it with skip_route_outcome for the actions group, and does not go through
+    general_error, which writes one to the errors group)."""
+    return APIGatewayProxyResponseV2(
+        isBase64Encoded=False,
+        statusCode=429,
+        headers=commonHeaders(),
+        body=json.dumps({"message": el.SYSTEM_SLOTS_BUSY_MESSAGE}),
+    )
+
+
+def _system_slot_keys_for(event, workflow_database_id, workflow_id):
+    """The slot keys a system-pipeline launch may claim, in the order to try them; None for any other launch.
+
+    Only a marked system-pipeline cross-call names slots, in ``systemExecution.concurrencySlots``
+    (``count``, and the ``candidates`` it found free), which API Gateway cannot set
+    (systemPipelines.resolve_concurrency_slots validates both and raises SystemExecutionError for a
+    malformed field). With no candidates the first MAX_SYSTEM_SLOT_CANDIDATES slots are tried."""
+    slots = sp.resolve_concurrency_slots(event)
+    if slots is None:
+        return None
+    count, candidates = slots
+    order = candidates or list(range(min(count, el.MAX_SYSTEM_SLOT_CANDIDATES)))
+    return [el.system_slot_key(workflow_database_id, workflow_id, index) for index in order]
+
+
 def _stop_started_execution(workflow_execution_arn):
     """Best-effort Step Functions StopExecution for an execution whose records could not be written.
     Never raises: the caller is already surfacing the record-write failure, and an execution that
@@ -2517,6 +2677,40 @@ def _stop_started_execution(workflow_execution_arn):
     except Exception as e:
         logger.exception(f"Could not stop execution {workflow_execution_arn}: {e}")
         return el.sfn_execution_has_ended(sfn_client, workflow_execution_arn)
+
+
+class _DeploymentRefusal:
+    """A trigger launch refused because the workflow's state machine could not be brought up to date.
+    Shaped like el.ExecutionLockConflict for _record_skipped_launch, with no blocking run: the skip
+    record is keyed on the workflow, the launch's input assets and the refusal's reason. Repeated
+    uploads into one asset refused for one reason land on one record, as a perAsset lock conflict's
+    do; an upload into another asset, or a different reason, starts its own record, so each record's
+    read check and re-run cover only the assets of its own uploads."""
+    scope = "deployment"
+
+    def __init__(self, workflow, message, selected_inputs=()):
+        assets = ",".join(sorted({f"{item.get('databaseId', '')}:{item.get('assetId', '')}"
+                                  for item in selected_inputs or ()}))
+        self.lock_key = (f"deployment|{workflow.get('databaseId', '')}:"
+                         f"{workflow.get('workflowId', '')}|{assets}")
+        self.holder_execution_id = ""
+        self.record_key = hashlib.sha256((message or "").encode("utf-8")).hexdigest()[:32]
+        self.message = message
+
+
+def _refusal_message(error_response) -> str:
+    """The message of a general_error response ('' when it cannot be read)."""
+    try:
+        return str((json.loads(error_response.get("body") or "{}") or {}).get("message") or "")
+    except (TypeError, ValueError, AttributeError):
+        return ""
+
+
+def _is_trigger_dispatch_launch(event, request_model, system_execution) -> bool:
+    """Whether this launch is the upload-trigger dispatcher's (a fileUpload trigger by the system
+    caller, not a system-pipeline launch): the caller that drops a refusal."""
+    return (request_model.triggerType == "fileUpload" and system_execution is None
+            and _is_system_cross_call(event))
 
 
 def _record_skipped_launch(workflow, conflict, selected_inputs, asset_records,
@@ -2543,16 +2737,19 @@ def _record_skipped_launch(workflow, conflict, selected_inputs, asset_records,
 
     The main row is what lists and details read, so it appears only once the rows its read check is
     evaluated over exist. A failure before step 3 writes no main row: the refusal is logged, uncounted,
-    and the caller answers the same 400. No pipeline or lock row is written.
+    and the caller answers the same 400 (409 for a deployment refusal). No pipeline or lock row is
+    written.
 
-    Best-effort and never raises: the caller answers the same 400 whatever happens here, so the trigger
-    dispatcher and every client keep the contract they had. A conflict whose holder is unknown names no
-    run to aggregate on, so nothing is recorded for it."""
+    Best-effort and never raises: the caller answers the same 400 (or 409) whatever happens here, so
+    the trigger dispatcher and every client keep the contract they had. A lock conflict whose holder is
+    unknown names no run to aggregate on, so nothing is recorded for it."""
     holder = conflict.holder_execution_id or ""
-    if not holder:
+    record_key = holder or getattr(conflict, "record_key", "")
+    refused_by = f"blocked by execution {holder}" if holder else f"refused ({conflict.scope})"
+    if not record_key:
         logger.info(f"Lock conflict on {conflict.lock_key} names no holder; no skip record written")
         return ""
-    skip_id = er.skip_record_execution_id(conflict.lock_key, holder)
+    skip_id = er.skip_record_execution_id(conflict.lock_key, record_key)
     skipped_at = er.iso_now()
     try:
         # 1) Configuration row, first refusal wins. Its executionStartDate is the record's first-skip
@@ -2596,8 +2793,7 @@ def _record_skipped_launch(workflow, conflict, selected_inputs, asset_records,
                 asset = asset_records[(item["databaseId"], item["assetId"])]
                 root = _asset_root_key(asset)
                 relative = item["relativeFileKey"]
-                full_key = (root.rstrip("/") + "/" if relative in ("", "/")
-                            else _resolve_full_key(root, relative))
+                full_key = _input_key(root, relative)
                 try:
                     asset_bucket = _asset_bucket_details(asset.get("bucketId"))["bucketName"]
                 except VAMSGeneralErrorResponse:
@@ -2620,7 +2816,7 @@ def _record_skipped_launch(workflow, conflict, selected_inputs, asset_records,
             logger.info(f"Skip record {skip_id} has listed its maximum of refusals; this one is only "
                         f"counted")
     except Exception as error:
-        logger.exception(f"Could not write the rows of the skipped trigger launch blocked by {holder}; "
+        logger.exception(f"Could not write the rows of the skipped trigger launch {refused_by}; "
                          f"no record was written for this refusal: {error}")
         return ""
 
@@ -2630,14 +2826,17 @@ def _record_skipped_launch(workflow, conflict, selected_inputs, asset_records,
             execution_id=skip_id, workflow_database_id=workflow["databaseId"],
             workflow_id=workflow["workflowId"], workflow_arn=workflow.get("workflow_arn", ""),
             skipped_at=skipped_at, skip_scope=conflict.scope, skip_reason=conflict.message,
-            blocking_execution_id=holder, first_skipped_at=first_skip)
+            blocking_execution_id=holder, first_skipped_at=first_skip,
+            # A system workflow's skipped launch is hidden with its runs (the workflow row's isSystem,
+            # read strongly consistent at launch, as _persist_execution_records stamps a run).
+            is_system=workflow.get("isSystem") is True)
         row = dynamodb.Table(workflow_execution_database_v2).update_item(**update).get(
             "Attributes", {}) or {}
         logger.info(f"Recorded skipped trigger launch on skip record {skip_id} (refusal "
-                    f"{er.stored_int(row.get('skippedLaunchCount'))}) blocked by execution {holder}")
+                    f"{er.stored_int(row.get('skippedLaunchCount'))}) {refused_by}")
         return skip_id
     except Exception as error:
-        logger.exception(f"Could not count the skipped trigger launch blocked by {holder}: {error}")
+        logger.exception(f"Could not count the skipped trigger launch {refused_by}: {error}")
         return ""
 
 
@@ -2649,7 +2848,8 @@ def _persist_execution_records(execution_id, workflow_arn, workflow_execution_ar
                                execution_group_id, output_location_type=OUTPUT_LOCATION_TYPE_ASSET,
                                metadata_source_assets=None, metadata_source_database_id="",
                                metadata_source_databases=None, filtered_inputs_by_composite=None,
-                               step_metadata_gates=None, run_prefix=""):
+                               step_metadata_gates=None, run_prefix="",
+                               system_execution_context="", run_bucket_id=""):
     """Write the main execution row, per-input workflow-input rows, the workflow configuration row,
     one PipelineExecutions row + config-snapshot per pipeline, and the output index rows.
 
@@ -2692,7 +2892,11 @@ def _persist_execution_records(execution_id, workflow_arn, workflow_execution_ar
         triggered_by_user_id=executing_user, trigger_type=trigger_type_stored,
         execution_log_group_arn=workflow_execution_log_group_arn,
         execution_group_id=execution_group_id or "",
-        workflow_version_arn=workflow.get("workflowVersionArn", "") or "")
+        workflow_version_arn=workflow.get("workflowVersionArn", "") or "",
+        system_execution_context=system_execution_context,
+        # The workflow row was read strongly consistent at launch (_get_workflow); its stored isSystem
+        # is what the execution lists hide by default.
+        is_system=workflow.get("isSystem") is True)
     main_table.put_item(Item=main_row)
 
     # 2) One workflow-input row per selected input (asset-scoped GET source of truth). A file named
@@ -2710,7 +2914,7 @@ def _persist_execution_records(execution_id, workflow_arn, workflow_execution_ar
         asset = asset_records[(database_id, asset_id)]
         root = _asset_root_key(asset)
         relative = item["relativeFileKey"]
-        full_key = root.rstrip("/") + "/" if relative in ("", "/") else _resolve_full_key(root, relative)
+        full_key = _input_key(root, relative)
         try:
             asset_bucket = _asset_bucket_details(asset.get("bucketId"))["bucketName"]
         except VAMSGeneralErrorResponse:
@@ -2806,7 +3010,8 @@ def _persist_execution_records(execution_id, workflow_arn, workflow_execution_ar
                 wait_for_callback=_pipeline_wait_for_callback(record),
                 pipeline_resource_arn=_pipeline_resource_arn(record),
                 from_pipeline_execution_id=prev_id,
-                orchestration_bus_event_prefix=event_prefix)
+                orchestration_bus_event_prefix=event_prefix,
+                s3_asset_bucket_id=run_bucket_id, s3_asset_bucket_base_prefix=run_prefix)
             # First pipeline starts immediately; the rest stay NEW until the interim lambda advances it.
             # Its start date is stamped here for the same reason: the interim lambda stamps a step as it
             # advances INTO it, which never happens for step 1, so it would otherwise report no duration.
@@ -2900,6 +3105,18 @@ def execute_workflow(event, workflow_database_id, workflow_id, request_model):
     """Validate, authorize, resolve templates, cross-validate, and launch an asset-less execution.
 
     Returns the API response (success with the new execution id + any warnings, or an error)."""
+    # 0) A system-pipeline launch (a marked cross-call only; see common.workflows.systemPipelines)
+    #    records a system trigger value and carries a server-only context. Every other caller gets
+    #    None here, whatever its body or event says, so the public request can never reach either.
+    try:
+        system_execution = sp.resolve_system_execution(event)
+        # The concurrency slots it may ask for (systemExecution.concurrencySlots), validated here too, so
+        # a malformed request is refused before any read; None for every launch that names none.
+        system_slot_keys = _system_slot_keys_for(event, workflow_database_id, workflow_id)
+    except sp.SystemExecutionError as se:
+        logger.error(f"Refused a system-pipeline launch of {workflow_database_id}:{workflow_id}: {se}")
+        return validation_error(body={"message": sp.SYSTEM_EXECUTION_INVALID_MESSAGE}, event=event)
+
     # 1) Resolve + authorize the workflow; gate enabled + not archived.
     # Tier-2 GET on the workflow object: the right to execute comes from Tier-1 on the execute route,
     # while GET confirms the caller may see the workflow being run (the referenced pipelines are
@@ -2927,13 +3144,22 @@ def execute_workflow(event, workflow_database_id, workflow_id, request_model):
     #     immutable, so a pipeline edit landing later in this request cannot change what this run
     #     executes, and the pipeline-execution rows below are derived from these same records.
     err = _ensure_current_deployment(workflow, pipeline_records, event)
+    deferred_deployment_refusal = None
     if err:
-        return err
+        if not _is_trigger_dispatch_launch(event, request_model, system_execution):
+            return err
+        # A fileUpload trigger launch has nobody waiting on its answer, so the refusal is recorded as a
+        # visible execution once the inputs are resolved (step 5), then answered with this same 409.
+        # A launch that fails a check before then (an input asset deleted or not readable, the
+        # workflow's file-count rule) answers that check's 400/403/404 instead and records nothing,
+        # as the same launch would on an up-to-date workflow.
+        deferred_deployment_refusal = err
 
     # The ASL's uuid-prefixed job names are only recoverable from the workflow record's jobNames; a
     # record that cannot supply them would send every pipeline's outputs to a folder the end-state
     # lambda never lists, so refuse to launch rather than orphaning the run's outputs.
-    job_names_reason = _stored_job_names_error(workflow, pipeline_records)
+    job_names_reason = ("" if deferred_deployment_refusal
+                        else _stored_job_names_error(workflow, pipeline_records))
     if job_names_reason:
         logger.error(f"Workflow {workflow_database_id}:{workflow_id} cannot be executed: "
                      f"{job_names_reason}")
@@ -3058,6 +3284,31 @@ def execute_workflow(event, workflow_database_id, workflow_id, request_model):
     if err:
         return err
 
+    if deferred_deployment_refusal:
+        _record_skipped_launch(
+            workflow, _DeploymentRefusal(workflow, _refusal_message(deferred_deployment_refusal),
+                                         selected_inputs),
+            selected_inputs, asset_records, output_location_type=output_location_type,
+            output_asset_id=output_asset_id, output_database_id=output_database_id,
+            output_extension=request_model.outputFileBaseExecutionPathExtension,
+            pipeline_execution_parameters=request_model.pipelineExecutionParameters or {})
+        return deferred_deployment_refusal
+
+    # 5a) A run reads its input files' bytes, and its outputs can land in another asset or leave the
+    #     deployment, so the quarantine block applies to the input assets of a caller's run as to a
+    #     download (a no-op unless COMPLIANCE_QUARANTINE_BLOCKS_DOWNLOAD is on). Checked after every
+    #     asset is authorized, so a refused caller never learns an input's state. A run VAMS launches
+    #     itself as SYSTEM_USER (a file-upload trigger, a compliance pipeline rule, a system pipeline)
+    #     is not refused: a pipeline rule must still run on a quarantined asset to re-evaluate it.
+    if not _is_system_cross_call(event):
+        try:
+            for input_database_id, input_asset_id in dict.fromkeys(
+                    (i["databaseId"], i["assetId"]) for i in selected_inputs):
+                check_quarantine_block(input_database_id, input_asset_id,
+                                       message=QUARANTINE_WORKFLOW_INPUT_BLOCK_MESSAGE)
+        except QuarantineBlockedResponse as refusal:
+            return quarantine_refusal(refusal, event)
+
     # 5b) Resolve + authorize the metadata-source entities (asset GET, database GET per database). Their
     #     assets join asset_records so the envelope builder finds their assetData, but never
     #     selected_inputs. The candidate databases are every database the run's own entities live in,
@@ -3118,6 +3369,7 @@ def execute_workflow(event, workflow_database_id, workflow_id, request_model):
     try:
         run_bucket_row = _default_run_bucket()
         run_bucket = run_bucket_row["bucketName"]
+        run_bucket_id = run_bucket_row.get("bucketId") or ""
         run_prefix = er.normalize_base_prefix(run_bucket_row.get("baseAssetsPrefix"))
     except DefaultBucketNotFoundError as de:
         logger.exception(f"Default run bucket not resolved: {de}")
@@ -3160,6 +3412,9 @@ def execute_workflow(event, workflow_database_id, workflow_id, request_model):
 
     # 12) Launch + persist.
     trigger_type_stored = TRIGGER_TYPE_TO_STORED.get(request_model.triggerType, "Manual")
+    system_execution_context = ""
+    if system_execution is not None:
+        trigger_type_stored, system_execution_context = system_execution
     output_extension = _resolve_requested_output_extension(request_model, workflow)
     warnings = _missing_metadata_source_warnings(
         pipeline_records, resolved_configs, metadata_inputs, metadata_source_assets,
@@ -3169,7 +3424,7 @@ def execute_workflow(event, workflow_database_id, workflow_id, request_model):
             workflow=workflow, pipeline_records=pipeline_records, resolved_configs=resolved_configs,
             selected_inputs=selected_inputs, asset_records=asset_records, output_asset=output_asset,
             output_database_id=output_database_id, output_asset_id=output_asset_id, run_bucket=run_bucket,
-            run_prefix=run_prefix,
+            run_prefix=run_prefix, run_bucket_id=run_bucket_id,
             metadata_envelope=metadata_envelope, trigger_type_stored=trigger_type_stored,
             execution_group_id=request_model.executionGroupId, executing_user=executing_user,
             executing_request_context=_executing_request_context(event),
@@ -3177,7 +3432,20 @@ def execute_workflow(event, workflow_database_id, workflow_id, request_model):
             filtered_inputs_by_composite=filtered_inputs_by_composite,
             metadata_source_assets=metadata_source_assets,
             metadata_source_database_id=metadata_source_database_id,
-            metadata_source_databases=metadata_source_databases)
+            metadata_source_databases=metadata_source_databases,
+            system_slot_keys=system_slot_keys,
+            system_execution_context=system_execution_context)
+    except el.SystemSlotsBusy:
+        # Not a refusal: the launcher puts its message back and tries again later. So it is no outcome of
+        # the launch either: the attempt that claims a slot records workflowExecute, and one refused for
+        # good (a 400) records its failure, so a run of launches that waits writes no failed record per
+        # wait (skip_route_outcome).
+        # The answer is built here rather than by general_error, which would write an errors-group
+        # record with the request's action and outcome failed for every wait (D103); the INFO line
+        # below is the wait's only trace.
+        logger.info(f"System launch of workflow {workflow_database_id}:{workflow_id} waits for a slot")
+        skip_route_outcome(event)
+        return _system_slot_wait_response()
     except el.ExecutionLockConflict as conflict:
         # The key and the holder are for the log; the caller gets a fixed body naming only the scope
         # (asset / file / file version). The trigger dispatcher drops a 400, which for a repeated delivery
@@ -3224,6 +3492,14 @@ def execute_workflow(event, workflow_database_id, workflow_id, request_model):
 # Route handler
 #######################
 
+def _is_system_cross_call(event) -> bool:
+    """True for a direct invoke by another VAMS Lambda as SYSTEM_USER: the event carries a top-level
+    ``lambdaCrossCall`` whose ``userName`` is SYSTEM_USER. API Gateway cannot add a top-level key to the
+    proxy event it builds, so no API request is one (the same envelope rule as ``vamsInternalAction``)."""
+    cross_call = event.get("lambdaCrossCall") if isinstance(event, dict) else None
+    return isinstance(cross_call, dict) and cross_call.get("userName") == SYSTEM_USER
+
+
 def handle_post_request(event):
     """Validate path params + request body, then execute the workflow."""
     path_params = event.get("pathParameters", {}) or {}
@@ -3255,10 +3531,17 @@ def handle_post_request(event):
             body = raw
 
     request_model = parse(body, model=ExecuteWorkflowRequestV2Model)
+    # A trigger type records why a run started, and fileUpload is set only by the upload trigger
+    # dispatcher, which invokes this handler as SYSTEM_USER. Anyone else's request may only be a manual
+    # run. A system trigger value is never a request value (common.workflows.systemPipelines).
+    if request_model.triggerType != "manual" and not _is_system_cross_call(event):
+        logger.warning("Refused an execute request naming a system trigger type outside a system launch")
+        return validation_error(body={"message": SYSTEM_TRIGGER_TYPE_MESSAGE}, event=event)
     return execute_workflow(
         event, path_params["workflowDatabaseId"], path_params["workflowId"], request_model)
 
 
+@audited_handler
 def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     """Lambda handler for the asset-less execute-workflow API (POST)."""
     global claims_and_roles

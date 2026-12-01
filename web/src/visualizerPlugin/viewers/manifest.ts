@@ -9,6 +9,8 @@
 // Viewer component paths - add new viewers here
 export const VIEWER_COMPONENTS = {
     "./viewers/ImageViewerPlugin/ImageViewerComponent": "ImageViewerPlugin/ImageViewerComponent",
+    "./viewers/RasterImageViewerPlugin/RasterImageViewerComponent":
+        "RasterImageViewerPlugin/RasterImageViewerComponent",
     "./viewers/Online3dViewerPlugin/Online3dViewerComponent":
         "Online3dViewerPlugin/Online3dViewerComponent",
     "./viewers/VideoViewerPlugin/VideoViewerComponent": "VideoViewerPlugin/VideoViewerComponent",
@@ -38,10 +40,13 @@ export const VIEWER_COMPONENTS = {
         "SuperSplatViewerPlugin/SuperSplatViewerComponent",
     "./viewers/RoboticsDataViewerPlugin/RoboticsDataViewerComponent":
         "RoboticsDataViewerPlugin/RoboticsDataViewerComponent",
+    "./viewers/CogMapViewerPlugin/CogMapViewerComponent":
+        "CogMapViewerPlugin/CogMapViewerComponent",
 } as const;
 
 // Dependency manager paths - add new dependency managers here
 export const DEPENDENCY_MANAGERS = {
+    "./viewers/RasterImageViewerPlugin/dependencies": "RasterImageViewerPlugin/dependencies",
     "./viewers/PotreeViewerPlugin/dependencies": "PotreeViewerPlugin/dependencies",
     "./viewers/CesiumViewerPlugin/dependencies": "CesiumViewerPlugin/dependencies",
     "./viewers/Online3dViewerPlugin/dependencies": "Online3dViewerPlugin/dependencies",
@@ -53,6 +58,7 @@ export const DEPENDENCY_MANAGERS = {
     "./viewers/ThreeJSViewerPlugin/dependencies": "ThreeJSViewerPlugin/dependencies",
     "./viewers/ThatOpenWebIfcViewerPlugin/dependencies": "ThatOpenWebIfcViewerPlugin/dependencies",
     "./viewers/TextDiffViewerPlugin/dependencies": "TextDiffViewerPlugin/dependencies",
+    "./viewers/CogMapViewerPlugin/dependencies": "CogMapViewerPlugin/dependencies",
     // Add new dependency managers here as needed:
     // './viewers/MyViewerPlugin/dependencies': 'MyViewerPlugin/dependencies',
 } as const;

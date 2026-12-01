@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { archiveFile } from "../../services/FileOperationsService";
 import {
     Alert,
@@ -34,6 +34,11 @@ import { useViewerRegistryReady } from "../../visualizerPlugin/core/useViewerReg
 
 import Synonyms from "../../synonyms";
 import { usePageTitle } from "../../hooks/usePageTitle";
+import {
+    buildSingleViewerEntry,
+    OLDER_VERSION_PREVIEW_NOTICE,
+    previewIsOfLatestVersionOnly,
+} from "./singleViewerEntry";
 import "./ViewFile.css";
 
 // TypeScript interfaces
@@ -255,8 +260,9 @@ function ViewFileForAsset() {
     // named no version, the same path with the version that was picked, until the URL names that
     // version. Until one equals directPathRequest, the loaded file is the one the URL named before.
     const [loadedFileRequests, setLoadedFileRequests] = useState<string[]>([]);
-    // State for on-demand version loading when state is passed without versionId
-    const [isLoadingVersionInfo, setIsLoadingVersionInfo] = useState(false);
+    // The navigation-state file whose version lookup has started. Each open of such a file asks
+    // once: a failed or empty answer is not retried, and the effect running again does not repeat it.
+    const versionLookupKey = useRef<string | null>(null);
 
     // Determine if we're in multi-file mode
     const isMultiFileMode = state?.files && state.files.length > 1;
@@ -284,8 +290,11 @@ function ViewFileForAsset() {
               primaryType: state?.primaryType,
               previewFile: state?.previewFile,
           }
-        : state?.key && !state?.versionId && loadedFileInfo?.versionId
-        ? // State has key but no versionId, and we've fetched version info - use loadedFileInfo
+        : state?.key &&
+          !state?.versionId &&
+          loadedFileInfo?.versionId &&
+          loadedFileInfo.key === state.key
+        ? // State has key but no versionId, and we've fetched version info for that file - use loadedFileInfo
           loadedFileInfo
         : state?.key
         ? {
@@ -347,7 +356,27 @@ function ViewFileForAsset() {
         isMultiFileMode ? `${currentFiles.length} Files` : singleFileInfo?.filename
     );
 
-    const [viewerOptions, setViewerOptions] = useState<ViewerOption[]>([]);
+    // Set once the asset's details have been read (the visualizer and its view selector wait for them).
+    const [assetDetailsLoaded, setAssetDetailsLoaded] = useState(false);
+    // The view choices follow the file the page holds, not the moment the asset details arrived: the
+    // file can be read before or after them, and a link to another version of the file carries the
+    // preview file only when the page that navigated knew it.
+    const defaultViewType = isMultiFileMode ? "files" : "file";
+    const viewerOptions = useMemo<ViewerOption[]>(() => {
+        if (!assetDetailsLoaded) return [];
+        if (isMultiFileMode) return [{ text: "Files", id: "files" }];
+        const options: ViewerOption[] = [];
+        if (singleFileInfo?.previewFile) options.push({ text: "Preview", id: "preview" });
+        options.push({ text: "File", id: "file" });
+        return options;
+    }, [assetDetailsLoaded, isMultiFileMode, singleFileInfo?.previewFile]);
+    // A choice the options no longer offer (the file changed to one without a preview) falls back to
+    // the default; a choice the user made and the options still offer is never changed.
+    useEffect(() => {
+        if (viewerOptions.length > 0 && viewType && !viewerOptions.some((o) => o.id === viewType)) {
+            setViewType(defaultViewType);
+        }
+    }, [viewerOptions, viewType, defaultViewType]);
     const [viewerMode, setViewerMode] = useState("collapse");
     const [showDeletePreviewModal, setShowDeletePreviewModal] = useState(false);
     const [isPreviewDeleting, setIsPreviewDeleting] = useState(false);
@@ -359,20 +388,13 @@ function ViewFileForAsset() {
     const [fileViewMode, setFileViewMode] = useState<ViewerMode>("visualize");
     const viewerRegistryReady = useViewerRegistryReady();
 
-    // The single-file entry exactly as the visualize path hands it to the viewer: the preview tab
-    // swaps in the preview key, and a file viewed through an ASSET version is fetched by that version
-    // rather than pinned to an S3 versionId.
+    // The single-file entry exactly as the visualize path hands it to the viewer (see
+    // buildSingleViewerEntry: the preview tab swaps in the preview key and drops the source file's
+    // S3 version id).
     const singleViewerEntry = useMemo(
         () =>
             !isMultiFileMode && singleFileInfo
-                ? {
-                      ...singleFileInfo,
-                      versionId: effectiveAssetVersionId ? undefined : singleFileInfo.versionId,
-                      key:
-                          viewType === "preview"
-                              ? singleFileInfo.previewFile || singleFileInfo.key
-                              : singleFileInfo.key,
-                  }
+                ? buildSingleViewerEntry(singleFileInfo, viewType, effectiveAssetVersionId)
                 : null,
         // `singleFileInfo` is rebuilt every render, so the memo keys on its fields instead.
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -391,6 +413,74 @@ function ViewFileForAsset() {
             viewType,
         ]
     );
+    // The file's latest version, so the Preview tab can say when its preview belongs to a different
+    // (the latest) version than the one being viewed. The direct-path load already reads the file's
+    // versions, so its answer is reused; only a page opened from the file manager's state (no direct
+    // load) asks once, and only while the Preview tab is showing.
+    const [loadedLatest, setLoadedLatest] = useState<{ key: string; versionId: string } | null>(
+        null
+    );
+    const [lookedUpLatest, setLookedUpLatest] = useState<{
+        key: string;
+        versionId?: string;
+    } | null>(null);
+    const previewKeyForLookup = !isMultiFileMode ? singleFileInfo?.key : undefined;
+    const knownLatestVersionId =
+        loadedLatest && loadedLatest.key === previewKeyForLookup
+            ? loadedLatest.versionId
+            : lookedUpLatest && lookedUpLatest.key === previewKeyForLookup
+            ? lookedUpLatest.versionId
+            : undefined;
+    const lookupSettled =
+        !!knownLatestVersionId || (!!lookedUpLatest && lookedUpLatest.key === previewKeyForLookup);
+    const lookupLatestVersion =
+        viewType === "preview" &&
+        !!previewKeyForLookup &&
+        !!singleFileInfo?.previewFile &&
+        !!singleFileInfo?.versionId &&
+        !effectiveAssetVersionId &&
+        !knownLatestVersionId &&
+        !lookupSettled &&
+        !isLoadingDirectPath;
+    useEffect(() => {
+        if (!lookupLatestVersion || !databaseId || !assetId || !previewKeyForLookup) return;
+        let cancelled = false;
+        (async () => {
+            try {
+                const [success, response] = await fetchFileInfo({
+                    databaseId,
+                    assetId,
+                    fileKey: previewKeyForLookup,
+                    includeVersions: true,
+                });
+                if (cancelled) return;
+                if (!success) {
+                    setLookedUpLatest({ key: previewKeyForLookup });
+                    return;
+                }
+                const info = typeof response === "string" ? JSON.parse(response) : response;
+                const latest = info?.versions?.find((v: any) => v.isLatest);
+                setLookedUpLatest({
+                    key: previewKeyForLookup,
+                    versionId: latest?.versionId || info?.versionId || undefined,
+                });
+            } catch (error) {
+                console.error("Could not read the latest file version:", error);
+                if (!cancelled) setLookedUpLatest({ key: previewKeyForLookup });
+            }
+        })();
+        return () => {
+            cancelled = true;
+        };
+    }, [lookupLatestVersion, previewKeyForLookup, databaseId, assetId]);
+    const showOlderVersionPreviewNotice =
+        !isMultiFileMode &&
+        !!singleFileInfo &&
+        previewIsOfLatestVersionOnly(singleFileInfo, viewType, effectiveAssetVersionId, {
+            latestVersionId: knownLatestVersionId,
+            settled: lookupSettled,
+            versionInUrl: !!urlVersion,
+        });
     const canCompareSingleFile =
         viewerRegistryReady &&
         viewType === "file" &&
@@ -469,6 +559,17 @@ function ViewFileForAsset() {
     const changeViewType = (event: any) => {
         setViewType(event.detail.selectedId);
     };
+
+    // A file of an archived asset is looked up without showArchived, so the API answers that it is
+    // not found. When the asset read says the asset is archived, the page says so instead.
+    const shownPathError: FileLoadError | null =
+        directPathError === FILE_NOT_FOUND && asset?.status === "archived"
+            ? {
+                  header: `${Synonyms.Asset} Archived`,
+                  message: `This file's ${Synonyms.asset} is archived. Unarchive the ${Synonyms.asset} to view its files.`,
+                  retryable: false,
+              }
+            : directPathError;
 
     // The file alert's Retry. The press itself shows the loading state, as the asset warning's Retry
     // does, so the alert and its button are gone before the second click of a double-click arrives.
@@ -593,6 +694,15 @@ function ViewFileForAsset() {
                     previewFile: fileInfo.previewFile,
                 };
 
+                const latestEntry = Array.isArray(fileInfo.versions)
+                    ? fileInfo.versions.find((v: any) => v.isLatest)
+                    : undefined;
+                setLoadedLatest(
+                    latestEntry?.versionId
+                        ? { key: fileInfo.key, versionId: latestEntry.versionId }
+                        : null
+                );
+
                 console.log("Loaded file info:", loadedFile);
                 setLoadedFileInfo(loadedFile);
                 setLoadedFileRequests(
@@ -630,33 +740,44 @@ function ViewFileForAsset() {
 
     // Fetch version info when state is passed but versionId is missing
     useEffect(() => {
-        const loadVersionInfo = async () => {
-            // Only run if:
-            // 1. We have state with a key (navigated from file manager)
-            // 2. But no versionId (file manager hadn't loaded full data yet)
-            // 3. Not in multi-file mode
-            // 4. Not already loading
-            if (
-                !state?.key ||
-                state?.versionId ||
-                effectiveAssetVersionId ||
-                isMultiFileMode ||
-                isLoadingVersionInfo ||
-                isLoadingDirectPath
-            ) {
-                return;
-            }
+        // The file to look up: one the navigation state names (navigated from the file manager)
+        // without a versionId (the file manager hadn't loaded full data yet), in single-file mode.
+        const lookupKey =
+            state?.key && !state.versionId && !effectiveAssetVersionId && !isMultiFileMode
+                ? state.key
+                : null;
+        if (!lookupKey) {
+            // The page no longer holds such a file, so the next one opened is looked up afresh.
+            versionLookupKey.current = null;
+            return;
+        }
+        if (
+            isLoadingDirectPath ||
+            !databaseId ||
+            !assetId ||
+            versionLookupKey.current === lookupKey
+        ) {
+            return;
+        }
+        versionLookupKey.current = lookupKey;
+        // An answer that arrives after the page has moved to another file is dropped, so it cannot
+        // replace the file the page shows now.
+        let cancelled = false;
+        let settled = false;
 
-            console.log("State passed without versionId, fetching version info for:", state.key);
-            setIsLoadingVersionInfo(true);
+        const loadVersionInfo = async () => {
+            console.log("State passed without versionId, fetching version info for:", lookupKey);
 
             try {
                 const [success, fileInfoResponse] = await fetchFileInfo({
-                    databaseId: databaseId!,
-                    assetId: assetId!,
-                    fileKey: state.key,
+                    databaseId,
+                    assetId,
+                    fileKey: lookupKey,
                     includeVersions: true,
                 });
+                if (cancelled) {
+                    return;
+                }
 
                 if (success && fileInfoResponse) {
                     let fileInfo: any;
@@ -682,11 +803,19 @@ function ViewFileForAsset() {
 
                     if (latestVersionId) {
                         console.log("Found latest version:", latestVersionId);
+                        const latestEntry = Array.isArray(fileInfo.versions)
+                            ? fileInfo.versions.find((v: any) => v.isLatest)
+                            : undefined;
+                        setLoadedLatest(
+                            latestEntry?.versionId
+                                ? { key: lookupKey, versionId: latestEntry.versionId }
+                                : null
+                        );
                         // Update loadedFileInfo with the version info
                         // This will be used by singleFileInfo since state doesn't have versionId
                         setLoadedFileInfo({
                             filename: state.filename || fileInfo.fileName || "",
-                            key: state.key,
+                            key: lookupKey,
                             isDirectory: state.isDirectory || false,
                             versionId: latestVersionId,
                             size: state.size || fileInfo.size,
@@ -699,18 +828,30 @@ function ViewFileForAsset() {
                     }
                 }
             } catch (error) {
-                console.error("Error fetching version info:", error);
+                if (!cancelled) {
+                    console.error("Error fetching version info:", error);
+                }
             } finally {
-                setIsLoadingVersionInfo(false);
+                settled = true;
             }
         };
 
         loadVersionInfo();
+        return () => {
+            cancelled = true;
+            // A lookup cut off before it answered runs again if the page still holds the same file
+            // (React runs each effect twice in development).
+            if (!settled && versionLookupKey.current === lookupKey) {
+                versionLookupKey.current = null;
+            }
+        };
+        // `state` is read only for the file the lookup is keyed on; its other fields fill in the answer.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [
         state?.key,
         state?.versionId,
+        effectiveAssetVersionId,
         isMultiFileMode,
-        isLoadingVersionInfo,
         isLoadingDirectPath,
         databaseId,
         assetId,
@@ -734,29 +875,8 @@ function ViewFileForAsset() {
                     setAssetLoadError(null);
                     setAsset(item);
 
-                    let defaultViewType: string;
-                    const newViewerOptions: ViewerOption[] = [];
-
-                    if (isMultiFileMode) {
-                        // Multi-file mode: simplified to just show Files tab
-                        defaultViewType = "files";
-                        newViewerOptions.push({ text: "Files", id: "files" });
-                    } else {
-                        // Single file mode: show Preview and File tabs
-                        defaultViewType = "file"; // Always default to file view
-
-                        // Add Preview tab if the file has a preview file
-                        if (singleFileInfo?.previewFile) {
-                            console.log("Using preview file:", singleFileInfo.previewFile);
-                            newViewerOptions.push({ text: "Preview", id: "preview" });
-                        }
-
-                        // Always add File tab for the actual file
-                        newViewerOptions.push({ text: "File", id: "file" });
-                    }
-
-                    setViewerOptions(newViewerOptions);
-                    setViewType(defaultViewType);
+                    setAssetDetailsLoaded(true);
+                    setViewType(isMultiFileMode ? "files" : "file");
                     setReload(false);
                 } else {
                     console.log("Asset details could not be loaded:", item);
@@ -795,38 +915,34 @@ function ViewFileForAsset() {
             return;
         }
 
-        // Get the relative path from the file key
-        // The key format is typically: assetId/relativePath
-        // We need to extract just the relativePath part
-        const keyParts = singleFileInfo.key.split("/");
-        // Remove the first part (assetId) if it matches
-        let relativePath = singleFileInfo.key;
-        if (keyParts.length > 1 && keyParts[0] === assetId) {
-            relativePath = keyParts.slice(1).join("/");
-        }
-
-        // Encode the path for URL
-        const encodedPath = encodeURIComponent(relativePath);
+        // The URL keeps the file part it names the file by (its path in the asset, or its key); only the
+        // version changes. A URL without one names the file by its key. No path is derived from the key
+        // here: the API reads either form (#1943)
+        const encodedPath = encodeURIComponent(urlFilePath || singleFileInfo.key);
 
         // Build the new URL with version query parameter
-        const newUrl = `/databases/${databaseId}/assets/${assetId}/file/${encodedPath}?version=${encodeURIComponent(
-            singleFileInfo.versionId
-        )}`;
+        const newUrl = `/databases/${databaseId}/assets/${encodeURIComponent(
+            String(assetId)
+        )}/file/${encodedPath}?version=${encodeURIComponent(singleFileInfo.versionId)}`;
 
         // Get current URL path and query
         const currentPath = location.pathname;
 
         // Only update if the URL has changed (to avoid infinite loops)
         // Compare the expected URL structure
-        const expectedPathBase = `/databases/${databaseId}/assets/${assetId}/file/`;
+        const expectedPathBase = `/databases/${databaseId}/assets/${encodeURIComponent(
+            String(assetId)
+        )}/file/`;
         if (
             currentPath.startsWith(expectedPathBase) ||
-            currentPath === `/databases/${databaseId}/assets/${assetId}/file`
+            currentPath ===
+                `/databases/${databaseId}/assets/${encodeURIComponent(String(assetId))}/file`
         ) {
             const currentVersion = getVersionFromQuery();
             if (currentVersion !== singleFileInfo.versionId) {
-                // Update URL without adding to history (replace)
-                navigate(newUrl, { replace: true });
+                // Update URL without adding to history (replace). The navigation state is kept, so
+                // the file the page already holds is not looked up again by its direct path.
+                navigate(newUrl, { replace: true, state: location.state });
             }
         }
     }, [
@@ -843,6 +959,8 @@ function ViewFileForAsset() {
         navigate,
         location.pathname,
         location.search,
+        urlFilePath,
+        location.state,
     ]);
 
     // Generate breadcrumb text
@@ -902,24 +1020,28 @@ function ViewFileForAsset() {
 
                     {/* Show error state for direct path access. The header names the cause, and a
                         failure that may pass (no response, a blocked or failed request) offers Retry. */}
-                    {!isLoadingDirectPath && directPathError && (
+                    {!isLoadingDirectPath && shownPathError && (
                         <Box padding={{ top: "s", horizontal: "l" }}>
                             <Container>
                                 <Box padding="m">
                                     <Alert
                                         type="error"
                                         statusIconAriaLabel="Error"
-                                        header={directPathError.header}
+                                        header={shownPathError.header}
                                         action={
-                                            directPathError.retryable ? (
+                                            shownPathError.retryable ? (
                                                 <Button onClick={retryDirectPathLoad}>Retry</Button>
                                             ) : undefined
                                         }
                                     >
-                                        {directPathError.message}
+                                        {shownPathError.message}
                                         <br />
                                         <br />
-                                        <Link href={`#/databases/${databaseId}/assets/${assetId}`}>
+                                        <Link
+                                            href={`#/databases/${databaseId}/assets/${encodeURIComponent(
+                                                assetId
+                                            )}`}
+                                        >
                                             {`Return to ${Synonyms.asset}`}
                                         </Link>
                                     </Alert>
@@ -946,7 +1068,10 @@ function ViewFileForAsset() {
                                         {
                                             text: assetLabel || "",
                                             href:
-                                                "#/databases/" + databaseId + "/assets/" + assetId,
+                                                "#/databases/" +
+                                                databaseId +
+                                                "/assets/" +
+                                                encodeURIComponent(assetId),
                                         },
                                         { text: getBreadcrumbText(), href: "#" },
                                     ]}
@@ -1076,49 +1201,60 @@ function ViewFileForAsset() {
                                                 </Box>
                                             </Container>
                                         ) : (
-                                            <div
-                                                style={{
-                                                    height: "65vh",
-                                                    maxHeight: "700px",
-                                                    minHeight: "100px",
-                                                    position: "relative",
-                                                    overflow: "hidden",
-                                                }}
-                                            >
+                                            <>
+                                                {showOlderVersionPreviewNotice && (
+                                                    <Alert
+                                                        type="info"
+                                                        statusIconAriaLabel="Info"
+                                                        data-testid="older-version-preview-notice"
+                                                    >
+                                                        {OLDER_VERSION_PREVIEW_NOTICE}
+                                                    </Alert>
+                                                )}
                                                 <div
-                                                    id="view-edit-asset-right-column"
-                                                    className={viewerMode}
                                                     style={{
-                                                        height: "100%",
-                                                        width: "100%",
-                                                        position: "absolute",
-                                                        top: 0,
-                                                        left: 0,
+                                                        height: "65vh",
+                                                        maxHeight: "700px",
+                                                        minHeight: "100px",
+                                                        position: "relative",
                                                         overflow: "hidden",
                                                     }}
                                                 >
-                                                    <DynamicViewer
-                                                        key={`${viewType}-${effectiveFileViewMode}-${assetId}-${
-                                                            singleFileInfo?.key || "no-file"
-                                                        }-${
-                                                            effectiveAssetVersionId ||
-                                                            singleFileInfo?.versionId ||
-                                                            "no-version"
-                                                        }`}
-                                                        files={viewerFiles}
-                                                        mode={effectiveFileViewMode}
-                                                        assetId={assetId!}
-                                                        databaseId={databaseId!}
-                                                        assetVersionId={effectiveAssetVersionId}
-                                                        viewerMode={viewerMode}
-                                                        onViewerModeChange={changeViewerMode}
-                                                        showViewerSelector={true}
-                                                        isPreviewMode={viewType === "preview"}
-                                                        onDeletePreview={undefined}
-                                                        sizingMode="container"
-                                                    />
+                                                    <div
+                                                        id="view-edit-asset-right-column"
+                                                        className={viewerMode}
+                                                        style={{
+                                                            height: "100%",
+                                                            width: "100%",
+                                                            position: "absolute",
+                                                            top: 0,
+                                                            left: 0,
+                                                            overflow: "hidden",
+                                                        }}
+                                                    >
+                                                        <DynamicViewer
+                                                            key={`${viewType}-${effectiveFileViewMode}-${assetId}-${
+                                                                singleFileInfo?.key || "no-file"
+                                                            }-${
+                                                                effectiveAssetVersionId ||
+                                                                singleFileInfo?.versionId ||
+                                                                "no-version"
+                                                            }`}
+                                                            files={viewerFiles}
+                                                            mode={effectiveFileViewMode}
+                                                            assetId={assetId!}
+                                                            databaseId={databaseId!}
+                                                            assetVersionId={effectiveAssetVersionId}
+                                                            viewerMode={viewerMode}
+                                                            onViewerModeChange={changeViewerMode}
+                                                            showViewerSelector={true}
+                                                            isPreviewMode={viewType === "preview"}
+                                                            onDeletePreview={undefined}
+                                                            sizingMode="container"
+                                                        />
+                                                    </div>
                                                 </div>
-                                            </div>
+                                            </>
                                         )}
 
                                         {/* File list (multi-file mode only) */}
@@ -1199,12 +1335,14 @@ function ViewFileForAsset() {
                                                     databaseId={databaseId!}
                                                     assetId={assetId!}
                                                     filePath={singleFileInfo.key}
+                                                    linkFilePath={urlFilePath || undefined}
                                                     fileName={singleFileInfo.filename}
                                                     currentVersionId={singleFileInfo.versionId}
                                                     onVersionRevert={handleVersionRevert}
                                                     displayMode="container"
                                                     visible={true}
                                                     assetVersionId={effectiveAssetVersionId}
+                                                    previewFile={singleFileInfo.previewFile}
                                                 />
                                             )}
                                     </SpaceBetween>

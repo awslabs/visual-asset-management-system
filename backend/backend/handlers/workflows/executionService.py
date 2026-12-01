@@ -19,15 +19,22 @@ from common.auth.apiEvent import normalize_event
 from handlers.auth import request_to_claims
 from handlers.authz import CasbinEnforcer
 from customLogging.logger import safeLogger
-from customLogging.auditLogging import log_actions
-from common.dynamodb import validate_pagination_info, batch_get_items
+from common.eventLogSummary import event_log_summary
+from customLogging.auditLogging import audited_handler, log_action, log_actions
+from common.auditSearchText import search_text_parameters
+from common.dynamodb import validate_pagination_info, batch_get_items, asset_authorization_object
 from common.logRedaction import redact_log_text, redact_log_events
 from common.workflows import executionRecords as er
 from common.workflows import executionOutputs as eo
 from common.workflows import executionLocks as el
 from common.workflows import subExecutionStages as ses
 from common.workflows import availableLogs as al
+from common.workflows import executionAccess as ea
 from common.workflows import executionLogCapture as elc
+from common.workflows import executionValidation as validation_rules
+from common.workflows import systemPipelines as sp
+from common import largeObjectCopy as loc
+from common.assetLocations import normalize_location, relative_path_in
 from common.apiRoutes import (
     API_WORKFLOW_EXECUTION_DETAILS,
     API_WORKFLOW_EXECUTION_DETAILS_METADATA,
@@ -65,14 +72,18 @@ from models.executions import (
 
 logger = safeLogger(service="ExecutionService")
 
-# This module is deployed as two functions with different roles: the execution service, which serves
-# every route but permanent delete, and the permanent-delete function, which serves only that route and
-# is the only one granted to delete execution rows. EXECUTION_SERVICE_ROUTES names the set a function
-# serves; a route outside it answers 404 before any read. Unset serves every route (unit tests, local
-# runs); any other value serves none.
+# This module is deployed as four functions, each on a role holding only the calls its routes make:
+# the execution service (the asset and global lists, abort, abort by group and re-run), the details
+# function (the details view and its paged metadata, files and results), the logs function (the logs
+# view) and the permanent-delete function, the only one granted to delete execution rows.
+# EXECUTION_SERVICE_ROUTES names the set a function serves; a route outside it answers 404 before any
+# read. Unset serves every route (unit tests, local runs); any other value serves none.
 EXECUTION_SERVICE_ROUTES_ENV = "EXECUTION_SERVICE_ROUTES"
 ROUTE_SET_SERVICE = "service"
+ROUTE_SET_DETAILS = "details"
+ROUTE_SET_LOGS = "logs"
 ROUTE_SET_PERMANENT_DELETE = "permanentDelete"
+ROUTE_SETS = (ROUTE_SET_SERVICE, ROUTE_SET_DETAILS, ROUTE_SET_LOGS, ROUTE_SET_PERMANENT_DELETE)
 
 # Claims/roles for the current request (set per-invocation in lambda_handler).
 claims_and_roles = {}
@@ -80,13 +91,14 @@ claims_and_roles = {}
 
 def _stored_trigger_type(value) -> str:
     """The triggerType filter in its stored spelling: 'manual' and 'fileUpload' map to 'Manual'
-    and 'File-Upload'; any other value is compared as given."""
+    and 'File-Upload'; any other value (a system trigger value included, whose request and stored
+    spellings are the same) is compared as given."""
     value = (value or "").strip()
     return TRIGGER_TYPE_TO_STORED.get(value, value)
 
 # Partition-key suffix an archived asset's row is moved under (assetService.archive_asset). Archiving
 # is reversible, so an archived asset is still authorized on its own row rather than on its database.
-ARCHIVED_DATABASE_SUFFIX = "#deleted"
+ARCHIVED_DATABASE_SUFFIX = ea.ARCHIVED_DATABASE_SUFFIX
 
 # Per-request memo of asset rows keyed by (databaseId, assetId), reset at each invocation. The global
 # execution list authorizes every row against its input/output assets; many executions reference the
@@ -253,6 +265,56 @@ except Exception as e:
     raise e
 
 lambda_client = boto3.client('lambda', config=retry_config)
+
+# Orchestration bus the workflow completion event is published on when this handler finishes an
+# execution: the abort API, and the lazy Step Functions reconciles that observe a completion first.
+orchestration_bus_arn = os.environ.get("ORCHESTRATION_BUS_ARN", "")
+orchestration_event_source_prefix = os.environ.get("ORCHESTRATION_EVENT_SOURCE_PREFIX", "")
+events_retry_config = Config(connect_timeout=3, read_timeout=5, retries={'max_attempts': 2})
+events_client = boto3.client('events', config=events_retry_config)
+
+
+def emit_workflow_execution_completed(workflow_execution_id, workflow_database_id, workflow_id,
+                                      execution_status, started_at, completed_at,
+                                      execution_group_id=""):
+    """This lambda's `workflow.execution.completed` announcement: the shared emitter bound to the
+    events client and bus configuration resolved at import. Best-effort — skipped (logged) when no
+    bus is configured, and a publish failure is logged rather than failing the terminal-status write
+    that precedes it."""
+    return eo.emit_workflow_execution_completed(
+        events_client, orchestration_bus_arn, orchestration_event_source_prefix,
+        workflow_execution_id, workflow_database_id, workflow_id, execution_status,
+        started_at, completed_at, execution_group_id=execution_group_id)
+
+
+def _announce_reconciled_completion(main_row, reconciled_snapshot):
+    """Publish the completion event for a terminal status a lazy Step Functions reconcile has just
+    written onto the main row.
+
+    The reconciles poll executions the end-state lambda and the error handler did not finish — a
+    StopExecution issued outside VAMS, a failed error-handler invocation, a throttled end-state lambda —
+    so without this the run's terminal status would be recorded but never announced, and a consumer
+    waiting on the event (a compliance evaluation pending its pipeline rule) would wait forever. Called
+    only after the guarded write landed, so the announcement obeys the same exactly-once rule as the
+    other writers. `reconciled_snapshot` carries what the poll wrote; `main_row` supplies the identity
+    fields the snapshot does not (the workflow ids and the execution group), falling back to the
+    composite key when the row lacks them."""
+    status = reconciled_snapshot.get("executionStatus", "")
+    if status not in TERMINAL_STATUSES:
+        return
+    row = main_row or {}
+    workflow_database_id = row.get("workflowDatabaseId", "")
+    workflow_id = row.get("workflowId", "")
+    if not (workflow_database_id and workflow_id):
+        composite = reconciled_snapshot.get("workflowDatabaseId:workflowId", "") or ""
+        workflow_database_id, _, workflow_id = composite.partition(":")
+    emit_workflow_execution_completed(
+        reconciled_snapshot.get("workflowExecutionId", ""), workflow_database_id, workflow_id,
+        status,
+        started_at=(reconciled_snapshot.get("executionStartDate")
+                    or row.get("executionStartDate", "")),
+        completed_at=reconciled_snapshot.get("executionStopDate", ""),
+        execution_group_id=row.get("executionGroupId", ""))
 
 asset_table = dynamodb.Table(asset_storage_table_name)
 asset_file_version_history_table = (
@@ -424,6 +486,16 @@ SKIPPED_EXECUTION_LOG_MESSAGE = (
 # What the abort route answers (400) for a SKIPPED record, which has nothing to stop.
 SKIPPED_EXECUTION_ABORT_MESSAGE = "This execution was skipped and has nothing to abort."
 
+# What the abort route answers (200). "Execution aborted" whenever this call stopped a running execution,
+# whichever writer recorded ABORTED first. The not-running message when the execution was already
+# terminal, or finished on its own between the abort's read and its write. The suffix is added when the
+# abort still sent a stop request to a sub-process of a pipeline that did not finish on its own
+# (ABORT_RESWEPT_TERMINAL_STATUSES).
+EXECUTION_ABORTED_MESSAGE = "Execution aborted"
+EXECUTION_NOT_RUNNING_ABORT_MESSAGE = "Execution was not running (status {status}), so it was not aborted."
+EXECUTION_NOT_RUNNING_RESWEPT_SUFFIX = (
+    " The sub-processes of its pipelines that did not finish on their own were sent a stop request.")
+
 # Terminal pipeline-row statuses VAMS writes on a step it stopped without stopping the step's
 # sub-processes for certain: ABORTED by an abort, and ABORTED or TIMED_OUT by a read that observed the
 # run stopped outside VAMS (_mark_pipelines_for_reconciled_terminal). An abort sweeps these rows again;
@@ -464,13 +536,20 @@ def _persist_reconciled_main_row(table, main_item, attributes, only_if_not_termi
     terminal status by reading the current one first: the read and the write are separate calls, so
     another writer can finish the execution in between and a plain write would revert it. Losing that
     race is the expected outcome for the second writer, so the ConditionalCheckFailed is logged and
-    swallowed while any other write error surfaces."""
+    swallowed while any other write error surfaces. Returns True when the row was written and False
+    when there was nothing to write or the terminal guard rejected the write."""
     reconciled = {attr: main_item[attr] for attr in attributes if attr in main_item}
     if not reconciled:
-        return
+        return False
     names = {f"#a{i}": attr for i, attr in enumerate(reconciled)}
     values = {f":v{i}": main_item[attr] for i, attr in enumerate(reconciled)}
     expr = "SET " + ", ".join(f"{n} = {v}" for n, v in zip(names, values))
+    if reconciled.get("executionStatus") in TERMINAL_STATUSES:
+        # A terminal row is no longer ingesting outputs (abort, group abort, a run stopped outside
+        # VAMS, the read-path expiry of an ingestion that never reported).
+        expr += eo.REMOVE_INGESTION_PHASE
+        for attr in eo.INGESTION_PHASE_ATTRIBUTES:
+            main_item.pop(attr, None)
     kwargs = {}
     if only_if_not_terminal:
         kwargs["ConditionExpression"] = eo.not_terminal_condition(values)
@@ -487,6 +566,8 @@ def _persist_reconciled_main_row(table, main_item, attributes, only_if_not_termi
             raise
         logger.info(f"Main execution row {main_item.get('workflowExecutionId', '')} already holds a "
                     f"terminal status; the {main_item.get('executionStatus', '')} write was skipped")
+        return False
+    return True
 
 
 # Bounds on the log read a listing makes for an execution it finds terminated outside VAMS: the
@@ -648,28 +729,11 @@ def _execution_reads_asset(inputs_table, execution_id, asset_partition_key):
 
 
 def get_asset_details(databaseId, assetId):
-    """Get asset details from DynamoDB, including an ARCHIVED asset's row.
-
-    Archiving an asset is reversible and moves its row to the `databaseId + '#deleted'` partition
-    (assetService.archive_asset), so a query of the active partition alone reports an archived asset as
-    absent. Authorization treats an asset it cannot resolve as permanently gone and falls back to the
-    asset's DATABASE, which is a weaker check — so resolving the archived row keeps an archived asset
-    authorized as an archived record: on its own attributes (assetName, assetType, tags), and on both
-    its stored database id and its database id (CasbinEnforcerService.enforce). Only a genuinely
-    deleted asset, whose row exists in neither partition, reaches the fallback.
-
-    Returns the row (active first, then archived) or None when the asset exists in neither."""
+    """Get asset details from DynamoDB, including an ARCHIVED asset's row
+    (`executionAccess.read_asset_row_including_archived`): the active row first, then the archived
+    one. Only a genuinely deleted asset, whose row exists in neither partition, returns None."""
     try:
-        for database_id in (databaseId, f"{databaseId}{ARCHIVED_DATABASE_SUFFIX}"):
-            response = asset_table.query(
-                KeyConditionExpression=Key('databaseId').eq(database_id) & Key('assetId').eq(assetId),
-                ScanIndexForward=False
-            )
-            items = response.get('Items')
-            if items:
-                # The first (most recent) item.
-                return items[0]
-        return None
+        return ea.read_asset_row_including_archived(asset_table, databaseId, assetId)
     except Exception as e:
         logger.exception(f"Error getting asset details: {e}")
         raise Exception(f"Error retrieving asset.")
@@ -737,6 +801,25 @@ def prewarm_asset_details(pairs):
             _get_asset_details_cached(pair[0], pair[1])
 
     return {pair: _asset_details_cache.get(pair) for pair in requested}
+
+
+def _apply_ingestion_hold(main_item, described):
+    """The Step Functions view a read-path reconcile acts on for a run that may still be ingesting
+    large outputs (common.largeObjectCopy.ingestion_hold).
+
+    A run whose state machine SUCCEEDED on a definition that does not wait is still copying its
+    outputs, and the copy engine records its outcome, so the poll is treated as if the run were
+    still running (None: nothing to adopt). Past the maximum wait plus an hour the copies are taken
+    to have stopped reporting and the run is recorded FAILED. Any other status is adopted as is."""
+    if not described:
+        return described
+    hold = loc.ingestion_hold(main_item, described.get("status"))
+    if hold == "hold":
+        return None
+    if hold == "expired":
+        return {**described, "status": "FAILED", "error": "OutputIngestionTimeout",
+                "cause": loc.REASON_NOT_REPORTED}
+    return described
 
 
 def build_execution_items(input_items, fetch_main_row, describe_execution,
@@ -818,6 +901,7 @@ def build_execution_items(input_items, fetch_main_row, describe_execution,
                 'workflowDatabaseId:workflowId': main_item.get('workflowDatabaseId:workflowId', ''),
                 'lastSfnSyncCheckDate': main_item['lastSfnSyncCheckDate'],
             }
+            execution = _apply_ingestion_hold(main_item, execution)
             if execution:
                 status = execution.get('status', status)
                 sfn_stop = execution.get('stopDate')
@@ -866,6 +950,9 @@ def build_execution_items(input_items, fetch_main_row, describe_execution,
             'triggerType': main_item.get('triggerType', ''),
             'triggeredByUserId': main_item.get('triggeredByUserId', ''),
             'executionGroupId': main_item.get('executionGroupId', ''),
+            # True for a run of a system workflow (stamped at launch); a legacy row reads False. The
+            # caller drops these unless includeSystem applies.
+            'isSystem': er.execution_row_is_system(main_item),
             'startDate': start_date,
             'stopDate': stop_date,
             # Alias the dates under the same keys the global/workflow lists use, so the shared web
@@ -918,23 +1005,30 @@ def get_executions(event, database_id, asset_id, workflow_database_id, workflow_
     parameter, or 90 days before now by default; the applied value is echoed back as
     `filterStartDate`. A caller `filterEndDate` adds the upper bound and is echoed back when set.
     A `warnings` entry means the MAX_EXECUTIONS_INSPECTED cap withheld rows from this page.
+    Runs of system workflows are left out unless `includeSystem=true`, or unless the listing is scoped
+    to one system workflow, a system trigger value or an execution group (see _resolve_include_system);
+    the applied value is echoed as `includeSystem`.
     """
+    include_system_valid, include_system_explicit = _parse_include_system(query_params)
+    if not include_system_valid:
+        return validation_error(body={'message': INCLUDE_SYSTEM_INVALID_MESSAGE}, event=event)
+
     asset_of_workflow = get_asset_details(database_id, asset_id)
 
-    if not asset_of_workflow:
-        return validation_error(status_code=404, body={'message': "Asset not found"}, event=event)
-
-    # Add Casbin Enforcer to check if the current user has permissions to GET the asset (Tier 2)
-    asset_of_workflow.update({
-        "object__type": "asset"
-    })
-
+    # Tier 2 (GET on the requested asset) is decided before existence is reported, on the record or,
+    # when there is none, on the requested ids (archived stand-in), so a refused caller gets the same
+    # 403 for an existing and a missing asset.
     asset_of_workflow_allowed = False
 
     if len(claims_and_roles["tokens"]) > 0:
         casbin_enforcer = CasbinEnforcer(claims_and_roles)
-        if casbin_enforcer.enforce(asset_of_workflow, "GET"):
+        if casbin_enforcer.enforce(
+                asset_authorization_object(asset_of_workflow, database_id, asset_id, include_archived=True),
+                "GET"):
             asset_of_workflow_allowed = True
+
+    if asset_of_workflow_allowed and not asset_of_workflow:
+        return validation_error(status_code=404, body={'message': "Asset not found"}, event=event)
 
     if asset_of_workflow_allowed:
         logger.info("Listing executions (V2)")
@@ -1312,10 +1406,16 @@ def get_executions(event, database_id, asset_id, workflow_database_id, workflow_
             # too. A sync-stamp-only write needs no guard: it touches nothing a terminal writer owns,
             # and guarding it would leave a row that somehow holds a terminal status without a stop date
             # re-polling Step Functions on every request.
-            _persist_reconciled_main_row(
+            #
+            # A terminal status this poll wrote is one no other writer recorded, so the completion event
+            # has not been published either: the reconcile that won the guard announces it.
+            written = _persist_reconciled_main_row(
                 main_table, item, LIST_RECONCILED_MAIN_ROW_ATTRIBUTES,
                 only_if_not_terminal=any(
                     attr in item for attr in COMPLETION_OWNED_MAIN_ROW_ATTRIBUTES))
+            if written:
+                _announce_reconciled_completion(
+                    main_row_memo.get(item.get('workflowExecutionId', '')), item)
 
         log_capture_deadline = time.monotonic() + RECONCILE_LOG_CAPTURE_BUDGET_SECONDS
 
@@ -1388,6 +1488,21 @@ def get_executions(event, database_id, asset_id, workflow_database_id, workflow_
             "groupId": (query_params.get("groupId") or "").strip(),
             "triggeredByUserId": (query_params.get("triggeredByUserId") or "").strip(),
         }
+        # System runs: hidden unless asked for, or unless the listing is scoped to one system
+        # workflow — by the path form (workflowId + the body's workflowDatabaseId) or by the query form.
+        # A post-filter like the equality filters above, so the index cursor stays correct and a page
+        # can come back short (or empty) with a NextToken, exactly as a filtered page does today.
+        # The path form's database arrives in the request body, which a browser cannot send on a GET,
+        # so the query form's workflowDatabaseId completes it as well.
+        scoped_workflow_id = workflow_id or extra_filters["workflowId"]
+        scoped_workflow_database_id = ((workflow_database_id if workflow_id else '')
+                                       or extra_filters["workflowDatabaseId"])
+        include_system = _resolve_include_system(
+            include_system_explicit, casbin_enforcer,
+            scoped_workflow_database_id or '', scoped_workflow_id or '',
+            trigger_type=extra_filters["triggerType"], group_id=extra_filters["groupId"])
+        if not include_system:
+            extra_filters["excludeSystem"] = True
         # The walk excluded on the STORED status; a row this request's reconcile moved into an
         # excluded status is dropped here too.
         if excluded_statuses:
@@ -1397,8 +1512,10 @@ def get_executions(event, database_id, asset_id, workflow_database_id, workflow_
 
         # Surface the effective start-date filter that was applied (the caller's filterStartDate
         # or the default 90-days-before-now), so the response is self-describing. The upper bound is
-        # echoed only when the caller supplied one — there is no default end date.
-        result = {"Items": items, "filterStartDate": filter_start_date}
+        # echoed only when the caller supplied one — there is no default end date. includeSystem
+        # echoes whether system runs were included.
+        result = {"Items": items, "filterStartDate": filter_start_date,
+                  "includeSystem": include_system}
         if filter_end_date:
             result["filterEndDate"] = filter_end_date
 
@@ -1474,15 +1591,10 @@ def get_executions(event, database_id, asset_id, workflow_database_id, workflow_
         return authorization_error(body={'message': "Not Authorized"})
 
 
-def get_execution_main_row(execution_id):
+def get_execution_main_row(execution_id, consistent_read=False):
     """Fetch the single V2 main execution row by workflowExecutionId (PK), or None."""
-    main_table = dynamodb.Table(workflow_execution_database_v2)
-    resp = main_table.query(
-        KeyConditionExpression=Key('workflowExecutionId').eq(execution_id),
-        ScanIndexForward=False,
-    )
-    rows = resp.get('Items', [])
-    return rows[0] if rows else None
+    return ea.read_execution_main_row(dynamodb.Table(workflow_execution_database_v2), execution_id,
+                                      consistent_read=consistent_read)
 
 
 def get_pipeline_execution_rows(execution_id):
@@ -1505,25 +1617,10 @@ def get_pipeline_execution_rows(execution_id):
 
 
 def get_execution_input_assets(execution_id):
-    """Distinct (databaseId, assetId) input-file assets tied to an execution.
-
-    Reads WorkflowExecutionInputsStorageTable by PK workflowExecutionId (one row per
-    input file). Returns a list of unique (databaseId, assetId) tuples so the abort
-    can enforce asset-level POST permission on every asset the run touched."""
-    inputs_table = dynamodb.Table(workflow_execution_inputs_table)
-    seen = set()
-    query_kwargs = {'KeyConditionExpression': Key('workflowExecutionId').eq(execution_id)}
-    resp = inputs_table.query(**query_kwargs)
-    while True:
-        for row in resp.get('Items', []):
-            pair = (row.get('databaseId', ''), row.get('assetId', ''))
-            if all(pair):
-                seen.add(pair)
-        if 'LastEvaluatedKey' not in resp:
-            break
-        query_kwargs['ExclusiveStartKey'] = resp['LastEvaluatedKey']
-        resp = inputs_table.query(**query_kwargs)
-    return list(seen)
+    """Distinct (databaseId, assetId) input-file assets tied to an execution
+    (`executionAccess.read_execution_input_assets`), so a read or an abort can enforce the asset-level
+    action on every asset the run touched."""
+    return ea.read_execution_input_assets(dynamodb.Table(workflow_execution_inputs_table), execution_id)
 
 
 # The abort's `warnings` entry when the outer state machine execution could not be confirmed stopped.
@@ -1720,6 +1817,23 @@ def _abort_registered_sub_process(sub):
             f"aborted: VAMS cannot stop this resource type; it may still be running.")
 
 
+def _sends_stop_request(sub):
+    """Whether `_abort_registered_sub_process` sends a stop request for this registration: an abortable
+    type that carries the locator its stop call addresses. Mirrors that dispatcher's locator checks."""
+    resource_type = sub.get("resourceType", "") or RESOURCE_TYPE_STEP_FUNCTIONS_EXECUTION
+    if resource_type == RESOURCE_TYPE_STEP_FUNCTIONS_EXECUTION:
+        return bool(sub.get("executionArn"))
+    if resource_type == RESOURCE_TYPE_BATCH_JOB:
+        return bool(sub.get("jobId") or sub.get("jobArn"))
+    if resource_type == RESOURCE_TYPE_DEADLINE_CLOUD_JOB:
+        return bool(sub.get("jobId") and sub.get("farmId") and sub.get("queueId"))
+    if resource_type == RESOURCE_TYPE_SAGEMAKER_TRAINING_JOB:
+        return bool(sub.get("trainingJobArn"))
+    if resource_type == RESOURCE_TYPE_SAGEMAKER_PIPELINE_EXECUTION:
+        return bool(sub.get("pipelineExecutionArn"))
+    return False
+
+
 def _not_abortable_entry(sub):
     """The structured record of a registered sub-process VAMS cannot stop, for the abort response's
     `notAbortable` list: {resourceType, label, stageName, locator}; None for an abortable type."""
@@ -1736,45 +1850,13 @@ def _not_abortable_entry(sub):
 
 
 def _metadata_source_entities(config_row):
-    """The entities an execution captured metadata from, from its configuration row:
-    ([databaseId, ...], [(databaseId, assetId), ...]).
-
-    The databases are the ones the caller NAMED as a metadata source (`inputMetadataDatabaseId`), which
-    is the deliberate act that makes a database's own metadata part of the run. A database merely
-    DERIVED from an input file's asset is deliberately excluded: reading such an execution already
-    requires GET on that input asset, and gating additionally on its database would narrow every
-    ordinary execution to callers holding database-level GET — `databaseMetadata` defaults on, so every
-    run records its input databases. `metadataSourceDatabases` (all captured databases) drives the
-    detail view, not this gate. Metadata sources are not input FILES, so they appear only here — never
-    in the workflow-input rows — and a row written before metadata sources existed carries none of
-    these attributes, yielding empty values."""
-    row = config_row or {}
-    databases = []
-    seen_databases = set()
-    for database_id in [row.get('inputMetadataDatabaseId', '') or '']:
-        if database_id and database_id not in seen_databases:
-            seen_databases.add(database_id)
-            databases.append(database_id)
-    assets = []
-    seen = set()
-    for source in row.get('metadataSourceAssets') or []:
-        pair = ((source or {}).get('databaseId', ''), (source or {}).get('assetId', ''))
-        if all(pair) and pair not in seen:
-            seen.add(pair)
-            assets.append(pair)
-    return databases, assets
+    """The entities an execution captured metadata from (`executionAccess.metadata_source_entities`)."""
+    return ea.metadata_source_entities(config_row)
 
 
 def _read_assets_of_execution(input_assets, metadata_source_assets):
-    """The distinct assets an execution read: its input-file assets plus the assets named purely as
-    metadata sources. An asset that is both appears once, in input-file order."""
-    merged = list(input_assets)
-    seen = set(merged)
-    for pair in metadata_source_assets:
-        if pair not in seen:
-            seen.add(pair)
-            merged.append(pair)
-    return merged
+    """The distinct assets an execution read (`executionAccess.read_assets_of_execution`)."""
+    return ea.read_assets_of_execution(input_assets, metadata_source_assets)
 
 
 def _execution_workflow_casbin_object(casbin_enforcer, workflow_database_id, workflow_id):
@@ -1805,19 +1887,11 @@ def _execution_workflow_casbin_object(casbin_enforcer, workflow_database_id, wor
             logger.exception(
                 "Could not read the workflow definition for an execution authorization object")
             memo[key] = {}
-    definition = memo[key]
-    obj = dict(definition)
-    obj.update({
-        "object__type": "workflow",
-        "workflowId": workflow_id,
-        "databaseId": workflow_database_id,
-    })
-    obj.setdefault("name", definition.get("workflowName", ""))
-    return obj
+    return ea.workflow_casbin_object(memo[key], workflow_database_id, workflow_id)
 
 
 def _execution_access_check(execution_id, main_item, asset_action, config_row=None,
-                            config_row_loader=None, casbin_enforcer=None):
+                            config_row_loader=None, casbin_enforcer=None, entities_out=None):
     """The Tier-2 rule over the entities an execution actually read or wrote: workflow GET, GET on EVERY
     database whose metadata was captured, `asset_action` on EVERY distinct asset the run read, and
     `asset_action` on the asset it wrote to whenever the configuration row names one.
@@ -1854,6 +1928,10 @@ def _execution_access_check(execution_id, main_item, asset_action, config_row=No
     reports the output target) memoizes the same single read. `casbin_enforcer` may be passed in so a
     batch caller builds one enforcer for a whole page instead of one per row.
 
+    `entities_out`, when a list, receives the (databaseId, assetId) pairs the rule resolved (the assets
+    the run read and the asset it wrote to), so a single-execution read can name them in its audit record
+    without a read of its own.
+
     Returns (allowed: bool, denied_reason: str); denied_reason is for logging only."""
     if len(claims_and_roles["tokens"]) == 0:
         return False, "no tokens"
@@ -1861,95 +1939,65 @@ def _execution_access_check(execution_id, main_item, asset_action, config_row=No
     if casbin_enforcer is None:
         casbin_enforcer = CasbinEnforcer(claims_and_roles)
 
-    # Workflow-level GET (the run's workflow; not modifying the workflow itself).
-    workflow_obj = _execution_workflow_casbin_object(
-        casbin_enforcer, main_item.get('workflowDatabaseId', ''), main_item.get('workflowId', ''))
-    if not _enforce_cached(casbin_enforcer, workflow_obj, "GET"):
-        return False, "workflow GET denied"
+    def load_config_row():
+        if config_row is not None:
+            return config_row
+        if config_row_loader is not None:
+            return config_row_loader()
+        return get_workflow_execution_configuration_row(execution_id)
 
-    if config_row is None:
-        config_row = (config_row_loader() if config_row_loader is not None
-                      else get_workflow_execution_configuration_row(execution_id))
-    metadata_source_databases, metadata_source_assets = _metadata_source_entities(config_row)
-
-    # The captured database metadata is returned by the read paths, so reading the execution needs GET
-    # on every database it was captured from. A database is authorized on its ids alone, so no database
-    # record is resolved.
-    for database_id in metadata_source_databases:
-        if not _enforce_cached(
-                casbin_enforcer, {"object__type": "database", "databaseId": database_id}, "GET"):
-            return False, f"metadata-source database GET denied ({database_id})"
-
-    # asset_action on every distinct asset the run read (input files + metadata sources).
-    input_assets = get_execution_input_assets(execution_id)
-    read_assets = _read_assets_of_execution(input_assets, metadata_source_assets)
-    output_database_id = config_row.get('outputDatabaseId', '')
-    output_asset_id = config_row.get('outputAssetId', '')
-    # The run's assets and its output asset resolve together in batched reads before any enforcement, so
-    # a run over many assets costs a few round-trips rather than one per asset and the output asset joins
-    # the same batch instead of trailing it with a read of its own. Every lookup below is then a memo hit,
-    # and the memo is shared across a whole list page, so an asset several rows reference is read once.
-    entity_pairs = read_assets + ([(output_database_id, output_asset_id)]
-                                  if output_database_id and output_asset_id else [])
-    # A list page resolves a bounded number of DISTINCT assets. Once that bound is reached the page stops
-    # resolving new ones, and this row is DENIED rather than authorized on assets it never resolved: the
-    # rule stays "every asset the run read must allow the action", so the rows the page does return are
-    # exactly the rows that satisfied it. The caller is told the bound applied (response `warnings`) and
-    # continues from the same NextToken.
-    if not _authz_entities_within_budget(entity_pairs):
-        return False, "per-page entity-resolution bound reached"
-    prewarm_asset_details(entity_pairs)
-    # An asset the run read may have been deleted since. Deleting an asset does not delete the
-    # executions that ran against it, and those runs stay the record of what happened to it, so a
-    # resolvable asset is authorized on the asset while a deleted one defers to its DATABASE. A database
-    # is never removed — deleting one rewrites the record under a '#deleted' id — so its permissions
-    # remain answerable for as long as the execution exists, which keeps the history of a deleted asset
-    # reachable by whoever can read the database it lived in rather than by nobody.
-    missing_asset_databases = set()
-    for database_id, asset_id in read_assets:
-        asset = _get_asset_details_cached(database_id, asset_id)
-        if not asset:
-            missing_asset_databases.add(database_id)
-            continue
-        asset.update({"object__type": "asset"})
-        if not _enforce_cached(casbin_enforcer, asset, asset_action):
-            return False, f"asset {asset_action} denied ({database_id}/{asset_id})"
-
-    # The asset the run WROTE to, whenever the configuration row names one. The read paths return its
-    # identity, the inventory of files written into it, the metadata produced against it and the results
-    # text, so it gates the execution whether or not the run also read assets — the launch already
-    # required POST on it, so without this the write is gated and the read of what was written is not.
-    # Without an asset output there is nothing to gate on and workflow GET stands alone. A deleted output
-    # asset defers to its database for the same reason an input asset does. An output asset that is also
-    # an input asset costs nothing further: it resolves through the same memo and the decision memo
-    # answers the enforce.
-    if output_database_id and output_asset_id:
-        output_asset = _get_asset_details_cached(output_database_id, output_asset_id)
-        if not output_asset:
-            missing_asset_databases.add(output_database_id)
-        else:
-            output_asset.update({"object__type": "asset"})
-            if not _enforce_cached(casbin_enforcer, output_asset, asset_action):
-                return False, (f"output asset {asset_action} denied "
-                               f"({output_database_id}/{output_asset_id})")
-
-    # Each database whose asset the run can no longer resolve. Reaching here means every asset that DOES
-    # resolve already authorized, so these are the run's only remaining data-level association.
-    for database_id in sorted(missing_asset_databases):
-        if not _enforce_cached(
-                casbin_enforcer, {"object__type": "database", "databaseId": database_id},
-                asset_action):
-            return False, f"deleted asset's database {asset_action} denied ({database_id})"
-
-    return True, ""
+    # The rule is the shared one (`executionAccess.execution_access_decision`); this route supplies
+    # its memoized reads. The run's assets and its output asset resolve together in batched reads
+    # before any enforcement (`prewarm_asset_details`), so a run over many assets costs a few
+    # round-trips, and the memo is shared across a whole list page. A list page resolves a bounded
+    # number of DISTINCT assets (`_authz_entities_within_budget`); a row past that bound is denied,
+    # and the caller is told the bound applied (response `warnings`) and continues from the same
+    # NextToken.
+    return ea.execution_access_decision(
+        main_item, asset_action,
+        enforce=lambda obj, action: _enforce_cached(casbin_enforcer, obj, action),
+        workflow_object=lambda database_id, workflow_id: _execution_workflow_casbin_object(
+            casbin_enforcer, database_id, workflow_id),
+        config_row=load_config_row,
+        input_assets=lambda: get_execution_input_assets(execution_id),
+        asset_row=lambda database_id, asset_id: _get_asset_details_cached(database_id, asset_id),
+        prewarm_assets=lambda pairs: prewarm_asset_details(pairs),
+        entities_within_budget=lambda pairs: _authz_entities_within_budget(pairs),
+        entities_out=entities_out,
+    )
 
 
 def authorize_execution_access(execution_id, main_item, asset_action, config_row=None):
     """Tier-2 authorization for an execution operation (details, logs, abort). `config_row` supplies an
     already-read configuration row so a caller that holds one does not pay for a second read.
 
-    Returns (allowed: bool, denied_reason: str); the rule itself is _execution_access_check."""
-    return _execution_access_check(execution_id, main_item, asset_action, config_row=config_row)
+    Returns (allowed: bool, denied_reason: str); the rule itself is _execution_access_check. An allowed
+    execution's (databaseId, assetId) pairs are held for this request's audit record (the first decision
+    per execution: a details read that also checks a blocking run keeps its own)."""
+    entities = []
+    allowed, reason = _execution_access_check(execution_id, main_item, asset_action, config_row=config_row,
+                                              entities_out=entities)
+    if allowed:
+        _held_execution_entities.setdefault(execution_id, entities)
+    return allowed, reason
+
+
+# The (databaseId, assetId) pairs each execution this request was allowed to read resolved during its
+# access check, keyed by execution id; cleared per request. Read only to name the ids on the audit record.
+_held_execution_entities = {}
+
+
+def _held_execution_ids(execution_id):
+    """The databaseId (and assetId) to record for a read of one execution: named only when the run's
+    resolved assets share one database (and are one asset), so a run across databases names none."""
+    pairs = {pair for pair in _held_execution_entities.get(execution_id) or [] if all(pair)}
+    databases = {database_id for database_id, _ in pairs}
+    ids = {}
+    if len(databases) == 1:
+        ids["database_id"] = next(iter(databases))
+        if len(pairs) == 1:
+            ids["asset_id"] = next(iter(pairs))[1]
+    return ids
 
 
 def authorize_abort(execution_id, main_item, config_row=None):
@@ -1957,6 +2005,140 @@ def authorize_abort(execution_id, main_item, config_row=None):
     — the abort changes the run's effect on those assets, so write access is required — plus GET on every
     captured metadata-source database."""
     return authorize_execution_access(execution_id, main_item, "POST", config_row=config_row)
+
+
+# Per-file entries the details response returns for a run that is ingesting outputs.
+MAX_INGESTION_FILES_RETURNED = 100
+
+
+def _output_ingestion_fields(main_item, execution_status=""):
+    """executionPhase / outputIngestion for the details response, only while a RUNNING run's large
+    outputs are being copied into the asset (additive: absent for every other run, including every
+    terminal one, whose stored phase a terminal writer removes). outputIngestion carries the run's
+    counters and each copy's status and part progress (at most MAX_INGESTION_FILES_RETURNED)."""
+    status = execution_status or main_item.get("executionStatus", "")
+    if (main_item.get("executionPhase") != loc.EXECUTION_PHASE_INGESTING_OUTPUTS
+            or status in TERMINAL_STATUSES):
+        return {}
+    fields = {"executionPhase": main_item["executionPhase"]}
+    progress = main_item.get("outputIngestion")
+    ingestion = {
+        key: int((progress or {}).get(key) or 0)
+        for key in ("filesTotal", "filesDone", "bytesTotal", "bytesDone")}
+    files, truncated = _ingestion_file_progress(main_item.get("workflowExecutionId", ""), main_item)
+    ingestion["files"] = files
+    ingestion["filesTruncated"] = truncated
+    fields["outputIngestion"] = ingestion
+    return fields
+
+
+def _ingestion_file_progress(execution_id, main_item=None):
+    """([{relativeKey, status, bytesTotal, partsTotal, partsDone, error}], truncated) of the run's
+    copy jobs, from one index query (eventually consistent: display only). Best-effort: a read
+    failure returns no entries. With the run's ``main_item`` the read also checks for copies that
+    ended unreported (_reconcile_ended_copies, at most once per interval per run)."""
+    if not execution_id:
+        return [], False
+    try:
+        table = dynamodb.Table(get_table_name(ResourceKeys.LARGE_OBJECT_COPY_JOBS_STORAGE_TABLE))
+        rows = loc.jobs_for_execution(table, execution_id)
+    except Exception as e:
+        logger.warning(f"Could not read the output copy progress of execution {execution_id}: {e}")
+        return [], False
+    if main_item is not None:
+        _reconcile_ended_copies(rows, main_item)
+    rows = sorted(rows, key=lambda row: row.get("relativeKey", ""))
+    files = []
+    for row in rows[:MAX_INGESTION_FILES_RETURNED]:
+        job_status = row.get("status", loc.STATUS_QUEUED)
+        files.append({
+            "relativeKey": row.get("relativeKey", ""),
+            "status": job_status,
+            "bytesTotal": int(row.get("sourceSize") or 0),
+            "partsTotal": int(row.get("partCount") or 0),
+            "partsDone": min(int(row.get("partsCopied") or 0), int(row.get("partCount") or 0)),
+            "error": (row.get("error") or "") if job_status in (loc.STATUS_FAILED,
+                                                               loc.STATUS_CANCELLED) else "",
+        })
+    return files, len(rows) > MAX_INGESTION_FILES_RETURNED
+
+
+def _reconcile_ended_copies(rows, main_item):
+    """Backstop for a missed status change event of the copy state machine: hand the copy engine
+    each unfinished job whose execution already ended outside its states (at most
+    MAX_RECONCILE_CHECKS_PER_READ describes per check), so its run is finalized without waiting out
+    MAX_OUTPUT_INGESTION_WAIT_HOURS. A run is checked at most once per
+    COPY_RECONCILE_CHECK_INTERVAL_SECONDS, whatever the number of viewers polling its details: the
+    check is claimed on the run's row first. Asynchronous and idempotent; never raises."""
+    function_name = os.environ.get(loc.ENV_ENGINE_FUNCTION_NAME, "")
+    if not function_name:
+        return
+    if not any(row.get("executionArn") and row.get("status") not in loc.TERMINAL_JOB_STATUSES
+               for row in rows or []):
+        return
+    if not _claim_copy_reconcile_check(main_item):
+        return
+    try:
+        for execution_arn in loc.ended_copy_executions(sfn, rows):
+            lambda_client.invoke(FunctionName=function_name, InvocationType="Event",
+                                 Payload=json.dumps({"action": "reconcile", "executionArn": execution_arn}))
+    except Exception as e:
+        logger.warning(f"Could not hand an ended output copy to the copy engine: {e}")
+
+
+def _claim_copy_reconcile_check(main_item):
+    """Claim this interval's ended-copy check of a run by stamping its row (a conditional write, so
+    one of several concurrent reads wins). False when the run was checked within the interval, or
+    the stamp could not be written (logged; the next read tries again)."""
+    key = {"workflowExecutionId": main_item.get("workflowExecutionId", ""),
+           "workflowDatabaseId:workflowId": main_item.get("workflowDatabaseId:workflowId", "")}
+    if not all(key.values()):
+        return False
+    now = datetime.now(timezone.utc)
+    cutoff = (now - timedelta(seconds=loc.COPY_RECONCILE_CHECK_INTERVAL_SECONDS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        dynamodb.Table(workflow_execution_database_v2).update_item(
+            Key=key,
+            UpdateExpression="SET #c = :n",
+            ConditionExpression="attribute_exists(workflowExecutionId) AND (attribute_not_exists(#c) OR #c <= :cut)",
+            ExpressionAttributeNames={"#c": loc.COPY_RECONCILE_CHECK_ATTRIBUTE},
+            ExpressionAttributeValues={":n": now.strftime("%Y-%m-%dT%H:%M:%SZ"), ":cut": cutoff},
+        )
+        return True
+    except botocore.exceptions.ClientError as e:
+        if e.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+            logger.info(f"Could not stamp the copy check of execution {key['workflowExecutionId']}: {e}")
+        return False
+    except Exception as e:
+        logger.info(f"Could not stamp the copy check of execution {key['workflowExecutionId']}: {e}")
+        return False
+
+
+def _cancel_output_copies(execution_id):
+    """Stop the large object copy jobs of an execution and abort their multipart uploads; one warning
+    per copy that could not be stopped or cleaned up. Never raises."""
+    try:
+        table = dynamodb.Table(get_table_name(ResourceKeys.LARGE_OBJECT_COPY_JOBS_STORAGE_TABLE))
+        # The deploy window's AccessDenied and throttles are waited out briefly: the abort route
+        # answers an API call (#1123 L1).
+        return loc.cancel_execution_copy_jobs(table, sfn, _copy_s3_client(), execution_id,
+                                              lambda_client, loc.engine_function_name(),
+                                              max_wait_seconds=loc.API_CALLER_WAIT_SECONDS)
+    except Exception as e:
+        logger.exception(f"Could not cancel the output copies of execution {execution_id}: {e}")
+        return []
+
+
+_copy_s3 = None
+
+
+def _copy_s3_client():
+    """Region-routing S3 client for aborting copy uploads, built on first use."""
+    global _copy_s3
+    if _copy_s3 is None:
+        from common.s3 import region_routing_s3_client
+        _copy_s3 = region_routing_s3_client()
+    return _copy_s3
 
 
 def abort_execution(event, execution_id):
@@ -1978,7 +2160,12 @@ def abort_execution(event, execution_id):
     Repeating an abort is a supported operation and is the remedy for a sub-process whose
     asynchronous registration landed after the previous abort's last read: rows an earlier abort
     stamped ABORTED, and rows a read marked ABORTED or TIMED_OUT for a run stopped outside VAMS, are
-    swept again, while rows that finished on their own are left alone."""
+    swept again, while rows that finished on their own are left alone.
+
+    The response says "Execution aborted" whenever this call stopped a running execution, including when
+    another writer (the Step Functions status-change push for this call's own stop, say) recorded ABORTED
+    first. An execution that was not running (already terminal, or finished on its own between the read
+    and the guarded write) answers a 200 whose message names its status instead."""
     main_item = get_execution_main_row(execution_id)
     if not main_item:
         return validation_error(status_code=404, body={'message': "Execution not found"}, event=event)
@@ -2011,6 +2198,11 @@ def abort_execution(event, execution_id):
     if not main_stopped:
         warnings.append(MAIN_EXECUTION_STOP_UNCONFIRMED_WARNING)
 
+    # Stop the run's large output copies and discard their partial uploads. A run that is waiting on
+    # them, or whose state machine already ended on a definition that does not wait, still has them
+    # running; a run with no large outputs has none.
+    warnings.extend(_cancel_output_copies(execution_id))
+
     # 2) Abort each still-running pipeline's registered sub-processes, then mark their rows ABORTED.
     # Registration arrives ASYNCHRONOUSLY (the pipeline emits an EventBridge event and
     # registerPipelineExecution writes the row), so a job the pipeline had already submitted can land
@@ -2029,8 +2221,11 @@ def abort_execution(event, execution_id):
     # The same holds for a row a read marked ABORTED or TIMED_OUT for a run stopped outside VAMS: the
     # read stopped none of its sub-processes (ABORT_RESWEPT_TERMINAL_STATUSES).
     pre_terminal_pipelines = set()
+    # Stop requests this call sent to registered or discovered sub-processes.
+    stop_requests = 0
 
     def _stop_row_sub_processes(row):
+        nonlocal stop_requests
         saw_deadline_job = False
         for sub in row.get('registeredSubExecutions', []) or []:
             sub = sub or {}
@@ -2044,6 +2239,8 @@ def abort_execution(event, execution_id):
             # SageMaker training jobs / pipeline executions are stopped; a resource type with no stop
             # API surfaces a warning naming what was left running AND a structured notAbortable entry,
             # so the caller is not told the abort was complete when it was not.
+            if _sends_stop_request(sub):
+                stop_requests += 1
             warning = _abort_registered_sub_process(sub)
             if warning:
                 warnings.append(warning)
@@ -2080,6 +2277,7 @@ def abort_execution(event, execution_id):
             # No non-terminal job carries this execution's id: either it finished on its own or it
             # was never submitted. Both are fine, and neither leaves work running.
             return
+        stop_requests += 1
         ok, err = _cancel_deadline_job_reporting(farm_id, queue_id, job_id)
         if not ok:
             warnings.append(
@@ -2129,13 +2327,18 @@ def abort_execution(event, execution_id):
     # 4) Mark the main row ABORTED (unless it already reached a terminal state). The status read above
     # and the write below are separate calls, so the write carries the same terminal guard: an end-state
     # lambda that finishes the execution inside that window keeps its status instead of being reverted.
-    if main_item.get('executionStatus', '') not in TERMINAL_STATUSES:
+    prior_status = main_item.get('executionStatus', '')
+    if prior_status not in TERMINAL_STATUSES:
         main_item['executionStatus'] = ABORTED_STATUS
         if not main_item.get('executionStopDate'):
             main_item['executionStopDate'] = now
         main_item['lastSfnSyncCheckDate'] = now
-        _persist_reconciled_main_row(main_table, main_item, ABORT_MAIN_ROW_ATTRIBUTES,
-                                     only_if_not_terminal=True)
+        # Stopping the state machine skips its error handler, so the abort publishes the completion
+        # event itself once the ABORTED status lands, after the locks are released below.
+        aborted_here = _persist_reconciled_main_row(main_table, main_item, ABORT_MAIN_ROW_ATTRIBUTES,
+                                                    only_if_not_terminal=True)
+    else:
+        aborted_here = False
 
     # The run is terminal, so a launch under a locking restriction may now take the same assets, files or
     # file versions. A no-op under `none`; best-effort (an unreleased row expires through the table's TTL).
@@ -2149,7 +2352,38 @@ def abort_execution(event, execution_id):
             workflow_database_id=main_item.get('workflowDatabaseId', ''),
             workflow_id=main_item.get('workflowId', ''))
 
-    logger.info(f"Aborted execution {execution_id}")
+    # Announced once the locks are free, so a consumer that relaunches on the event (the compliance
+    # callback's waiting pipeline rules) is not refused again by the run it was told had ended.
+    if aborted_here:
+        emit_workflow_execution_completed(
+            execution_id, main_item.get('workflowDatabaseId', ''), main_item.get('workflowId', ''),
+            ABORTED_STATUS, started_at=main_item.get('executionStartDate', ''),
+            completed_at=main_item['executionStopDate'],
+            execution_group_id=main_item.get('executionGroupId', ''))
+
+    if aborted_here:
+        message = EXECUTION_ABORTED_MESSAGE
+        logger.info(f"Aborted execution {execution_id}")
+    else:
+        # Already terminal when read, or another writer recorded a terminal status before the guarded
+        # write. In the second case the local row now says ABORTED, so the stored status is read back,
+        # strongly consistent so that it is the status that refused the write.
+        if prior_status in TERMINAL_STATUSES:
+            final_status = prior_status
+        else:
+            final_status = (get_execution_main_row(execution_id, consistent_read=True) or {}).get(
+                'executionStatus') or "unknown"
+        if prior_status not in TERMINAL_STATUSES and final_status == ABORTED_STATUS:
+            # This call stopped the running execution, and another writer recorded ABORTED first: the
+            # Step Functions status-change push for this call's own stop, a concurrent abort, or a read
+            # that reconciled the stop. That writer announced the completion, so no event is sent here.
+            message = EXECUTION_ABORTED_MESSAGE
+            logger.info(f"Aborted execution {execution_id}; another writer recorded ABORTED first")
+        else:
+            message = EXECUTION_NOT_RUNNING_ABORT_MESSAGE.format(status=final_status)
+            if stop_requests:
+                message += EXECUTION_NOT_RUNNING_RESWEPT_SUFFIX
+            logger.info(f"Abort of execution {execution_id}: not running ({final_status}), status left as is")
     # AUDIT LOG: execution aborted — it stops a run mid-flight, so who stopped it is audit-worthy.
     log_actions(event, "workflowExecutionAbort", {
         "executionId": execution_id,
@@ -2159,7 +2393,7 @@ def abort_execution(event, execution_id):
     })
     # Include a "warnings" list only when a best-effort sub-process abort failed, and a "notAbortable"
     # list only when a registered sub-process is of a type VAMS cannot stop.
-    body = {'message': "Execution aborted"}
+    body = {'message': message}
     if warnings:
         body['warnings'] = warnings
     if not_abortable_subs:
@@ -2691,11 +2925,8 @@ def _trim_returned_rows_per_pipeline(rows, name, truncated,
 def get_workflow_definition(workflow_database_id, workflow_id):
     """Fetch the workflow definition row (for description + pipeline name/description
     cross-fetch). Returns the item or {}."""
-    if not workflow_database_id or not workflow_id:
-        return {}
-    table = dynamodb.Table(workflow_database)
-    resp = table.get_item(Key={'databaseId': workflow_database_id, 'workflowId': workflow_id})
-    return resp.get('Item', {}) or {}
+    return ea.read_workflow_definition(dynamodb.Table(workflow_database), workflow_database_id,
+                                       workflow_id)
 
 
 def get_pipeline_definition(pipeline_database_id, pipeline_id):
@@ -2811,11 +3042,25 @@ def _scrub_pipeline_detail(prow, pipeline_def, rendered_config="", rendered_conf
     # unconditionally above, so nothing depended on this field's absence to convey it.
     config_s3_key = snapshot.get('inputConfigurationFileS3Key', '') or ''
     if config_s3_key:
-        detail["renderedConfigLocation"] = {
-            "bucket": prow.get('S3AssetPipelineBucket', '') or '',
-            "key": config_s3_key,
-        }
+        detail["renderedConfigLocation"] = rendered_config_location(prow, config_s3_key)
     return detail
+
+
+def rendered_config_location(prow, config_s3_key):
+    """The renderedConfigLocation of one step: `bucket` and `key` (the bucket name and the full key, as
+    before), plus, for a run recorded with its run bucket's registration, `bucketId` (the registration,
+    its identity inside VAMS) and `relativeKey` (the key without the registration's prefix). A run
+    recorded before the registration was captured gets the two fields as before and no others."""
+    location = {
+        "bucket": prow.get('S3AssetPipelineBucket', '') or '',
+        "key": config_s3_key,
+    }
+    bucket_id = prow.get('S3AssetPipelineBucketId', '') or ''
+    if bucket_id:
+        prefix = prow.get('S3AssetPipelineBucketBasePrefix', '') or ''
+        location["bucketId"] = bucket_id
+        location["relativeKey"] = config_s3_key[len(prefix):] if config_s3_key.startswith(prefix) else config_s3_key
+    return location
 
 
 def _scrub_input_file(row):
@@ -2877,6 +3122,10 @@ def _scrub_output_file(row):
         out["contentType"] = row.get('contentType')
     if row.get('s3VersionId'):
         out["s3VersionId"] = row.get('s3VersionId')
+    # Set only for a file a large object copy job ingested: its outcome and the asset file version
+    # the copy created.
+    if row.get('ingestionStatus'):
+        out["ingestionStatus"] = row.get('ingestionStatus')
     return out
 
 
@@ -2929,10 +3178,8 @@ def get_workflow_execution_configuration_row(execution_id):
 
     Callers that need "absent" to be distinguishable from "unreadable" get that for free — absent
     returns {}, unreadable never returns."""
-    cfg_table = dynamodb.Table(workflow_execution_configuration_table)
-    resp = cfg_table.get_item(Key={'workflowExecutionId': execution_id,
-                                   'recordType': 'configuration'})
-    return resp.get('Item') or {}
+    return ea.read_execution_configuration_row(
+        dynamodb.Table(workflow_execution_configuration_table), execution_id)
 
 
 def get_produced_file_versions(execution_id):
@@ -3407,6 +3654,8 @@ def assemble_execution_details(execution_id, main_item, config_row=None, include
         "triggerType": main_item.get('triggerType', ''),
         "triggeredByUserId": main_item.get('triggeredByUserId', ''),
         "executionError": redact_log_text(main_item.get('executionError', '')),
+        # Large outputs still being copied into the asset (the run stays RUNNING meanwhile).
+        **_output_ingestion_fields(main_item),
         # Output target of the run: where outputs were written. locationType 'none' = results-only
         # (no asset outputs); 'asset' carries the destination asset/database ids.
         "outputLocationType": (config_row or {}).get('outputLocationType', '') or 'asset',
@@ -4155,9 +4404,15 @@ def handle_details_results_request(event):
     return get_execution_results(event, execution_id, queryParameters)
 
 
-def _reconcile_main_status(execution_id, main_item):
+def _reconcile_main_status(execution_id, main_item, force=False, raise_on_failure=False):
     """Lazily reconcile a non-terminal main row's status against Step Functions (in place). No-op
-    when already terminal or polled within SFN_SYNC_MIN_INTERVAL_SECONDS. Best-effort.
+    when already terminal or polled within SFN_SYNC_MIN_INTERVAL_SECONDS. Best-effort for a read.
+
+    `force` skips the poll interval, for the status change event that reports the execution ended
+    (handle_sfn_status_change). `raise_on_failure` (the status change event) re-raises a failed
+    DescribeExecution or a failed guarded write instead of logging it, so the event is retried by
+    Lambda's asynchronous retries.
+    A lost guard is never a failure: another writer finished the row.
 
     The row was non-terminal when this request read it, and the write below carries the terminal guard
     so it stays that way: the end-state lambda can finish the execution between the read and the write,
@@ -4166,7 +4421,7 @@ def _reconcile_main_status(execution_id, main_item):
     if main_item.get("executionStopDate") or main_item.get("executionStatus", "") in TERMINAL_STATUSES:
         return
     last_sync = main_item.get("lastSfnSyncCheckDate", "")
-    if er.iso_seconds_since(last_sync) < SFN_SYNC_MIN_INTERVAL_SECONDS:
+    if not force and er.iso_seconds_since(last_sync) < SFN_SYNC_MIN_INTERVAL_SECONDS:
         return
     arn = main_item.get("workflow_execution_arn", "")
     if not arn:
@@ -4174,8 +4429,14 @@ def _reconcile_main_status(execution_id, main_item):
     try:
         described = sfn.describe_execution(executionArn=arn)
     except Exception as e:
+        if raise_on_failure:
+            logger.warning(f"Status reconcile poll of execution {execution_id} failed; "
+                           f"the status change event will be retried: {e}")
+            raise
         logger.info(f"Details status reconcile poll failed (non-critical): {e}")
         return
+    described = _apply_ingestion_hold(main_item, described) or {
+        "status": main_item.get("executionStatus", "") or "RUNNING"}
     main_item["lastSfnSyncCheckDate"] = er.iso_now()
     # Only what this poll produced is written back, keyed by the row's own identity — never the whole
     # read-time row, whose executionStopDate is the empty string this reconcile started from.
@@ -4210,14 +4471,104 @@ def _reconcile_main_status(execution_id, main_item):
         main_item["executionStatus"] = status or main_item.get("executionStatus", "")
         reconciled_snapshot["executionStatus"] = main_item["executionStatus"]
     try:
-        _persist_reconciled_main_row(
+        written = _persist_reconciled_main_row(
             dynamodb.Table(workflow_execution_database_v2), reconciled_snapshot,
             DETAIL_RECONCILED_MAIN_ROW_ATTRIBUTES,
             only_if_not_terminal=True)
     except Exception as e:
+        if raise_on_failure:
+            logger.warning(f"Could not persist the reconciled main row of execution {execution_id}; "
+                           f"the status change event will be retried: {e}")
+            raise
         logger.info(f"Could not persist reconciled main row (non-critical): {e}")
+        written = False
+    # The locks go whenever Step Functions reports the run ended, whether or not this poll's write
+    # landed (another writer may have recorded the status first). They go before the announcement, as
+    # in the listing reconcile, so a consumer that relaunches on the event can take the lock again.
     if sfn_stop and status in TERMINAL_STATUSES:
         _settle_reconciled_terminal(execution_id, main_item, status)
+    # A terminal status this poll wrote is one no other writer recorded, so the completion event has
+    # not been published either: the reconcile that won the guard announces it.
+    if written:
+        _announce_reconciled_completion(main_item, reconciled_snapshot)
+
+
+# The Step Functions execution status change event (EventBridge default bus) the execution service
+# consumes, and the statuses its rule matches (infra: lambdaBuilder/workflowFunctions.ts,
+# buildWorkflowStatusChangeRule).
+SFN_STATUS_CHANGE_SOURCE = "aws.states"
+SFN_STATUS_CHANGE_DETAIL_TYPE = "Step Functions Execution Status Change"
+
+
+def is_sfn_status_change_event(event):
+    """True for an EventBridge Step Functions execution status change event. An API Gateway request
+    cannot be one: the proxy integration builds the event itself, and it has no top-level `source` or
+    `detail-type`. The handler trusts nothing in the event beyond the execution it names: the status it
+    records comes from its own DescribeExecution call."""
+    return (isinstance(event, dict)
+            and event.get("source") == SFN_STATUS_CHANGE_SOURCE
+            and event.get("detail-type") == SFN_STATUS_CHANGE_DETAIL_TYPE
+            and isinstance(event.get("detail"), dict))
+
+
+def handle_sfn_status_change(event):
+    """Reconcile a workflow execution Step Functions reports as ended, without waiting for a read.
+
+    The rule matches every terminal status of the state machines named with the backend's `vams-`
+    prefix in this account and Region, which several deployments can share, so the event is acted on
+    only when its execution has a main row in THIS deployment whose recorded execution ARN is the
+    event's. The reconcile is the details read path's own (_reconcile_main_status, poll interval
+    skipped) under the shared terminal guard, so the push, a read and a VAMS terminal writer never
+    revert each other, and a duplicate event finds the row terminal and does nothing.
+
+    Unlike a read, the push raises when it cannot do its work: a failed main-row read, a failed
+    DescribeExecution (for example throttling when many runs end at once), or a failed guarded write.
+    EventBridge delivers the event asynchronously, so a raise makes Lambda retry it (twice, with
+    backoff), and a retry is safe: nothing was written, or the row is now
+    terminal and the retry ends like a duplicate. A lost guard is not a failure. An event whose
+    retries are all spent is dropped, and the run falls back to the read paths, which reconcile the
+    status when the run is next read.
+
+    Applies to every workflow run, not only system runs: what it writes is exactly what the next read
+    would have written, and it releases the locks and settles the pipeline rows of a run stopped
+    outside VAMS at once instead of when someone opens it. A run that finished through the state
+    machine is already terminal when the event arrives, so it costs one read. A feature that launched
+    the run (a system pipeline run) sees the result on the row it reads by its stored
+    workflowExecutionId; this handler names no pipeline and calls no feature. Never logs the event's
+    input or output. Returns a small dict for the log; EventBridge ignores it."""
+    detail = event.get("detail") or {}
+    execution_arn = detail.get("executionArn", "") or ""
+    execution_id = detail.get("name", "") or ""
+    status = detail.get("status", "") or ""
+    if os.environ.get(EXECUTION_SERVICE_ROUTES_ENV, "") == ROUTE_SET_PERMANENT_DELETE:
+        return {"handled": False, "reason": "not served by this function"}
+    if status not in TERMINAL_STATUSES:
+        return {"handled": False, "reason": "not a terminal status"}
+    (valid, _message) = validate({'executionId': {'value': execution_id, 'validator': 'GUID'}})
+    if not valid or not execution_arn:
+        logger.info("Ignored a status change event that names no VAMS workflow execution")
+        return {"handled": False, "reason": "not a workflow execution"}
+    main_item = get_execution_main_row(execution_id)
+    if not main_item or main_item.get("workflow_execution_arn", "") != execution_arn:
+        logger.info(f"Ignored the {status} status change of {execution_id}: no execution of this "
+                    f"deployment has that execution ARN")
+        return {"handled": False, "reason": "no matching execution"}
+    logger.info(f"Step Functions reported execution {execution_id} {status}")
+    if main_item.get("executionStopDate") or main_item.get("executionStatus", "") in TERMINAL_STATUSES:
+        if status in NON_SUCCESS_TERMINAL_STATUSES and main_item.get("outputIngestionStartedDate"):
+            # A read recorded the end first: it never stops copies, and its terminal write removed
+            # executionPhase. outputIngestionStartedDate stays, so a run that was ingesting still has
+            # its copies stopped here (jobs already ended are skipped).
+            _cancel_output_copies(execution_id)
+        return {"handled": True, "reconciled": False}
+    _reconcile_main_status(execution_id, main_item, force=True, raise_on_failure=True)
+    if (status in NON_SUCCESS_TERMINAL_STATUSES
+            and main_item.get("executionPhase") == loc.EXECUTION_PHASE_INGESTING_OUTPUTS):
+        # Stopped, failed or timed out outside VAMS while it waited on its large output copies: they
+        # would otherwise keep copying into the asset of a run that has ended. This is the push
+        # path, not a read, so it may stop them (a GET never does).
+        _cancel_output_copies(execution_id)
+    return {"handled": True, "reconciled": True}
 
 
 def _settle_reconciled_terminal(execution_id, main_item, status):
@@ -5609,7 +5960,8 @@ def handle_get_request(event):
     Note on ordering: parameter validation runs BEFORE the Tier-1 enforceAPI check
     here (the reverse of the gold-standard placement) to preserve this endpoint's
     existing response behavior exactly -- a malformed request returns its 400
-    validation error regardless of the caller's API authorization.
+    validation error regardless of the caller's API authorization. excludeStatus is
+    checked after Tier 1, as the global list does.
     """
     pathParams = event.get('pathParameters', {}) or {}
     queryParameters = event.get('queryStringParameters', {})
@@ -5625,7 +5977,7 @@ def handle_get_request(event):
     if event.get('body'):
         try:
             body = json.loads(event['body'])
-            logger.info(f"Request body: {body}")
+            logger.info(f"Request body parsed ({len(body) if isinstance(body, dict) else 0} field(s))")
         except json.JSONDecodeError as e:
             logger.exception(f"Invalid JSON in request body: {e}")
             return validation_error(body={'message': 'Invalid JSON in request body'}, event=event)
@@ -5660,11 +6012,6 @@ def handle_get_request(event):
         logger.error(message)
         return validation_error(body={'message': message}, event=event)
 
-    # excludeStatus: known statuses only, and never the one the status filter selects (fixed 400s).
-    _excluded, message = parse_list_status_filter(queryParameters)
-    if message:
-        return validation_error(body={'message': message}, event=event)
-
     # Body field validation (workflowDatabaseId) via the request model.
     request_model = parse(body, model=ListExecutionsRequestModel)
     workflow_database_id = request_model.workflowDatabaseId
@@ -5678,6 +6025,12 @@ def handle_get_request(event):
 
     if not method_allowed_on_api:
         return authorization_error()
+
+    # excludeStatus: known statuses only, and never the one the status filter selects (fixed 400s).
+    # excludeStatus is validated after Tier 1, as the global list does.
+    _excluded, message = parse_list_status_filter(queryParameters)
+    if message:
+        return validation_error(body={'message': message}, event=event)
 
     logger.info("Listing Workflow Executions")
     return get_executions(
@@ -5704,10 +6057,74 @@ def _execution_visible_to_caller(execution_id, main_item, casbin_enforcer=None, 
     return allowed
 
 
+# Query parameter both execution lists accept to list runs of system workflows (isSystem on the
+# workflow row, stamped onto the execution main row at launch). Hidden by default.
+INCLUDE_SYSTEM_PARAM = "includeSystem"
+INCLUDE_SYSTEM_INVALID_MESSAGE = "includeSystem must be true or false."
+
+
+def _parse_include_system(query_params):
+    """(valid, value) for the includeSystem query parameter.
+
+    value is True / False when the caller sent it (case-insensitive "true" / "false"), and None when
+    absent or blank, which leaves the default to _resolve_include_system. Anything else is invalid, so a
+    typo is a 400 rather than a silently applied default."""
+    raw = (query_params or {}).get(INCLUDE_SYSTEM_PARAM)
+    if raw is None:
+        return True, None
+    text = str(raw).strip().lower()
+    if text == "":
+        return True, None
+    if text in ("true", "false"):
+        return True, text == "true"
+    return False, None
+
+
+def _resolve_include_system(explicit, casbin_enforcer, workflow_database_id, workflow_id,
+                            trigger_type="", group_id=""):
+    """Whether this listing returns system runs.
+
+    An explicit includeSystem wins. Otherwise system runs are hidden, except when the listing is scoped
+    to ONE workflow (both halves of its key) that is itself a system workflow the caller may GET: its
+    runs are what such a view is for, so they show by default. The workflow GET gate keeps the default
+    from saying anything about a workflow the caller cannot see (its rows would be withheld by the
+    per-row workflow GET anyway), and the definition read is the one the per-row authorization memoizes
+    for the same enforcer. Any failure falls back to hiding system runs, which never hides a user run.
+
+    For the same reason a listing narrowed to a system trigger value (``trigger_type``, matching
+    sp.is_system_trigger: the runs a system feature launched, each of a system workflow) or to one
+    execution group (``group_id``: runs launched together, which a caller names to see that batch, a
+    system feature's batch included) shows system runs by default; with them hidden such a listing of a
+    system batch could only ever be empty. Core names no trigger value or group for this.
+
+    Presentation only: this decides which rows a page includes, never whether a caller may see a row —
+    every row still passes the same per-row visibility check."""
+    if explicit is not None:
+        return explicit
+    if sp.is_system_trigger(trigger_type):
+        return True
+    if (group_id or "").strip():
+        return True
+    if not workflow_database_id or not workflow_id or casbin_enforcer is None:
+        return False
+    try:
+        workflow_obj = _execution_workflow_casbin_object(
+            casbin_enforcer, workflow_database_id, workflow_id)
+        if workflow_obj.get("isSystem") is not True:
+            return False
+        return _enforce_cached(casbin_enforcer, workflow_obj, "GET") is True
+    except Exception:
+        logger.exception("Could not resolve the system-workflow default for an execution listing")
+        return False
+
+
 def _global_list_matches_filters(main_item, filters):
     """Apply the optional global-list query filters to a main row. Supported filters (all AND-ed):
-    workflowId, workflowDatabaseId, status, triggerType, groupId, triggeredByUserId, and excludeStatus
-    (a list of statuses a row must not carry; absent or empty excludes nothing)."""
+    workflowId, workflowDatabaseId, status, triggerType, groupId, triggeredByUserId, excludeStatus
+    (a list of statuses a row must not carry; absent or empty excludes nothing), and excludeSystem
+    (set when system runs are hidden: drops a row whose isSystem is exactly True)."""
+    if filters.get("excludeSystem") and er.execution_row_is_system(main_item):
+        return False
     if filters.get("workflowId") and main_item.get("workflowId", "") != filters["workflowId"]:
         return False
     if filters.get("workflowDatabaseId") and main_item.get("workflowDatabaseId", "") != filters["workflowDatabaseId"]:
@@ -5756,8 +6173,10 @@ def _select_global_list_index(filters):
     """(index descriptor, partition value, filter keys the key condition already answers).
 
     A workflow scope needs BOTH halves of the composite key; a workflow id on its own falls back to the
-    by-date index with the id as a filter, which is the one case the web never sends (it always carries
-    the scope's database). A group id keys the group index. Everything else walks the by-date index."""
+    by-date index with the id as a filter. The web's workflow filters send both halves (the option
+    carries the workflow's own database); a CLI or API caller can still send the id alone, which is
+    not a single-workflow scope. A group id keys the group index. Everything else walks the by-date
+    index."""
     if filters.get("workflowId") and filters.get("workflowDatabaseId"):
         return (GLOBAL_LIST_INDEXES["workflow"],
                 er.workflow_composite_key(filters["workflowDatabaseId"], filters["workflowId"]),
@@ -5798,6 +6217,8 @@ def _global_list_row(main_item, config_row=None):
         "triggerType": main_item.get("triggerType", ""),
         "triggeredByUserId": main_item.get("triggeredByUserId", ""),
         "executionGroupId": main_item.get("executionGroupId", ""),
+        # True for a run launched from a system workflow; a legacy row without the flag reads False.
+        "isSystem": er.execution_row_is_system(main_item),
         "outputLocationType": config_row.get("outputLocationType", ""),
         "outputAssetId": config_row.get("outputAssetId", ""),
         "outputDatabaseId": config_row.get("outputDatabaseId", ""),
@@ -5831,6 +6252,9 @@ def get_global_executions(event, query_params):
         "groupId": (query_params.get("groupId") or "").strip(),
         "triggeredByUserId": (query_params.get("triggeredByUserId") or "").strip(),
     }
+    include_system_valid, include_system_explicit = _parse_include_system(query_params)
+    if not include_system_valid:
+        return validation_error(body={"message": INCLUDE_SYSTEM_INVALID_MESSAGE}, event=event)
     # excludeStatus (validated by the route handler): rows of these statuses drop in the query's
     # FilterExpression, before the page is cut, so a page stays full and the cursor stays exact. Only
     # added to the filters when given, so a request without it builds the same query as before.
@@ -5887,8 +6311,8 @@ def get_global_executions(event, query_params):
         # rows itself (see GLOBAL_LIST_QUERY_LIMIT).
         "Limit": GLOBAL_LIST_QUERY_LIMIT,
     }
-    if filter_expr is not None:
-        query_kwargs["FilterExpression"] = filter_expr
+    # The FilterExpression is attached once the page's enforcer exists (below): whether system runs
+    # are hidden can depend on the scoped workflow, which is read through that enforcer's memo.
     starting_token = query_params.get("startingToken") or query_params.get("NextToken")
     if starting_token:
         decoded = _decode_starting_token(starting_token)
@@ -5911,6 +6335,25 @@ def get_global_executions(event, query_params):
     _authz_decision_cache.clear()
     _arm_authz_entity_budget()
     page_enforcer = CasbinEnforcer(claims_and_roles) if claims_and_roles.get("tokens") else None
+    # System runs are hidden unless asked for, or unless the listing is scoped to one system workflow,
+    # a system trigger value or an execution group
+    # (_resolve_include_system). Hidden server-side as one more FilterExpression term on the walked
+    # index — `attribute_not_exists(isSystem) OR isSystem <> true`, so a legacy row with no flag and any
+    # row whose flag is not exactly true stay listed — and again by the Python safety net. A row the
+    # FilterExpression drops never reaches the loop below, so it never moves last_row_key; it is
+    # skipped all the same, because the cursor is either the last row the loop returned or the query's
+    # LastEvaluatedKey, and DynamoDB has already read past the dropped rows in both cases. The
+    # continuation semantics and the token format are unchanged.
+    include_system = _resolve_include_system(
+        include_system_explicit, page_enforcer,
+        filters["workflowDatabaseId"], filters["workflowId"],
+        trigger_type=filters["triggerType"], group_id=filters["groupId"])
+    if not include_system:
+        filters["excludeSystem"] = True
+        system_cond = Attr("isSystem").not_exists() | Attr("isSystem").ne(True)
+        filter_expr = system_cond if filter_expr is None else (filter_expr & system_cond)
+    if filter_expr is not None:
+        query_kwargs["FilterExpression"] = filter_expr
     # The key of the last row this page FULLY evaluated. Any stop that leaves unread rows in the current
     # query page resumes from it rather than from that query's LastEvaluatedKey, which points PAST the
     # rows the page never returned — so a withheld row is deferred to the next request rather than
@@ -6020,7 +6463,9 @@ def get_global_executions(event, query_params):
 
     # Echo the applied recency window so the caller can show the active range (matches the per-asset
     # list's filterStartDate echo). filterEndDate is included only when the caller set one.
-    result = {"Items": items, "filterStartDate": filter_start_date}
+    # includeSystem echoes whether this page included system runs, so a caller that left it unset can
+    # show the default the server applied (true for a listing scoped to one system workflow).
+    result = {"Items": items, "filterStartDate": filter_start_date, "includeSystem": include_system}
     if filter_end_date:
         result["filterEndDate"] = filter_end_date
     # A stop that left rows unread in the current query page resumes from the last row FULLY evaluated,
@@ -6075,17 +6520,20 @@ def get_global_executions(event, query_params):
 
 def _to_asset_relative_key(full_key, asset_root_s3_key):
     """Convert a stored FULL asset-bucket key (assetRootS3Key + relative) back to the asset-relative
-    key the execute request expects (leading '/'; '/' = whole asset). Strips the asset root prefix
-    when present; a whole-asset root ('/assetId/') collapses back to '/'."""
-    fk = "/" + (full_key or "").lstrip("/")
-    root = (asset_root_s3_key or "").strip("/")
+    key the execute request expects (leading '/'; '/' = whole asset). A key the asset root holds
+    becomes its path in the asset (common.assetLocations.relative_path_in), the path the execute
+    request reads back to that same key: a single-file asset's own previews and the companion entries
+    named like its file included. The root itself ('/assetId/', or a single file's object) collapses
+    back to '/'."""
+    body = (full_key or "").lstrip("/")
+    root = normalize_location(asset_root_s3_key)
     if root:
-        body = fk.lstrip("/")
-        if body == root or body == root + "/":
+        if body == root or body == root.rstrip("/") or body == root.rstrip("/") + "/":
             return "/"
-        if body.startswith(root + "/"):
-            return "/" + body[len(root) + 1:]
-    return fk
+        path = relative_path_in(root, body)
+        if path is not None:
+            return path
+    return "/" + body
 
 
 def _reconstruct_execute_request(execution_id, main_item, config_row):
@@ -6201,6 +6649,28 @@ def _reconstruct_execute_request(execution_id, main_item, config_row):
     return body
 
 
+def _skip_record_rerun_refusal(main_item, input_files):
+    """The 400 message for re-running a SKIPPED record whose files a single-file workflow cannot take
+    in one execution, else "".
+
+    A skip record collects the files of every launch it refused: repeated uploads into one asset land
+    on one `asset` or `deployment` record. Each of those launches carried one file, but a re-run
+    replays the record as one execution, which a workflow taking one input file per execution
+    (inputFileArity 'one', the default) refuses with its generic file-count message. Refusing up front
+    names the cause instead. Only the workflow's own arity is read: a first step whose template sets
+    'one' under a 'multi' workflow still gets the execute route's message naming that step. A record
+    whose workflow cannot be read is left to the execute route, which answers for it."""
+    if not er.is_skip_record(main_item) or len(input_files) < 2:
+        return ""
+    workflow = get_workflow_definition(main_item.get("workflowDatabaseId", ""),
+                                       main_item.get("workflowId", ""))
+    if not workflow or validation_rules._arity(workflow.get("systemConfig") or {}) != "one":
+        return ""
+    return (f"This skipped record holds {len(input_files)} input files, but its workflow takes one "
+            "input file per execution, so the record cannot be re-run as one execution. Run the "
+            "workflow on the files one at a time.")
+
+
 def rerun_execution(event, execution_id, request_model):
     """Reconstruct the execute request from the stored records and launch a NEW execution via the
     asset-less V2 execute handler (lambda cross-call). Re-validation of the caller's permissions on
@@ -6215,6 +6685,14 @@ def rerun_execution(event, execution_id, request_model):
     if not _execution_visible_to_caller(execution_id, main_item):
         logger.info(f"Re-run not authorized for execution {execution_id}")
         return authorization_error()
+
+    # A system-pipeline run is launched by the feature that owns it, with a server-only context the
+    # stored records do not replay; re-running it as an ordinary run would execute it outside that
+    # feature. Checked after the visibility check, so the refusal reveals nothing to a caller who
+    # cannot see the execution.
+    if sp.is_system_trigger(main_item.get("triggerType")):
+        logger.info(f"Re-run refused for system execution {execution_id}")
+        return validation_error(body={"message": sp.SYSTEM_RERUN_REFUSED_MESSAGE}, event=event)
 
     workflow_database_id = main_item.get("workflowDatabaseId", "")
     workflow_id = main_item.get("workflowId", "")
@@ -6233,6 +6711,13 @@ def rerun_execution(event, execution_id, request_model):
 
     config_row = get_workflow_execution_configuration_row(execution_id)
     body = _reconstruct_execute_request(execution_id, main_item, config_row)
+    # Checked after the visibility and route checks, so the refusal reveals nothing to a caller who
+    # may not see the record or launch its workflow.
+    refusal = _skip_record_rerun_refusal(main_item, body["inputFiles"])
+    if refusal:
+        logger.info(f"Re-run refused for skip record {execution_id}: more files than one execution "
+                    f"of its workflow takes")
+        return validation_error(body={"message": refusal}, event=event)
     if request_model.executionGroupId:
         body["executionGroupId"] = request_model.executionGroupId
 
@@ -6299,8 +6784,9 @@ def permanent_delete_execution(event, execution_id):
     """Permanently delete an execution's DynamoDB rows across all sub-tables (admin-gated at the
     route/permission level; not-in-progress guarded here). Does NOT touch Step Functions history.
 
-    Removes: main row, workflow inputs, workflow configuration, output index, and — per pipeline —
-    the PipelineExecutions row plus its input/output/log/config sub-rows."""
+    Removes: main row, workflow inputs, workflow configuration, output index, the end-state step's
+    ingest ledger, and — per pipeline — the PipelineExecutions row plus its input/output/log/config
+    sub-rows."""
     main_item = get_execution_main_row(execution_id)
     if not main_item:
         return validation_error(status_code=404, body={"message": "Execution not found"}, event=event)
@@ -6319,6 +6805,11 @@ def permanent_delete_execution(event, execution_id):
 
     # Guard: the execution must not be in progress (reconcile against SFN when not yet terminal).
     status = main_item.get("executionStatus", "")
+    if (not main_item.get("executionStopDate") and status not in TERMINAL_STATUSES
+            and main_item.get("executionPhase") == loc.EXECUTION_PHASE_INGESTING_OUTPUTS):
+        # Its outputs are still being copied into the asset, whatever its state machine reports.
+        return validation_error(body={
+            "message": "Execution is in progress; abort it before permanent delete."}, event=event)
     if not main_item.get("executionStopDate") and status not in TERMINAL_STATUSES:
         arn = main_item.get("workflow_execution_arn", "")
         if arn:
@@ -6331,15 +6822,20 @@ def permanent_delete_execution(event, execution_id):
             except botocore.exceptions.ClientError as e:
                 # A Step Functions execution whose history has expired (or was deleted) can no longer
                 # be running, so a stale non-terminal row is still deletable.
-                if e.response.get('Error', {}).get('Code', '') != 'ExecutionDoesNotExist':
-                    logger.info(f"Could not confirm execution terminal state (continuing to guard): {e}")
+                error_code = e.response.get('Error', {}).get('Code', '')
+                if error_code != 'ExecutionDoesNotExist':
+                    # A failed lookup (throttling, a denied DescribeExecution) is a service fault, not a
+                    # caller error, and the 400 below logs at WARNING, so this line is the ERROR.
+                    logger.error(f"Could not confirm execution terminal state for {execution_id} "
+                                 f"(error code {error_code or 'unknown'}; continuing to guard): {e}")
                     return validation_error(body={
                         "message": "Execution is in progress; abort it before permanent delete."},
                         event=event)
                 logger.info(f"Step Functions execution no longer exists for {execution_id}; "
                             "treating the row as not in progress")
             except Exception as e:
-                logger.info(f"Could not confirm execution terminal state (continuing to guard): {e}")
+                logger.exception(f"Could not confirm execution terminal state for {execution_id} "
+                                 f"(continuing to guard): {e}")
                 return validation_error(body={
                     "message": "Execution is in progress; abort it before permanent delete."}, event=event)
 
@@ -6372,7 +6868,11 @@ def permanent_delete_execution(event, execution_id):
         dynamodb.Table(pipeline_executions_table).delete_item(
             Key={"pipelineExecutionId": pexec_id, "workflowExecutionId": execution_id})
 
-    # Workflow-level rows.
+    # Workflow-level rows. The end-state step's ingest ledger is output-files rows under the run's own
+    # partition (common.workflows.executionOutputs.ingest_ledger_partition).
+    _delete_all_rows(pipeline_execution_output_files_table,
+                     Key("pipelineExecutionId").eq(eo.ingest_ledger_partition(execution_id)),
+                     ["pipelineExecutionId", "fileType:relativeFilePath"])
     _delete_all_rows(workflow_execution_inputs_table,
                      Key("workflowExecutionId").eq(execution_id),
                      ["workflowExecutionId", "databaseId:assetId:inputAssetFileKey"])
@@ -6555,22 +7055,57 @@ def handle_permanent_delete_request(event):
     return permanent_delete_execution(event, execution_id)
 
 
+def _route_set_of(event):
+    """The route set the request's route belongs to (see EXECUTION_SERVICE_ROUTES_ENV)."""
+    http = (event.get("requestContext") or {}).get("http") or {}
+    method, path = http.get("method"), http.get("path", "")
+    if method == "DELETE" and API_WORKFLOW_EXECUTION_PERMANENT.matches(path):
+        return ROUTE_SET_PERMANENT_DELETE
+    if method == "GET" and any(route.matches(path) for route in (
+            API_WORKFLOW_EXECUTION_DETAILS, API_WORKFLOW_EXECUTION_DETAILS_METADATA,
+            API_WORKFLOW_EXECUTION_DETAILS_FILES, API_WORKFLOW_EXECUTION_DETAILS_RESULTS)):
+        return ROUTE_SET_DETAILS
+    if method == "GET" and API_WORKFLOW_EXECUTION_LOGS.matches(path):
+        return ROUTE_SET_LOGS
+    return ROUTE_SET_SERVICE
+
+
 def _route_served_here(event):
     """Whether this function's EXECUTION_SERVICE_ROUTES set includes the request's route."""
     route_set = os.environ.get(EXECUTION_SERVICE_ROUTES_ENV, "")
     if not route_set:
         return True
-    http = (event.get("requestContext") or {}).get("http") or {}
-    is_permanent_delete = (http.get("method") == "DELETE"
-                           and API_WORKFLOW_EXECUTION_PERMANENT.matches(http.get("path", "")))
-    if route_set == ROUTE_SET_SERVICE:
-        return not is_permanent_delete
-    if route_set == ROUTE_SET_PERMANENT_DELETE:
-        return is_permanent_delete
-    logger.error(f"Unknown {EXECUTION_SERVICE_ROUTES_ENV} value {route_set!r}; serving no route")
-    return False
+    if route_set not in ROUTE_SETS:
+        logger.error(f"Unknown {EXECUTION_SERVICE_ROUTES_ENV} value {route_set!r}; serving no route")
+        return False
+    return _route_set_of(event) == route_set
 
 
+def _execution_read_parameters(query_parameters):
+    """The query an execution read asked. The log search term (filterPattern) is text the caller typed,
+    so it is recorded under the redacted searchText key."""
+    parameters = dict(query_parameters or {})
+    term = parameters.pop('filterPattern', None)
+    return search_text_parameters(parameters, {'filterPattern': term})
+
+
+def _log_execution_read(event, action, response):
+    """Record a successful execution read (the path ids and query it asked, never what it returned)
+    and hand the response back."""
+    status = response.get('statusCode') if isinstance(response, dict) else getattr(response, 'statusCode', None)
+    if status != 200:
+        return response
+    path_parameters = event.get('pathParameters') or {}
+    held = _held_execution_ids(path_parameters.get('executionId')) if path_parameters.get('executionId') else {}
+    log_action(event, action, database_id=path_parameters.get('databaseId') or held.get('database_id'),
+               asset_id=path_parameters.get('assetId') or held.get('asset_id'),
+               workflowId=path_parameters.get('workflowId'),
+               executionId=path_parameters.get('executionId'),
+               request_parameters=_execution_read_parameters(event.get('queryStringParameters')))
+    return response
+
+
+@audited_handler
 def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     """Lambda handler for the workflow execution service API.
 
@@ -6585,7 +7120,11 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     DELETE /workflows/executions/{executionId}       -> abort a running execution (or ?groupId= group).
     DELETE /workflows/executions/{executionId}/permanent -> permanent delete of the DynamoDB rows."""
     global claims_and_roles
-    logger.info(event)
+    # A Step Functions status change event is handled before the request log line: its detail carries
+    # the execution's input and output, which this function must not log.
+    if is_sfn_status_change_event(event):
+        return handle_sfn_status_change(event)
+    logger.info(f"Event: {event_log_summary(event)}")
     # Normalize the REST (v1) proxy event before the first requestContext.http /
     # queryStringParameters access (coerces null params to {} and injects the
     # v2-style http block the dispatch below reads).
@@ -6606,6 +7145,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     _deadline_job_cache.clear()
     _deadline_sessions_cache.clear()
     _sagemaker_describe_cache.clear()
+    _held_execution_entities.clear()
     _disarm_authz_entity_budget()
 
     try:
@@ -6619,19 +7159,21 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
             # templates are exact-match so neither claims the other's path, but keeping the more
             # specific route first means a later template change cannot silently reroute it.
             if API_WORKFLOW_EXECUTION_DETAILS_METADATA.matches(path):
-                return handle_details_metadata_request(event)
+                return _log_execution_read(event, "workflowExecutionMetadataGet",
+                                           handle_details_metadata_request(event))
             elif API_WORKFLOW_EXECUTION_DETAILS_FILES.matches(path):
-                return handle_details_files_request(event)
+                return _log_execution_read(event, "workflowExecutionFilesGet", handle_details_files_request(event))
             elif API_WORKFLOW_EXECUTION_DETAILS_RESULTS.matches(path):
-                return handle_details_results_request(event)
+                return _log_execution_read(event, "workflowExecutionResultsGet",
+                                           handle_details_results_request(event))
             elif API_WORKFLOW_EXECUTION_DETAILS.matches(path):
-                return handle_details_request(event)
+                return _log_execution_read(event, "workflowExecutionGet", handle_details_request(event))
             elif API_WORKFLOW_EXECUTION_LOGS.matches(path):
-                return handle_logs_request(event)
+                return _log_execution_read(event, "workflowExecutionLogsGet", handle_logs_request(event))
             elif API_WORKFLOW_EXECUTIONS_GLOBAL.matches(path):
-                return handle_global_list_request(event)
+                return _log_execution_read(event, "workflowExecutionList", handle_global_list_request(event))
             else:
-                return handle_get_request(event)
+                return _log_execution_read(event, "workflowExecutionList", handle_get_request(event))
         elif method == 'POST':
             if API_WORKFLOW_EXECUTION_RERUN.matches(path):
                 return handle_rerun_request(event)

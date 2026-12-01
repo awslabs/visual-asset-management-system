@@ -25,9 +25,21 @@ export interface S3AssetBucketRecord {
     // KMS key ARN the bucket is encrypted with, if a customer managed key is used.
     // Used to grant the VAMS Lambda/pipeline roles access to a cross-account key.
     kmsKeyArn: string | undefined;
+    // The key recorded on the registration row (bucketKmsKeyArn) when it is not kmsKeyArn: the
+    // deployment's own key for the bucket VAMS creates, which needs no extra grant.
+    registrationKmsKeyArn?: string;
     // Marks this bucket record as the VAMS default asset bucket (houses all pipeline template
     // data + execution-time run I/O under the pipelines/ prefix). Exactly one record is default.
     isDefault: boolean;
+    // S3 Transfer Acceleration is requested for this bucket (#1610). The table populator writes it
+    // to the row and verifies the bucket has acceleration enabled.
+    isAccelerated: boolean;
+    // Bucket sync writes the two VAMS object tags on the file versions it syncs from this record.
+    tagSyncedObjects: boolean;
+    // This record's bucket-sync created-events queue, set when the storage stack creates it: the queue
+    // name (a literal, for ARNs in other stacks) and its URL (written onto the registration row).
+    syncCreatedQueueName?: string;
+    syncCreatedQueueUrl?: string;
 }
 
 // Global array to store bucket records
@@ -41,9 +53,11 @@ export function addS3AssetBucket(
     accountId?: string,
     kmsKeyArn?: string,
     isDefault?: boolean,
-    region?: string
-): void {
-    s3AssetBucketRecords.push({
+    region?: string,
+    isAccelerated?: boolean,
+    tagSyncedObjects?: boolean
+): S3AssetBucketRecord {
+    const record: S3AssetBucketRecord = {
         bucket,
         prefix,
         defaultSyncDatabaseId,
@@ -53,7 +67,12 @@ export function addS3AssetBucket(
         region,
         kmsKeyArn,
         isDefault: !!isDefault,
-    });
+        isAccelerated: !!isAccelerated,
+        // Missing means true.
+        tagSyncedObjects: tagSyncedObjects !== false,
+    };
+    s3AssetBucketRecords.push(record);
+    return record;
 }
 
 // Function to get all bucket records

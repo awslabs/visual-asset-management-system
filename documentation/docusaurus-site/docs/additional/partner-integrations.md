@@ -22,13 +22,13 @@ The following open-source projects are integrated into VAMS as viewer plugins, p
 
 ### Processing Pipelines
 
-| Integration                                                                                                                                                 | Purpose                                              | License               | VAMS Component                                                      |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- | --------------------- | ------------------------------------------------------------------- |
-| [Trimesh](https://trimesh.org/)                                                                                                                             | 3D mesh conversion and metadata extraction           | MIT                   | 3D Basic Conversion pipeline, CAD/Mesh Metadata Extraction pipeline |
-| [CadQuery](https://github.com/CadQuery/cadquery)                                                                                                            | Open-standard CAD conversion and metadata extraction | Apache-2.0 / LGPL-2.1 | CAD/Mesh Metadata Extraction pipeline, 3D Thumbnail pipeline        |
-| [Blender](https://www.blender.org/)                                                                                                                         | Preview file generation and metadata generation      | GNU GPLv3             | GenAI Metadata 3D Labeling pipeline                                 |
-| [3D Reconstruction Toolkit](https://github.com/aws-solutions-library-samples/guidance-for-open-source-3d-reconstruction-toolbox-for-gaussian-splats-on-aws) | Gaussian splat generation from media files           | MIT                   | Gaussian Splat Toolbox pipeline                                     |
-| [NVIDIA Isaac Lab](https://github.com/isaac-sim/IsaacSim)                                                                                                   | Reinforcement learning training and evaluation       | Apache-2.0            | Isaac Lab Training pipeline                                         |
+| Integration                                                                                                                                                 | Purpose                                              | License               | VAMS Component                                               |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- | --------------------- | ------------------------------------------------------------ |
+| [Trimesh](https://trimesh.org/)                                                                                                                             | 3D mesh conversion and metadata extraction           | MIT                   | 3D Basic Conversion pipeline, SYSTEM GenAI metadata pipeline |
+| [CadQuery](https://github.com/CadQuery/cadquery)                                                                                                            | Open-standard CAD conversion and metadata extraction | Apache-2.0 / LGPL-2.1 | SYSTEM GenAI metadata pipeline, 3D Thumbnail pipeline        |
+| [Blender](https://www.blender.org/)                                                                                                                         | Preview file generation and metadata generation      | GNU GPLv3             | GenAI Metadata 3D Labeling pipeline                          |
+| [3D Reconstruction Toolkit](https://github.com/aws-solutions-library-samples/guidance-for-open-source-3d-reconstruction-toolbox-for-gaussian-splats-on-aws) | Gaussian splat generation from media files           | MIT                   | Gaussian Splat Toolbox pipeline                              |
+| [NVIDIA Isaac Lab](https://github.com/isaac-sim/IsaacSim)                                                                                                   | Reinforcement learning training and evaluation       | Apache-2.0            | Isaac Lab Training pipeline                                  |
 
 :::note
 The Isaac Lab Training pipeline uses NVIDIA Isaac Sim container images, which are subject to the [NVIDIA Software License Agreement](https://docs.nvidia.com/ngc/gpu-cloud/ngc-catalog-user-guide/index.html#ngc-software-license). You must set `acceptNvidiaEula: true` in the configuration to deploy this pipeline.
@@ -162,7 +162,8 @@ The Veerum 3D Viewer provides advanced visualization for point cloud and 3D tile
 1. Contact [Veerum](https://veerum.com/) to obtain a license.
 2. Enable the viewer in `web/src/visualizerPlugin/config/addonViewerConfig.json` (the add-on viewer configuration) by setting `"enabled": true` on the `veerum-viewer` entry.
 3. The Veerum Viewer requires the Potree Auto-Processing pipeline to be enabled for point cloud file loading.
-4. Rebuild and redeploy the web application.
+4. For files in an [external S3 bucket](../deployment/external-s3-setup.md#step-2-configure-cors), the Veerum Viewer reads files through the VAMS streaming route, which redirects to Amazon S3 with `Origin: null`. Add `null` to the bucket's CORS `AllowedOrigins` next to the VAMS web origin (prefer `null` over `*`); see the exposure notes in that section. The Cesium 3D Tileset Viewer does not need this while its presigned-URL request hook is active, which is normal; if the hook cannot be installed it falls back to the streaming route and the bucket then needs `null` as well.
+5. Rebuild and redeploy the web application.
 
 ---
 

@@ -6,6 +6,7 @@ Core pipeline orchestrator for Preview 3D Thumbnail generation.
 Follows the pcPotreeViewer pipeline pattern: parse input, dispatch to handler, upload output.
 """
 
+import json
 import os
 import numpy as np
 from pathlib import Path
@@ -26,11 +27,16 @@ from .utils import manifest_io
 from .utils import image_utils
 from .format_handlers import mesh_handler, pointcloud_handler, cad_handler, usd_handler, splat_handler
 from .format_handlers import ply_header, xml_mesh_handler
+from .format_handlers import image_handler, video_handler
+from .format_handlers.image_handler import MediaError
+from . import media_preview
 from . import dependencies
 from . import geometry_budget
 from . import renderer
 from . import resources
+from . import scene_parts
 from .utils.timing import PhaseTimer
+from .analysis import workdirs
 
 logger = get_logger()
 
@@ -38,15 +44,22 @@ logger = get_logger()
 # writes a still otherwise; a named format applies to every input.
 OUTPUT_TYPE_AUTO = "auto"
 OUTPUT_TYPES = (OUTPUT_TYPE_AUTO, "gif", "jpg", "png")
+# The completion message of a run whose preview has everything it references. A run that skipped
+# referenced files completes with the incomplete-preview message instead (dependencies.IncompletePreview).
+SUCCESS_MESSAGE = "Preview 3D Thumbnail pipeline executed successfully."
 
 
 def hello():
     logger.info("Preview 3D Thumbnail Pipeline - Generates preview images from 3D files")
 
 
-def run(params: dict) -> PipelineExecutionParams:
+def run(params: dict, results_location: dict = None, input_asset: dict = None) -> PipelineExecutionParams:
     """
-    Core runner for Preview 3D Thumbnail Pipeline.
+    Core runner for Preview 3D Thumbnail Pipeline. ``results_location`` is the execution's results
+    folder (``{"bucketName", "objectDir"}``), where an incomplete preview's result document is written;
+    None when the launching Lambda named none. ``input_asset`` is where the input sits in its asset,
+    from its manifest entry (``{"relativePath", "assetRootS3Key", "assetRootBucket"}``); None when the
+    launching Lambda named none, and the subfolder and reference root are then derived from the key.
     """
     # Convert input to data type
     definition = PipelineDefinition(**params)
@@ -105,6 +118,8 @@ def run(params: dict) -> PipelineExecutionParams:
             input_configuration,
             definition.localTest == "True",
             definition.assetId,
+            results_location=results_location,
+            input_asset=input_asset,
         )
     except Exception as e:
         logger.exception(f"Unexpected error in preview pipeline: {e}")
@@ -154,6 +169,8 @@ def _run_preview_pipeline(
     inputParameters: dict = None,
     localTest: bool = False,
     assetId: str = "",
+    results_location: dict = None,
+    input_asset: dict = None,
 ) -> PipelineStage:
     """
     Run the preview generation pipeline for a single stage, logging the run's compute resources,
@@ -167,7 +184,7 @@ def _run_preview_pipeline(
     timer = PhaseTimer()
     try:
         return _run_preview_stage(stage, inputMetadata, inputParameters, localTest, assetId,
-                                  budgets, timer)
+                                  budgets, timer, results_location, input_asset)
     finally:
         logger.info(timer.summary())
 
@@ -180,6 +197,8 @@ def _run_preview_stage(
     assetId: str,
     budgets: "resources.Budgets",
     timer: PhaseTimer,
+    results_location: dict = None,
+    input_asset: dict = None,
 ) -> PipelineStage:
     """
     1. Download input file from S3 (a line-oriented point cloud is streamed instead)
@@ -204,7 +223,7 @@ def _run_preview_stage(
     stage_input = StageInput(**stage.inputFile)
     stage_output = StageOutput(**stage.outputFiles)
 
-    relative_subdir = _relative_subdir(stage_input, stage_output, assetId)
+    relative_subdir = _relative_subdir(stage_input, stage_output, assetId, input_asset)
     logger.info(f"Input relative subdirectory: '{relative_subdir}'")
 
     # Parse overwriteExistingPreviewFiles parameter (default: True)
@@ -269,6 +288,16 @@ def _run_preview_stage(
         else:
             logger.info(f"Input size: {file_size / 1024 ** 3:.3f} GiB ({file_size:,} bytes)")
 
+        # An image the web already shows as its own preview needs no download: with the option that
+        # writes a smaller JPEG for it off, the run completes without writing a preview. (The Open
+        # Pipeline Lambda ends such a run before it reaches a container; this covers a direct launch.)
+        if (media_preview.is_media(declared_ext or key_ext)
+                and image_handler.is_self_previewable(declared_ext or key_ext, file_size)
+                and not media_preview.downscale_option_enabled()):
+            name = os.path.basename(stage_input.objectKey)
+            message, reason = media_preview.skip_statement(name, file_size)
+            return _complete_without_preview(stage, results_location, name, message, reason)
+
         # A line-oriented point cloud is read straight from S3 and sampled as it streams, so it needs
         # no local copy and is not limited by the work volume.
         streamed = pointcloud_handler.is_streamed(declared_ext or key_ext)
@@ -284,13 +313,7 @@ def _run_preview_stage(
             logger.info(f"Downloading file from S3: {stage_input.bucketName}/{stage_input.objectKey}")
             # The input lands at its path relative to its asset's root, so the files it references are
             # fetched beside it at their own relative paths and resolve locally as they do in the asset.
-            reference_root_key = dependencies.asset_root_key(
-                stage_input.objectKey,
-                assetId,
-                stage_output.objectDir or "",
-                same_bucket_output=bool(stage_output.bucketName)
-                and stage_input.bucketName == stage_output.bucketName,
-            )
+            reference_root_key = _reference_root_key(stage_input, stage_output, assetId, input_asset)
             reference_local_root = os.path.join(local_input_dir, "asset")
             input_target = dependencies.local_path_for(
                 reference_local_root,
@@ -316,10 +339,20 @@ def _run_preview_stage(
 
     logger.info(f"Detected file extension: {ext}")
 
+    # Images, TGA/TIFF and video take the media route: no 3D loading, referenced files or rendering.
+    if media_preview.is_media(ext):
+        return _run_media_stage(stage, stage_output, local_filepath, ext, output_type, relative_subdir,
+                                local_output_dir, budgets, localTest, timer, results_location)
+
     # In S3 mode, fetch the files the input references (glTF buffers/images, USD layers and textures,
     # OBJ materials and textures, FBX textures, LCC data files and LCC2 chunks) from the input's own asset. A rejected or missing
-    # reference is skipped; the input still renders.
+    # reference is skipped; the input still renders, and the run reports the preview as incomplete.
+    incomplete = None
+    fetch_report = None
+    fetch_error = None
+    usd_report = {}
     if not localTest and not streamed and dependencies.has_references(ext):
+        fetch_report = dependencies.FetchReport()
         try:
             with timer.phase("fetch"):
                 dependencies.fetch_referenced_files(
@@ -330,9 +363,28 @@ def _run_preview_stage(
                     reference_root_key,
                     ext,
                     max_splats=budgets.splats,
+                    report=fetch_report,
                 )
         except Exception as e:
             logger.warning(f"Failed to fetch some referenced files: {e}")
+            fetch_error = e
+
+    def summarize_incomplete():
+        """The incomplete-preview summary, logged. It is built after the load, so a skipped file that
+        only a root prim the USD handler left out reaches is not reported."""
+        if fetch_report is None:
+            return None
+        left_out = usd_report.get("leftOut") if usd_report else None
+        if left_out and (fetch_report.skipped or fetch_report.not_followed):
+            unused = usd_handler.left_out_roots_unused(local_filepath, left_out)
+            if unused:
+                dependencies.drop_left_out_references(
+                    fetch_report, dependencies.relative_to_root(stage_input.objectKey, reference_root_key),
+                    local_filepath, unused)
+        summary = dependencies.incomplete_preview(fetch_report, fetch_error)
+        if summary is not None:
+            summary.log()
+        return summary
 
     # Load with appropriate handler, then bring the geometry within the render budgets
     try:
@@ -345,10 +397,12 @@ def _run_preview_stage(
             else:
                 pv_data = _load_file(local_filepath, ext,
                                      asset_root=None if localTest else reference_local_root,
-                                     budgets=budgets)
+                                     budgets=budgets,
+                                     **({"usd_report": usd_report} if usd_handler.can_handle(ext) else {}))
             pv_data = geometry_budget.apply_budgets(pv_data, budgets)
     except MemoryError:
         logger.exception("Out of memory while loading the input")
+        summarize_incomplete()
         return _error_response(
             stage,
             f"Out of memory loading the 3D file ({ext}) within the task's "
@@ -356,7 +410,9 @@ def _run_preview_stage(
             f"{resources.memory_advice(resources.compute_tier())}")
     except Exception as e:
         logger.exception(f"Failed to load file: {e}")
+        summarize_incomplete()
         return _error_response(stage, f"Failed to load 3D file ({ext}): {str(e)}")
+    incomplete = summarize_incomplete()
 
     # Detect and normalize up-axis to Y-up for consistent rendering (splat scenes are oriented by
     # their handler)
@@ -424,15 +480,33 @@ def _run_preview_stage(
         return _error_response(stage, f"Failed to save preview image: {str(e)}")
 
     # Upload to S3 (or copy to local output in localTest mode)
-    # Preserve the relative subdirectory from the input path in the output
-    # so process-output can find files at the expected relative location.
+    failure = _publish_preview(stage, stage_output, relative_subdir, final_path, localTest, timer)
+    if failure is not None:
+        return failure
+
+    skipped_prims = usd_report.get("skippedPrims") if usd_report else None
+    if incomplete is not None or skipped_prims:
+        _write_incomplete_result(
+            results_location, incomplete,
+            dependencies.relative_to_root(stage_input.objectKey, reference_root_key), skipped_prims)
+        return _success_response(stage, _incomplete_message(incomplete, skipped_prims))
+    return _success_response(stage)
+
+
+def _publish_preview(stage: PipelineStage, stage_output: StageOutput, relative_subdir: str,
+                     final_path: str, localTest: bool, timer: PhaseTimer):
+    """Upload the preview at ``final_path`` to the stage's output location (or copy it to the local
+    output directory in localTest mode). The relative subdirectory of the input is kept in the output
+    so process-output can find the file at the expected relative location. Returns None on success, or
+    the failed stage."""
     try:
         final_filename = os.path.basename(final_path)
 
         if localTest:
             # In localTest mode, copy output to the mounted /data/output directory
             import shutil
-            local_output_base = os.path.join(stage_output.objectDir, relative_subdir) if relative_subdir else stage_output.objectDir
+            local_subdir = relative_subdir.strip("/")
+            local_output_base = os.path.join(stage_output.objectDir, local_subdir) if local_subdir else stage_output.objectDir
             if not os.path.isdir(local_output_base):
                 os.makedirs(local_output_base, exist_ok=True)
             output_dest = os.path.join(local_output_base, final_filename)
@@ -440,10 +514,7 @@ def _run_preview_stage(
             logger.info(f"Local test output saved to: {output_dest}")
         else:
             # Build S3 key preserving relative subdirectory from input
-            if relative_subdir:
-                s3_object_key = stage_output.objectDir + relative_subdir + "/" + final_filename
-            else:
-                s3_object_key = stage_output.objectDir + final_filename
+            s3_object_key = stage_output.objectDir + relative_subdir + final_filename
             logger.info(f"Uploading preview to S3: {stage_output.bucketName}/{s3_object_key}")
             with timer.phase("upload"):
                 upload_result = s3.upload(stage_output.bucketName, s3_object_key, final_path)
@@ -455,8 +526,129 @@ def _run_preview_stage(
     except Exception as e:
         logger.exception(f"Failed to save/upload preview: {e}")
         return _error_response(stage, f"Failed to save/upload preview: {str(e)}")
+    return None
 
-    return _success_response(stage)
+
+def _run_media_stage(stage: PipelineStage, stage_output: StageOutput, local_filepath: str, ext: str,
+                     output_type: str, relative_subdir: str, local_output_dir: str,
+                     budgets: "resources.Budgets", localTest: bool, timer: PhaseTimer,
+                     results_location: dict = None) -> PipelineStage:
+    """Write the preview of an image, TGA/TIFF or video (``media_preview``), then upload it. A run with
+    nothing to write (an image the web shows as its own preview, a video with no frames, a downscale
+    that saves nothing) completes successfully and says why."""
+    basename = os.path.basename(local_filepath)
+    try:
+        with timer.phase("encode"):
+            result = media_preview.generate(
+                local_filepath, ext, output_type, local_output_dir, basename,
+                budgets.pixels or resources.MIN_IMAGE_PIXELS,
+                original_size=os.path.getsize(local_filepath),
+                downscale_self_previewable=media_preview.downscale_option_enabled())
+    except MediaError as e:
+        # The message names the file type and states the cause (too many pixels, unreadable, ...).
+        return _error_response(stage, str(e))
+    except MemoryError:
+        logger.exception("Out of memory while decoding the media file")
+        return _error_response(
+            stage,
+            f"Out of memory decoding the {image_handler.type_name(ext)} file within the task's "
+            f"{budgets.memory_bytes / 1024 ** 3:.1f} GiB memory limit. "
+            f"{resources.memory_advice(resources.compute_tier())}")
+    except Exception as e:
+        logger.exception(f"Failed to create the media preview: {e}")
+        return _error_response(
+            stage, f"Failed to create the preview of the {image_handler.type_name(ext)} file: "
+                   f"{type(e).__name__}: {str(e)[:200]}")
+
+    if result.path is None:
+        return _complete_without_preview(stage, results_location, basename, result.message,
+                                         result.reason or "noPreview")
+
+    logger.info(f"Preview file generated: {result.path} ({os.path.getsize(result.path) / 1024:.1f} KB)")
+    failure = _publish_preview(stage, stage_output, relative_subdir, result.path, localTest, timer)
+    return failure if failure is not None else _success_response(stage)
+
+
+def _complete_without_preview(stage: PipelineStage, results_location: dict, name: str, message: str,
+                              reason: str) -> PipelineStage:
+    """Complete the run successfully with no preview written, and say why in the execution's results
+    (``media_preview.NO_PREVIEW_RESULT_FILENAME`` under the results folder, recorded on the execution as
+    an ordinary result). Best effort: a run with no results location, or a write that fails, still
+    completes, with the message in the job log and the stage."""
+    failure = None
+    if results_location:
+        key = results_location["objectDir"] + media_preview.NO_PREVIEW_RESULT_FILENAME
+        try:
+            body = media_preview.no_preview_result_document(name, message, reason)
+            if s3.put_json(results_location["bucketName"], key, body) is None:
+                failure = "S3 refused the write"
+        except Exception as e:
+            failure = type(e).__name__
+    else:
+        logger.info("No results location for this run; the no-preview message is in the job log only")
+    if failure:
+        # The run still succeeds (the file simply has no preview), but the record of why is missing, so
+        # it is logged as an error and named in the run's own message rather than dropped.
+        logger.error(f"The no-preview result {media_preview.NO_PREVIEW_RESULT_FILENAME} could not be "
+                     f"written under {results_location['objectDir']}: {failure}")
+        message = f"{message} The result record could not be written ({failure})."
+    return _success_response(stage, message)
+
+
+def _skipped_prims_sentence(skipped_prims: dict) -> str:
+    """'3 Points prims and 2 BasisCurves prims are not drawn by the 3D Preview Thumbnail.'"""
+    listed = usd_handler.describe_skipped(skipped_prims)
+    total = sum(entry["count"] for entry in skipped_prims.values())
+    return f"{listed} {'is' if total == 1 else 'are'} not drawn by the 3D Preview Thumbnail."
+
+
+def _incomplete_message(incomplete, skipped_prims) -> str:
+    """The completion message of a run that is incomplete: the fetched-files message, the skipped prim
+    types, or both. Unchanged from the fetched-files message when no prim was skipped."""
+    if not skipped_prims:
+        return incomplete.message()
+    sentence = _skipped_prims_sentence(skipped_prims)
+    if incomplete is None:
+        return f"Preview generated, but incomplete: {sentence} See the job log for the list."
+    return f"{incomplete.message()} {sentence}"
+
+
+def _write_incomplete_result(results_location: dict, incomplete, input_path: str, skipped_prims: dict = None):
+    """Write the incomplete preview's result document under the execution's results folder, where the
+    workflow's output step records it on the execution (Output Results). Best effort: a run with no
+    results location, or a write that fails, keeps its preview and its outcome; the job log still
+    carries the summary."""
+    if not results_location:
+        logger.info("No results location for this run; the incomplete-preview summary is in the job "
+                    "log only")
+        return
+    key = results_location["objectDir"] + dependencies.INCOMPLETE_RESULT_FILENAME
+    try:
+        body = dependencies.incomplete_result_document(
+            incomplete if incomplete is not None else
+            dependencies.IncompletePreview(geometry_layers=[], other_files=[], not_followed=[]),
+            input_path)
+        if skipped_prims:
+            document = json.loads(body)
+            document["message"] = _incomplete_message(incomplete, skipped_prims)
+            document["counts"]["skippedPrimTypes"] = {name: entry["count"] for name, entry in skipped_prims.items()}
+            document["skippedPrims"] = [{"type": name, "count": entry["count"], "paths": list(entry["paths"])}
+                                        for name, entry in skipped_prims.items()]
+            body = json.dumps(document, indent=2).encode("utf-8")
+            # The cap holds for the final document: the file list shrinks until it fits. A run without
+            # skipped prims never reaches this, so its document is unchanged.
+            while len(body) > dependencies.MAX_RESULT_DOCUMENT_BYTES and document["skippedFiles"]:
+                document["skippedFiles"] = document["skippedFiles"][:len(document["skippedFiles"]) // 2]
+                document["truncated"] = True
+                body = json.dumps(document, indent=2).encode("utf-8")
+        if s3.put_json(results_location["bucketName"], key, body) is None:
+            logger.warning("Could not write the incomplete-preview result; the summary is in the job "
+                           "log")
+        else:
+            logger.info(f"Incomplete-preview result written: {dependencies.INCOMPLETE_RESULT_FILENAME}")
+    except Exception as e:
+        logger.warning(f"Could not write the incomplete-preview result ({type(e).__name__}); the "
+                       f"summary is in the job log")
 
 
 def _resolve_output_type(inputParametersObject: dict) -> str:
@@ -481,8 +673,54 @@ def _resolve_output_type(inputParametersObject: dict) -> str:
     return normalized
 
 
-def _relative_subdir(stage_input: StageInput, stage_output: StageOutput, assetId: str) -> str:
-    """The input file's subdirectory within the asset, so its preview is written beside it.
+def _manifest_relative_path(input_asset: dict) -> str:
+    """The input's asset-relative path from its manifest entry, without leading or trailing ``/``, or
+    ``""`` when the launch named none."""
+    relative = (input_asset or {}).get("relativePath") or ""
+    return relative.strip("/") if isinstance(relative, str) else ""
+
+
+def _reference_root_key(stage_input: StageInput, stage_output: StageOutput, assetId: str,
+                        input_asset: dict = None) -> str:
+    """The prefix the input's referenced files are confined to.
+
+    With the input's manifest entry: its ``assetRootS3Key`` when that root is in the input's own bucket,
+    else the key with its asset-relative path removed (an input an earlier step rewrote sits in the
+    run's output files folder at that path) — ``dependencies.confinement_root``. Without one: the key up
+    to the asset id, the run's output files folder, or the input's own directory —
+    ``dependencies.asset_root_key``."""
+    relative = _manifest_relative_path(input_asset)
+    root_hint = (input_asset or {}).get("assetRootS3Key") or ""
+    root_bucket = (input_asset or {}).get("assetRootBucket") or ""
+    if relative or root_hint:
+        if root_bucket and root_bucket != stage_input.bucketName:
+            root_hint = ""
+        return dependencies.confinement_root(stage_input.objectKey or "", assetId, relative, root_hint)
+    return dependencies.asset_root_key(
+        stage_input.objectKey,
+        assetId,
+        stage_output.objectDir or "",
+        same_bucket_output=bool(stage_output.bucketName)
+        and stage_input.bucketName == stage_output.bucketName,
+    )
+
+
+def _folder_prefix(path: str) -> str:
+    """The folder of a path below the asset root, as a key prefix: ``""`` at the root, else every
+    segment before the file name followed by ``/``. Empty segments are kept, so ``/x.glb`` (the asset
+    file ``//x.glb``) gives ``/`` and ``a//b.glb`` gives ``a//``."""
+    return path.rsplit("/", 1)[0] + "/" if "/" in path else ""
+
+
+def _relative_subdir(stage_input: StageInput, stage_output: StageOutput, assetId: str,
+                     input_asset: dict = None) -> str:
+    """The input file's folder within the asset as a key prefix (``""`` at the asset root, else ending
+    in ``/``), so its preview is written beside it.
+
+    The input's manifest entry names its asset-relative path (``relativePath``), whose folder is the
+    subdirectory for an original asset file, an asset created on an existing bucket folder, and a file
+    an earlier workflow step wrote alike. Only the path's first ``/`` is removed: ``//x.glb`` is its own
+    file, in the empty-named folder ``/``, not ``/x.glb``. Without one (a launch that named none):
 
     A file an earlier workflow step produced or rewrote lives in the run's output FILES folder —
     the same folder this stage writes to — keyed by its asset-relative path, so the path after
@@ -490,18 +728,23 @@ def _relative_subdir(stage_input: StageInput, stage_output: StageOutput, assetId
     asset location instead, where the segments between the asset id and the filename are the
     subdirectory. The assetId is passed through the pipeline definition from the workflow state.
 
+    Example: relativePath "/test/pump.glb" → "test/"; "//pump.glb" → "/"
     Example: input key "pipelines/convert/job/output/exec/files/test/pump.glb" with output dir
-      "pipelines/convert/job/output/exec/files/" → "test"
-    Example: assetId "xd130a6d6", input key "xd130a6d6/a/b/model.glb" → "a/b"
+      "pipelines/convert/job/output/exec/files/" → "test/"
+    Example: assetId "xd130a6d6", input key "xd130a6d6/a/b/model.glb" → "a/b/"
     Example: input key "xd130a6d6/pump.e57" → ""
     """
+    raw = (input_asset or {}).get("relativePath") or ""
+    relative = (raw[1:] if raw.startswith("/") else raw).rstrip("/") if isinstance(raw, str) else ""
+    if relative:
+        return _folder_prefix(relative)
+
     input_key = stage_input.objectKey or ""
     output_dir = stage_output.objectDir or ""
     if (input_key and output_dir and stage_output.bucketName
             and stage_input.bucketName == stage_output.bucketName
             and input_key.startswith(output_dir)):
-        relative_path = input_key[len(output_dir):].strip("/")
-        return relative_path.rsplit("/", 1)[0] if "/" in relative_path else ""
+        return _folder_prefix(input_key[len(output_dir):])
 
     if not assetId:
         logger.warning("No assetId provided in pipeline definition — cannot compute relative subdir")
@@ -514,14 +757,15 @@ def _relative_subdir(stage_input: StageInput, stage_output: StageOutput, assetId
     except ValueError:
         logger.warning(f"Asset ID '{assetId}' not found in input key '{input_key}'")
         return ""
-    return "/".join(input_parts[asset_id_idx + 1:-1])
+    return "".join(part + "/" for part in input_parts[asset_id_idx + 1:-1])
 
 
-def _load_file(file_path: str, ext: str, asset_root: str = None, budgets=None):
+def _load_file(file_path: str, ext: str, asset_root: str = None, budgets=None, usd_report: dict = None):
     """
     Load a 3D file with the appropriate format handler.
     Returns a PyVista PolyData object. ``asset_root`` is the local directory the input's referenced
-    files were fetched into (USD reads textures only from inside it). ``budgets`` bounds the points
+    files were fetched into (USD reads textures, and glTF and OBJ their referenced files, only from
+    inside it). ``budgets`` bounds the points
     a point-cloud reader and the splats a splat reader keep, and the triangles a 3MF, COLLADA, STEP or
     FBX scene expands to.
 
@@ -550,7 +794,7 @@ def _load_file(file_path: str, ext: str, asset_root: str = None, budgets=None):
     if xml_mesh_handler.can_handle(ext):
         return xml_mesh_handler.load(file_path, ext, max_triangles=max_triangles)
     if mesh_handler.can_handle(ext):
-        return mesh_handler.load(file_path, max_triangles=max_triangles)
+        return mesh_handler.load(file_path, max_triangles=max_triangles, asset_root=asset_root)
     elif pointcloud_handler.can_handle(ext):
         if budgets is None:
             return pointcloud_handler.load(file_path)
@@ -558,7 +802,7 @@ def _load_file(file_path: str, ext: str, asset_root: str = None, budgets=None):
     elif cad_handler.can_handle(ext):
         return cad_handler.load(file_path, max_triangles=max_triangles)
     elif usd_handler.can_handle(ext):
-        return usd_handler.load(file_path, asset_root=asset_root)
+        return usd_handler.load(file_path, asset_root=asset_root, report=usd_report)
     else:
         raise ValueError(
             f"Unsupported file format: {ext}. "
@@ -578,9 +822,14 @@ def _all_extensions():
     )
 
 
+def _media_extensions():
+    """Return the image and video extensions the media previews accept (not part of the 3D list)."""
+    return media_preview.media_extensions()
+
+
 def _find_local_test_file(input_dir: str) -> str:
-    """Find the first supported 3D file in the local test input directory."""
-    supported = _all_extensions()
+    """Find the first supported 3D, image or video file in the local test input directory."""
+    supported = _all_extensions() | _media_extensions()
     for entry in sorted(os.listdir(input_dir)):
         filepath = os.path.join(input_dir, entry)
         if os.path.isfile(filepath):
@@ -634,6 +883,10 @@ def _normalize_up_axis(pv_data, ext: str):
     return pv_data
 
 
+# Public name for callers outside the Fargate runner.
+normalize_up_axis = _normalize_up_axis
+
+
 def _rotate_z_up_to_y_up(pv_data):
     """
     Rotate data from Z-up to Y-up by applying a -90 degree rotation around the X-axis.
@@ -645,6 +898,7 @@ def _rotate_z_up_to_y_up(pv_data):
     new_points[:, 1] = points[:, 2]    # Y = old Z (up axis)
     new_points[:, 2] = -points[:, 1]   # Z = -old Y
     pv_data.points = new_points
+    scene_parts.rotate_z_up_to_y_up(pv_data)
     logger.info("Applied Z-up → Y-up rotation")
     return pv_data
 
@@ -655,7 +909,7 @@ def _check_existing_preview(stage_input: StageInput, input_basename: str, localT
     Returns the path/key of the existing preview file, or None if not found.
 
     Preview files follow the naming pattern: <input_basename>.previewFile.<ext>
-    where ext is gif, jpg, or png.
+    where ext is gif, jpg, or png. A folder of that name, and the keys under it, are not previews.
 
     A generated preview is written back beside its input file, so the check looks at the input
     file's own directory. The stage output directory is a per-execution prefix that never holds a
@@ -668,8 +922,8 @@ def _check_existing_preview(stage_input: StageInput, input_basename: str, localT
         input_dir = os.path.dirname(stage_input.objectKey) or "."
         if os.path.isdir(input_dir):
             for entry in os.listdir(input_dir):
-                if entry.startswith(preview_prefix):
-                    existing_path = os.path.join(input_dir, entry)
+                existing_path = os.path.join(input_dir, entry)
+                if entry.startswith(preview_prefix) and os.path.isfile(existing_path):
                     logger.info(f"Found existing local preview: {existing_path}")
                     return existing_path
     else:
@@ -677,9 +931,10 @@ def _check_existing_preview(stage_input: StageInput, input_basename: str, localT
         if stage_input.bucketName and stage_input.objectKey:
             input_dir = stage_input.objectKey.rsplit("/", 1)[0] + "/" if "/" in stage_input.objectKey else ""
             s3_prefix = input_dir + preview_prefix
-            existing_keys = s3.list_objects_with_prefix(
-                stage_input.bucketName, s3_prefix
-            )
+            existing_keys = [
+                key for key in s3.list_objects_with_prefix(stage_input.bucketName, s3_prefix)
+                if key[len(s3_prefix):] and "/" not in key[len(s3_prefix):]
+            ]
             if existing_keys:
                 logger.info(f"Found existing S3 preview: {existing_keys[0]}")
                 return existing_keys[0]
@@ -688,8 +943,9 @@ def _check_existing_preview(stage_input: StageInput, input_basename: str, localT
 
 
 def _create_dir(parts: list) -> str:
-    """Create a directory from path parts if it doesn't exist."""
-    dir_path = os.path.join(*parts)
+    """Create a directory from path parts if it doesn't exist. Relative parts resolve against the
+    runtime's work root: ``/tmp`` in Lambda, the cwd in the Fargate container."""
+    dir_path = os.path.join(workdirs.work_root(), *parts)
     if not os.path.exists(dir_path):
         Path(dir_path).mkdir(parents=True)
     return dir_path
@@ -697,7 +953,7 @@ def _create_dir(parts: list) -> str:
 
 def _success_response(stage: PipelineStage, message=None) -> PipelineStage:
     if not message:
-        message = "Preview 3D Thumbnail pipeline executed successfully."
+        message = SUCCESS_MESSAGE
     logger.info(message)
     stage.status = PipelineStatus.COMPLETE
     return stage
