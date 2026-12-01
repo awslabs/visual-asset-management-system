@@ -184,8 +184,8 @@ describe("LambdaVpcEniPermissionsAspect (unit)", () => {
         ]);
         // A role shared with a function outside the VPC carries one Deny, whatever the visit order.
         expect(denyOn(res, roleOf(res, "SharedInVpc"))).toHaveLength(1);
-        // VAMS creates no customer managed policy of its own (#1499): the Deny is one inline policy
-        // for the whole stack, separate from each role's default policy.
+        // VAMS creates no customer managed policy of its own (#1499): the Deny is one inline policy for
+        // the stack, attached to each role outside the VPC and separate from the role's default policy.
         expect(Object.values(res).filter((r) => r.Type === "AWS::IAM::ManagedPolicy")).toEqual([]);
         const denyPolicies = Object.entries(res).filter(
             ([, r]) =>
@@ -196,6 +196,8 @@ describe("LambdaVpcEniPermissionsAspect (unit)", () => {
             expect.stringMatching(new RegExp(`^${LAMBDA_ENI_DENY_POLICY_ID}`)),
         ]);
         expect(denyPolicies[0][1].Properties.PolicyDocument.Statement).toHaveLength(1);
+        // OutOfVpc's role and the shared role.
+        expect(denyPolicies[0][1].Properties.Roles).toHaveLength(2);
         for (const fn of ["InVpc", "OutOfVpc", "SharedInVpc"]) {
             for (const arn of res[roleOf(res, fn)].Properties.ManagedPolicyArns as any[]) {
                 expect(SynthResult.flatten(arn)).toMatch(/:iam::aws:policy\//);
@@ -401,7 +403,7 @@ describe.each<TemplateName>(["govcloud", "eusovereign"])(
                         (st) => st.Sid === DENY_SID
                     )
                 );
-            // One policy per stack, attached to every role outside the VPC in that stack.
+            // One policy per stack, holding only the Deny, attached to every role outside the VPC.
             const rolesDenied = inInline.flatMap((p) => (p.properties.Roles ?? []) as any[]);
             expect(rolesDenied.length).toBeGreaterThan(50);
             expect(inInline.every((p) => p.properties.PolicyDocument.Statement.length === 1)).toBe(

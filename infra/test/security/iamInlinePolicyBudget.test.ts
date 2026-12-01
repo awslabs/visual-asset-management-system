@@ -198,7 +198,7 @@ describe.each(CELLS)("API Lambda role inline policy budget ($name)", (cell) => {
             for (const [policyId, size] of s.managed) {
                 report[cell.name][`${s.roleId}:${policyId}`] = size;
             }
-            const eniDeny = s.policies.find(([id]) => id.startsWith(LAMBDA_ENI_DENY_POLICY_ID));
+            const eniDeny = s.policies.find(([id]) => id.includes(LAMBDA_ENI_DENY_POLICY_ID));
             if (eniDeny) report[cell.name][`${s.roleId}:${ENI_DENY_KEY}`] = eniDeny[1];
         }
         console.log(
