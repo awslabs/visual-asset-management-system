@@ -699,7 +699,10 @@ Inline it into the existing entry point rather than adding a file — a new file
 four deployable copies structurally, so edit one and propagate in the same change. A fifth copy sits in
 `genAi/nvidia/cosmos/predict/containerv1/`, which is retained as a reference implementation with no
 configuration key that deploys it; it is outside the no-drift set and outside every other check in that
-file, so a change made across the deployable four does not reach it.
+file, so a change made across the deployable four does not reach it. The Splat Toolbox entry point
+(`3dRecon/splatToolbox/container/__main__.py`) carries the helper with one addition: it also returns
+whether any output line reported a CUDA out-of-memory error, which names GPU memory in the failure cause.
+That copy is outside the no-drift set too, so carry a change to the helper into it by hand.
 
 ## `assetId` Threading
 
