@@ -204,6 +204,11 @@ function comparable(r: Resource, syncLogicalId: string): string {
         );
     }
     if (props.Environment?.Variables) delete props.Environment.Variables[SYNC_ENV];
+    // A policy attached to several roles lists the sync's role too (the stack's network interface Deny).
+    if (r.type === "AWS::IAM::Policy" && Array.isArray(props.Roles)) {
+        const syncPrefix = syncLogicalId.replace(/[0-9A-F]{8}$/, "");
+        props.Roles = props.Roles.filter((x: unknown) => !JSON.stringify(x).includes(syncPrefix));
+    }
     if (props.PolicyDocument?.Statement) {
         const mentionsSync = (value: unknown) => JSON.stringify(value).includes(syncLogicalId);
         props.PolicyDocument.Statement = props.PolicyDocument.Statement.map((st: any) =>
