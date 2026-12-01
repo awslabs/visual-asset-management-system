@@ -429,6 +429,7 @@ export default function CreateDatabase({
         setSavedState(null);
         setSelectedSchema(null);
         setInitialSchemaValue(null);
+        setIsFormTouched(false);
     };
 
     // Cancel or dismiss: the unsaved edits are dropped, so an edit form reopens on the database as

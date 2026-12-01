@@ -127,4 +127,38 @@ describe("CreateDatabase error state", () => {
 
         expect(screen.getByTestId("Create-database-button")).toBeDisabled();
     });
+
+    it("opens clean again after a successful create", async () => {
+        const { createDatabase } = jest.requireMock("../../services/APIService");
+        createDatabase.mockResolvedValue([true, "Database created"]);
+        fetchBuckets.mockResolvedValue({
+            Items: [{ bucketId: "bucket-one", bucketName: "a", baseAssetsPrefix: "/" }],
+        });
+        // The database list page keeps the dialog mounted between openings.
+        function Page() {
+            const [open, setOpen] = React.useState(true);
+            return (
+                <>
+                    <button onClick={() => setOpen(true)}>Open create</button>
+                    <CreateDatabase open={open} setOpen={setOpen} setReload={jest.fn()} />
+                </>
+            );
+        }
+        render(<Page />);
+        await waitFor(() => expect(fetchBuckets).toHaveBeenCalled());
+        const name = screen.getByPlaceholderText(`${Synonyms.Database} Name`) as HTMLInputElement;
+        fireEvent.change(name, { target: { value: "db-new" } });
+        fireEvent.change(screen.getByPlaceholderText(`${Synonyms.Database} Description`), {
+            target: { value: "a new database" },
+        });
+        await waitFor(() => expect(screen.getByTestId("Create-database-button")).toBeEnabled());
+
+        fireEvent.click(screen.getByTestId("Create-database-button"));
+        await waitFor(() => expect(createDatabase).toHaveBeenCalledTimes(1));
+        await waitFor(() => expect(name.value).toBe(""));
+        fireEvent.click(screen.getByRole("button", { name: "Open create" }));
+
+        expect(screen.queryByText(NAME_MESSAGE)).toBeNull();
+        expect(screen.queryByText(DESCRIPTION_MESSAGE)).toBeNull();
+    });
 });
