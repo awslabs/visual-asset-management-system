@@ -712,6 +712,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Pipeline containers on uv** — The CPU pipeline containers, the RapidPipeline EKS Lambda and the pipeline test runner lock their Python dependencies with uv, so the CI dependency audit covers them. (issue #1780)
 -   **Docs match the code** — The permission model lists the Download as Zip, audit log search, execution detail and EDH Workstations routes; the pipeline, CLI command group and viewer counts are corrected; the configuration reference gives the order in which CDK context, `config.json` and environment variables apply; and the notices add CuMesh, FlexGEMM, opencv-python-headless, xformers and the conda-forge base images. (PR #1776)
 -   **Web e2e file tree helpers** — The core Playwright helpers select a file, not a folder of the same name, in the File Manager tree, and find a file whose label carries its primary type. Only the test harness changes. (issue #2075)
+-   **Load-independent regex timing test** — The backend test that bounds the cost of the most expensive accepted constraint regex measures CPU time instead of wall-clock time, so it no longer fails intermittently on a busy machine. Only the test harness changes. (issue #1322)
 
 **Known issues:**
 

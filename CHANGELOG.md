@@ -887,6 +887,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Python dependencies** The CPU pipeline containers, the RapidPipeline EKS Lambda and the pipeline test runner lock their Python dependencies with uv, so the CI dependency audit covers them. ([#1780](https://github.com/awslabs/visual-asset-management-system/issues/1780))
     -   Note: the 3D thumbnail Lambda render image has its own project in `backendPipelines/preview/3dThumbnail/container/lambdaImage/`, and its pip-compile lock files are gone. The Potree PDAL image installs `requirements.lock` into the interpreter its entrypoint runs. The pipeline test runner now needs `uv` on `PATH`. See the developer setup guide.
 -   **Web tests** The core Playwright helpers select a file, not a folder of the same name, in the File Manager tree, and find a file whose label carries its primary type. Test harness only; nothing deployed changes. ([#2075](https://github.com/awslabs/visual-asset-management-system/issues/2075))
+-   **Backend tests** The constraint-regex quantifier-budget timing test measures the CPU time of the match instead of wall-clock time, so it no longer fails on a busy machine. Test harness only; nothing deployed changes. ([#1322](https://github.com/awslabs/visual-asset-management-system/issues/1322))
 
 ### Known Outstanding Issues
 
