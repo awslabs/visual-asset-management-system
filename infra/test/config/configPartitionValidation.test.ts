@@ -677,6 +677,12 @@ describe("cross-Region S3 interface endpoint partition gate", () => {
                     );
                     // It still names the fix that works there.
                     expect(message).toMatch(/give the VPC its own path/);
+                    // And the impact that fits the arm: every Lambda in the VPC, or search only.
+                    expect(message).toMatch(
+                        label === "useForAllLambdas"
+                            ? /uploads, downloads and indexing of those buckets fail/
+                            : /indexing and search of those buckets fail/
+                    );
                 }
             } finally {
                 warn.mockRestore();
@@ -731,6 +737,8 @@ describe("cross-Region S3 interface endpoint partition gate", () => {
             expect(message).toMatch(
                 /^Configuration Warning: app\.useGlobalVpc\.useForAllLambdas is true and app\.useGlobalVpc\.addCrossRegionS3Endpoints is false/
             );
+            // The impact names every Lambda, because all of them run in the VPC here.
+            expect(message).toMatch(/uploads, downloads and indexing of those buckets fail/);
         } finally {
             warn.mockRestore();
         }
