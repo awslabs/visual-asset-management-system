@@ -333,8 +333,8 @@ def _handle_get(event: Dict[str, Any]) -> APIGatewayProxyResponseV2:
             "invalid_request", validation_error_message(v), http_status=400
         )
 
-    # The path in the asset is read against the asset's stored location in
-    # _authorize_and_lookup (viewer_path_in_asset); build_physna_path prepends
+    # _authorize_and_lookup takes the file's path in the asset from
+    # relativePath (viewer_path_in_asset); build_physna_path prepends
     # databaseId/assetId itself.
     physna_uuid, err, client = _authorize_and_lookup(
         request.databaseId,
