@@ -81,7 +81,7 @@ Stores metadata snapshots per asset version for point-in-time metadata recovery.
 
 ### Asset File Version History Storage Table
 
-Records per-version file change provenance (who created a version and how). Populated as new file versions are created; legacy versions created before this table existed have no record.
+Records per-version file change provenance (who created a version and how): one row per version and per delete marker of an asset file. Populated as new file versions are created; versions created before this table existed get their rows from the v2.6 to v2.7 upgrade step `fileVersionHistoryBackfill` (`resolvedBy: upgradeBackfill`). A version the API finds without a row shows the change source its own object metadata names, else `direct`.
 
 | Attribute                     | Type   | Key           |
 | ----------------------------- | ------ | ------------- |
@@ -97,7 +97,7 @@ Records per-version file change provenance (who created a version and how). Popu
 
 The `WorkflowExecutionIdIndex` is sparse: only versions produced by a workflow execution carry `changeWorkflowExecutionId`, so direct uploads and other change sources are absent from the index. It resolves which asset file versions a given workflow execution produced.
 
-Provenance reaches this table through Amazon S3 object metadata. An action that creates a new file version stamps the provenance onto the Amazon S3 object as `vams-change*` object metadata, and the `sqsBucketSync` function reads that metadata on ingest and writes the record. A record the v2.6 to v2.7 upgrade step `assetLocationFileToFolder` moved onto a relocated copy (a `move`) keeps its provenance and also carries `relocatedBy: fileRelocate`; for a source version that had no record, the step writes one with `changeSource` `fileRelocate`. Archive operations create a delete marker, which carries no object metadata, so the archive handler writes that provenance directly.
+Provenance reaches this table through Amazon S3 object metadata. An action that creates a new file version stamps the provenance onto the Amazon S3 object as `vams-change*` object metadata, and the `sqsBucketSync` function reads that metadata on ingest and writes the record. A record the v2.6 to v2.7 upgrade step `assetLocationFileToFolder` moved onto a relocated copy (a `move`) keeps its provenance and also carries `relocatedBy: fileRelocate`; for a source version that had no record, the step writes one with `changeSource` `fileRelocate`. Archive operations create a delete marker, which carries no object metadata, so the archive handler writes that provenance directly, a move or rename writes it for the marker it leaves at the source (`fileMove`, `fileRename`), and a workflow output that replaces a file's preview companion of another extension writes it with the output's change source (`workflowExecution`, with the workflow and execution ids). An upload through the API does not replace a preview of another extension: both stay current. `sqsBucketSync` records a delete marker made straight in Amazon S3 as `direct`, with a write conditional on no row being there, so the row VAMS writes for its own marker is never replaced. A folder import records every version of each imported key (`resolvedBy: import`), not only the current one.
 
 ### Asset History Storage Table
 
