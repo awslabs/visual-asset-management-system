@@ -3602,7 +3602,8 @@ Examples:
   python v2.6_to_v2.7_migration.py --config v2.6_to_v2.7_migration_config.json --execute --steps assetLocationFileToFolder
 
   # Write the file version history rows existing files and delete markers lack (after the location steps)
-  python v2.6_to_v2.7_migration.py --config v2.6_to_v2.7_migration_config.json --execute --steps fileVersionHistoryBackfill
+  python v2.6_to_v2.7_migration.py --config v2.6_to_v2.7_migration_config.json --execute \\
+      --steps fileVersionHistoryBackfill
 
   # Delete orphaned trigger rows only
   python v2.6_to_v2.7_migration.py --config v2.6_to_v2.7_migration_config.json --execute --steps orphanedTriggers

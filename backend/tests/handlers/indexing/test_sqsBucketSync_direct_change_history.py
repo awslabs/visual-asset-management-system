@@ -181,7 +181,7 @@ class TestADeleteMadeStraightInS3:
     def test_a_delete_marker_is_recorded_as_a_direct_change(self):
         m = _load()
         self._wire_deleted(m)
-        m.lambda_handler_deleted({"Records": [_sqs("d1", _deleted("a1/model.glb", "dm1", "ObjectRemoved:DeleteMarkerCreated"))]},
+        m.lambda_handler_deleted({"Records": [_sqs("d1", _deleted("a1/model.glb", "dm1", MARKER_CREATED))]},
                                  MagicMock())
 
         [put] = m.asset_file_version_history_table.put_item.call_args_list
@@ -197,7 +197,7 @@ class TestADeleteMadeStraightInS3:
         self._wire_deleted(m)
         m.asset_file_version_history_table.put_item.side_effect = ClientError(
             {"Error": {"Code": "ConditionalCheckFailedException", "Message": "exists"}}, "PutItem")
-        m.lambda_handler_deleted({"Records": [_sqs("d1", _deleted("a1/model.glb", "dm1", "ObjectRemoved:DeleteMarkerCreated"))]},
+        m.lambda_handler_deleted({"Records": [_sqs("d1", _deleted("a1/model.glb", "dm1", MARKER_CREATED))]},
                                  MagicMock())
 
         # The record still reaches the indexers; the row VAMS wrote is left as it is
@@ -207,7 +207,8 @@ class TestADeleteMadeStraightInS3:
     def test_a_delete_by_version_id_writes_no_row(self):
         m = _load()
         self._wire_deleted(m)
-        m.lambda_handler_deleted({"Records": [_sqs("d1", _deleted("a1/model.glb", "v2", "ObjectRemoved:Delete"))]}, MagicMock())
+        m.lambda_handler_deleted({"Records": [_sqs("d1", _deleted("a1/model.glb", "v2", "ObjectRemoved:Delete"))]},
+                                 MagicMock())
 
         m.asset_file_version_history_table.put_item.assert_not_called()
         assert len(_sns_records(m)) == 1

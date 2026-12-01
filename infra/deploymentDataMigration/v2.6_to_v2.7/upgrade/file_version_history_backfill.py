@@ -217,7 +217,8 @@ def history_row(database_id: str, asset_id: str, file_path: str, entry: Dict,
         'assetId': asset_id,
         'filePath': file_path,
         'recordCreated': datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + 'Z',
-        's3LastModified': last_modified.isoformat() if hasattr(last_modified, 'isoformat') else str(last_modified or ''),
+        's3LastModified': (last_modified.isoformat() if hasattr(last_modified, 'isoformat')
+                           else str(last_modified or '')),
         'resolvedBy': RESOLVED_BY_BACKFILL,
         **fields,
     }

@@ -1375,7 +1375,8 @@ def validate_cross_asset_permissions(source_asset: Dict, dest_asset: Dict, claim
 
     return True
 
-def move_s3_object(source_bucket: str, source_key: str, dest_bucket: str, dest_key: str, change_source: str = None, change_user_id: str = None, from_db: str = None, from_asset: str = None, from_path: str = None,
+def move_s3_object(source_bucket: str, source_key: str, dest_bucket: str, dest_key: str, change_source: str = None,
+                   change_user_id: str = None, from_db: str = None, from_asset: str = None, from_path: str = None,
                    marker_history: Optional[Dict] = None) -> bool:
     """Move an S3 object from one location to another
 
@@ -1594,8 +1595,9 @@ def get_s3_object_metadata(bucket: str, key: str, include_versions: bool = False
         # ids come straight from the live object metadata already fetched here — no
         # extra DynamoDB read; get_file_info then takes them from the version's history
         # row when it has one. A version without a vams-changesource was written straight
-        # to Amazon S3 or by VAMS before v2.6.0, which stamped none, so its source is direct (#2151). The workflow ids are stamped only
-        # by workflow output writes and are blank on every other change source.
+        # to Amazon S3 or by VAMS before v2.6.0, which stamped none, so its source is
+        # direct (#2151). The workflow ids are stamped only by workflow output writes and
+        # are blank on every other change source.
         if not result['isFolder']:
             metadata = response.get('Metadata', {})
             primary_type = metadata.get(VAMS_PRIMARY_TYPE_METADATA_KEY, '')
