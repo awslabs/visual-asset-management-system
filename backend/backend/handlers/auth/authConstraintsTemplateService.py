@@ -24,7 +24,7 @@ from common.validators import validate
 from handlers.authz import CasbinEnforcer
 from handlers.auth import request_to_claims
 from customLogging.logger import safeLogger
-from customLogging.auditLogging import log_auth_changes
+from customLogging.auditLogging import log_auth_changes, audited_handler
 from models.common import (
     validation_error_message,
     APIGatewayProxyResponseV2, internal_error, success,
@@ -401,6 +401,8 @@ def import_template_constraints(template_data, claims_and_roles):
 # Lambda Handler
 #######################
 
+
+@audited_handler
 def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     """Lambda handler for auth constraints template import API"""
     global claims_and_roles
@@ -461,6 +463,10 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
             "roleName": request_model.variableValues.get('ROLE_NAME', 'unknown'),
             "constraintsCreated": result.constraintsCreated,
             "constraintIds": result.constraintIds
+        }, item_count=result.constraintsCreated, changes={
+            "templateName": template_header.name if template_header else None,
+            "variableValues": request_model.variableValues,
+            "constraintIds": result.constraintIds,
         })
 
         # Return success response

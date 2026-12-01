@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useReducer, useState, useCallback } from "react";
+import React, { useEffect, useReducer, useRef, useState, useCallback } from "react";
 import {
     Alert,
     Box,
@@ -32,6 +32,7 @@ import Synonyms from "../../synonyms";
 import { usePageTitle } from "../../hooks/usePageTitle";
 import { useAllowedRoutes } from "../../features/orchestration/permissions/useAllowedRoutes";
 import { routeDisabledReason } from "../../features/orchestration/permissions/routeDisabledReason";
+import { ASSET_TAB_QUERY_PARAM } from "../zipDownloads/zipDownloads";
 
 const ASSET_METADATA_ROUTE = "/database/{databaseId}/assets/{assetId}/metadata";
 const ASSET_UNARCHIVE_ROUTE = "/database/{databaseId}/assets/{assetId}/unarchiveAsset";
@@ -67,6 +68,27 @@ export default function ViewAsset() {
         return (location.state as any)?.filePathToNavigate ?? undefined;
     }, [location.search, location.state]);
 
+    // `?tab=` selects a tab (the Download Queue link of a new zip job uses it). The tab follows the
+    // query while the page stays mounted, and a tab the user picks is written back to it.
+    const requestedTabId = React.useMemo(
+        () => new URLSearchParams(location.search).get(ASSET_TAB_QUERY_PARAM),
+        [location.search]
+    );
+    const handleTabChange = useCallback(
+        (tabId: string) => {
+            const params = new URLSearchParams(location.search);
+            if (tabId === "file-manager") params.delete(ASSET_TAB_QUERY_PARAM);
+            else params.set(ASSET_TAB_QUERY_PARAM, tabId);
+            const search = params.toString();
+            if (`?${search}` === location.search || (!search && !location.search)) return;
+            navigate(
+                { search: search ? `?${search}` : "" },
+                { replace: true, state: location.state }
+            );
+        },
+        [location.search, location.state, navigate]
+    );
+
     // State
     const [state, dispatch] = useReducer(assetDetailReducer, {
         isMultiFile: false,
@@ -89,6 +111,9 @@ export default function ViewAsset() {
     });
     const [versions, setVersions] = useState<any[]>([]);
     const [versionsLoading, setVersionsLoading] = useState(false);
+    // Counts the changes made on the Versions tab, each of which reloads the asset and its versions.
+    const [versionsRevision, setVersionsRevision] = useState(0);
+    const versionsAssetKey = useRef("");
 
     usePageTitle(databaseId, asset?.assetName);
     const assetLoaded = !!assetId && asset?.assetId === assetId;
@@ -107,16 +132,19 @@ export default function ViewAsset() {
     );
     // The metadata editor adds with POST and updates with PUT; either grant keeps it editable.
     const canWriteMetadata = can("POST", ASSET_METADATA_ROUTE) || can("PUT", ASSET_METADATA_ROUTE);
+    // Row delete calls DELETE on the same route, which a role may lack while it may add and edit.
+    const canDeleteMetadata = can("DELETE", ASSET_METADATA_ROUTE);
     const unarchiveDisabledReason = routeDisabledReason(
         permissionsLoading,
         permissionsFailed,
         can("PUT", ASSET_UNARCHIVE_ROUTE),
         `Your role does not allow unarchiving this ${Synonyms.asset}.`
     );
+    const canPermanentlyDelete = can("DELETE", ASSET_PERMANENT_DELETE_ROUTE);
     const permanentDeleteDisabledReason = routeDisabledReason(
         permissionsLoading,
         permissionsFailed,
-        can("DELETE", ASSET_PERMANENT_DELETE_ROUTE),
+        canPermanentlyDelete,
         `Your role does not allow permanently deleting this ${Synonyms.asset}.`
     );
 
@@ -206,11 +234,38 @@ export default function ViewAsset() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [databaseId, assetId]);
 
+    // Reload the asset after a change on the Versions tab, so the header's current version follows
+    // it. The details stay on screen while the request runs, and a failed reload leaves them as
+    // they are.
+    useEffect(() => {
+        if (versionsRevision === 0 || !databaseId || !assetId) return;
+        let cancelled = false;
+        const assetKey = `${databaseId}/${assetId}`;
+        fetchAssetWithStatus({ databaseId, assetId, showArchived: true })
+            .then(([, item]) => {
+                // Drop an answer for an asset the user has already left: versionsAssetKey names
+                // the asset now shown (the versions effect below updates it on navigation).
+                if (cancelled || versionsAssetKey.current !== assetKey) return;
+                if (item && typeof item === "object") setAsset(item);
+            })
+            .catch((error) => console.log("Failed to reload asset:", error));
+        return () => {
+            cancelled = true;
+        };
+        // Runs once per change on the Versions tab; the asset effect above handles a new asset.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [versionsRevision]);
+
     // Fetch asset versions for the version dropdown, once the asset is known so an archived
-    // asset's versions are asked for with showArchived
+    // asset's versions are asked for with showArchived. The list is cleared for another asset and
+    // kept while it reloads for the same one.
     useEffect(() => {
         let cancelled = false;
-        setVersions([]);
+        const assetKey = `${databaseId}/${assetId}`;
+        if (versionsAssetKey.current !== assetKey) {
+            versionsAssetKey.current = assetKey;
+            setVersions([]);
+        }
         const loadVersions = async () => {
             if (!databaseId || !assetId || !assetLoaded) return;
             setVersionsLoading(true);
@@ -240,7 +295,9 @@ export default function ViewAsset() {
         return () => {
             cancelled = true;
         };
-    }, [databaseId, assetId, assetLoaded, isArchived]);
+    }, [databaseId, assetId, assetLoaded, isArchived, versionsRevision]);
+
+    const handleVersionsChanged = useCallback(() => setVersionsRevision((n) => n + 1), []);
 
     // Handle version selection change and sync to URL query parameter
     const handleVersionChange = useCallback(
@@ -362,6 +419,7 @@ export default function ViewAsset() {
                                     <AssetDetailsPane
                                         asset={asset}
                                         databaseId={databaseId || ""}
+                                        assetId={assetId || ""}
                                         onOpenUpdateAsset={handleOpenUpdateAsset}
                                         onOpenDeleteModal={handleOpenDeleteModal}
                                         deleteDisabledReason={
@@ -386,6 +444,9 @@ export default function ViewAsset() {
                                         filePathToNavigate={filePathToNavigate}
                                         assetVersionId={selectedVersionId || undefined}
                                         onSelectedPathChange={handleSelectedPathChange}
+                                        requestedTabId={requestedTabId}
+                                        onTabChange={handleTabChange}
+                                        onVersionsChanged={handleVersionsChanged}
                                     />
 
                                     {/* Metadata - New MetadataV2 Component */}
@@ -402,6 +463,7 @@ export default function ViewAsset() {
                                                     !canWriteMetadata ||
                                                     isArchived
                                                 }
+                                                canDelete={canDeleteMetadata}
                                             />
                                         )}
                                     </ErrorBoundary>
@@ -431,6 +493,7 @@ export default function ViewAsset() {
                         selectedAssets={asset ? [asset] : []}
                         databaseId={databaseId}
                         forceDeleteMode={isArchived}
+                        canPermanentlyDelete={canPermanentlyDelete}
                         onSuccess={(operation) => {
                             setShowDeleteModal(false);
                             // Navigate back to search page after successful deletion / archival

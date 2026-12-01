@@ -93,16 +93,56 @@ COGNITO_BASE_URL = os.environ.get('COGNITO_BASE_URL')
 JWT_ISSUER_URL = os.environ.get('JWT_ISSUER_URL')
 JWT_AUDIENCE = os.environ.get('JWT_AUDIENCE')
 
+# External IDP claim settings (config: useExternalOAuthIdp.lambdaAuthorizorJWTAudienceClaims and
+# .lambdaAuthorizorJWTUserIdClaim). Parsed below, once the logger exists.
+JWT_AUDIENCE_CLAIMS_ENV = os.environ.get('JWT_AUDIENCE_CLAIMS')
+JWT_USER_ID_CLAIM_ENV = os.environ.get('JWT_USER_ID_CLAIM')
+
+# The claims an external token's audience may be read from, and the default list. An Amazon
+# Cognito user pool access token, for one, carries client_id and no aud.
+SUPPORTED_JWT_AUDIENCE_CLAIMS = ('aud', 'client_id')
+DEFAULT_JWT_AUDIENCE_CLAIMS = ['aud']
+
+# A user id claim name, matching the getConfig() validation in infra/config/config.ts. A name under
+# the reserved 'vams:' prefix is refused (any letter case): those claims never reach the context.
+JWT_USER_ID_CLAIM_PATTERN = re.compile(r'^(?!vams:)[A-Za-z0-9_:.\-]+$', re.IGNORECASE)
+
+# Additional token audiences. Each is a JSON array of strings, set by CDK only when
+# the operator lists extra audiences (app.authProvider.<provider>.additionalTokenAudiences), so an
+# unset variable means the primary audience above is the only one accepted.
+ADDITIONAL_APP_CLIENT_IDS_ENV = os.environ.get('ADDITIONAL_APP_CLIENT_IDS')
+JWT_ADDITIONAL_AUDIENCES_ENV = os.environ.get('JWT_ADDITIONAL_AUDIENCES')
+
 # Authorizer Configuration
 ALLOWED_IP_RANGES_ENV = os.environ.get('ALLOWED_IP_RANGES')
 IGNORED_PATHS_ENV = os.environ.get('IGNORED_PATHS')
 
+
 # Parse JSON environment variables
-try:
-    ALLOWED_IP_RANGES = json.loads(ALLOWED_IP_RANGES_ENV) if ALLOWED_IP_RANGES_ENV else []
-except json.JSONDecodeError:
-    logger.error("Failed to parse ALLOWED_IP_RANGES environment variable")
-    ALLOWED_IP_RANGES = []
+def parse_allowed_ip_ranges(raw: Optional[str]) -> Optional[List]:
+    """Parse ALLOWED_IP_RANGES into the list of [min, max] ranges the IP check compares against.
+
+    Unset or empty means no IP restriction ([]). A value that is set but is not a JSON array
+    yields None, which the IP check answers by admitting no caller: CDK always writes a JSON
+    array, so only a hand-edited function environment reaches this, and it is logged at ERROR
+    naming the variable. Entries of a valid array are checked one by one in is_ip_authorized.
+    """
+    if not raw:
+        return []
+    try:
+        value = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        logger.error("Failed to parse ALLOWED_IP_RANGES environment variable; every request is refused "
+                     "until it is a JSON array of [min, max] ranges")
+        return None
+    if not isinstance(value, list):
+        logger.error("ALLOWED_IP_RANGES is not a JSON array; every request is refused until it is a "
+                     "JSON array of [min, max] ranges")
+        return None
+    return value
+
+
+ALLOWED_IP_RANGES = parse_allowed_ip_ranges(ALLOWED_IP_RANGES_ENV)
 
 try:
     IGNORED_PATHS = json.loads(IGNORED_PATHS_ENV) if IGNORED_PATHS_ENV else []
@@ -110,9 +150,86 @@ except json.JSONDecodeError:
     logger.error("Failed to parse IGNORED_PATHS environment variable")
     IGNORED_PATHS = []
 
+
+def parse_jwt_audience_claims(raw: Optional[str]) -> Optional[List[str]]:
+    """The JWT_AUDIENCE_CLAIMS value as a list of claim names, or None when it is malformed.
+
+    Unset or empty is the default ['aud']. Otherwise a JSON array of distinct names from
+    SUPPORTED_JWT_AUDIENCE_CLAIMS, at least one. A malformed value is None rather than a
+    fallback, so verify_external_jwt refuses every token instead of running a check nobody
+    configured.
+    """
+    if raw is None or raw.strip() == '':
+        return list(DEFAULT_JWT_AUDIENCE_CLAIMS)
+    try:
+        value = json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+    if (
+        not isinstance(value, list)
+        or len(value) == 0
+        or any(name not in SUPPORTED_JWT_AUDIENCE_CLAIMS for name in value)
+        or len(set(value)) != len(value)
+    ):
+        return None
+    return value
+
+
+def parse_jwt_user_id_claim(raw: Optional[str]) -> Optional[str]:
+    """The JWT_USER_ID_CLAIM value: '' when not set, the claim name, or None when it is malformed."""
+    if raw is None or raw.strip() == '':
+        return ''
+    if not JWT_USER_ID_CLAIM_PATTERN.fullmatch(raw):
+        return None
+    return raw
+
+
+JWT_AUDIENCE_CLAIMS = parse_jwt_audience_claims(JWT_AUDIENCE_CLAIMS_ENV)
+if JWT_AUDIENCE_CLAIMS is None:
+    logger.error("Invalid JWT_AUDIENCE_CLAIMS environment variable; external tokens will be refused")
+
+JWT_USER_ID_CLAIM = parse_jwt_user_id_claim(JWT_USER_ID_CLAIM_ENV)
+if JWT_USER_ID_CLAIM is None:
+    logger.error("Invalid JWT_USER_ID_CLAIM environment variable; external tokens will be refused")
+
+def parse_additional_audiences(raw: Optional[str], env_name: str) -> List[str]:
+    """Parse an additional-audience environment variable into a list of exact audience values.
+
+    Fails closed: a value that is not a JSON array yields an empty list (only the primary
+    audience is then accepted), and an entry that is not a non-empty string, or is a wildcard,
+    is dropped. config.ts rejects all of these at synth time, so they reach here only through a
+    hand-edited function environment. Matching is exact string equality; no pattern is ever
+    interpreted.
+    """
+    if not raw:
+        return []
+    try:
+        value = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        logger.error(f"Failed to parse {env_name} environment variable; no additional audiences accepted")
+        return []
+    if not isinstance(value, list):
+        logger.error(f"{env_name} is not a JSON array; no additional audiences accepted")
+        return []
+    audiences = []
+    for entry in value:
+        if not isinstance(entry, str) or not entry.strip() or '*' in entry:
+            logger.error(f"{env_name} carries an entry that is not an exact audience value; it is ignored")
+            continue
+        if entry not in audiences:
+            audiences.append(entry)
+    return audiences
+
+
+ADDITIONAL_APP_CLIENT_IDS = parse_additional_audiences(ADDITIONAL_APP_CLIENT_IDS_ENV, 'ADDITIONAL_APP_CLIENT_IDS')
+JWT_ADDITIONAL_AUDIENCES = parse_additional_audiences(JWT_ADDITIONAL_AUDIENCES_ENV, 'JWT_ADDITIONAL_AUDIENCES')
+
 # API Key Configuration
 API_KEY_HASH_INDEX_NAME = 'apiKeyHashIndex'  # pragma: allowlist secret
 API_KEY_CACHE_TTL = 15  # seconds before a cached entry expires
+# How long past its expiry a cached API key record still answers when the lookup itself fails.
+# Past that the key's status is unknown and the lookup is refused (ApiKeyLookupUnavailableError).
+API_KEY_STALE_FALLBACK_SECONDS = 2 * API_KEY_CACHE_TTL
 
 # User Roles Configuration
 USER_ROLES_CACHE_TTL = 60  # seconds before a cached entry expires
@@ -218,6 +335,8 @@ def _lookup_api_key_by_hash(key_hash: str):
     - Fresh cache hit: return immediately (no DynamoDB call)
     - Expired or missing: query DynamoDB GSI once, cache result for API_KEY_CACHE_TTL seconds
     - Not-found keys are cached as None to prevent DDOS of DynamoDB with invalid keys
+    - Query failure: the cached record answers until API_KEY_STALE_FALLBACK_SECONDS past its
+      expiry; otherwise ApiKeyLookupUnavailableError
     """
     current_time = time.time()
     cached = _api_key_cache.get(key_hash)
@@ -251,9 +370,10 @@ def _lookup_api_key_by_hash(key_hash: str):
         return record
     except Exception as e:
         logger.error(f"Failed to query API key by hash: {str(e)}")
-        # On error, return the cached record if available (even if expired). With nothing
-        # cached the key's status is unknown, which is not the same as "not found".
-        if cached:
+        # On error, return the cached record if it expired no more than
+        # API_KEY_STALE_FALLBACK_SECONDS ago. With nothing cached, or only an older entry, the
+        # key's status is unknown, which is not the same as "not found".
+        if cached and current_time < cached['expiry'] + API_KEY_STALE_FALLBACK_SECONDS:
             return cached['record']
         raise ApiKeyLookupUnavailableError("API key lookup failed") from e
 
@@ -614,6 +734,106 @@ def verify_api_key(raw_key: str) -> Optional[Dict[str, Any]]:
                 'failure': FAILURE_FORBIDDEN}
 
 
+def _non_blank(value: Any) -> bool:
+    return isinstance(value, str) and value.strip() != ''
+
+
+# Authorizer context keys with this prefix are set only by the authorizer itself (identity,
+# roles, MFA state, credential type); a verified token's claims never supply them.
+RESERVED_CONTEXT_KEY_PREFIX = 'vams:'
+
+
+def _is_reserved_context_key(key: Any) -> bool:
+    return str(key).lower().startswith(RESERVED_CONTEXT_KEY_PREFIX)
+
+
+# Claims an OAuth access token names its client with. A token whose user identity equals one of
+# them was issued to the client itself (a client_credentials grant), not to a user.
+_CLIENT_IDENTIFIER_CLAIMS = ('client_id', 'azp', 'cid')
+
+# Claim values by which common IdPs mark a token issued to an application rather than a user:
+# Auth0 client credentials grant ('gty'), Microsoft Entra ID app-only token ('idtyp').
+_MACHINE_TOKEN_CLAIM_MARKERS = (
+    ('gty', 'client-credentials'),
+    ('idtyp', 'app'),
+)
+# Keycloak names a client's service account user 'service-account-<client id>'.
+_MACHINE_TOKEN_USERNAME_PREFIXES = (
+    ('preferred_username', 'service-account-'),
+)
+
+
+def _is_machine_token(claims: Dict[str, Any]) -> bool:
+    """Whether claims carry a known app-only (machine-to-machine) token marker."""
+    for claim, value in _MACHINE_TOKEN_CLAIM_MARKERS:
+        if claims.get(claim) == value:
+            return True
+    for claim, prefix in _MACHINE_TOKEN_USERNAME_PREFIXES:
+        claim_value = claims.get(claim)
+        if isinstance(claim_value, str) and claim_value.startswith(prefix):
+            return True
+    return False
+
+
+def _external_token_names_a_user(claims: Dict[str, Any]) -> bool:
+    """Whether an external IdP token accepted through an additional audience identifies a user.
+
+    A token that names JWT_AUDIENCE (read through lambdaAuthorizorJWTAudienceClaims, 'aud' or
+    'client_id') is not checked here: that is the web app's own audience. A token accepted only
+    through JWT_ADDITIONAL_AUDIENCES must carry the identity claim the authorizer resolves the
+    user from (resolve_user_id: the configured user id claim, else cognito:username, then
+    username, then sub), that identity must not be the token's own client identifier, and the
+    token must carry no known machine-token marker (_is_machine_token). The markers cover common
+    IdPs only, so the configuration still has to list audiences of user sign-in clients.
+    """
+    if JWT_AUDIENCE and matched_external_audience(claims) == JWT_AUDIENCE:
+        return True
+    identity = resolve_user_id(claims)
+    if not _non_blank(identity) or _is_machine_token(claims):
+        return False
+    client_ids = {claims.get(c) for c in _CLIENT_IDENTIFIER_CLAIMS if _non_blank(claims.get(c))}
+    return identity not in client_ids
+
+
+def accepted_cognito_client_ids() -> List[str]:
+    """The Cognito app client ids whose tokens the API accepts: the web client first, then the
+    configured additional clients. Read at call time so it follows the module
+    configuration."""
+    accepted = [APP_CLIENT_ID] if APP_CLIENT_ID else []
+    for client_id in ADDITIONAL_APP_CLIENT_IDS:
+        if client_id not in accepted:
+            accepted.append(client_id)
+    return accepted
+
+
+def accepted_external_audiences() -> List[str]:
+    """The external IdP audiences the API accepts: the configured JWT_AUDIENCE first, then the
+    configured additional audiences."""
+    accepted = [JWT_AUDIENCE] if JWT_AUDIENCE else []
+    for audience in JWT_ADDITIONAL_AUDIENCES:
+        if audience not in accepted:
+            accepted.append(audience)
+    return accepted
+
+
+def token_audience_for_audit(claims: Dict[str, Any]) -> Optional[str]:
+    """The accepted audience a verified token was issued to, for the authorization audit record.
+
+    Cognito: the app client id ('aud' of an ID token, 'client_id' of an access token). External
+    IdP: the accepted audience the token names through the configured audience claims (a token
+    may carry several in 'aud').
+    Never any other token content. None when the claims carry no accepted audience (API keys).
+    """
+    if not claims:
+        return None
+    if AUTH_MODE == 'cognito':
+        value = claims.get('aud') or claims.get('client_id')
+        return value if isinstance(value, str) and value in accepted_cognito_client_ids() else None
+    if AUTH_MODE == 'external':
+        return matched_external_audience(claims)
+    return None
+
+
 def verify_cognito_jwt(token: str) -> Optional[Dict[str, Any]]:
     """
     Verify Cognito JWT token using joserfc library
@@ -672,11 +892,14 @@ def verify_cognito_jwt(token: str) -> Optional[Dict[str, Any]]:
             logger.error('Token is expired')
             return None
 
-        # Verify the Audience (use claims['client_id'] if verifying an access token)
-        # For ID tokens, use 'aud' claim
+        # Verify the Audience: an ID token names its app client in 'aud', an access token in
+        # 'client_id'. The token must have been issued to the web app client or to one of the
+        # additional app clients the operator configured; the comparison is
+        # exact. Issuer, signature, expiry and token_use checks are the same for every client.
         token_audience = claims.get('aud') or claims.get('client_id')
-        if token_audience != APP_CLIENT_ID:
-            logger.error(f'Token was not issued for this audience. Expected: {APP_CLIENT_ID}, Got: {token_audience}')
+        accepted_client_ids = accepted_cognito_client_ids()
+        if not isinstance(token_audience, str) or token_audience not in accepted_client_ids:
+            logger.error(f'Token was not issued for an accepted app client. Got: {token_audience}')
             return None
 
         # Additional validations
@@ -692,6 +915,13 @@ def verify_cognito_jwt(token: str) -> Optional[Dict[str, Any]]:
             logger.error(f'Invalid token_use: {token_use}')
             return None
 
+        # An access token must name the user it was issued for. A Cognito client_credentials
+        # (machine-to-machine) access token carries no 'username' and its 'sub' is the app
+        # client id, so it identifies no VAMS user and is rejected like any other bad token.
+        if token_use == 'access' and not _non_blank(claims.get('username')):
+            logger.error('Access token carries no username claim; a machine-to-machine token is not accepted')
+            return None
+
         logger.info(f'Cognito token successfully verified for user: {claims.get("sub", "unknown")}')
         return claims
 
@@ -700,6 +930,84 @@ def verify_cognito_jwt(token: str) -> Optional[Dict[str, Any]]:
     except Exception as e:
         logger.error(f"Cognito JWT verification error: {str(e)}")
         return None
+
+
+def _audience_claim_values(claim_name: str, value: Any) -> List[str]:
+    """The audience strings one audience claim carries; empty when the value is malformed.
+
+    'aud' may be a string or a list of strings (RFC 7519 4.1.3; the same rule PyJWT applies, and
+    a list holding a non-string is malformed); 'client_id' must be a string.
+    """
+    if claim_name == 'aud' and isinstance(value, list):
+        return list(value) if all(isinstance(item, str) for item in value) else []
+    return [value] if isinstance(value, str) else []
+
+
+def matched_external_audience(claims: Dict[str, Any]) -> Optional[str]:
+    """The accepted audience an external token names, or None when it names none.
+
+    Accepted audiences are JWT_AUDIENCE and then the additional audiences (see
+    accepted_external_audiences), so the primary one is preferred when a token names both. The
+    claims are read through JWT_AUDIENCE_CLAIMS, in order, for the primary and the additional
+    audiences alike: the first claim of the list present in the token decides, it must name an
+    accepted audience, and a later claim cannot rescue a mismatch. A token carrying none of them
+    names none. The default ['aud'] is the same comparison as PyJWT's own audience verification
+    given the accepted list, and the comparison is always exact string equality.
+    """
+    for claim_name in JWT_AUDIENCE_CLAIMS or []:
+        if claim_name in claims:
+            values = _audience_claim_values(claim_name, claims[claim_name])
+            for audience in accepted_external_audiences():
+                if audience in values:
+                    return audience
+            return None
+    return None
+
+
+def verify_external_audience(claims: Dict[str, Any]) -> bool:
+    """Whether the token's audience, read through the configured claims, is an accepted one.
+
+    See matched_external_audience for the rule. Only claim names are logged, never values.
+    """
+    if matched_external_audience(claims) is not None:
+        return True
+    present = [name for name in (JWT_AUDIENCE_CLAIMS or []) if name in claims]
+    if present:
+        logger.error(f"Token audience validation failed on claim '{present[0]}'")
+    else:
+        logger.error(f"Token audience validation failed: no {' or '.join(JWT_AUDIENCE_CLAIMS or [])} claim")
+    return False
+
+
+def _external_user_id_claim_value(claims: Dict[str, Any]) -> Optional[str]:
+    """The configured JWT_USER_ID_CLAIM's value when it is a non-blank string, else None."""
+    value = claims.get(JWT_USER_ID_CLAIM)
+    return value if _non_blank(value) else None
+
+
+def resolve_user_id(claims: Dict[str, Any]) -> Optional[str]:
+    """The VAMS user id for verified claims: roles, the authorizer context, audit and the MFA hook.
+
+    External mode with JWT_USER_ID_CLAIM set uses that claim only. Otherwise (Cognito mode, or the
+    setting not provided) the first of cognito:username, username, sub.
+
+    Keep this in step with resolveExternalUserId in web/src/utils/authTokenUtils.ts, which applies
+    the same rule to the access token in the browser: the web application's user id must be the one
+    this function returns, or its login profile request is refused. String claims give the same
+    result on both sides; for a non-string value this chain takes the first truthy claim and the web
+    application the first non-empty string.
+    """
+    if AUTH_MODE == 'external' and JWT_USER_ID_CLAIM:
+        return _external_user_id_claim_value(claims)
+    return (
+        claims.get('cognito:username')
+        or claims.get('username')
+        or claims.get('sub')
+    )
+
+def external_user_id_claim_configured() -> bool:
+    """Whether lambdaAuthorizorJWTUserIdClaim is in force: external mode with the claim set."""
+    return AUTH_MODE == 'external' and bool(JWT_USER_ID_CLAIM)
 
 
 def _fetch_key_set(fetch, *args, **kwargs) -> List[Dict[str, Any]]:
@@ -721,12 +1029,23 @@ def verify_external_jwt(token: str) -> Optional[Dict[str, Any]]:
     Verify External IDP JWT token using PyJWT library
 
     Same contract as verify_cognito_jwt: claims for a verified token, None for a rejected
-    one, TokenVerificationUnavailableError when the token could not be evaluated (missing
-    configuration, or a discovery/JWKS failure).
+    one, TokenVerificationUnavailableError when the token could not be evaluated (missing or
+    malformed configuration, or a discovery/JWKS failure).
+
+    PyJWT verifies the signature (RS256 only), expiry and issuer, and requires the exp and iss
+    claims. The audience is compared by verify_external_audience, against the primary audience
+    and the additional audiences, through the claims lambdaAuthorizorJWTAudienceClaims names.
+    A token accepted through an additional audience must also name a user
+    (_external_token_names_a_user). When lambdaAuthorizorJWTUserIdClaim is set, a token without
+    that claim is refused here.
     """
     if not JWT_ISSUER_URL or not JWT_AUDIENCE:
         logger.error("Missing External IDP configuration")
         raise TokenVerificationUnavailableError("Missing External IDP configuration")
+
+    if JWT_AUDIENCE_CLAIMS is None or JWT_USER_ID_CLAIM is None:
+        logger.error("Invalid External IDP claim configuration (JWT_AUDIENCE_CLAIMS or JWT_USER_ID_CLAIM)")
+        raise TokenVerificationUnavailableError("Invalid External IDP claim configuration")
 
     try:
         # Get the signing key for token verification
@@ -734,22 +1053,36 @@ def verify_external_jwt(token: str) -> Optional[Dict[str, Any]]:
         if not signing_key:
             return None
 
-        # Verify and decode the token
+        # Verify and decode the token. The audience is not handed to PyJWT: it reads only 'aud',
+        # and the claim(s) to read are configurable (verify_external_audience below, which
+        # compares against the configured JWT_AUDIENCE plus the configured additional
+        # audiences).
         claims = pyjwt.decode(
             token,
             signing_key,
             algorithms=['RS256'],
-            audience=JWT_AUDIENCE,
             issuer=JWT_ISSUER_URL,
             options={
                 'verify_signature': True,
                 'verify_exp': True,
-                'verify_aud': True,
-                'verify_iss': True
+                'verify_aud': False,
+                'verify_iss': True,
+                'require': ['exp', 'iss'],
             }
         )
 
-        logger.info(f'External IDP token successfully verified for user: {claims.get("sub", "unknown")}')
+        if not verify_external_audience(claims):
+            return None
+
+        if JWT_USER_ID_CLAIM and _external_user_id_claim_value(claims) is None:
+            logger.error(f"Token is missing the configured user id claim '{JWT_USER_ID_CLAIM}'")
+            return None
+
+        if not _external_token_names_a_user(claims):
+            logger.error('Token accepted through an additional audience names no user; it is not accepted')
+            return None
+
+        logger.info(f'External IDP token successfully verified for user: {resolve_user_id(claims) or "unknown"}')
         return claims
 
     except pyjwt.ExpiredSignatureError:
@@ -810,9 +1143,9 @@ def get_cognito_keys(region: str, user_pool_id: str, force_refresh: bool = False
     try:
         # keys_url is built only from the COGNITO_BASE_URL and USER_POOL_ID deployment environment
         # variables (callers pass the module constant, never a token claim), so scheme and host are
-        # operator-controlled: no file:// or SSRF surface.
+        # operator-controlled: no file:// or SSRF surface. The nosemgrep and nosec B310 rest on this.
         # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
-        with urllib.request.urlopen(keys_url, timeout=JWKS_FETCH_TIMEOUT_SECONDS) as response:
+        with urllib.request.urlopen(keys_url, timeout=JWKS_FETCH_TIMEOUT_SECONDS) as response:  # nosec B310
             if response.getcode() != 200:
                 raise Exception(f"Failed to fetch JWKS. Status code: {response.getcode()}")
 
@@ -956,7 +1289,9 @@ def get_jwks_uri_for_external_idp(issuer_url: str) -> str:
     Get JWKS URI for external IDP with discovery fallback.
 
     The resolved URI is cached per issuer for CACHE_TTL so OpenID Connect discovery
-    is not performed on the hot path of every authenticated request.
+    is not performed on the hot path of every authenticated request. The fallback used
+    when discovery fails is cached only for JWKS_MIN_REFETCH_INTERVAL_SECONDS, so a
+    transient discovery failure does not pin the fallback for the hour.
 
     Args:
         issuer_url: The issuer URL for the external IDP
@@ -981,12 +1316,14 @@ def get_jwks_uri_for_external_idp(issuer_url: str) -> str:
         }
         return discovered_uri
 
-    # Fall back to standard .well-known/jwks.json
+    # Fall back to standard .well-known/jwks.json. A failed discovery may be transient, and an IdP
+    # that publishes its keys elsewhere fails every key fetch through the fallback, so the fallback
+    # is kept only for the refetch floor before discovery runs again.
     fallback_uri = EXTERNAL_JWKS_URL_TEMPLATE.format(issuer_url=issuer_url)
     logger.info(f"OpenID Connect discovery failed, falling back to: {fallback_uri}")
     jwks_uri_cache[issuer_url] = {
         "jwks_uri": fallback_uri,
-        "expiry": current_time + CACHE_TTL,
+        "expiry": current_time + JWKS_MIN_REFETCH_INTERVAL_SECONDS,
     }
     return fallback_uri
 
@@ -1049,11 +1386,16 @@ def authenticate_request(event: dict, *, fronted: str = None) -> dict:
         {"authorized": bool, "context": dict|None, "reason": str|None}
 
     An unauthorized result also carries "failure": FAILURE_UNAUTHENTICATED when the
-    credential did not authenticate (missing or malformed header, rejected JWT, an unknown,
-    disabled or expired API key), or FAILURE_FORBIDDEN for every other denial (IP not
-    allowed, an API key whose user has no roles, a misconfigured AUTH_MODE, a key-set or
-    lookup outage). A caller must treat a missing failure kind as FAILURE_FORBIDDEN. The
-    "reason" is internal (audit and logs only) and is never sent to the client.
+    credential did not authenticate (missing or malformed header, rejected JWT, a verified
+    JWT with no username claim, an unknown, disabled or expired API key), or
+    FAILURE_FORBIDDEN for every other denial (IP not allowed, an API key whose user has no
+    roles, a misconfigured AUTH_MODE, a key-set or lookup outage). A caller must treat a
+    missing failure kind as FAILURE_FORBIDDEN. The "reason" is internal (audit and logs
+    only) and is never sent to the client.
+
+    On an authorized JWT result every context key under RESERVED_CONTEXT_KEY_PREFIX
+    ("vams:") is set by this function, never copied from the token: vams:tokens names the
+    same username vams:roles and vams:mfaEnabled were resolved for.
 
     An ignored-path bypass additionally carries "ignoredPath": True. It is the one
     authorized result that establishes no identity, so a caller building an IAM policy
@@ -1066,7 +1408,7 @@ def authenticate_request(event: dict, *, fronted: str = None) -> dict:
 
     # Step 1: IP validation (using shared clientIp module)
     client_ip = resolve_client_ip(event, fronted=fronted)
-    if not is_ip_authorized(client_ip, ALLOWED_IP_RANGES):
+    if ALLOWED_IP_RANGES is None or not is_ip_authorized(client_ip, ALLOWED_IP_RANGES):
         logger.info(f"IP {client_ip} not in allowed ranges")
         return _denied("IP address not authorized", FAILURE_FORBIDDEN)
 
@@ -1132,19 +1474,41 @@ def authenticate_request(event: dict, *, fronted: str = None) -> dict:
         logger.error("Token verification failed")
         return _denied("Token verification failed", FAILURE_UNAUTHENTICATED)
 
-    logger.info(f"Token verified successfully for user: {claims.get('sub', 'unknown')}")
-
-    # Build context with string coercion
+    # Build context with string coercion. Keys under the reserved "vams:" prefix are this
+    # authorizer's own output and are set below, so a claim of that prefix in the token is
+    # not copied (the prefix match ignores case).
     context = {}
     for key, value in claims.items():
-        if value is not None:
+        if value is not None and not _is_reserved_context_key(key):
             context[key] = str(value)
 
-    username = (
-        claims.get('cognito:username')
-        or claims.get('username')
-        or claims.get('sub')
-    )
+    # The user id is resolved here, once, by resolve_user_id: the username chain (cognito:username,
+    # username, sub), or in external mode with lambdaAuthorizorJWTUserIdClaim set that claim and no
+    # other. The same id feeds the log line, vams:tokens, the role lookup, the MFA hook, the
+    # authorization audit record and the handlers' verified context (which read vams:tokens).
+    # verify_external_jwt has already refused a token that lacks the configured claim; this check
+    # covers a token that reaches this point any other way, so nobody is authorized as no one.
+    if AUTH_MODE == 'external' and JWT_USER_ID_CLAIM is None:
+        # A malformed setting must not fall back to the username chain: another claim would
+        # name the user. verify_external_jwt refuses first; this covers any other route here.
+        logger.error("Invalid External IDP claim configuration (JWT_USER_ID_CLAIM)")
+        return _denied("Token verification unavailable", FAILURE_FORBIDDEN)
+
+    username = resolve_user_id(claims)
+    if not _non_blank(username):
+        logger.info("Verified token carries no username claim")
+        return _denied("Token names no user", FAILURE_UNAUTHENTICATED)
+
+    logger.info(f"Token verified successfully for user: {username}")
+
+    # The caller's identity for every handler and for Casbin is the username the roles and the
+    # MFA state below are resolved for. For an Amazon Cognito token this is the value the
+    # pre-token-generation trigger writes (the user name, which Cognito also issues as
+    # cognito:username in an ID token and as username in an access token). For an external IdP
+    # token it is the configured user id claim when set, else the same chain.
+    context['vams:tokens'] = json.dumps([username])
+    # Reserved for external system attributes; empty, as the Cognito trigger issues it.
+    context['vams:externalAttributes'] = json.dumps([])
 
     # Role resolution: read the user's roles from the user roles table at authorization time
     # so every JWT auth mode carries them, and assign unconditionally so the freshly-read
@@ -1160,4 +1524,9 @@ def authenticate_request(event: dict, *, fronted: str = None) -> dict:
     mfa_enabled = resolve_mfa_enabled(username, claims, event)
     context['vams:mfaEnabled'] = 'true' if mfa_enabled else 'false'
 
-    return {"authorized": True, "context": context, "reason": None}
+    # The app client / audience the token was issued to, for the authorization audit record, so
+    # calls made through an additional client (for example a remote MCP server) are
+    # distinguishable from web app calls. Not added to the context: the token's own
+    # aud / client_id claim is already there.
+    return {"authorized": True, "context": context, "reason": None,
+            "tokenAudience": token_audience_for_audit(claims)}

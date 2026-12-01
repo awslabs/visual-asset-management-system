@@ -39,13 +39,6 @@ NO_TRIM_NAME = {
     # A search filter, not a stored name: the value is matched against indexed documents and never
     # written, so trimming it would change which documents a caller's query selects.
     "models/search.py::SimpleSearchRequestModel.assetName": "search filter, not a stored value",
-    # Open asymmetries. Each is a stored entity name whose padded spelling is a near-duplicate row;
-    # they are recorded here so the partition holds while they stand, and removing a trim's absence
-    # from this map is what the `stale` assertion below then requires.
-    "models/metadataSchema.py::CreateMetadataSchemaRequestModel.schemaName":
-        "neither create nor update trims schemaName",
-    "models/metadataSchema.py::UpdateMetadataSchemaRequestModel.schemaName":
-        "neither create nor update trims schemaName",
 }
 
 

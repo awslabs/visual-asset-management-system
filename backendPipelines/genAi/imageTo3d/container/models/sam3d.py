@@ -579,7 +579,7 @@ if settings["solid_interior"]:
 
 inference = Inference(settings["config_path"], compile=False)
 
-image = Image.open(image_path)
+image = Image.open(image_path, formats=("PNG", "JPEG"))
 if image.mode != "RGBA":
     image = image.convert("RGBA")
 
@@ -706,7 +706,8 @@ class Sam3dAdapter(ModelAdapter):
         if not os.environ.get("HF_TOKEN"):
             raise RuntimeError(
                 "Meta SAM 3D Objects weights are gated on HuggingFace. Set "
-                "app.pipelines.useImageTo3d.huggingFaceToken to a token whose account has accepted "
+                "app.pipelines.useImageTo3d.huggingFaceToken, or huggingFaceTokenSecretArn (the ARN "
+                "of a Secrets Manager secret that holds it), to a token whose account has accepted "
                 "the Meta SAM License for facebook/sam-3d-objects. The licence also carries "
                 "trade-control restrictions and requires that any redistribution keep the same "
                 "terms."

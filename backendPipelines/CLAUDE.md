@@ -28,6 +28,8 @@ Each pipeline step reads several S3 paths from its manifest (`manifestHelper.res
 
 **Key distinction:** `outputS3AssetFilesPath` is for file-level outputs including `.previewFile.gif/.jpg/.png` thumbnails tied to specific files. `outputS3AssetPreviewPath` is only for asset-level preview images that represent the asset as a whole. Most pipelines producing file previews should write to `outputS3AssetFilesPath`.
 
+**Compliance output:** a pipeline that backs a compliance pipeline rule reports its measurements as one `compliance-output.json` under the execution's `outputs.results` prefix (`outputS3AssetResultsPath`). `backendPipelines/common/compliance_output.py` (`write_compliance_output`, `build_compliance_output`) writes the document — `{"complianceOutput": true, "status": "success"|"error", "measurements": {...}, "errors": [], "pipelineMetadata": {}}` — whose `measurements` keys match the `outputField` of the rule's checks. It is the canonical copy and is vendored like `manifestHelper.py`: a pipeline copies it into its own `lambda/` or `container/` directory and imports `compliance_output`, because the Lambda code asset and the container build context hold only that directory. Every copy stays byte-identical to the canonical one, and `backendPipelines/tests/test_compliance_output_helper.py` checks that, plus the file name and the `complianceOutput: true` flag the backend's `evaluationEngine` matches on. The pipeline needs no evaluation id or compliance table access; the compliance workflow callback reads the file from the execution's `PipelineExecutionOutputResults` rows. A written file replaces the derived `execution_success` / `processing_duration_seconds` measurements rather than adding to them. The walkthrough for authors is the user guide's "Building a pipeline for compliance checks" (`documentation/docusaurus-site/docs/user-guide/compliance.md`).
+
 **Rules for output path usage:**
 
 -   **Always pass through** all output paths resolved from the manifest in `vamsExecute` lambdas. Never hardcode empty strings for output paths — the workflow's process-output step relies on finding files at these locations.
@@ -127,13 +129,93 @@ service's message (for example a value that does not match its declared type) fo
 generic write-back failure, bounded to 1,024 characters
 (`backend/tests/handlers/workflows/test_processOutput_metadata_write_back_message.py`).
 
+## Publishing an Embedding for Vector Search (`vector.embedding.ready`)
+
+Any pipeline may contribute a per-file-version embedding to the vector index. The pipeline never writes
+the vector table: it writes one embedding document and publishes one event on the orchestration bus, and
+the vector indexer in the search stack (present only when `app.vectorSearch.enabled`) owns every table
+write, including the latest/archived lifecycle of the item.
+
+-   **Document** — `{auxTempPrefix}embedding/{sha256(fileVersionKey)}.json` in the auxiliary bucket
+    (`inputOutputS3AssetAuxiliaryFilesPath` is `auxBucket` + `auxTempPrefix`), body
+    `{schemaVersion: 1, databaseId, assetId, filePath, versionId, contentEtag, bucketId, fileClass, fileExt, fileSize, contentType, embeddingModelId, embeddingDimensions, analysisModelId, embedding: [...], sourceText, sourceModalities, pipelineExecutionId, workflowExecutionId, generatedAt, segmentKey, segmentKind, segmentLabel, segmentStartMs, segmentEndMs, segmentCount}`.
+    `fileVersionKey` is `build_vector_file_version_key(filePath, versionId)` from
+    `backend/backend/common/indexing/documentIds.py`; the object name is independent of the table key
+    and consumers follow `documentS3Location`.
+-   **Event** — `EventBusName` the deployment's orchestration bus, `Source` the manifest's
+    `systemConfig.orchestrationEventPrefix` (`resolve_inputs()["orchestrationEventPrefix"]`),
+    `DetailType` `vector.embedding.ready`, `Detail` the document's fields **without** `embedding` and
+    `sourceText` plus `documentS3Location` (the `s3://` URI of the document). The publishing Lambda needs
+    `events:PutEvents` on the bus and write access to the auxiliary bucket; the indexer deletes the
+    document once the item is written.
+-   **Segments** — one file version may carry several vectors: the whole-file document (`segmentKey ""`,
+    `segmentKind "none"`, `segmentLabel ""`, `segmentStartMs`/`segmentEndMs` null) plus one document and
+    one event per segment, each with a distinct `segmentKey` (≤ `SEGMENT_KEY_MAX_BYTES = 32`, built with
+    `build_video_segment_key(start_ms)` / `build_text_chunk_key(index)` from
+    `backend/backend/common/indexing/documentIds.py`), a `segmentKind` from `SEGMENT_KINDS`
+    (`videoTime`, `textChunk`; `animationTime` reserved), and the run's total in `segmentCount`. The aux
+    object name of a segment document is `{auxTempPrefix}embedding/{sha256(fileVersionKey + "#" + segmentKey)}.json`.
+    Give every document of one run the same `pipelineExecutionId`: the indexer, on the whole-file document,
+    deletes the version's segment items whose `pipelineExecutionId` differs, and the current run's own
+    segments may arrive before or after it. A `Detail` without the six fields is indexed as a whole-file
+    vector with the defaults above; an over-long key or an unknown kind is logged and dropped. Reference
+    producers: `containers/media/segment_handler.py` (windows) and the chunk loop of `generateEmbedding.py`.
+-   **Model discipline** — `embeddingModelId` / `embeddingDimensions` must equal the deployment's
+    configured `app.pipelines.useSystemGenAiMetadata.bedrockModels.embeddingModelId` / `embeddingDimensions`; the indexer logs and drops a
+    document produced with any other model. Embed through the canonical adapter
+    `backend/backend/common/vectorsearch/embeddings.py`, vendored byte-identical into the pipeline the
+    way `manifestHelper.py` is, rather than calling Amazon Bedrock directly.
+-   **Reference producer** — `backendPipelines/system/genAiMetadata/lambda/generateEmbedding.py`; its
+    bundle and tests are the worked example of the document, the event, and the failure path
+    (`execution.status.json` above). The user-facing statement of this contract is
+    `documentation/docusaurus-site/docs/pipelines/custom-pipelines.md`.
+-   **Environment variables** (pipeline handlers read `os.environ` directly; none of these resolves
+    through SSM). `EMBEDDING_MODEL_ID` and `EMBEDDING_DIMENSIONS` (`bedrockModels.embeddingModelId` /
+    `embeddingDimensions`, the same values the search stack's `vectorIndexEnvironment()` gives the
+    indexer) are set by `systemGenAiMetadataFunctions.ts` on `generateEmbedding` and `segmentAnalyze` and
+    read at import by `containers/media/segment_handler.py` — the model-discipline rule above is what
+    makes them mandatory on every producer. `BEDROCK_GUARDRAIL_IDENTIFIER` and `BEDROCK_GUARDRAIL_VERSION`
+    (the created guardrail's `GuardrailId` and published `Version` attributes when
+    `app.pipelines.useSystemGenAiMetadata.bedrockGuardrail.create.enabled`, else the operator's
+    `bedrockGuardrail.{guardrailIdentifier,guardrailVersion}` pair, set both or neither — `config.ts` refuses
+    one without the other and refuses the pair together with `create.enabled`, and refuses a configuration in which the pipeline calls Amazon Bedrock, with `useGenAiAnalysis` or `app.vectorSearch.enabled` on, and names no guardrail; every partition, no opt-out) are set on `generateMetadata`,
+    `segmentAnalyze` and `generateEmbedding` and read through `bedrockGuardrail.py` (byte-identical copy in the
+    media image): when unset, the process logs `GUARDRAIL_UNCONFIGURED_WARNING` once at cold start, every
+    Converse call runs without prompt-attack filters, and the embedded text is embedded and stored as composed.
+    An embeddings `InvokeModel` carries no guardrail of its own, so a producer that embeds file-derived text
+    screens it first with `bedrockGuardrail.apply_guardrail_to_texts` (`ApplyGuardrail`, source `INPUT`, texts
+    batched ten blocks / 20,000 characters per call) and embeds and stores the returned `GuardedText.text` — the
+    masked output — never the composed text; a `blocked` verdict is not embedded and is reported skipped
+    (`skipped: content filter`, a results record `analysis-skipped.json` or `embedding-skipped.json` with code
+    `BedrockGuardrailIntervened`, never `execution.status.json`), the way the analysis side reports one. The builder grants
+    `bedrock:ApplyGuardrail` on the guardrail ARN to every function that names it (`grantApplyGuardrail`), and
+    `infra/test/pipelines/systemGenAiMetadataGuardrail.test.ts` pins the three grantees and no others; the asset
+    summary's `summarizeAsset` (built beside it, `systemGenAiAssetSummaryFunctions.ts`) is granted the same
+    guardrail for its one prompt and for screening a structured-output tool answer as OUTPUT.
+    `BEDROCK_MAX_TOKENS` and `BEDROCK_TEMPERATURE` (`bedrockModels.inference`; temperature absent when it is
+    `null`, and absent or blank means the request carries none) are set on `generateMetadata` and
+    `segmentAnalyze` and read through `analysisCommon.max_tokens_from_env` / `temperature_from_env`;
+    `segment_handler.py` cannot import `analysisCommon`, so it restates the two readers and its suite pins them
+    equal. `BEDROCK_TEXT_MODEL_ID` (requests without an image) is on `generateMetadata` and `summarizeAsset`
+    (the asset summary's one text request; empty means the analysis model): every window request carries
+    frames, so `segmentAnalyze` never reads it. `ANALYSIS_MODEL_SUPPORTS_IMAGES` is on `constructPipeline` and `generateMetadata`;
+    false makes `constructPipeline` set the state's `renderImages` false and `analysisModelSupportsImages`
+    false, and the media branch then writes no video window plan (`VideoSegmentChoice` routes past the Map)
+    and records `sys_media.videoSegments` with the reason instead.
+    `VIDEO_SEGMENT_SECONDS` and `CONTENT_CHUNKING` are **not**
+    environment variables: they are `{{tag}}` keys of the default template
+    (`vamsSchema/templates/system-genai-metadata-default.json`) that `constructPipeline.py` resolves into
+    the state's `videoSegmentSeconds` (0 = whole-file analysis only) / `contentChunking` (default `true`),
+    which the media container reads from its payload with the same defaults.
+
 ## Preserving Relative Paths for Asset-Adjacent Outputs
 
 When a pipeline writes output files that correspond to a specific input file (e.g., `.previewFile.X` thumbnails), the output **must preserve the input file's relative path within the asset**. The process-output step expects outputs at the same relative location as the input so it can move them to the correct final location in the asset bucket.
 
 -   An asset file's key is the asset's root key followed by the file's relative path: `{assetRoot}{relative_path}/{filename}`, where the relative path has zero or more subdirectories. The root is usually `{baseAssetsPrefix}{assetId}/`, but an asset created on an existing bucket folder (`bucketExistingKey`) keeps that folder as its root, so its keys need not contain the asset ID.
--   The output paths (`outputS3AssetFilesPath`, etc.) point to the run's output folders, not to the asset. The process-output step writes each file it finds there to the same relative path within the asset.
--   Containers must include the input file's relative subdirectory in the output S3 key: `{outputDir}{relative_subdir}/{filename}.previewFile.X`.
+-   The output paths (`outputS3AssetFilesPath`, etc.) point to the run's output folders, not to the asset. The process-output step writes each file it finds there to the same relative path within the asset: the key below the folder is the path in the asset without its leading `/`, every segment kept, so `{files}/x.glb` (the folder, then `/x.glb`) is written to `//x.glb`, the file whose key has an empty segment right after the asset's folder, and `{files}x.glb` to `/x.glb`; `.metadata.json` and `.attribute.json` files under the metadata folder follow the same rule (#2126).
+-   Containers must include the input file's relative subdirectory in the output S3 key: `{outputDir}{relative_subdir}{filename}.previewFile.X`, where `relative_subdir` is `""` or ends in `/`. The subdirectory is the folder of the input's manifest `relativePath` with only its first `/` removed, threaded as `inputRelativePath` (see [`assetId` Threading](#assetid-threading)); the key is searched for the asset ID only when a launch carries no `relativePath`.
+-   Keep every empty segment. `//pump.e57` (an empty segment right after the asset's folder) is its own file in the empty-named folder `/`, so its outputs are staged at `{outputDir}/pump.e57...` and the process-output step writes them to `//pump.e57...`; removing every leading `/` stages them at `{outputDir}pump.e57...`, beside the other file `/pump.e57`, and overwrites its preview, metadata or versions. `/a//pump.e57` keeps `a//` the same way. A key joiner that strips each segment (`"/".join(s.strip("/") for s in ...)`) drops them too, so append `relative_subdir` to the output folder as it is. `backendPipelines/tests/test_pipeline_input_asset_location.py` (Cosmos) and each built-in pipeline's suite check `/x`, `//x`, `///x`, `/a//b` and `/sub/y`.
 
 ```
 Input key:  xd130a6d6.../test/pump.e57
@@ -147,14 +229,26 @@ Output dir: {outputS3AssetFilesPath}
 
 A container job role usually reads every asset bucket, so a path written inside an uploaded file (a glTF URI, a USD sublayer/reference/payload or texture path, an OBJ `mtllib`, an FBX texture name) is untrusted input that could pull another asset's content into this one's output. `preview/3dThumbnail/container/preview_pipeline/dependencies.py` is the worked example (ARCC BSC1, allowlist validation):
 
--   Accept only relative paths that, normalised against the referring file's directory, stay inside the input's asset prefix (the key up to the `assetId` segment; the run's output files folder for a file an earlier step wrote; else the input's own directory — the case for an asset on a `bucketExistingKey` folder). Reject absolute paths, `..` escapes, any URI scheme, control characters and values over 1,024 characters. Percent-decode only formats whose references are URIs (glTF), and check the decoded value.
+-   Accept only relative paths that, normalised against the referring file's directory, stay inside the input's asset prefix: `dependencies.confinement_root` takes the manifest's `assetRootS3Key` when it is in the input's own bucket and a proper prefix of the key, then the key up to the `assetId` segment, then the key with its `relativePath` removed from the end (an asset on a `bucketExistingKey` folder, or a file an earlier step wrote, which sits in the run's output files folder at that path), else the input's own directory. An `assetRootS3Key` without a trailing `/` is a single-file asset (`common/assetLocations.py`): its object is confined to its companion folder `{key}/` and sits at its file name there (`dependencies.relative_to_root`), never to the object's parent directory, which holds keys the asset does not hold; 3D Basic's `referenced_files.confinement_root` takes the same root as its `asset_root`. Reject absolute paths, `..` escapes, any URI scheme, control characters and values over 1,024 characters. Percent-decode only formats whose references are URIs (glTF), and check the decoded value.
 -   Bound the fetch: a file count, a byte total from HeadObject before each download, a free-disk check, and a recursion depth for formats whose fetched files reference more files (USD layers).
--   Mirror the input and each fetched file at its asset-relative path under one local root, confirm with `realpath` that the local path stays under it, and skip — never fail on — a rejected or missing reference.
+-   Mirror the input and each fetched file at its asset-relative path under one local root, confirm with `realpath` that the local path stays under it, and skip — never fail on — a rejected or missing reference. Report what was skipped: one WARNING summary listing each skipped file with its reason (quoted with `repr`), grouped by what the loss costs (geometry layers from a USD layer's composition arcs to USD layer files, never from layer or prim metadata such as an `assetInfo` `identifier` or `customLayerData`, which stay unreported; data files, value clips included; textures and other files; read only `asset`-typed attributes to classify, never geometry samples), and a completion message that says the output is incomplete (`dependencies.IncompletePreview`). When the run has a results folder, also write one small, bounded result document there (`preview-incomplete.json`: the message, the counts by kind, at most 100 entries with a `truncated` flag, asset-relative paths, and for a reference refused as outside the asset only its reason and at most a sanitized base file name, never a bucket, host or folder), so the run's Output Results show it; a prim type the loader does not draw (points, curves, patches, planes, tetrahedral meshes) is named in the log and added to the same document as `counts.skippedPrimTypes` and `skippedPrims` only when present (the final document is held to the size cap by shortening the file list; a document without them is unchanged), so the document of every other run is unchanged; a complete run writes none, and a failed write is a WARNING, never a failed run.
 -   When a third-party tool opens the referenced files itself (splat-transform reads an `.lcc2` scene's chunk files by the names its description lists), check every name the description lists before the tool starts, and refuse the conversion when one would leave the work directory or a needed file is missing. Do not rely on the fetch having skipped it: the tool would still open the path. `format_handlers/splat_handler.prepare_lcc2` is the worked example.
+-   To render a whole scene, use `resolve()` in the same module rather than the thumbnail's one-pass `fetch_referenced_files`: discovery downloads only the documents that name further files and sizes the rest with HeadObject, pinning each version it returned; the fetch then downloads at those versions, so a file replaced mid-run never mixes two versions into one scene. Between the phases a caller can compare the predicted bytes with its budget and re-route the run (the SYSTEM GenAI Blender branch hands an over-budget scene to its Fargate job). Every bound stops the walk instead of failing it, and the run receives a `DependencyReport` (fetched, missing, refused, cycles, the bound that stopped it, the graph) for its manifest. The SYSTEM GenAI Blender image carries a byte-identical copy as `containers/blender/scene_dependencies.py`, pinned by `system/genAiMetadata/lambda/tests/test_sysgenai_vendored_copies.py`: edit the thumbnail module, then `cp` it over the copy.
+-   Ask only for the files the loader or tool reads, and report only what it uses: an `.lcc` scene's `shcoef.bin` only when splat-transform reads it (`format_handlers/lcc_meta.lcc_data_files`, the same test as its reader) and never its `environment.bin`; an FBX's texture names are fetched but never reported in the thumbnail's incomplete preview, since its FBX loader samples no textures (`dependencies.KIND_UNSAMPLED_TEXTURE`); the scene report `resolve()` returns still lists a missing one, because Blender's FBX importer loads them. Each collector entry is `(name, percent_encoded, required, kind)`: a three-element entry reads its third element as `required`. Load the fetched files through a resolver confined to the same local root (`format_handlers/mesh_handler.asset_resolver` for glTF and OBJ), not one rooted at the input's folder: otherwise a `../` reference the fetch accepted is refused by the loader, while one outside the asset must still be refused.
+-   Files an operator names in the run configuration, rather than files an input references, are validated where the run starts and again in the container, and a bad path, a missing file or a selection over the limits fails the run instead of being skipped, because the task asked for those files. `simulation/isaacLabTraining` (`trainingConfig.stageAssetPaths`) is the worked example: `lambda/openPipeline.py` resolves the paths against the manifest's asset root and counts files and bytes before the Batch job is submitted; `container/utils/aws/staging.py` lists them again, checks free disk and `realpath`, and exports the staging folder to the task as `VAMS_ASSET_FILES_DIR`. Cosmos Transfer's control input (`controlPath`) follows the same rule for one file: `vamsExecute` accepts only a file path relative to the asset root (no URI scheme, backslash, control character, `.`, `..` or empty segment, at most 1,024 characters) and the container checks it again and joins it to the manifest's `assetRootS3Key` in `assetRootBucket` before anything is fetched.
 
 ## Parsing XML From Uploaded Files
 
-An uploaded XML file (COLLADA, 3MF, any XML sidecar) can carry a DTD that expands entities without bound or an external entity that reads local files or URLs. Parse it as `preview/3dThumbnail/container/preview_pipeline/format_handlers/xml_mesh_handler.py` does (ARCC BSC12, secure XML parsing): an `xml.parsers.expat` parser whose `StartDoctypeDeclHandler`, `EntityDeclHandler`, `UnparsedEntityDeclHandler` and `ExternalEntityRefHandler` raise, with `SetParamEntityParsing(XML_PARAM_ENTITY_PARSING_NEVER)`, feeding an `ElementTree.TreeBuilder`. Never call `ElementTree.parse`/`fromstring` or `lxml` on input. The C-accelerated `ElementTree.XMLParser` does not expose its expat parser, so the handlers cannot be set on it. Check a zip-based input's central directory (total uncompressed size against free disk, compression ratio per member) before decompressing it (`utils/archive.py`). A format whose elements reference one another (3MF components, COLLADA `instance_node`) also bounds its expansion; see [Sizing a Container's Work to Its Task](#sizing-a-containers-work-to-its-task).
+An uploaded XML file (COLLADA, 3MF, any XML sidecar) can carry a DTD that expands entities without bound or an external entity that reads local files or URLs. Parse it as `preview/3dThumbnail/container/preview_pipeline/format_handlers/xml_mesh_handler.py` does (ARCC BSC12, secure XML parsing): an `xml.parsers.expat` parser whose `StartDoctypeDeclHandler`, `EntityDeclHandler`, `UnparsedEntityDeclHandler` and `ExternalEntityRefHandler` raise, with `SetParamEntityParsing(XML_PARAM_ENTITY_PARSING_NEVER)`, feeding an `ElementTree.TreeBuilder`. Never call `ElementTree.parse`/`fromstring` or `lxml` on input. The C-accelerated `ElementTree.XMLParser` does not expose its expat parser, so the handlers cannot be set on it. Check a zip-based input's central directory (total uncompressed size against free disk, compression ratio per member) before decompressing it (`utils/archive.py`). A format whose elements reference one another (3MF components, COLLADA `instance_node`) also bounds its expansion; see [Sizing a Container's Work to Its Task](#sizing-a-containers-work-to-its-task). The SYSTEM GenAI media image, which has no `xml_mesh_handler`, parses the XML parts of Office files and of the generic zip probe with `defusedxml` and reads every zip member through `media_extractors/common.read_zip_member`, which refuses, without decompressing it, a member whose central-directory size is above `ZIP_MEMBER_READ_MAX_BYTES` (4 MiB).
+
+## Reading a File's Header, Not the File
+
+A pipeline whose facts all live in a file's header (a TIFF's directories) reads that header by ranged GETs of the S3 object at the run's version, never the whole file and never a pixel. `media_extractors/raster.py` is the worked example, over `media_extractors/s3_ranged.RangedS3Reader` (a seekable file object that serves a read from the bytes a previous GET returned and refuses a read past its byte or request bound):
+
+-   Walk the structure with `struct` under limits before a library decodes anything: a directory count, the entries in one directory, the bytes of any single array the library loads whole (tifffile loads the strip and tile offset arrays, strings and `SubIFDs` eagerly), and a total for all of them. Compare every declared count and offset with the object's size before reading or allocating, so a tag that claims gigabytes is refused by arithmetic and not by running out of memory.
+-   A header past a limit, or bytes that are not the format, end the header read without failing the run. For a TIFF neither result is georeferenced, so the handler gives the `.tif` or `.tiff` the `image` path and keeps no `sys_raster` (`handler.py`: only a result `raster.is_georeferenced` accepts keeps the `raster` class); `offsetsTruncated` stays internal to `extract_raster`.
+-   Decode the first image with the library only when the walk passed, and hand the library the reader positioned at 0 (tifffile takes a file object's current position as the start of the file). A library's convenience default can invent a value (tifffile reports `nodata` 0 for a file with no `GDAL_NODATA` tag): read the tag itself.
+-   A footprint comes from one shared helper (`media_extractors/geo_reproject.py`): longitude-first axis order, edges densified, an antimeridian crossing cut into a `MultiPolygon`, no footprint for an extent containing a pole, and no footprint (never an assumed WGS84) for a CRS that does not resolve.
 
 ## Sizing a Container's Work to Its Task
 
@@ -163,17 +257,20 @@ A Batch/Fargate container sizes its work to the limits of the task it runs in ra
 -   Memory is the smallest of three bounds, each read when it can be: the cgroup limit (`/sys/fs/cgroup/memory.max`, v1 `memory/memory.limit_in_bytes`; "max" or a near-2^63 value means unlimited), the task memory the orchestration passes, and physical memory. The cgroup alone is not enough: on AWS Fargate the container's cgroup sets no limit and physical memory is the micro-VM's, larger than the task (31 GiB read on a 16 GiB task), so every memory-derived budget comes out too large. The thumbnail state machine therefore passes each tier's memory override as `VAMS_TASK_MEMORY_MIB` beside `VAMS_COMPUTE_TIER` (`resources.task_memory_bytes`). CPUs come from the scheduler affinity capped by `cpu.max` (v1 `cpu.cfs_quota_us`/`cpu.cfs_period_us`). `os.cpu_count()` alone reports the host's CPUs inside a quota.
 -   Derive work budgets (points, triangles) from both, and set `LP_NUM_THREADS` (Mesa llvmpipe) to the CPU count before the first GL context exists.
 -   Bound what a library allocates for the work, not only what it returns. VTK's `vtkQuadricClustering` allocates its grid densely (88 bytes per bin, occupied or not) and counts the bins in a C `int`, so a grid sized from the triangle budget alone overflows at the shipping budgets and aborts the process with an uncaught `std::bad_alloc` that no `except MemoryError` sees. `geometry_budget.py` also bounds the grid by the task's memory (`cluster_bin_limit`) and keeps the grid arithmetic in pure functions a test checks at each tier's budget without allocating.
--   Charge a path's own copies to that path. The renderer draws a mesh coloured per face from a copy with three corners per triangle, which measured up to 475 bytes per triangle at render against the 200 `BYTES_PER_TRIANGLE` charges. Measure such a cost on every task shape the configuration allows, not only the default: it was highest on 2 vCPU. `geometry_budget.apply_budgets` therefore holds such a mesh to `resources.cell_colour_triangle_limit` (the triangles that keep the measured peak within 60% of memory). Raising the shared constant instead would cut the budget of every mesh.
--   Bound how far an instancing format expands before any budget applies. A 3MF component, a COLLADA `instance_node`, a STEP assembly component or an FBX model connected to several parents may place the same child several times per level, so a few-KB file describes 2^depth placements and a depth limit alone allows billions. Each walk counts its nodes and placed geometry against one `format_handlers/scene_limits.SceneLimit` (the triangle budget, three vertices per triangle of it, 1,000,000 nodes) and parses each object or geometry once (ARCC BSC1). Where a library expands the scene itself (OCCT's STEP transfer visits every placement; Assimp builds every FBX model placement and copies instanced geometry), count the placements from the file before handing it over (`cad_handler.assembly_occurrences`, `format_handlers/fbx_scene.scene_size`) and refuse a file over the bound. A recursive native parser can also be exhausted by nesting depth alone, independent of placement count: in the same pass `fbx_scene.scene_size` refuses an FBX whose scopes (ASCII) or node records (binary) nest past a fixed depth (`MAX_FBX_NESTING_DEPTH`), since the reader descends into each level as it opens.
+-   Charge a path's own copies to that path. The renderer draws a mesh coloured per face from a copy with three corners per triangle, which measured up to 475 bytes per triangle at render against the 200 `BYTES_PER_TRIANGLE` charges. Measure such a cost on every task shape the configuration allows, not only the default: it was highest on 2 vCPU. `geometry_budget.apply_budgets` therefore holds such a mesh to `resources.cell_colour_triangle_limit` (the triangles that keep the measured peak within 60% of memory). Raising the shared constant instead would cut the budget of every mesh. The same holds for a cache a loader keeps for the whole load: the USD loader decodes each texture at most `MAX_TEXTURE_SIDE` pixels on its long side and holds the decoded textures to `usd_handler.texture_cache_limit` (a share of task memory), past which a texture is not read.
+-   Bound how far an instancing format expands before any budget applies. A 3MF component, a COLLADA `instance_node`, a STEP assembly component or an FBX model connected to several parents may place the same child several times per level, so a few-KB file describes 2^depth placements and a depth limit alone allows billions. Each walk counts its nodes and placed geometry against one `format_handlers/scene_limits.SceneLimit` (the triangle budget, three vertices per triangle of it, 1,000,000 nodes) and parses each object or geometry once (ARCC BSC1). Where a library expands the scene itself (OCCT's STEP transfer visits every placement; Assimp builds every FBX model placement and copies instanced geometry), count the placements from the file before handing it over (`cad_handler.assembly_occurrences`, `format_handlers/fbx_scene.scene_size`) and refuse a file over the bound. A recursive native parser can also be exhausted by nesting depth alone, independent of placement count: in the same pass `fbx_scene.scene_size` refuses an FBX whose scopes (ASCII) or node records (binary) nest past a fixed depth (`MAX_FBX_NESTING_DEPTH`), since the reader descends into each level as it opens. A library call that follows input-authored links recursively has the same exposure: `UsdShadeInput.GetValueProducingAttributes` overflows the C stack on a chain of tens of thousands of connections, so `usd_handler._input_value` follows them one at a time (`GetConnectedSources`) with a visited set and at most `MAX_CONNECTION_HOPS`. When a stage still expands past the point budget, read a deterministic sample of its gprims and instances (the USD handler counts the stage first, from the real tessellated vertex counts, without tessellating it): the items holding the outermost bounds, the items cheaper than a quarter of the average (at most a quarter of the budget and 500,000 items; thinned by the same spread past that), and an evenly spread share of the rest that takes what is left of 90% of the budget, so the sample never reaches the cap, so the preview covers the whole scene instead of the first prims read; below the budget nothing is sampled. A USD stage's rig root is left out only when it is 50 times the default prim and holds a camera and a light; a prop uploaded without its shared rig folder renders correctly but is still listed as an incomplete preview naming the missing rig layer, which is harmless because the rig is never drawn.
 -   Check the input size plus output headroom against `shutil.disk_usage` before downloading, and fail with a message naming both sizes; do not keep a fixed maximum-size constant.
--   Download with a `TransferConfig` (parallel ranged GETs); stream line-oriented inputs from S3 (`get_object` + `iter_chunks`, resuming with a `Range` header after a dropped stream) and sample as they are read (`format_handlers/point_streams.py`).
+-   Download with a `TransferConfig` (parallel ranged GETs) on a client whose `max_pool_connections` is at least its `max_concurrency` (`utils/s3_utils.py`): botocore pools 10 connections, and urllib3 discards the connection of each concurrent request beyond the pool and reconnects. Stream line-oriented inputs from S3 (`get_object` + `iter_chunks`, resuming with a `Range` header after a dropped stream) and sample as they are read (`format_handlers/point_streams.py`).
 -   Log a compute-tier environment variable when the orchestration sets one, but never branch on it; log each phase's duration (`utils/timing.py`).
 
 ## Pinning a Container's Dependencies
 
 Install a container's dependencies so that two builds of one commit ship the same code. `preview/3dThumbnail/container/Dockerfile` is the worked example:
 
--   Python packages come from a lock generated from `requirements.txt` with `uv pip compile --generate-hashes`, installed with `pip install --require-hashes`; `requirements.txt` holds only the direct dependencies, and the lock's header carries the command that regenerates it.
+-   Python packages come from the hashed `uv export` of the directory's `uv.lock` (direct dependencies are in `pyproject.toml`; the export's header carries the command that regenerates it), installed with `pip install --require-hashes --only-binary :all:`. The export is `requirements.txt`, or `requirements.lock` where the Dockerfile installs that name (CAD STEP agent, video SOP BOM, zip archive, coordinate transform, Potree and Isaac Lab training): the CI audit regenerates it from the lock and fails on a difference, so no second, hand-made source of versions exists.
+    -   A Lambda container image follows the same rule: the SYSTEM GenAI Blender image (`system/genAiMetadata/containers/blender/Dockerfile`) and media image (`system/genAiMetadata/containers/media/Dockerfile`) install their hashed `requirements.txt`, and the 3D render Lambda image (`preview/3dThumbnail/container/Dockerfile.lambda`) the hashed `lambdaImage/requirements.txt` (its own uv project, because it needs other versions than the Fargate image), with `--require-hashes --only-binary=:all:`. The Potree PDAL image installs `requirements.lock` into the interpreter its entrypoint runs; its conda build environment comes from `pdal-build.explicit.txt` and is outside the lock.
+    -   An image whose Python set is decided by an upstream repository's own requirements installs from one hashed lock per image, of the image's WHOLE installed set (the Image to 3D images, `genAi/imageTo3d/container/locks/<model>/`: `pyproject.toml`, `uv.lock`, the hashed exports `requirements.lock`, `requirements-build.lock` and `requirements-gpl.lock`, `frozen-set.txt`, `out-of-lock.json` and `upstream/*.recorded`). The set comes from a build of the image before the lock existed (`pip freeze --all`, kept as `frozen-set.txt`; for SAM 3D, whose development image no longer built, from uv's resolution at the `exclude-newer` cutoff in its `pyproject.toml`) and is written into `pyproject.toml` as `constraint-dependencies` by `locks/tools/sync_constraints.py`, so the lock reproduces the shipped versions and nothing moves unless `relock.md`'s "Move something on purpose" moves it. A dependency the image never runs is left out with an `override-dependencies` entry `"<name> ; sys_platform == 'never'"` (no platform matches it, so uv drops the package and everything only it needs) and a comment naming why it is unused, and the Dockerfile imports the modules a job runs at build time so leaving out a package the job needs fails the build: Stable3DGen leaves out gradio, which only the upstream demo `app.py` imports, and so installs pillow 13. One shared lock cannot do this: a shared file installed after upstream's own requirements moved numpy, pillow and scipy under images that compile extensions against them. The Dockerfile installs the build lock, then the main lock (`--require-hashes --no-deps`, torch from the explicit PyTorch index with `--extra-index-url`), then the GPL pair only when `ENABLE_GPL_MESH_REPAIR` is `true`; packages built from a pinned clone (torchmcubes, nvdiffrast, utils3d) are listed in `out-of-lock.json` and installed with `--no-deps --no-build-isolation`; a clone whose files carry no hash of their own (utils3d) also records `treeSha256` there, which the Dockerfile compares with the SHA-256 over the clone's tracked files; a prebuilt wheel (the TRELLIS.2 flash-attn wheel) is a `name @ <wheel URL>` line of the lock under the audit's allowed prefix, and the CUDA index of torch is per image (cu128, cu124 for TRELLIS.2, cu121 for SAM 3D). SAM 3D also locks its conda environment: `conda-explicit.txt` is upstream's `environments/default.yml` with `#sha256:<hex>` on every package line (micromamba 1.5.8 verifies it and refuses a mismatch; a line without one would install unchecked, so the Dockerfile fails on it), and kaolin, which PyPI does not carry, is NVIDIA's wheel checked by its SHA-256 (`wheelSha256` in `out-of-lock.json` instead of a commit). The shared `container/requirements.txt` and `vams_utils/requirements.txt` are gone; the container and benchmark test suites install the shared pipeline dependencies from the `imageto3d` group of `backendPipelines/ci/uv.lock` (`requirements-imageto3d.txt`, named in `ci/suite-settings.json`). Right after the upstream clone `locks/tools/check_upstream_requirements.py` compares the clone's requirements files (and SAM 3D's environment file) with the recorded copies, and after the last install `locks/tools/check_installed_set.py` plus `pip check` fail the build on any package that is missing, extra or at another version. Before any image is built, `locks/tools/check_resolvable.py` resolves each image's three exports together with the packages' real metadata (a hash-checked dry-run install, `uv pip install --dry-run --require-hashes` with the build lock as `--build-constraints`, for the image's Python, `x86_64-manylinux_2_35` and its PyTorch index; `uv pip compile` ignores `--hash` pins, so a source distribution the resolution builds, and the backend it is built with, would otherwise run unchecked), so an `override-dependencies` pin that a locked package's own requirements forbid, which `uv lock` accepts but `pip check` refuses, fails in CI (`container/tests/test_lock_exports_resolve.py`, marked `network`: an index that cannot be reached is retried once and then skips the image with uv's message, so only a conflict or another uv error fails). A package with a local version label (`torch==2.10.0+cu128`) is audited as its public release. `infra/test/pipelines/imageTo3dLocks.test.ts` holds each converted image to this; re-lock steps are in `genAi/imageTo3d/container/locks/tools/relock.md`.
+    -   A container built on a vendor base image that ships its own Python packages (the Isaac Lab image, `simulation/isaacLabTraining/container/`) is a uv project whose `pyproject.toml` holds the base image's frozen package set (`base-constraints.txt`, the `pip freeze` of the digest-pinned base image) as `constraint-dependencies`, so the hashed `requirements.lock` export never changes a package the base ships. Regenerate `base-constraints.txt`, then the `pyproject.toml` constraints, then `uv lock` and the export, whenever the base image digest moves. MoviePy 1.0.3 publishes no wheel, so the Dockerfile builds it from its hashed source archive (`--no-binary moviepy`) with `--no-build-isolation`: the build uses the setuptools the base image ships, which `base-constraints.txt` pins, instead of a build environment fetched from PyPI without hashes.
 -   npm tools come from a committed `package-lock.json`, installed with `npm ci`.
 -   A release tarball (Node.js) is downloaded at a fixed version and its SHA-256 is checked in the same `RUN`.
 -   Compilers and build tools stay in a builder stage; the runtime stage copies only the installed results, from the same digest-pinned base image.
@@ -181,6 +278,9 @@ Install a container's dependencies so that two builds of one commit ship the sam
     -   Debian packages are the exception to "the same code": the upgrade layer takes what Debian has published on the build day, so two builds of one commit can differ in Debian patch level, and the build log's `apt-get upgrade` lines list what moved.
     -   A deployed image takes later Debian updates only when the container directory changes and the build runs on a cold cache: `ecs.AssetImage.fromAsset` skips the build when the directory's asset hash is already in the CDK bootstrap ECR repository, and Docker reuses the cached upgrade layer, whose instruction and digest-pinned parent do not change and which comes before every `COPY`. To take new updates deliberately, move the digest, or rebuild with `--no-cache` after a change to the container directory.
 -   A package manager used only to install a tool is removed in the builder stage, in the `RUN` that used it, so the runtime image does not ship it: npm, npx and corepack arrive with the Node.js tarball and are deleted after `npm ci` installs `splat-transform`, because the pipeline runs only `node`. The same test file holds the Dockerfile to it.
+-   A conda environment comes from conda's explicit format (one package build per line with its SHA-256, `conda list --explicit --sha256`), created with `conda create --file`, which installs without a solve: `preview/pcPotreeViewer/container/pdal-build.explicit.txt`, whose header holds the command that regenerates it. `infra/test/pipelines/pipelineImageLocks.test.ts` holds the pip-locked and conda-locked images to their locks.
+-   Every base image is pinned by digest, whatever its registry (Docker Hub, `public.ecr.aws`, `nvcr.io`), and every `git clone` checks out a 40-hex `ARG` with `git checkout --detach`, verifies it with `test "$(git rev-parse HEAD)" = "${ARG}"` and records `VAMS_UPSTREAM_COMMIT`, in one instruction. `infra/test/pipelines/containerBuildSources.test.ts` (the build-pin guard) asserts the digest for every Dockerfile under `backendPipelines/` (each `FROM`, `COPY --from=<image>` and `ARG`-supplied base) save the exemptions it names with their reasons, the clone pin for the images it names, and that every download in the Image to 3D images is checked with `sha256sum -c` in the same instruction.
+-   HuggingFace repositories (Image to 3D) are pinned too: `genAi/imageTo3d/container/hfguard/hf_pins.py` maps every repository a model, a background-removal backend or an upstream library loads to a commit, and its guard holds `huggingface_hub`'s `hf_hub_download` and `snapshot_download` to those commits in the container process and, through the `sitecustomize` beside it that `run_upstream` puts first on `PYTHONPATH`, in every upstream process. A call with no revision or `main` gets the pin; a repository with no pin, or a request for another revision, is refused. The guard is what covers the loads VAMS does not write, such as a library fetching an encoder's configuration. A new model or backend adds its repositories, and the ones its library loads on its own, to that table; `tests/test_hf_pins.py` fails for a declared repository with no pin, and a run fails naming any other. `trust_remote_code` runs the pinned commit's code, so read a new commit's code files before moving its pin.
 
 ## Files a Model Input References
 
@@ -214,27 +314,183 @@ trimesh decodes model text (OBJ, MTL, ASCII STL, XYZ, glTF, a GLB's JSON chunk) 
 does not install it, as the 3D Basic Conversion's does not, such an input ends the run with `No module
 named 'charset_normalizer'`. The 3D Basic Conversion therefore reads that text as UTF-8 first, in
 `check_input_text` (`lambda.py`) before the reference fetch, and fails with a message saying the file could
-not be read rather than guessing another encoding (#910). The CAD/Mesh Metadata Extraction image does not
-install it either and applies the same check to mesh inputs, from its own `lambdaContainer/input_text.py`,
-after the download and before the mesh extractor runs, with the input's file name in the message (#1044).
-A new pipeline that loads model text through trimesh does the same. Read an image's lock file before
-assuming either behaviour for another pipeline.
+not be read rather than guessing another encoding (#910). The SYSTEM GenAI metadata pipeline's Blender
+image does not install it either, but there trimesh only adds the `sys_*` attributes it can measure
+(`meshAttributes.compute_trimesh_attributes`): a load that fails, non-UTF-8 text included, is a warning on
+the run and the attributes come from Blender's own import. A new pipeline that loads model text through
+trimesh and fails the run when the load fails does what the 3D Basic Conversion does. Read an image's lock
+file before assuming either behaviour for another pipeline.
 
-The two Lambda-container pipelines (3dBasic, CAD/mesh metadata extraction) log through
-`lambdaContainer/common/logger.py`, which is **not** in the `customLogging/logger.py` byte-identity set
-and redacts only `authorization`. A Lambda-container handler therefore checks `TaskToken` before it
-logs anything and never logs the event, as both handlers do
-(`tests/test_3dbasic_task_token_logging.py`, `tests/test_meshcad_task_token_logging.py`). The 3dBasic
-`.dockerignore` keeps `tests/`, the Poetry files and caches out of its `COPY . .`.
+The 3dBasic Lambda-container pipeline logs through `lambdaContainer/common/logger.py`, which is **not**
+in the `customLogging/logger.py` byte-identity set and redacts only `authorization`. Its handler
+therefore checks `TaskToken` before it logs anything and never logs the event
+(`tests/test_3dbasic_task_token_logging.py`). The 3dBasic
+`.dockerignore` keeps `tests/`, the lock and project files and caches out of its `COPY . .`.
+
+**3D Basic Conversion image: how a model is read and written.** `lambdaContainer/lambda.py` is the handler
+and does all Amazon S3 traffic; the parsing runs elsewhere:
+
+-   `requirements.txt` is the export of the image's lock **with hashes**, and the Dockerfile installs it with
+    `pip install --require-hashes`. The image is a uv project (`pyproject.toml`, `uv.lock`; the optional STEP
+    input is the `step` group, exported to `requirements-step.txt`): re-lock and re-export it as the developer
+    guide's "Add or change a dependency" section says (Managing Python Dependencies in `developer/setup.md`),
+    and bump the base image digest as the Dockerfile comment says. The lock covers Linux and macOS and CPython
+    3.12 to 3.14, so the hashed export installs on a developer machine too.
+    `tests/test_3dbasic_image_build_inputs.py` holds the two files, the hashes and the install flag together.
+-   `size_check.py` refuses an input before it is downloaded. The handler reads the size with `HeadObject` at
+    the launch version and compares it with a limit derived from `AWS_LAMBDA_FUNCTION_MEMORY_SIZE` and the
+    free space of `/tmp`, using a per-format expansion factor (`MEMORY_EXPANSION_FACTORS`). The factors are the
+    peak resident memory of a load and export divided by the input size, measured with the installed
+    trimesh and numpy; re-measure them when either moves a major version (the module docstring lists the
+    method and the figures). The same limit, less the input, bounds the files that carry geometry (buffers,
+    material libraries). Texture images are budgeted apart, by decoded pixels (`texture_budget_bytes`,
+    `TEXTURE_MEMORY_FACTOR`; `referenced_files.decoded_image_bytes` reads the header only), because an image's
+    memory follows its pixels and not its file size. A reference left out for size is collected in
+    `FetchReport.skipped_for_size`, and `lambda.incomplete_message` puts it in the run's completion message
+    (the handler's `body`), so a run never reports plain success with fewer textures.
+-   `conversion_worker.py` loads and exports the model in a child process started by `run_worker`: scrubbed
+    environment (`worker_environment`: no `AWS_*`, `HOME=/tmp`), `RLIMIT_AS` set to the function memory plus
+    `ADDRESS_SPACE_OVERHEAD_BYTES` (OpenBLAS reserves about 1.5 GB of address space at start, so a limit at the
+    function memory alone refuses inputs the size check allows), and a wall-clock limit from
+    `context.get_remaining_time_in_millis()` less `WORKER_RESERVE_SECONDS`. The worker imports neither boto3 nor
+    trimesh at module level and creates no AWS client. A format added to the handler is parsed in
+    `convert_model`, never in `lambda.py`. An OBJ output gets its materials renamed `material_<n>` first
+    (`rename_materials`), because trimesh 5 writes a texture file and the `newmtl` line from the material's own
+    name, which a glTF leaves free text (`/`, `:`, `..` broke the export); GLB and glTF outputs keep the names.
+    A non-user worker failure logs the child's traceback from `worker.stderr` and the run's error is a generic
+    message (the detail stays in the log); the work folder's path is stripped from every reported message. The
+    worker is a fresh interpreter per run (about 0.4 s of start and imports); do not fork it from the handler,
+    which would hand it the function's credentials in memory.
+    Hardening the parent keeps (each has a test in `tests/test_3dbasic_worker_hardening.py`): `lambda.py` calls
+    `prctl(PR_SET_DUMPABLE, 0)` at import so the child cannot read `/proc/<ppid>/environ` or attach to it;
+    `exported_files` uploads only regular files with one name (`os.lstat`, `S_ISREG`, `st_nlink == 1`) and fails
+    the run on anything else; `reap_stray_processes` (Lambda only) kills every other process of the user that
+    started after the function process, so nothing outlives the worker; `conversion_worker.apply_limits` fails
+    the job when `RLIMIT_AS`, `RLIMIT_FSIZE` (`size_check.file_size_limit_bytes`) or `RLIMIT_CORE` cannot be
+    set; the input is read with `IfMatch` (the ETag the size check read) or its pinned version, and its size is
+    compared with that check; `remove_work_dir` removes the work folder or fails the run.
+    Residual exposure: the child shares the user and the network namespace of the function, so it can reach
+    any network the function reaches, including the Lambda runtime API (a fixed loopback address, which does
+    not return credentials). Process isolation here cannot close that without extra capabilities.
+-   `scene_limits.py`, `archive_guard.py` and `xml_guard.py` are vendored from the 3D thumbnail container
+    (`preview/3dThumbnail/container/preview_pipeline/`), because a build context holds only its own directory.
+    `tests/test_3dbasic_vendored_guards.py` compares each with its canonical file apart from the import lines; a
+    fix goes into both.
+-   Handler-flow tests replace `run_worker` with `tests/inprocess_worker.py`, which runs `convert_model` with a
+    stubbed trimesh. The real worker is covered by `tests/test_3dbasic_worker_process.py` and the real
+    conversions; the built image by the golden suite below.
+-   `tests/test_3dbasic_golden_round_trip.py` converts a generated fixture of every accepted input format to every
+    written output format with the built image under the Lambda runtime interface emulator, against moto for
+    Amazon S3. `tests/golden/run_golden.sh` builds the image and runs it (the `conversion-3dbasic-golden` job in
+    `ci.yml` does the same); `GOLDEN_DUMP_DIR` writes the outputs, so two images compare byte for byte. A format
+    added to `SUPPORTED_INPUT_FORMATS` or `SUPPORTED_OUTPUT_FORMATS` needs its fixture or column there.
+-   Formats beyond what trimesh reads and writes by itself are in `model_formats.py` (load and export, called by
+    `convert_model`) and `usd_io.py` (OpenUSD on `usd-core`, imported only when a USD file is read or written, so the
+    worker's other runs do not pay for it). Every XML document (a DAE file, the parts of a 3MF) goes through
+    `xml_guard`'s hardened parser (`model_formats.check_xml_safe`, a streaming parse that builds no tree) and a 3MF
+    package through `archive_guard.check_archive` before a loader reads them. A USD file's layer references are walked
+    by `usd_io.confine_dependencies` before the stage opens (relative, inside the input's directory, among the fetched
+    files, at most `MAX_LAYERS` layers and `MAX_DEPTH` deep); a layer that fails the walk fails the run, a texture
+    that fails it is left out and logged. A scene read from USD is bounded with `SceneLimit` and fails, rather than
+    truncates, when it expands past it. The OpenUSD validators (`UsdValidation`, since `ComplianceChecker` is not in
+    the `usd-core` wheel) run over every written USD file in `tests/test_3dbasic_usd_and_guards.py`; a new USD
+    attribute type that the validators reject is a test failure, as `varname` as `token` was.
+-   Units and up axis are `units_axes.py` (pure functions, no model library): `Options.from_config` reads the four
+    optional input-configuration keys (`sourceUnits`, `targetUnits`, `sourceUpAxis`, `targetUpAxis`; a missing or
+    empty value is the default), `validate_request` refuses an illegal combination before the download, and `plan`
+    returns the scale, rotation and what the output declares (`worker` applies it with `apply_transform` and writes
+    it into the USD stage, the DAE `<unit>` and `<up_axis>`, or the 3MF `unit` attribute). glTF is metres and Y up and
+    3MF is Z up whatever is asked. The values and defaults are the template enums; `tests/test_vams_schema_bundle.py`
+    reads them out of `units_axes.py` and compares. The default options must not change an existing conversion.
+-   The references of USD layers and packages, COLLADA documents and FBX files are read by
+    `reference_collectors.py`, vendored definition by definition from the thumbnail's `dependencies.py`
+    (`tests/test_3dbasic_reference_collectors.py` compares each with its canonical source; a fix goes into both).
+    They run in the worker child as a `mode: scan` job: `referenced_files.fetch_referenced_files` takes a `scan`
+    callable, and `lambda.py` passes one that batches every queued file of a scanned format into one child run, so
+    no USD or XML parse happens in the process that holds the credentials. For those formats nothing is required:
+    a reference that cannot be used is recorded in `FetchReport.skipped_entries` with its kind, and the worker
+    (`usd_io.confine_dependencies`) removes every asset path of a loose layer that is not a fetched local file
+    with `UsdUtils.ModifyAssetPaths` before the stage opens, which is what makes skipping safe. A `.usdz` cannot
+    be edited, so an unsafe layer path in one still fails. REFERENCE_HANDLING and MISSING_REFERENCES are parsed
+    by `units_axes.Options` with the unit options; `validate_request` refuses package without `.usdz`,
+    convert-linked without a USD layer input and `.usdc`/`.usda` output, and either with a unit or axis
+    change. `incomplete_result.py` writes `conversion-incomplete.json` (the shape and caps of
+    `preview-incomplete.json`) to the manifest's `outputs.results` prefix and builds the completion message
+    and the MISSING_REFERENCES fail refusal.
+-   FBX is read by the Assimp command-line tool (`/opt/assimp/bin/assimp`), which the Dockerfile's
+    `assimp-builder` stage compiles on the same base image digest from a shallow clone of the release tag,
+    failing unless `git rev-parse HEAD` is the pinned `ASSIMP_COMMIT` (Assimp publishes no prebuilt Linux tool
+    and no source archive of its own; GitHub's generated tag archives are not byte-stable, so pin a commit,
+    never an archive hash; `ASSIMP_REPO` is the mirror override; the tool also needs the assbin and assxml
+    exporters to link). Before it runs, `model_formats.check_fbx_scene` sizes the scene with `fbx_scene.py`
+    (vendored byte for byte from the thumbnail's `format_handlers/fbx_scene.py`, drift-tested in
+    `tests/test_3dbasic_vendored_guards.py`) against `SceneLimit` and `MAX_FBX_NESTING_DEPTH`.
+    `model_formats._load_fbx` runs it from the worker child, so it inherits the child's limits and scrubbed
+    environment, converts to GLB in a folder beside the input and loads that through the `ConfinedResolver`;
+    the unit comes from the file's `UnitScaleFactor` (`fbx_meters_per_unit`), Assimp applies the up axis.
+-   COLLADA and USD scenes are sized from the file before their loader expands them
+    (`lambdaContainer/expansion_bounds.py`, container-only). `model_formats.check_collada_scene` counts the
+    nodes, vertices and triangles `trimesh` places for `instance_node` and nested `node` elements (one node and
+    one mesh for each primitive element of each geometry placed), from the
+    hardened XML parse and a memoised count over the node graph, and refuses a scene over the bound or one
+    that places a node inside itself. `usd_io.read_usd` counts the prims `Usd.Stage.Open` composes from the
+    layers' prim specs and arcs (references, payloads, inherits, specializes, sublayers, variants; an
+    instanceable prim counts once, its shared content once per prototype) before it opens the stage, and
+    refuses a scene over the bound or one whose prim composes itself. Both use
+    `expansion_bounds.max_scene_nodes(memory)` (1,000,000 on the 10,240 MB function, in proportion above
+    that, from the same memory input as the input size limits), the value of `scene_limits.MAX_SCENE_NODES`;
+    the job carries it as `max_scene_nodes` and the conversion passes it as `SceneLimit(max_nodes=...)`.
+    `read_usd` also takes a `deadline` (a share, `model_formats.USD_READ_TIME_SHARE`, of the job's
+    `tool_timeout_seconds`) checked for every prim of the walk. A refusal names nodes or prims, not memory. `model_formats.apply_plan` transforms a scene through
+    `_apply_scene_transform` (trimesh's `Scene.apply_transform` rebuilds its graph cache per node).
+-   STEP is opt-in: `ENABLE_STEP_INPUT` (build argument and environment variable, from
+    `app.pipelines.useConversion3dBasic.enableStepInput`) installs `requirements-step.txt` (the export of the
+    lock's `step` group). `lambda.py` refuses a STEP run before any S3 call when the variable is
+    not `true`. `step_limits.py` is the thumbnail CAD handler's placement count, vendored with a drift test in
+    `tests/test_3dbasic_step_input.py`. cascadio writes metres and keeps Z up. `run_golden.sh` with
+    `GOLDEN_STEP=1` builds and tests the STEP image and asserts the default image holds no Open CASCADE files.
+-   `model_formats.prune_for_output` removes curves (kept for glTF/GLB only) and points beside triangles (for
+    the triangle-only outputs) before an export: a STEP file's edges and annotations load that way.
+-   The image has no SciPy, and trimesh falls back to O(vertices x faces) loops for some work without it,
+    above all `Trimesh.vertex_normals`. Outputs that always write normals (USD, COLLADA) take them from
+    `vertex_normals.angle_weighted_vertex_normals` (NumPy, the same weighting); do not read
+    `mesh.vertex_normals` on the conversion path, and do not fill the normal cache for OBJ/PLY/glTF, whose
+    exporters write normals only when cached. `tests/test_3dbasic_no_scipy.py` converts a 163,842-vertex mesh
+    to every output in a child with SciPy blocked, under a time bound; this suite's CI environment is built
+    from `requirements.txt` and has no SciPy either.
+-   A loose USD output's companions are written beside the layer, and every reference a loose layer holds is
+    written with the path the file will have once the write-back inserts the run's output path extension
+    (the manifest's `outputTarget.fileBaseExecutionPathExtension`) before each file's own name
+    (`usd_io.placed_reference`, used by `write_usd` and `convert_linked` as they write). Never reopen a
+    written layer to fix its paths afterwards: a large layer loaded a second time under the worker's
+    address-space limit crashes the run (rule 7). `normalize_output_path_extension` and
+    `apply_output_path_extension` in `usd_io.py` are vendored from
+    `backend/backend/common/workflows/outputPathExtension.py` (drift test in
+    `tests/test_3dbasic_output_prefix.py`). `usd_io.dependency_graph` (convert-linked) follows composition
+    arcs, value clips and asset-typed attributes only, never layer or prim metadata such as a component's
+    `assetInfo` identifier.
+-   `size_check.OUTPUT_EXPANSION_FACTORS` (by output, then input) applies instead of `MEMORY_EXPANSION_FACTORS`
+    where an output needs clearly more memory per input byte (USD and COLLADA). Each entry is the pair's
+    measured peak per input byte times 1.26, the margin the input factors keep. Measure in the built image (no
+    SciPy), and keep the peak at the limit under about 85 percent of the function memory: a 330 MB STL admitted
+    for USDA peaked at 5,307 of 5,308 MB before the table existed. The function runs at 10,240 MB
+    (`CONVERSION_MEMORY_SIZE_MB` in `conversion3dBasicFunctions.ts`, not the shared `LAMBDA_MEMORY_SIZE`); the
+    factors are per input byte, so they hold at any memory, but check a changed memory size with the
+    worker's own limits (`RLIMIT_AS` = memory + 2 GiB) and keep `CONVERSION_EPHEMERAL_STORAGE` above every
+    memory limit (the disk check divides free `/tmp` by 4.5). The refusal names the output format. A format
+    added to the handler needs its input factor and the pairs that need more.
+-   Tests that convert real files (`test_3dbasic_new_formats.py`, `test_3dbasic_units_axes.py`,
+    `test_3dbasic_usd_and_guards.py`) need real trimesh and usd-core, so `tests/conftest.py` imports them before the
+    modules that stub `trimesh` in `sys.modules` are collected.
 
 VAMS reads a Lambda step's log group only for lines that contain the workflow execution id, so a line
-that names no run path (a referenced-file warning, for one) is missing from the run's log in VAMS. Both
-Lambda-container handlers therefore put the body's `workflowExecutionId` on every line with
+that names no run path (a referenced-file warning, for one) is missing from the run's log in VAMS. The
+3dBasic handler therefore puts the body's `workflowExecutionId` on every line with
 `logger.append_keys` after the task-token check, and remove it with `remove_keys` first thing in each
 invocation, because a reused execution environment keeps the logger's keys
-(`tests/test_3dbasic_execution_id_logging.py`, `tests/test_cadmesh_execution_id_logging.py`). A module
+(`tests/test_3dbasic_execution_id_logging.py`). A module
 that logs on the handler's behalf creates its logger as a Powertools child of the handler's service
-(`safeLogger(service=<handler's service>, child=True)`, as the CAD/mesh `metadata_extractors` do), so its
+(`safeLogger(service=<handler's service>, child=True)`), so its
 lines go through the handler's formatter and carry the same keys; a logger with a service of its own
 does not.
 
@@ -315,6 +571,86 @@ that pipeline's `consolidated_handler.py` and `openPipeline.py` takes its `error
 limit, and converts a non-string with `str()`. `tests/test_rapidpipeline_eks_task_failure_bounds.py`
 holds every call to that form with a syntax-tree guard; it is durable, not temporary.
 
+**3D Basic Conversion image: the AWS Batch tier (#1732).** One image source builds two targets
+(`docker build --target lambda|batch`; no `--target` builds `lambda`, the last stage, which is the function image
+unchanged). Everything up to the `base-with-code` stage is shared (glibc, Assimp binary, locked wheels, the
+`ENABLE_STEP_INPUT` argument, the conversion code); the `batch` target adds `USER 10001:10001` and
+`ENTRYPOINT ["python", "-u", "batch_entry.py"]`, because a Batch job definition overrides a command and not an
+entrypoint. The conversion is one function, `convert(data)` in `lambda.py`, which `lambda_handler` calls after the
+envelope checks and `batch_entry.py` calls through `conversion_service.load_implementation()` (`lambda` is a
+keyword, so no module imports that file by name). Do not copy conversion logic into the entry points.
+
+-   **Where the limits come from.** `size_check.memory_limit_bytes` reads `VAMS_TASK_MEMORY_MIB` on a Batch task and
+    `AWS_LAMBDA_FUNCTION_MEMORY_SIZE` on Lambda; `size_check.compute_tier` names the tier. The Batch job sizes are
+    `size_check.BATCH_TASK_SIZES` ((4 vCPU, 30 GiB), (8, 60), (16, 120)); the launcher's `computeTier.JOB_SIZES` and the
+    CDK construct's ladder, both added with the infrastructure change, must equal it. The attempt's
+    time comes from `VAMS_ATTEMPT_DEADLINE` (epoch seconds) or `VAMS_ATTEMPT_SECONDS`
+    (`conversion_service.attempt_deadline_epoch`, four hours by default). The scene triangle budget
+    (`size_check.triangle_budget`, passed to the worker as `job["max_triangles"]`) is the constant 30 million on Lambda
+    and `(0.9 x task memory - 300 MiB) / 270 bytes` on a Batch task (measured 266 to 279 bytes per triangle, USD to GLB),
+    divided by the output's factor in `size_check.SCENE_TRIANGLE_FACTOR_BY_OUTPUT` (STL 1.45), never below 30 million. The vendored `scene_limits.py` is unchanged: the callers pass the budget in.
+-   **Named results instead of errors.** The state machine sends `allowEscalation: true` on the Lambda attempt of a
+    deployment with the tier. Then `convert()` returns `{"escalate": true, "reason": "size" | "memory" | "time", ...}`
+    (`conversion_service.escalation_result`) for an input over the function's limits, a worker ended by SIGKILL
+    (`WorkerKilledForMemory`), a worker out of time (`WorkerOutOfTime`) and a referenced file over the limits; the
+    result carries the input's size, the size check's limit for each Batch job size and the memory a retry must
+    exceed, so the launcher's `computeTier.choose_job_size` picks a size without holding any factor. An OPTIONAL
+    referenced file the function's limits leave out (a large texture) also escalates when the flag is set, so the
+    Batch run can include it; the job is sized from the input plus the declared (`HeadObject`) sizes of every
+    referenced file found, fetched or not (`FetchReport.declared_bytes`), so the larger run does not skip it again.
+    Without the flag the run completes as an incomplete conversion, as before. A 3MF whose declared uncompressed size
+    (`size_check.check_uncompressed_size`, after the download and before any parse) is over the function's limit
+    escalates the same way, with `inputBytes` the declared uncompressed size and the per-uncompressed-byte limits
+    of each job size (`size_check.uncompressed_limits_by_task_memory`), but only when the largest job size admits
+    it; otherwise it stays the refusal. Scene-expansion refusals (the COLLADA placement pre-count, the USD arc
+    count before `Stage.Open`, the USD walk's node bound and deadline, `expansion_bounds.py`) never escalate:
+    they bound the scene's structure, not the memory a larger task adds. On a Batch task the node bound and the
+    3MF limit follow `VAMS_TASK_MEMORY_MIB` through `size_check.memory_limit_bytes()`, the COLLADA pre-count and
+    the USD walk take the task's triangle budget, and the USD walk's deadline is 75 percent of the attempt's
+    worker time. Without the flag
+    (a deployment without the tier, a direct invocation, the Batch task itself) the same conditions raise the errors
+    they always raised, with the same text. A format limit no memory lifts (`conversion_service.check_format_limit`: a PLY over
+    4 GiB, whose loader keeps a 32-bit size) is refused before any download on both tiers and never escalated.
+-   **Writer and reader bounds, both tiers.** `usd_io.check_array_bounds` runs before `write_usd` creates a stage:
+    a `.usda` array whose text reaches 2 GB is refused (usd-core's text writer drops, without an error, any one array
+    whose text is 2^31 bytes or more; measured whole at 2,146,875,055 bytes and dropped at 2,175,000,055, so the limit
+    is the text size and not an entry count: ints are counted by their digits, a vec3f at 40 bytes, a vec2f at 27), and
+    a `.usdc` or `.usdz` array over 0x7E000000 bytes (the
+    LZ4 block limit) is refused because the crate would write and then fail at read. convert-linked to `.usda` applies
+    the same text bound to each layer it will export (`check_layer_array_text`: ints counted by digits, other types
+    estimated per entry, the message says "estimated"; the first `LAYER_SAMPLES_CHECKED` time samples of each
+    attribute are read; a layer that cannot be opened is refused by name), before any file is written. The worker turns a crate's
+    decompression failure into a `ValueError` saying the file could not be read (`conversion_worker.translate_error`).
+-   **Worker environment.** `conversion_service.is_scrubbed` lists what the child never receives (`AWS_*`, `ECS_*`,
+    `VAMS_*`, including `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI` and `ECS_CONTAINER_METADATA_URI*`, which on Fargate
+    address the job role's credentials); `worker_environment` applies it on top of the passthrough list.
+-   **Run document.** `conversion-run.json` (`vams.conversion3dBasic.run/v1`: tier, task memory and vCPU, seconds per
+    phase, and for a continued run its reason) is written under the run's results folder only when the request carries
+    `allowEscalation` (a deployment with the tier) or the run is on Batch, so a deployment without the tier writes
+    nothing new. It also carries `peakWorkerMemoryMiB`, the largest peak resident memory a conversion worker reported (measured; `requiredMemoryMiB` is the size check's estimate). A failed Batch run also writes it, with `failed: true` and the error line (`pipelineEnd` reads that line to tell the workflow why a job failed, dropping the exception type of user-facing errors, and summarises the job's status reason and exit code when there is none), then fails as before; a
+    failed Lambda run writes none (its error is in the workflow).
+-   **Launcher.** `conversion/3dBasic/lambda/` holds the callback form's Lambdas, deployed only with
+    `useConversion3dBasic.batchTier.enabled`: `vamsExecuteConversion3dBasicPipeline` (what the workflow calls, in
+    place of the converter), `openPipeline` (starts the state machine, registers its log and the converter's, and passes the
+    pipeline execution id to the converter, which logs it beside the workflow execution id), `selectJobSize`
+    and `constructPipeline` (the tier selector, and the job's `VAMS_CONVERSION_EVENT` and the container log
+    source, registered under the Batch state the run is routed to),
+    `pipelineEnd` (the only function that answers the workflow's task token), the selector module `computeTier`, and the
+    vendored `manifestHelper` and `customLogging`. The builders are in
+    `infra/lib/nestedStacks/pipelines/conversion/3dBasic/lambdaBuilder/conversion3dBasicLauncherFunctions.ts`, each with
+    its own `states:SendTaskFailure` grant (`infra/test/pipelines/taskTokenFailureGrants.test.ts`). The container's
+    contract with them: the converter never receives the workflow's task token, the Batch task gets only locations in
+    `VAMS_CONVERSION_EVENT`, and the job role has no `states:` permission. The job definition sets no ECS init
+    process: `batch_entry.py` is the task's PID 1, so the descendants reparented to it are reaped (`reap_orphans`),
+    and it makes itself non-dumpable before the worker starts (`harden_process`), so a worker child of the same user
+    cannot read its environment -- the task's credential endpoint -- through `/proc/1/environ`. It sets
+    `AWS_REGION` / `AWS_DEFAULT_REGION` explicitly (the S3 clients read the Region at import). The job
+    ladder (4/30, 8/60, 16/120) is one list in `size_check.BATCH_TASK_SIZES`, `computeTier.JOB_SIZES` and
+    `CONVERSION_3D_BASIC_BATCH_TIER_JOB_SIZES` in `infra/config/config.ts`; tests compare them.
+-   **Tests.** `tests/test_3dbasic_batch_tier.py` (unit), and against the built image `tests/golden/run_golden.sh`
+    (Lambda) and `GOLDEN_TARGET=batch tests/golden/run_golden.sh` (the same 176 cells, one container run each, plus
+    `tests/test_3dbasic_hostile_inputs_golden.py` on both).
+
 **On the SUCCESS path, report the outcome and not the job's output.** A `SendTaskSuccess` output and the
 lambda's own return value both land in the execution record, which is durable and readable by anyone who
 can read the execution — and on a run that worked, a third-party tool's stdout has no diagnostic value
@@ -367,34 +703,56 @@ file, so a change made across the deployable four does not reach it.
 
 ## `assetId` Threading
 
-**`assetId` is a workflow state variable — thread it, don't derive it.** The task body does not carry the `assetId`. The `vamsExecute` lambda resolves it from the manifest (`inputManifestS3Location`) with `manifestHelper.resolve_pipeline_inputs(data, s3_client)` (`resolved['assetId']`) and forwards it to `constructPipeline`, which includes it in the pipeline definition; the container uses it directly. Never attempt to reverse-engineer the asset ID from S3 path segments.
+**`assetId` is a workflow state variable — thread it, don't derive it.** The task body does not carry the `assetId`. The `vamsExecute` lambda resolves it from the manifest (`inputManifestS3Location`) with `manifestHelper.resolve_pipeline_inputs(data, s3_client)` (`resolved['assetId']`) and forwards it to `constructPipeline`, which includes it in the pipeline definition; the container uses it directly. Never attempt to reverse-engineer the asset ID, or the input's place in its asset, from S3 path segments.
 
-An input's S3 key does not always contain the asset ID: an asset created on an existing bucket folder (`bucketExistingKey`) keeps that folder as its root, and from the second step of a workflow on, an input can be a file an earlier step wrote, keyed under the run's output folder. A container that searches the key for the `assetId` must allow for a key that does not contain it (`list.index` raises `ValueError`); for such a key the search returns `""` and the output is written at the top of the output folder. To keep the subfolder, take it from the input file's path within its asset, which is that file's manifest `relativePath` (with a leading `/`). In a `vamsExecute` lambda it is `resolved['inputFiles'][0]['relativePath']`, which `manifestHelper.resolved_file_key(resolved)` returns normalized (`/` when the run has no input file).
+**Where an input sits in its asset comes from the manifest, never from the key.** An input's S3 key does not always contain the asset ID: an asset created on an existing bucket folder (`bucketExistingKey`) keeps that folder as its root, a bucket's `baseAssetsPrefix` sits in front of the asset ID, and from the second step of a workflow on an input can be a file an earlier step wrote, keyed under the run's output folder in the run bucket. Each manifest input entry carries what a pipeline needs instead:
 
-To compute the relative subdirectory in container code using the explicit `assetId`:
+| Entry field       | What it is                                                                     | Use it for                                                                                                                                                                                                                                                                                            |
+| ----------------- | ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `relativePath`    | the file's path within its asset, with a leading `/` (`/` for the whole asset) | the output subfolder: the folder of `relativePath` without its first `/` (`/scans/a/pump.e57` gives `scans/a/`, `//pump.e57` gives `/`)                                                                                                                                                               |
+| `assetRootS3Key`  | the asset's root folder (its stored `assetLocation.Key`)                       | resolving a path the run names relative to the asset root, and confining what the input references                                                                                                                                                                                                    |
+| `assetRootBucket` | the bucket `assetRootS3Key` is in                                              | the bucket to join with `assetRootS3Key`. An entry an earlier step's output shadows is read from the run bucket (`bucket`) while its root stays in the asset bucket, so never join `bucket` with `assetRootS3Key`; an entry written before the field has none, and `bucket` is then the root's bucket |
+| `key`             | the exact object                                                               | the file a run reads when it is not asset-level                                                                                                                                                                                                                                                       |
 
-```python
-# assetId comes from the pipeline definition (threaded from workflow state)
-input_parts = stage_input.objectKey.split("/")
-relative_subdir = ("/".join(input_parts[input_parts.index(assetId) + 1:-1])
-                   if assetId and assetId in input_parts else "")  # "" at the asset root or for a key without the asset ID
+Carry the first entry's values the way `inputVersionId` is carried, as `inputRelativePath`, `inputAssetRootS3Key` and `inputAssetRootBucket`:
+
+```
+manifest inputFiles[0].relativePath / assetRootS3Key / assetRootBucket
+  → vamsExecute: copied from resolved['inputFiles'][0] into the openPipeline message ("" without a manifest entry)
+    → openPipeline: event.get("inputRelativePath", "") (and the other two) on the state machine input
+      → constructPipeline: on the container definition, or, for a strict-dataclass image, as
+        "inputAsset": {"relativePath", "assetRootS3Key", "assetRootBucket"} in the second Batch command
+        element (see "Input Version Threading"); a state machine whose task payload names its fields
+        names them too, with a "" default (RapidPipeline EKS)
+        → container: relative subfolder from relativePath; key derivation only when it is absent
 ```
 
-**A chained step's input is not under the asset.** A later workflow step receives the prior step's outputs
-(item 11 below), whose keys follow `pipelines/{pipelineId}/{jobName}/output/{executionId}/files/{relative}/{filename}`
-and carry no `assetId`, so `input_parts.index(assetId)` raises on them. When the `assetId` is absent, take
-the relative subdirectory from the segments between `output/{executionId}/files/` and the filename, and
-still refuse a key that is neither shape rather than guessing. Image to 3D's `export.compute_relative_subdir`
-does both (`container/tests/test_output_paths.py`); its two-step workflow failed in the container on exactly
-this before the fallback existed, with the Lambda and the mesh selection already fixed for chaining.
+**The asset-ID search is the fallback for a launch without them** (a payload without a manifest, or an event from an older Lambda during an upgrade):
 
-**Pipeline state threading pattern** (applies to all pipelines, not just preview):
+```python
+# relative_path is the definition's inputRelativePath ("" when the launch named none)
+# Only the first "/" is dropped: "//pump.e57" is its own file in the empty-named folder "/", not "/pump.e57".
+relative = relative_path or ""
+relative = (relative[1:] if relative.startswith("/") else relative).rstrip("/")
+if relative:
+    relative_subdir = relative.rsplit("/", 1)[0] + "/" if "/" in relative else ""
+else:
+    input_parts = stage_input.objectKey.split("/")
+    relative_subdir = ("".join(part + "/" for part in input_parts[input_parts.index(assetId) + 1:-1])
+                       if assetId and assetId in input_parts else "")  # "" at the asset root or for a key without the asset ID
+# relative_subdir is "" or ends in "/" ("scans/a/", "/" for "//pump.e57", "a//" for "/a//pump.e57");
+# append it and the file name to the output folder as they are: f"{output_dir}{relative_subdir}{name}"
+```
+
+The fallback must allow for a key that does not contain the asset ID (`list.index` raises `ValueError`). A chained step's key follows `pipelines/{pipelineId}/{jobName}/output/{executionId}/files/{relative}/{filename}` and carries no `assetId`; a fallback may take the subdirectory from the segments between `output/{executionId}/files/` and the filename, and refuses a key that is neither shape rather than guessing (Image to 3D's `export.compute_relative_subdir`, CAD STEP's `cad_step_naming.relative_subdir_of`). `backendPipelines/tests/test_pipeline_input_asset_location.py` calls each hop of every pipeline listed there with stub events (every `boto3.client` it creates is a stub) and checks the Cosmos containers' subfolder; add a pipeline that keeps the input's subfolder to its `MANIFEST_PATH_PIPELINES`, and the suite that pins its container's use of the values to `PER_PIPELINE_SUITES`.
+
+**`assetId` still travels** for asset identity (metadata lookups, output naming, the arity-`none` fallback):
 
 ```
 Workflow manifest (inputManifestS3Location: assetId, inputFiles, paths, ...)
   → vamsExecute lambda: resolve assetId from the manifest, include in messagePayload
     → constructPipeline lambda: read assetId from event, include in definition dict
-      → Container: read assetId from PipelineDefinition, use for relative path computation
+      → Container: read assetId from PipelineDefinition
 ```
 
 ## Input Version Threading
@@ -419,6 +777,9 @@ manifest inputFiles[].versionId
         → container: VersionId on every read of the input file
 ```
 
+The SYSTEM GenAI metadata pipeline carries the same value under the manifest entry's own name, `versionId`,
+at every hop (`MANIFEST_NAMED_VERSION_PIPELINES` in `backendPipelines/tests/test_pipeline_input_versions.py`).
+
 -   **Every read of the input file sends it**: the download (`ExtraArgs={"VersionId": v}` for
     `download_file`/`download_fileobj`), `head_object` and size checks, streamed `get_object` reads and
     their `Range` resumes, and existence checks. An AWS CLI container uses
@@ -431,8 +792,8 @@ manifest inputFiles[].versionId
     `constructPipeline` can run while the state machine still submits the old job definition, and every
     launch carries a version (the selected one or the one current at launch). An image that reads its
     definition with `.get` ignores an extra key, so the version may sit in the definition. An image that
-    parses it into plain dataclasses (3dThumbnail, pcPotreeViewer PDAL/Potree, coordinateTransform,
-    metadata3dLabeling: `StageInput(**inputFile)`, `PipelineDefinition(**params)`) rejects ANY unknown
+    parses it into plain dataclasses (3dThumbnail, pcPotreeViewer PDAL/Potree, coordinateTransform:
+    `StageInput(**inputFile)`, `PipelineDefinition(**params)`) rejects ANY unknown
     key at any level, so `constructPipeline` keeps the definition byte-identical to the one written
     before the field and returns the version as a second command element,
     `{"inputVersions": {"<first stage type>": "<version id>"}}` (`definition_command`). Those images
@@ -443,6 +804,15 @@ manifest inputFiles[].versionId
     development image's parsing (`backendPipelines/tests/fixtures/pre994/`, blob ids pinned in
     `test_pipeline_input_version_upgrade_window.py`, which also fails a new `StageInput.versionId`
     image that is not listed).
+-   **Another launch value for a strict-dataclass image goes in that same second element**, never in
+    the definition, and the element then always carries `inputVersions` (`{}` without a version): an
+    image built since the field passes the element through `apply_input_versions`, which refuses a
+    document without that key and ignores any other. 3dThumbnail carries its execution results folder
+    this way, `{"inputVersions": {...}, "outputResults": {"bucketName", "objectDir"}}`, read by
+    `objects.results_location`; an older image ignores it and an older Lambda's command names none.
+    `preview/3dThumbnail/lambda/tests/test_thumbnail_results_location.py` feeds the new command to
+    both older images (`fixtures/pre994/` and `fixtures/pre1415/`, the latter the image's `objects.py`
+    at development 8cddbe3f6, blob id pinned there).
 -   **A version deleted after launch fails the run** naming the file and the version (`NoSuchVersion`/`NoSuchKey`,
     or a bare 404 or 405 on a HEAD); any other error keeps its own message. Never fall back to the current object.
 -   **Only the selected input.** Files the input references (glTF buffers, OBJ materials, splat chunks, USD
@@ -455,7 +825,11 @@ manifest inputFiles[].versionId
     every version of the copy on success and on failure (the ECS task's `ResultPath` keeps that field
     in the state), and the bucket's lifecycle rule for the prefix (`Config.MODELOPS_STAGED_INPUT_PREFIX`)
     expires a copy a crashed run leaves. A current-version or no-version run reads the original object
-    and makes no extra call.
+    and makes no extra call, except a single-file asset's object (`inputAssetRootS3Key` without a trailing
+    `/`, equal to the input key, in the input's bucket: `single_file_asset_object`), which is always read
+    from that copy, so the folder the image is given holds that file only and not the other keys of the
+    object's own folder. The image therefore reads none of the file's companion files from a copy
+    (`documentation/docusaurus-site/docs/pipelines/model-ops.md` says so).
 -   **IAM.** S3 authorizes a read that names a version as `s3:GetObjectVersion`. A container, job or pod
     role built from explicit statements over `getS3AssetBucketRecords()` grants it beside `s3:GetObject`
     (`infra/test/pipelines/pipelineInputVersionGrants.test.ts`); a Lambda granted through
@@ -507,6 +881,16 @@ The registration custom resource re-fires only when the bundle changes: `schemaH
     placeholder for token values — the resolved value still reaches CloudFormation via the
     `resourceOverrides` / `idOverrides` properties, which detect a real retarget themselves. Test:
     `infra/test/pipelines/vamsSchemaRegistrationHash.test.ts`.
+-   **`executionConfigOverrides` is optional and additive.** A deployment registers an existing bundle
+    with a different `executionConfig` through `VamsSchemaRegistration`'s `executionConfigOverrides`
+    (`waitForCallback`, `taskTimeout`, `taskHeartbeatTimeout`, `lambdaName`). It reaches the import
+    lambda as one JSON property, and `vsi.apply_execution_config_overrides` applies it after the
+    resource injection (`lambdaName` here wins over `resourceOverrides.lambdaName`). Absent emits no
+    property and leaves `schemaHash` unchanged; set, it is mixed into the hash, so a change re-runs the
+    registration. The import's update goes through `pipelineService.update_pipeline`, so a change to a
+    state-machine-relevant value redeploys every referencing workflow (bundle and custom). Tests:
+    `infra/test/pipelines/vamsSchemaRegistrationExecutionConfigOverrides.test.ts`,
+    `backend/tests/handlers/workflows/test_importGlobalPipelineWorkflow_execution_config_overrides.py`.
 -   **Bundles share the artefacts bucket with `infra/lib/artefacts/`.** The root `DeployArtefacts`
     deployment prunes (`s3 sync --delete`) over the bucket root, so it must keep excluding
     `vamsSchema/*` — otherwise refreshing an unrelated artefact deletes every bundle while the
@@ -611,7 +995,7 @@ entry whose `fileKeyTypeRestriction` lists its extension, else the one with an e
    workflow's triggers** — how a preview or metadata built-in runs on a conversion pipeline's result. A
    workflow never fires on output it wrote itself whatever the value, so it cannot loop on its own
    files; a chained file must still match the trigger's `inputFileFilters`. The Potree preview, 3D
-   preview thumbnail, and GenAI 3D metadata labeling bundles enable it.
+   preview thumbnail, and SYSTEM GenAI metadata bundles enable it.
 7. **A workflow's `defaultOutputFileBaseExecutionPathExtension` supplies the output path prefix when
    an execution names none.** It is stored UNRESOLVED, so its `{{tag}}` placeholders resolve per run --
    one stored `/{{jobName}}/` gives every execution its own output folder, because the `{{jobName}}`
@@ -710,8 +1094,19 @@ entry whose `fileKeyTypeRestriction` lists its extension, else the one with an e
     and unarchived and sets the trigger from its shipped value (for a built-in,
     `autoRegisterAutoTriggerOnFileUpload`). The durable way to stop a system pipeline is the deployment
     configuration (`autoRegisterWithVAMS: false` archives it, `autoRegisterAutoTriggerOnFileUpload:
-false` keeps its trigger off). No built-in bundle sets the flag yet; marking one changes nothing
-    about its `category`, which role constraints may scope on. Tests:
+false` keeps its trigger off); for the zipArchive bundle (`utility/zipArchive/`, below) it is
+    `app.pipelines.useZipDownloads.enabled`. Every shipped system bundle pairs the flag with a
+    `SYSTEM - <Area>` category, so a role constraint on `category` selects the system records together
+    and never matches a deployment's own pipelines: `system/genAiMetadata` and its second registration
+    `system/genAiMetadata/vamsSchema/assetSummary` (both `SYSTEM - GenAI`), `preview/3dThumbnail` and
+    its media registration `preview/3dThumbnail/vamsSchemaMedia` (both `SYSTEM - Preview`) and
+    `utility/zipArchive` (`SYSTEM - Utility`). The record names, ids and bundle folders stay as they are;
+    the next deployment re-asserts a changed category, and the flag, on records it registered before
+    (`backend/tests/handlers/zipDownloads/test_zip_bundle_category.py`,
+    `backend/tests/handlers/workflows/test_media_preview_bundle_system_record.py`). A test that walks the
+    shipped bundles matches every `vamsSchema*` folder, so a second bundle beside a pipeline's own
+    (`vamsSchemaMedia`) is not skipped. List the pipeline in
+    `documentation/docusaurus-site/docs/pipelines/system-pipelines.md`. Tests:
     `backend/tests/common/workflows/test_systemRecords.py`, `test_vamsSchemaImport_isSystem.py` and
     the `test_*_isSystem*.py` handler modules.
 
@@ -721,6 +1116,20 @@ Verify registration after a deploy rather than assuming it:
 vamscli pipeline get -d GLOBAL -p {pipelineId} --json-output
 vamscli pipeline template list -d GLOBAL -p {pipelineId}
 ```
+
+## System Pipelines (`isSystem` Bundles) and the Zip Archive Pipeline
+
+A bundle whose `pipeline.json` and `workflow.json` carry `"isSystem": true` registers a deployment-owned
+record the API holds read-only except for `enabled` and template content (`backend/backend/common/workflows/systemRecords.py`), and runs of its workflow are hidden from the execution lists by default. The Zip Archive one is `utility/zipArchive/` (`utility-zip-archive`, pipeline and workflow id fixed by the CDK's `idOverrides`, database `GLOBAL`, registered only when `app.pipelines.useZipDownloads.enabled`):
+
+-   **Two modes, decided from the run manifest.** `vamsExecuteZipArchivePipeline.py` reads the manifest's server-only `systemExecutionContext` (written only for a run VAMS launched as a system run, under the zip's `System-ZipDownload` trigger). With it, the run is a **zip download**: the context names the job and its request manifest under `vams.preparedDownloads/` in the auxiliary bucket, which is the authority for what is archived; the archive goes to the job's key and the container writes the job row's status and progress (conditional on the row being non-terminal and on this run's execution id, parsed from the orchestration event prefix). A landed archive wins with one outcome (`runner.Job`): once the upload completed no path writes FAILED (a transient error or SIGTERM after it leaves the job to the API's read-time reconcile, which finds the archive); a SIGTERM never finalizes the job at all: `Job.stop()` aborts the upload and records only `stopReason` (`StatusWriter.stopped`), and every later failure of that run does the same, so the API's read-time reconcile decides from the run's own status (ABORTED from the executions views, TIMED_OUT, FAILED) (#1125 D24). When no VAMS stopper recorded the stop (`Job.stop_recorded_by_vams`, i.e. `StatusWriter.must_stop` is false; always in mode 2), the SIGTERM handler then answers the zipArchive state machine's own token with `STOPPED_ERROR` `ZipArchiveContainerStopped` (`runner.answer_stop`) so a Batch terminate outside VAMS ends the run instead of waiting 11 hours; `Heartbeat` beats both the VAMS workflow token and that own token every `HEARTBEAT_SECONDS` (120), and `ZipArchiveBatchJob` has `ZIP_ARCHIVE_BATCH_HEARTBEAT` (30 minutes), so a kill without a SIGTERM ends the wait within 30 minutes (Step Functions records the expiry as `States.Timeout`, the same error as the 11-hour bound; `lambda/pipelineEnd.py` looks the run's job up and reports `ZipArchiveHeartbeatLost`, `ZipArchiveJobQueued` or `ZipArchiveJobNotStarted`, or keeps `States.Timeout` at the bound, and ends a job still queued or running) (#1125 D26, `tests/test_stop_outside_vams.py`); a failure that cannot tell whether the upload completed HEADs the archive first and counts it only when the current object is this upload's own (its version id from CompleteMultipartUpload, else the `archiveUploadToken` it recorded on the row and stamped as `x-amz-meta-vams-copyuploadtoken`, the upload token key the large object copy engine also uses; `runner.ARCHIVE_UPLOAD_TOKEN_METADATA` mirrors `backend/backend/common/s3MetadataKeys.VAMS_COPY_UPLOAD_TOKEN_METADATA_KEY`, pinned by `tests/test_terminal_races.py`), never by presence or size; and an archive that lands after another writer finalized the job without it is deleted (this upload's version only; the job role's only `s3:Delete*`, on `vams.preparedDownloads/*`). A SIGTERM that arrives while the archive's CompleteMultipartUpload is in flight (`MultipartSink.completing`) neither aborts nor writes FAILED: S3 answers 204 to an abort sent then and lets the Complete land (#1123 D1), so `Job.stop()` returns False and `sigterm_handler` lets the Complete return and its own path decide (`tests/test_abort_204.py`). **No part is left behind after a stop (#1125 D16, the #1123 D5 rule):** S3 keeps a part whose UploadPart was in flight during an abort and the upload stays listed, so each part reads the job first (`MultipartSink(should_stop=...)`; mode 1 `StatusWriter.must_stop`: the row ended, belongs to another run, or carries the stopper's `stopRequestedAt`, which backend `common/zipDownloads.request_stop` writes before its abort) and uploads nothing further; a stop the job did not make itself (`StopRequested`) aborts and returns `stopped` without a status write, since the stopper decides; `MultipartSink.abort()` cancels the queued parts, aborts, waits at most `IN_FLIGHT_WAIT_SECONDS` for the parts in flight and aborts until ListParts answers NoSuchUpload (`ABORT_SWEEP_ATTEMPTS`); a part that ends after an abort aborts again itself (`tests/test_late_parts.py`, S3 double `LateS3`). Mode 1 also records the archive's upload id on the job row right after CreateMultipartUpload and before any part (`MultipartSink(on_created=StatusWriter.record_upload)`, `ADD archiveUploadIds`, written whatever the status, this run's row only; an upload that cannot be recorded is aborted at once), so the backend's delayed sweep (`common/zipDownloads.sweep_recorded_uploads`, about 5 and 15 minutes after a stop) aborts exactly that upload (#1125 D16 round 2; `tests/test_recorded_upload.py`). Without it, the run is an **zipArchive run**: the inputs are archived into the run's outputs files prefix and the output step ingests the archive as a new file version (outputs over 1 GiB go through the large object copy engine, so there is no size cap). Its configBody keys are `format`, `compression`, `outputFileName`, `includePatterns`, `excludePatterns`, `assetVersionId`; any other key is refused in `constructPipeline.py`. In both modes `vamsExecuteZipArchivePipeline.invoke_open_pipeline` sends the synchronous openPipeline invoke once (no botocore retry, 310 s read timeout above openPipeline's 300 s timeout; only a `TooManyRequestsException` is retried), because each call starts a new archive run on the same task token (the #1205 rule; `lambda/tests/test_zip_archive_lambdas.py`).
+-   **The job command carries locations, not lists.** AWS Batch bounds the size of a job's command override, so `constructPipeline.py` passes the request manifest's or the run manifest's location and the container reads the selection itself. The cross-pipeline input-version guard lists this pipeline under `CONTAINER_MANIFEST_PIPELINES` and checks the container source for the per-entry version read.
+-   **Refuse the whole archive.** Before writing a byte the container checks every entry name (`resolve.check_names` with `engine/zipstream.check_member_name`: a name the archive writers refuse, such as one with a `.` or `..` segment, two entries with the same name, or a file whose name is also a folder of another entry, such as `a.txt` with `a.txt/b.txt` or the empty folder `a.txt/` (`check_file_folder_names`; no file system extracts both, #2070), refuses the archive and names both paths; nothing is renamed) and head-checks every member on its pinned version (`zip_archive_pipeline/resolve.py`, `rules.py`): a delete marker, a missing version, `GLACIER` / `DEEP_ARCHIVE`, `vams-status` archived or deleted, or a blocked extension or media type refuses the archive with a user-safe reason (`ZIPDOWNLOAD:`-prefixed in the task failure cause). A zip download carries the deployment's merged blocklists in its request manifest; a zipArchive run uses the core lists in `rules.py`, which `container/tests/test_runner.py` pins to backend `CORE_UNALLOWED_*`.
+-   **Preview companions (#1622).** `resolve.expand_selection` leaves `{file}.previewFile.{ext}` keys out of the members (explicit, pinned, folder and whole-asset) unless `includePreviewFiles` is true: a zipArchive run reads it from its configBody (`constructPipeline.archive_config` accepts only a JSON boolean; the shipped `zip-archive-store` template sets `false`), a zip download from its request manifest. A missing key is false and a non-boolean refuses the archive (`rules.include_preview_files`). `rules.PREVIEW_FILE_PATTERN` mirrors backend `common/s3PathPatterns.PREVIEW_FILE_PATTERN`; `tests/test_preview_companions.py` pins the mirror and the manifest key.
+-   **Streaming engine, never on disk.** `zip_archive_pipeline/engine/`: `reader.py` (ordered, byte-bounded ranged GETs of pinned versions across members, retried, length-checked), `zipstream.py` (ZIP64 local headers and 8-byte data descriptors for members that can reach 4 GiB, ZIP64 central records for any overflowing size or offset, ZIP64 end records past 65,535 entries or 4 GiB of directory, UTF-8 names, directory entries for empty folders, STORE or DEFLATE), `tarstream.py` (pax tar and tar.gz in plain write mode over a forward-only sink; the `w|` stream mode is quadratic per write and is not used), `sink.py` (multipart upload, part size `max(16 MiB, ceil(estimate / 9500))` rounded to 1 MiB and capped at 5 GiB, at most four parts in flight, aborted on any error and on SIGTERM). `container/tests/test_zip64_streaming.py` streams a member over 4 GiB and 70,000 entries and validates both with Python `zipfile` and `unzip -t` (set `ARCHIVE_TEST_TMPDIR` to put the file on disk).
+-   **The workflow declares its own `systemConfig`** (`vamsSchema/workflow.json`): many input files, one asset, folders and the whole asset allowed, no input filters (the archive checks refuse blocked types), `concurrencyRestriction` `none` on purpose (a `perAsset` lock would make every zip download of an asset wait for the others; the pipeline only reads), output into the input asset, no metadata inputs, no trigger chaining. A bundle workflow without `systemConfig` is stored with the defaults (one file, no folders, no whole asset), which refused every zip download but a single file (#1125 D9). `backend/tests/handlers/zipDownloads/test_zip_bundle_launch_matrix.py` registers this bundle with the real importer and launches each selection shape through the real execute handler; keep it passing when either JSON file changes.
+-   **Progress inside a member.** `runner.ProgressReporter` reports `bytesDone` while a member streams, every `PROGRESS_EVERY_BYTES` (64 MiB) or `PROGRESS_EVERY_SECONDS` (30 s), and after every `PROGRESS_EVERY_FILES` members; `StatusWriter` throttles the row writes to one per 5 s (#1125 D11, `container/tests/test_progress_within_member.py`).
+-   **Container environment:** `ZIP_DOWNLOAD_REQUESTS_STORAGE_TABLE_NAME`, `ASSET_FILE_VERSIONS_STORAGE_TABLE_NAME` (zipArchive-run asset-version pins), `TASK_TOKEN`; the VAMS task token is heartbeated every `HEARTBEAT_SECONDS` (120 s). `taskTimeout` is 12 hours.
 
 ## Caching Model Weights on a Shared Filesystem
 
@@ -740,7 +1149,10 @@ inference. Audit a new copy against these.
     segment of its own `S3_HF_CACHE_PREFIX`, so the two cannot drift apart. **This lay dormant while the
     mount was broken** -- an unmounted path is an empty local directory, so the check correctly reported
     a miss -- and fixing the mount is what activates it. Image to 3D keys its cache per model
-    (`hf_cache/{model_key}`), which is the pattern to follow.
+    (`hf_cache/{model_key}`), which is the pattern to follow. Clearing a shared cache is a deployment
+    decision, never a run setting: a run that cleared it would pull weights from under the runs reading
+    it. Image to 3D's `modelCacheGeneration` moves every model to a new directory and prefix
+    (`hf_cache/g{N}/{model_key}`) instead, so nothing is deleted under a running job.
 
     **Weights a library keeps outside the HuggingFace layout belong under the same directory.** rembg
     stores its session ONNX files under `U2NET_HOME` and downloads them on first use, so a run that
@@ -1107,9 +1519,10 @@ What every built-in emits (the `register_sub_execution` helper in each `openPipe
      "sourceType": "batch", "label": "<Batch state name> container"}
     ```
 
-    Which group that is depends on the compute family. The seven **Fargate** job definitions (coordinate
-    transform, Blender renderer, 3D thumbnail, PDAL, Potree, video SOP/BOM extraction, and the GenAI CAD
-    STEP agent on its `fargate` runtime) write through the `awslogs` driver to a VAMS-owned,
+    Which group that is depends on the compute family. The ten **Fargate** job definitions (coordinate
+    transform, COG conversion, the 3D Basic Conversion Batch tier, Blender renderer, 3D thumbnail, PDAL,
+    Potree, video SOP/BOM extraction, zip archive, and the GenAI CAD STEP agent on its `fargate` runtime)
+    write through the `awslogs` driver to a VAMS-owned,
     KMS-encrypted `/aws/vendedlogs/Pipelines/<Name><hash>` group, and
     register **that** group;
     the **GPU** Batch pipelines (NVIDIA Cosmos, GR00T, Isaac Lab, Splat Toolbox) set no log configuration,
@@ -1125,6 +1538,15 @@ What every built-in emits (the `register_sub_execution` helper in each `openPipe
     first entry's `stageName`, so registering every such state attributes the run's container lines to
     whichever state was listed first. The 3D thumbnail pipeline's standard and large tiers are the case
     in the tree (`preview/3dThumbnail/lambda/openPipeline.py`).
+
+-   **A state machine that runs Lambda tasks registers each task's `/aws/lambda/<function>` group** with
+    `sourceType: "lambda"` and `stageName` = the state that runs it (the Map state for a function inside a
+    Map), and those functions put BOTH the workflow and the pipeline execution id on every line they log.
+    Every run shares the group, and a registered shared group is read with both ids as required terms, so
+    a line without them is not shown and an unregistered group is not read at all. `system/genAiMetadata`
+    is the example: `openPipeline` takes the function names from `ANALYSIS_FUNCTION_NAMES` and derives
+    each ARN from the state machine group's, and every handler calls
+    `executionLogKeys.bind_execution_ids` before it logs (the 3D render image uses a root-handler filter).
 
 CDK rules for those env values (`infra/lib/nestedStacks/pipelines/**`):
 
@@ -1159,7 +1581,9 @@ CDK rules for those env values (`infra/lib/nestedStacks/pipelines/**`):
     string literal, never built at runtime, or the test cannot see it.
 -   A `lambda` entry uses `` `/aws/lambda/${fn.functionName}` `` with `IAMArn(name).loggroup`; never read
     `fn.logGroup` on a function without an explicit log group (it synthesizes a `Custom::LogRetention`
-    resource).
+    resource). A producer registering many functions may take only their names in one JSON env value and
+    derive each ARN from its state machine group's ARN, as `system/genAiMetadata` does, which keeps the
+    function inside the 4 KB Lambda environment limit.
 
 Producer tests (`lambda/tests/test_manifest_refactor.py`, `test_batch_job_registration.py`) assert the new
 keys and that the emitted `logGroupArn` passes `CLOUDWATCH_LOG_GROUP_ARN` and `logStreamPrefix` passes
@@ -1178,6 +1602,20 @@ machine's own `ABORTED` / `TIMED_OUT` / `FAILED` status changes invokes the hand
 EventBridge's delivery; a handler that returns an error body has succeeded as far as Lambda is concerned,
 so `lambda_handler` raises for a 5xx `EXECUTION_END_CLEANUP` result (never for its 400/403 rejections)
 and the construct pins Lambda's asynchronous retries with `configureAsyncInvoke` (no destination).
+
+## Tagging the Jobs a Pipeline Submits
+
+A Lambda that submits an AWS Batch job itself (`executeBatchJob.py` in coordinate transform, the CAD STEP agent's `fargate` runtime, Isaac Lab and zipArchive) reads the pipeline's job tags (`vams:stackname`, `vams:pipeline`) from `PIPELINE_JOB_TAGS`, a JSON object its construct sets with `configureLambdaBatchJobTagging` (which also grants the scoped `batch:TagResource` that tagging on submit needs), and passes them on every submit:
+
+```python
+PIPELINE_JOB_TAGS = json.loads(os.environ.get("PIPELINE_JOB_TAGS") or "{}")
+...
+if PIPELINE_JOB_TAGS:
+    submit_params["tags"] = PIPELINE_JOB_TAGS
+response = batch.submit_job(**submit_params)
+```
+
+The Lambda that builds a Kubernetes Job (RapidPipeline EKS `consolidated_handler.py`) spreads `PIPELINE_JOB_LABELS` (`vams/pipeline`) into the Job's and the pod template's `labels`, next to the labels it finds its own job by. A later release scopes each pipeline role's terminate and stop permissions to these tags, so a new submit site carries them too: `infra/test/pipelines/pipelineJobTags.test.ts` fails on a `submit_job(` without `PIPELINE_JOB_TAGS` and on a `create_namespaced_job(` without the label. The CDK side is `infra/lib/nestedStacks/pipelines/CLAUDE.md` "Every Job a Pipeline Starts Carries the Pipeline Job Tags".
 
 ## Every boto3 Client Carries the Adaptive Retry Configuration
 
@@ -1212,6 +1650,21 @@ clients. It is scoped to `backendPipelines/`; the separate ratchet for `backend/
 this tree, which is how 137 bare clients across 68 files sat invisible behind a green "59 → 0" for the
 API handlers.
 
+## Decoding Untrusted Images and Video
+
+The 3D thumbnail container also writes previews for images, TGA/TIFF and video (`preview_pipeline/media_preview.py`, handlers `format_handlers/image_handler.py` and `video_handler.py`), registered as a second pipeline and workflow, **Media Preview Thumbnail**, from `preview/3dThumbnail/vamsSchemaMedia/` behind `app.pipelines.useMediaPreviews` (a missing block is off; the container deploys for it or for `usePreview3dThumbnail`). The rules a media decoder follows:
+
+-   **Check the header before decoding.** The pixel count comes from the file header and is checked against `resources.image_pixel_budget` (derived from the task's memory) before any raster is allocated; Pillow's own bomb check is switched off only for `Image.open` (it raises before the size can be read) and back on at the budget for the decode. A JPEG decodes at reduced size (`draft`) when only a thumbnail is wanted. A refusal names the file type and the limit.
+-   **One reader per risk.** Pillow reads what it can; a TIFF it cannot read (16-bit colour, float samples) falls back to `tifffile`, whose codecs come from `imagecodecs` (a hash-locked, wheel-only dependency: the Dockerfile's pip install carries `--only-binary=imagecodecs,av,tifffile`; its bundled libraries and licences are listed in `NOTICE.md`). The fallback decodes only `image_handler.ALLOWED_TIFF_COMPRESSIONS` (LZW, Deflate, PackBits, Zstandard, LZMA, JPEG, LERC): the compression is read from the header and refused before any decoder runs, because imagecodecs carries about 90 codecs an untrusted file must not be able to select. Pillow's TIFF reader applies the Orientation tag itself, every other format is turned upright from EXIF in `load_raster`, so never apply it twice. An associated-alpha gray image (Pillow mode `La`, a gray+alpha TIFF whose ExtraSamples says premultiplied) converts to RGBA only through `LA`; `to_rgb8` covers every Pillow mode and `tests/test_thumbnail_media_images.py::TestTiffColourModes` has a fixture for each. A TIFF compression outside that set fails with a message naming it, and the tifffile fallback counts a float or multi-sample image in bytes (not pixels) against the memory share before decoding.
+-   **Video opens as a local file through an allowlist.** `av.open(..., format=<name from an allowlist>, options={"protocol_whitelist": "file"})`: no network, no probing for `concat`, `hls`, `image2` or devices. Frames come from seeks at evenly spaced timestamps within a time limit and a frame cap. The image installs no Debian `ffmpeg`: PyAV's wheels carry the (LGPL) FFmpeg libraries, so the licence notice and the lock cover them.
+-   **A preview is strictly under the limit.** `image_utils.MAX_FILE_SIZE_BYTES` (5 MiB) is the same limit as `PREVIEW_FILE_SIZE_LIMIT_BYTES` in `backend/backend/common/s3PathPatterns.py` and `web/src/common/constants/fileFormats.ts`; every size check is `<`, and drift tests (`tests/test_thumbnail_media_drift.py`, `backend/tests/common/test_s3PathPatterns_preview_rule.py`, `infra/test/pipelines/useMediaPreviews.test.ts`) keep the lists and the limit equal. An image the web already shows as its own preview (extension in the shared list, size strictly under the limit) gets no preview: `openPipeline.py` ends such a run with `SendTaskSuccess` before the state machine starts, from the HEAD it already makes for the compute tier. `.tga`, `.tif` and `.tiff` are never in the preview lists.
+-   **Fixtures are generated in the test** (`tests/media_samples.py`): Pillow, `tifffile` and PyAV write every image and video, so nothing binary is committed.
+-   **One deployment, two workflows.** The Lambda environment and the Batch states always carry the media paths; `useMediaPreviews` and `usePreview3dThumbnail` only choose which workflow is registered. A run that writes no preview (an image shown as its own preview, a downscale that saves nothing, an animated image left alone, an audio-only file) completes successfully and writes `preview-not-generated.json` under the results folder (`media_preview.NO_PREVIEW_RESULT_FILENAME`; the Open Pipeline Lambda writes the same document for the runs it ends, with an inline `s3:PutObject` grant limited to that one document name in the results folders of the asset buckets, the bucket the results folder is in; a failed write is logged at ERROR and named in the task output and the run's message), so the execution says why. Tests assert the message and the document.
+
+## Contract Differences Between Releases
+
+The differences a pipeline, a fork or a script written for an earlier release can see (the input payload, `jobName`, retries, step validation, validation messages, execution statuses and fields, the Step Functions input) live in the porting guides, `documentation/docusaurus-site/docs/pipelines/migrating-pipelines-v25-to-v26.md` and `migrating-pipelines-v26-to-v27.md`, with a summary in `deployment/update-the-solution.md`. A change that alters any of them adds a line to the current porting guide and the update guide; this file describes the current contract only.
+
 ## Test Conventions
 
 Pipeline tests run with pytest's defaults — there is no `pytest.ini` anywhere under `backendPipelines/`,
@@ -1242,9 +1695,9 @@ file while passing. Prefix a new file with its pipeline (`test_splat_extension_g
 **CI runs every tests directory, one process each.** The `pipelines-test` jobs in `.github/workflows/ci.yml`
 run `backendPipelines/ci/pipeline_tests.py`, which finds every directory named `tests` holding a `test_*.py`
 module and runs `python -m pytest tests -q` from its parent, on Python 3.12 (the Lambda runtime), in a
-virtual environment built from, in order: `ci/requirements-common.txt` (pytest plus the common base layer
+virtual environment built with uv (on `PATH`; CI installs the pinned version, and each suite's environment names it in `VAMS_PIPELINE_TESTS_UV`) from, in order: `ci/requirements-common.txt` (the export of `ci/uv.lock`: pytest plus the common base layer
 packages the Lambdas import), the nearest `requirements.txt` above the tests directory (stopping below the
-use-case directory, so `lambda/requirements.txt` or `container/requirements.txt`), and the directory's
+use-case directory, so `lambda/requirements.txt` or `container/requirements.txt`; where the directory has a `uv.lock` it is that lock's export, so the suite runs on the locked versions for the runner's Python 3.12; the coordinate transform lock forks by Python version, so its suites do not run on the 3.11 image's versions), and the directory's
 `extraRequirements` in `ci/suite-settings.json` when it has any. Put a package only the tests import, or a
 pipeline-specific Lambda layer (`-r backendPipelines/<use case>/<pipeline>/lambdaLayer/requirements.txt`,
 repo-relative), there, with its reason. **Never put a CI-only file inside a pipeline folder**: CDK packages
@@ -1259,6 +1712,8 @@ pass a runner's free disk). A new tests directory therefore runs
 without a workflow edit. One that cannot run on a CPU-only runner (it needs a GPU, a container runtime or a
 model download) goes in `ci/excluded-test-dirs.json` with its reason; a test that needs an optional package
 the default image does not install skips with `pytest.importorskip` rather than being excluded.
+A suite that needs a built image (the 3D Basic Conversion golden round trip) skips without its environment
+variables, so these jobs pass over it, and runs in a job of its own (`conversion-3dbasic-golden`).
 A directory whose tests render (PyVista/VTK, pyrender, Open3D visualization) has a `headlessDisplay` entry
 in `ci/suite-settings.json` stating why (`preview/3dThumbnail/container/tests` does). The runner runs it
 under `xvfb-run -a` with the rendering environment of the thumbnail image (`HEADLESS_DISPLAY_ENV`:
@@ -1310,10 +1765,22 @@ holding:
 
 -   the pinned-revision checks over each `Dockerfile` (a `--build-arg …_COMMIT=main` still builds green)
 -   the `manifestHelper.py` byte-identity check across every vendored copy
-    (`backendPipelines/tests/test_manifest_helper_byte_identity.py`)
+    (`backendPipelines/tests/test_manifest_helper_byte_identity.py`), and the same check for
+    `compliance_output.py` with its backend file-name and flag checks
+    (`backendPipelines/tests/test_compliance_output_helper.py`)
+-   the drift check between the 3D Basic Conversion's vendored guards and their canonical files in the 3D
+    thumbnail container (`conversion/3dBasic/lambdaContainer/tests/test_3dbasic_vendored_guards.py`)
 -   the `customLogging/logger.py` byte-identity check and the emitted-line token redaction checks
     (`backendPipelines/tests/test_pipeline_logger_identity.py`, `test_pipeline_logger_formatter.py`) — a
     handler can always be edited back to an f-string event log or a drifting logger copy
+-   the `vectorsearch/embeddings.py` byte-identity check against its canonical
+    `backend/backend/common/vectorsearch/embeddings.py`
+    (`backendPipelines/system/genAiMetadata/lambda/tests/test_sysgenai_vendored_copies.py`)
+-   the `containers/blender/scene_dependencies.py` byte-identity check against its canonical
+    `preview/3dThumbnail/container/preview_pipeline/dependencies.py` (same test file)
+-   the system GenAI metadata pipeline's whole-state log scan
+    (`backendPipelines/system/genAiMetadata/lambda/tests/test_sysgenai_no_whole_state_logs.py`) — a
+    handler can always be edited back to `logger.info(f"Event: {event}")`
 -   the `_run_streaming` no-drift comparison across the four deployable NVIDIA containers
 -   `test_container_file_inventory.py`'s `from .utils` scan — the package is `vams_utils`, so that import
     fails at container **runtime** on a GPU Batch job, invisible to the image build and to CDK synth
@@ -1346,9 +1813,68 @@ files. `COPY --chown=<user>` is NOT sufficient — it makes the file readable by
 mode stays restrictive. Worked examples: `preview/3dThumbnail/container/Dockerfile` and
 `conversion/coordinateTransform/container/Dockerfile`.
 
+## A Non-Root Container Owns Every Folder It Writes, Including Its Subprocesses' Working Directory
+
+The read bits above are half of the non-root rule. The other half: before `USER`, the Dockerfile
+gives that user every folder the container writes at run time. That covers the entrypoint's own
+output folders and the working directory of every subprocess it starts, because upstream tools write
+relative to it, both into folders they create there and as plain files. Folders under `/tmp` and
+`$HOME` are fine (Ubuntu's `/tmp` is `1777`; the image creates `$HOME` for the user). A folder the
+base image copied root-owned is not. When that folder also holds upstream sources the user must not
+change, do not `chown` it: give it the user's group and mode `1775` (`chgrp <group> <dir> && chmod
+1775 <dir>`, the `/tmp` model), so the user can create entries in it while the sticky bit stops it
+renaming or deleting the root-owned ones. A write the base image cannot hold fails only at run time:
+the image builds green and the job starts before the `PermissionError: [Errno 13]`.
+
+The Isaac Lab image is the example (#1312, #1669). `__main__.py` runs `./isaaclab.sh train` and `play`
+with `cwd=/workspace/isaaclab`, which `nvcr.io/nvidia/isaac-lab:3.0.0` gives to its own user (uid 1000)
+with mode `0755`. Hydra creates its run folder at `outputs/<date>/<time>` relative to that directory,
+training writes its run under `logs/<library>/...`, and the AutoMate tasks download their asset JSON and
+meshes into `./` while the environment is built. The Dockerfile runs its build steps as `USER root` (the
+base image runs as `ubuntu`) and ends with `USER 10000:10000`. It creates `logs` and `outputs` for the
+user and makes `/workspace/isaaclab` itself group `vams`, mode `1775`; `isaaclab.sh`, `scripts/` and
+`source/` stay owned by the image's user. The user needs a passwd entry (`useradd`), because torch calls
+`getpass.getuser()` and raises `KeyError` for a uid with none, and the Warp, CUDA and XDG caches point
+under `/home/vams`. Python is `/opt/isaaclab-venv/bin/python` (not on the base `PATH`; the Dockerfile puts
+it first), with a world-writable `site-packages` for custom environment installs and a group-writable,
+sticky `bin`. Paths a tool derives from an input count too: `play` writes its video beside the
+`--checkpoint` it is given (rl_games and skrl one folder above it), so the container downloads the
+policy two folders below its owned log root (`EVALUATION_POLICY_PATH`) and creates that folder first.
+`simulation/isaacLabTraining/container/tests/test_isaaclab_nonroot_write_paths.py` reads the working
+directory from the pipeline's own `run_isaac_lab` call, parses the Dockerfile's `mkdir`, `chown`,
+`chgrp` and `chmod` lines before the final `USER`, and fails when a write is not possible as the runtime
+user, when the working directory is group-writable without the sticky bit, or when the Dockerfile's
+`ISAAC_LAB_VERSION` differs from the Isaac Lab release the modelled write paths were read from. Copy
+it for a new container that runs an upstream tool as a non-root user.
+
+The Isaac Lab runs take a physics engine, `trainingConfig.physics` (`newton_mjwarp` by default,
+`isaacsim_physx`), passed as the last argument `physics=<engine>`. The allowed list exists in four
+places (the Lambda's `SUPPORTED_PHYSICS`, the container's `PHYSICS_ENGINES`, and the `PHYSICS` tag's
+`enumValues` in the two templates) and `lambda/tests/test_isaaclab_physics.py` and
+`test_vams_schema_bundles.py` assert they agree. The Lambda must copy `physics` into the
+`trainingConfig` it emits, because it lists the keys it passes on and drops any other. A task that
+rejects the engine fails with `Unknown preset(s)`, which `utils/training/task_physics.py` turns into a
+message naming the options. A task that lists no physics presets (the Lambda's `TASKS_WITHOUT_PHYSICS_PRESETS`, read from `list_envs`; the container also reads the `Typed preset selector(s)` rejection and runs once more) gets no `physics=` argument and records `physics: task-default`, a value operators cannot set. The container's play process runs in its own session and a timeout kills the group. The image owns `/isaac-sim/kit/{cache,data,logs}` for the runtime user, because Kit's RTX renderer cannot start without them and the PhysX video comes out black. An rsl_rl checkpoint of Isaac Lab 2.x is named and refused before play (`old_rsl_rl_checkpoint_message`). `--headless` does not exist in Isaac Lab 3.0 (`--viz none` replaces it), and
+the evaluation process runs under a wall-clock limit (`evaluation_time_limit`).
+The time limit is per mode: 28800 s for training and 32400 s for evaluation, in each vamsSchema bundle's `taskTimeout`, in `TASK_TIMEOUT_SECONDS` in `lambda/openPipeline.py` (emitted as `taskTimeoutSeconds`, which the batch task reads as `TimeoutSecondsPath` and `executeBatchJob.py` passes as the Batch attempt duration), with the job definition at the larger value and the state machine at 10 hours. The playback watchdog cap is 27000 s, 1.5 hours under the evaluation limit. `infra/test/pipelines/isaacLabTimeoutChain.test.ts` asserts the chain.
+
+What an upstream tool writes is a second thing to read from its source rather than from memory (#1315). Isaac Lab's three RL libraries lay a run out differently (`rsl_rl`: `model_<n>.pt` in the run folder; `rl_games`: `nn/last_*.pth`; `skrl`: `checkpoints/agent_<n>.pt`), and a pipeline that globbed one library's files finished green with an empty `checkpoints/` folder for the others. The layouts live in one table per side: `CHECKPOINT_PATTERNS` in `simulation/isaacLabTraining/container/utils/training/checkpoints.py` (what the container uploads) and `CHECKPOINT_RANKING` in `lambda/openPipeline.py` (which file an evaluation without a `checkpointPath` picks, per library). A lambda test asserts the two agree, and `container/tests/test_checkpoint_layouts.py` builds a log tree per library. An Isaac Lab release bump (the base image tag, `ISAAC_LAB_VERSION`) means re-reading the `isaaclab train` and `play` entry points and a short run of each library at that tag and editing those two tables, not the upload code. The EFS access point mounted at `/mnt/efs/checkpoints` is not written by training today (`train.py` takes no log-root argument and writes under `<cwd>/logs`); only the upload's search roots mention it.
+
+## A Pipeline That Writes a Derived File Beside Its Input (TIF to COG Conversion)
+
+`conversion/cogConvert/` is the worked example of a pipeline whose output is a second version of the same content, found again by name and by attribute:
+
+-   **Name.** The output is `<input file name>.cog.tif` in the input's own folder of the same asset (`a.tif` becomes `a.tif.cog.tif`), so `a.tif` and `a.tiff` cannot collide and the source name is the output name minus the suffix. The pipeline's default template and workflow set no `defaultOutputFileBaseExecutionPathExtension`, so the file is not moved into a subfolder. `vamsSchema` excludes `*.cog.tif` in the upload trigger's `inputFileFilters` only (the pipeline's own filter stays open so a hand-started run on a user's own non-3857 `*.cog.tif` still works), and the container exits clean on a file that is already what it would write. Other workflows that opt in with `allowWorkflowTriggerChaining` DO fire on the output (a workflow never fires on its own output), so a chaining workflow that accepts `*.tif` excludes `*.cog.tif` itself.
+-   **Link attributes.** The container writes `<name>.attribute.json` for the output and for the source under `outputS3AssetMetadataPath`, flat typed string keys `cog_link_cogOf`, `cog_link_cogOfVersionId`, `cog_link_cogCompression`, `cog_link_cogToolVersion`, `cog_link_sourceCrs`, `cog_link_outputCrs` on the output and `cog_link_cogFile` on the source. A failure to write them after the output is uploaded is reported through `results/execution.status.json` (`CogLinkAttributesNotWritten`), not raised, so the file is still ingested.
+-   **Skip rule.** The container reads the TIFF header with `struct` only (`tiff_header.py`, the contract's one definition of "is a COG", shared in meaning with the SYSTEM metadata extractor and the web viewer through the fixtures under `container/tests/fixtures/raster/`). A file with no georeference, or a COG already in EPSG:3857, ends the run successfully with a note in the results folder (`cog-convert-skipped.json`); a COG in any other CRS is converted, because the map viewer draws only EPSG:3857.
+-   **Output profile.** `convert.py` holds `OUTPUT_CRS` and `TILING_SCHEME` (`GoogleMapsCompatible`) in one block. The tiling scheme resamples the pixels into Web Mercator; keep any change to it in that block and in the skip rule.
+-   **GDAL.** Conda packages come from `container/conda-explicit.txt` (every package by URL and SHA-256, no solver), Python from the hashed `requirements.txt` exported from `container/uv.lock` (`pyproject.toml` beside it); GDAL runs as an argument list on two absolute local paths, with an allow-listed environment (no credentials or task token), sidecar discovery and the PROJ network off. Disk is checked before the download (the object plus a GiB) and again once the output grid is estimated from a warped VRT (twice the uncompressed output, because a compressed input can become a far larger COG); GDAL's cache and threads come from the task's limits (`VAMS_TASK_MEMORY_MIB`, set by the job definition). A raster straddling longitude 180 is refused (`convert.check_antimeridian`), a source with nodata and no alpha goes through a mask-band VRT (`convert.prepare_source`) so GDAL does not rewrite valid pixels, and the entry point handles SIGTERM (kill GDAL, `SendTaskFailure`, exit 143). The job role reads asset buckets and writes only under `{prefix}pipelines/*/*/output/*` (the first two segments name the workflow's FIRST pipeline and job and the execution id is per run, so a per-run prefix is not possible for a Batch task role). A task failure keeps `error` a short name (`CogConvertRefused`, `CogConvertFailed`) and puts the text in `cause`: Step Functions rejects an `error` over 256 characters, which leaves the VAMS execution RUNNING (`utils/aws/sfn.py` bounds both and retries a rejected call with a minimal payload; `pipelineEnd` forwards the container's `Cause` to the external task). the runtime image is a slim Debian that receives only `/opt/cog`.
+
 ## Adding a New Processing Pipeline
 
 **In a fork, or for an external solution.** Pipelines have no custom lane and are not add-ons. A fork adds a pipeline without editing these core files by deploying it as its own stack and registering it through the API (`documentation/docusaurus-site/docs/pipelines/custom-pipelines.md`), or as an externally owned pipeline bridge (`app.pipelines.externalPipelineBridges`); the custom nested stack (`infra/lib/nestedStacks/custom/customResources.ts`) is not a pipeline seam. An upstream pipeline that calls a vendor's service is still a core pipeline behind its own `app.pipelines.*` switch. The `/add-pipeline` skill's fork mode and `documentation/docusaurus-site/docs/developer/customizing-vams.md` (Known Limits) say the same; the add-on definition is in `documentation/docusaurus-site/docs/developer/addons-overview.md`.
+
+**A feature that runs a pipeline tracks the run itself.** A feature that runs a workflow tracks it by storing the `workflowExecutionId` on its own record and reading the run status from the existing execution tracking (execution rows, read-time reconcile, the status-change rule) when its own record is read; it does not register a callback with the workflow core. Core workflow code never names or calls a specific pipeline. Clean up a feature's leftover artefacts with S3 lifecycle rules (e.g. abort incomplete multipart uploads) rather than a terminal hook. A system run launched by VAMS itself passes its own `System-<Identifier>` trigger value (format: `backend/backend/common/workflows/systemPipelines.py` `is_system_trigger`; `backend/CLAUDE.md` "System Pipeline Runs"); never add a pipeline's name to a list in `common/workflows`, `handlers/workflows` or `infra/lib/lambdaBuilder/workflowFunctions.ts`, which `backend/tests/handlers/workflows/test_system_pipeline_hooks.py` scans.
 
 1. Create directory under `backendPipelines/{useCase}/`.
 2. Add Lambda handler in `lambda/` subdirectory. **Every pipeline `lambda/` directory MUST include:**
@@ -1366,9 +1892,13 @@ mode stays restrictive. Worked examples: `preview/3dThumbnail/container/Dockerfi
     copy, then propagate to the rest in the same change, and add the new pipeline's path to the
     `LOGGER_COPIES` tuple in `backendPipelines/tests/test_pipeline_logger_identity.py`, which pins the
     single digest, fails on an unlisted copy, and is the list `test_pipeline_logger_formatter.py` reads
-    too. Log an
+    too. The system GenAI metadata pipeline's two container images carry the same file as well
+    (`containers/media/customLogging/logger.py`, `containers/blender/containerLogger.py`), listed in
+    the same tuple. Log an
     event as a structured field (`logger.info("Event", event=event)`), never as an f-string, and never
-    log a task token on its own.
+    log a task token on its own. `backendPipelines/system/genAiMetadata` goes further: no module there
+    may log the whole `event`, `state`, `sfn_input` or token at all — log identifiers, keys and counts —
+    and `lambda/tests/test_sysgenai_no_whole_state_logs.py` walks the AST to enforce it.
 
     A pipeline that reads the workflow manifest also vendors `manifestHelper.py`. **All copies must stay
     byte-identical** — `backendPipelines/tests/test_manifest_helper_byte_identity.py` holds every copy to
@@ -1376,6 +1906,9 @@ mode stays restrictive. Worked examples: `preview/3dThumbnail/container/Dockerfi
     `find backendPipelines -name manifestHelper.py -exec md5sum {} \; | awk '{print $1}' | sort -u`
     must print exactly one hash. Edit the canonical copy, then `cp` it over the rest in the same change
     (`backendPipelines/tests/test_pipeline_cross_region_inputs.py` lists the copies and pins the digest too).
+    A pipeline that embeds also vendors `vectorsearch/embeddings.py`; its canonical copy is
+    `backend/backend/common/vectorsearch/embeddings.py` and the same edit-then-`cp` rule applies, pinned by
+    `backendPipelines/system/genAiMetadata/lambda/tests/test_sysgenai_vendored_copies.py`.
 
     An asset bucket may be in another Region than the deployment. The manifest names it on every input
     file (`inputFiles[].bucketRegion`, plus `bucketAccountId` for a cross-account bucket) and on the
@@ -1383,7 +1916,7 @@ mode stays restrictive. Worked examples: `preview/3dThumbnail/container/Dockerfi
     exposes them as `inputBucketRegion` / `outputBucketRegion`, and `manifestHelper.s3_client_for_region()`
     builds the client that reads or writes there (adaptive retries, regional `us-east-1` endpoint, no
     `endpoint_url`). **A pipeline whose AWS Batch compute runs in the isolated subnets** (Potree viewer,
-    3D thumbnail, GenAI metadata labeling, coordinate transform, Video SOP/BOM) reaches Amazon S3 in the
+    3D thumbnail and media previews, SYSTEM GenAI metadata, coordinate transform, COG conversion, Video SOP/BOM) reaches Amazon S3 in the
     deployment
     Region through the S3 gateway endpoint and in each cross-Region asset bucket's Region through the
     cross-Region S3 interface endpoint the VPC builder creates in those subnets
@@ -1400,7 +1933,14 @@ mode stays restrictive. Worked examples: `preview/3dThumbnail/container/Dockerfi
     entry points (`lambdaContainer/lambda.py`) read the input and write the output with a client for the
     Region the manifest names. Moving a pipeline between placements means adding or removing that call
     and the env var. `infra/test/pipelines/isolatedPipelinesCrossRegionEndpointEnv.test.ts` holds the
-    four functions' value to the VPC builder's endpoint list.
+    four functions' value to the VPC builder's endpoint list. The SYSTEM GenAI metadata pipeline's
+    readers are Lambda functions that sit in the isolated subnets only with `useForAllLambdas`, so its
+    `vamsExecute` calls the gate only when `PIPELINE_LAMBDAS_IN_VPC` (set by its lambda builder) is
+    `true`; its Fargate renderer, always in the isolated subnets, is skipped for an input Region the VPC
+    cannot reach (`constructPipeline.fargate_reads_region` for an over-limit file, which stays on NONE
+    with a warning, and the Blender handler's `fargate_reads_region` for a dependency overflow, which
+    renders in Lambda with what fits). `constructPipeline` and the Blender function carry
+    `CROSS_REGION_S3_ENDPOINT_REGIONS` for that check.
     **Batch containers get the Regions through the job definition:** `vamsExecute` passes
     `inputBucketRegion` / `outputBucketRegion` to `openPipeline` (state-machine input), `constructPipeline`
     turns them into the definition's `bucketRegions` map (`bucket_regions(event)`: bucket name -> Region,
@@ -1409,7 +1949,18 @@ mode stays restrictive. Worked examples: `preview/3dThumbnail/container/Dockerfi
     `client_for_bucket`) signs each registered bucket's requests with a cached client for that Region --
     adaptive retries, regional `us-east-1` endpoint, no `endpoint_url` -- called from `core.run` before
     the first S3 call. Every bucket-addressed helper call routes through `client_for_bucket`; the
-    auxiliary bucket is never registered and stays on the default client. Splat Toolbox hands the map to
+    auxiliary bucket is never registered and stays on the default client. **A client that presigns signs
+    with Signature Version 4:** botocore presigns with Signature Version 2 in the Regions that still accept
+    it unless the client's `Config` sets `signature_version="s3v4"`, and Amazon S3 refuses a Signature
+    Version 2 URL for an object encrypted with an AWS KMS key. The SYSTEM GenAI metadata media and Blender
+    images build every S3 client from a Signature Version 4, path-style, regional configuration
+    (`media_extractors.s3_regions.S3_CLIENT_CONFIG`, the Blender handler's `s3_config`, as the backend's
+    `common.s3.S3_ASSET_CLIENT_CONFIG`); `test_system_genai_media_presign_signing.py` pins the pipeline's
+    presign sites. **A presigned URL is a credential in text:** any message that may quote one (ffmpeg's
+    stderr, an imageio-ffmpeg or botocore error) goes through `media_extractors.common.scrub_urls` over its
+    whole text before it is cut (`scrubbed_tail` for a stderr tail), and the scrub removes every URL and every
+    run holding a signing parameter of either signature version in any case (`X-Amz-*`, `AWSAccessKeyId`,
+    `Signature`, `Expires`); `test_system_genai_media_signed_url_scrub.py` covers it. Splat Toolbox hands the map to
     the upstream `main.py`'s process (`VAMS_BUCKET_REGIONS`), where the launcher replaces a bare
     `boto3.client('s3')` with `vams_utils.aws.s3.region_routing_client()`; Isaac Lab carries the map in
     its job config and `openPipeline` reads the asset bucket with `manifestHelper.s3_client_for_region`.
@@ -1458,6 +2009,10 @@ mode stays restrictive. Worked examples: `preview/3dThumbnail/container/Dockerfi
    `COPY` preserves the build host's umask, and a hardened host's root-owned `600`/`640` files raise
    `PermissionError` at import under the non-root user, invisible to the build. See
    [A Non-Root Container Normalizes Read Bits on the Source It COPYs](#a-non-root-container-normalizes-read-bits-on-the-source-it-copys).
+   Before `USER` it also gives that user every folder it writes at run time, including the working
+   directory of each subprocess it starts (a working directory that holds root-owned upstream
+   sources becomes the user's group with mode `1775`, not `chown`ed). See
+   [A Non-Root Container Owns Every Folder It Writes](#a-non-root-container-owns-every-folder-it-writes-including-its-subprocesses-working-directory).
 4. **Register the pipeline's sub-process and log sources** from `openPipeline.py` (or from
    `executeBatchJob.py` when that lambda submits the job itself): the state-machine log entry with
    `sourceType`/`label`, the `subExecution` with `label`, and one container entry per Batch state (only the state the run is routed to when several states share one job definition) naming the
@@ -1491,7 +2046,7 @@ mode stays restrictive. Worked examples: `preview/3dThumbnail/container/Dockerfi
     - **Pipeline-only endpoint condition** (~line 651) — the `if` block that creates Batch, ECR API, and ECR Docker interface VPC endpoints in the isolated subnets. **Required for every pipeline, either placement.** Without it Batch jobs cannot pull container images.
     - **ECS endpoint condition** (~line 736) — the `needsEcsPrivate` variable. **Private-subnet pipelines only.** This is the ECS _control-plane_ endpoint that the ECS agent on an EC2-launch-type container instance needs; **Fargate tasks do not use it** (they need ECR, Amazon S3 and CloudWatch Logs, supplied by the block above). Each endpoint adds one ENI per AZ, ~$15/month.
 
-    Which blocks a flag belongs in is derived from the source, not from a list kept here. Read the placement off `pipelineBuilder-nestedStack.ts`: a stack given `pipelineSubnets: pipelineNetwork.isolatedSubnets.pipeline` is an isolated-subnet pipeline (endpoint block only); one given `privateSubnets.pipeline`, or both `pipelineSubnetsPrivate` and `pipelineSubnetsIsolated`, is a private-subnet pipeline (all three). A containerized Lambda pipeline (3dBasic, CAD/mesh metadata extraction) is placed in isolated subnets but runs no Batch job, so it appears in no block. A pipeline whose container calls a service that has no interface endpoint yet also gets a service-endpoint gate beside the Bedrock Runtime / Rekognition `if` — the Bedrock Runtime endpoint is created when `bedrockRuntimeFromLambda` (`useForAllLambdas && useGenAiMetadata3dLabeling.enabled`) **or** `bedrockRuntimeFromContainer` (`useGenAiVideoSopBom.enabled`) holds, and the Transcribe endpoint when `bedrockRuntimeFromContainer` holds. Isaac Lab training is one of two placements the derivation does not predict: its EC2 Batch compute is placed in `privateSubnets.pipeline` (its EFS in isolated subnets) and the flag appears in the subnet-creation and endpoint blocks, while its ECS endpoint is gated separately by `needsEcsIsolated` rather than `needsEcsPrivate`. The other is the GenAI CAD STEP agent, whose placement follows its `runtime`: `pipelineBuilder-nestedStack.ts` gives it `privateSubnets.pipeline` on `fargate`, where its flag appears in all three blocks under a `runtime === "fargate"` condition, and `isolatedSubnets.pipeline` on `agentcore`, where only its Lambdas are in the VPC (the agent runs on Amazon Bedrock AgentCore outside it), so it appears in none of the three and instead gates the AgentCore interface endpoint (`BedrockAgentCoreEndpoint`, created with `useForAllLambdas` because its caller is the invoke Lambda) beside the Bedrock Runtime gate. Recompute the membership with `grep -n "pipelineSubnets" infra/lib/nestedStacks/pipelines/pipelineBuilder-nestedStack.ts` against `grep -n "subnetConfigurations.push(subnetPublicConfig)\|Pipeline-Only Required Endpoints\|const needsEcsPrivate\|bedrockRuntimeFromContainer" infra/lib/nestedStacks/vpc/vpcBuilder-nestedStack.ts`. Regression coverage asserting both directions: `infra/test/pipelines/coordinateTransformVpcPlacement.test.ts` (no NAT for an isolated-subnet pipeline, NAT present for a private-subnet one) and `infra/test/pipelines/videoSopBomVpcPlacement.test.ts` (the service-endpoint gate widened for the container without widening the Lambda gate). `infra/test/security/vpcEndpointsAndAuthGrants.test.ts` asserts each flag's block membership from its `privateSubnetBatchFlags` / `isolatedSubnetBatchFlags` lists — add a new pipeline's flag to the matching list.
+    Isolated-subnet flags (block 2 only): `useConversion3dBasic.batchTier`, `useConversionCoordinateTransform`, `useCogConversion`, `useGenAiVideoSopBom`, `useMediaPreviews`, `usePreview3dThumbnail`, `usePreviewPcPotreeViewer`, `useSystemGenAiMetadata.useFargateRenderer`, `useZipDownloads`. Private-subnet flags (all three blocks): `useGenAiCadStepAgent.runtime`, `useImageTo3d`, `useModelOps`, `useNvidiaCosmos`, `useNvidiaCosmos3`, `useNvidiaGr00t`, `useRapidPipeline.useEcs`, `useRapidPipeline.useEks`, `useSplatToolbox`. The GenAI CAD STEP agent is keyed on `useGenAiCadStepAgent.runtime` because only its `fargate` runtime runs a Batch job; its `agentcore` runtime appears in no block. `useIsaacLabTraining` sits in blocks 1 and 2 and takes the ECS endpoint through `needsEcsIsolated`, so it is in neither list. Lambda-only pipelines (3D basic conversion, the SYSTEM GenAI metadata pipeline without its Fargate renderer) appear in no block; a container branch behind a sub-flag keys the block condition and the `vpcRequiringFeatures` entry on the sub-flag, never on the pipeline's `enabled`. A container that calls a service with no interface endpoint yet also gets a service-endpoint gate beside the Bedrock Runtime `if` (block 4): the Bedrock Runtime endpoint is created when `bedrockFromAllLambdas` (`useForAllLambdas` with the SYSTEM GenAI metadata pipeline or vector search), `bedrockFromSearch` (vector search with the search Lambdas in the VPC) or `bedrockRuntimeFromContainer` (`useGenAiVideoSopBom.enabled`) holds, and the Transcribe endpoint when `bedrockRuntimeFromContainer` holds. The authoritative lists live in `infra/lib/nestedStacks/pipelines/CLAUDE.md` and are asserted against the source by `infra/test/platform/steeringVectorSearchRelease.test.ts`. Regression coverage: `infra/test/pipelines/coordinateTransformVpcPlacement.test.ts` asserts both directions — no NAT for an isolated-subnet pipeline, NAT present for a private-subnet one — and `infra/test/pipelines/videoSopBomVpcPlacement.test.ts` asserts that block 4's container gate creates `.transcribe` and `.bedrock-runtime` without `useForAllLambdas`. `infra/test/security/vpcEndpointsAndAuthGrants.test.ts` asserts each flag's block membership from its `privateSubnetBatchFlags` / `isolatedSubnetBatchFlags` lists — add a new pipeline's flag to the matching list. The batchTier flag is keyed on the pipeline being enabled and batchTier.enabled together.
 
 11. **Pass through all output paths at EVERY hop**, not just in `vamsExecute` — never hardcode empty strings for `outputS3AssetFilesPath`, `outputS3AssetPreviewPath`, `outputS3AssetMetadataPath`, or `outputS3AssetResultsPath`. A path crosses three lambdas before the container sees it — `vamsExecute` → `openPipeline` → `constructPipeline` — and **each one enumerates the paths explicitly**, so a path added at one hop is dropped silently at the next unless it is named there too. The results prefix was lost exactly that way twice over: first `manifestHelper.resolve_inputs` documented it in the manifest contract and dropped it, then with that fixed and both ends wired, `openPipeline` in the middle still did not forward it, so the container received an empty results target and wrote its report into asset metadata instead. Nothing failed either time. Assert the whole chain, not one hop: `backendPipelines/genAi/imageTo3d/lambda/tests/test_imageto3d_pipeline.py` covers all three. See [Pipeline S3 Output Paths](#pipeline-s3-output-paths) for conventions.
 12. **Use the correct output path** in the `constructPipeline` lambda for the container's output target: `outputS3AssetFilesPath` for file-level outputs (including `.previewFile.X` thumbnails), `outputS3AssetPreviewPath` for asset-level previews only, `outputS3AssetMetadataPath` for metadata. Only use `inputOutputS3AssetAuxiliaryFilesPath` for temporary files or special non-versioned viewer data (e.g., Potree octree files).
@@ -1570,3 +2125,5 @@ mode stays restrictive. Worked examples: `preview/3dThumbnail/container/Dockerfi
     honest alternative is to scope the rule that flags it (see
     `backend/tests/common/workflows/test_pipeline_boto_clients_configured.py`, whose exemption is a
     DENY list precisely so a future upstream file turns the rule red instead of vanishing from it).
+
+22. **Python dependencies are uv projects, audited in CI.** Every directory the build pip-installs from (a pipeline container, a pipeline Lambda layer, a Lambda whose code ships its own requirements) has a `pyproject.toml` (`requires-python` at the image or runtime Python, `[tool.uv]` with `package = false`, the repository's `required-version`, `exclude-newer = "7 days"` (the per-image Image to 3D locks under `genAi/imageTo3d/container/locks/` use an absolute date instead, the baseline build date, because their constraints pin every package and a relative window rejects baseline versions younger than it; moving the date earlier or to "7 days" fails `uv lock --check`, and `locks/tools/relock.md` has the step to move it), `environments = ["sys_platform == 'linux'"]`), a `uv.lock`, and the committed `requirements.txt` export the Dockerfile or layer bundling installs with pip (see `backend/CLAUDE.md` "Updating Python Dependencies (uv-Managed)"). The `python-dependency-audit` CI job finds the new lock by itself and must stay green. A GPU image's project may narrow `environments` to the image's machine, as Cosmos Transfer's and Isaac Lab training's do with `platform_machine == 'x86_64'`, so its export carries only the wheels the image installs; the Isaac Lab training image's export is `requirements.lock`, the name its Dockerfile installs. `infra/test/ci/pythonDependencyLocks.test.ts` fails a pyproject or requirements file with no `uv.lock` beside it unless `.github/python-lock-exemptions.json` lists it with a `reason` and `plannedIn`. GPU images whose requirement sets are not yet locked (the shared Image to 3D `requirements.txt`, which one of its seven images (SAM 3D) still installs, and Splat Toolbox) are listed there with the change that will lock them; the Image to 3D Stable3DGen, TripoSR, Step1X-3D, Hunyuan3D-2, TRELLIS.2 and Blender agent images are locked per image (see "Pinning a Container's Dependencies"); Cosmos Transfer's NCCL wheel, the Isaac Lab training image's lock and the GR00T image's two locks are locked. The GR00T project (`genAi/nvidia/gr00t/container`) copies Isaac-GR00T's `dependencies` and `base` extra at the Dockerfile's `STABLE_COMMIT` into its `pyproject.toml` (`pyproject.toml` repeats Isaac-GR00T's lists; `upstream-requirements.json` records the same lists and the commit. The image build runs `check_upstream_requirements.py` right after the clone, before any install, and stops when the cloned `pyproject.toml`'s `dependencies` or `base` extra differ from the record in any entry or order, with the differing entries named. A jest test (`pipelineImageLocks.test.ts`) holds the literal lists, the record and `pyproject.toml` equal, and the record's commit equal to the Dockerfile's `STABLE_COMMIT`, so both checks guard a copy. To move `STABLE_COMMIT`: copy the new commit's two lists into `upstream-requirements.json` and the first lines of `pyproject.toml`, update the commit in both and the literal lists in the jest test, run `uv lock`, and re-export both locks), applies the version overrides as `override-dependencies`, and exports `requirements.lock` and, from the `build` group, `requirements-build.lock`; the audit pins its prebuilt flash-attn wheel URL as `name==version` for pip-audit (A requirement in an export that points at a URL (`name @ <URL>`) is accepted only as a wheel whose file name is the package's and whose URL starts with an allowed prefix in `pin_direct_urls` (today the flash-attn release assets used by the GR00T image); the audit then checks it as `name==<version>` with the version read from the file name, and any other direct URL (a git source, an archive, another host) fails the run. Only `ALLOWED_DIRECT_URL_PREFIXES` in `.github/scripts/python_dependency_audit.py` decides which URL is accepted, and after the prefix the URL must be one `v<tag>/<file>.whl` with no dot segment, percent-encoding, query or fragment.) The pipeline test runner skips that container's own lock (`ownRequirements` in `suite-settings.json`) because it is Python 3.10 GPU wheels.

@@ -13,10 +13,16 @@ import json
 from typing import Any, Dict, List, Optional
 from pydantic import Field
 from aws_lambda_powertools.utilities.parser import BaseModel, root_validator, validator
+from common.validators import execution_id_pattern, iso8601_utc_pattern
 from customLogging.logger import safeLogger
+from common.workflows.systemPipelines import is_system_trigger, SYSTEM_TRIGGER_PREFIX
 
 logger = safeLogger()
 
+# Stored trigger values. A stored row may also hold a system trigger value
+# (common.workflows.systemPipelines.is_system_trigger: a fixed prefix plus a safe identifier), set only
+# by a marked system-pipeline cross-call; the public execute request accepts EXECUTE_TRIGGER_TYPES below,
+# which does not include them.
 TRIGGER_TYPES = ("Manual", "File-Upload")
 
 
@@ -53,6 +59,13 @@ class WorkflowExecutionRecord(BaseModel, extra='ignore', allow_population_by_fie
     # Partition of the sparse by-group GSI, grouping executions launched together (bulk / re-run).
     # Written only when the execution belongs to a group, so ungrouped rows stay out of the index.
     executionGroupId: Optional[str] = ""
+    # Server-only system execution context (serialized JSON object), written only on a system-trigger
+    # run launched by a marked cross-call (also handed to the first step's manifest); never projected
+    # by the list or details APIs.
+    systemExecutionContext: Optional[str] = ""
+    # Copied from the launched workflow's isSystem at launch. A row written before the flag existed
+    # has no attribute and reads as a user run; the execution lists hide system runs by default.
+    isSystem: Optional[bool] = False
     # Skip-record attributes, present only on the SKIPPED row of a fileUpload trigger launch a
     # concurrency restriction refused (one row per blocking run and lock key; see
     # common.workflows.executionRecords.build_skip_record_update). Rows written before skip records
@@ -65,8 +78,9 @@ class WorkflowExecutionRecord(BaseModel, extra='ignore', allow_population_by_fie
 
     @validator("triggerType")
     def validate_trigger_type(cls, v):
-        if v not in TRIGGER_TYPES:
-            raise ValueError(f"triggerType must be one of: {', '.join(TRIGGER_TYPES)}")
+        if v not in TRIGGER_TYPES and not is_system_trigger(v):
+            raise ValueError(f"triggerType must be one of: {', '.join(TRIGGER_TYPES)}, "
+                             f"or a {SYSTEM_TRIGGER_PREFIX}<identifier> system trigger value")
         return v
 
 
@@ -109,6 +123,10 @@ class PipelineExecutionRecord(BaseModel, extra='ignore', allow_population_by_fie
         "", alias="pipelineDatabaseId:pipelineId")
     endStatePipeline: str = "false"
     S3AssetPipelineBucket: Optional[str] = ""
+    # The run bucket's registration (bucketId) and the area VAMS owns in it; absent on a row recorded
+    # before they were captured.
+    S3AssetPipelineBucketId: Optional[str] = ""
+    S3AssetPipelineBucketBasePrefix: Optional[str] = ""
     S3AssetPipelineBucketInputMetadataFilePrefix: Optional[str] = ""
     S3AssetPipelineBucketInputConfigurationFilePrefix: Optional[str] = ""
     S3AssetPipelineBucketOutputFilesPrefix: Optional[str] = ""
@@ -232,6 +250,8 @@ class PipelineExecutionOutputFileRecord(
     fileSize: Optional[int] = 0
     contentType: Optional[str] = ""
     s3VersionId: Optional[str] = ""
+    # Outcome of a large object copy job that ingested this file; absent on every other row.
+    ingestionStatus: Optional[str] = None
 
 
 class PipelineExecutionOutputMetadataRecord(
@@ -352,7 +372,11 @@ class WorkflowExecutionConfigurationRecord(
 
 # Trigger types on the execute request. The storage layer records the canonical stored values
 # "Manual"/"File-Upload" (TRIGGER_TYPES above); the request accepts the lowercase forms and the
-# handler maps them (TRIGGER_TYPE_TO_STORED).
+# handler maps them (TRIGGER_TYPE_TO_STORED). "fileUpload" is set by the upload trigger dispatcher,
+# which invokes the execute handler directly as SYSTEM_USER; the handler refuses it on any other
+# request (400). The system trigger values are deliberately absent: a request naming one is refused
+# here, whoever sends it. The workflow trigger KIND set (models.workflows.TRIGGER_TYPES) is a separate
+# vocabulary.
 EXECUTE_TRIGGER_TYPES = ("manual", "fileUpload")
 TRIGGER_TYPE_TO_STORED = {"manual": "Manual", "fileUpload": "File-Upload"}
 
@@ -435,8 +459,8 @@ class ExecuteInputFileModel(BaseModel, extra='ignore'):
         # relativeFileKey is asset-relative and must begin with "/" ("/" = whole asset,
         # "/folder/" = a folder, "/folder/file" = a file). Enforce the leading slash and reject
         # ".." traversal segments so it can't be an absolute S3 key or escape the asset prefix.
-        # (The RELATIVE_FILE_PATH validator's min-length-3 rule is NOT used here because the "/"
-        # whole-asset and "/x" short forms are legitimate selections.)
+        # (The RELATIVE_FILE_PATH validator's minimum-length rule is NOT used here because the "/"
+        # whole-asset form is a legitimate selection.)
         key = values.get("relativeFileKey")
         if key is not None:
             if not key.startswith("/"):
@@ -888,3 +912,28 @@ class ResolvedPipelineConfig(BaseModel, extra='ignore'):
     templateTags: Optional[List[Dict[str, Any]]] = Field(default_factory=list)
     customTemplateOverrideUsed: bool = False
     configFormat: Optional[str] = "json"
+
+
+# Terminal statuses a `workflow.execution.completed` event announces: the status stored on the main
+# execution row by the writer that finished the run (common.workflows.executionOutputs.TERMINAL_STATUSES).
+WORKFLOW_EXECUTION_COMPLETED_STATUS_PATTERN = r'^(SUCCEEDED|FAILED|ABORTED|TIMED_OUT)$'
+
+
+class WorkflowExecutionCompletedDetailModel(BaseModel, extra='ignore'):
+    """The `detail` of a `workflow.execution.completed` orchestration-bus event, as a consumer parses
+    it. The emitters build the detail through
+    `common.workflows.executionRecords.workflow_execution_completed_event`: identifiers and ISO-8601
+    UTC timestamps only. A main row with no recorded start date yields an empty `startedAt`, so the
+    optional fields accept the empty string as absent."""
+    executionId: str = Field(min_length=32, max_length=36, regex=execution_id_pattern)
+    status: str = Field(regex=WORKFLOW_EXECUTION_COMPLETED_STATUS_PATTERN)
+    workflowDatabaseId: Optional[str] = Field(None, max_length=256)
+    workflowId: Optional[str] = Field(None, max_length=256)
+    startedAt: Optional[str] = Field(None, regex=iso8601_utc_pattern)
+    completedAt: Optional[str] = Field(None, regex=iso8601_utc_pattern)
+    executionGroupId: Optional[str] = Field(None, max_length=64)
+
+    @validator("workflowDatabaseId", "workflowId", "startedAt", "completedAt", "executionGroupId",
+               pre=True)
+    def _empty_is_absent(cls, v):
+        return None if v == "" else v

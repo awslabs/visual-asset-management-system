@@ -37,8 +37,22 @@ jest.mock("@cloudscape-design/components/app-layout", () => ({
 }));
 
 jest.mock("./layout/Navigation", () => ({
-    Navigation: () => <div data-testid="side-navigation" />,
+    Navigation: ({ activeHref }: any) => (
+        <div data-testid="side-navigation" data-active-href={activeHref} />
+    ),
 }));
+
+// Stands in for a page that picks its own highlighted side link (the API keys page does, from its
+// resolved mode).
+jest.mock("./pages/auth/ApiKeys", () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { useActiveNavHref } = require("./layout/activeNavHref");
+    function MockApiKeysPage() {
+        useActiveNavHref("#/auth/api-keys/?mode=admin");
+        return <div data-testid="api-keys-page" />;
+    }
+    return { __esModule: true, default: MockApiKeysPage };
+});
 
 let mockLandingThrows = false;
 jest.mock("./pages/LandingPage", () => ({
@@ -117,6 +131,24 @@ function pathsMissingParams(
 }
 
 describe("routeTable", () => {
+    it("highlights the Assets and Files navigation item on every search route", () => {
+        // Navigation matches activeHref to a nav item href by string equality, so a search route
+        // whose active value is "/" lights up Home while the search page is open.
+        const searchPage = pageFor("/assets");
+        const searchRoutes = routeTable.filter((route) => route.Page === searchPage);
+        expect(searchRoutes.map((route) => route.path)).toEqual(
+            expect.arrayContaining([
+                "/search",
+                "/search/:databaseId/assets",
+                "/assets",
+                "/databases/:databaseId/assets",
+            ])
+        );
+        for (const route of searchRoutes) {
+            expect(route.active).toBe("#/assets/");
+        }
+    });
+
     it("resolves /workflows/create to a page that needs no route parameters", () => {
         // Workflows are database-scoped: the builder reads :databaseId from the path and renders
         // "Missing Database ID" without one, so an unscoped create path must not point at it.
@@ -211,7 +243,7 @@ describe("routeTable active highlight", () => {
 
     it.each([
         ["/", "#/"],
-        ["/search", "#/"],
+        ["/search", "#/assets/"],
         ["/databases/:databaseId/assets/:assetId", "#/assets/"],
         ["/databases/:databaseId/assets/:assetId/download", "#/assets/"],
         ["/metadataschema", "#/metadataschema/"],
@@ -409,6 +441,32 @@ describe("AppRoutes", () => {
             consoleError.mockRestore();
             consoleWarn.mockRestore();
         }
+    });
+
+    it("highlights the side link a page chooses from its own state", async () => {
+        allowRoutes("/auth/api-keys");
+
+        renderAt("/auth/api-keys");
+
+        await waitFor(() => expect(screen.getByTestId("api-keys-page")).toBeInTheDocument());
+        await waitFor(() =>
+            expect(screen.getByTestId("side-navigation")).toHaveAttribute(
+                "data-active-href",
+                "#/auth/api-keys/?mode=admin"
+            )
+        );
+    });
+
+    it("positive control: a page that chooses nothing keeps its route's active href", async () => {
+        allowRoutes("/pipelines");
+
+        renderAt("/pipelines");
+
+        await waitFor(() => expect(screen.getByTestId("pipelines-page")).toBeInTheDocument());
+        expect(screen.getByTestId("side-navigation")).toHaveAttribute(
+            "data-active-href",
+            "#/pipelines/"
+        );
     });
 
     it("positive control: no error panel when the page renders normally", async () => {

@@ -14,7 +14,8 @@ tables to a failed terminal state so a failure never leaves stale RUNNING rows:
     execution id the job carries as a reserved parameter, because a job sitting queued with no
     worker emits no status event to register from;
   - the V2 main row -> FAILED with a stop date, the specific executionError (from the caught
-    Step Functions Error/Cause), and the full CloudWatch executionLog;
+    Step Functions Error/Cause), and the full CloudWatch executionLog, followed by a
+    `workflow.execution.completed` event on the orchestration bus (when one is configured);
   - every non-terminal PipelineExecutions row -> FAILED with a stop date;
   - a per-pipeline logs row for the failing pipeline when identifiable.
 
@@ -30,20 +31,33 @@ import time
 import boto3
 from botocore.config import Config
 from boto3.dynamodb.conditions import Key
+from datetime import datetime, timezone
 from customLogging.logger import safeLogger
+from common.eventLogSummary import event_log_summary
+from customLogging.auditLogging import audited_handler, log_action
 from common.resourceNames import get_table_name, ResourceKeys
 from common.workflows import executionRecords as er
 from common.workflows import executionLogCapture as elc
 from common.workflows import executionOutputs as eo
 from common.workflows import executionLocks as el
+from common import largeObjectCopy as loc
+from common.s3 import region_routing_s3_client
 
 logger = safeLogger(service="HandleExecutionError")
 
 retry_config = Config(retries={'max_attempts': 5, 'mode': 'adaptive'})
+# The events client publishes a best-effort completion event; bound its connect/read timeouts so an
+# unreachable events endpoint fails fast rather than holding the error handler.
+events_retry_config = Config(connect_timeout=3, read_timeout=5, retries={'max_attempts': 2})
 logs_client = boto3.client('logs', config=retry_config)
 dynamodb = boto3.resource('dynamodb', config=retry_config)
 sfn_client = boto3.client('stepfunctions', config=retry_config)
 batch_client = boto3.client('batch', config=retry_config)
+# Aborts the multipart uploads of the run's cancelled large output copies (in the asset bucket's Region).
+s3_client = region_routing_s3_client()
+# Hands a cancelled copy whose outcome the cancel left to the copy engine to its reconcile.
+lambda_client = boto3.client('lambda', config=retry_config)
+events_client = boto3.client('events', config=events_retry_config)
 # Used only to cancel a registered Deadline Cloud farm job while reconciling a failed run. Built
 # inside try/except and left None on failure: the execution type is accepted only in the commercial
 # partition, so a partition where the service does not resolve must not lose the whole reconciliation
@@ -82,11 +96,27 @@ try:
     workflow_execution_inputs_table = get_table_name(ResourceKeys.WORKFLOW_EXECUTION_INPUTS_STORAGE_TABLE)
     workflow_execution_locks_table = get_table_name(ResourceKeys.WORKFLOW_EXECUTION_LOCKS_STORAGE_TABLE)
     workflow_execution_log_group_arn = os.environ.get("WORKFLOW_EXECUTION_LOG_GROUP_ARN", "")
+    # Orchestration bus + event source prefix for the workflow.execution.completed event (optional:
+    # the event is skipped when the bus ARN is unset).
+    orchestration_bus_arn = os.environ.get("ORCHESTRATION_BUS_ARN", "")
+    orchestration_event_source_prefix = os.environ.get("ORCHESTRATION_EVENT_SOURCE_PREFIX", "")
 except Exception as e:
     logger.exception("Failed loading environment variables or resolving resource names")
     raise e
 
 FAILED_STATUS = "FAILED"
+
+
+def emit_workflow_execution_completed(workflow_execution_id, workflow_database_id, workflow_id,
+                                      execution_status, started_at, completed_at,
+                                      execution_group_id=""):
+    """This lambda's `workflow.execution.completed` announcement: the shared emitter bound to the
+    events client and bus configuration resolved at import. Best-effort — skipped (logged) when no
+    bus is configured, and a publish failure is logged rather than failing the reconciliation."""
+    return eo.emit_workflow_execution_completed(
+        events_client, orchestration_bus_arn, orchestration_event_source_prefix,
+        workflow_execution_id, workflow_database_id, workflow_id, execution_status,
+        started_at, completed_at, execution_group_id=execution_group_id)
 
 # executionError and executionLog land on the same main-row item, so they share the item's
 # free-form text budget: the error message keeps a small reserved slice and the log takes the
@@ -273,6 +303,21 @@ def _derive_failure_output_types(pipeline_rows):
     return er.derive_output_types(has_file, has_metadata, has_result)
 
 
+def _cancel_output_copies(execution_id):
+    """Stop the large object copy jobs of a failing run and abort their multipart uploads. Returns
+    one message per copy that could not be stopped or cleaned up. Never raises."""
+    try:
+        table = dynamodb.Table(get_table_name(ResourceKeys.LARGE_OBJECT_COPY_JOBS_STORAGE_TABLE))
+        # The deploy window's AccessDenied and throttles are waited out (#1123 L1).
+        return loc.cancel_execution_copy_jobs(table, sfn_client, s3_client, execution_id,
+                                              lambda_client, loc.engine_function_name(),
+                                              max_wait_seconds=loc.ENGINE_CALL_DEPLOY_WAIT_SECONDS)
+    except Exception as e:
+        # Best-effort like every step here; a run with no large outputs has nothing to cancel.
+        logger.warning(f"Could not cancel the output copies of execution {execution_id} (continuing): {e}")
+        return []
+
+
 def reconcile_failed_execution(body, error_info):
     """Stop the in-flight pipelines' registered sub-processes, mark the execution + in-flight pipeline
     rows FAILED with stop times, and capture the error message + full execution log. Best-effort per
@@ -284,7 +329,7 @@ def reconcile_failed_execution(body, error_info):
 
     if not execution_id:
         logger.warning("No workflowExecutionId in error handler body; nothing to reconcile")
-        return
+        return {}
 
     now = er.iso_now()
     error_message = _extract_error_message(error_info)
@@ -307,6 +352,10 @@ def reconcile_failed_execution(body, error_info):
     except Exception as e:
         logger.exception(f"Error marking pipeline rows failed (continuing): {e}")
         pipeline_rows = []
+
+    # 1b) Stop the run's large output copies (its output wait timed out, or a later state failed)
+    #     and discard their partial uploads. A run with no large outputs has no copy jobs.
+    stop_failures.extend(_cancel_output_copies(execution_id))
 
     # 2) Per-pipeline log row for each in-flight pipeline that was just failed. Step Functions
     #    cannot inject the failing state's id into this handler's static payload, so attribute
@@ -336,22 +385,49 @@ def reconcile_failed_execution(body, error_info):
     except Exception as e:
         logger.exception(f"Error writing failing-pipeline log rows (continuing): {e}")
 
-    # 3) Finalize the main row FAILED (unless already terminal) with error + log.
+    # 3) Finalize the main row FAILED (unless already terminal) with error + log. The status read
+    #    here and the finalize write are separate calls, so the end-state lambda can finish the run in
+    #    between; the write carries the terminal guard and reports whether it landed, and only a FAILED
+    #    status that landed is announced (step 5) — the writer that finished the run first has
+    #    already announced its status.
+    main_row = {}
+    finalized = False
     try:
         main_table = dynamodb.Table(workflow_execution_database_v2)
         existing = main_table.query(
             KeyConditionExpression=Key('workflowExecutionId').eq(execution_id), ScanIndexForward=False)
         rows = existing.get('Items', [])
-        current_status = rows[0].get('executionStatus', '') if rows else ''
+        main_row = rows[0] if rows else {}
+        current_status = main_row.get('executionStatus', '') if rows else ''
         if current_status not in eo.TERMINAL_STATUSES:
-            eo.finalize_main_row(
+            finalized = eo.finalize_main_row(
                 dynamodb, workflow_execution_database_v2, execution_id,
                 workflow_database_id, workflow_id, FAILED_STATUS, now,
                 execution_log=execution_log, execution_error=error_message)
+            if not finalized:
+                logger.info(f"Execution {execution_id} was finished by another writer; the FAILED "
+                            "completion event is not published")
     except Exception as e:
+        finalized = False
         logger.exception(f"Error finalizing main execution row (continuing): {e}")
 
-    # 4) Record the failed run's output types on its configuration row (UPDATE; created at launch),
+    # 4) Release the concurrency locks the run held (a no-op under the `none` restriction).
+    #    Best-effort like every step here; an unreleased row expires through the table's TTL.
+    el.release_locks_for_execution(
+        dynamodb, locks_table_name=workflow_execution_locks_table, workflow_table_name=workflow_table,
+        inputs_table_name=workflow_execution_inputs_table, workflow_execution_id=execution_id,
+        workflow_database_id=workflow_database_id, workflow_id=workflow_id)
+
+    # 5) Announce the FAILED status this handler recorded, once the locks are free, so a consumer
+    #    that relaunches on the event (the compliance callback's waiting pipeline rules) is not
+    #    refused again by the run it was told had ended.
+    if finalized:
+        emit_workflow_execution_completed(
+            execution_id, workflow_database_id, workflow_id, FAILED_STATUS,
+            started_at=main_row.get('executionStartDate', ''), completed_at=now,
+            execution_group_id=main_row.get('executionGroupId', ''))
+
+    # 6) Record the failed run's output types on its configuration row (UPDATE; created at launch),
     #    derived through the shared helper from whatever output rows exist at failure. Best-effort and
     #    isolated so a config-row write failure never fails the reconciliation; a missing write leaves
     #    the launch-time [] in place, which every reader treats as "no output types".
@@ -361,28 +437,73 @@ def reconcile_failed_execution(body, error_info):
             dynamodb, workflow_execution_configuration_table, execution_id, output_types)
     except Exception as e:
         logger.exception(f"Error recording failed-execution output types (continuing): {e}")
-    # 5) Release the concurrency locks the run held (a no-op under the `none` restriction).
-    #    Best-effort like every step here; an unreleased row expires through the table's TTL.
-    el.release_locks_for_execution(
-        dynamodb, locks_table_name=workflow_execution_locks_table, workflow_table_name=workflow_table,
-        inputs_table_name=workflow_execution_inputs_table, workflow_execution_id=execution_id,
-        workflow_database_id=workflow_database_id, workflow_id=workflow_id)
-    # 6) Refresh the stored log once CloudWatch Logs has ingested the failing run's events.
+    # 7) Refresh the stored log once CloudWatch Logs has ingested the failing run's events.
     _refresh_execution_log(execution_id, workflow_database_id, workflow_id, execution_start_date,
                            execution_log)
+    return {"triggeredByUserId": main_row.get('triggeredByUserId', ''),
+            "executionStartDate": main_row.get('executionStartDate') or execution_start_date}
 
 
+# The input rows read to name the failed run's asset: enough to tell one asset from several.
+EXECUTION_END_INPUT_ROWS = 50
+
+
+def _execution_input_asset(execution_id):
+    """The (databaseId, assetId) of a run whose inputs all belong to one asset, else (None, None).
+
+    The error handler's Step Functions input carries only the execution and workflow ids, so the
+    asset is read from the execution's input rows (one bounded query, on the failure path only)."""
+    try:
+        response = dynamodb.Table(workflow_execution_inputs_table).query(
+            KeyConditionExpression=Key('workflowExecutionId').eq(execution_id),
+            ProjectionExpression='databaseId, assetId', Limit=EXECUTION_END_INPUT_ROWS)
+    except Exception as e:
+        logger.exception(f"Reading the failed execution's input asset failed (continuing): {e}")
+        return None, None
+    pairs = {(item.get('databaseId'), item.get('assetId')) for item in response.get('Items', [])}
+    if len(pairs) == 1 and 'LastEvaluatedKey' not in response:
+        return next(iter(pairs))
+    return None, None
+
+
+def _duration_ms(start_date):
+    """Milliseconds from an ISO 8601 start date until now, or None when it cannot be read."""
+    try:
+        started = datetime.fromisoformat(str(start_date).replace("Z", "+00:00"))
+        if started.tzinfo is None:
+            started = started.replace(tzinfo=timezone.utc)
+        return max(0, int((datetime.now(timezone.utc) - started).total_seconds() * 1000))
+    except (TypeError, ValueError):
+        return None
+
+
+def _log_failed_end(event, body, reconciled):
+    """Record the failed end of a workflow execution: duration, asset and the user it ran for."""
+    execution_id = body.get('workflowExecutionId') or None
+    database_id, asset_id = _execution_input_asset(execution_id) if execution_id else (None, None)
+    user = reconciled.get('triggeredByUserId')
+    log_action(event, "workflowExecutionEnd", outcome="failed", reason="internal",
+               database_id=database_id, asset_id=asset_id,
+               workflowId=body.get('workflowId') or None, executionId=execution_id,
+               duration_ms=_duration_ms(reconciled.get('executionStartDate')),
+               on_behalf_of=user if user and user != "SYSTEM_USER" else None,
+               details={"workflowDatabaseId": body.get('workflowDatabaseId')})
+
+
+@audited_handler
 def lambda_handler(event, context):
     """SFN-invoked on any caught error. Reconciles tables to FAILED, then returns so the
     state machine transitions to the Fail state. Never raises (so it never masks the
     original failure)."""
-    logger.info(event)
+    logger.info(f"Event: {event_log_summary(event)}")
     try:
         body = event.get('body', event)
         if isinstance(body, str):
             body = json.loads(body)
         error_info = event.get('errorInfo', {})
-        reconcile_failed_execution(body or {}, error_info)
+        body = body or {}
+        reconciled = reconcile_failed_execution(body, error_info) or {}
+        _log_failed_end(event, body, reconciled)
     except Exception as e:
         # Best-effort: never let a bookkeeping error mask the original failure.
         logger.exception(f"Error handler encountered an error (continuing to Fail state): {e}")

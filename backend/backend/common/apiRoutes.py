@@ -43,7 +43,7 @@ from common.apiRouteTypes import DELETE, GET, HEAD, POST, PUT, ApiRoute, _route_
 # Add-on routes are declared in common/addonApiRoutes.py; every name there is re-exported here.
 from common.addonApiRoutes import *  # noqa: F401,F403
 from common.addonApiRoutes import ADDON_ROUTES
-from common.addonFeatures import addon_feature_deployed
+from common.addonFeatures import CORE_FEATURE_AUDIT_LOG_SEARCH, addon_feature_deployed
 
 # Routes a fork adds are declared in custom/customApiRoutes.py (fork-owned, shipped empty).
 from custom.customApiRoutes import CUSTOM_ROUTES
@@ -97,6 +97,34 @@ API_AUXILIARY_PREVIEW_ASSETS_STREAM = ApiRoute(
 API_ASSET_EXPORT = ApiRoute("/database/{databaseId}/assets/{assetId}/export", (POST,), "assets")
 API_GET_ASSET_HISTORY = ApiRoute(
     "/database/{databaseId}/assets/{assetId}/assetHistory", (GET,), "assetHistory"
+)
+
+# Download as Zip (prepared downloads, handlers/assets/zipDownloadService.py). Always deployed;
+# the handler answers 404 while app.pipelines.useZipDownloads is disabled. Every job is owned by its requester:
+# only the requester cancels or deletes it; readers of the asset may list it, and those allowed to
+# download from the asset may download its archive.
+API_ZIP_DOWNLOADS_ASSET = ApiRoute(
+    "/database/{databaseId}/assets/{assetId}/download/zip", (GET, POST), "zipDownloads"
+)
+API_ZIP_DOWNLOADS_ASSET_REQUEST = ApiRoute(
+    "/database/{databaseId}/assets/{assetId}/download/zip/{requestId}", (GET, DELETE), "zipDownloads"
+)
+API_ZIP_DOWNLOADS_ASSET_REQUEST_URL = ApiRoute(
+    "/database/{databaseId}/assets/{assetId}/download/zip/{requestId}/url", (POST,), "zipDownloads"
+)
+API_ZIP_DOWNLOADS_GLOBAL = ApiRoute("/download/zip", (GET,), "zipDownloads")
+# Every user's jobs for one asset (the Download Queue's "Show all users"). A separate path so a role
+# can be granted or denied it on its own; it also needs asset GET (Tier 2).
+API_ZIP_DOWNLOADS_ASSET_ALL_USERS = ApiRoute(
+    "/database/{databaseId}/assets/{assetId}/download/zip-all-users", (GET,), "zipDownloads"
+)
+
+ZIP_DOWNLOAD_ROUTES: Tuple[ApiRoute, ...] = (
+    API_ZIP_DOWNLOADS_ASSET,
+    API_ZIP_DOWNLOADS_ASSET_REQUEST,
+    API_ZIP_DOWNLOADS_ASSET_REQUEST_URL,
+    API_ZIP_DOWNLOADS_GLOBAL,
+    API_ZIP_DOWNLOADS_ASSET_ALL_USERS,
 )
 
 ASSET_ROUTES: Tuple[ApiRoute, ...] = (
@@ -211,6 +239,8 @@ ASSET_VERSION_ROUTES: Tuple[ApiRoute, ...] = (
 # ---------------------------------------------------------------------------
 API_UPLOADS = ApiRoute("/uploads", (POST,), "uploads")
 API_UPLOAD_COMPLETE = ApiRoute("/uploads/{uploadId}/complete", (POST,), "uploads")
+# Status of an upload whose files over the asynchronous threshold are still (or were) ingested.
+API_UPLOAD_STATUS = ApiRoute("/uploads/{uploadId}", (GET,), "uploads")
 # Cross-Lambda invocation only (processWorkflowExecutionOutput -> uploadFile);
 # not registered with API Gateway.
 API_UPLOAD_COMPLETE_EXTERNAL = ApiRoute(
@@ -220,26 +250,27 @@ API_UPLOAD_COMPLETE_EXTERNAL = ApiRoute(
 UPLOAD_ROUTES: Tuple[ApiRoute, ...] = (
     API_UPLOADS,
     API_UPLOAD_COMPLETE,
+    API_UPLOAD_STATUS,
     API_UPLOAD_COMPLETE_EXTERNAL,
 )
 
 # ---------------------------------------------------------------------------
 # Comments
 # ---------------------------------------------------------------------------
-API_COMMENTS_ASSET = ApiRoute("/comments/assets/{assetId}", (GET,), "comments")
-API_COMMENTS_ASSET_VERSION = ApiRoute(
-    "/comments/assets/{assetId}/assetVersionId/{assetVersionId}", (GET,), "comments"
+# The comments of one asset, addressed by its database and asset id. A comment's target (the asset
+# version today) is a query filter on the list and a body field on create, never a path segment.
+API_COMMENTS_ASSET = ApiRoute(
+    "/comments/database/{databaseId}/assets/{assetId}", (GET, POST), "comments"
 )
-API_COMMENTS_ASSET_VERSION_COMMENT = ApiRoute(
-    "/comments/assets/{assetId}/assetVersionId:commentId/{assetVersionId:commentId}",
-    (GET, POST, PUT, DELETE),
+API_COMMENTS_ASSET_COMMENT = ApiRoute(
+    "/comments/database/{databaseId}/assets/{assetId}/{commentId}",
+    (GET, PUT, DELETE),
     "comments",
 )
 
 COMMENT_ROUTES: Tuple[ApiRoute, ...] = (
     API_COMMENTS_ASSET,
-    API_COMMENTS_ASSET_VERSION,
-    API_COMMENTS_ASSET_VERSION_COMMENT,
+    API_COMMENTS_ASSET_COMMENT,
 )
 
 # ---------------------------------------------------------------------------
@@ -518,8 +549,114 @@ USER_ROUTES: Tuple[ApiRoute, ...] = (
 # ---------------------------------------------------------------------------
 API_SEARCH = ApiRoute("/search", (GET, POST), "search")
 API_SEARCH_SIMPLE = ApiRoute("/search/simple", (POST,), "search")
+API_SEARCH_NLP = ApiRoute("/search/nlp", (POST,), "search")
 
-SEARCH_ROUTES: Tuple[ApiRoute, ...] = (API_SEARCH, API_SEARCH_SIMPLE)
+SEARCH_ROUTES: Tuple[ApiRoute, ...] = (API_SEARCH, API_SEARCH_SIMPLE, API_SEARCH_NLP)
+
+# ---------------------------------------------------------------------------
+# Compliance (schemas, bindings, evaluation, quarantine, cascades, audit)
+# ---------------------------------------------------------------------------
+# Schema registry: collection GET (list) + POST (register); single schema GET + PUT (new version)
+# + DELETE (remove an unbound schema).
+API_COMPLIANCE_SCHEMAS = ApiRoute("/compliance/schemas", (GET, POST), "compliance")
+API_COMPLIANCE_SCHEMA_BY_NAME = ApiRoute(
+    "/compliance/schemas/{schemaName}", (GET, PUT, DELETE), "compliance"
+)
+# Schema bindings: database-scoped GET (list bound assets) + PUT (bind) + DELETE (unbind);
+# asset-scoped PUT (bind) + DELETE (unbind).
+API_COMPLIANCE_BIND_DATABASE = ApiRoute(
+    "/compliance/bind/{databaseId}", (GET, PUT, DELETE), "compliance"
+)
+API_COMPLIANCE_BIND_ASSET = ApiRoute(
+    "/compliance/bind/{databaseId}/{assetId}", (PUT, DELETE), "compliance"
+)
+# Evaluation: on-demand evaluate for one asset, or for every tracked asset of a database (each
+# against its own bound schema); sweep re-evaluates every asset bound to a schema.
+API_COMPLIANCE_EVALUATE_ASSET = ApiRoute(
+    "/compliance/evaluate/{databaseId}/{assetId}", (POST,), "compliance"
+)
+API_COMPLIANCE_EVALUATE_DATABASE = ApiRoute(
+    "/compliance/evaluate/{databaseId}", (POST,), "compliance"
+)
+API_COMPLIANCE_SWEEP_SCHEMA = ApiRoute("/compliance/sweep/{schemaName}", (POST,), "compliance")
+API_COMPLIANCE_EVALUATIONS_ASSET = ApiRoute(
+    "/compliance/evaluations/{databaseId}/{assetId}", (GET,), "compliance"
+)
+# Compliance state: per asset, and the per-database summary listing.
+API_COMPLIANCE_STATE_ASSET = ApiRoute(
+    "/compliance/state/{databaseId}/{assetId}", (GET,), "compliance"
+)
+API_COMPLIANCE_STATE_DATABASE = ApiRoute("/compliance/state/{databaseId}", (GET,), "compliance")
+# Quarantine: listing plus the release action on one quarantined asset, and the exception on one
+# asset: POST grants it (the asset must be quarantined), DELETE revokes an active exception.
+API_COMPLIANCE_QUARANTINE = ApiRoute("/compliance/quarantine", (GET,), "compliance")
+API_COMPLIANCE_QUARANTINE_RELEASE = ApiRoute(
+    "/compliance/quarantine/{databaseId}/{assetId}/release", (POST,), "compliance"
+)
+API_COMPLIANCE_QUARANTINE_EXCEPTION = ApiRoute(
+    "/compliance/quarantine/{databaseId}/{assetId}/exception", (POST, DELETE), "compliance"
+)
+# Cascades: collection GET (list) + POST (create); single cascade GET; approve / reject actions.
+API_COMPLIANCE_CASCADES = ApiRoute("/compliance/cascades", (GET, POST), "compliance")
+API_COMPLIANCE_CASCADE_BY_ID = ApiRoute("/compliance/cascades/{cascadeId}", (GET,), "compliance")
+API_COMPLIANCE_CASCADE_APPROVE = ApiRoute(
+    "/compliance/cascades/{cascadeId}/approve", (POST,), "compliance"
+)
+API_COMPLIANCE_CASCADE_REJECT = ApiRoute(
+    "/compliance/cascades/{cascadeId}/reject", (POST,), "compliance"
+)
+# Audit trail: global listing (filterable by event type) and the per-asset history.
+API_COMPLIANCE_AUDIT = ApiRoute("/compliance/audit", (GET,), "compliance")
+API_COMPLIANCE_AUDIT_ASSET = ApiRoute(
+    "/compliance/audit/{databaseId}/{assetId}", (GET,), "compliance"
+)
+
+COMPLIANCE_ROUTES: Tuple[ApiRoute, ...] = (
+    API_COMPLIANCE_SCHEMAS,
+    API_COMPLIANCE_SCHEMA_BY_NAME,
+    API_COMPLIANCE_BIND_DATABASE,
+    API_COMPLIANCE_BIND_ASSET,
+    API_COMPLIANCE_EVALUATE_ASSET,
+    API_COMPLIANCE_EVALUATE_DATABASE,
+    API_COMPLIANCE_SWEEP_SCHEMA,
+    API_COMPLIANCE_EVALUATIONS_ASSET,
+    API_COMPLIANCE_STATE_ASSET,
+    API_COMPLIANCE_STATE_DATABASE,
+    API_COMPLIANCE_QUARANTINE,
+    API_COMPLIANCE_QUARANTINE_RELEASE,
+    API_COMPLIANCE_QUARANTINE_EXCEPTION,
+    API_COMPLIANCE_CASCADES,
+    API_COMPLIANCE_CASCADE_BY_ID,
+    API_COMPLIANCE_CASCADE_APPROVE,
+    API_COMPLIANCE_CASCADE_REJECT,
+    API_COMPLIANCE_AUDIT,
+    API_COMPLIANCE_AUDIT_ASSET,
+)
+
+# ---------------------------------------------------------------------------
+# Audit log search (core; deployed unless app.auditLogging.search.enabled is false, so each route
+# carries the AUDITLOGSEARCH switch and the listings leave it out when the switch is off; access is
+# decided by authorization)
+# ---------------------------------------------------------------------------
+API_AUDIT_LOG_GROUPS = ApiRoute(
+    "/audit/log-groups", (GET,), "audit", addon_feature=CORE_FEATURE_AUDIT_LOG_SEARCH
+)
+API_AUDIT_QUERIES = ApiRoute(
+    "/audit/queries", (POST,), "audit", addon_feature=CORE_FEATURE_AUDIT_LOG_SEARCH
+)
+API_AUDIT_QUERY_BY_ID = ApiRoute(
+    "/audit/queries/{queryId}", (GET, DELETE), "audit", addon_feature=CORE_FEATURE_AUDIT_LOG_SEARCH
+)
+API_AUDIT_QUERY_EXPORT = ApiRoute(
+    "/audit/queries/{queryId}/export", (GET,), "audit", addon_feature=CORE_FEATURE_AUDIT_LOG_SEARCH
+)
+
+AUDIT_ROUTES: Tuple[ApiRoute, ...] = (
+    API_AUDIT_LOG_GROUPS,
+    API_AUDIT_QUERIES,
+    API_AUDIT_QUERY_BY_ID,
+    API_AUDIT_QUERY_EXPORT,
+)
 
 # ---------------------------------------------------------------------------
 # Master list and lookups
@@ -528,6 +665,7 @@ ALL_API_ROUTES: Tuple[ApiRoute, ...] = (
     CONFIG_ROUTES
     + DATABASE_ROUTES
     + ASSET_ROUTES
+    + ZIP_DOWNLOAD_ROUTES
     + ASSET_FILE_ROUTES
     + ASSET_VERSION_ROUTES
     + UPLOAD_ROUTES
@@ -546,6 +684,8 @@ ALL_API_ROUTES: Tuple[ApiRoute, ...] = (
     + API_KEY_ROUTES
     + USER_ROUTES
     + SEARCH_ROUTES
+    + COMPLIANCE_ROUTES
+    + AUDIT_ROUTES
     + ADDON_ROUTES
     + CUSTOM_ROUTES
 )

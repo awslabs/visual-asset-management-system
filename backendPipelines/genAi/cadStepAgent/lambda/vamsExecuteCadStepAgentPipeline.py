@@ -24,7 +24,7 @@ retry_config = Config(retries={'max_attempts': 5, 'mode': 'adaptive'})
 logger = safeLogger(service="VamsExecuteCadStepAgentPipeline")
 lambda_client = boto3.client('lambda', config=retry_config)
 s3_client = boto3.client('s3', config=retry_config)
-sfn_client = boto3.client('stepfunctions', region_name=os.environ.get('AWS_REGION', 'us-east-1'), config=retry_config)
+sfn_client = boto3.client('stepfunctions', region_name=os.environ['AWS_REGION'], config=retry_config)
 OPEN_PIPELINE_FUNCTION_NAME = os.environ["OPEN_PIPELINE_FUNCTION_NAME"]
 
 
@@ -35,7 +35,7 @@ def execute_pipeline(input_s3_asset_file_path, output_s3_asset_files_path,
                      input_metadata_s3_location, input_configuration_s3_location,
                      external_task_token, executing_userName, executing_requestContext,
                      orchestration_event_prefix="", input_bucket_region="", output_bucket_region="",
-                     input_version_id=""):
+                     input_version_id="", input_asset=None):
 
     messagePayload = {
         # Empty for a generate run (no input file); openPipeline skips the extension gate then.
@@ -55,6 +55,11 @@ def execute_pipeline(input_s3_asset_file_path, output_s3_asset_files_path,
         "inputBucketRegion": input_bucket_region,
         # The S3 version of the input file the run reads, from the manifest (empty reads the current object).
         "inputVersionId": input_version_id,
+        # Where the input sits in its asset, from its manifest entry (empty without one): its
+        # asset-relative path, whose folder is the output subfolder, and the asset root.
+        "inputRelativePath": (input_asset or {}).get("relativePath") or "",
+        "inputAssetRootS3Key": (input_asset or {}).get("assetRootS3Key") or "",
+        "inputAssetRootBucket": (input_asset or {}).get("assetRootBucket") or "",
         "outputBucketRegion": output_bucket_region,
         "sfnExternalTaskToken": external_task_token,
         "executingUserName": executing_userName,
@@ -148,6 +153,7 @@ def lambda_handler(event, context):
             input_bucket_region=resolved['inputBucketRegion'],
             output_bucket_region=resolved['outputBucketRegion'],
             input_version_id=resolved['inputVersionId'],
+            input_asset=(resolved['inputFiles'] or [None])[0],
         )
 
         return {'statusCode': 200, 'body': 'Success'}

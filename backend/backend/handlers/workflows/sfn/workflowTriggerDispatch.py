@@ -14,7 +14,9 @@ enumerates the fileUpload trigger rows (WorkflowTriggersTable TriggersByBaseType
 inputFileFilters + database scope (common.workflows.triggerMatching), skips a trigger whose workflow row
 is archived, disabled, or absent, and invokes the asset-less executeWorkflowV2 handler once per remaining
 trigger as SYSTEM_USER with triggerType=fileUpload. Each launch is best-effort + isolated: one failing
-workflow does not stop the others or fail the batch.
+workflow does not stop the others or fail the batch. A launch whose connection failed before the call was
+delivered (a pooled connection the network closed while the dispatcher was idle) is sent again at once,
+at most twice (`common/workflows/executeWorkflowInvoke.py`), so the upload's workflow is not dropped.
 """
 
 import json
@@ -23,28 +25,33 @@ import os
 import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.config import Config
+from botocore.exceptions import ClientError, ConnectionError as BotocoreConnectionError, HTTPClientError
 from aws_lambda_powertools.utilities.typing import LambdaContext
 
 from common.resourceNames import get_table_name, ResourceKeys
 from common.s3MetadataKeys import (
-    ASSET_ID_METADATA_KEY,
-    DATABASE_ID_METADATA_KEY,
     VAMS_CHANGE_SOURCE_METADATA_KEY,
     VAMS_CHANGE_WORKFLOW_ID_METADATA_KEY,
 )
+from common.batchItemFailures import batch_item_identifier, with_batch_item_failures
+from common.fileAttribution import RegistrationUnavailableError, attribute_object, binding_of
+from common.indexerEvents import stamped_bucket_id
 from common.s3PathPatterns import RESERVED_S3_PREFIX_FOLDERS, EXCLUDED_FILE_PATH_PATTERNS
 from common.workflows import triggerMatching as tm
 from common.workflows import executionLocks as el
+from common.workflows import executeWorkflowInvoke as ewi
 from common.s3 import region_routing_s3_client
 from customLogging.logger import safeLogger
+from customLogging.auditLogging import audited_handler
 from models.common import APIGatewayProxyResponseV2, success
 
 retry_config = Config(retries={"max_attempts": 5, "mode": "adaptive"})
 
 # The executeWorkflowV2 Invoke is synchronous and NOT idempotent: each delivered request launches an
-# execution. A retry on a slow-but-successful call would therefore launch a duplicate run, so this
-# client delivers exactly one Invoke and waits out the callee's full 15-minute runtime instead. The
-# retrying config stays on the read-only clients.
+# execution. A botocore retry would also repeat a read timeout, which follows a delivered call, and launch
+# a duplicate run, so this client delivers one Invoke per attempt and waits out the callee's full
+# 15-minute runtime; `executeWorkflowInvoke.invoke_execute_workflow` repeats only a connection that failed
+# before delivery. The retrying config stays on the read-only clients.
 invoke_config = Config(retries={"total_max_attempts": 1}, read_timeout=900, connect_timeout=60)
 
 dynamodb = boto3.resource("dynamodb", config=retry_config)
@@ -78,6 +85,30 @@ _workflow_row_cache = {}
 
 _excluded_prefixes = RESERVED_S3_PREFIX_FOLDERS
 _excluded_patterns = EXCLUDED_FILE_PATH_PATTERNS
+
+# AWS error codes of a read a later attempt can complete: throttling, capacity and service-side faults.
+RETRYABLE_READ_ERROR_CODES = frozenset({
+    "ProvisionedThroughputExceededException", "ThrottlingException", "Throttling", "RequestLimitExceeded",
+    "TooManyRequestsException", "InternalServerError", "InternalFailure", "ServiceUnavailable",
+    "ServiceUnavailableException",
+})
+
+
+class AttributionReadUnavailableError(Exception):
+    """A read a file's attribution depends on (the location index, the asset id lookup, an asset row)
+    failed in a way a later attempt can complete; the message is retried."""
+
+
+def is_retryable_read_error(error):
+    """Whether a failed AWS read is worth retrying: a throttle or service-side fault (one of
+    RETRYABLE_READ_ERROR_CODES, or HTTP 429 or 5xx), or a connection or timeout error."""
+    if isinstance(error, (BotocoreConnectionError, HTTPClientError)):
+        return True
+    if not isinstance(error, ClientError):
+        return False
+    status = (error.response.get("ResponseMetadata") or {}).get("HTTPStatusCode") or 0
+    code = (error.response.get("Error") or {}).get("Code", "")
+    return code in RETRYABLE_READ_ERROR_CODES or status == 429 or status >= 500
 
 
 def _should_skip_key(s3_key):
@@ -114,19 +145,6 @@ def _list_fileupload_triggers():
     return rows
 
 
-def _asset_bucket_name(bucket_id):
-    """The asset bucket's name for a bucketId, or '' when it cannot be resolved."""
-    if not bucket_id:
-        return ""
-    try:
-        response = s3_asset_buckets_table.query(
-            KeyConditionExpression=Key("bucketId").eq(bucket_id), Limit=1)
-        return ((response.get("Items") or [{}])[0]).get("bucketName", "") or ""
-    except Exception as e:
-        logger.info(f"Could not resolve asset bucket {bucket_id} (skipping bucket check): {e}")
-        return ""
-
-
 def _head_object_metadata(bucket_name, s3_key, version_id=""):
     """The S3 user metadata of one object version, or of the current version when version_id is
     empty."""
@@ -136,87 +154,42 @@ def _head_object_metadata(bucket_name, s3_key, version_id=""):
     return s3_client.head_object(**head_kwargs).get("Metadata", {}) or {}
 
 
-def _resolve_asset_relative_key(bucket_name, s3_key, version_id=""):
-    """Resolve (databaseId, assetId, assetRelativeKey) for an uploaded S3 object from its metadata +
-    asset record. Returns None when the object has no VAMS asset metadata, the asset is unknown, the
-    object sits in a different bucket than the asset, or the object does not sit within the resolved
-    asset's own location.
+def _resolve_asset_relative_key(bucket_name, s3_key, version_id="", binding=None, registration_bucket_id=""):
+    """Resolve (databaseId, assetId, assetRelativeKey, changeSource, changeWorkflowId) for an uploaded
+    S3 object, or None when no asset holds it.
 
-    A file written straight to the asset bucket arrives without the asset ids, or with the ids of the
-    asset it was copied from. Bucket sync stamps the ids of the asset the key belongs to by copying
-    the object onto itself, which creates a newer version, before it forwards the event for the
-    uploaded version; so when the pinned version does not bind, the binding is retried with the
-    current version's ids, under the same checks. The provenance of the write is always read from the
-    pinned version."""
+    The asset is the one whose stored location contains the key in this bucket
+    (`common.fileAttribution`): the event's `vamsBinding` from bucket sync, accepted only when its
+    registration is in this bucket and the asset's location holds the key; then the location index;
+    and before the index is ready, the pinned version's stamp and the first folder, under the same
+    bucket and boundary checks. The stamp's ids are client-settable on a direct write and survive an
+    S3 copy, so they never bind a key outside the named asset's location. The provenance of the write
+    (who wrote it, which workflow) is always read from the pinned version. `registration_bucket_id` is
+    the detail's `ASSET_BUCKET_ID`; an owner in another registration is not used."""
     try:
         metadata = _head_object_metadata(bucket_name, s3_key, version_id)
     except Exception as e:
         logger.info(f"Could not head uploaded object (skipping): {e}")
         return None
-
-    def _bind(md):
-        asset_id = md.get(ASSET_ID_METADATA_KEY)
-        database_id = md.get(DATABASE_ID_METADATA_KEY)
-        if not asset_id or not database_id:
-            logger.info(f"Uploaded object missing asset/database metadata (skipping): {s3_key}")
-            return None
-
-        asset = asset_storage_table.get_item(
-            Key={"databaseId": database_id, "assetId": asset_id}).get("Item")
-        if not asset:
-            logger.info(f"Asset not found for uploaded object (skipping): {database_id}/{asset_id}")
-            return None
-
-        # Same-prefix assets can exist in different buckets, so the binding also requires the
-        # object to sit in the asset's own bucket. An unresolvable bucket row leaves the key check
-        # as the only gate.
-        asset_bucket_name = _asset_bucket_name(asset.get("bucketId", ""))
-        if asset_bucket_name and asset_bucket_name != bucket_name:
-            logger.info(f"Uploaded object {s3_key} is in a different bucket than asset "
-                        f"{database_id}/{asset_id} (skipping)")
-            return None
-
-        asset_location = asset.get("assetLocation") or {}
-        asset_base_key = asset_location.get("Key", "") if isinstance(asset_location, dict) else ""
-        # The metadata that named the asset is client-settable on a direct asset-bucket write, so
-        # the binding only holds when the object actually lives inside that asset's own S3 location.
-        normalized_key = s3_key.lstrip("/")
-        normalized_base = (asset_base_key or "").lstrip("/")
-        if not normalized_base:
-            logger.warning(f"Asset {database_id}/{asset_id} has no location key; fileUpload "
-                           f"triggers cannot be dispatched for {s3_key}")
-            return None
-        remainder = None
-        if normalized_key.startswith(normalized_base):
-            candidate = normalized_key[len(normalized_base):]
-            # Containment: the base key is either a prefix ending in '/', or the remainder starts
-            # at a path boundary (or is empty). A shared name prefix ("db/a1" vs "db/a10/x.glb") is
-            # not containment.
-            if normalized_base.endswith("/") or candidate == "" or candidate.startswith("/"):
-                remainder = candidate
-        if remainder is None:
-            logger.info(f"Uploaded object {s3_key} is outside the location of asset "
-                        f"{database_id}/{asset_id} (skipping)")
-            return None
-        return database_id, asset_id, "/" + remainder.lstrip("/")
-
-    binding = _bind(metadata)
-    if binding is None and version_id:
-        try:
-            current_metadata = _head_object_metadata(bucket_name, s3_key)
-        except Exception as e:
-            logger.info(f"Could not head current version of uploaded object (skipping): {e}")
-            return None
-        binding = _bind(current_metadata)
-    if binding is None:
+    attribution = attribute_object(
+        bucket_name, s3_key,
+        asset_table=asset_storage_table,
+        buckets_table=s3_asset_buckets_table,
+        binding=binding,
+        read_stamp=lambda: metadata,
+        asset_table_name=asset_storage_table_name,
+        registration_bucket_id=registration_bucket_id,
+    )
+    if not attribution.attributed:
+        logger.info(f"Uploaded object {s3_key} is not in any asset's location in bucket {bucket_name} "
+                    f"({attribution.status}); no fileUpload trigger is dispatched")
         return None
-    database_id, asset_id, relative = binding
     # The provenance of the write travels with the binding: who wrote this object decides whether a
-    # workflow may re-fire on it. It comes from the pinned version's head_object above, never from
-    # the current version's, so reading it is free.
+    # workflow may re-fire on it. It comes from the pinned version's head_object above.
     change_source = metadata.get(VAMS_CHANGE_SOURCE_METADATA_KEY, "") or ""
     change_workflow_id = metadata.get(VAMS_CHANGE_WORKFLOW_ID_METADATA_KEY, "") or ""
-    return database_id, asset_id, relative, change_source, change_workflow_id
+    return (attribution.database_id, attribution.asset_id, attribution.relative_path,
+            change_source, change_workflow_id)
 
 
 def _workflow_row(workflow_database_id, workflow_id):
@@ -290,7 +263,8 @@ def _lock_conflict_message(inner):
 
 def _invoke_execute(workflow_database_id, workflow_id, body):
     """Invoke executeWorkflowV2 as SYSTEM_USER for one fired trigger. Returns True on a 200 launch.
-    Best-effort: logs and returns False on any error (one workflow must not break the others).
+    Best-effort: logs and returns False on any error (one workflow must not break the others); a
+    connection that failed before delivery is sent again first (at most twice).
 
     A launch refused by the workflow's concurrency restriction (a run already holds the asset, file or
     file version) is the restriction working, not a failure, so it is logged at INFO with the reason."""
@@ -305,10 +279,11 @@ def _invoke_execute(workflow_database_id, workflow_id, body):
             "body": json.dumps(body),
             "lambdaCrossCall": {"userName": "SYSTEM_USER"},
         }
-        response = lambda_client.invoke(
-            FunctionName=execute_workflow_v2_function,
-            InvocationType="RequestResponse",
-            Payload=json.dumps(invoke_event).encode("utf-8"))
+        # A connection that failed before delivery is tried again at once (common/workflows/
+        # executeWorkflowInvoke.py, shared with the system-pipeline launchers); its last failure, like any other,
+        # is logged below and the launch reported failed.
+        response = ewi.invoke_execute_workflow(
+            lambda_client, execute_workflow_v2_function, json.dumps(invoke_event).encode("utf-8"), logger)
         payload = response.get("Payload")
         if not payload:
             return False
@@ -323,24 +298,36 @@ def _invoke_execute(workflow_database_id, workflow_id, body):
                 f"fileUpload trigger for workflow {workflow_database_id}:{workflow_id} skipped: "
                 f"{conflict}")
             return False
+        # A 409 is a launch refused because the workflow's state machine could not be brought up to
+        # date (or no longer exists). executeWorkflow records a redeploy refusal as a SKIPPED
+        # execution carrying the reason when it can, so it shows in the executions lists; the next
+        # upload retries the redeploy.
         logger.warning(
             f"fileUpload trigger for workflow {workflow_database_id}:{workflow_id} returned "
-            f"status {status_code}")
+            f"status {status_code}" + (" (a skipped execution is recorded when possible)"
+                                       if status_code == 409 else ""))
         return False
     except Exception as e:
         logger.exception(f"Error launching fileUpload trigger workflow {workflow_id}: {e}")
         return False
 
 
-def _dispatch_uploaded_file(bucket_name, s3_key, trigger_rows, version_id=""):
+def _dispatch_uploaded_file(bucket_name, s3_key, trigger_rows, version_id="", binding=None):
     """Match + launch every fileUpload trigger that fires for one uploaded object. Returns the number
     of workflows launched. version_id pins the run to the object version that was uploaded (empty on
-    an unversioned bucket, where the run reads the current object)."""
+    an unversioned bucket, where the run reads the current object); binding is the record's
+    `vamsBinding`, absent on an event published before bucket sync carried it."""
     if _should_skip_key(s3_key):
         return 0
-    resolved = _resolve_asset_relative_key(bucket_name, s3_key, version_id)
+    resolved = _resolve_asset_relative_key(bucket_name, s3_key, version_id, binding)
     if not resolved:
         return 0
+    return _launch_matching_triggers(trigger_rows, resolved, version_id)
+
+
+def _launch_matching_triggers(trigger_rows, resolved, version_id=""):
+    """Launch every fileUpload trigger that fires for one resolved upload. Returns the number of
+    workflows launched."""
     database_id, asset_id, relative_key, change_source, change_workflow_id = resolved
     matches = tm.match_fileupload_triggers(
         trigger_rows, database_id, asset_id, relative_key, version_id,
@@ -365,29 +352,50 @@ def _object_version_id(object_info):
     return "" if version_id == "null" else version_id
 
 
+def _uploaded_objects_by_message(event):
+    """Yield (SQS record or None, [(bucket_name, s3_key, versionId, vamsBinding, stamped bucketId)]) per
+    message: one per SQS record for an SQS-buffered event, one with no record for a direct EventBridge
+    invocation."""
+    if "Records" in event:
+        for record in event["Records"]:
+            yield record, list(_iter_stamped_uploaded_objects({"Records": [record]}))
+    else:
+        yield None, list(_iter_stamped_uploaded_objects(event))
+
+
 def _iter_uploaded_objects(event):
-    """Yield (bucket_name, s3_key, versionId) for each uploaded object in the event. Handles the two
-    shapes the orchestration-bus -> SQS buffer delivers: an EventBridge S3 detail (detail.bucket.name
-    + detail.object.key) and a legacy S3-notification Records array, each possibly wrapped in SQS
-    Records / an EventBridge envelope."""
-    def _from_records(records):
+    """Yield (bucket_name, s3_key, versionId, vamsBinding or None) for each uploaded object in the
+    event (`_iter_stamped_uploaded_objects` without the stamp)."""
+    for bucket_name, s3_key, version_id, binding, _ in _iter_stamped_uploaded_objects(event):
+        yield bucket_name, s3_key, version_id, binding
+
+
+def _iter_stamped_uploaded_objects(event):
+    """Yield (bucket_name, s3_key, versionId, vamsBinding or None, stamped bucketId or '') for each
+    uploaded object in the event. The stamped bucketId is the `ASSET_BUCKET_ID` bucket sync puts on the
+    detail (the registration that forwarded the record), '' on an event from an earlier release. Handles
+    the two shapes the orchestration-bus -> SQS buffer delivers: an EventBridge S3 detail
+    (detail.bucket.name + detail.object.key) and a legacy S3-notification Records array, each possibly
+    wrapped in SQS Records / an EventBridge envelope."""
+    def _from_records(records, stamp=""):
         for rec in records or []:
             s3_info = rec.get("s3", {})
             object_info = s3_info.get("object", {}) or {}
             b = (s3_info.get("bucket", {}) or {}).get("name")
             k = object_info.get("key")
             if b and k:
-                yield b, k, _object_version_id(object_info)
+                yield b, k, _object_version_id(object_info), binding_of(rec), stamped_bucket_id(rec) or stamp
 
     def _from_detail(detail):
+        stamp = stamped_bucket_id(detail)
         bucket = ((detail.get("bucket") or {}).get("name")
                   or detail.get("ASSET_BUCKET_NAME") or "")
         object_info = detail.get("object") or {}
         key = object_info.get("key") or detail.get("key") or ""
         if bucket and key:
-            yield bucket, key, _object_version_id(object_info)
+            yield bucket, key, _object_version_id(object_info), binding_of(detail), stamp
         # A detail may itself carry an S3-notification Records array.
-        yield from _from_records(detail.get("Records", []))
+        yield from _from_records(detail.get("Records", []), stamp)
 
     def _from_message(message):
         # message is a dict: an EventBridge event (has 'detail'), an SNS Notification envelope
@@ -405,7 +413,7 @@ def _iter_uploaded_objects(event):
             if isinstance(inner, dict):
                 yield from _from_message(inner)
             return
-        yield from _from_records(message.get("Records", []))
+        yield from _from_records(message.get("Records", []), stamped_bucket_id(message))
 
     # SQS-buffered delivery: event.Records[] each carry a JSON body.
     if "Records" in event:
@@ -423,12 +431,16 @@ def _iter_uploaded_objects(event):
         yield from _from_detail(event.get("detail") or {})
 
 
+@audited_handler
 def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     """Dispatch fileUpload workflow triggers for each uploaded object in the (SQS-buffered
     EventBridge) event. Best-effort per file: per-file/per-workflow failures are logged and do not
-    fail the batch. A failure that prevents dispatching the batch at all (trigger enumeration, or
-    an error outside the per-file loop) raises so the SQS event source retries the batch and it
-    eventually reaches the DLQ rather than being silently deleted."""
+    fail the batch. A message whose files depend on a bucket registration that could not be read, or
+    whose attribution met a retryable read error (`is_retryable_read_error`), is reported as a batch
+    item failure and retried, with none of its workflows launched. A failure that
+    prevents dispatching the batch at all (trigger enumeration, or an error outside the per-file loop)
+    raises so the SQS event source retries the batch and it eventually reaches the DLQ rather than
+    being silently deleted."""
     import urllib.parse
 
     # A warm container keeps module state between invocations, so the workflow-row memo is cleared per
@@ -449,24 +461,55 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     try:
         total_launched = 0
         files_seen = 0
-        for bucket_name, raw_key, version_id in _iter_uploaded_objects(event):
-            files_seen += 1
-            s3_key = urllib.parse.unquote_plus(raw_key)
-            # Per-file isolation: an unexpected failure resolving/dispatching one file must not drop
-            # trigger dispatch for the rest of the batch (best-effort contract).
+        failures = []
+        for message_record, objects in _uploaded_objects_by_message(event):
+            # Every file of a message is resolved before any of its workflows launch, so a message
+            # retried because one registration could not be read launches nothing twice.
+            pending = []
             try:
-                total_launched += _dispatch_uploaded_file(
-                    bucket_name, s3_key, trigger_rows, version_id)
-            except Exception as e:
-                logger.exception(f"Error dispatching triggers for {s3_key} (continuing): {e}")
+                for bucket_name, raw_key, version_id, binding, registration_bucket_id in objects:
+                    files_seen += 1
+                    s3_key = urllib.parse.unquote_plus(raw_key)
+                    if _should_skip_key(s3_key):
+                        continue
+                    # Per-file isolation: an unexpected failure resolving one file must not drop
+                    # trigger dispatch for the rest of the batch (best-effort contract).
+                    try:
+                        resolved = _resolve_asset_relative_key(bucket_name, s3_key, version_id, binding,
+                                                               registration_bucket_id)
+                    except RegistrationUnavailableError:
+                        raise
+                    except Exception as e:
+                        if is_retryable_read_error(e):
+                            raise AttributionReadUnavailableError(f"{s3_key}: {e}") from e
+                        logger.exception(f"Error resolving {s3_key} for fileUpload triggers (continuing): {e}")
+                        continue
+                    if resolved:
+                        pending.append((s3_key, version_id, resolved))
+            except (RegistrationUnavailableError, AttributionReadUnavailableError) as e:
+                identifier = batch_item_identifier(message_record) if message_record else ""
+                if not identifier:
+                    raise
+                unread = ("a bucket registration" if isinstance(e, RegistrationUnavailableError)
+                          else "what a file's attribution depends on")
+                logger.warning(f"fileUpload dispatch could not read {unread} ({e}); message {identifier} is retried")
+                failures.append({"itemIdentifier": identifier})
+                continue
+            for s3_key, version_id, resolved in pending:
+                try:
+                    total_launched += _launch_matching_triggers(trigger_rows, resolved, version_id)
+                except Exception as e:
+                    logger.exception(f"Error dispatching triggers for {s3_key} (continuing): {e}")
 
         if files_seen == 0:
             # An event carrying no recognizable object means the producer-side envelope no longer
             # matches what this dispatcher enumerates; triggers silently stop firing otherwise.
             logger.warning("fileUpload dispatch found no recognizable uploaded object in the event")
         logger.info(f"fileUpload dispatch: {files_seen} file(s), {total_launched} workflow(s) launched")
-        return success(body={"message": "File-upload triggers dispatched",
-                             "filesProcessed": files_seen, "workflowsLaunched": total_launched})
+        return with_batch_item_failures(
+            success(body={"message": "File-upload triggers dispatched",
+                          "filesProcessed": files_seen, "workflowsLaunched": total_launched}),
+            event, failures)
     except Exception as e:
         logger.exception(f"Internal error in workflow trigger dispatch; failing the batch: {e}")
         raise

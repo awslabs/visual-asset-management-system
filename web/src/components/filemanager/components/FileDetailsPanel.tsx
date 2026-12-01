@@ -11,7 +11,7 @@ import {
     ButtonDropdown,
 } from "@cloudscape-design/components";
 import { archiveFile, deleteAssetPreview } from "../../../services/FileOperationsService";
-import { useNavigate, useParams } from "react-router";
+import { useLocation, useNavigate, useParams } from "react-router";
 import { AssetDetailContext, AssetDetailContextType } from "../../../context/AssetDetailContext";
 import {
     ARCHIVED_TRANSFER_REASON,
@@ -26,7 +26,7 @@ import {
     hasFolderContent,
     downloadFile,
 } from "../utils/FileManagerUtils";
-import { getChangeSourceLabel } from "../utils/changeSourceLabels";
+import { getProvenanceLabel } from "../utils/changeSourceLabels";
 import { EXECUTION_DETAILS_API_ROUTE, linkedExecutionId } from "../utils/executionLinks";
 import { useAllowedRoutes } from "../../../features/orchestration/permissions/useAllowedRoutes";
 import { routeDisabledReason } from "../../../features/orchestration/permissions/routeDisabledReason";
@@ -45,7 +45,7 @@ import PreviewModal from "./PreviewModal";
 import FileViewerModal from "../modals/FileViewerModal";
 import FileMetadata from "../../metadata/FileMetadata";
 import "./FileDetailsPanel.css";
-import { previewFileFormats } from "../../../common/constants/fileFormats";
+import { isSelfPreviewable, previewFileFormats } from "../../../common/constants/fileFormats";
 import { FileInfo } from "../../../visualizerPlugin/core/types";
 import { ViewerMode } from "../../../visualizerPlugin/core/PluginRegistry";
 import Synonyms from "../../../synonyms";
@@ -58,14 +58,27 @@ import {
 import { useViewerRegistryReady } from "../../../visualizerPlugin/core/useViewerRegistryReady";
 import AutomationActions from "./AutomationActions";
 import { deriveAutomationInputFiles, automationDisabledReason } from "../utils/automationSelection";
+import CreateZipDownloadModal from "../../zipDownloads/CreateZipDownloadModal";
+import {
+    assetDownloadQueueLink,
+    buildZipSelection,
+    DOWNLOAD_QUEUE_TAB_LABEL,
+    isZipDownloadsEnabled,
+    ZIP_ROUTES,
+    ZipSelectableItem,
+    ZipSelectionResult,
+} from "../../zipDownloads/zipDownloads";
 
 // Import the context from FileTreeView
 import { FileManagerContext } from "./FileTreeView";
+
+const FILE_PERMANENT_DELETE_ROUTE = "/database/{databaseId}/assets/{assetId}/deleteFile";
 
 // File Info Panel Component
 export function FileDetailsPanel({}: FileInfoPanelProps) {
     const { state, dispatch, onViewExecution } = useContext(FileManagerContext)!;
     const navigate = useNavigate();
+    const location = useLocation();
     const { databaseId, assetId } = useParams();
     const { state: assetDetailState } = useContext(AssetDetailContext) as AssetDetailContextType;
     const [asset, setAsset] = useState<any>(null);
@@ -101,6 +114,86 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
         canCallRoute("POST", "/uploads"),
         `Your role does not allow uploading files to this ${Synonyms.asset}.`
     );
+    // Permanent file delete is its own route: a role may archive files without it, so the delete
+    // dialog offers only archiving and the archived files' delete buttons are greyed.
+    const canPermanentlyDeleteFiles = canCallRoute("DELETE", FILE_PERMANENT_DELETE_ROUTE);
+    const permanentDeleteDisabledReason = routeDisabledReason(
+        permissionsLoading,
+        !!permissionsFailed,
+        canPermanentlyDeleteFiles,
+        `Your role does not allow permanently deleting files of this ${Synonyms.asset}.`
+    );
+
+    // Download as Zip: offered in every Export menu when the deployment has the feature and the
+    // asset can be transferred at all (the API refuses a non-distributable or archived asset), and
+    // greyed with its reason while the role may not create a zip download.
+    const [zipDownloadsEnabled] = useState(() => isZipDownloadsEnabled());
+    const offerZipDownload = zipDownloadsEnabled && !transfersUnavailable;
+    const zipDisabledReason = routeDisabledReason(
+        permissionsLoading,
+        !!permissionsFailed,
+        canCallRoute("POST", ZIP_ROUTES.asset),
+        `Your role does not allow creating zip downloads for this ${Synonyms.asset}.`
+    );
+    const zipMenuItem = (emptyReason?: string) => ({
+        id: "download-zip",
+        text: "Download as Zip",
+        iconName: "download" as const,
+        disabled: !!(zipDisabledReason || emptyReason),
+        disabledReason: zipDisabledReason || emptyReason,
+    });
+    const [zipSelection, setZipSelection] = useState<ZipSelectionResult | null>(null);
+    const [zipCreatedName, setZipCreatedName] = useState<string | null>(null);
+    const openZipDownload = (items: ZipSelectableItem[]) => {
+        setZipCreatedName(null);
+        setZipSelection(buildZipSelection(items));
+    };
+    const zipModal =
+        offerZipDownload && zipSelection ? (
+            <CreateZipDownloadModal
+                visible={!!zipSelection}
+                onDismiss={() => setZipSelection(null)}
+                databaseId={databaseId || ""}
+                assetId={assetId || ""}
+                assetName={asset?.assetName}
+                selection={zipSelection}
+                initialAssetVersionId={state.assetVersionId}
+                onCreated={(job) => {
+                    setZipSelection(null);
+                    setZipCreatedName(job?.archiveFileName || "Your archive");
+                }}
+            />
+        ) : null;
+    const zipCreatedAlert = zipCreatedName ? (
+        <Alert
+            type="success"
+            dismissible
+            dismissAriaLabel="Dismiss zip download message"
+            onDismiss={() => setZipCreatedName(null)}
+            statusIconAriaLabel="Success"
+            action={
+                // The asset's own Download Queue tab. The panel sits on that asset's page, so the
+                // link only changes `?tab=` (keeping the file selection and version) and the page
+                // switches tabs without remounting. My Download Queue stays in the profile menu.
+                <Button
+                    onClick={() =>
+                        navigate(
+                            assetDownloadQueueLink(
+                                databaseId || "",
+                                assetId || "",
+                                location.search
+                            ),
+                            { state: location.state }
+                        )
+                    }
+                >
+                    {`View ${DOWNLOAD_QUEUE_TAB_LABEL}`}
+                </Button>
+            }
+        >
+            {`${zipCreatedName} is being prepared.`}
+        </Alert>
+    ) : null;
 
     // Clear fetched files cache when refresh happens
     useEffect(() => {
@@ -210,6 +303,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                     changeUserId: fileInfo.changeUserId,
                                     changeWorkflowId: fileInfo.changeWorkflowId,
                                     changeWorkflowExecutionId: fileInfo.changeWorkflowExecutionId,
+                                    relocatedBy: fileInfo.relocatedBy,
                                 },
                             ],
                             loadingPhase: state.loadingPhase,
@@ -418,7 +512,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
             return !itemIsFolder;
         });
 
-        navigate(`/databases/${databaseId}/assets/${assetId}/file`, {
+        navigate(`/databases/${databaseId}/assets/${encodeURIComponent(String(assetId))}/file`, {
             state: {
                 assetVersionId: state.assetVersionId,
                 files: viewableFiles.map((file) => ({
@@ -449,20 +543,23 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
         });
 
         // Navigate to download page with selected files
-        navigate(`/databases/${databaseId}/assets/${assetId}/download`, {
-            state: {
-                fileTree: {
-                    name: "Selected Files",
-                    displayName: "Selected Files",
-                    relativePath: "/",
-                    keyPrefix: "/",
-                    level: 0,
-                    expanded: true,
-                    subTree: downloadableFiles,
+        navigate(
+            `/databases/${databaseId}/assets/${encodeURIComponent(String(assetId))}/download`,
+            {
+                state: {
+                    fileTree: {
+                        name: "Selected Files",
+                        displayName: "Selected Files",
+                        relativePath: "/",
+                        keyPrefix: "/",
+                        level: 0,
+                        expanded: true,
+                        subTree: downloadableFiles,
+                    },
+                    assetVersionId: state.assetVersionId,
                 },
-                assetVersionId: state.assetVersionId,
-            },
-        });
+            }
+        );
     };
 
     // Multi-selection display
@@ -494,6 +591,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                     assetVersionId={state.assetVersionId}
                     initialMode={modalInitialMode}
                 />
+                {zipModal}
 
                 <div className="file-info-panel">
                     <AssetDeleteModal
@@ -504,6 +602,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                         databaseId={databaseId}
                         assetId={assetId}
                         forceDeleteMode={selectedItems.every((item) => item.isArchived)}
+                        canPermanentlyDelete={canPermanentlyDeleteFiles}
                         onSuccess={(operation) => {
                             setShowDeleteModal(false);
                             // Clear selection first, then refresh file list
@@ -576,6 +675,20 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                         </div>
                         <div className="file-actions">
                             <SpaceBetween direction="horizontal" size="xs">
+                                {/* A selection with folders has no per-file actions, but it can
+                                    still be archived as one zip download. */}
+                                {hasSelectedFolders && offerZipDownload && (
+                                    <ButtonDropdown
+                                        items={[zipMenuItem()]}
+                                        onItemClick={({ detail }) => {
+                                            if (detail.id === "download-zip") {
+                                                openZipDownload(selectedItems);
+                                            }
+                                        }}
+                                    >
+                                        Export
+                                    </ButtonDropdown>
+                                )}
                                 {!hasSelectedFolders && (
                                     <>
                                         {/* Check if all files are archived */}
@@ -591,6 +704,10 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                                     <Button
                                                         iconName="remove"
                                                         onClick={() => setShowDeleteModal(true)}
+                                                        disabled={!!permanentDeleteDisabledReason}
+                                                        disabledReason={
+                                                            permanentDeleteDisabledReason
+                                                        }
                                                     >
                                                         Permanently Delete Files
                                                     </Button>
@@ -667,6 +784,9 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                                                 text: "Download Files",
                                                                 iconName: "download",
                                                             },
+                                                            ...(offerZipDownload
+                                                                ? [zipMenuItem()]
+                                                                : []),
                                                             {
                                                                 id: "share",
                                                                 text: "Share File(s) URL",
@@ -677,6 +797,9 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                                             switch (detail.id) {
                                                                 case "download":
                                                                     handleMultiFileDownload();
+                                                                    break;
+                                                                case "download-zip":
+                                                                    openZipDownload(selectedItems);
                                                                     break;
                                                                 case "share":
                                                                     setShowShareUrlsModal(true);
@@ -706,6 +829,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                     </div>
 
                     <div className="multi-select-info">
+                        {zipCreatedAlert}
                         {/* Viewer entry points for the multi-file selection. Each is gated by ITS OWN
                             path: the eye needs ONE visualize viewer that renders every selected file
                             (never a compare-only one), the compare icon needs ONE compare viewer that
@@ -802,7 +926,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
     };
 
     const handleUpload = () => {
-        navigate(`/databases/${databaseId}/assets/${assetId}/uploads`, {
+        navigate(`/databases/${databaseId}/assets/${encodeURIComponent(String(assetId))}/uploads`, {
             state: {
                 fileTree: selectedItem,
                 isNewFiles: true,
@@ -815,15 +939,15 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
     const folderName = selectedItem.name;
 
     const handleView = () => {
-        // Encode the relative path for the URL (for bookmarking/sharing)
-        // Remove leading slash if present since it's already in the URL structure
-        const pathForUrl = selectedItem.relativePath.startsWith("/")
-            ? selectedItem.relativePath.substring(1)
-            : selectedItem.relativePath;
-        const encodedPath = encodeURIComponent(pathForUrl);
+        // Encode the file's path in the asset for the URL (for bookmarking/sharing). It keeps its
+        // leading "/", so the API reads it as a path in the asset, never as one of the asset's keys:
+        // "/A1/cloud.las" in an asset stored at "A1/" is the file in the subfolder "A1/" (#1943)
+        const encodedPath = encodeURIComponent(selectedItem.relativePath);
 
         // Build URL with version query parameter — assetVersionId takes priority
-        let url = `/databases/${databaseId}/assets/${assetId}/file/${encodedPath}`;
+        let url = `/databases/${databaseId}/assets/${encodeURIComponent(
+            String(assetId)
+        )}/file/${encodedPath}`;
         if (state.assetVersionId) {
             url += `?assetVersion=${encodeURIComponent(state.assetVersionId)}`;
         } else if (selectedItem.versionId) {
@@ -855,9 +979,11 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
             // Construct the relative path for the new folder
             let relativeKey;
 
-            // If we're at the root level
+            // If we're at the root level. The path keeps its leading "/", so the API reads it as a
+            // path in the asset: a folder named like the asset's location ("A1/" in an asset stored
+            // at "A1/") is the new folder "A1/A1/", never the asset's own folder (#1943)
             if (selectedItem.relativePath === "/") {
-                relativeKey = `${newFolderName}/`;
+                relativeKey = `/${newFolderName}/`;
             } else {
                 // If we're in a subfolder, use the selected item's relativePath
                 // Make sure it ends with a slash
@@ -913,6 +1039,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                 assetVersionId={state.assetVersionId}
                 initialMode={modalInitialMode}
             />
+            {zipModal}
 
             <div className="file-info-panel">
                 <CreateFolderModal
@@ -932,6 +1059,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                     databaseId={databaseId}
                     assetId={assetId}
                     forceDeleteMode={selectedItem?.isArchived}
+                    canPermanentlyDelete={canPermanentlyDeleteFiles}
                     onSuccess={(operation) => {
                         setShowDeleteModal(false);
                         // Clear selection first, then refresh file list
@@ -1080,6 +1208,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                         databaseId={databaseId!}
                         assetId={assetId!}
                         filePath={selectedItem.keyPrefix}
+                        linkFilePath={selectedItem.relativePath}
                         fileName={selectedItem.name}
                         currentVersionId={selectedItem.versionId}
                         onVersionRevert={() => {
@@ -1193,6 +1322,15 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                                 iconName: "download",
                                                 disabled: !hasFolderContent(selectedItem),
                                             },
+                                            ...(offerZipDownload
+                                                ? [
+                                                      zipMenuItem(
+                                                          hasFolderContent(selectedItem)
+                                                              ? undefined
+                                                              : "This folder has no files."
+                                                      ),
+                                                  ]
+                                                : []),
                                             {
                                                 id: "share-folder",
                                                 text: "Share Files URL",
@@ -1201,9 +1339,13 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                             },
                                         ]}
                                         onItemClick={({ detail }) => {
-                                            if (detail.id === "download-folder") {
+                                            if (detail.id === "download-zip") {
+                                                openZipDownload([selectedItem]);
+                                            } else if (detail.id === "download-folder") {
                                                 navigate(
-                                                    `/databases/${databaseId}/assets/${assetId}/download`,
+                                                    `/databases/${databaseId}/assets/${encodeURIComponent(
+                                                        String(assetId)
+                                                    )}/download`,
                                                     {
                                                         state: {
                                                             fileTree: selectedItem,
@@ -1246,6 +1388,8 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                             <Button
                                                 iconName="remove"
                                                 onClick={() => setShowDeleteModal(true)}
+                                                disabled={!!permanentDeleteDisabledReason}
+                                                disabledReason={permanentDeleteDisabledReason}
                                             >
                                                 Permanently Delete File
                                             </Button>
@@ -1318,6 +1462,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                                         text: "Download File",
                                                         iconName: "download",
                                                     },
+                                                    ...(offerZipDownload ? [zipMenuItem()] : []),
                                                     {
                                                         id: "share",
                                                         text: "Share File URL",
@@ -1328,6 +1473,9 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                                     switch (detail.id) {
                                                         case "download":
                                                             handleDownload();
+                                                            break;
+                                                        case "download-zip":
+                                                            openZipDownload([selectedItem]);
                                                             break;
                                                         case "share":
                                                             setShowShareUrlsModal(true);
@@ -1361,6 +1509,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                     }`}
                 >
                     <div className="file-info-content">
+                        {zipCreatedAlert}
                         {downloadError && (
                             <Alert
                                 type="error"
@@ -1566,8 +1715,9 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                 <div className="file-info-label">Change Source:</div>
                                 <div className="file-info-value">
                                     {(() => {
-                                        const source = getChangeSourceLabel(
-                                            selectedItem.changeSource
+                                        const source = getProvenanceLabel(
+                                            selectedItem.changeSource,
+                                            selectedItem.relocatedBy
                                         );
                                         const user = selectedItem.changeUserId;
                                         if (source && user) return `${source} (${user})`;
@@ -1645,10 +1795,11 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
 
                                     // If file format is previewable, show preview section
                                     if (isPreviewFormat) {
-                                        // Check if file size is less than 5MB
-                                        const isSizeOk =
-                                            selectedItem.size !== undefined &&
-                                            selectedItem.size < 5 * 1024 * 1024;
+                                        // A file is shown as its own preview only when it is strictly under 5 MiB
+                                        const isSizeOk = isSelfPreviewable(
+                                            fileName,
+                                            selectedItem.size
+                                        );
 
                                         return (
                                             <div className="file-info-item">
@@ -1669,7 +1820,10 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                                     // Show message if file is too large
                                                     <Box padding="s" textAlign="center">
                                                         <div>
-                                                            File is too large to preview (over 5MB)
+                                                            This image is 5 MiB or larger, so it is
+                                                            not shown as its own preview. A
+                                                            generated preview appears here when
+                                                            media previews are enabled.
                                                         </div>
                                                     </Box>
                                                 )}
