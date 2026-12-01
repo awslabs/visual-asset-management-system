@@ -21,7 +21,7 @@ logger = get_logger()
 task_token = os.getenv("TASK_TOKEN")
 
 client = boto3.client(
-    "stepfunctions", region_name=os.getenv("AWS_REGION", "us-east-1"), config=retry_config)
+    "stepfunctions", region_name=os.environ["AWS_REGION"], config=retry_config)
 
 
 def send_task_success(output: PipelineExecutionParams):

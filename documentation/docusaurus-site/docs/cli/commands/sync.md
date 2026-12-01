@@ -143,6 +143,10 @@ Without `--allow-delete`, local files missing from VAMS are only reported. With 
 Pull requires the asset to be marked distributable. Non-distributable assets fail with a clear error before any comparison is made.
 :::
 
+:::note[A File and a Folder of One Name]
+A pull whose files hold a file and a folder of the same name, such as `/model.glb` and `/model.glb/notes.txt` (an asset converted from a single file by the v2.6 to v2.7 upgrade can hold such a pair), is refused before any file is downloaded or deleted, dry runs included, because no local folder can hold both. The error names both paths. Pull the folder on its own with `--asset-location`, leave one of them out with `.vamsignore`, or download the file with `assets download --file-key`. A name that holds a line break, a tab or another control character is printed in the `$'...'` form that bash and zsh read, with the character escaped (for example `$'/a\nb.txt'`), so each command stays on one line.
+:::
+
 :::tip[Reliable Downloads]
 Pulled files are written to a temporary file, verified against the expected size, atomically moved into place, and stamped with the remote modified timestamp. A failed or interrupted download never leaves a partial file at the destination path. Presigned URLs are generated through the bulk download API (up to 1,500 files per request), so large pulls prepare in a handful of API calls.
 :::

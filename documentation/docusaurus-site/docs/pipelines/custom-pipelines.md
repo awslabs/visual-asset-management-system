@@ -348,7 +348,7 @@ An asset file's key is the asset's root key followed by the file's relative path
 `{assetRoot}{relative_path}/{filename}`, where the relative path has zero or more subdirectories. The
 root is usually `{baseAssetsPrefix}{assetId}/`. An asset created on an existing bucket folder
 (`bucketExistingKey`) keeps that folder as its root, so its keys need not contain the asset ID.
-An asset created from a single object key (a `bucketExistingKey` with no trailing `/`) holds that object at `/{file name}`, its companion folder `{key}/` and its previews; see [Files](../api/files.md#list-files).
+An asset created from a single object key before v2.7 (a `bucketExistingKey` that named a file, which v2.7 refuses), until the upgrade step `assetLocationFileToFolder` converts it to a folder asset, holds that object at `/{file name}`, its companion folder `{key}/` and its previews; see [Files](../api/files.md#list-files).
 
 The output paths point to the run's output folders, not to the asset. The process-output step writes
 each file it finds there to the same relative path within the asset.
@@ -369,13 +369,12 @@ append the input's `relativePath` without its first `/` to the output folder. Fo
 written to `/x.glb`. The same rule applies to `.metadata.json` and `.attribute.json` files under
 `outputS3AssetMetadataPath`: `/x.glb.metadata.json` below that folder is the metadata of `//x.glb`.
 
-:::note[Known limit: built-in pipelines and a `//x` input]
-The built-in pipelines remove every leading `/` from an input's `relativePath` when they build their
-output key. For a `//x.glb` input they write their output below the output folder at `x.glb`, or at a
-name derived from it, so it is written to `/x.glb` (or `/x.usdz`, for example) rather than beside
-`//x.glb`. A pipeline that writes its result at the input's own name, such as the CAD STEP agent in
-modify mode, then adds a version to `/x.glb` instead of `//x.glb`. The process-output step cannot tell
-this case from a pipeline that means to write `/x.glb`, so it writes every output at its staged path.
+:::note[Built-in pipelines and a `//x` input]
+The built-in pipelines follow this rule: for a `//x.glb` input they stage their outputs, metadata and
+previews at `/x.glb` or a name derived from it below each output folder, so they are written beside
+`//x.glb` (`//x.obj`, for example). A pipeline that writes its result at the input's own name, such as
+the CAD STEP agent in modify mode, adds a version to `//x.glb`. The process-output step writes every
+output at its staged path, so a custom pipeline that removes every leading `/` writes to `/x.glb`.
 :::
 
 ### Computing the relative subdirectory
@@ -393,13 +392,17 @@ only for a launch that carries no `relativePath`:
 
 ```python
 # relative_path is the input's manifest relativePath ("" when the launch named none)
-relative = (relative_path or "").strip("/")
+# Only the first "/" is dropped: "//pump.e57" is its own file in the empty-named folder "/", not "/pump.e57".
+relative = relative_path or ""
+relative = (relative[1:] if relative.startswith("/") else relative).rstrip("/")
 if relative:
-    relative_subdir = relative.rsplit("/", 1)[0] if "/" in relative else ""
+    relative_subdir = relative.rsplit("/", 1)[0] + "/" if "/" in relative else ""
 else:
     input_parts = stage_input.objectKey.split("/")
-    relative_subdir = ("/".join(input_parts[input_parts.index(assetId) + 1:-1])
+    relative_subdir = ("".join(part + "/" for part in input_parts[input_parts.index(assetId) + 1:-1])
                        if assetId and assetId in input_parts else "")  # "" at the asset root or for a key without the asset ID
+# relative_subdir is "" or ends in "/" ("scans/a/", "/" for "//pump.e57", "a//" for "/a//pump.e57");
+# append it and the file name to the output folder as they are: f"{output_dir}{relative_subdir}{name}"
 ```
 
 To read another file of the same asset, join its asset-relative path to the entry's `assetRootS3Key` in
@@ -524,8 +527,8 @@ Four behaviors are worth knowing:
     (`""` otherwise). A folder input (a `key` ending in `/`, or the whole asset) whose asset holds the
     location of another asset inside it also carries `excludeLocations`, those stored locations, in every step's manifest: their
     keys are the other assets' files, so a pipeline that lists the folder leaves out every key one of
-    them holds (a folder location holds every key under it; a single-file location its own key, the keys
-    under `{key}/` and its previews). Read S3 with `bucket`, through a client for `bucketRegion`
+    them holds (a folder location holds every key under it; a single-file location, which an asset
+    created on a file before v2.7 keeps until the upgrade converts it, its own key, the keys under `{key}/` and its previews). Read S3 with `bucket`, through a client for `bucketRegion`
     (`manifestHelper.s3_client_for_region`); the resolved inputs expose the first file's Region as
     `inputBucketRegion` and the output bucket's as `outputBucketRegion`. From the second step of a
     workflow on, an input that an earlier step rewrote is read from the run's output bucket, so its

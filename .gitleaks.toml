@@ -169,6 +169,9 @@ regexes = [
     # the variable name as the secret. Anchored at both ends of the rule's match, so only that exact
     # assignment is skipped and any other value assigned to `key` is still reported.
     '''^key = legacy_temp_s3_key$''',
+    # Config key name compared in two infra tests added by 9f4765a5b7 (#2109): generic-api-key reads
+    # `key === "useNvidiaGr00t"` as an assignment. Anchored on the whole match, so it cannot cover a value.
+    '''^key === "useNvidiaGr00t"$''',
     '''tagKey:'COSMOS3_(GUIDANCE|NEGATIVE_PROMPT)[']''',
     '''(t|e)\._sortKey(Forward|Shadow),i=e\._sortKey(Forward|Shadow);''',
     '''this\._keys0,r=this\._indices0;''',

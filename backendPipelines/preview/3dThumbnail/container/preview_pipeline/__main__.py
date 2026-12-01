@@ -109,7 +109,7 @@ def _send_sfn_failure_on_fatal(error_msg: str):
     try:
         import boto3
         client = boto3.client(
-            "stepfunctions", region_name=os.getenv("AWS_REGION", "us-east-1"),
+            "stepfunctions", region_name=os.environ["AWS_REGION"],
             config=retry_config
         )
         # The Step Functions failure cause is limited to 32,768 characters (256 is the limit for the

@@ -179,6 +179,17 @@ _fat_module = _s3mk_importlib_util.module_from_spec(_fat_spec)
 _fat_spec.loader.exec_module(_fat_module)
 sys.modules['common.fileAttribution'] = _fat_module
 sys.modules['common'].fileAttribution = _fat_module
+# assetLocationConversion reads a v2.6 to v2.7 move's record from the asset row and deletes the old versions
+# it left through the S3 client its caller passes; it builds no client, so load the REAL module by path,
+# after assetLocations and s3MetadataKeys, which it imports.
+_alcv_spec = _s3mk_importlib_util.spec_from_file_location(
+    'common.assetLocationConversion',
+    os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', 'assetLocationConversion.py')
+)
+_alcv_module = _s3mk_importlib_util.module_from_spec(_alcv_spec)
+_alcv_spec.loader.exec_module(_alcv_module)
+sys.modules['common.assetLocationConversion'] = _alcv_module
+sys.modules['common'].assetLocationConversion = _alcv_module
 # vamsObjectTags writes the two VAMS object tags through the S3 client its caller passes and builds no
 # client of its own, so load the REAL module by path.
 _vot_spec = _s3mk_importlib_util.spec_from_file_location(
@@ -617,6 +628,20 @@ _loc_module = _importlib_util.module_from_spec(_loc_spec)
 sys.modules['common.largeObjectCopy'] = _loc_module
 _loc_spec.loader.exec_module(_loc_module)
 sys.modules['common'].largeObjectCopy = _loc_module
+
+# notificationRecipients is the subscriber check sendEmail and the compliance notifications make
+# before they publish. Load the REAL module by path, after customLogging, commentSubscriptionKeys,
+# apiRoutes, resourceNames and the real asset_authorization_object above: it binds handlers.auth and
+# handlers.authz (mocks here), which a test patches on the module. Its boto3 clients are built at
+# import and never reached unpatched.
+_nr_spec = _importlib_util.spec_from_file_location(
+    'common.notificationRecipients',
+    os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', 'notificationRecipients.py')
+)
+_nr_module = _importlib_util.module_from_spec(_nr_spec)
+sys.modules['common.notificationRecipients'] = _nr_module
+_nr_spec.loader.exec_module(_nr_module)
+sys.modules['common'].notificationRecipients = _nr_module
 
 # ssmParameters is the bounded, cached single-parameter lookup that search, the indexers and the
 # secure-config handler import at module level. Its SSM client is built on first read, so the REAL
