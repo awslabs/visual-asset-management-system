@@ -26,7 +26,7 @@ import {
     hasFolderContent,
     downloadFile,
 } from "../utils/FileManagerUtils";
-import { getChangeSourceLabel } from "../utils/changeSourceLabels";
+import { getProvenanceLabel } from "../utils/changeSourceLabels";
 import { EXECUTION_DETAILS_API_ROUTE, linkedExecutionId } from "../utils/executionLinks";
 import { useAllowedRoutes } from "../../../features/orchestration/permissions/useAllowedRoutes";
 import { routeDisabledReason } from "../../../features/orchestration/permissions/routeDisabledReason";
@@ -303,6 +303,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                     changeUserId: fileInfo.changeUserId,
                                     changeWorkflowId: fileInfo.changeWorkflowId,
                                     changeWorkflowExecutionId: fileInfo.changeWorkflowExecutionId,
+                                    relocatedBy: fileInfo.relocatedBy,
                                 },
                             ],
                             loadingPhase: state.loadingPhase,
@@ -1714,8 +1715,9 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                 <div className="file-info-label">Change Source:</div>
                                 <div className="file-info-value">
                                     {(() => {
-                                        const source = getChangeSourceLabel(
-                                            selectedItem.changeSource
+                                        const source = getProvenanceLabel(
+                                            selectedItem.changeSource,
+                                            selectedItem.relocatedBy
                                         );
                                         const user = selectedItem.changeUserId;
                                         if (source && user) return `${source} (${user})`;

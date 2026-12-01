@@ -33,6 +33,7 @@ from common.s3MetadataKeys import (
     VAMS_CHANGE_SOURCE_FILE_ARCHIVE,
     VAMS_CHANGE_SOURCE_FILE_UNARCHIVE,
     VAMS_CHANGE_SOURCE_FILE_REVERT,
+    VAMS_CHANGE_SOURCE_RELOCATION_VALUES,
     VAMS_CHANGE_SOURCE_FILE_METADATA_UPDATE,
     folder_marker_metadata,
     normalize_history_file_path,
@@ -50,6 +51,10 @@ from common.assetLocations import (
     fill_location_attributes, folder_aux_keep, folder_listing_prefix, held_objects, in_folder, is_folder_location,
     names_own_object, normalize_base_prefix, object_key_for_path, object_key_for_request, relative_path_in,
     viewer_data_prefix, viewer_data_scope,
+)
+from common.assetLocationConversion import (
+    MOVE_PENDING_REFUSAL, MovedVersionsDeleteIncomplete, delete_moved_source_versions, is_pending_move,
+    moved_file_key,
 )
 from common.fileAttribution import nested_locations_of_asset
 from common.s3 import list_all_object_versions, is_object_version_archived, S3_VERSIONS_PAGE_SIZE, region_routing_s3_client, region_routing_s3_resource, bucket_region_fields
@@ -201,12 +206,19 @@ USER_METADATA_TOO_LARGE_MESSAGE = (
     "The file's Amazon S3 user metadata would exceed the 2 KB limit, so the new version cannot be written."
 )
 
-# Change-provenance columns surfaced on file version-history entries.
+# Change-provenance columns surfaced on file version-history entries. relocatedBy marks a version the v2.6 to v2.7
+# upgrade relocated (its value is the relocating change source, fileRelocate); the other columns keep the
+# provenance of the version it was copied from.
 CHANGE_HISTORY_COLUMNS = (
     "changeSource", "changeUserId", "changeWorkflowId",
     "changeWorkflowExecutionId", "changeAssetIdFrom",
     "changeDatabaseIdFrom", "changeAssetFilePathFrom",
-    "changeAssetFileVersionFrom",
+    "changeAssetFileVersionFrom", "relocatedBy",
+)
+
+# The current-version provenance fields a file's info returns (FileInfoResponseModel).
+CURRENT_CHANGE_COLUMNS = (
+    "changeSource", "changeUserId", "changeWorkflowId", "changeWorkflowExecutionId", "relocatedBy",
 )
 
 #######################
@@ -241,6 +253,32 @@ def query_asset_version_history_map(database_id, asset_id):
         logger.exception(f"Failed querying version history for {database_id}:{asset_id}: {e}")
         return {}
     return result
+
+
+def get_version_history_row(database_id, asset_id, history_path, version_id):
+    """The change-history record of one (file, version), or None. Best-effort: never raises."""
+    if not asset_file_version_history_table or not version_id:
+        return None
+    try:
+        return asset_file_version_history_table.get_item(Key={
+            "databaseId:assetId:filePath": f"{database_id}:{asset_id}:{history_path}",
+            "versionId": version_id,
+        }).get("Item")
+    except Exception as e:
+        logger.exception(f"Failed reading version history for {database_id}:{asset_id}: {e}")
+        return None
+
+
+def apply_history_to_current_version(metadata, history_item):
+    """Take the current version's provenance from its change-history record when it has one, as the version
+    list does, so a file's info and its version list agree: a version the upgrade relocated shows the
+    provenance of the version it was copied from and its relocatedBy, where the object metadata names only the
+    relocation. Without a record the object metadata stays."""
+    if not history_item:
+        return metadata
+    for col in CURRENT_CHANGE_COLUMNS:
+        metadata[col] = history_item.get(col) or None
+    return metadata
 
 
 def apply_change_fields_to_version(version_dict, history_item):
@@ -1377,8 +1415,10 @@ def get_s3_object_metadata(bucket: str, key: str, include_versions: bool = False
         # Get object metadata
         response = s3_client.head_object(Bucket=bucket, Key=key)
 
-        # Extract basic metadata
+        # Extract basic metadata. currentVersionId is not part of the response model: get_file_info reads
+        # the current version's history row by it.
         result = {
+            'currentVersionId': response.get('VersionId'),
             'fileName': os.path.basename(key),
             'key': key,
             'relativePath': '/' + key.split('/', 1)[1] if '/' in key else key,
@@ -1559,7 +1599,8 @@ def listed_relative_path(prefix: str, key: str) -> str:
 
 
 def list_s3_objects_with_archive_status(bucket: str, prefix: str, query_params: Dict, include_archived: bool = False,
-                                        basic_mode: bool = False, nested: Optional[NestedLocations] = None) -> Dict:
+                                        basic_mode: bool = False, nested: Optional[NestedLocations] = None,
+                                        history_owner: Optional[Tuple[str, str]] = None) -> Dict:
     """List S3 objects with pagination and archive status
     
     Args:
@@ -1569,6 +1610,8 @@ def list_s3_objects_with_archive_status(bucket: str, prefix: str, query_params: 
         include_archived: Whether to include archived files
         basic_mode: If True, skip expensive head_object calls and return only S3 list data
         nested: The locations of other assets nested in the asset's location; their files are not listed
+        history_owner: (databaseId, assetId) whose file version history is read for a current version the
+            v2.6 to v2.7 upgrade relocated, so the item shows that version's history row (get_file_info)
         
     Returns:
         Dictionary containing the list of files and pagination token if applicable
@@ -1700,6 +1743,12 @@ def list_s3_objects_with_archive_status(bucket: str, prefix: str, query_params: 
                         item['changeWorkflowId'] = cw if cw else None
                         ce = metadata.get(VAMS_CHANGE_WORKFLOW_EXECUTION_ID_METADATA_KEY)
                         item['changeWorkflowExecutionId'] = ce if ce else None
+                        # A relocated version's own history row keeps the provenance of the version it was
+                        # copied from and its relocatedBy; any other version's row says what its metadata says
+                        if history_owner and ct in VAMS_CHANGE_SOURCE_RELOCATION_VALUES:
+                            history_path = '/' + version_entry_key(relative_path_in(location, item['key']))
+                            apply_history_to_current_version(item, get_version_history_row(
+                                history_owner[0], history_owner[1], history_path, item['versionId']))
                     else:
                         item['primaryType'] = None
                 except Exception as e:
@@ -2646,6 +2695,14 @@ def delete_file(databaseId: str, assetId: str, file_path: str, is_prefix: bool, 
     nested = nested_locations_for(asset, bucket, base_key, destructive=True)
     refuse_nested_key(nested, full_key, "No files found under prefix." if is_prefix else "File not found.")
 
+    # A file a v2.6 to v2.7 move put in the companion folder first loses the old versions the move left at its
+    # former key and previews, while its copies still name them (common.assetLocationConversion); a move the
+    # upgrade step has not finished keeps the file. Decided after authorization (above) and before the file's
+    # existence, which the move's first copy may not have written yet, so the caller gets the refusal that
+    # names the way forward rather than "File not found."
+    if not is_prefix and is_pending_move(asset) and full_key == moved_file_key(asset):
+        raise VAMSGeneralErrorResponse(MOVE_PENDING_REFUSAL)
+
     # Check if path exists (including archived files)
     try:
         if not is_prefix:
@@ -2723,6 +2780,13 @@ def delete_file(databaseId: str, assetId: str, file_path: str, is_prefix: bool, 
                              if nested.keep(preview_file)]
         except Exception as e:
             logger.exception(f"Error listing the preview files of {full_key}: {e}")
+            raise VAMSGeneralErrorResponse(FILE_DELETE_INCOMPLETE_MESSAGE)
+
+        # The moved file loses the old versions the move left outside the location first (a pending move was
+        # refused above)
+        try:
+            delete_moved_source_versions(s3_client, bucket, asset, copy_key=full_key)
+        except MovedVersionsDeleteIncomplete:
             raise VAMSGeneralErrorResponse(FILE_DELETE_INCOMPLETE_MESSAGE)
 
         # Delete the main file including all versions; when S3 keeps a version, its previews and
@@ -3611,6 +3675,10 @@ def get_file_info(databaseId: str, assetId: str, file_path: str, include_version
     
     # Get object metadata
     metadata = get_s3_object_metadata(bucket, full_key, include_versions)
+    current_s3_version_id = metadata.pop('currentVersionId', None)
+    # The history ledger keys a file by its listed path ('//x' for '{location}/x'); filled below when the
+    # versions are enriched, so the current version's row is then read from it
+    history_map = None
     
     # Check for Asset Version Mismatch
     # Get current asset version ID if available and versions are requested and not a folder
@@ -3780,6 +3848,13 @@ def get_file_info(databaseId: str, assetId: str, file_path: str, include_version
     # The file's path in the asset (relative_path_in), which names this key again: a key with an empty
     # segment right after the location ('{location}/x') is '//x', never the '/x' of another file (#1943)
     metadata['relativePath'] = relative_path_in(base_key, full_key) or '/' + relative_path_for_lookup
+
+    # The current version's provenance as its version-list entry shows it: its history row when it has one
+    if not metadata.get('isFolder', False) and current_s3_version_id:
+        history_path = '/' + relative_path_for_lookup
+        current_row = (history_map.get((history_path, current_s3_version_id)) if history_map is not None
+                       else get_version_history_row(databaseId, assetId, history_path, current_s3_version_id))
+        apply_history_to_current_version(metadata, current_row)
     
     # Return response model
     return FileInfoResponseModel(**metadata)
@@ -4001,7 +4076,8 @@ def list_asset_files_current(databaseId: str, assetId: str, asset: Dict,
         resolved_query_params,
         request_model.includeArchived,
         basic_mode=request_model.basic,
-        nested=nested_locations_for(asset, bucket, key)
+        nested=nested_locations_for(asset, bucket, key),
+        history_owner=(databaseId, assetId)
     )
 
     # Convert to response model
