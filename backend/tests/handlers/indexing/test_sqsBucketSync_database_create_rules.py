@@ -7,6 +7,8 @@
   characters) names no database bucket sync may create: the record goes to the rejected-record queue
   (`invalidDatabaseId`), with or without `autoCreateDatabases`. Before, a 3-character folder passed the `ID` rule,
   the create was refused by the model, and the record was dropped with no rejected record and no alarm.
+  The folder is checked before the database row is read, so a live database whose id the rules refuse (a
+  3-character id from before they needed 4) is rejected the same way and no asset is created in it.
 - A database create that fails for another reason (a database write that did not land) redrives the record
   instead of dropping it, on both layouts. A create refused because a concurrent write created the database a
   moment earlier reads the folder's rules again: that database is used, or the record is rejected.
@@ -61,19 +63,22 @@ class TestAFolderDatabaseCreateWouldRefuse:
 
 @pytest.mark.unit
 class TestALiveDatabaseTheCreateRulesWouldRefuse:
-    def test_is_not_rejected_as_an_invalid_database(self, monkeypatch, _restore_module_attrs):  # noqa: F811
-        # A database created when the rules allowed 3 characters, assigned to this registration, is the folder's
-        # database: only a folder that names no database is checked against the create rules, so the record is
-        # not sent to the rejected-record queue as `invalidDatabaseId` and no database is created.
+    @pytest.mark.parametrize("registration", [REGISTRATION, AUTO_CREATE], ids=["fallback", "auto-create"])
+    def test_a_new_folder_is_rejected_and_no_asset_is_created(self, registration, monkeypatch,
+                                                              _restore_module_attrs):  # noqa: F811
+        # A database created when the rules allowed 3 characters, assigned to this registration: a new asset
+        # folder in it goes to the rejected-record queue as `invalidDatabaseId`; no asset or database is created.
         m = _load()
-        _layout(m, [], monkeypatch, _restore_module_attrs, registration=AUTO_CREATE)
+        _, create_asset = _layout(m, [], monkeypatch, _restore_module_attrs, registration=registration)
         monkeypatch.setattr(m, "lookup_database_row", lambda database_id: (
             {"databaseId": "abc", "defaultBucketId": "bucket-1"} if database_id == "abc" else None, False),
             raising=False)
-        decision = m.folder_database("abc", "bucket-1", AUTO_CREATE)
-        assert (decision.action, decision.database_id) == ("use", "abc")
-        _handle(m, "abc/asset9/model.glb")
-        assert [body["reason"] for body in _rejections(m)] == []
+        m.create_new_asset = MagicMock(wraps=m.create_new_asset)
+        response = _handle(m, "abc/asset9/model.glb")
+        [body] = _rejections(m)
+        assert (body["reason"], body["key"]) == ("invalidDatabaseId", "abc/asset9/model.glb")
+        m.create_new_asset.assert_not_called()
+        assert _requests(create_asset) == [] and _failures(response) == []
         m.create_new_database.assert_not_called()
 
 
