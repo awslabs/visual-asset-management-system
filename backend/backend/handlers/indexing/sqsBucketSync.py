@@ -51,7 +51,8 @@ from common.bucketRegistrations import (
 )
 from common.indexerEvents import BUCKET_ID_STAMP_FIELD
 from common.vamsObjectTags import emit_bucket_sync_count, tag_synced_version, tagging_enabled
-from models.common import AssetLocationInUseError
+from models.common import AssetLocationInUseError, VAMSGeneralErrorResponse
+from pydantic import ValidationError
 from common.assetHistory import (
     CHANGE_SOURCE_UNARCHIVE_DIRECT,
     build_asset_snapshot,
@@ -414,11 +415,26 @@ def lookup_database_row(database_id: str) -> Tuple[Optional[Dict], bool]:
     return None, bool(archived)
 
 
+def database_id_creatable(database_id: str) -> bool:
+    """Whether database create accepts `database_id` as a new database id: the `databaseId` field rules of
+    `CreateDatabaseRequestModel` (4 to 63 characters of the ID pattern, as written) and the database `ID` rule,
+    which refuses GLOBAL in any case. The create model's reserved folder names are checked by the caller, which
+    gives them their own rejected reason. A folder the create would refuse is no database it may create, nor
+    one an API create could have made, so bucket sync rejects it instead of dropping the record (#1979)."""
+    field = CreateDatabaseRequestModel.__fields__['databaseId']
+    value, errors = field.validate(database_id, {}, loc='databaseId', cls=CreateDatabaseRequestModel)
+    if errors or value != database_id:
+        return False
+    (valid, _) = validate({'databaseId': {'value': database_id, 'validator': 'ID'}})
+    return valid
+
+
 def folder_database(database_folder: str, bucket_id: str, registration: Optional[Dict]) -> FolderDatabase:
     """The database rules of a `{databaseId}/{assetId}` registration for the first folder of a key no stored
     location holds:
 
-    - not a valid database id, or a reserved folder name: rejected (`invalidDatabaseId`, `reservedDatabaseId`);
+    - not a valid database id (the database create rules, `database_id_creatable`), or a reserved folder name:
+      rejected (`invalidDatabaseId`, `reservedDatabaseId`);
     - a database assigned to this registration: that database;
     - a database assigned to another registration: rejected (`databaseOnOtherBucket`), logged at ERROR;
     - an archived database: rejected (`archivedDatabase`); nothing is created in it or over it;
@@ -429,6 +445,8 @@ def folder_database(database_folder: str, bucket_id: str, registration: Optional
         return FolderDatabase('reject', reason=REJECTED_REASON_INVALID_DATABASE_ID)
     if database_id_reserved_on(registration, database_folder):
         return FolderDatabase('reject', reason=REJECTED_REASON_RESERVED_DATABASE_ID)
+    if not database_id_creatable(database_folder):
+        return FolderDatabase('reject', reason=REJECTED_REASON_INVALID_DATABASE_ID)
     database, archived = lookup_database_row(database_folder)
     if database:
         assigned_id = str(database.get('defaultBucketId') or '')
@@ -444,19 +462,25 @@ def folder_database(database_folder: str, bucket_id: str, registration: Optional
     return FolderDatabase('fallback')
 
 
-def create_folder_database(bucket_id: str, database_id: str, registration: Optional[Dict]) -> Optional[str]:
+def create_folder_database(bucket_id: str, database_id: str, registration: Optional[Dict]) -> FolderDatabase:
     """Create the database a `{databaseId}/{assetId}` registration's folder names (`autoCreateDatabases`), on this
     registration, with an audit record of the system action. A database created this way has no constraint of
-    its own, so only roles whose constraints already match its id reach it. When the create does not land
-    because a concurrent write created the database a moment earlier, that database is used if it is assigned
-    to this registration."""
+    its own, so only roles whose constraints already match its id reach it.
+
+    Returns `use` with the database, or `reject` with a reason. When the create does not land because a
+    concurrent write created the database a moment earlier, the folder's rules are read again: that database is
+    used if it is assigned to this registration, and the record is rejected if they now reject it. A create that
+    failed for another reason raises RecordRedrive (create_new_database), and so does one after which the
+    database still cannot be used, so the record is retried instead of being dropped."""
     created = create_new_database(bucket_id, database_id)
     if created:
         _log_sync("databaseSync", "create", database_id=created)
         logger.info(f"Created database {created} on bucket registration {bucket_id} for a direct write")
-        return created
+        return FolderDatabase('use', database_id=created)
     again = folder_database(database_id, bucket_id, registration)
-    return again.database_id if again.action == 'use' else None
+    if again.action in ('use', 'reject'):
+        return again
+    raise RecordRedrive(f"Database {database_id} was not created")
 
 
 def lookup_asset_for_key(bucket_id: str, asset_id: str, base_prefix: str,
@@ -1152,6 +1176,8 @@ def lookup_databases(bucket_id: str) -> List[Dict]:
 
 # The description of a database bucket sync creates: users who can read the database see it, so it names no registration id
 AUTO_CREATED_DATABASE_DESCRIPTION = "Created by bucket sync"
+# createDatabase.create_database's answer when the database id is taken (its conditional put failed)
+DATABASE_ALREADY_EXISTS_MESSAGE = "Database already exists"
 
 
 def create_new_database(bucket_id: str, database_id: str) -> Optional[str]:
@@ -1163,7 +1189,12 @@ def create_new_database(bucket_id: str, database_id: str) -> Optional[str]:
         database_id: The database ID
         
     Returns:
-        str: Database ID if created successfully, None otherwise
+        str: Database ID if created successfully, None when the create rules refuse it or the database already
+        exists (a concurrent write created it)
+
+    Raises:
+        RecordRedrive: the create failed for any other reason (a database write that did not land), so the
+            record is retried instead of being dropped.
     """
     try:
         # Create database request model
@@ -1186,9 +1217,20 @@ def create_new_database(bucket_id: str, database_id: str) -> Optional[str]:
         database_cache.set(cache_key, new_db)
         
         return response.databaseId
-    except Exception as e:
-        logger.exception(f"Error creating database: {e}")
+    except ValidationError as e:
+        # The create rules refuse the request, so a retry would be refused too
+        logger.error(f"Database {database_id} cannot be created: {e}")
         return None
+    except VAMSGeneralErrorResponse as e:
+        if str(e).endswith(DATABASE_ALREADY_EXISTS_MESSAGE):
+            # A concurrent write created it a moment earlier; the caller reads it again
+            logger.info(f"Database {database_id} already exists")
+            return None
+        logger.error(f"Database {database_id} was not created ({e}); the record is redriven")
+        raise RecordRedrive(f"Database {database_id} was not created")
+    except Exception as e:
+        logger.exception(f"Error creating database {database_id}; the record is redriven: {e}")
+        raise RecordRedrive(f"Database {database_id} was not created")
 
 def registration_row(bucket_id: str) -> Optional[Dict]:
     """The registration row of a bucketId from the S3 asset buckets table, or None when there is none. Cached
@@ -2907,7 +2949,10 @@ def process_s3_record(record: Dict, binding_out: Optional[Dict] = None,
                         logger.info(f"Object {object_key} no longer exists; not creating database "
                                     f"{folder_db.database_id}")
                         return True, True, f"Skipped stale create event for {object_key}"
-                    database_id_to_use = create_folder_database(bucket_id, folder_db.database_id, registration)
+                    created_db = create_folder_database(bucket_id, folder_db.database_id, registration)
+                    if created_db.action == 'reject':
+                        return reject_record(record, bucket_name, object_key, created_db.reason, [])
+                    database_id_to_use = created_db.database_id
                 elif folder_db is not None:
                     # The folder names a database that does not exist: the registration's fallback database,
                     # never the one database assigned here, and the asset keeps the folder its key names.
