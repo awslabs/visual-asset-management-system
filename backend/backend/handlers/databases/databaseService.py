@@ -21,6 +21,7 @@ from common.bucketRegistrations import (
     choosable_registration,
     database_id_reserved_on,
     layout_of,
+    names_database,
     STATE_ACTIVE,
     registration_source,
     registration_state,
@@ -728,7 +729,10 @@ def get_buckets(query_params, claims_and_roles=None):
                 status=registration_state(deserialized_document),
                 assetLayout=layout_of(deserialized_document),
                 autoCreateAssets=deserialized_document.get('autoCreateAssets') is not False,
-                autoCreateDatabases=deserialized_document.get('autoCreateDatabases') is True
+                # Bucket sync creates databases only on a `{databaseId}/{assetId}` registration; on a row whose
+                # stored layout is `{assetId}` the stored flag has no effect and is reported false (#1979).
+                autoCreateDatabases=(names_database(deserialized_document)
+                                     and deserialized_document.get('autoCreateDatabases') is True)
             )
             items.append(bucket_model)
 

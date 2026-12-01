@@ -128,7 +128,7 @@ GET /buckets
 | `status`              | string  | The state of the configuration. Only active configurations are listed, so the value is `active`; a retired one, and a bucket registered at run time that is `pending` or `disabled`, is left out.                                       |
 | `assetLayout`         | string  | The folder layout of new assets under `baseAssetsPrefix`: `{assetId}` or `{databaseId}/{assetId}`. A configuration registered before 2.7.0 is `{assetId}`. See [Asset layouts](../deployment/configuration-reference.md#asset-layouts). |
 | `autoCreateAssets`    | boolean | Whether a file written directly to the bucket into a folder no asset owns creates an asset.                                                                                                                                             |
-| `autoCreateDatabases` | boolean | Whether, with the `{databaseId}/{assetId}` layout, a direct write under a folder named after a database that does not exist creates that database.                                                                                      |
+| `autoCreateDatabases` | boolean | Whether, with the `{databaseId}/{assetId}` layout, a direct write under a folder named after a database that does not exist creates that database. Always `false` on a registration whose layout is `{assetId}`.                        |
 
 ```json
 {

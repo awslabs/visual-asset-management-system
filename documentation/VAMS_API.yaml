@@ -19467,7 +19467,7 @@ components:
                     default: true
                 autoCreateDatabases:
                     type: boolean
-                    description: "Whether, with the {databaseId}/{assetId} layout, a direct write under a folder named after a database that does not exist creates that database."
+                    description: "Whether, with the {databaseId}/{assetId} layout, a direct write under a folder named after a database that does not exist creates that database. Always false on a registration whose layout is {assetId}."
                     default: false
             required:
                 - bucketId
