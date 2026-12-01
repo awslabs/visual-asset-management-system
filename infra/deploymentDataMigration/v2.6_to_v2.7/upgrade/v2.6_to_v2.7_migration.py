@@ -1128,8 +1128,9 @@ FILE_VERSION_HISTORY_SKIPPED_AFTER_LOCATIONS = ('skipped: a location step did no
 def run_file_version_history_backfill_step(config: dict, args, base_param_prefix, profile, region,
                                            dry_run) -> int:
     """Write the file version history rows existing asset files and delete markers lack (#2151): a version's from
-    its own metadata (direct when it has none), a marker's as direct. Conditional writes only; no Amazon S3
-    object is changed. Returns 0 when nothing failed."""
+    its own metadata (direct when it has none), a marker's as the move or rename that left it when a moved copy
+    names its source version, else as direct. Conditional writes only; no Amazon S3 object is changed. Returns 0
+    when nothing failed."""
     try:
         resolve = make_resolver(config, base_param_prefix, profile, region)
         cfg = {
@@ -3656,8 +3657,10 @@ Notes:
   - fileVersionHistoryBackfill runs right after assetLocationFileToFolder (and is skipped in a real run when a
     location step did not finish): for every asset row it lists the versions and delete markers its location
     holds and, for each one with no file version history row, writes one (conditional PutItem, never over a
-    row): a version's from its own metadata after one HeadObject, 'direct' when it carries no vams-changesource,
-    a marker's as 'direct'. It changes no Amazon S3 object, writes fileVersionHistoryBackfill-<mode>-report-
+    row): a version's from its own metadata after one HeadObject, 'direct' when it carries no vams-changesource
+    (versions VAMS wrote before v2.6.0 included); a marker's as fileMove or fileRename with the moving user when a
+    moved copy in the asset names the version right before it as its source, else 'direct'. It changes no Amazon
+    S3 object, writes fileVersionHistoryBackfill-<mode>-report-
     <UTC time>.jsonl, saves its scan position after every page (--resume continues from it), and a second run
     writes no row.
   - --limit caps asset rows examined (assetLocationFolderKeys, fileVersionHistoryBackfill, assetLocationIndex; a limited index run never
