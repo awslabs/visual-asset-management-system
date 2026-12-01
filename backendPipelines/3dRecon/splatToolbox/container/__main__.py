@@ -350,7 +350,7 @@ def gaussian_cap_cause(value):
     if value is None:
         return None
     text = str(value).strip()
-    if text.isdigit() and int(text) > 0:
+    if text.isascii() and text.isdigit() and int(text) > 0:
         return None
     return f"NUM_GAUSSIANS must be a positive whole number of Gaussians, not {text[:40]!r}"
 

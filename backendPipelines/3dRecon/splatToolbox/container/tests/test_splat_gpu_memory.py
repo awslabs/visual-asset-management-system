@@ -69,7 +69,8 @@ class TestGaussianCapValidation:
     def test_a_positive_whole_number_or_no_value_is_accepted(self, container_main, value):
         assert container_main.gaussian_cap_cause(value) is None
 
-    @pytest.mark.parametrize("value", ["0", "-5", "3e6", "3000000.0", "many", ""])
+    # "²" passes str.isdigit() and fails int(); "٣" (Arabic-Indic three) passes both.
+    @pytest.mark.parametrize("value", ["0", "-5", "3e6", "3000000.0", "many", "", "²", "٣"])
     def test_anything_else_is_refused_before_the_run_starts(self, container_main, value):
         cause = container_main.gaussian_cap_cause(value)
 
