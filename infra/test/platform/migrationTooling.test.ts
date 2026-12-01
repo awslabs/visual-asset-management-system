@@ -1560,6 +1560,20 @@ describe("the v2.6 to v2.7 fileVersionHistoryBackfill step", () => {
         expect(body).toMatch(/or run_history_backfill,/);
     });
 
+    it("puts the step's own outcome in the run summary, so a --limit stop is not 'completed' (D7)", () => {
+        const body = script.slice(script.indexOf("def main("));
+        expect(body).toContain("outcomes.append((FILE_VERSION_HISTORY_STEP, result.outcome))");
+        expect(body).not.toMatch(/_record\(FILE_VERSION_HISTORY_STEP, /);
+        expect(module).toMatch(/^def outcome\(counts/m);
+        expect(module).toContain("stopped at --limit");
+    });
+
+    it("is named in the README's --steps flag list with every other step", () => {
+        const flags = /^Flags: `--steps \{([^}]*)\}`/m.exec(readme);
+        expect(flags).not.toBeNull();
+        expect((flags?.[1] ?? "").split(",")).toEqual(steps);
+    });
+
     it("writes conditional rows only and changes no Amazon S3 object", () => {
         expect(module).toContain("ConditionExpression='attribute_not_exists(versionId)'");
         expect(module).not.toMatch(

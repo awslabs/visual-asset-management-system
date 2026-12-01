@@ -1126,11 +1126,12 @@ FILE_VERSION_HISTORY_SKIPPED_AFTER_LOCATIONS = ('skipped: a location step did no
 
 
 def run_file_version_history_backfill_step(config: dict, args, base_param_prefix, profile, region,
-                                           dry_run) -> int:
+                                           dry_run) -> 'StepResult':
     """Write the file version history rows existing asset files and delete markers lack (#2151): a version's from
     its own metadata (direct when it has none), a marker's as the move or rename that left it when a moved copy
-    names its source version, else as direct. Conditional writes only; no Amazon S3 object is changed. Returns 0
-    when nothing failed."""
+    names its source version, else as direct. Conditional writes only; no Amazon S3 object is changed. Returns its
+    exit code (0 when nothing failed) and its outcome, which says when a --limit run stopped before the scan's end
+    (D7)."""
     try:
         resolve = make_resolver(config, base_param_prefix, profile, region)
         cfg = {
@@ -1146,7 +1147,7 @@ def run_file_version_history_backfill_step(config: dict, args, base_param_prefix
         }
     except Exception as e:
         logger.error(f"Failed resolving resource names for the {FILE_VERSION_HISTORY_STEP} step: {e}")
-        return 1
+        return StepResult(1, "failed (exit 1)")
 
     limit = args.limit if args.limit is not None else config.get('limit')
     session = _session(profile, region)
@@ -1168,7 +1169,7 @@ def run_file_version_history_backfill_step(config: dict, args, base_param_prefix
     except Exception as e:
         logger.error(f"{FILE_VERSION_HISTORY_STEP} step failed: {e}. Run it again (with --resume to continue from "
                      "the last saved position); a row is never written twice.")
-        return 1
+        return StepResult(1, "failed (exit 1)")
     duration = (datetime.now(timezone.utc) - start).total_seconds()
 
     logger.info("=" * 80)
@@ -1177,7 +1178,7 @@ def run_file_version_history_backfill_step(config: dict, args, base_param_prefix
     for line in history_backfill.summary_lines(counts, dry_run):
         logger.info(f"  {line}")
     logger.info("=" * 80)
-    return history_backfill.exit_status(counts)
+    return StepResult(history_backfill.exit_status(counts), history_backfill.outcome(counts))
 
 
 #######################
@@ -3661,8 +3662,8 @@ Notes:
     (versions VAMS wrote before v2.6.0 included); a marker's as fileMove or fileRename with the moving user when a
     moved copy in the asset names the version right before it as its source, else 'direct'. It changes no Amazon
     S3 object, writes fileVersionHistoryBackfill-<mode>-report-
-    <UTC time>.jsonl, saves its scan position after every page (--resume continues from it), and a second run
-    writes no row.
+    <UTC time>.jsonl, saves its scan position after every asset (--resume continues after the last asset saved and
+    reports each asset once), and a second run writes no row. A run that stops at --limit before the end says so.
   - --limit caps asset rows examined (assetLocationFolderKeys, fileVersionHistoryBackfill, assetLocationIndex; a limited index run never
     writes the completion marker), trigger rows examined (orphanedTriggers), is forwarded as the reindexer's
     limit (vectorBackfill), caps rows listed per section (systemPipelineRetirement), and caps V1 rows examined
@@ -3921,10 +3922,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     elif run_history_backfill:
         logger.info("")
         logger.info("##### STEP: File version history backfill #####")
-        rc = run_file_version_history_backfill_step(config, args, base_param_prefix, profile, region, dry_run)
-        _record(FILE_VERSION_HISTORY_STEP, rc)
-        if rc != 0:
-            exit_code = rc
+        result = run_file_version_history_backfill_step(config, args, base_param_prefix, profile, region, dry_run)
+        outcomes.append((FILE_VERSION_HISTORY_STEP, result.outcome))
+        if result.rc != 0:
+            exit_code = result.rc
 
     if run_orphaned_triggers:
         logger.info("")

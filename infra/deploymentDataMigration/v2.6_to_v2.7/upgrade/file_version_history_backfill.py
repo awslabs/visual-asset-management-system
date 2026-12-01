@@ -15,7 +15,8 @@ holds (the keys of another asset whose location is deeper are that asset's; fold
 folders are left out) and, for each one without a row:
 
 -   a version: one HeadObject of that version, then a row from its own metadata (``vams-changesource`` and the
-    provenance keys); a version without ``vams-changesource`` was written straight to Amazon S3: ``direct``.
+    provenance keys); a version without ``vams-changesource`` was written straight to Amazon S3, or by VAMS
+    before v2.6.0, which stamped no change source: ``direct``.
 -   a delete marker: a marker carries no metadata. Before this fix VAMS recorded the markers of its file and asset
     archives, but not the marker a move or rename leaves at the source (of the file and of each preview file
     that moves with it), the markers of the preview files an archive archives with their file, or the marker of
@@ -383,13 +384,37 @@ def _files(output_dir: str, dry_run: bool) -> Tuple[str, str]:
                                      f"{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.jsonl"))
 
 
+# Keys run_backfill adds to the counts it returns, beside COUNTERS: the assets an earlier run of a resumed scan had
+# already scanned, and whether this run stopped at --limit before the scan's end.
+RESUMED_ASSETS = 'resumed-after-assets'
+STOPPED_AT_LIMIT = 'stopped-at-limit'
+
+
+def _write_checkpoint(path: str, asset_table: str, start_key: Optional[Dict], counts: Dict[str, int],
+                      report_path: str, stopped_at_limit: bool = False) -> None:
+    """Save the scan position: the key of the last asset processed (or the page's LastEvaluatedKey), the counts so
+    far and the report, through a temporary file, so a stopped write never leaves half a checkpoint."""
+    temp = path + '.tmp'
+    with open(temp, 'w', encoding='utf-8') as f:
+        json.dump({'assetTable': asset_table, 'startKey': start_key,
+                   'counts': {k: counts[k] for k in COUNTERS}, 'report': report_path,
+                   'stoppedAtLimit': stopped_at_limit}, f)
+    os.replace(temp, path)
+
+
 def run_backfill(dynamodb_client, s3_client, cfg: Dict, dry_run: bool, resume: bool = False,
                  limit: Optional[int] = None) -> Dict[str, int]:
-    """Scan the asset table page by page and record each asset's missing rows. Saves the scan position after each
-    page; ``resume`` continues from it and appends to that run's report."""
+    """Scan the asset table page by page and record each asset's missing rows.
+
+    The scan position is saved after each asset, once its report line is written: the asset's key, the counts so
+    far and the report. ``resume`` continues after the last asset saved, appends to that run's report and keeps
+    its counts, so each asset is reported once and the counts are the whole scan's (D7). ``limit`` caps the assets
+    this run scans; a run that stops there before the scan's end says so (``STOPPED_AT_LIMIT``) and keeps its
+    position for ``--resume``. ``RESUMED_ASSETS`` is the number of assets the run it resumed had scanned."""
     checkpoint_path, report_path = _files(cfg['output_dir'], dry_run)
     counts = {name: 0 for name in COUNTERS}
     start_key = None
+    resumed_assets = 0
     if resume and os.path.exists(checkpoint_path):
         with open(checkpoint_path, 'r', encoding='utf-8') as f:
             saved = json.load(f)
@@ -397,7 +422,9 @@ def run_backfill(dynamodb_client, s3_client, cfg: Dict, dry_run: bool, resume: b
             start_key = saved['startKey']
             counts.update({k: int(v) for k, v in (saved.get('counts') or {}).items() if k in counts})
             report_path = saved.get('report') or report_path
-            logger.info(f"{STEP}: resuming from the position saved in {checkpoint_path}")
+            resumed_assets = counts['assets-scanned']
+            logger.info(f"{STEP}: resuming after {resumed_assets} assets, from the position saved in "
+                        f"{checkpoint_path}")
         else:
             logger.info(f"{STEP}: the run saved in {checkpoint_path} finished or is another table's; starting over")
     registrations, locations = read_context(dynamodb_client, cfg)
@@ -405,12 +432,16 @@ def run_backfill(dynamodb_client, s3_client, cfg: Dict, dry_run: bool, resume: b
               'ProjectionExpression': 'databaseId, assetId, bucketId, assetLocation'}
     if start_key:
         kwargs['ExclusiveStartKey'] = start_key
+    scanned_this_run = 0
+    stopped = False
     with open(report_path, 'a', encoding='utf-8') as report:
-        while True:
+        while not stopped:
             page = dynamodb_client.scan(**kwargs)
             for row in page.get('Items', []):
-                if limit is not None and counts['assets-scanned'] >= limit:
-                    return counts
+                if limit is not None and scanned_this_run >= limit:
+                    stopped = True
+                    break
+                scanned_this_run += 1
                 counts['assets-scanned'] += 1
                 try:
                     line = backfill_asset(dynamodb_client, s3_client, cfg, row, registrations, locations, dry_run,
@@ -423,21 +454,34 @@ def run_backfill(dynamodb_client, s3_client, cfg: Dict, dry_run: bool, resume: b
                             'error': file_to_folder._error_code(e)}
                     logger.error(f"{STEP}: {line['databaseId']}/{line['assetId']} could not be read: {line['error']}")
                 report.write(json.dumps(line) + '\n')
-            report.flush()
-            start_key = page.get('LastEvaluatedKey')
-            with open(checkpoint_path, 'w', encoding='utf-8') as f:
-                json.dump({'assetTable': cfg['asset_storage_table_name'], 'startKey': start_key,
-                           'counts': counts, 'report': report_path}, f)
-            if not start_key:
+                report.flush()
+                start_key = {'databaseId': row['databaseId'], 'assetId': row['assetId']}
+                _write_checkpoint(checkpoint_path, cfg['asset_storage_table_name'], start_key, counts, report_path)
+            if stopped:
                 break
-            kwargs['ExclusiveStartKey'] = start_key
+            next_key = page.get('LastEvaluatedKey')
+            if not next_key:
+                _write_checkpoint(checkpoint_path, cfg['asset_storage_table_name'], None, counts, report_path)
+                break
+            kwargs['ExclusiveStartKey'] = next_key
+    if stopped:
+        _write_checkpoint(checkpoint_path, cfg['asset_storage_table_name'], start_key, counts, report_path,
+                          stopped_at_limit=True)
+        logger.warning(f"{STEP}: stopped at --limit {limit} after {scanned_this_run} assets this run; the scan is not "
+                       f"finished. Run it again with --resume to continue after the last asset processed.")
     logger.info(f"{STEP}: report {report_path}")
-    return counts
+    return {**counts, RESUMED_ASSETS: resumed_assets, STOPPED_AT_LIMIT: int(stopped)}
 
 
 def summary_lines(counts: Dict[str, int], dry_run: bool) -> List[str]:
-    lines = [f"Assets scanned: {counts['assets-scanned']} (without a registration or location: "
-             f"{counts['assets-without-registration']})",
+    lines = []
+    if counts.get(STOPPED_AT_LIMIT):
+        lines.append("STOPPED AT --limit: the scan is not finished; run the step again with --resume to continue")
+    if counts.get(RESUMED_ASSETS):
+        lines.append(f"Resumed after {counts[RESUMED_ASSETS]} assets an earlier run scanned; the counts below are "
+                     "the whole scan's, that run included")
+    lines += [f"Assets scanned: {counts['assets-scanned']} (without a registration or location: "
+              f"{counts['assets-without-registration']})",
              f"Versions: {counts['versions']}   Delete markers: {counts['delete-markers']}",
              f"Already recorded: {counts['already-recorded']}",
              f"Delete markers attributed to a move or rename: {counts['moves-attributed']}",
@@ -446,6 +490,16 @@ def summary_lines(counts: Dict[str, int], dry_run: bool) -> List[str]:
              f"{counts['ambiguous-owner']}   Gone while read: {counts['gone']}",
              f"Errors: {counts['errors']}"]
     return lines
+
+
+def outcome(counts: Dict[str, int]) -> str:
+    """The run summary's outcome for the step: completed, failed, or stopped at --limit (with what to run next)."""
+    if exit_status(counts):
+        return f"failed (exit {exit_status(counts)})"
+    if counts.get(STOPPED_AT_LIMIT):
+        return (f"stopped at --limit after {counts['assets-scanned'] - counts.get(RESUMED_ASSETS, 0)} assets; "
+                "run it again with --resume to continue")
+    return "completed"
 
 
 def exit_status(counts: Dict[str, int]) -> int:
