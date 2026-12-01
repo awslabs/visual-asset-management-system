@@ -30,7 +30,8 @@ from ..utils.download_manager import (
     DownloadManager, DownloadFileInfo, DownloadProgress, StreamingDownloadProgress,
     FileTreeBuilder, AssetTreeTraverser, format_file_size, format_duration,
     parse_remote_timestamp, generate_presigned_urls, confined_local_path, confined_local_paths,
-    DOWNLOAD_PATH_OUTSIDE_TARGET_REASON, check_no_file_folder_collision,
+    DOWNLOAD_PATH_OUTSIDE_TARGET_REASON, check_no_file_folder_collision, quoted_name,
+    cli_cannot_name_asset, UNREQUESTABLE_ASSET_ID_SENTENCE, hint_lines, shell_quote, path_argument,
 )
 
 
@@ -1497,7 +1498,11 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
                     
                     assets_to_download = asyncio.run(traverse_tree_async())
                     
-                    # For each asset in tree, get its files
+                    # For each asset in tree, get its files. Every linked asset is listed and checked before any
+                    # download link is requested, so a refusal names each asset that holds a file and a folder of
+                    # one name (#2070)
+                    listed_assets = []
+                    refusals: List[str] = []
                     for asset_info in assets_to_download:
                         asset_db = asset_info['databaseId']
                         asset_id = asset_info['assetId']
@@ -1518,11 +1523,30 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
                         })
                         target_files = [f for f in asset_files if not f.get('isFolder')]
                         # Before any file is written: a file and a folder of one name (#2070)
+                        # A tree download takes no --file-key, so the way out is a download of this asset alone,
+                        # into the folder the tree gives it; an asset whose id no request can carry gets none
+                        def tree_hint(file_path, folder, asset_db=asset_db, asset_id=asset_id, asset_dir=asset_dir):
+                            # Today the file listing above refuses such an id first; this guards a change in that order
+                            if cli_cannot_name_asset(asset_id):
+                                return UNREQUESTABLE_ASSET_ID_SENTENCE
+                            download = (f"vamscli assets download {path_argument(asset_dir)} "
+                                        f"-d {shell_quote(asset_db)} -a {shell_quote(asset_id)} --file-key")
+                            return hint_lines("Download the file or the folder of this asset on its own:",
+                                              f"{download} {shell_quote(file_path)}",
+                                              f"{download} {shell_quote(folder)} --recursive")
                         try:
-                            check_no_file_folder_collision([f.get('relativePath', '') for f in target_files])
+                            check_no_file_folder_collision(
+                                [f.get('relativePath', '') for f in target_files], hint=tree_hint)
                         except FileDownloadError as e:
-                            raise FileDownloadError(f"Asset '{asset_id}': {e}")
-                        
+                            # The id as the refusal names its paths, so an id holding a control character
+                            # prints escaped and the message keeps its lines
+                            refusals.append(f"Asset {quoted_name(asset_id)}: {e}")
+                            continue
+                        listed_assets.append((asset_db, asset_id, asset_dir, target_files))
+                    if refusals:
+                        raise FileDownloadError("\n".join(refusals))
+
+                    for asset_db, asset_id, asset_dir, target_files in listed_assets:
                         # Generate download info for each file. No two files share a local path
                         # (confined_local_paths), so '/x' and '//x' never replace each other on disk.
                         placements = confined_local_paths(

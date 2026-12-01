@@ -54,7 +54,7 @@
     "generate_metadata_for_existing_files": false,
 
     "_comment_retirement_step": "===== STEP: systemPipelineRetirement (report only) =====",
-    "_comment_retirement": "Lists executions of the retired workflows that are still in flight and user workflows that reference a retired pipeline id, with guidance. Writes nothing. workflow_storage_table_name_v2 above is reused.",
+    "_comment_retirement": "Lists executions of the retired workflows that are still in flight, user workflows that reference a retired pipeline id, and role and user constraints whose criteria name a retired id, with guidance. Writes and repoints nothing. workflow_storage_table_name_v2 and constraints_storage_table_name above are reused.",
     "workflow_executions_storage_table_name_v2": null,
     "pipeline_storage_table_name_v2": null,
 
@@ -147,7 +147,8 @@
         "  ENQUEUED; watch progress with: vamscli execution list --workflow-database-id GLOBAL",
         "  --workflow-id system-genai-metadata --trigger-type System-Reindex --status RUNNING",
         "systemPipelineRetirement: reports in-flight executions of the retired workflows (they turn FAILED after",
-        "  their task timeout) and user workflows still referencing a retired pipeline id. Read-only.",
+        "  their task timeout), user workflows still referencing a retired pipeline id, and role and user",
+        "  constraints whose criteria name a retired id. Read-only; nothing is repointed.",
         "commentSubscriptionKeys: copies every v2.6 comment and subscription into the tables keyed by database and",
         "  asset id, placing an id several databases hold by evidence or by comment_subscription_resolution_file and",
         "  reporting the rest. Required once after the v2.7 deploy when comments or subscriptions exist; resumable;",

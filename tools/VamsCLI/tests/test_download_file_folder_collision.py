@@ -8,6 +8,7 @@ as a flattened download already refuses two files of one name.
 """
 
 import json
+import shlex
 from unittest.mock import patch
 
 import pytest
@@ -49,7 +50,7 @@ class TestFileFolderCollision:
             download_manager.check_no_file_folder_collision(["/a.txt", "/a.txt/b.txt"])
         message = str(error.value)
         assert "'/a.txt'" in message and "'/a.txt/b.txt'" in message
-        assert "--file-key '/a.txt'" in message and "--file-key '/a.txt/' --recursive" in message
+        assert message.splitlines()[1:] == ["  --file-key /a.txt", "  --file-key /a.txt/ --recursive"]
 
 
 LISTING = {'items': [
@@ -92,3 +93,40 @@ class TestTheDownloadCommandRefusesBeforeWriting:
                                              '--file-key', '/a.txt/', '--recursive', '--json-output'])
         assert 'is in a folder of the same name' not in result.output
         mock_run.assert_called_once()
+
+
+# A name that a shell would split, unquote or run: a quote, a space and a command substitution
+AWKWARD = "/it's a $(touch pwned).glb"
+
+
+def hint_commands(message):
+    """The commands or options the refusal names, one per line after its sentences, as a shell reads them."""
+    return [shlex.split(line) for line in message.splitlines()[1:]]
+
+
+class TestTheHintIsShellQuoted:
+    def test_each_option_gives_the_exact_name_as_one_argument(self):
+        with pytest.raises(FileDownloadError) as error:
+            download_manager.check_no_file_folder_collision([AWKWARD, f"{AWKWARD}/notes.txt"])
+        assert hint_commands(str(error.value)) == [
+            ['--file-key', AWKWARD],
+            ['--file-key', f"{AWKWARD}/", '--recursive'],
+        ]
+
+    @patch('vamscli.commands.assets.asyncio.run', new_callable=CoroutineClosingMock)
+    @patch('vamscli.commands.assets.generate_presigned_urls')
+    def test_the_download_command_prints_the_quoted_options(self, mock_urls, mock_run, cli_runner,
+                                                            assets_command_mocks, tmp_path):
+        with assets_command_mocks as mocks:
+            mocks['api_client'].list_asset_files.return_value = {'items': [
+                {'relativePath': AWKWARD, 'isFolder': False, 'size': 1},
+                {'relativePath': f"{AWKWARD}/notes.txt", 'isFolder': False, 'size': 1},
+            ]}
+            result = cli_runner.invoke(cli, ['assets', 'download', str(tmp_path), '-d', 'db1', '-a', 'asset1',
+                                             '--recursive', '--json-output'])
+        assert result.exit_code == 1, result.output
+        assert hint_commands(json.loads(result.output)['error']) == [
+            ['--file-key', AWKWARD],
+            ['--file-key', f"{AWKWARD}/", '--recursive'],
+        ]
+        mock_run.assert_not_called()

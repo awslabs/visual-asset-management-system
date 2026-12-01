@@ -49,7 +49,7 @@ from common.s3MetadataKeys import (
 )
 from common.s3 import S3_VERSIONS_PAGE_SIZE, is_object_version_archived, list_all_object_versions, region_routing_s3_client, bucket_region_fields
 from common.s3PathPatterns import RESERVED_S3_PREFIX_FOLDERS, EXCLUDED_FILE_PATH_PATTERNS
-from common.assetLocations import normalize_base_prefix, object_key_for
+from common.assetLocations import normalize_base_prefix, object_key_for_path
 from common.fileAttribution import AMBIGUOUS, attribute_object, binding_of, stored_location
 from common.bucketRegistrations import REGISTRATION_DUPLICATE_OF_FIELD
 from common.indexerEvents import carry_bucket_id_stamp, stamped_bucket_id
@@ -528,9 +528,11 @@ def convert_file_to_ngsi_ld(
                     "value": bucket_details['bucketName']
                 }
             
-            # Calculate full S3 key
-            s3_key = object_key_for(stored_location({**asset_data, 'assetId': asset_id}, bucket_details),
-                                    file_path) or ''
+            # Calculate full S3 key. The path is the one relative_path_in gives the key, so the key is that
+            # function's inverse, which drops exactly one leading slash: in the folder A1/, /x names A1/x and
+            # //x names A1//x, another file (#2128).
+            s3_key = object_key_for_path(stored_location({**asset_data, 'assetId': asset_id}, bucket_details),
+                                         file_path) or ''
             
             ngsi_ld_entity["s3Key"] = {
                 "type": "Property",
@@ -899,8 +901,9 @@ def handle_file_metadata_stream(event_record: Dict[str, Any]) -> bool:
         # Get file metadata and attributes
         file_metadata, file_attributes = get_file_metadata(database_id, asset_id, file_path)
         
-        # Get S3 file information
-        s3_key = object_key_for(stored_location({**asset_details, 'assetId': asset_id}, bucket_details), file_path)
+        # Get S3 file information, from the key of the record's path (relative_path_in's inverse, as above)
+        s3_key = object_key_for_path(stored_location({**asset_details, 'assetId': asset_id}, bucket_details),
+                                     file_path)
         if not s3_key:
             logger.warning(f"File path {file_path} names no single file of asset {database_id}/{asset_id}")
             return True  # Skip, not an error

@@ -30,9 +30,9 @@ export function buildSendEmailFunction(
     vpc: ec2.IVpc,
     subnets: ec2.ISubnet[]
 ): lambda.Function {
-    // Per-asset subscription topics are named AssetTopic<assetId> and created at runtime, so the
-    // exact ARN is not known at synthesis. The account and Region ARE known, and wildcarding them
-    // made this a publish grant against any account's topics of that name.
+    // Per-asset subscription topics are named AssetTopic<databaseId>-<assetId>-<hash> and created at
+    // runtime, so the exact ARN is not known at synthesis. The account and Region ARE known, and
+    // wildcarding them made this a publish grant against any account's topics of that name.
     const assetTopicWildcardArn = cdk.Fn.sub(
         `arn:${Service.Partition()}:sns:${config.env.region}:${config.env.account}:AssetTopic*`
     );
@@ -56,14 +56,20 @@ export function buildSendEmailFunction(
         environment: {},
     });
 
+    // Before each publish the handler checks every subscriber against the asset and removes the
+    // topic subscriptions of one who may no longer view it.
     fun.addToRolePolicy(
         new iam.PolicyStatement({
-            actions: ["sns:Publish"],
+            actions: ["sns:Publish", "sns:ListSubscriptionsByTopic", "sns:Unsubscribe"],
             resources: [assetTopicWildcardArn],
         })
     );
 
     storageResources.dynamo.assetStorageTable.grantReadData(fun);
+    // The subscription row (who is subscribed) and the user record (the address a subscriber was
+    // subscribed under) for that check: one GetItem each.
+    storageResources.dynamo.subscriptionsStorageTable.grant(fun, "dynamodb:GetItem");
+    storageResources.dynamo.userStorageTable.grant(fun, "dynamodb:GetItem");
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);

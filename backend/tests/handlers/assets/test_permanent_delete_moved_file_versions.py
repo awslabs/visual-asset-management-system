@@ -15,7 +15,8 @@ the versions the copies name, then the delete markers of a source key left with 
     extension, ``K.previewFile.png/x``) are never touched;
 -   the old versions go before the location, so a delete S3 refuses keeps the asset (or the file) and the copies
     that name them, and a retry finishes the job;
--   a move the step has not finished (``state`` ``pending``) refuses the delete and changes nothing;
+-   a move the step has not finished (``state`` ``pending``) refuses the delete and changes nothing; the file
+    delete refuses after authorization and before it looks the moved file up, which may not be written yet;
 -   ``in-place`` and ``append-slash`` conversions, whose keys are all inside the location, delete as before;
 -   the heads of the copies and the deletes run a bounded number at a time (``OLD_VERSION_WORKERS``, the limit of the
     file delete's version-row pool), so a file with hundreds of versions fits the API's time limit, and a refused
@@ -70,7 +71,9 @@ LOOKALIKES = ("proj/a/model.glb.bak", "proj/a/model.glbx/y.txt", "proj/a/model.g
               "proj/a/model.glb.previewFile.png/x", "proj/a/model.glb.previewFilepng")
 NEIGHBOUR = "proj/a/other.glb"
 PENDING_MESSAGE = ("This asset's file is still being moved into its folder by the v2.6 to v2.7 upgrade step "
-                   "assetLocationFileToFolder. Run that step again to finish the move, then try again.")
+                   "assetLocationFileToFolder. An administrator finishes the move by running that step again; when "
+                   "its report says the copy target holds a version the step did not write, they save and delete "
+                   "that version first. Then try again.")
 
 
 def _step():
@@ -266,10 +269,14 @@ class TestTheAssetPermanentDeleteOfAMovedAsset:
         assert _entries(svc.client, PREVIEW) == []
 
     @pytest.mark.parametrize("metadata", [
-        {"vams-changesource": "fileRevert", "vams-changeassetidfrom": "a1"},
-        {"vams-changesource": "fileRelocate", "vams-changeassetidfrom": "another-asset"},
-    ], ids=["another-change", "another-asset"])
+        {"vams-changesource": "fileRevert", "vams-changedatabaseidfrom": "db1", "vams-changeassetidfrom": "a1"},
+        {"vams-changesource": "fileRelocate", "vams-changedatabaseidfrom": "db1",
+         "vams-changeassetidfrom": "another-asset"},
+        {"vams-changesource": "fileRelocate", "vams-changedatabaseidfrom": "db2", "vams-changeassetidfrom": "a1"},
+        {"vams-changesource": "fileRelocate", "vams-changeassetidfrom": "a1"},
+    ], ids=["another-change", "another-asset", "another-database", "no-database"])
     def test_a_copy_the_step_did_not_write_makes_no_old_version_the_assets(self, svc, metadata):
+        # The step stamps the live database id and the asset id (vams-changedatabaseidfrom, -assetidfrom)
         foreign = svc.client.put_object(Bucket=BUCKET, Key=FILE_KEY, Body=b"later")["VersionId"]
         svc.client.put_object(Bucket=BUCKET, Key=MOVED, Body=b"copy", Metadata=dict(
             metadata, **{"vams-changeassetfileversionfrom": foreign}))
@@ -516,6 +523,32 @@ class TestTheFileDeleteOfTheMovedFile:
 
         assert str(raised.value).endswith(PENDING_MESSAGE)
         assert {key: _entries(files.client, key) for key in before} == before
+
+    def test_a_pending_move_whose_first_copy_has_not_finished_refuses_before_the_file_is_looked_up(self, files):
+        # The step flipped the location and was stopped during the first copy: nothing is at the moved key yet,
+        # so the existence check alone answered "File not found."
+        files.asset["assetLocationConversion"] = _record(state="pending")
+        for key in (MOVED, MOVED_PREVIEW):
+            for version_id in _entries(files.client, key):
+                files.client.delete_object(Bucket=BUCKET, Key=key, VersionId=version_id)
+        before = {key: _entries(files.client, key) for key in OLD_KEYS + (MOVED, MOVED_PREVIEW, COMPANION)}
+
+        with pytest.raises(af.VAMSGeneralErrorResponse) as raised:
+            af.delete_file("db1", "a1", "/model.glb", False, True, CLAIMS)
+
+        assert str(raised.value).endswith(PENDING_MESSAGE)
+        assert {key: _entries(files.client, key) for key in before} == before
+        af.delete_file_metadata.assert_not_called()
+
+    def test_a_caller_who_may_not_delete_gets_the_denial_not_the_pending_refusal(self, files, monkeypatch):
+        files.asset["assetLocationConversion"] = _record(state="pending")
+
+        def deny(*args, **kwargs):
+            raise af.VAMSAuthorizationDeniedResponse()
+        monkeypatch.setattr(af, "get_asset_with_permissions", deny)
+
+        with pytest.raises(af.VAMSAuthorizationDeniedResponse):
+            af.delete_file("db1", "a1", "/model.glb", False, True, CLAIMS)
 
     def test_a_pending_move_still_deletes_a_companion_file(self, files):
         files.asset["assetLocationConversion"] = _record(state="pending")

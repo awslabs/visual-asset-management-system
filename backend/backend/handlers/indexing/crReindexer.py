@@ -1102,8 +1102,11 @@ class ReindexUtility:
         # containment.
         if not (normalized_base.endswith('/') or remainder.startswith('/')):
             return None
-        remainder = remainder.lstrip('/')
-        return f"/{remainder}" if remainder else None
+        # The path is everything after the location, as relative_path_in gives it, so an empty segment right after
+        # the location stays: in the folder A1/, A1//x is the file //x, not A1/x's /x (#2128). After a single-file
+        # location the remainder already starts with its '/'.
+        path = '/' + remainder if normalized_base.endswith('/') else remainder
+        return path if path.strip('/') else None
 
     def _process_bucket(
         self,

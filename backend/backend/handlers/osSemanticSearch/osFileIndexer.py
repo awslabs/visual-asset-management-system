@@ -52,7 +52,7 @@ from common.assetLocations import (
     contains,
     names_database,
     normalize_base_prefix,
-    object_key_for,
+    object_key_for_path,
     parse_layout,
     relative_path_in,
 )
@@ -2104,9 +2104,11 @@ def handle_metadata_stream(event_record: Dict[str, Any]) -> IndexOperationRespon
                     operation="skip"
                 )
             
-            # Calculate S3 key (the single-file rule: the object, an own preview or a companion entry)
-            s3_key = object_key_for(stored_location({**asset_details, 'assetId': asset_id}, bucket_details),
-                                    file_path)
+            # Calculate S3 key (the single-file rule: the object, an own preview or a companion entry). The path is
+            # the one relative_path_in gives the key, so the key is that function's inverse, which drops exactly one
+            # leading slash: in the folder A1/, /x names A1/x and //x names A1//x.
+            s3_key = object_key_for_path(stored_location({**asset_details, 'assetId': asset_id}, bucket_details),
+                                         file_path)
             if not s3_key:
                 logger.warning(f"File path {file_path} names no single file of asset {asset_id}; skipping")
                 return IndexOperationResponse(
@@ -2227,8 +2229,9 @@ def handle_metadata_stream(event_record: Dict[str, Any]) -> IndexOperationRespon
                 operation="skip"
             )
         
-        # Calculate S3 key (the single-file rule: the object, an own preview or a companion entry)
-        s3_key = object_key_for(stored_location({**asset_details, 'assetId': asset_id}, bucket_details), file_path)
+        # Calculate S3 key (the single-file rule: the object, an own preview or a companion entry), as above: the
+        # path is relative_path_in's, so the key is resolved with its inverse, which drops exactly one leading slash.
+        s3_key = object_key_for_path(stored_location({**asset_details, 'assetId': asset_id}, bucket_details), file_path)
         if not s3_key:
             logger.warning(f"File path {file_path} names no single file of asset {asset_id}; skipping")
             return IndexOperationResponse(

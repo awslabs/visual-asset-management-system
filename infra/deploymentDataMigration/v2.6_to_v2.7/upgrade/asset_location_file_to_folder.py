@@ -17,15 +17,19 @@ its companion folder ``K/``. Each asset is planned, then converted only when its
   location already nested inside ``K/``, are allowed). No Amazon S3 object is written. The object, its
   previews and the chain of keys named after the file keep their paths; every other companion entry moves
   from ``/{path}`` to ``/{name}/{path}``, and its records move with it in the path-keyed tables.
-- ``append-slash``: nothing is stored at ``K`` (no version, no delete marker), so ``K`` is not a file; the
-  location becomes ``K/``.
+- ``append-slash``: nothing is stored at ``K`` or at its previews (no version, no delete marker), so ``K`` is
+  not a file; the location becomes ``K/``. Previews of ``K`` without ``K`` are planned like a file, so they
+  stay in the asset's location.
 - ``move`` (opt-in, per asset, from the resolutions file): the object and its previews are copied, every
   version in order, into the companion folder (``K/{name}``, ``K/{name}.previewFile.{ext}``), the originals
   get a delete marker (never a version delete), and the location becomes ``K/``. Every path stays the same;
   the S3 version ids in the version records are rewritten. The file's S3 key changes, so a tool that reads
-  the old key no longer finds it there.
+  the old key no longer finds it there. Refused when the file or one of its previews lies inside another
+  asset's location (an ancestor folder asset, a file asset whose companion folder or previews hold it, or an
+  equal location): such an asset stays single-file.
 - ``include-siblings`` (opt-in, per asset, from the resolutions file): as ``in-place``, but the other files
-  in ``P`` join the asset. Allowed only when no other asset's location holds a key under ``P``.
+  in ``P`` join the asset. Allowed only when no other asset's location holds a key under ``P``, an ancestor
+  folder asset of ``P`` included: such an asset stays single-file.
 
 Every other layout is refused and reported with its reason, and the row is left unchanged. A dry run (the
 default) writes nothing. A real run marks each converted row with ``assetLocationConversion`` (``from``,
@@ -96,16 +100,50 @@ MODE_IN_PLACE = 'in-place'
 MODE_APPEND_SLASH = 'append-slash'
 MODE_MOVE = 'move'
 MODE_INCLUDE_SIBLINGS = 'include-siblings'
-RESOLUTION_MODES = (MODE_MOVE, MODE_INCLUDE_SIBLINGS)
+# Not a conversion: for a pending conversion whose records were left at an old path that now names another file
+# (``records-left``), the operator's word that the records at the old paths the line lists (``paths``) are
+# settled. Those records stay; a left path the line does not list stays ``records-left``.
+MODE_KEEP_RECORDS = 'keep-records'
+RESOLUTION_MODES = (MODE_MOVE, MODE_INCLUDE_SIBLINGS, MODE_KEEP_RECORDS)
 CONVERSION_MODES = (MODE_IN_PLACE, MODE_APPEND_SLASH, MODE_MOVE, MODE_INCLUDE_SIBLINGS)
 
 # Refusals that only an operator decision resolves (a resolution, or work by hand); the run still exits 0.
 LAYOUT_REFUSALS = ('parent-is-root', 'siblings', 'shared-parent', 'location-in-use', 'location-conflict',
                    'path-collision', 'move-blocked', 'include-siblings-blocked', 'registration-retired')
 # Outcomes that make the run exit non-zero: re-run once the cause is resolved.
-FAILURE_OUTCOMES = ('folder-keys-pending', 'unreadable', 'changed', 'record-clash', 'errors', 'pending')
+FAILURE_OUTCOMES = ('folder-keys-pending', 'unreadable', 'changed', 'record-clash', 'records-left', 'errors',
+                    'pending')
 
 SAMPLE_LIMIT = 20
+
+# A move of a file that lies inside another asset's location, or one of whose previews does (an ancestor folder
+# asset, a file asset whose companion folder or previews hold it, or an equal location), is refused; such an
+# asset stays a single-file asset.
+MOVE_ENCLOSED_DETAIL = ("another asset's location holds the file or one of its previews; the asset stays a "
+                        "single-file asset (see issue #2111)")
+
+# The same for include-siblings: the folder's other files lie inside another asset's location.
+SIBLINGS_ENCLOSED_DETAIL = ("another asset's location holds the folder's other files; the asset stays a single-file "
+                            "asset (see issue #2111)")
+
+# Why a resumed conversion leaves the records at an old path, and the way out: they may be the companion file's or
+# the new file's, which only an operator can tell.
+RECORDS_LEFT_DETAIL = (
+    "the old path now names a file written in the new location since the conversion started, so its records "
+    "are not moved: they may be that file's or the companion file's, and the row stays pending. Move the companion "
+    "file's records to the new path by hand and delete any that are wrong, then run the step again with a "
+    "keep-records resolution for this asset whose paths list this old path")
+
+# Why a resumed move stops at its copy target, and the way out: only an operator can tell whose the version is.
+MOVE_TARGET_TAKEN_DETAIL = (
+    "the copy target holds a version the step did not write (written there since the move started), so the move "
+    "stops and the row stays pending. Save that version (download it, or copy it to a key no asset's location "
+    "holds), delete it at the target, and run the step again; then upload the saved file again as the newest "
+    "version")
+
+# A user archived the moved file at its new key while the move was pending: the move keeps the archive.
+MOVE_ARCHIVE_KEPT_DETAIL = ("the file was archived at its new key while the move was pending, so it stays archived "
+                            "after the copies")
 PAGE_SIZE = 100
 PACE_SECONDS = 0.05
 MAX_KEY_BYTES = 1024
@@ -125,6 +163,10 @@ CHANGE_FILE_PATH_FROM_METADATA_KEY = 'vams-changeassetfilepathfrom'
 CHANGE_FILE_VERSION_FROM_METADATA_KEY = 'vams-changeassetfileversionfrom'
 CHANGE_SOURCE_FILE_RELOCATE = 'fileRelocate'
 SYSTEM_USER = 'SYSTEM_USER'
+# The file version history column that marks a version the move relocated (backend handlers/assets/assetFiles.py
+# CHANGE_HISTORY_COLUMNS): its value is the relocating change source, and the row's other change columns keep the
+# provenance of the version it was copied from.
+RELOCATED_BY_FIELD = 'relocatedBy'
 # The asset history change source of a location change (the one the web app labels "Edited").
 HISTORY_CHANGE_SOURCE = 'edit'
 
@@ -146,7 +188,7 @@ _SHA256_HEX_LENGTH = 64
 REINDEX_METADATA_RECORD_KEY = 'REINDEX_METADATA_RECORD'
 
 COUNTERS = ('scanned', 'candidates', 'skipped-complete', 'would-convert', 'converted', 'resumed', 'paths-moved',
-            'records-moved', 'records-gone', 'records-left', 'versions-rewritten', 'objects-copied',
+            'records-moved', 'records-gone', 'records-kept', 'versions-rewritten', 'history-written', 'objects-copied',
             'auxiliary-moved', 'move-versions', 'move-bytes', 'vectors-moved', 'vectors-dropped', 'vectors-left',
             'search-reindexed',
             'search-stale') + tuple(f"mode:{m}" for m in CONVERSION_MODES) + LAYOUT_REFUSALS + FAILURE_OUTCOMES
@@ -572,14 +614,16 @@ class Context(NamedTuple):
     registrations: Dict[str, Tuple[str, str]]        # bucketId -> (bucket name, base prefix)
     locations: Dict[str, BucketLocations]            # bucket name -> its stored locations
     candidate_keys: Dict[str, Set[str]]              # bucket name -> file keys of every candidate row
-    resolutions: Dict[Tuple[str, str], Dict[str, str]]
+    resolutions: Dict[Tuple[str, str], Dict]
     retired: FrozenSet[str] = frozenset()            # bucketIds of retired registrations
 
 
-def load_resolutions(path: Optional[str]) -> Dict[Tuple[str, str], Dict[str, str]]:
+def load_resolutions(path: Optional[str]) -> Dict[Tuple[str, str], Dict]:
     """The operator's per-asset choices: one JSON object per line with ``databaseId``, ``assetId``, ``fromKey``
     (the location the choice was made for, as the report wrote it) and ``resolution`` (``move`` or
-    ``include-siblings``). A line that is not such an object fails the step before it reads anything."""
+    ``include-siblings``; or ``keep-records`` for a pending conversion whose report lists ``records-left``, with
+    ``paths``: the ``from`` of each ``left`` line it settles). A line that is not such an object fails the step
+    before it reads anything."""
     if not path:
         return {}
     resolutions = {}
@@ -597,11 +641,30 @@ def load_resolutions(path: Optional[str]) -> Dict[Tuple[str, str], Dict[str, str
                 raise ValueError(f"{path} line {number} needs the string fields {', '.join(fields)}")
             if entry['resolution'] not in RESOLUTION_MODES:
                 raise ValueError(f"{path} line {number}: resolution must be one of {', '.join(RESOLUTION_MODES)}")
+            paths = entry.get('paths')
+            if entry['resolution'] == MODE_KEEP_RECORDS:
+                if (not isinstance(paths, list) or not paths
+                        or any(not isinstance(p, str) or not p.startswith('/') for p in paths)):
+                    raise ValueError(f"{path} line {number}: a keep-records line needs paths, a list of the "
+                                     "'from' of each 'left' line it settles (paths start with /)")
+            elif 'paths' in entry:
+                raise ValueError(f"{path} line {number}: paths belongs on a keep-records line only")
             identity = (entry['databaseId'], entry['assetId'])
             if identity in resolutions:
                 raise ValueError(f"{path} line {number} repeats {identity[0]} / {identity[1]}")
             resolutions[identity] = {k: entry[k] for k in fields}
+            if entry['resolution'] == MODE_KEEP_RECORDS:
+                resolutions[identity]['paths'] = sorted(set(paths))
     return resolutions
+
+
+def keep_records_paths(context: 'Context', candidate: 'Candidate', file_key: str) -> FrozenSet[str]:
+    """The old paths whose left records the operator's keep-records line for this pending conversion settles
+    (its ``fromKey`` is the conversion's file key); empty without such a line."""
+    resolution = context.resolutions.get((candidate.database_id, candidate.asset_id)) or {}
+    if resolution.get('resolution') != MODE_KEEP_RECORDS or resolution.get('fromKey') != file_key:
+        return frozenset()
+    return frozenset(resolution.get('paths') or ())
 
 
 def _others(context: Context, bucket: str, candidate: Candidate, text: str) -> Iterator[str]:
@@ -614,11 +677,12 @@ def _others(context: Context, bucket: str, candidate: Candidate, text: str) -> I
             yield location
 
 
-def _encloses(location: str, key: str) -> bool:
-    """Whether ``location`` is a stored location that ``key`` lies inside: a folder that ``key`` starts with,
-    or a single file whose companion folder ``key`` is in. The asset at ``key`` is nested in such a location
-    already, and stays nested in it after the conversion."""
-    return key.startswith(location) if location.endswith('/') else key.startswith(location + '/')
+def _holders(context: Context, bucket: str, candidate: Candidate, keys: List[str]) -> List[str]:
+    """The other assets' locations that hold one of ``keys``, sorted: by the location rule (``contains``), a
+    folder the key is in, or a single file the key is, or is in the companion folder or the previews of. An
+    equal location counts too."""
+    return sorted({location for key in keys for location in _others(context, bucket, candidate, key)
+                   if contains(location, key)})
 
 
 def _conflicts(context: Context, bucket: str, candidate: Candidate, folder: str) -> Tuple[List[str], List[str],
@@ -633,7 +697,7 @@ def _conflicts(context: Context, bucket: str, candidate: Candidate, folder: str)
             equal.append(location)
         elif not locations_share_key(folder, location):
             continue
-        elif _encloses(location, folder):
+        elif contains(location, folder):
             ancestors.append(location)
         elif len(location) > len(candidate.location) and locations_share_key(candidate.location, location):
             continue
@@ -646,8 +710,12 @@ def _below_base(folder: str, base: str) -> bool:
     return bool(folder) and folder != base and folder.startswith(base)
 
 
-def plan_candidate(s3_client, context: Context, candidate: Candidate, dry_run: bool) -> Plan:
-    """Decide what to do with one row whose location names no folder, or whose conversion is pending."""
+def plan_candidate(s3_client, context: Context, candidate: Candidate, dry_run: bool,
+                   folder_keys_in_run: bool = False) -> Plan:
+    """Decide what to do with one row whose location names no folder, or whose conversion is pending. A row
+    ``assetLocationFolderKeys`` has not finished is ``folder-keys-pending``, on a dry run too, unless that step
+    runs before this one in the same run (``folder_keys_in_run``): its dry run marks nothing, so such a row is
+    then planned as that step would leave it."""
     key = candidate.location
     if candidate.conversion.get('state') == STATE_PENDING:
         return Plan('resume', target=candidate.conversion.get('to', ''), detail=candidate.conversion.get('mode', ''))
@@ -664,16 +732,26 @@ def plan_candidate(s3_client, context: Context, candidate: Candidate, dry_run: b
     base = normalize_base_prefix(base)
     try:
         own = exact_versions(s3_client, bucket, key)
+        # Previews of K with nothing at K: an append-slash would leave them outside the asset's location
+        previews = [] if own else own_files(s3_client, bucket, key)
     except ClientError as e:
         return Plan('unreadable', detail=f"ListObjectVersions: {_error_code(e) or e}")
-    if not own:
+    if not own and not previews:
         return _plan_append_slash(s3_client, context, candidate, bucket)
-    if not candidate.copy_done and not dry_run:
+    # assetLocationFolderKeys moves the records of the copy K/{name} of every file location, the object or only
+    # its previews left at K, and marks the row; the conversion waits for it
+    if not candidate.copy_done and not (dry_run and folder_keys_in_run):
         return Plan('folder-keys-pending', detail='run assetLocationFolderKeys for this asset first')
     resolution = context.resolutions.get((candidate.database_id, candidate.asset_id))
     chosen = ''
     if resolution and resolution['fromKey'] == key:
         chosen = resolution['resolution']
+    if chosen == MODE_KEEP_RECORDS:
+        # It settles a pending conversion's left records; this row has no conversion yet
+        plan_note = 'the keep-records resolution applies to a pending conversion only and was not used'
+        chosen = ''
+    else:
+        plan_note = 'the resolution names another fromKey and was not used'
     try:
         if chosen == MODE_MOVE:
             plan = _plan_move(s3_client, context, candidate, bucket)
@@ -684,8 +762,7 @@ def plan_candidate(s3_client, context: Context, candidate: Candidate, dry_run: b
     except ClientError as e:
         return Plan('unreadable', detail=f"{_error_code(e) or e}")
     if resolution and not chosen:
-        plan = plan._replace(detail=(plan.detail + '; ' if plan.detail else '') +
-                             'the resolution names another fromKey and was not used')
+        plan = plan._replace(detail=(plan.detail + '; ' if plan.detail else '') + plan_note)
     if not candidate.copy_done:
         plan = plan._replace(detail=(plan.detail + '; ' if plan.detail else '') +
                              'after assetLocationFolderKeys has run for this asset')
@@ -768,11 +845,15 @@ def _plan_include_siblings(s3_client, context: Context, candidate: Candidate, bu
         samples, count = _sample(others)
         return Plan('include-siblings-blocked', target=parent, samples=tuple(samples), sample_count=count,
                     detail='other file-located assets are in the same folder')
-    equal, _, conflicting = _conflicts(context, bucket, candidate, parent)
+    equal, ancestors, conflicting = _conflicts(context, bucket, candidate, parent)
     if equal or conflicting:
         samples, count = _sample(equal + conflicting)
         return Plan('include-siblings-blocked', target=parent, samples=tuple(samples), sample_count=count,
                     detail='another asset location holds keys in the folder')
+    if ancestors and siblings:
+        samples, count = _sample(ancestors)
+        return Plan('include-siblings-blocked', target=parent, samples=tuple(samples), sample_count=count,
+                    detail=SIBLINGS_ENCLOSED_DETAIL)
     keys = keys_with_versions(s3_client, bucket, parent)
     moves = path_map(key, parent, iter(keys))
     collisions = path_collisions(parent, moves, keys)
@@ -797,9 +878,17 @@ def _plan_move(s3_client, context: Context, candidate: Candidate, bucket: str) -
 
     if candidate.database_id.endswith(ARCHIVED_SUFFIX):
         return blocked('the asset is archived; unarchive it first')
+    # Refused when another asset's location holds the file, or (read below) one of its previews
+    enclosing = _holders(context, bucket, candidate, [key])
+    if enclosing:
+        return blocked(MOVE_ENCLOSED_DETAIL, enclosing)
     if s3_client.get_bucket_versioning(Bucket=bucket).get('Status') != 'Enabled':
         return blocked('S3 Versioning is not enabled on the bucket')
-    sources = [e for source in own_files(s3_client, bucket, key) for e in exact_versions(s3_client, bucket, source)]
+    files = own_files(s3_client, bucket, key)
+    enclosing = _holders(context, bucket, candidate, [source for source in files if source != key])
+    if enclosing:
+        return blocked(MOVE_ENCLOSED_DETAIL, enclosing)
+    sources = [e for source in files for e in exact_versions(s3_client, bucket, source)]
     cold = sorted({e['Key'] for e in sources if not e['Marker'] and
                    (e.get('StorageClass') or 'STANDARD') not in READABLE_STORAGE_CLASSES})
     if cold:
@@ -819,10 +908,7 @@ def _plan_move(s3_client, context: Context, candidate: Candidate, bucket: str) -
     equal, _, _ = _conflicts(context, bucket, candidate, target)
     if equal:
         return blocked('another asset is stored at the companion folder', equal)
-    # A location the file already lies inside (an ancestor folder asset, or a file asset whose companion folder
-    # holds it) also holds the target; the moved asset stays nested in it, as the file is now.
-    holders = [loc for loc in _others(context, bucket, candidate, moved)
-               if locations_share_key(moved, loc) and not _encloses(loc, key)]
+    holders = [loc for loc in _others(context, bucket, candidate, moved) if locations_share_key(moved, loc)]
     if holders:
         return blocked('another asset location holds the target key', holders)
     archived = tuple(source for source in own_files(s3_client, bucket, key)
@@ -1082,7 +1168,8 @@ class RecordMover:
 
     def _outcome(self, label: str, old: str, new: str, outcome: str, detail: str = '') -> None:
         key = {'moved': 'records-moved', 'would move': 'records-moved', 'clash': 'record-clash',
-               'gone': 'records-gone', 'left': 'records-left', 'rewritten': 'versions-rewritten',
+               'gone': 'records-gone', 'left': 'records-left', 'kept': 'records-kept',
+               'rewritten': 'versions-rewritten', 'written': 'history-written', 'would write': 'history-written',
                'would rewrite': 'versions-rewritten', 'failed': 'errors', 'changed': 'changed'}[outcome]
         self.counts[key] += 1
         record = dict(self.base, part='records', table=label, **{'from': old, 'to': new}, action=outcome)
@@ -1194,14 +1281,23 @@ class RecordMover:
         self.report(dict(self.base, part='search', action='would re-index' if self.dry_run else 're-indexed',
                          paths=len(paths)))
 
-    def move_paths(self, moves: Dict[str, str], guard: Callable[[str], bool]) -> None:
+    def move_paths(self, moves: Dict[str, str], guard: Callable[[str], bool],
+                   keep_paths: FrozenSet[str] = frozenset()) -> None:
         """Move every record and vector item at an old path of ``moves`` to its new path, and report the search
         document at each old path. ``guard(old)`` is True when the old path now names a stored key of the new
-        location; such a path's records are left and reported."""
+        location; such a path's records are left and reported (``records-left``, which keeps the row pending),
+        or, when ``keep_paths`` (the paths of the operator's keep-records line) lists it, kept where they are
+        (``records-kept``). A listed path that is not left is reported as not used."""
         forms = {}
+        guarded = set()
         for old, new in moves.items():
             if guard(old):
-                self._outcome('all tables', old, new, 'left', 'the old path names a file in the new location')
+                guarded.add(old)
+                if old in keep_paths:
+                    self._outcome('all tables', old, new, 'kept', 'kept at the old path, as the keep-records '
+                                                                  'resolution says')
+                else:
+                    self._outcome('all tables', old, new, 'left', RECORDS_LEFT_DETAIL)
                 continue
             forms[old] = new
             if legacy_form(old) is not None:
@@ -1210,6 +1306,12 @@ class RecordMover:
             self.report(dict(self.base, part='search', **{'from': old, 'to': new},
                              action='the search document at the old path is not removed',
                              documentId=f"{self.asset.replace(':', '#', 1)}#{old}"))
+        # A listed path that is not left: its records moved with the other paths (``to`` is the new path) or it
+        # names no companion entry (``to`` is the path itself)
+        for old in sorted(keep_paths - guarded):
+            self.report(dict(self.base, part='records', table='all tables', **{'from': old, 'to': moves.get(old, old)},
+                             action='not used', detail='the keep-records resolution lists this path, which no left '
+                                                       'line of this run names'))
         for label, table_key, item_key in (('file metadata', 'asset_file_metadata_storage_table_name', 'metadataKey'),
                                            ('file attributes', 'file_attribute_storage_table_name', 'attributeKey')):
             table = self.cfg.get(table_key)
@@ -1315,12 +1417,51 @@ class RecordMover:
                             'assetId:assetVersionId': item['assetId:assetVersionId'], 'fileKey': item['fileKey']})
         table = self.cfg.get('asset_file_version_history_storage_table_name')
         if table:
+            # Each moved row keeps the provenance of the version it was copied from (who wrote that content, how
+            # and when) and is marked relocated; a copy whose source version has no row gets one that names the
+            # relocation as its change source
+            with_row = set()
             for form in forms:
                 for item in _query_all(self.client, table, 'databaseId:assetId:filePath', f"{self.asset}:{form}"):
-                    new = mapped(_s(item, 'versionId'))
+                    version = _s(item, 'versionId')
+                    with_row.add(version)
+                    new = mapped(version)
                     if new is not None:
                         self._move('file version history', table, item, ('databaseId:assetId:filePath', 'versionId'),
-                                   {'versionId': new}, f"{form}@{_s(item, 'versionId')}", f"{form}@{new}")
+                                   {'versionId': new, RELOCATED_BY_FIELD: CHANGE_SOURCE_FILE_RELOCATE},
+                                   f"{form}@{version}", f"{form}@{new}")
+            for source, copy in version_map.items():
+                if source not in with_row and copy not in with_row:
+                    self._write_relocation_history(table, path, source, copy)
+
+    def _write_relocation_history(self, table: str, path: str, source: str, copy: str) -> None:
+        """Write the history row of a copy whose source version had none: the relocation is its change source,
+        as the copy's object metadata says. Written only if no row is at its key, so a rerun writes nothing."""
+        database_id, _, _ = self.asset.partition(':')
+        shown_old, shown_new = f"{path}@{source}", f"{path}@{copy}"
+        if self.dry_run:
+            self._outcome('file version history', shown_old, shown_new, 'would write')
+            return
+        values = {
+            'databaseId:assetId:filePath': f"{self.asset}:{path}", 'versionId': copy, 'databaseId:assetId': self.asset,
+            'databaseId': database_id, 'assetId': self.asset_id, 'filePath': path,
+            'changeSource': CHANGE_SOURCE_FILE_RELOCATE, 'changeUserId': SYSTEM_USER,
+            'changeDatabaseIdFrom': database_id, 'changeAssetIdFrom': self.asset_id, 'changeAssetFilePathFrom': path,
+            'changeAssetFileVersionFrom': source, RELOCATED_BY_FIELD: CHANGE_SOURCE_FILE_RELOCATE,
+            'recordCreated': datetime.now(timezone.utc).isoformat(), 's3LastModified': '',
+        }
+        try:
+            self.client.put_item(TableName=table, Item={name: {'S': value} for name, value in values.items()},
+                                 ConditionExpression='attribute_not_exists(#k)',
+                                 ExpressionAttributeNames={'#k': 'databaseId:assetId:filePath'})
+            self._outcome('file version history', shown_old, shown_new, 'written')
+        except ClientError as e:
+            if _error_code(e) == 'ConditionalCheckFailedException':
+                # Written meanwhile (a run of the step that overlapped this one): that row stands
+                self.report(dict(self.base, part='records', table='file version history',
+                                 **{'from': shown_old, 'to': shown_new}, action='left: a row is already there'))
+            else:
+                self._outcome('file version history', shown_old, shown_new, 'failed', str(e))
 
 
 #######################
@@ -1356,6 +1497,16 @@ def copied_versions(s3_client, bucket: str, target_key: str, sources: Set[str]) 
     return mapping, foreign
 
 
+def _foreign_versions(s3_client, bucket: str, source_key: str, target_key: str) -> List[str]:
+    """Up to ``SAMPLE_LIMIT`` ids of the versions at ``target_key`` the step did not copy from ``source_key``, for
+    the report; empty when they cannot be read."""
+    try:
+        sources = {e['VersionId'] for e in exact_versions(s3_client, bucket, source_key) if not e['Marker']}
+        return copied_versions(s3_client, bucket, target_key, sources)[1][:SAMPLE_LIMIT]
+    except ClientError:
+        return []
+
+
 def _copy_version(s3_client, source: Dict, bucket: str, target_key: str, extra: Dict,
                   on_upload: Optional[Callable[[Optional[str]], None]]) -> None:
     """``s3_client.copy`` of one version. A copy large enough to be multipart opens an upload first; its id
@@ -1380,12 +1531,20 @@ def _copy_version(s3_client, source: Dict, bucket: str, target_key: str, extra: 
 
 def move_object(s3_client, bucket: str, source_key: str, target_key: str, database_id: str, asset_id: str,
                 path: str, archived: bool,
-                on_upload: Optional[Callable[[Optional[str]], None]] = None) -> Tuple[str, Dict[str, str]]:
+                on_upload: Optional[Callable[[Optional[str]], None]] = None,
+                on_archive_kept: Optional[Callable[[], None]] = None) -> Tuple[str, Dict[str, str]]:
     """Copy every version of ``source_key`` to ``target_key``, oldest first, as relocated versions
     (``fileRelocate``); put a delete marker on the target when the source was archived (``archived``, read
-    before the conversion started) and one on the source. ``on_upload`` hears of each multipart upload a copy
-    opens (``_copy_version``). Returns ``(outcome, source version -> target version)``; the outcome is
-    'moved', or 'changed' when the target holds a version the step did not write."""
+    before the conversion started) or the target holds a delete marker, and one on the source. ``on_upload``
+    hears of each multipart upload a copy opens (``_copy_version``). Returns ``(outcome, source version ->
+    target version)``; the outcome is 'moved', or 'changed' when the target holds a version the step did not
+    write.
+
+    The plan refuses a move whose target has any version or delete marker, so a delete marker there is a
+    user's archive of the moved file while the move was pending (an unarchive writes a version, which stops
+    the move), or the step's own. The target's history is read again after the copies: the file ends archived
+    when it holds a marker, and ``on_archive_kept`` hears of a marker the source's archive does not explain. A
+    marker stays in the history, so a run that resumes after an interruption finds it again."""
     versions = [e for e in exact_versions(s3_client, bucket, source_key) if not e['Marker']][::-1]
     mapping, foreign = copied_versions(s3_client, bucket, target_key, {e['VersionId'] for e in versions})
     if foreign:
@@ -1407,8 +1566,22 @@ def move_object(s3_client, bucket: str, source_key: str, target_key: str, databa
         if tags:
             s3_client.put_object_tagging(Bucket=bucket, Key=target_key, VersionId=written['VersionId'],
                                          Tagging={'TagSet': tags})
-    if archived and not latest_is_marker(exact_versions(s3_client, bucket, target_key)):
+    final = exact_versions(s3_client, bucket, target_key)
+    copies, sources = set(mapping.values()), {e['VersionId'] for e in versions}
+
+    def is_foreign(entry: Dict) -> bool:
+        if entry['Marker'] or entry['VersionId'] in copies:
+            return False
+        head = s3_client.head_object(Bucket=bucket, Key=target_key, VersionId=entry['VersionId'])
+        return (head.get('Metadata') or {}).get(CHANGE_FILE_VERSION_FROM_METADATA_KEY, '') not in sources
+
+    if any(is_foreign(e) for e in final):
+        return 'changed', mapping
+    archived_at_target = any(e['Marker'] for e in final)
+    if (archived or archived_at_target) and not latest_is_marker(final):
         s3_client.delete_object(Bucket=bucket, Key=target_key)
+    if archived_at_target and not archived and on_archive_kept:
+        on_archive_kept()
     source_now = exact_versions(s3_client, bucket, source_key)
     if source_now and not latest_is_marker(source_now):
         s3_client.delete_object(Bucket=bucket, Key=source_key)
@@ -1500,15 +1673,57 @@ def read_context(dynamodb_client, cfg: Dict, resolutions: Dict) -> Tuple[Context
     return Context(registrations, locations, candidate_keys, resolutions, frozenset(retired)), candidates, scanned
 
 
+def resumed_paths(s3_client, bucket: str, file_key: str, target: str, mode: str) -> Tuple[Set[str], Dict[str, str]]:
+    """``(stored keys of the new location, old path -> new path)`` of a pending conversion, read again when it
+    resumes. A move has no companion paths: its file's version records are rewritten instead."""
+    keys = set() if mode == MODE_MOVE else keys_with_versions(s3_client, bucket, target)
+    return keys, path_map(file_key, target, iter(keys))
+
+
+def settle_paths(mover: RecordMover, target: str, moves: Dict[str, str], target_keys: Set[str],
+                 keep_paths: FrozenSet[str], counts: Dict[str, int]) -> None:
+    """Move the records of each companion path of ``moves``; an old path that names a stored key of
+    ``target_keys`` (a file written in the new location since the conversion started) is left or, when
+    ``keep_paths`` lists it, kept. A dry run's mover reports what a run would do."""
+    counts['paths-moved'] += len(moves)
+
+    def guard(old: str) -> bool:
+        return object_key_for_path(target, old) in target_keys
+
+    mover.move_paths(moves, guard, keep_paths)
+
+
+def _preview_resume(dynamodb_client, s3_client, cfg: Dict, context: Context, candidate: Candidate, bucket: str,
+                    counts: Dict[str, int], report: Callable[[Dict], None], base: Dict) -> None:
+    """On a dry run, report what resuming a pending conversion would do with its companion paths: the records
+    a run would move, leave (``records-left``) or keep (``records-kept``), and the paths it would re-index."""
+    file_key = candidate.conversion.get('from', '')
+    mode = candidate.conversion.get('mode', '')
+    target = candidate.conversion.get('to', '')
+    if not (file_key and target and mode in CONVERSION_MODES and bucket):
+        return
+    mover = RecordMover(dynamodb_client, cfg, candidate.database_id, candidate.asset_id, True, counts, report, base)
+    try:
+        keys, moves = resumed_paths(s3_client, bucket, file_key, target, mode)
+    except ClientError as e:
+        counts['errors'] += 1
+        report(dict(base, action='failed', detail=str(e)))
+        return
+    if mode != MODE_MOVE:
+        settle_paths(mover, target, moves, keys, keep_records_paths(context, candidate, file_key), counts)
+    mover.touch_for_search(search_paths(file_key, target, {} if mode == MODE_MOVE else moves, keys, mode))
+
+
 def _execute(dynamodb_client, s3_client, cfg: Dict, context: Context, candidate: Candidate, plan: Plan,
              counts: Dict[str, int], report: Callable[[Dict], None], base: Dict) -> None:
     """Carry out a conversion plan (or resume a pending one) on a real run."""
     asset_table = cfg['asset_storage_table_name']
     bucket = context.registrations.get(candidate.bucket_id, ('', ''))[0]
     def failures() -> int:
-        return counts['errors'] + counts['record-clash'] + counts['changed']
+        return counts['errors'] + counts['record-clash'] + counts['changed'] + counts['records-left']
 
     errors_before = failures()
+    left_before = counts['records-left']
     if plan.outcome == 'resume':
         file_key = candidate.conversion.get('from', '')
         mode = candidate.conversion.get('mode', '')
@@ -1519,8 +1734,7 @@ def _execute(dynamodb_client, s3_client, cfg: Dict, context: Context, candidate:
             counts['changed'] += 1
             report(dict(base, action='left pending', detail='the conversion record is incomplete'))
             return
-        keys = set() if mode == MODE_MOVE else keys_with_versions(s3_client, bucket, target)
-        moves = path_map(file_key, target, iter(keys))
+        keys, moves = resumed_paths(s3_client, bucket, file_key, target, mode)
     else:
         file_key, mode, target = candidate.location, plan.outcome, plan.target
         started = datetime.now(timezone.utc).isoformat()
@@ -1551,17 +1765,26 @@ def _execute(dynamodb_client, s3_client, cfg: Dict, context: Context, candidate:
             def on_upload(upload_id: Optional[str], key: str = destination) -> None:
                 note_multipart_upload(dynamodb_client, asset_table, candidate, key, upload_id)
 
+            kept = []
             try:
                 outcome, mapping = move_object(s3_client, bucket, source, destination, database_id,
-                                               candidate.asset_id, path, source in archived, on_upload)
+                                               candidate.asset_id, path, source in archived, on_upload,
+                                               lambda: kept.append(True))
             except ClientError as e:
                 _stop_move(dynamodb_client, s3_client, asset_table, candidate, bucket, file_key, target, mover.key_map,
                            e, counts, report, base)
                 return
-            report(dict(base, part='objects', **{'from': source, 'to': destination}, action=outcome,
-                        versions=len(mapping)))
+            line = dict(base, part='objects', **{'from': source, 'to': destination}, action=outcome,
+                        versions=len(mapping))
+            if kept:
+                line.update(detail=MOVE_ARCHIVE_KEPT_DETAIL)
+            if outcome == 'changed':
+                line.update(detail=MOVE_TARGET_TAKEN_DETAIL,
+                            foreignVersions=_foreign_versions(s3_client, bucket, source, destination))
+            report(line)
             if outcome == 'changed':
                 counts['changed'] += 1
+                report(dict(base, action='left pending', key=destination, detail=MOVE_TARGET_TAKEN_DETAIL))
                 return
             counts['objects-copied'] += len(mapping)
             mover.rewrite_versions(path, mapping)
@@ -1571,16 +1794,15 @@ def _execute(dynamodb_client, s3_client, cfg: Dict, context: Context, candidate:
             counts['auxiliary-moved'] += moved
             report(dict(base, part='auxiliary', action='moved', objects=moved))
     else:
-        counts['paths-moved'] += len(moves)
-        target_keys = keys
-
-        def guard(old: str) -> bool:
-            return object_key_for_path(target, old) in target_keys
-
-        mover.move_paths(moves, guard)
+        settle_paths(mover, target, moves, keys,
+                     keep_records_paths(context, candidate, file_key) if plan.outcome == 'resume' else frozenset(),
+                     counts)
     if failures() != errors_before:
         counts['pending'] += 1
-        report(dict(base, action='left pending', detail='a record could not be moved; resolve it and run again'))
+        detail = ('records were left at an old path that now names another file (the left lines say what to do)'
+                  if counts['records-left'] != left_before else
+                  'a record could not be moved; resolve it and run again')
+        report(dict(base, action='left pending', detail=detail))
         return
     mover.touch_for_search(search_paths(file_key, target, {} if mode == MODE_MOVE else moves, keys, mode))
     if failures() != errors_before:
@@ -1637,10 +1859,12 @@ def _stop_move(dynamodb_client, s3_client, asset_table: str, candidate: Candidat
 
 def run_file_to_folder(dynamodb_client, s3_client, cfg: Dict, dry_run: bool, *, resume: bool = False,
                        limit: Optional[int] = None, pace_seconds: float = PACE_SECONDS,
-                       resolutions: Optional[Dict] = None, started: Optional[datetime] = None) -> Dict[str, int]:
+                       resolutions: Optional[Dict] = None, started: Optional[datetime] = None,
+                       folder_keys_in_run: bool = False) -> Dict[str, int]:
     """Plan every candidate row and, on a real run, convert the ones whose plan allows it. One report line per
     finding; the position is saved after every ``PAGE_SIZE`` candidates and ``resume`` continues from it. A
-    finished run removes its checkpoint."""
+    finished run removes its checkpoint. ``folder_keys_in_run``: ``assetLocationFolderKeys`` ran before this
+    step in the same run (``plan_candidate``)."""
     started = started or datetime.now(timezone.utc)
     asset_table = cfg['asset_storage_table_name']
     os.makedirs(cfg['output_dir'], exist_ok=True)
@@ -1675,7 +1899,7 @@ def run_file_to_folder(dynamodb_client, s3_client, cfg: Dict, dry_run: bool, *, 
             processed += 1
             counts['candidates'] += 1
             bucket = context.registrations.get(candidate.bucket_id, ('', ''))[0]
-            plan = plan_candidate(s3_client, context, candidate, dry_run)
+            plan = plan_candidate(s3_client, context, candidate, dry_run, folder_keys_in_run)
             base = {'database_id': candidate.database_id, 'asset_id': candidate.asset_id, 'bucket': bucket,
                     'from': candidate.location if plan.outcome != 'resume' else candidate.conversion.get('from', ''),
                     'to': plan.target}
@@ -1712,6 +1936,8 @@ def run_file_to_folder(dynamodb_client, s3_client, cfg: Dict, dry_run: bool, *, 
                         mover.move_paths(plan.moves, lambda old: False)
                     mover.touch_for_search(search_paths(candidate.location, plan.target, plan.moves or {},
                                                         plan.keys or set(), plan.outcome))
+                else:
+                    _preview_resume(dynamodb_client, s3_client, cfg, context, candidate, bucket, counts, write, base)
             else:
                 write(dict(finding, action='converting' if plan.outcome != 'resume' else 'resuming'))
                 try:

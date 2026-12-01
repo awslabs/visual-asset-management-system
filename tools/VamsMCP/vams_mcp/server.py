@@ -2246,9 +2246,9 @@ def list_subscriptions(
     max_items: Optional[int] = None,
     starting_token: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Use to see e-mail event subscriptions (eventName, entityName, databaseId, entityId, subscribers).
-    BOUNDED: `truncated`: pass `NextToken` as `starting_token`.
-    For one asset and user use check_subscription()."""
+    """Use to see YOUR e-mail event subscriptions (eventName, entityName, databaseId, entityId,
+    subscribers): only rows that list the caller, each with the caller as its one subscriber.
+    BOUNDED: `truncated`: pass `NextToken` as `starting_token`."""
     return CLIENT.paginate(
         lambda params: CLIENT.api.list_subscriptions(
             page_size=params["pageSize"],
@@ -2262,8 +2262,9 @@ def list_subscriptions(
 @mcp.tool(title="Check subscription", annotations=READ)
 @tool_result
 def check_subscription(database_id: str, asset_id: str, user_id: str) -> Dict[str, Any]:
-    """Use to tell whether one user is subscribed to an asset's version changes: `subscribed`. The route
-    answers 200 in BOTH cases; `unrecognizedResponse` set means the verdict is unknown."""
+    """Use to tell whether YOU are subscribed to an asset's version changes: `subscribed`. user_id must
+    be your own user ID (vams_status().userId; else 403). The route answers 200 in BOTH cases;
+    `unrecognizedResponse` set means the verdict is unknown."""
     response = CLIENT.api.check_subscription(database_id, asset_id, user_id)
     message = response.get("message") if isinstance(response, dict) else response
     result: Dict[str, Any] = {"subscribed": message == SUBSCRIBED_MESSAGE, "message": message}
@@ -3280,7 +3281,7 @@ if CONFIG.enable_writes:
         """Use to edit a comment's text. Only its CREATOR may (403 otherwise)."""
         return CLIENT.api.update_comment(database_id, asset_id, comment_id, comment_body)
 
-    @mcp.tool(title="Subscribe users", annotations=WRITE)
+    @mcp.tool(title="Subscribe yourself", annotations=WRITE)
     @tool_result
     def create_subscription(
         database_id: str,
@@ -3289,9 +3290,10 @@ if CONFIG.enable_writes:
         event_name: str = SUBSCRIPTION_EVENT_ASSET_VERSION_CHANGE,
         entity_name: str = SUBSCRIPTION_ENTITY_ASSET,
     ) -> Dict[str, Any]:
-        """Use to subscribe users (VAMS user IDs) to an entity's e-mail events (default: an asset's version
-        changes). A user already subscribed is an ERROR, not a no-op, and rejects the whole call; check
-        first, or use update_subscription()."""
+        """Use to subscribe YOURSELF to an entity's e-mail events (default: an asset's version changes).
+        `subscribers` takes exactly one value, your own user ID (vams_status().userId): another ID is 403,
+        more IDs 400.
+        Already subscribed is an ERROR, not a no-op."""
         return CLIENT.api.create_subscription(event_name, entity_name, database_id, entity_id, subscribers)
 
     @mcp.tool(title="Replace subscribers", annotations=WRITE)
@@ -3303,8 +3305,8 @@ if CONFIG.enable_writes:
         event_name: str = SUBSCRIPTION_EVENT_ASSET_VERSION_CHANGE,
         entity_name: str = SUBSCRIPTION_ENTITY_ASSET,
     ) -> Dict[str, Any]:
-        """Use to REPLACE a subscription's subscriber list; this is not an addition: every user not in
-        `subscribers` is unsubscribed. To add one, read list_subscriptions() and send the full list."""
+        """Use create_subscription() or unsubscribe() instead: the API refuses this with 403 for EVERY
+        caller."""
         return CLIENT.api.update_subscription(event_name, entity_name, database_id, entity_id, subscribers)
 
     @mcp.tool(title="Create metadata schema", annotations=WRITE)
@@ -3851,11 +3853,10 @@ if CONFIG.enable_destructive:
         event_name: str = SUBSCRIPTION_EVENT_ASSET_VERSION_CHANGE,
         entity_name: str = SUBSCRIPTION_ENTITY_ASSET,
     ) -> Dict[str, Any]:
-        """Use to delete a WHOLE subscription, every subscriber and the asset's notification topic;
-        `subscribers` is required but the endpoint IGNORES it. To remove one user use unsubscribe()."""
+        """Use unsubscribe() instead: the API refuses this with 403 for EVERY caller."""
         return CLIENT.api.delete_subscription(event_name, entity_name, database_id, entity_id, subscribers)
 
-    @mcp.tool(title="Unsubscribe user", annotations=DESTRUCTIVE)
+    @mcp.tool(title="Unsubscribe yourself", annotations=DESTRUCTIVE)
     @tool_result
     def unsubscribe(
         database_id: str,
@@ -3864,7 +3865,8 @@ if CONFIG.enable_destructive:
         event_name: str = SUBSCRIPTION_EVENT_ASSET_VERSION_CHANGE,
         entity_name: str = SUBSCRIPTION_ENTITY_ASSET,
     ) -> Dict[str, Any]:
-        """Use to remove ONE subscriber and keep the subscription (delete_subscription() removes it all)."""
+        """Use to remove YOUR OWN entry from a subscription; other entries stay. `subscriber` must be
+        your own user ID (vams_status().userId; else 403)."""
         return CLIENT.api.unsubscribe(event_name, entity_name, database_id, entity_id, subscriber)
 
     @mcp.tool(title="Delete metadata schema", annotations=DESTRUCTIVE)

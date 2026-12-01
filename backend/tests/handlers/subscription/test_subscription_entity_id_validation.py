@@ -3,8 +3,8 @@
 
 """entityId validation on the subscription write routes, and its listing (#1197).
 
-For ``entityName: "Asset"`` the ``entityId`` is an asset ID, so ``POST``, ``PUT`` and
-``DELETE /subscriptions`` and ``DELETE /unsubscribe`` validate it with the asset ID rule
+For ``entityName: "Asset"`` the ``entityId`` is an asset ID, so the two write routes a caller can
+reach, ``POST /subscriptions`` and ``DELETE /unsubscribe``, validate it with the asset ID rule
 (``ASSET_ID``) that asset creation and ``POST /check-subscription`` use. Every asset ID the
 asset API accepts, dotted, spaced, longer than 63 characters or ending in ``#`` included,
 reaches the asset lookup and the subscription operation; an ID that rule refuses (``#``
@@ -49,10 +49,6 @@ REFUSED_IDS = [
 WRITE_ROUTES = [
     pytest.param(subscriptionService, "POST", "/subscriptions", "create_subscription",
                  id="POST-subscriptions"),
-    pytest.param(subscriptionService, "PUT", "/subscriptions", "update_subscription",
-                 id="PUT-subscriptions"),
-    pytest.param(subscriptionService, "DELETE", "/subscriptions", "delete_subscription",
-                 id="DELETE-subscriptions"),
     pytest.param(unsubscribeService, "DELETE", "/unsubscribe", "delete_subscription",
                  id="DELETE-unsubscribe"),
 ]

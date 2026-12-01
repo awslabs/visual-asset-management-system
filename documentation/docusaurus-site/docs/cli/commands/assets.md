@@ -252,7 +252,11 @@ vamscli assets download /local/path -d my-db -a my-asset --file-key "/a.txt"
 vamscli assets download /local/path -d my-db -a my-asset --file-key "/a.txt/" --recursive
 ```
 
+A name or asset id that holds a line break, a tab or another control character is printed in the `$'...'` form that bash and zsh read, with the character escaped (for example `$'/a\nb.txt'`), so each command stays on one line. In an `--asset-link-children-tree-depth` download the commands download the linked asset alone, into the folder the tree gives it (`<local path>/<asset id>`), because a tree download takes no `--file-key`. A local path that starts with `-` is printed with `./` in front, so the command does not read it as an option. A tree download stops at a linked asset whose id holds a C0 control character or DEL: the CLI refuses that asset's file listing with `A request path may not contain a control character` and sends no request.
+
 An asset converted from a single file by the v2.6 to v2.7 upgrade step `assetLocationFileToFolder` holds such a pair when its file had a companion folder (`/model.glb` and `/model.glb/...`). With `--flatten-download-tree` every file goes into one folder, so this check does not apply.
+
+With `--json-output`, `total_size` is the number of bytes written to disk by the downloads that completed, and `total_size_formatted` is the same figure for display. It is not the planned total: a file that failed adds nothing, so a partial transfer reports less than the sum of the file sizes, and a single `--file-key` or preview download reports its own size. Compare it with the expected size only after `overall_success` is `true`.
 
 ---
 
@@ -309,6 +313,8 @@ The two organization flags require `--download-files`, are mutually exclusive, a
 -   Default — files are written to `LOCAL_PATH/ASSET_ID/` with their asset folder structure preserved.
 -   `--organize-by-asset` — files are written flat into `LOCAL_PATH/ASSET_ID/`.
 -   `--flatten-downloads` — files from every exported asset are written flat into `LOCAL_PATH/`.
+
+    In the default layout an asset that holds a file and a folder of the same name, such as `/model.glb` and `/model.glb/notes.txt` (an asset converted from a single file by the v2.6 to v2.7 upgrade step `assetLocationFileToFolder` holds such a pair when its file had a companion folder), is refused before any file is written, because no local folder can hold both. The error names both paths, and every asset of the export that holds such a pair. It offers `--flatten-downloads` or `--organize-by-asset` only when that layout gives every file of the export a local path of its own, and the `assets download --file-key` commands that download the file and the folder separately. Those commands download into the folder the export gives that asset (`<local path>/<asset id>`, or `./<asset id>` under `industry spatial glbassetcombine`), and an asset whose id names no folder inside the local path gets no command. A name or asset id that holds a control character is printed in `$'...'` form, as for `assets download`. For an asset whose id holds a C0 control character or DEL, which no CLI request can carry, the error offers no command, only the layout options that apply.
     :::
 
 :::note[Exporting an asset with more files than one page carries]

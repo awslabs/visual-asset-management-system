@@ -10,7 +10,8 @@ row as ``assetLocationConversion`` (``from`` = ``K``, ``to`` = the new location,
 
 A ``move`` copies every version of ``K`` and of each of its own previews ``K.previewFile.{ext}`` into the
 companion folder, to ``K/{name}`` and ``K/{name}.previewFile.{ext}``, oldest first. Each copy is a relocated
-version (``vams-changesource: fileRelocate``) that names its asset (``vams-changeassetidfrom``) and its
+version (``vams-changesource: fileRelocate``) that names its asset (``vams-changedatabaseidfrom``,
+``vams-changeassetidfrom``) and its
 source version (``vams-changeassetfileversionfrom``). The step then puts a delete marker on each source key.
 The sources lie outside the new location ``K/``, so a delete of the location never reaches them.
 
@@ -32,10 +33,11 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from botocore.exceptions import ClientError
 
-from common.assetLocations import contains, normalize_location
+from common.assetLocations import ARCHIVED_DATABASE_SUFFIX, contains, normalize_location
 from common.s3MetadataKeys import (
     VAMS_CHANGE_ASSET_FILE_VERSION_FROM_METADATA_KEY,
     VAMS_CHANGE_ASSET_ID_FROM_METADATA_KEY,
+    VAMS_CHANGE_DATABASE_ID_FROM_METADATA_KEY,
     VAMS_CHANGE_SOURCE_FILE_RELOCATE,
     VAMS_CHANGE_SOURCE_METADATA_KEY,
 )
@@ -49,10 +51,13 @@ CONVERSION_STATE_PENDING = "pending"
 CONVERSION_STATE_COMPLETE = "complete"
 
 # The answer to a delete of an asset, or of its moved file, while the move is still pending: the copies may be
-# incomplete, and the step that finishes them reads the sources the delete would remove.
+# incomplete, and the step that finishes them reads the sources the delete would remove. A run that stops at a
+# version written at the copy target since the move started needs an operator first (the step's report says so).
 MOVE_PENDING_REFUSAL = (
     "This asset's file is still being moved into its folder by the v2.6 to v2.7 upgrade step "
-    "assetLocationFileToFolder. Run that step again to finish the move, then try again.")
+    "assetLocationFileToFolder. An administrator finishes the move by running that step again; when its report "
+    "says the copy target holds a version the step did not write, they save and delete that version first. Then "
+    "try again.")
 
 # A head of a copy version that is gone (another delete removed it meanwhile) names no source.
 _GONE_ERROR_CODES = frozenset({"404", "NoSuchKey", "NoSuchVersion"})
@@ -163,9 +168,10 @@ def _run_bounded(calls: List[Callable[[], Any]]) -> List[Any]:
     return results
 
 
-def _named_source(s3_client, bucket: str, copy_key: str, version_id: str, asset_id: str) -> Optional[str]:
+def _named_source(s3_client, bucket: str, copy_key: str, version_id: str, database_id: str,
+                  asset_id: str) -> Optional[str]:
     """The source version id a version of the step's copy at ``copy_key`` names, or None when the version is
-    not a relocated copy of this asset (or is gone)."""
+    not a relocated copy of this asset (its database and id, as the step stamps them) or is gone."""
     try:
         head = s3_client.head_object(Bucket=bucket, Key=copy_key, VersionId=version_id)
     except ClientError as e:
@@ -174,6 +180,7 @@ def _named_source(s3_client, bucket: str, copy_key: str, version_id: str, asset_
         raise
     metadata = head.get("Metadata") or {}
     if (metadata.get(VAMS_CHANGE_SOURCE_METADATA_KEY) == VAMS_CHANGE_SOURCE_FILE_RELOCATE
+            and metadata.get(VAMS_CHANGE_DATABASE_ID_FROM_METADATA_KEY) == database_id
             and metadata.get(VAMS_CHANGE_ASSET_ID_FROM_METADATA_KEY) == asset_id):
         return metadata.get(VAMS_CHANGE_ASSET_FILE_VERSION_FROM_METADATA_KEY) or None
     return None
@@ -203,6 +210,10 @@ def delete_moved_source_versions(s3_client, bucket: str, asset: Dict, copy_key: 
     if copy_key is not None and copy_key != moved_file:
         return []
     asset_id = asset.get("assetId", "")
+    # The step stamps the live database id; an archived asset's row carries the archived suffix
+    database_id = asset.get("databaseId", "")
+    if database_id.endswith(ARCHIVED_DATABASE_SUFFIX):
+        database_id = database_id[:-len(ARCHIVED_DATABASE_SUFFIX)]
     emptied: List[str] = []
     try:
         sources = {key: entry for key, entry in _direct_entries(s3_client, bucket, file_key).items()
@@ -215,7 +226,7 @@ def delete_moved_source_versions(s3_client, bucket: str, asset: Dict, copy_key: 
         # Which source versions the copies name: one head per copy version
         heads = [(copy, version) for _, copy in plan for version in copies.get(copy, {}).get("versions", [])]
         named: Dict[str, set] = {}
-        found = _run_bounded([partial(_named_source, s3_client, bucket, copy, version, asset_id)
+        found = _run_bounded([partial(_named_source, s3_client, bucket, copy, version, database_id, asset_id)
                               for copy, version in heads])
         for (copy, _), source_version in zip(heads, found):
             if source_version:

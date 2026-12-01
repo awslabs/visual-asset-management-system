@@ -569,36 +569,50 @@ def _pending_ingestion_jobs(result):
 
 
 def _result_relative_key(entry):
-    """A file-ingestion result's relativeKey in the form this step keys its outputs by: no leading '/'.
+    """A file-ingestion result's relativeKey in the form this step keys its outputs by
+    (er.output_file_record_path: no leading '/', except a path with an empty segment right after the
+    asset's location, '//x.glb', kept whole).
 
     The completion echoes each file's relativeKey as it was sent, and an asset file is sent with a
     leading '/' (_completion_request_key)."""
-    return (entry.get('relativeKey') or '').lstrip('/')
+    return er.output_file_record_path(entry.get('relativeKey') or '')
 
 
 def _completion_request_key(relative_key, upload_type):
     """The relativeKey the external completion is sent for an output: an asset file's path in the asset
     with a leading '/', so the upload handler reads it as a path and never as one of the asset's keys
     (common.assetLocations.object_key_for_request; an output written into a subfolder named like the
-    location lands in that subfolder); a preview's basename as it is."""
+    location lands in that subfolder, and '//x.glb' names the key with an empty segment right after the
+    location, #2126); a preview's basename as it is."""
     if upload_type != "assetFile":
         return relative_key
-    return "/" + relative_key.lstrip("/")
+    return er.normalize_file_key(relative_key)
+
+
+def _output_file_path(relative, extension="/"):
+    """The relativeFilePath (er.output_file_record_path) of an asset file output staged at `relative`
+    below the output files folder, with the output base-execution path extension inserted before its
+    own filename (common.workflows.outputPathExtension).
+
+    The key below the folder is the output's path in the asset without its leading '/', as
+    relative_path_in reads an asset key: 'files/x.glb' is written to '/x.glb' and 'files//x.glb' to
+    '//x.glb', the file whose key has an empty segment right after the asset's location (#2126). The
+    extension helper drops every leading '/', so the ones the key starts with are put back."""
+    leading = relative[:len(relative) - len(relative.lstrip("/"))]
+    return er.output_file_record_path(
+        "/" + leading + ope.apply_output_path_extension(relative, extension))
 
 
 def _completion_relative_key(file_key, upload_type, baseFileKeyPrefix, extension="/"):
-    """The asset-relative key the external completion lands a staged output file under, without a
-    leading '/' (the form this step keys its outputs by; _completion_request_key adds it on the wire).
+    """The asset-relative key the external completion lands a staged output file under, in the form this
+    step keys its outputs by (_output_file_path; _completion_request_key adds the leading '/' on the wire).
 
-    An asset file keeps its path below the output folder, with the output base-execution path
-    extension inserted before its own filename (common.workflows.outputPathExtension); a preview
-    lands under its basename."""
+    An asset file keeps its path below the output folder, an empty segment included, with the output
+    base-execution path extension inserted before its own filename; a preview lands under its basename."""
     if upload_type != "assetFile":
         return os.path.basename(file_key)
     file_name = file_key[len(baseFileKeyPrefix):] if file_key.startswith(baseFileKeyPrefix) else file_key
-    if file_name.startswith('/'):
-        file_name = file_name[1:]
-    return ope.apply_output_path_extension(file_name, extension)
+    return _output_file_path(file_name, extension)
 
 
 def _completion_chunks(objects, max_files=MAX_FILES_PER_COMPLETION_CALL):
@@ -738,13 +752,13 @@ def _destination_key(descriptor, asset, registration):
     registration (the bucket details) gives the prefix and the layout those folders follow."""
     asset_id = asset.get('assetId', '')
     database_id = live_database_id(asset.get('databaseId'))
-    relative = (descriptor.get("relativeFilePath") or "").lstrip("/")
+    relative = descriptor.get("relativeFilePath") or ""
     if descriptor.get("fileType") == "preview":
         return derive_asset_preview_prefix(registration, database_id, asset_id) + os.path.basename(relative)
     base = (asset.get('assetLocation') or {}).get('Key') or derive_location(registration, database_id, asset_id)
     # Resolved as the upload handler resolves the path (common.assetLocations); a single-file asset's
-    # own file path names its object
-    return object_key_for_request(base, "/" + relative) or normalize_location(base)
+    # own file path names its object, and '//x.glb' its key with an empty segment (#2126)
+    return object_key_for_request(base, er.normalize_file_key(relative)) or normalize_location(base)
 
 
 def _written_by_execution(bucket, key, workflow_execution_id):
@@ -1210,6 +1224,10 @@ def extract_file_path_from_metadata_filename(s3_key, metadata_path_key,
 
     The output base-execution path extension is applied to the result, so the derived path is where
     the file output actually landed in the asset. Defaults to '/' (no extra segment).
+
+    The path is read as a file output's is (_output_file_path): 'prefix//boopy.glb.metadata.json' names
+    '//boopy.glb', the file whose key has an empty segment right after the asset's location, not
+    '/boopy.glb' (#2126).
     """
     try:
         # Remove the metadata_path_key prefix
@@ -1217,19 +1235,14 @@ def extract_file_path_from_metadata_filename(s3_key, metadata_path_key,
             relative_path = s3_key[len(metadata_path_key):]
         else:
             relative_path = s3_key
-        
-        # Remove leading slash if present
-        if relative_path.startswith('/'):
-            relative_path = relative_path[1:]
-        
+
         # Remove '.metadata.json' or '.attribute.json' suffix
         if relative_path.endswith('.metadata.json'):
             relative_path = relative_path[:-len('.metadata.json')]
         elif relative_path.endswith('.attribute.json'):
             relative_path = relative_path[:-len('.attribute.json')]
 
-        return ope.apply_output_path_extension(
-            relative_path, file_base_execution_path_extension)
+        return _output_file_path(relative_path, file_base_execution_path_extension)
     except Exception as e:
         logger.exception(f"Error parsing file path from metadata filename: {e}")
         return None
@@ -1366,7 +1379,7 @@ def process_metadata_file(bucket_name, s3_key, metadata_path_key, database_id, a
             # asset, sent with a leading '/' so the metadata service reads it as a path and never as one
             # of the asset's keys (a file in a subfolder named like the location keeps its own records)
             if file_path:
-                request_body['filePath'] = "/" + file_path.lstrip("/")
+                request_body['filePath'] = er.normalize_file_key(file_path)
                 request_body['type'] = metadata_type
             
             # Build Lambda event for metadata service PUT endpoint. The synthetic route is built
@@ -1460,8 +1473,12 @@ def _collect_output_descriptors(objects_found, file_type, prefix, bucket_name,
         if key.endswith('/'):
             continue
         relative = key[len(prefix):] if key.startswith(prefix) else key
-        relative = ope.apply_output_path_extension(
-            relative, file_base_execution_path_extension)
+        if file_type == "file":
+            # Recorded at the path the file is written to, an empty segment included (#2126)
+            relative = _output_file_path(relative, file_base_execution_path_extension)
+        else:
+            relative = ope.apply_output_path_extension(
+                relative, file_base_execution_path_extension)
         content_type = obj.get('ContentType', '') or ''
         version_id = obj.get('VersionId', '') or ''
         if 'VersionId' not in obj:
@@ -2038,6 +2055,12 @@ def _process_results_only(event, context=None):
 
 
 def _normalized_relative(path):
+    # shortcut: matches copy-job outcomes and pending copies by the path with every leading '/' dropped,
+    # the form uploadFile.start_output_copy_job keys a job by. When one run stages both '//x' and '/x' and
+    # at least one of them is over the copy threshold, the other file follows that copy: its file-level
+    # metadata waits for the copy, and when the copy fails its row and metadata are dropped and the
+    # failure is named 'x' (#2126). Key jobs and this match by er.output_file_record_path (uploadFile
+    # then keeps the '/') when that case has to work.
     return (path or "").lstrip("/")
 
 
@@ -2390,7 +2413,7 @@ def _finalize_ingestion(event, audit_event=None):
                 output_failures.append(_metadata_write_back_failure(applied))
             else:
                 _record_applied_metadata(
-                    output_metadata, "/" + deferred["filePath"].lstrip("/"), deferred["key"], applied,
+                    output_metadata, er.normalize_file_key(deferred["filePath"]), deferred["key"], applied,
                     er.OUTPUT_METADATA_TYPE_ATTRIBUTE if metadata_type == 'attribute'
                     else er.OUTPUT_METADATA_TYPE_METADATA)
         except ResourceNameUnavailableError:
@@ -3093,7 +3116,7 @@ def lambda_handler(event, context):
                                     output_failures.append(_metadata_write_back_failure(applied))
                                 else:
                                     _record_applied_metadata(
-                                        collected_output_metadata, "/" + file_path.lstrip("/"),
+                                        collected_output_metadata, er.normalize_file_key(file_path),
                                         file_obj['Key'], applied, er.OUTPUT_METADATA_TYPE_METADATA)
                             else:
                                 logger.error(f"Could not extract file path from: {file_obj['Key']}")
@@ -3134,7 +3157,7 @@ def lambda_handler(event, context):
                                     output_failures.append(_metadata_write_back_failure(applied))
                                 else:
                                     _record_applied_metadata(
-                                        collected_output_metadata, "/" + file_path.lstrip("/"),
+                                        collected_output_metadata, er.normalize_file_key(file_path),
                                         file_obj['Key'], applied, er.OUTPUT_METADATA_TYPE_ATTRIBUTE)
                             else:
                                 logger.error(f"Could not extract file path from: {file_obj['Key']}")

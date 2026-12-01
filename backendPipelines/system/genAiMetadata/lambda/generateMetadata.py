@@ -33,9 +33,10 @@ The models and inference settings are deployment settings: a request with images
 one without to the text model (``BEDROCK_TEXT_MODEL_ID``, empty = the analysis model); ``BEDROCK_MAX_TOKENS``
 and ``BEDROCK_TEMPERATURE`` (sent only when set) shape it; ``ANALYSIS_MODEL_SUPPORTS_IMAGES`` false sends the
 attributes and text only. A caught
-Bedrock failure is recorded through ``execution.status.json`` on the results prefix and the handler
-returns normally, so the attributes and the deterministic metadata already written reach the asset and
-the process-output step records the execution FAILED. Only an unexpected fault raises.
+Bedrock failure other than a guardrail block (below) is recorded through ``execution.status.json`` on the
+results prefix and the handler returns normally, so the attributes and the deterministic metadata already
+written reach the asset and the process-output step records the execution FAILED. Only an unexpected fault
+raises.
 
 With the GenAI layer off (the state's ``genAiAnalysisEnabled``, from the deployment's
 ``useGenAiAnalysis``), the step ends after the deterministic layer: the attributes, the typed ``ext_*``
@@ -48,10 +49,12 @@ always together), every Converse call carries it and the parts of the prompt tha
 its metadata — the asset's name, description and tags, the file identity and attributes, the existing
 metadata and the text excerpt — travel in a ``guardContent`` block so the guardrail's input filters
 evaluate them; the instruction, the vocabulary and the render note stay in a plain text block. A
-guardrail intervention — a filter that blocked the prompt or the response — is a caught failure recorded as
-``BedrockGuardrailIntervened``. A response the sensitive-information filter only masked is a success: its
-text, with the filter's type tokens in place of the entities, is parsed as any other answer, and the
-analysis summary records ``guardrailMasked`` with the masked entity types.
+guardrail intervention — a filter that blocked the prompt or the response — is not a failure: the file is
+reported skipped in ``analysis-skipped.json`` (``BedrockGuardrailIntervened``, reason ``skipped: content
+filter``), no ``execution.status.json`` is written, and the execution is not recorded FAILED. A response
+the sensitive-information filter only masked is a success: its text, with the filter's type tokens in place
+of the entities, is parsed as any other answer, and the analysis summary records ``guardrailMasked`` with the
+masked entity types.
 """
 
 import datetime
@@ -363,10 +366,6 @@ class BedrockAnalysisFailure(Exception):
         self.cause = cause
 
 
-def relative_key(relative_path):
-    return (relative_path or "").lstrip("/")
-
-
 def _row(key, value, value_type):
     return {"metadataKey": key, "metadataValue": value, "metadataValueType": value_type}
 
@@ -404,7 +403,7 @@ def file_attributes(manifest):
 
 
 def write_attribute_file(manifest, metadata_prefix_uri, relative_path, promoted_items=(), genai_attribute_rows=()):
-    uri = common.uri_join(metadata_prefix_uri, relative_key(relative_path) + ATTRIBUTE_FILE_SUFFIX)
+    uri = common.file_document_uri(metadata_prefix_uri, relative_path, ATTRIBUTE_FILE_SUFFIX)
     common.write_json(s3_client, uri,
                       attribute_file_body(file_attributes(manifest), promoted_items, genai_attribute_rows))
     return uri
@@ -1052,8 +1051,8 @@ def lambda_handler(event, context):
     location_row = location_item(attributes, file_class, vams.get("fileMetadata") or {}) if extract_geo else None
     promoted_count = len(promoted) + (1 if location_row else 0)
     segments = segment_rows(load_segment_plan(event, warnings))
-    metadata_uri = common.uri_join(event["outputS3AssetMetadataPath"],
-                                   relative_key(event["relativePath"]) + METADATA_FILE_SUFFIX)
+    metadata_uri = common.file_document_uri(event["outputS3AssetMetadataPath"], event["relativePath"],
+                                            METADATA_FILE_SUFFIX)
 
     # The existing metadata of the four envelope scopes, rendered once by the shared helper; the switch
     # decides only whether the prompt sees it — the summary counts it either way.
@@ -1263,10 +1262,19 @@ def lambda_handler(event, context):
             common.write_json(s3_client, metadata_uri, metadata_file_body(location_row, segments))
             event["metadataFileS3Location"] = metadata_uri
             summary["metadataFile"] = metadata_uri
-        common.write_execution_status(s3_client, event["outputS3AssetResultsPath"], failure.code, failure.cause)
-        summary["status"] = common.STATUS_FAILED
-        summary["error"] = failure.code
-        event["analysisStatus"] = common.STATUS_FAILED
+        if common.is_content_filter_block(failure.code):
+            # The guardrail's content filter refused this file. Report it skipped with the reason and let the run
+            # finish: no execution.status.json, so the execution is not recorded FAILED.
+            common.write_skipped_record(s3_client, event["outputS3AssetResultsPath"], failure.code, failure.cause)
+            summary["status"] = common.STATUS_SKIPPED
+            summary["error"] = failure.code
+            summary["skippedReason"] = common.SKIPPED_CONTENT_FILTER_REASON
+            event["analysisStatus"] = common.STATUS_SKIPPED
+        else:
+            common.write_execution_status(s3_client, event["outputS3AssetResultsPath"], failure.code, failure.cause)
+            summary["status"] = common.STATUS_FAILED
+            summary["error"] = failure.code
+            event["analysisStatus"] = common.STATUS_FAILED
 
     event["analysisSummaryS3Location"] = common.write_json(
         s3_client, common.uri_join(event["outputS3AssetResultsPath"], common.ANALYSIS_SUMMARY_RESULTS_FILENAME),

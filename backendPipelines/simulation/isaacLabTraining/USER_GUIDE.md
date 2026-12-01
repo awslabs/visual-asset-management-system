@@ -400,12 +400,12 @@ After training completes, the following files are added to the asset the run exe
 
 For evaluation jobs:
 
-| Path                                 | Description                                  |
-| ------------------------------------ | -------------------------------------------- |
-| `<executionId>/metrics.csv`          | Evaluation metrics exported from TensorBoard |
-| `<executionId>/evaluate-config.json` | The run settings                             |
-| `videos/<executionId>/*.mp4`         | Recorded evaluation videos                   |
-| `<executionId>/*.txt`                | Converted log files                          |
+| Path                                 | Description                                                                                                                                                                                                                                                                                                                |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<executionId>/metrics.csv`          | Evaluation metrics: the TensorBoard export when the run wrote events, otherwise a `metric,value` summary of the run (task, library, physics, environments, and `steps_requested`, the number of steps the playback was asked for). Isaac Lab's built-in play scripts report no episode returns and no measured step count. |
+| `<executionId>/evaluate-config.json` | The run settings                                                                                                                                                                                                                                                                                                           |
+| `videos/<executionId>/*.mp4`         | Recorded evaluation videos                                                                                                                                                                                                                                                                                                 |
+| `<executionId>/*.txt`                | Converted log files                                                                                                                                                                                                                                                                                                        |
 
 `<executionId>` is the workflow execution id, so outputs from several runs on the same asset stay apart. To evaluate a checkpoint a training run wrote, set `checkpointPath` to its path, for example `checkpoints/<executionId>/model_300.pt`.
 

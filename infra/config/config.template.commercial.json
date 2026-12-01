@@ -275,6 +275,7 @@
             "useNvidiaCosmos": {
                 "enabled": false,
                 "huggingFaceToken": "",
+                "huggingFaceTokenSecretArn": "",
                 "useCodeBuild": false,
                 "useWarmInstances": false,
                 "warmInstanceCount": 1,
@@ -335,6 +336,7 @@
             "useNvidiaCosmos3": {
                 "enabled": false,
                 "huggingFaceToken": "",
+                "huggingFaceTokenSecretArn": "",
                 "useCodeBuild": false,
                 "useWarmInstances": false,
                 "warmInstanceCount": 1,
@@ -371,6 +373,7 @@
             "useNvidiaGr00t": {
                 "enabled": false,
                 "huggingFaceToken": "",
+                "huggingFaceTokenSecretArn": "",
                 "useCodeBuild": false,
                 "useWarmInstances": false,
                 "warmInstanceCount": 1,
@@ -386,6 +389,7 @@
             "useImageTo3d": {
                 "enabled": false,
                 "huggingFaceToken": "",
+                "huggingFaceTokenSecretArn": "",
                 "useCodeBuild": true,
                 "autoRegisterWithVAMS": true,
                 "autoTriggerOnFileExtensionsUpload": "",

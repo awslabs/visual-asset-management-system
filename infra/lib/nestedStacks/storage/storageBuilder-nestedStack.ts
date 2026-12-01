@@ -250,7 +250,7 @@ export interface storageResources {
         vectorEmbeddingsStorageTable: dynamodb.Table;
         largeObjectCopyJobsStorageTable: dynamodb.Table; // PK jobId; TTL expiresAt; copy jobs + ingestion batch rows of the large object copy engine
         zipDownloadRequestsStorageTable: dynamodb.Table; // PK userId, SK requestId; GSIs UserAssetIndex, AssetIndex; TTL expiresAt; Download as Zip jobs
-        auditLogQueriesStorageTable?: dynamodb.Table; // PK queryId; sparse GSI OpenQueriesIndex; TTL expiresAt; audit log search handles. Absent when app.auditLogging.search.enabled is false
+        auditLogQueriesStorageTable?: dynamodb.Table; // PK queryId; sparse GSI OpenQueriesIndex; TTL expiresAt; audit log search handles. Built whatever app.auditLogging.search.enabled says (reused when search is turned off and on)
         // Compliance tables
         complianceSchemaStorageTable: dynamodb.Table;
         complianceAssetStateStorageTable: dynamodb.Table;
@@ -1914,18 +1914,22 @@ export function storageResourcesBuilder(
     // searches against app.auditLogging.search.maxConcurrentQueries. expiresAt (epoch seconds) is the TTL,
     // app.auditLogging.search.handleRetentionMinutes after the last use of the search (the service writes
     // it and treats a row past it as not found). The row also holds the contains terms of a search until
-    // the search is stopped or exported. Built only when app.auditLogging.search.enabled
-    // is true (the default); access is decided by authorization. Encrypted with the shared CMK when
+    // the search is stopped or exported. The Lambda and routes that use it are built only when
+    // app.auditLogging.search.enabled is true (the default); access is decided by authorization. Encrypted with the shared CMK when
     // app.useKmsCmkEncryption is on (dynamodbDefaultProps); removal policy RETAIN like every VAMS table,
     // and auto-named (no explicit tableName), so a retained table never collides with a redeploy.
-    const auditLogQueriesStorageTable = Config.isAuditSearchEnabled(config)
-        ? new dynamodb.Table(scope, "AuditLogQueriesStorageTable", {
-              ...dynamodbDefaultProps,
-              partitionKey: { name: "queryId", type: dynamodb.AttributeType.STRING },
-              timeToLiveAttribute: "expiresAt",
-          })
-        : undefined;
-    auditLogQueriesStorageTable?.addGlobalSecondaryIndex({
+    //
+    // The table stays in the stack whatever app.auditLogging.search.enabled says, like the vector
+    // embeddings table. It holds only short-lived handles (TTL), costs nothing idle (on-demand), and
+    // keeping it means turning search off and on again reuses it instead of leaving a retained table
+    // behind and creating a new one on every cycle. Only the Lambda, routes, grants and the SSM
+    // table-name parameter follow the switch.
+    const auditLogQueriesStorageTable = new dynamodb.Table(scope, "AuditLogQueriesStorageTable", {
+        ...dynamodbDefaultProps,
+        partitionKey: { name: "queryId", type: dynamodb.AttributeType.STRING },
+        timeToLiveAttribute: "expiresAt",
+    });
+    auditLogQueriesStorageTable.addGlobalSecondaryIndex({
         indexName: AUDIT_LOG_OPEN_QUERIES_INDEX,
         partitionKey: { name: "openKey", type: dynamodb.AttributeType.STRING },
         sortKey: { name: "createdAtEpoch", type: dynamodb.AttributeType.NUMBER },
@@ -3873,8 +3877,9 @@ export function storageResourcesBuilder(
             storageResources.dynamo.largeObjectCopyJobsStorageTable.tableName,
         [RESOURCE_PARAM_KEYS.dynamoTables.zipDownloadRequestsStorage]:
             storageResources.dynamo.zipDownloadRequestsStorageTable.tableName,
-        // Only when audit log search is on: its handle table does not exist otherwise.
-        ...(storageResources.dynamo.auditLogQueriesStorageTable
+        // Only when audit log search is on: the handle table is always built, but nothing reads it otherwise.
+        ...(storageResources.dynamo.auditLogQueriesStorageTable &&
+        Config.isAuditSearchEnabled(config)
             ? {
                   [RESOURCE_PARAM_KEYS.dynamoTables.auditLogQueriesStorage]:
                       storageResources.dynamo.auditLogQueriesStorageTable.tableName,

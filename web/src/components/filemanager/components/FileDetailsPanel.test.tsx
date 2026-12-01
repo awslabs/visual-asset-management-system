@@ -395,3 +395,38 @@ describe("FileDetailsPanel — toolbar at phone width", () => {
         expect(base).toMatch(/\.file-info-title\s*{[^}]*max-width:\s*50%/);
     });
 });
+
+describe("FileDetailsPanel — a version the upgrade relocated (#1888 in-dev D23)", () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockCan.mockReturnValue(true);
+    });
+
+    it("shows the current version's original source with the relocation, as the version list does", () => {
+        renderPanel(
+            fileNode({
+                changeSource: "direct",
+                changeUserId: undefined,
+                changeWorkflowId: undefined,
+                changeWorkflowExecutionId: undefined,
+                relocatedBy: "fileRelocate",
+            }),
+            jest.fn()
+        );
+        expect(changeSourceRow()).toHaveTextContent("Direct S3 · relocated (upgrade)");
+    });
+
+    it("shows a current version recorded as the relocation as the relocation alone", () => {
+        renderPanel(
+            fileNode({
+                changeSource: "fileRelocate",
+                changeUserId: "SYSTEM_USER",
+                changeWorkflowId: undefined,
+                changeWorkflowExecutionId: undefined,
+                relocatedBy: "fileRelocate",
+            }),
+            jest.fn()
+        );
+        expect(changeSourceRow()).toHaveTextContent("File Relocate (upgrade) (SYSTEM_USER)");
+    });
+});

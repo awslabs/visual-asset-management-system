@@ -371,6 +371,23 @@ function anyImageTo3dModelEnabled(cfg: ConfigShape): boolean {
     );
 }
 
+/** Complete Secrets Manager secret ARN (config.ts: HUGGING_FACE_TOKEN_SECRET_ARN_PATTERN). */
+const HF_SECRET_ARN =
+    /^arn:aws(?:-[a-z]+)*:secretsmanager:[a-z0-9-]+:\d{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$/;
+
+/** True when an enabled Image to 3D model other than the Blender agent needs the token (config.ts). */
+function imageTo3dNeedsToken(cfg: ConfigShape): boolean {
+    const p = "app.pipelines.useImageTo3d.models";
+    return (
+        !!g(cfg, `${p}.sam3d.enabled`) ||
+        !!g(cfg, `${p}.stable3dgen.enabled`) ||
+        !!g(cfg, `${p}.trellis2.enabled`) ||
+        !!g(cfg, `${p}.triposr.enabled`) ||
+        !!g(cfg, `${p}.step1x3d.enabled`) ||
+        !!g(cfg, `${p}.hunyuan3d.enabled`)
+    );
+}
+
 /** A Cosmos/Gr00t model with `enabled` true but an empty instanceTypes array. */
 function modelInstanceTypesEmpty(cfg: ConfigShape, modelPath: string): boolean {
     if (!g(cfg, `${modelPath}.enabled`)) return false;
@@ -1426,11 +1443,45 @@ const CORE_RULES: Rule[] = [
     {
         id: "cosmos-hf-token",
         severity: "error",
-        fieldPaths: ["app.pipelines.useNvidiaCosmos.huggingFaceToken"],
+        fieldPaths: [
+            "app.pipelines.useNvidiaCosmos.huggingFaceToken",
+            "app.pipelines.useNvidiaCosmos.huggingFaceTokenSecretArn",
+        ],
         appliesWhen: (c) =>
             g(c, "app.pipelines.useNvidiaCosmos.enabled") &&
-            isBlank(g(c, "app.pipelines.useNvidiaCosmos.huggingFaceToken")),
-        message: "useNvidiaCosmos requires a huggingFaceToken for model downloads.",
+            isBlank(g(c, "app.pipelines.useNvidiaCosmos.huggingFaceToken")) &&
+            isBlank(g(c, "app.pipelines.useNvidiaCosmos.huggingFaceTokenSecretArn")),
+        message:
+            "useNvidiaCosmos requires a HuggingFace token for model downloads. Set huggingFaceToken (the token value itself) or huggingFaceTokenSecretArn (the ARN of an existing Secrets Manager secret that holds it), not both.",
+    },
+    {
+        id: "cosmos-hf-token-source-both",
+        severity: "error",
+        fieldPaths: [
+            "app.pipelines.useNvidiaCosmos.huggingFaceToken",
+            "app.pipelines.useNvidiaCosmos.huggingFaceTokenSecretArn",
+        ],
+        appliesWhen: (c) =>
+            g(c, "app.pipelines.useNvidiaCosmos.enabled") &&
+            !isBlank(g(c, "app.pipelines.useNvidiaCosmos.huggingFaceToken")) &&
+            !isBlank(g(c, "app.pipelines.useNvidiaCosmos.huggingFaceTokenSecretArn")),
+        message:
+            "useNvidiaCosmos sets both huggingFaceToken and huggingFaceTokenSecretArn. Set exactly one: the token value itself, or the ARN of an existing Secrets Manager secret that holds it.",
+    },
+    {
+        id: "cosmos-hf-token-secret-arn-shape",
+        severity: "error",
+        fieldPaths: ["app.pipelines.useNvidiaCosmos.huggingFaceTokenSecretArn"],
+        appliesWhen: (c) => {
+            const arn = g(c, "app.pipelines.useNvidiaCosmos.huggingFaceTokenSecretArn");
+            return (
+                !!g(c, "app.pipelines.useNvidiaCosmos.enabled") &&
+                !isBlank(arn) &&
+                !(typeof arn === "string" && HF_SECRET_ARN.test(arn.trim()))
+            );
+        },
+        message:
+            "useNvidiaCosmos.huggingFaceTokenSecretArn must be the complete ARN of a Secrets Manager secret (arn:<partition>:secretsmanager:<region>:<account>:secret:<name>-<6 characters>).",
     },
     {
         id: "cosmos-text2world2b-instancetypes",
@@ -1527,11 +1578,45 @@ const CORE_RULES: Rule[] = [
     {
         id: "gr00t-hf-token",
         severity: "error",
-        fieldPaths: ["app.pipelines.useNvidiaGr00t.huggingFaceToken"],
+        fieldPaths: [
+            "app.pipelines.useNvidiaGr00t.huggingFaceToken",
+            "app.pipelines.useNvidiaGr00t.huggingFaceTokenSecretArn",
+        ],
         appliesWhen: (c) =>
             g(c, "app.pipelines.useNvidiaGr00t.enabled") &&
-            isBlank(g(c, "app.pipelines.useNvidiaGr00t.huggingFaceToken")),
-        message: "useNvidiaGr00t requires a huggingFaceToken for model downloads from HuggingFace.",
+            isBlank(g(c, "app.pipelines.useNvidiaGr00t.huggingFaceToken")) &&
+            isBlank(g(c, "app.pipelines.useNvidiaGr00t.huggingFaceTokenSecretArn")),
+        message:
+            "useNvidiaGr00t requires a HuggingFace token for model downloads. Set huggingFaceToken (the token value itself) or huggingFaceTokenSecretArn (the ARN of an existing Secrets Manager secret that holds it), not both.",
+    },
+    {
+        id: "gr00t-hf-token-source-both",
+        severity: "error",
+        fieldPaths: [
+            "app.pipelines.useNvidiaGr00t.huggingFaceToken",
+            "app.pipelines.useNvidiaGr00t.huggingFaceTokenSecretArn",
+        ],
+        appliesWhen: (c) =>
+            g(c, "app.pipelines.useNvidiaGr00t.enabled") &&
+            !isBlank(g(c, "app.pipelines.useNvidiaGr00t.huggingFaceToken")) &&
+            !isBlank(g(c, "app.pipelines.useNvidiaGr00t.huggingFaceTokenSecretArn")),
+        message:
+            "useNvidiaGr00t sets both huggingFaceToken and huggingFaceTokenSecretArn. Set exactly one: the token value itself, or the ARN of an existing Secrets Manager secret that holds it.",
+    },
+    {
+        id: "gr00t-hf-token-secret-arn-shape",
+        severity: "error",
+        fieldPaths: ["app.pipelines.useNvidiaGr00t.huggingFaceTokenSecretArn"],
+        appliesWhen: (c) => {
+            const arn = g(c, "app.pipelines.useNvidiaGr00t.huggingFaceTokenSecretArn");
+            return (
+                !!g(c, "app.pipelines.useNvidiaGr00t.enabled") &&
+                !isBlank(arn) &&
+                !(typeof arn === "string" && HF_SECRET_ARN.test(arn.trim()))
+            );
+        },
+        message:
+            "useNvidiaGr00t.huggingFaceTokenSecretArn must be the complete ARN of a Secrets Manager secret (arn:<partition>:secretsmanager:<region>:<account>:secret:<name>-<6 characters>).",
     },
     {
         id: "gr00t-instancetypes",
@@ -1735,11 +1820,45 @@ const CORE_RULES: Rule[] = [
     {
         id: "cosmos3-hf-token",
         severity: "error",
-        fieldPaths: ["app.pipelines.useNvidiaCosmos3.huggingFaceToken"],
+        fieldPaths: [
+            "app.pipelines.useNvidiaCosmos3.huggingFaceToken",
+            "app.pipelines.useNvidiaCosmos3.huggingFaceTokenSecretArn",
+        ],
         appliesWhen: (c) =>
             g(c, "app.pipelines.useNvidiaCosmos3.enabled") &&
-            isBlank(g(c, "app.pipelines.useNvidiaCosmos3.huggingFaceToken")),
-        message: "useNvidiaCosmos3 requires a huggingFaceToken for model downloads.",
+            isBlank(g(c, "app.pipelines.useNvidiaCosmos3.huggingFaceToken")) &&
+            isBlank(g(c, "app.pipelines.useNvidiaCosmos3.huggingFaceTokenSecretArn")),
+        message:
+            "useNvidiaCosmos3 requires a HuggingFace token for model downloads. Set huggingFaceToken (the token value itself) or huggingFaceTokenSecretArn (the ARN of an existing Secrets Manager secret that holds it), not both.",
+    },
+    {
+        id: "cosmos3-hf-token-source-both",
+        severity: "error",
+        fieldPaths: [
+            "app.pipelines.useNvidiaCosmos3.huggingFaceToken",
+            "app.pipelines.useNvidiaCosmos3.huggingFaceTokenSecretArn",
+        ],
+        appliesWhen: (c) =>
+            g(c, "app.pipelines.useNvidiaCosmos3.enabled") &&
+            !isBlank(g(c, "app.pipelines.useNvidiaCosmos3.huggingFaceToken")) &&
+            !isBlank(g(c, "app.pipelines.useNvidiaCosmos3.huggingFaceTokenSecretArn")),
+        message:
+            "useNvidiaCosmos3 sets both huggingFaceToken and huggingFaceTokenSecretArn. Set exactly one: the token value itself, or the ARN of an existing Secrets Manager secret that holds it.",
+    },
+    {
+        id: "cosmos3-hf-token-secret-arn-shape",
+        severity: "error",
+        fieldPaths: ["app.pipelines.useNvidiaCosmos3.huggingFaceTokenSecretArn"],
+        appliesWhen: (c) => {
+            const arn = g(c, "app.pipelines.useNvidiaCosmos3.huggingFaceTokenSecretArn");
+            return (
+                !!g(c, "app.pipelines.useNvidiaCosmos3.enabled") &&
+                !isBlank(arn) &&
+                !(typeof arn === "string" && HF_SECRET_ARN.test(arn.trim()))
+            );
+        },
+        message:
+            "useNvidiaCosmos3.huggingFaceTokenSecretArn must be the complete ARN of a Secrets Manager secret (arn:<partition>:secretsmanager:<region>:<account>:secret:<name>-<6 characters>).",
     },
     {
         id: "cosmos3-nano16b-instancetypes",
@@ -1799,11 +1918,46 @@ const CORE_RULES: Rule[] = [
     {
         id: "imageto3d-hf-token",
         severity: "error",
-        fieldPaths: ["app.pipelines.useImageTo3d.huggingFaceToken"],
+        fieldPaths: [
+            "app.pipelines.useImageTo3d.huggingFaceToken",
+            "app.pipelines.useImageTo3d.huggingFaceTokenSecretArn",
+        ],
         appliesWhen: (c) =>
             g(c, "app.pipelines.useImageTo3d.enabled") &&
-            isBlank(g(c, "app.pipelines.useImageTo3d.huggingFaceToken")),
-        message: "useImageTo3d requires huggingFaceToken for model downloads from HuggingFace.",
+            imageTo3dNeedsToken(c) &&
+            isBlank(g(c, "app.pipelines.useImageTo3d.huggingFaceToken")) &&
+            isBlank(g(c, "app.pipelines.useImageTo3d.huggingFaceTokenSecretArn")),
+        message:
+            "useImageTo3d requires a HuggingFace token for model downloads. Set huggingFaceToken (the token value itself) or huggingFaceTokenSecretArn (the ARN of an existing Secrets Manager secret that holds it), not both.",
+    },
+    {
+        id: "imageto3d-hf-token-source-both",
+        severity: "error",
+        fieldPaths: [
+            "app.pipelines.useImageTo3d.huggingFaceToken",
+            "app.pipelines.useImageTo3d.huggingFaceTokenSecretArn",
+        ],
+        appliesWhen: (c) =>
+            g(c, "app.pipelines.useImageTo3d.enabled") &&
+            !isBlank(g(c, "app.pipelines.useImageTo3d.huggingFaceToken")) &&
+            !isBlank(g(c, "app.pipelines.useImageTo3d.huggingFaceTokenSecretArn")),
+        message:
+            "useImageTo3d sets both huggingFaceToken and huggingFaceTokenSecretArn. Set exactly one: the token value itself, or the ARN of an existing Secrets Manager secret that holds it.",
+    },
+    {
+        id: "imageto3d-hf-token-secret-arn-shape",
+        severity: "error",
+        fieldPaths: ["app.pipelines.useImageTo3d.huggingFaceTokenSecretArn"],
+        appliesWhen: (c) => {
+            const arn = g(c, "app.pipelines.useImageTo3d.huggingFaceTokenSecretArn");
+            return (
+                !!g(c, "app.pipelines.useImageTo3d.enabled") &&
+                !isBlank(arn) &&
+                !(typeof arn === "string" && HF_SECRET_ARN.test(arn.trim()))
+            );
+        },
+        message:
+            "useImageTo3d.huggingFaceTokenSecretArn must be the complete ARN of a Secrets Manager secret (arn:<partition>:secretsmanager:<region>:<account>:secret:<name>-<6 characters>).",
     },
     {
         id: "imageto3d-instancetypes",

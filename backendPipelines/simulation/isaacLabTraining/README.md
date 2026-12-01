@@ -336,7 +336,7 @@ Pipeline outputs are organized under the job UUID for easy identification when r
 └── {job-uuid}/
     ├── videos/
     │   └── *.mp4             # Recorded evaluation videos
-    ├── metrics.csv           # Evaluation metrics
+    ├── metrics.csv           # Evaluation metrics (TensorBoard export, or a run summary)
     ├── evaluate-config.json  # The run settings
     └── *.txt                 # Log files
 ```

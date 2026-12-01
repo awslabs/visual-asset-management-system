@@ -359,7 +359,7 @@ Large uploads and downloads can be faster when your administrator has turned on 
 -   **Keep Asset Paths on Download** recreates the asset's folders. A file and a folder of the same name, such as the file `/a.txt` and the file `/a.txt/b.txt`, cannot both be written, because no folder holds a file and a folder of one name. The page then shows **File and Folder With the Same Name**, naming the file and one path in the folder, and does not start: download the file and the folder separately, or use Flatten mode. An asset converted from a single file by the v2.6 to v2.7 upgrade can hold such a pair (`/model.glb` and `/model.glb/...`).
     A file whose path has an empty segment, such as `//x` beside `/x` (a key written straight to Amazon S3 with `//` after the asset's folder), would be saved at the same local path `x`. Only `/x` is written, and `//x` shows **Failed** with **another file of this download is saved at the same local path (/x)**; download it on its own.
 
-A file that cannot be written or downloaded shows **Failed** with its reason in the **Status** column, the table's first, and the summary above the table shows a warning (or an error when no file arrived) instead of the success icon. A file the picked folder already holds as a folder, or whose folder it holds as a file, fails without retries.
+A file that cannot be written or downloaded shows **Failed** with its reason in the **Status** column, the table's first, and the summary above the table shows a warning (or an error when no file arrived) instead of the success icon. A file shows **Completed** only once it is written to the picked folder; while it downloads and is written it shows **In Progress**, below 100%. A file the picked folder already holds as a folder, or whose folder it holds as a file, and a file whose type the download refuses, fail without retries.
 
 ### Download as Zip
 
@@ -544,7 +544,7 @@ VAMS can notify you when asset versions change. This is useful for staying infor
 3. A confirmation message appears indicating successful unsubscription.
 
 :::tip
-Manage all your subscriptions from the **Subscription Management** page under **Admin - Data** in the side navigation.
+Each user subscribes and unsubscribes only themselves, on the asset detail page. See [Subscriptions](subscriptions.md) for what the button needs from your role and how the unsubscribe link in a notification email differs.
 :::
 
 ---

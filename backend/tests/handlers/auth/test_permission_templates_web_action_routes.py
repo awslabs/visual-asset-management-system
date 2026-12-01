@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """What the allowed-routes listing reports, to a role built from each database template, for the
-routes the web app gates its database, asset, search and API key actions on.
+routes the web app gates its database, asset, search, subscription and API key actions on.
 
 The web pages disable or hide an action when ``GET /auth/routes/api/allowed`` does not list its route
 and method (``useAllowedRoutes().can()``). Their tests drive the pages with the listings in
@@ -48,6 +48,8 @@ EXPECTED_LISTING = {
         "/database/{databaseId}/metadata": {"GET"},
         "/auth/user/api-keys": {"GET"},
         "/auth/user/api-keys/{apiKeyId}": {"GET"},
+        "/subscriptions": {"GET"},
+        "/unsubscribe": {"DELETE"},
     },
     "database-user.json": {
         "/database": {"GET"},
@@ -64,6 +66,9 @@ EXPECTED_LISTING = {
         "/database/{databaseId}/metadata": {"GET", "POST"},
         "/auth/user/api-keys": {"GET", "POST"},
         "/auth/user/api-keys/{apiKeyId}": {"GET", "PUT", "DELETE"},
+        # The template grants PUT and DELETE; the handler refuses them for every caller.
+        "/subscriptions": {"GET", "POST", "PUT", "DELETE"},
+        "/unsubscribe": {"DELETE"},
     },
 }
 # Routes the web gates an action on that no template above grants, so neither listing names them.

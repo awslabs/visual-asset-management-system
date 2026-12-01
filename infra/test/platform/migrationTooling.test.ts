@@ -589,8 +589,10 @@ describe("the v2.6 to v2.7 migration leaves Download as Zip and large outputs al
 
     it("walks no Amazon S3 bucket itself; the backfills hand the walk to the reindexer", () => {
         // Only the two location steps reach Amazon S3. assetLocationFolderKeys reads one HeadObject, the
-        // versions of one exact key at a time, one single-key listing under '{key}/', and one single-version
-        // listing under '{key}/'; assetLocationFileToFolder makes its calls from its own module (pinned below).
+        // versions of one exact key at a time, the versions under the key's preview stem '{key}.previewFile.'
+        // until one is a preview of the key (#2131), one single-key listing under '{key}/', and one
+        // single-version listing under '{key}/'; assetLocationFileToFolder makes its calls from its own module
+        // (pinned below).
         const start = script.indexOf("# STEP: assetLocationFolderKeys\n");
         const end = script.indexOf("# STEP: orphanedTriggers\n");
         expect(start).toBeGreaterThan(-1);
@@ -605,7 +607,14 @@ describe("the v2.6 to v2.7 migration leaves Download as Zip and large outputs al
         expect(listings).toHaveLength(1);
         expect(listings[0]).toContain("MaxKeys=1");
         const versionListings = locationStep.match(/\.list_object_versions\([^)]*\)/g) ?? [];
-        expect(versionListings).toHaveLength(2);
+        expect(versionListings).toHaveLength(3);
+        const previews = locationStep.slice(locationStep.indexOf("def has_own_preview_versions("));
+        expect(previews.slice(0, 900)).toContain(
+            "kwargs = {'Bucket': bucket, 'Prefix': key + ASSET_LOCATION_PREVIEW_FILE_PATTERN}"
+        );
+        expect(previews.slice(0, 900)).toContain(
+            "if any(_is_preview_of(key, entry['Key']) for entry in entries):"
+        );
         // The second listing is the archived-folder probe under '{key}/', one entry only.
         expect(versionListings.filter((call) => call.includes('Prefix=f"{key}/"'))).toEqual([
             '.list_object_versions(Bucket=bucket, Prefix=f"{key}/", MaxKeys=1)',
@@ -1347,6 +1356,12 @@ describe("the v2.6 to v2.7 assetLocationFileToFolder step", () => {
             body.indexOf("step_plan.append('orphanedTriggers')")
         );
         expect(body).toMatch(/if run_file_to_folder and location_keys_unfinished:/);
+        // Run alone, the step's dry run reports a row assetLocationFolderKeys has not marked as
+        // folder-keys-pending, as a real run does; with that step in the run it plans the row (D19)
+        expect(body).toMatch(/folder_keys_in_run=run_location_keys\)/);
+        expect(module).toContain(
+            "if not candidate.copy_done and not (dry_run and folder_keys_in_run):"
+        );
         expect(body).toMatch(/gated=run_location_keys or run_file_to_folder or /);
         // A conversion that did not finish keeps the billed backfills from analysing files at old paths.
         expect(body).toMatch(
