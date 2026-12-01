@@ -1637,7 +1637,10 @@ describe("the v2.6 to v2.7 fileVersionHistoryBackfill step", () => {
         expect(readme).toContain(
             "fileVersionHistoryBackfill-<dry-run|execute>-report-<UTC time>.jsonl"
         );
-        expect(readme).toContain("`s3:GetObjectVersion` (for `HeadObject` of a version)");
+        // Every HeadObject the step makes names a version id, "null" included (in-dev D8)
+        expect(readme).toContain(
+            "authorizes a read of a version by its id with `s3:GetObjectVersion`"
+        );
         const config = JSON.parse(readMigrationFile(release, release.configFile));
         expect(config).toHaveProperty("file_version_history_output_dir", null);
         const page = fs.readFileSync(
