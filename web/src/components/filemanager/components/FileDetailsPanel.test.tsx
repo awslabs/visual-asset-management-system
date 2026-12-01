@@ -430,3 +430,24 @@ describe("FileDetailsPanel — a version the upgrade relocated (#1888 in-dev D23
         expect(changeSourceRow()).toHaveTextContent("File Relocate (upgrade) (SYSTEM_USER)");
     });
 });
+
+describe("FileDetailsPanel — a file written straight to Amazon S3 (#2151)", () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockCan.mockReturnValue(true);
+    });
+
+    it("shows Direct S3 as the current version's source", () => {
+        renderPanel(
+            fileNode({
+                changeSource: "direct",
+                changeUserId: undefined,
+                changeWorkflowId: undefined,
+                changeWorkflowExecutionId: undefined,
+                relocatedBy: undefined,
+            }),
+            jest.fn()
+        );
+        expect(changeSourceRow()).toHaveTextContent("Direct S3");
+    });
+});
