@@ -161,11 +161,12 @@ class TestEmptyStateEqualsCore:
             shipped.CORE_UNALLOWED_MIME_LIST
             + addon_lane.ADDON_UNALLOWED_MIME_TYPES + custom_lane.CUSTOM_UNALLOWED_MIME_TYPES)
 
-    def test_the_core_lists_are_the_eleven_core_types(self):
+    def test_the_core_lists_are_the_seventeen_core_types(self):
         # Control: the comparison above is against the real core matrix, not two empty lists.
         assert C.CORE_ALLOWED_CONSTRAINT_OBJECT_TYPES == [
             "database", "asset", "api", "web", "tag", "tagType", "role", "userRole", "pipeline",
-            "workflow", "metadataSchema",
+            "workflow", "metadataSchema", "complianceSchema", "complianceEvaluation",
+            "complianceCascade", "complianceBinding", "auditLog", "bucket",
         ]
         assert ".exe" in C.CORE_UNALLOWED_FILE_EXTENSION_LIST
         assert "application/x-msdownload" in C.CORE_UNALLOWED_MIME_LIST
@@ -573,6 +574,16 @@ class TestConsumersReadTheMergedStructures:
         assert s3_mod.validateUnallowedFileExtensionAndContentType("/a/model.XYZ", "") is True
         assert s3_mod.validateUnallowedFileExtensionAndContentType("/a/model.bin", "Application/X-Widget") is True
 
+    def test_a_lane_blocks_again_a_type_core_does_not_block(self):
+        """Core does not block `application/javascript`; a deployment that wants it refused appends it
+        through its custom constants, and the helper then refuses it in every spelling it normalizes."""
+        s3_mod = _load_s3(load_constants(custom=custom_lane(mimes=["application/javascript"])))
+        for content_type in ("application/javascript", "Application/JavaScript; charset=utf-8"):
+            assert s3_mod.validateUnallowedFileExtensionAndContentType("/a/viewer.js", content_type) is False
+        # Control: the shipped (empty) lanes serve the same file.
+        assert _load_s3(C).validateUnallowedFileExtensionAndContentType(
+            "/a/viewer.js", "application/javascript") is True
+
     def test_a_populated_merge_keeps_the_412_list_hygiene(self):
         """tests/common/test_s3_blocklist_case_insensitive.py checks the merged lists of the shipped
         tree; whatever a lane adds must keep them lower-case, unrepeated and dotted, which the merge
@@ -656,6 +667,10 @@ def _load_redactor(relative, constants_module):
     return module
 
 
+CREDENTIAL_FIELD_NAMES = ("password", "secret", "clientSecret", "client_secret", "accessToken",
+                          "access_token", "refreshToken", "refresh_token", "privateKey", "private_key")
+
+
 @pytest.mark.unit
 class TestLogKeyMerge:
     """``LOG_SENSITIVE_KEYS`` (the structured logger) and ``LOG_TEXT_SENSITIVE_KEYS`` (the free-text
@@ -674,10 +689,14 @@ class TestLogKeyMerge:
         # Control: the comparisons above are against the real core keys, not two empty tuples.
         assert C.CORE_LOG_SENSITIVE_KEYS == (
             "authorization", "idJwtToken", "Credentials", "AccessKeyId", "SecretAccessKey",
-            "SessionToken", "apiKey", "apiKeySecret", "rawKey", "x-vams-origin-verify")
+            "SessionToken", "apiKey", "apiKeySecret", "rawKey", "x-vams-origin-verify",
+            "vams:originVerifyDigest",
+            "cookie", "set-cookie", "x-api-key", "proxy-authorization", "x-amz-security-token",
+            *CREDENTIAL_FIELD_NAMES)
         assert C.CORE_LOG_TEXT_SENSITIVE_KEYS == (
             "authorization", "idJwtToken", "Credentials", "AccessKeyId", "SecretAccessKey",
-            "SessionToken", "x-amz-security-token", "TaskToken")
+            "SessionToken", "x-amz-security-token", "TaskToken",
+            *(name for name in CREDENTIAL_FIELD_NAMES if name != "secret"))
 
     def test_the_merged_keys_are_tuples(self):
         # The structured logger concatenates its key list with a tuple of content keys.

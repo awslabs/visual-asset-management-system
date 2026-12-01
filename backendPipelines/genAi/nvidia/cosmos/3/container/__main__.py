@@ -185,6 +185,20 @@ def build_control_blocks(control_types_raw, control_paths_raw, control_weights_r
     return blocks, control_sources
 
 
+def describe_definition_source(definition_source: str) -> str:
+    """How the pipeline definition was passed, for the job log: inline JSON or a file path, and its
+    length. The text itself is not logged."""
+    kind = "inline JSON" if definition_source.lstrip().startswith("{") else "file path"
+    return f"{kind}, {len(definition_source)} characters"
+
+
+def describe_definition(definition) -> str:
+    """The parsed pipeline definition as the job log shows it: its top-level keys, not their values."""
+    if isinstance(definition, dict):
+        return f"keys {list(definition)}"
+    return f"a JSON {type(definition).__name__}"
+
+
 def load_pipeline_definition() -> Dict:
     definition_source = None
     if len(sys.argv) > 1:
@@ -193,16 +207,21 @@ def load_pipeline_definition() -> Dict:
         definition_source = os.environ["PIPELINE_DEFINITION"]
     else:
         raise ValueError("No pipeline definition provided via command line or PIPELINE_DEFINITION env var")
-    logger.info(f"Loading pipeline definition from: {definition_source[:100]}...")
+    logger.info(f"Loading pipeline definition: {describe_definition_source(definition_source)}")
     try:
         return json.loads(definition_source)
     except json.JSONDecodeError:
         pass
     definition_path = Path(definition_source)
-    if definition_path.exists():
+    try:
+        is_file = definition_path.exists()
+    except OSError:
+        # Text longer than a path name can be is not a file; the lookup raises instead of returning False.
+        is_file = False
+    if is_file:
         with open(definition_path, "r") as f:
             return json.load(f)
-    raise ValueError(f"Could not parse pipeline definition: {definition_source}")
+    raise ValueError(f"Could not parse pipeline definition ({describe_definition_source(definition_source)})")
 
 
 def parse_s3_uri(s3_uri: str) -> Tuple[str, str]:
@@ -252,7 +271,15 @@ def upload_to_s3(local_path: Path, s3_uri: str) -> None:
         raise RuntimeError(f"S3 upload failed: {result.stderr}")
 
 
-def compute_relative_subdir(input_s3_path: str, asset_id: str) -> str:
+def compute_relative_subdir(input_s3_path: str, asset_id: str, relative_path: str = "") -> str:
+    """The input's subdirectory within its asset, with a trailing slash ("" at the asset root): the
+    folder of its manifest ``relativePath`` when the definition names one, else the key segments after
+    the asset ID (a launch without a manifest entry)."""
+    # Only the first '/' is removed: '//clip.mp4' is its own file in the empty-named folder ('/').
+    relative = str(relative_path or "")
+    relative = (relative[1:] if relative.startswith("/") else relative).rstrip("/")
+    if relative:
+        return relative.rsplit("/", 1)[0] + "/" if "/" in relative else ""
     _, key = parse_s3_uri(input_s3_path)
     parts = key.split("/")
     try:
@@ -296,7 +323,7 @@ def main():
         definition = load_pipeline_definition()
         # Each asset bucket's Region, so every S3 command below addresses the bucket where it is.
         manifest_io.register_bucket_regions(definition.get("bucketRegions"))
-        logger.info(f"Pipeline definition loaded: {json.dumps(definition, indent=2)}")
+        logger.info(f"Pipeline definition loaded: {describe_definition(definition)}")
 
         variant = definition.get("modelVariant") or os.environ.get("MODEL_VARIANT", "nano")
         task_mode = definition.get("taskMode") or os.environ.get("TASK_MODE", "")
@@ -486,7 +513,8 @@ def main():
         output_base = output_base.rstrip("/") + "/"
         relative_subdir = ""
         if needs_input and input_s3_asset_file_path:
-            relative_subdir = compute_relative_subdir(input_s3_asset_file_path, asset_id)
+            relative_subdir = compute_relative_subdir(input_s3_asset_file_path, asset_id,
+                                                      definition.get("inputRelativePath") or "")
             stem = Path(parse_s3_uri(input_s3_asset_file_path)[1]).stem
             output_basename = f"{stem}_Cosmos3_{variant}_{timestamp}"
         else:

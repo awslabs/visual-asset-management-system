@@ -60,6 +60,31 @@ VAMS_STATUS_METADATA_KEY = "vams-status"
 VAMS_STATUS_ARCHIVED = "archived"
 VAMS_STATUS_DELETED = "deleted"
 
+# VAMS_COPY_UPLOAD_TOKEN: the per-write token a VAMS writer stamps on the object it creates, so it can
+#   tell the object its own write created from any earlier object at the same key
+#   (is_own_upload_object below; never presence or size). Three writers use it: the large object copy
+#   engine (handlers/assets/largeObjectCopy.py prepare, destUploadToken, on its multipart upload;
+#   common/largeObjectCopy.landed_object_version), the zipArchive container of Download as Zip
+#   (archiveUploadToken, common/zipDownloads.landed_archive; mirrored in
+#   backendPipelines/utility/zipArchive/container/zip_archive_pipeline/runner.py), and the final copy
+#   of an upload or workflow output (handlers/assets/uploadFile.copy_s3_object, a fresh token per copy;
+#   common/s3.copy_s3_object_repeat_safe looks for it after a failed attempt, so a copy that landed is
+#   never written again). Each writer compares only its own value. Other copies of a file can carry
+#   an earlier token forward, which never equals a new one. System-owned (``vams-`` prefix): not indexed.
+VAMS_COPY_UPLOAD_TOKEN_METADATA_KEY = "vams-copyuploadtoken"
+
+
+def is_own_upload_object(head, token) -> bool:
+    """Whether a HeadObject response describes the object a job's own multipart upload created: the
+    object carries the job's upload token under VAMS_COPY_UPLOAD_TOKEN_METADATA_KEY. False for no
+    object or no token. Never decided by presence or size: an earlier object of the same size (and
+    part count) can sit at the key, for example a re-run of the same output or archive."""
+    return (
+        bool(head)
+        and bool(token)
+        and (head.get("Metadata") or {}).get(VAMS_COPY_UPLOAD_TOKEN_METADATA_KEY) == token
+    )
+
 # ---------------------------------------------------------------------------
 # Change-provenance keys (``vams-`` hyphen prefix).
 #
@@ -90,6 +115,9 @@ VAMS_CHANGE_SOURCE_ASSET_ARCHIVE = "assetArchive"
 VAMS_CHANGE_SOURCE_ASSET_UNARCHIVE = "assetUnarchive"
 VAMS_CHANGE_SOURCE_FILE_REVERT = "fileRevert"
 VAMS_CHANGE_SOURCE_FILE_METADATA_UPDATE = "fileMetadataUpdate"
+# Written only by the v2.6 to v2.7 upgrade step assetLocationFileToFolder (its `move`): see
+# VAMS_CHANGE_SOURCE_RELOCATION_VALUES.
+VAMS_CHANGE_SOURCE_FILE_RELOCATE = "fileRelocate"
 
 VAMS_CHANGE_SOURCE_VALUES: FrozenSet[str] = frozenset(
     {
@@ -105,19 +133,38 @@ VAMS_CHANGE_SOURCE_VALUES: FrozenSet[str] = frozenset(
         VAMS_CHANGE_SOURCE_ASSET_UNARCHIVE,
         VAMS_CHANGE_SOURCE_FILE_REVERT,
         VAMS_CHANGE_SOURCE_FILE_METADATA_UPDATE,
+        VAMS_CHANGE_SOURCE_FILE_RELOCATE,
     }
 )
 
 # Change sources whose new S3 version RESTORES content the file already held: an unarchive copies the
-# newest content version forward under a new version id, so the bytes and the metadata derived from
-# them already exist. Consumers that react to a new version (workflow triggers) treat such a version
-# as the same content, not as a new one.
+# newest content version forward under a new version id, so the bytes, the metadata and every vector
+# item derived from them already exist. Consumers that react to a new version (workflow triggers, the
+# vector indexer's latest-version rule) treat such a version as the same content, not as a new one.
 # ``fileRevert`` is deliberately absent: the version it copies forward may predate the triggers or a
 # run of it may have failed, so a revert stays an ordinary new version.
 VAMS_CHANGE_SOURCE_RESTORE_VALUES: FrozenSet[str] = frozenset(
     {
         VAMS_CHANGE_SOURCE_FILE_UNARCHIVE,
         VAMS_CHANGE_SOURCE_ASSET_UNARCHIVE,
+    }
+)
+
+# Change sources whose new S3 version RELOCATES a version the file already held: the same bytes, metadata
+# and tags under a new key, at the same asset path. The upgrade step assetLocationFileToFolder writes them
+# when it moves a single-file asset's file into its own folder (`K` to `K/{name}`, every version, oldest
+# first, each copy naming its source in VAMS_CHANGE_ASSET_FILE_VERSION_FROM_METADATA_KEY), and it moves the
+# file's version records, its file version history rows and its vector items to the copies itself, and
+# re-indexes the path for search. Consumers derive nothing new from such a version: no workflow trigger
+# fires (workflows already ran on that content), the vector indexer leaves the file's items as the writer
+# left them and queues no embedding, bucket sync writes no change-history row (the writer moved the row of
+# the source version, with its provenance and a `relocatedBy` mark, to the copy, or wrote one naming the
+# relocation when the source had none), compliance does not re-evaluate, the Physna add-on
+# keeps its copy, and the Garnet Framework add-on sends no entity for it (both are keyed by the asset path,
+# which does not change; the writer's search re-index of the path sends Garnet the entity once).
+VAMS_CHANGE_SOURCE_RELOCATION_VALUES: FrozenSet[str] = frozenset(
+    {
+        VAMS_CHANGE_SOURCE_FILE_RELOCATE,
     }
 )
 
@@ -153,8 +200,13 @@ def folder_marker_metadata(database_id: str, asset_id: str) -> dict:
 
 
 def normalize_history_file_path(file_path: str) -> str:
-    """Return the asset-relative file path with exactly one leading slash."""
-    return "/" + (file_path or "").lstrip("/")
+    """Return the asset-relative file path with a leading slash, adding one only when it has none.
+
+    One leading ``/`` marks a path in the asset, so ``//x`` is the listed path of the key with an empty segment
+    after the asset's location (``A1//x``), another file than ``/x``; its history rows are keyed apart (#1977).
+    Rows written before 2.7.0 for such a key are under ``/x`` and stay there."""
+    file_path = file_path or ""
+    return file_path if file_path.startswith("/") else "/" + file_path
 
 
 # ---------------------------------------------------------------------------

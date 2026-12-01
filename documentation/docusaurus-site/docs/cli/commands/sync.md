@@ -72,7 +72,7 @@ Without `--allow-delete`, remote files missing locally are only reported, never 
 :::
 
 :::note[Errors That Stop a Push]
-An AWS WAF block (`Request Blocked`), a permission denial or an expired token while the push archives or deletes asset files, or creates the version for `--version-comment`, stops the push with that error and exit code `1`, and no push summary is printed. The uploads and deletions already completed stay in place and the remaining deletions are not attempted; run the push again to plan from the asset's current state. A file whose upload fails is reported per file instead.
+An AWS WAF block (`Request Blocked`), a permission denial or an expired token while the push archives or deletes asset files, or creates the version for `--version-comment`, stops the push with that error and exit code `1`, and no push summary is printed. The uploads and deletions already completed stay in place and the remaining deletions are not attempted; run the push again to plan from the asset's current state. A file whose upload fails is reported per file instead, with the reason: on a `✗` line under the upload results, and with `--json-output` under `execution.uploads.sequence_results[].failed_file_errors`. So is a file whose archive or permanent delete the API refuses, for example when Amazon S3 keeps one of its versions or the file is already gone: it is listed under `deletes.failed` with `--json-output` and on a `✗` line otherwise, the push goes on with the remaining files, and the command exits `1`.
 :::
 
 :::tip[Ignore Patterns]
@@ -143,6 +143,10 @@ Without `--allow-delete`, local files missing from VAMS are only reported. With 
 Pull requires the asset to be marked distributable. Non-distributable assets fail with a clear error before any comparison is made.
 :::
 
+:::note[A File and a Folder of One Name]
+A pull whose files hold a file and a folder of the same name, such as `/model.glb` and `/model.glb/notes.txt` (an asset converted from a single file by the v2.6 to v2.7 upgrade can hold such a pair), is refused before any file is downloaded or deleted, dry runs included, because no local folder can hold both. The error names both paths. Pull the folder on its own with `--asset-location`, leave one of them out with `.vamsignore`, or download the file with `assets download --file-key`. A name that holds a line break, a tab or another control character is printed in the `$'...'` form that bash and zsh read, with the character escaped (for example `$'/a\nb.txt'`), so each command stays on one line.
+:::
+
 :::tip[Reliable Downloads]
 Pulled files are written to a temporary file, verified against the expected size, atomically moved into place, and stamped with the remote modified timestamp. A failed or interrupted download never leaves a partial file at the destination path. Presigned URLs are generated through the bulk download API (up to 1,500 files per request), so large pulls prepare in a handful of API calls.
 :::
@@ -168,7 +172,7 @@ Both commands compute a plan before acting and always include it in the output (
 | `unsupported`    | Files that cannot participate in sync (preview companions, no file extension)                                     |
 | `conflicts`      | Files skipped by `--conflict-check` (`local-modified`, `remote-newer`, `both-modified`)                           |
 
-In `--json-output` mode the full plan, per-file entries, and execution results (uploads, downloads, deletes, version creation) are returned as a single JSON document.
+In `--json-output` mode the full plan, per-file entries, and execution results (uploads, downloads, deletes, version creation) are returned as a single JSON document. For `sync file pull`, `total_size` in that document is the number of bytes written by the downloads that completed, not the planned total.
 
 ---
 

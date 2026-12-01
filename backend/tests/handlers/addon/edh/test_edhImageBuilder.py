@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Image Builder materialization: deterministic names and versions, already-exists reuse, parent
 resolution, image description and cleanup — against recording fakes of the three AWS clients."""
+import dataclasses
 import re
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -10,6 +11,11 @@ import pytest
 from botocore.exceptions import ClientError
 
 from backend.backend.handlers.addon.edh.common import edhImageBuilder as ib_mod
+from backend.tests.handlers.addon.edh.edhAmiTestSupport import install_parent_parameters, parent_parameters
+from backend.tests.handlers.addon.edh.edhParameterStoreTestSupport import (
+    lookup_clock, reads_through_the_shared_lookup, serve_parameters, shared_lookup,
+)
+from backend.tests.ssmParametersStub import always, throttled
 
 ALREADY = type("ResourceAlreadyExistsException", (Exception,), {})
 NOT_FOUND = type("ResourceNotFoundException", (Exception,), {})
@@ -71,13 +77,14 @@ def ctx(**overrides):
     ec2 = MagicMock()
     ec2.describe_images.return_value = {"Images": [{"RootDeviceName": "/dev/xvda", "BlockDeviceMappings": [
         {"DeviceName": "/dev/xvda", "Ebs": {"SnapshotId": "snap-1"}}]}]}
-    ssm = MagicMock()
-    ssm.get_parameter.return_value = {"Parameter": {"Value": "ami-0abc0abc0abc0abc0"}}
     values = dict(prefix="vams-t-edh", region="us-east-1", partition="aws", account="123456789012",
                   subnet_id="subnet-1", security_group_id="sg-1", instance_profile_name="prof",
-                  cluster_id="edh-test", ib=ib, ec2=ec2, ssm=ssm)
+                  cluster_id="edh-test", ib=ib, ec2=ec2)
     values.update(overrides)
-    return ib_mod.ImageBuilderContext(**values)
+    context = ib_mod.ImageBuilderContext(**values)
+    # The parent image parameter is read through common.ssmParameters; its answer goes behind that lookup.
+    context.parameter_store = install_parent_parameters(parent_parameters())
+    return context
 
 
 @pytest.mark.unit
@@ -130,10 +137,10 @@ class TestComponentDataSubstitution:
                 DEPLOYMENT)
 
     def test_an_undeclared_placeholder_is_refused(self):
-        with pytest.raises(ib_mod.ComponentDocumentError, match=r"unresolved placeholder"):
+        with pytest.raises(ib_mod.ComponentDocumentError, match=f"^{ib_mod.COMPONENT_PLACEHOLDER_UNRESOLVED}$"):
             ib_mod.substitute_component_data(
                 "schemaVersion: 1.0\n# ${ASSET_typo}\n", "vams-artefacts", ASSET_RECIPE, DEPLOYMENT)
-        with pytest.raises(ib_mod.ComponentDocumentError, match=r"unresolved placeholder"):
+        with pytest.raises(ib_mod.ComponentDocumentError, match=f"^{ib_mod.COMPONENT_PLACEHOLDER_UNRESOLVED}$"):
             ib_mod.substitute_component_data(
                 "schemaVersion: 1.0\n# ${PARAM_missing}\n", "vams-artefacts", ASSET_RECIPE, DEPLOYMENT)
 
@@ -144,10 +151,14 @@ class TestComponentDataSubstitution:
             out = ib_mod.substitute_component_data("v=${PARAM_a}", "", recipe, DEPLOYMENT)
             assert out == "v=${PARAM_b}"
 
-    def test_malformed_asset_and_parameter_tokens_are_refused(self):
+    def test_malformed_asset_and_parameter_tokens_are_refused(self, monkeypatch):
         for token in ["${ASSET_}", "${ASSET_vamscli%/}", "${ASSET_a.b}", "${PARAM_key }"]:
-            with pytest.raises(ib_mod.ComponentDocumentError, match=re.escape(token)):
+            log = MagicMock()
+            monkeypatch.setattr(ib_mod, "logger", log)
+            with pytest.raises(ib_mod.ComponentDocumentError) as err:
                 ib_mod.substitute_component_data(f"x={token}", "vams-artefacts", ASSET_RECIPE, DEPLOYMENT)
+            assert str(err.value) == ib_mod.COMPONENT_PLACEHOLDER_UNRESOLVED
+            assert token in " ".join(str(call.args[0]) for call in log.warning.call_args_list)
         # ${base} expansions remain untouched
         assert ib_mod.substitute_component_data("x=${base}t64", "", RECIPE, DEPLOYMENT) == "x=${base}t64"
 
@@ -213,17 +224,26 @@ class TestDeploymentPlaceholders:
         ("${DEPLOY_SessionSecretPrefix}", DEPLOYMENT),
         ("${DEPLOY_}", DEPLOYMENT),
     ])
-    def test_a_key_outside_the_set_or_without_a_value_is_unresolved(self, token, deployment):
-        with pytest.raises(ib_mod.ComponentDocumentError, match=re.escape(
-                f"unresolved placeholder(s) in component document: {token}")):
+    def test_a_key_outside_the_set_or_without_a_value_is_unresolved(self, token, deployment, monkeypatch):
+        log = MagicMock()
+        monkeypatch.setattr(ib_mod, "logger", log)
+        with pytest.raises(ib_mod.ComponentDocumentError) as err:
             ib_mod.substitute_component_data(f"schemaVersion: 1.0\n# {token}\n", "", RECIPE, deployment)
+        # The refusal is a fixed text; the token it could not resolve is logged, not returned.
+        assert str(err.value) == ib_mod.COMPONENT_PLACEHOLDER_UNRESOLVED
+        assert token in " ".join(str(call.args[0]) for call in log.warning.call_args_list)
 
     @pytest.mark.parametrize("value", ["team-a/edh-session", 'team-a/"$(id)/', "team a/", "team-a/\n"])
-    def test_a_value_not_of_the_keys_form_is_refused(self, value):
-        with pytest.raises(ib_mod.ComponentDocumentError, match=re.escape(
-                "deployment value(s) not in the expected form for: ${DEPLOY_sessionSecretPrefix}")):
+    def test_a_value_not_of_the_keys_form_is_refused(self, value, monkeypatch):
+        log = MagicMock()
+        monkeypatch.setattr(ib_mod, "logger", log)
+        with pytest.raises(ib_mod.ComponentDocumentError) as err:
             ib_mod.substitute_component_data(
                 "schemaVersion: 1.0\n# ${DEPLOY_sessionSecretPrefix}\n", "", RECIPE, {"sessionSecretPrefix": value})
+        assert str(err.value) == ib_mod.COMPONENT_DEPLOYMENT_VALUE_MALFORMED
+        assert "${DEPLOY_sessionSecretPrefix}" not in str(err.value)
+        assert "${DEPLOY_sessionSecretPrefix}" in " ".join(
+            str(call.args[0]) for call in log.warning.call_args_list)
 
     @pytest.mark.parametrize("extra,refused", [(0, False), (1, True)])
     def test_the_length_limit_counts_the_deployment_value(self, extra, refused):
@@ -258,19 +278,19 @@ class TestContextFromEnv:
     def test_the_artefacts_bucket_is_optional_and_read_from_the_environment(self, monkeypatch):
         _set_build_environment(monkeypatch)
         monkeypatch.delenv("EDH_AMI_BUILD_ARTEFACTS_BUCKET", raising=False)
-        ctx_empty = ib_mod.context_from_env(ib=MagicMock(), ec2=MagicMock(), ssm=MagicMock())
+        ctx_empty = ib_mod.context_from_env(ib=MagicMock(), ec2=MagicMock())
         assert ctx_empty.artefacts_bucket == ""
         monkeypatch.setenv("EDH_AMI_BUILD_ARTEFACTS_BUCKET", "vams-artefacts")
-        ctx_set = ib_mod.context_from_env(ib=MagicMock(), ec2=MagicMock(), ssm=MagicMock())
+        ctx_set = ib_mod.context_from_env(ib=MagicMock(), ec2=MagicMock())
         assert ctx_set.artefacts_bucket == "vams-artefacts"
 
     def test_the_deployment_values_are_read_from_the_environment(self, monkeypatch):
         _set_build_environment(monkeypatch)
         monkeypatch.delenv("EDH_SESSION_SECRET_PREFIX", raising=False)
-        unset = ib_mod.context_from_env(ib=MagicMock(), ec2=MagicMock(), ssm=MagicMock())
+        unset = ib_mod.context_from_env(ib=MagicMock(), ec2=MagicMock())
         assert unset.deployment_parameters == {"sessionSecretPrefix": ""}
         monkeypatch.setenv("EDH_SESSION_SECRET_PREFIX", "team-a/edh-session/")
-        assert ib_mod.context_from_env(ib=MagicMock(), ec2=MagicMock(), ssm=MagicMock()).deployment_parameters == (
+        assert ib_mod.context_from_env(ib=MagicMock(), ec2=MagicMock()).deployment_parameters == (
             {"sessionSecretPrefix": "team-a/edh-session/"})
         assert ib_mod.deployment_parameters_from_env() == {"sessionSecretPrefix": "team-a/edh-session/"}
 
@@ -283,12 +303,14 @@ class TestContextFromEnv:
             built.append((name, config))
             return MagicMock(name=name)
         monkeypatch.setattr(ib_mod.boto3, "client", client)
-        ec2, ssm = MagicMock(), MagicMock()
+        ec2 = MagicMock()
 
-        c = ib_mod.context_from_env(ib=MagicMock(), ec2=ec2, ssm=ssm)
+        c = ib_mod.context_from_env(ib=MagicMock(), ec2=ec2)
 
-        assert [name for name, _ in built] == ["ec2", "ssm"]
-        assert c.lookup_ec2 is not ec2 and c.lookup_ssm is not ssm
+        # The parent image parameter is read through common.ssmParameters, so no SSM client is built.
+        assert [name for name, _ in built] == ["ec2"]
+        assert c.lookup_ec2 is not ec2
+        assert not hasattr(c, "ssm") and not hasattr(c, "lookup_ssm")
         for _, config in built:
             assert (config.connect_timeout, config.read_timeout) == (2, 3)
             # Two attempts in all; botocore reads max_attempts as retries after the first.
@@ -296,12 +318,11 @@ class TestContextFromEnv:
 
     def test_given_lookup_clients_are_used_and_a_bare_context_has_none(self, monkeypatch):
         _set_build_environment(monkeypatch)
-        lookup_ec2, lookup_ssm = MagicMock(), MagicMock()
-        c = ib_mod.context_from_env(ib=MagicMock(), ec2=MagicMock(), ssm=MagicMock(),
-                                    lookup_ec2=lookup_ec2, lookup_ssm=lookup_ssm)
-        assert c.lookup_ec2 is lookup_ec2 and c.lookup_ssm is lookup_ssm
+        lookup_ec2 = MagicMock()
+        c = ib_mod.context_from_env(ib=MagicMock(), ec2=MagicMock(), lookup_ec2=lookup_ec2)
+        assert c.lookup_ec2 is lookup_ec2
         bare = ctx()
-        assert bare.lookup_ec2 is None and bare.lookup_ssm is None
+        assert bare.lookup_ec2 is None
 
 
 @pytest.mark.unit
@@ -395,7 +416,7 @@ class TestParentResolution:
     def test_an_ssm_parameter_is_read(self):
         c = ctx()
         assert ib_mod.resolve_parent_image("ssm:/aws/service/x", ctx=c, edh_client=None, kind="vdi") == "ami-0abc0abc0abc0abc0"
-        c.ssm.get_parameter.assert_called_once_with(Name="/aws/service/x")
+        c.parameter_store.get_parameter.assert_called_once_with(Name="/aws/service/x")
 
     def test_an_edh_stack_is_looked_up_by_name_in_the_kind_catalog(self):
         edh = MagicMock()
@@ -404,6 +425,41 @@ class TestParentResolution:
         edh.list_software_stacks.assert_called_once_with("dcv")
         with pytest.raises(ib_mod.ParentImageUnavailable):
             ib_mod.resolve_parent_image("edhStack:Missing", ctx=ctx(), edh_client=edh, kind="simulation")
+
+
+@pytest.mark.unit
+class TestParentResolutionRefusalsNameNoInput:
+    """A parent that cannot be resolved is refused with a fixed text; the name it was given and the AWS
+    error code go to the log only."""
+
+    def _refusal_and_log(self, monkeypatch, parent, *, c=None, edh=None):
+        log = MagicMock()
+        monkeypatch.setattr(ib_mod, "logger", log)
+        with pytest.raises(ib_mod.ParentImageUnavailable) as err:
+            ib_mod.resolve_parent_image(parent, ctx=c or ctx(), edh_client=edh, kind="vdi")
+        return str(err.value), " ".join(str(call.args[0]) for call in log.warning.call_args_list)
+
+    def test_an_unreadable_ssm_parameter(self, monkeypatch):
+        c = ctx()
+        c.parameter_store.get_parameter.side_effect = _client_error("ParameterNotFound")
+        refusal, logged = self._refusal_and_log(monkeypatch, "ssm:/team/parent-ami", c=c)
+        assert refusal == ib_mod.PARENT_SSM_PARAMETER_UNREADABLE
+        assert "/team/parent-ami" not in refusal and "ParameterNotFound" not in refusal
+        assert "/team/parent-ami" in logged and "ParameterNotFound" in logged
+
+    def test_an_edh_stack_edh_does_not_list(self, monkeypatch):
+        edh = MagicMock()
+        edh.list_software_stacks.return_value = []
+        refusal, logged = self._refusal_and_log(monkeypatch, "edhStack:Team Stack", edh=edh)
+        assert refusal == ib_mod.PARENT_EDH_STACK_NOT_LISTED
+        assert "Team Stack" not in refusal
+        assert "Team Stack" in logged
+
+    def test_an_unsupported_reference(self, monkeypatch):
+        refusal, logged = self._refusal_and_log(monkeypatch, "other:team-parent")
+        assert refusal == ib_mod.PARENT_REFERENCE_UNSUPPORTED
+        assert "team-parent" not in refusal
+        assert "team-parent" in logged
 
 
 @pytest.mark.unit
@@ -510,7 +566,7 @@ class TestMaterialize:
         recipe = {**ASSET_RECIPE, "components": [
             {"name": "first", "data": "schemaVersion: 1.0"},
             {"name": "second", "data": "schemaVersion: 1.0\n# ${PARAM_missing}\n"}]}
-        with pytest.raises(ib_mod.ComponentDocumentError, match="PARAM_missing"):
+        with pytest.raises(ib_mod.ComponentDocumentError, match=f"^{ib_mod.COMPONENT_PLACEHOLDER_UNRESOLVED}$"):
             ib_mod.materialize(c, recipe, "ami-0abc0abc0abc0abc0")
         c.ib.create_component.assert_not_called()
 
@@ -570,11 +626,60 @@ class TestImagesAndCleanup:
         c.ib.get_image.return_value = {"image": {"state": {"status": "FAILED", "reason": "boom"}}}
         assert ib_mod.describe_image(c, "arn:img/1") == {"status": "FAILED", "reason": "boom", "amiId": None, "snapshotIds": []}
 
-    def test_deregister_tolerates_already_gone(self):
+    def test_deregister_deletes_the_snapshots_in_the_same_call(self):
+        # One DeregisterImage call removes the snapshots; no snapshot is deleted on its own.
+        c = ctx()
+        c.ec2.deregister_image.return_value = {"Return": True, "DeleteSnapshotResults": [
+            {"SnapshotId": "snap-1", "ReturnCode": "success"}]}
+        ib_mod.deregister_ami(c, "ami-1", ["snap-1"])
+        c.ec2.deregister_image.assert_called_once_with(ImageId="ami-1", DeleteAssociatedSnapshots=True)
+        c.ec2.delete_snapshot.assert_not_called()
+
+    @pytest.mark.parametrize("code", ["internal-error", "client-error", "missing-permissions"])
+    def test_a_snapshot_deregistration_left_is_deleted_on_its_own_and_a_shared_one_is_kept(self, code):
+        c = ctx()
+        c.ec2.deregister_image.return_value = {"Return": True, "DeleteSnapshotResults": [
+            {"SnapshotId": "snap-1", "ReturnCode": code},
+            {"SnapshotId": "snap-2", "ReturnCode": "skipped"},
+            {"SnapshotId": "snap-3", "ReturnCode": "success"}]}
+        ib_mod.deregister_ami(c, "ami-1", ["snap-1", "snap-2", "snap-3"])
+        assert [call.kwargs for call in c.ec2.delete_snapshot.call_args_list] == [{"SnapshotId": "snap-1"}]
+
+    def test_the_recorded_snapshots_of_an_ami_already_gone_are_deleted(self):
+        # An AMI deregistered without its snapshots leaves them; the build row's ids still name them.
         c = ctx()
         c.ec2.deregister_image.side_effect = _client_error("InvalidAMIID.NotFound")
-        c.ec2.delete_snapshot.side_effect = _client_error("InvalidSnapshot.NotFound")
-        ib_mod.deregister_ami(c, "ami-1", ["snap-1"])
+        ib_mod.deregister_ami(c, "ami-1", ["snap-1", "snap-2"])
+        assert [call.kwargs for call in c.ec2.delete_snapshot.call_args_list] == [
+            {"SnapshotId": "snap-1"}, {"SnapshotId": "snap-2"}]
+
+    def test_a_snapshot_already_gone_is_done_and_another_failure_is_logged_not_raised(self, monkeypatch):
+        c = ctx()
+        c.ec2.deregister_image.side_effect = _client_error("InvalidAMIID.NotFound")
+        c.ec2.delete_snapshot.side_effect = [_client_error("InvalidSnapshot.NotFound"),
+                                             _client_error("InvalidSnapshot.InUse"), RuntimeError("timeout")]
+        errors = []
+        monkeypatch.setattr(ib_mod.logger, "error", lambda message, *a, **k: errors.append(message))
+        ib_mod.deregister_ami(c, "ami-1", ["snap-1", "snap-2", "snap-3"])
+        assert c.ec2.delete_snapshot.call_count == 3
+        assert len(errors) == 2
+        assert "snap-2" in errors[0] and "InvalidSnapshot.InUse" in errors[0]
+        assert "snap-3" in errors[1] and "RuntimeError" in errors[1]
+        assert not any("snap-1" in e for e in errors)
+
+    def test_deregister_raises_an_error_other_than_not_found(self):
+        c = ctx()
+        c.ec2.deregister_image.side_effect = _client_error("UnauthorizedOperation")
+        with pytest.raises(ClientError):
+            ib_mod.deregister_ami(c, "ami-1", ["snap-1"])
+        c.ec2.delete_snapshot.assert_not_called()
+
+    def test_tag_ami_tags_the_ami_only(self):
+        # Image Builder tags the snapshots from the distribution configuration.
+        c = ctx()
+        ib_mod.tag_ami(c, "ami-1", {"vams:deployment": "vams-t1-edh"})
+        c.ec2.create_tags.assert_called_once_with(
+            Resources=["ami-1"], Tags=[{"Key": "vams:deployment", "Value": "vams-t1-edh"}])
 
     def test_the_instances_using_an_ami_are_listed_across_pages_sorted_and_once_each(self):
         c = ctx()
@@ -621,3 +726,76 @@ class TestImagesAndCleanup:
         warnings = ib_mod.delete_recipe_resources(c, {"componentArns": [managed, referenced, own]})
         assert [call.kwargs["componentBuildVersionArn"] for call in c.ib.delete_component.call_args_list] == [own]
         assert warnings == []
+
+
+@pytest.mark.unit
+class TestTheParentImageParameterRead:
+    """An ssm: parent is read through common.ssmParameters: one bounded read, repeated on a Parameter Store that
+    cannot be reached in time only while the caller's wait lasts."""
+
+    def _wait_on(self, monkeypatch):
+        clock = lookup_clock()
+        sleeps = []
+
+        def sleep(seconds):
+            sleeps.append(seconds)
+            clock.sleep(seconds)
+        monkeypatch.setattr(ib_mod, "_monotonic", clock.monotonic)
+        monkeypatch.setattr(ib_mod, "_sleep", sleep)
+        return clock, sleeps
+
+    def test_the_read_goes_through_the_shared_lookup_and_the_context_holds_no_ssm_client(self):
+        assert reads_through_the_shared_lookup(ib_mod), "the parent image is read on a client of its own"
+        names = {field.name for field in dataclasses.fields(ib_mod.ImageBuilderContext)}
+        assert "ssm" not in names and "lookup_ssm" not in names
+        c = ctx()
+        assert ib_mod.resolve_parent_image("ssm:/aws/service/x", ctx=c, edh_client=None, kind="vdi") == (
+            "ami-0abc0abc0abc0abc0")
+        c.parameter_store.get_parameter.assert_called_once_with(Name="/aws/service/x")
+
+    def test_without_a_wait_a_throttled_read_is_refused_within_the_budget(self, monkeypatch):
+        c = ctx()
+        serve_parameters(monkeypatch, fault=always(throttled))
+        clock, sleeps = self._wait_on(monkeypatch)
+        started = clock.now
+        with pytest.raises(ib_mod.ParentImageUnavailable) as err:
+            ib_mod.resolve_parent_image("ssm:/aws/service/x", ctx=c, edh_client=None, kind="vdi")
+        helper = shared_lookup()
+        assert str(err.value) == ib_mod.PARENT_SSM_PARAMETER_UNREADABLE
+        assert clock.now - started <= helper.PARAMETER_READ_BUDGET_SECONDS + helper.READ_RETRY_MAX_SLEEP_SECONDS
+        assert sleeps == []
+
+    def test_a_wait_rides_out_a_short_throttle(self, monkeypatch):
+        clock = lookup_clock()
+        recover_at = clock.now + 12
+
+        def fault(name):
+            if clock.now < recover_at:
+                raise throttled()
+        parameters = serve_parameters(monkeypatch, values={"/aws/service/x": "ami-0fedcba9876543210"}, fault=fault)
+        _, sleeps = self._wait_on(monkeypatch)
+        assert ib_mod.read_parent_parameter("/aws/service/x", transient_wait_seconds=30) == "ami-0fedcba9876543210"
+        assert sleeps and set(sleeps) == {ib_mod.PARENT_IMAGE_READ_RETRY_PAUSE_SECONDS}
+        assert parameters.calls, "control: the parameter was asked for"
+
+    def test_a_wait_ends_when_parameter_store_does_not_recover(self, monkeypatch):
+        c = ctx()
+        serve_parameters(monkeypatch, fault=always(throttled))
+        clock, sleeps = self._wait_on(monkeypatch)
+        started = clock.now
+        with pytest.raises(ib_mod.ParentImageUnavailable):
+            ib_mod.resolve_parent_image("ssm:/aws/service/x", ctx=c, edh_client=None, kind="vdi",
+                                        transient_wait_seconds=30)
+        helper = shared_lookup()
+        assert clock.now - started <= 30 + helper.PARAMETER_READ_BUDGET_SECONDS + helper.READ_RETRY_MAX_SLEEP_SECONDS
+        assert sum(sleeps) <= 30
+
+    def test_a_refusal_that_is_not_transient_is_not_waited_on(self, monkeypatch):
+        c = ctx()
+        parameters = serve_parameters(monkeypatch, fault=always(lambda: _client_error("AccessDeniedException")))
+        _, sleeps = self._wait_on(monkeypatch)
+        with pytest.raises(ib_mod.ParentImageUnavailable) as err:
+            ib_mod.resolve_parent_image("ssm:/team/parent-ami", ctx=c, edh_client=None, kind="vdi",
+                                        transient_wait_seconds=30)
+        assert str(err.value) == ib_mod.PARENT_SSM_PARAMETER_UNREADABLE
+        assert sleeps == [] and parameters.calls == ["/team/parent-ami"]

@@ -59,34 +59,9 @@ export async function gotoOrchestration(
     await page.waitForLoadState("networkidle").catch(() => undefined);
 }
 
-/**
- * The deployment's feature list, read from the app's own cached config (localStorage
- * `vams_cache_config`) — what the running application itself reads. Not `/api/secure-config` through
- * `page.request`: that carries no bearer token, answers 401, and every feature then reads as disabled.
- * The entry is written after the app boots, later than `page.goto` resolving, so it is polled to a
- * short deadline; an empty list after the deadline is returned as such.
- */
+/** The deployment's feature list: the same reader as `featureSwitches`, under its older name. */
 export async function cachedFeaturesEnabled(page: Page): Promise<string[]> {
-    if (!page.url().startsWith("http")) {
-        await page.goto("/", { waitUntil: "domcontentloaded" });
-    }
-    const deadline = Date.now() + 20_000;
-    for (;;) {
-        const features = await page.evaluate(() => {
-            try {
-                const raw = localStorage.getItem("vams_cache_config");
-                if (!raw) return null;
-                const parsed = JSON.parse(raw);
-                const config = parsed?.value ?? parsed ?? {};
-                return (config.featuresEnabled ?? null) as string[] | null;
-            } catch {
-                return null;
-            }
-        });
-        if (features && features.length) return features;
-        if (Date.now() > deadline) return features ?? [];
-        await page.waitForTimeout(1000);
-    }
+    return featureSwitches(page);
 }
 
 /**
@@ -99,6 +74,123 @@ export async function firstCardId(page: Page): Promise<string | null> {
     const label = (await actions.getAttribute("aria-label")) || "";
     const m = label.match(/Actions for\s+(.+)$/i);
     return m ? m[1].trim() : null;
+}
+
+/**
+ * The tooltip of the "System" badge a system pipeline or workflow card carries (PipelinesPage /
+ * WorkflowsPage). A system record is read-only except `enabled`: its menu offers View instead of
+ * Edit, and Archive stays listed but disabled with its reason.
+ */
+export const SYSTEM_RECORD_BADGE_TITLE = "Shipped with the deployment; read-only except Enabled";
+
+/** One card of a pipeline or workflow list: the name its "Actions for" button carries, and whether
+ * it is a system record. */
+export interface CardSummary {
+    name: string;
+    system: boolean;
+}
+
+/** The cards the list shows (its first page), in order, each marked system or not by its badge. */
+export async function cardSummaries(page: Page): Promise<CardSummary[]> {
+    const actions = page.getByRole("button", { name: /Actions for/i });
+    const cards: CardSummary[] = [];
+    for (const action of await actions.all()) {
+        const label = (await action.getAttribute("aria-label")) || "";
+        const m = label.match(/Actions for\s+(.+)$/i);
+        if (!m) continue;
+        const card = action.locator("xpath=ancestor::div[contains(@class,'orch-outline')][1]");
+        const system = (await card.locator(`[title="${SYSTEM_RECORD_BADGE_TITLE}"]`).count()) > 0;
+        cards.push({ name: m[1].trim(), system });
+    }
+    return cards;
+}
+
+/**
+ * The name of the first card that is (or is not) a system record, or null when the list has none.
+ * A spec about Edit or Archive picks an ordinary card; a system record offers neither.
+ */
+export async function firstCardName(
+    page: Page,
+    { system }: { system: boolean }
+): Promise<string | null> {
+    return (await cardSummaries(page)).find((card) => card.system === system)?.name ?? null;
+}
+
+/** One API route the signed-in role may call: the shape `GET /auth/routes/api/allowed` answers. */
+export interface AllowedApiRoute {
+    path: string;
+    methods: string[];
+}
+
+/**
+ * The API routes the signed-in role may call, from `GET /auth/routes/api/allowed` — the same list the
+ * app's own permission check (`useAllowedRoutes`) reads to show or hide an action, so a spec expects
+ * an action exactly when the API allows it to this role. Null without an API context or when the call
+ * fails.
+ */
+export async function allowedApiRoutes(page: Page): Promise<AllowedApiRoute[] | null> {
+    const ctx = await apiContext(page);
+    if (!ctx) return null;
+    const response = await page.request.get(`${ctx.base}/auth/routes/api/allowed`, {
+        headers: { Authorization: `Bearer ${ctx.token}` },
+    });
+    if (!response.ok()) return null;
+    const body = await response.json().catch(() => null);
+    const routes = (body?.message ?? body)?.routes;
+    return Array.isArray(routes) ? (routes as AllowedApiRoute[]) : null;
+}
+
+/**
+ * Whether `routes` allows `method` on `pathTemplate`, matched as the app matches them
+ * (`useAllowedRoutes.pathsMatch`): segment by segment, a `{param}` in a granted route matching any
+ * segment, and a `{param}` in the queried template matching only a granted `{param}`.
+ */
+export function routeAllowed(
+    routes: AllowedApiRoute[],
+    method: string,
+    pathTemplate: string
+): boolean {
+    const wanted = pathTemplate.split("/");
+    return routes.some((route) => {
+        if (!route.methods.map((m) => m.toUpperCase()).includes(method.toUpperCase())) return false;
+        const granted = route.path.split("/");
+        return (
+            granted.length === wanted.length &&
+            granted.every(
+                (segment, i) =>
+                    (segment.startsWith("{") && segment.endsWith("}")) || segment === wanted[i]
+            )
+        );
+    });
+}
+
+/** The heading of the panel the app renders instead of a page the signed-in role may not open. */
+export const NO_ACCESS_HEADING = "You do not have access to this page";
+
+/**
+ * Load `route` (a `/#/...` hash route) as a new document, so the app reads the route at start.
+ *
+ * Changing only the hash of a page whose app is still starting — `cachedFeaturesEnabled`,
+ * `featuresEnabled` and `apiContext` load `/` first when the page has no URL yet — can leave it on
+ * Home with the new hash in the address bar: the hash change lands while the app shell is mounting
+ * and the router never renders it (seen on most attempts on a test deployment, D135). Loading
+ * `about:blank` first makes the route a fresh load, as `openViewerFile` does for the file route.
+ */
+export async function gotoFresh(page: Page, route: string): Promise<void> {
+    await page.goto("about:blank");
+    await page.goto(route, { waitUntil: "domcontentloaded" });
+}
+
+/**
+ * Wait until a page shows its heading or the app's "no access" panel, and say which: true when the
+ * role may open the page. A spec skips with the reason on false rather than waiting for a heading the
+ * role never sees.
+ */
+export async function pageAllowed(page: Page, heading: RegExp | string): Promise<boolean> {
+    const shown = page.getByRole("heading", { name: heading }).first();
+    const denied = page.getByText(NO_ACCESS_HEADING, { exact: true }).first();
+    await expect(shown.or(denied)).toBeVisible({ timeout: 30_000 });
+    return !(await denied.isVisible());
 }
 
 /**
@@ -167,6 +259,131 @@ export async function expectTableRendered(
 }
 
 // ---------------------------------------------------------------------------------------------
+// Search page
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The feature switches the app cached from /api/secure-config after login. Reading them from the
+ * app's own cache lets a spec assert what the deployment implies instead of assuming a fixture.
+ * `null` when nothing is cached yet; `[]` when the cache holds a config with no switches.
+ */
+export async function readFeaturesEnabled(page: Page): Promise<string[] | null> {
+    return page.evaluate(() => {
+        const raw = window.localStorage.getItem("vams_cache_config");
+        if (!raw) return null;
+        const config = JSON.parse(raw);
+        const value = config?.featuresEnabled;
+        if (Array.isArray(value)) return value.filter((v: unknown) => typeof v === "string");
+        if (typeof value === "string") {
+            return value
+                .split(",")
+                .map((v: string) => v.trim())
+                .filter(Boolean);
+        }
+        return [];
+    });
+}
+
+/**
+ * The search page's view switch in its title row: a Cloudscape SegmentedControl, so a `toolbar`
+ * named by its label holding one `aria-pressed` button per view. Exact, because the results'
+ * "Result view" toolbar contains the same word. Absent when only one view is available.
+ */
+export function searchViewSwitch(page: Page): Locator {
+    return page.getByRole("toolbar", { name: "Page view", exact: true });
+}
+
+/** One view's segment in the view switch, by its label (`Search`, or `/list$/i` for the asset list). */
+export function searchViewSegment(page: Page, name: string | RegExp): Locator {
+    return searchViewSwitch(page).getByRole("button", {
+        name,
+        ...(typeof name === "string" ? { exact: true } : {}),
+    });
+}
+
+/**
+ * The result-count badge beside the search page h1: "23 results", "1 result", or "9+ results" when
+ * the count is a minimum. Matches any count, with or without the "+", so an absence check catches
+ * both; assert what it says with `searchCountBadgeText`.
+ */
+export function searchCountBadge(page: Page): Locator {
+    return page.getByText(/^\d[\d,]*\+? results?$/);
+}
+
+/**
+ * The badge text for a search answer's total: the count, a "+" only when the route reports the
+ * total as a minimum (`hits.total.relation` "gte"), and "result" for exactly one. Anything else is
+ * an exact count and must read as one.
+ */
+export function searchCountBadgeText(total: { value: number; relation?: string }): string {
+    const minimum = total.relation === "gte";
+    const noun = total.value === 1 && !minimum ? "result" : "results";
+    return `${total.value.toLocaleString()}${minimum ? "+" : ""} ${noun}`;
+}
+
+/**
+ * The Search view's Search notice: a dismissible Alert above the results holding the rare
+ * natural-language warnings, one line each, in the page's own words. Absent for an answer without
+ * one (the two window-full codes are stated under the results instead), for a keyword answer, and
+ * once dismissed for the answer on screen. It is in the page, never a toast.
+ */
+export function searchNotice(page: Page): Locator {
+    return page.getByTestId("search-notice");
+}
+
+/**
+ * The search page h1, shared by every view: `<Assets> and Files`, or `<Assets> for <databaseId>` on
+ * a database route. Matched on its tail so a deployment's asset synonym does not matter.
+ */
+export function searchPageHeading(page: Page, databaseId?: string): Locator {
+    const tail = databaseId
+        ? ` for ${databaseId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`
+        : " and Files$";
+    return page.getByRole("heading", { level: 1, name: new RegExp(tail) });
+}
+
+/**
+ * Navigate to the search page — optionally database-locked and optionally straight to a view
+ * (`?tab=`) — and wait for its h1 and the active view's body. Waits on structure, never on data:
+ * the title row renders before the view's chunk loads, so the wait ends on the body's first
+ * searchbox (the Search view's query box, or the asset list table's filter).
+ */
+export async function gotoSearch(
+    page: Page,
+    options: { databaseId?: string; tab?: string } = {}
+): Promise<void> {
+    const path = options.databaseId ? `/#/databases/${options.databaseId}/assets/` : "/#/assets/";
+    const query = options.tab ? `?tab=${encodeURIComponent(options.tab)}` : "";
+    await page.goto(`${path}${query}`, { waitUntil: "domcontentloaded" });
+    await expect(searchPageHeading(page, options.databaseId)).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByRole("searchbox").first()).toBeVisible({ timeout: 60_000 });
+    await page.waitForLoadState("networkidle").catch(() => undefined);
+}
+
+/**
+ * Assert the active search view rendered rows or one of its empty states — the search table's
+ * "No matches", its idle natural-language state ("Describe what you are looking for"), or the asset
+ * list's "No assets to display." — never that specific data exists. `expectTableRendered`'s
+ * `/no .*found/i` matches none of them, which is why this exists.
+ */
+export async function expectSearchRendered(page: Page): Promise<number> {
+    const rows = tableRows(page);
+    await expect
+        .poll(
+            async () =>
+                (await rows.count()) > 0 ||
+                (await page.getByText(/No matches/).count()) > 0 ||
+                (await page
+                    .getByText("Describe what you are looking for", { exact: true })
+                    .count()) > 0 ||
+                (await page.getByText(/^No .+ to display\.$/).count()) > 0,
+            { timeout: 60_000 }
+        )
+        .toBe(true);
+    return rows.count();
+}
+
+// ---------------------------------------------------------------------------------------------
 // Responsive layout
 // ---------------------------------------------------------------------------------------------
 
@@ -227,6 +444,32 @@ export async function expectReachable(target: Locator, what: string): Promise<vo
     expect(box!.x + box!.width, `${what} ends right of the viewport`).toBeLessThanOrEqual(
         viewport!.width + 0.5
     );
+}
+
+/** The reason a permission-gated action shows while the allowed-routes check is still running. */
+const PERMISSIONS_CHECKING_REASON = "Checking your permissions.";
+
+/**
+ * The reason a Cloudscape Button gives for being disabled — the hidden text its `aria-describedby`
+ * names — or `""` when it gives none. A permission-gated action reads "Checking your permissions."
+ * while the page's allowed-routes check runs; this waits that out, so the answer is the role's:
+ * `""` when the API allows the action, the role's refusal (e.g. "Your role does not allow …")
+ * when it does not. The API still enforces every call; this only reads what the page shows.
+ */
+export async function actionDisabledReason(button: Locator): Promise<string> {
+    const read = () =>
+        button.evaluate((el) =>
+            (el.getAttribute("aria-describedby") ?? "")
+                .split(/\s+/)
+                .filter(Boolean)
+                .map((id) => document.getElementById(id)?.textContent?.trim() ?? "")
+                .join(" ")
+                .trim()
+        );
+    await expect
+        .poll(read, { message: "the permission check did not settle", timeout: 30_000 })
+        .not.toBe(PERMISSIONS_CHECKING_REASON);
+    return read();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -341,47 +584,84 @@ export async function openFileManager(
 }
 
 /**
- * Select a file in the File Manager tree by its asset-relative path, expanding folders on the way.
+ * Select a row of the File Manager tree by its asset-relative path, expanding folders on the way.
  * A file inside a folder is not visible until its folder is expanded, so walk the path segments and
- * click each one; passing "tileset/tileset.json" as a single label matches nothing. Pass
- * `modifiers: ["Control"]` to ADD the file to the current selection (multi-select).
+ * click each one; passing "tileset/tileset.json" as a single label matches nothing.
+ *
+ * The last segment is a FILE unless `leaf: "folder"` says otherwise (#2075). An asset can hold a file
+ * and a folder of one name, `/model.glb` beside `/model.glb/`, and a lookup by label alone picks the
+ * folder, which renders first. A folder offers no "Download File", so a spec that selects a file by
+ * its name timed out on such an asset. Every segment before the last is a folder to expand.
+ *
+ * Each segment is looked for inside the folder expanded just before it, so two rows that share a
+ * name at different depths (`/a.txt/` and `/deep/a.txt/`) stay tellable apart.
+ *
+ * Pass `modifiers: ["Control"]` to ADD the leaf to the current selection (multi-select).
  *
  * Clicking a folder's NAME only selects it (SELECT_ITEM); the tree expands a folder solely through
- * its caret (`.tree-item-caret`, TOGGLE_EXPANDED). So after selecting a folder, expand it through the
- * caret when its next segment is not yet visible. The visibility check comes first because a folder
+ * its caret (`.tree-item-caret`, TOGGLE_EXPANDED). So a folder on the way down is expanded through
+ * its caret when its children are not rendered yet. The presence check comes first because a folder
  * that is already expanded would collapse on a caret click.
  */
 export async function selectTreePath(
     page: Page,
     filename: string,
-    options: { modifiers?: Array<"Control" | "Shift"> } = {}
+    options: {
+        modifiers?: Array<"Control" | "Shift">;
+        /** What the last segment names. A path is a file unless the caller says it is a folder. */
+        leaf?: "file" | "folder";
+    } = {}
 ): Promise<void> {
     const segments = filename.split("/").filter(Boolean);
-    for (let index = 0; index < segments.length; index++) {
-        const segment = segments[index];
-        const node = treeNode(page, segment);
-        await expect(node, `${segment} is not listed in the file tree`).toBeVisible({
+    // The children of the folder the walk is inside; undefined is the whole tree.
+    let within: Locator | undefined;
+    for (const [index, segment] of segments.entries()) {
+        const isLeaf = index === segments.length - 1;
+        const file = treeNode(page, segment, "file", within);
+        const folder = treeNode(page, segment, "folder", within);
+        // Wait for the NAME to be rendered, whichever kind it is, before choosing: a look taken
+        // while the tree is still rendering could see the folder row and not yet the file beside it.
+        // `.first()` is here because a file and a folder of one name can both be listed, and an
+        // assertion on a locator with several matches is a strictness violation.
+        await expect(
+            file.or(folder).first(),
+            `${segment} is not listed in the file tree`
+        ).toBeVisible({
             timeout: 60_000,
         });
-        const isLeaf = index === segments.length - 1;
-        if (isLeaf && options.modifiers?.length) {
-            await node.scrollIntoViewIfNeeded().catch(() => undefined);
-            await node.click({ modifiers: options.modifiers, timeout: 8_000 });
-        } else {
-            await clickWhenActionable(node, `tree node "${segment}"`);
-        }
-        if (!isLeaf) {
-            const next = treeNode(page, segments[index + 1]);
-            // Let the selection settle; a folder may already be expanded (e.g. auto-expanded root).
-            await page.waitForTimeout(400);
-            if (!(await next.isVisible())) {
-                // `.tree-item-name` and `.tree-item-caret` are siblings in the row's `.tree-item-content`.
-                const caret = node.locator("xpath=..").locator(".tree-item-caret");
-                await clickWhenActionable(caret, `the expand caret of folder "${segment}"`);
+        // A path names a FILE unless the caller says its last segment is a folder, and every segment
+        // before the last is a folder to expand. A file is chosen over a folder of the same name; a
+        // name that is only a folder, such as the asset root, still resolves, as it did before.
+        const wantsFile = isLeaf && options.leaf !== "folder";
+        const node = wantsFile && (await file.count()) > 0 ? file : folder;
+        const row = node.locator("xpath=ancestor::*[contains(@class, 'tree-item-content')][1]");
+        if (isLeaf) {
+            if (options.modifiers?.length) {
+                await node.scrollIntoViewIfNeeded().catch(() => undefined);
+                await node.click({ modifiers: options.modifiers, timeout: 8_000 });
+            } else {
+                await clickWhenActionable(node, `tree node "${segment}"`);
             }
-            // Give the tree a moment to render the newly revealed children.
-            await page.waitForTimeout(1200);
+            continue;
         }
+        // The children of a folder are a sibling of its row, inside the folder's own `.tree-item`,
+        // and are RENDERED ONLY WHILE IT IS EXPANDED. So "is it expanded?" is asked by looking for
+        // its children container; an expanded folder would collapse on a caret click, so the caret
+        // is clicked only when the container is absent. Only that container is the next segment's
+        // scope: a deeper folder of the same name keeps its children in its own `.tree-item`.
+        const children = row.locator(
+            "xpath=following-sibling::*[contains(@class, 'tree-item-children')][1]"
+        );
+        if ((await children.count()) === 0) {
+            await clickWhenActionable(
+                row.locator(".tree-item-caret"),
+                `caret of folder "${segment}"`
+            );
+        }
+        await expect(children, `folder "${segment}" did not expand`).toHaveCount(1, {
+            timeout: 15_000,
+        });
+        within = children.first();
     }
 }
 
@@ -459,8 +739,8 @@ export function viewerSamples(): ViewerSamples | null {
 /**
  * A row in the asset File Manager's file tree, by name.
  *
- * Two facts make a plain `getByText(name, { exact: true })` wrong here, and both fail in ways that do
- * not look like selector problems:
+ * Four facts make a plain `getByText(name, { exact: true })` wrong here, and each fails in a way that
+ * does not look like a selector problem:
  *
  *  1. **The page mounts TWO trees.** The visible one is `.directory-tree` (rows `.tree-item-name`); a
  *     second, folder-only `.folder-tree-view` (rows `.folder-tree-item-name`) is mounted for the
@@ -470,16 +750,41 @@ export function viewerSamples(): ViewerSamples | null {
  *     0×0 at x=0,y=0, which is what `getBoundingClientRect` returns inside `display:none`.
  *  2. **A folder row's label includes its child count** — the node for `3DTiles` reads `3DTiles(2)`.
  *     So exact matching cannot find a folder in the visible tree at all, whatever the scope.
+ *  3. **A file and a folder can share a name** (#2075) — `/model.glb` beside `/model.glb/`. A lookup
+ *     by label alone finds both and takes the folder, which renders first. So `kind` says which is
+ *     meant, a file unless the caller names a folder, and the two are told apart by structure: only
+ *     a folder row carries a `.tree-item-caret`. The label cannot decide it, see 4.
+ *  4. **A FILE row can carry a bracketed suffix too** — its primary type, `model.glb(glTF)`. So the
+ *     optional suffix is anything in brackets, not only a count.
  *
- * Scoping to `.directory-tree` and allowing the optional `(n)` suffix handles files and folders alike.
+ * Scoping to `.directory-tree` and allowing the optional suffix handles all four. The row is matched
+ * on `.tree-item-content`, which holds exactly one row's caret, icon and name: an expanded folder
+ * renders its children inside its own `.tree-item`, so a name matched on that would also see every
+ * descendant's label. Pass `within` to look in the children of one folder alone, so rows that share
+ * a name at different depths stay tellable apart.
+ *
+ * Resolves to the row's `.tree-item-name`, so `locator("xpath=..")` is the row.
  */
-export function treeNode(page: Page, name: string): Locator {
+export function treeNode(
+    page: Page,
+    name: string,
+    kind: "file" | "folder" = "file",
+    within?: Locator
+): Locator {
     const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     // e2e test helper: the tree-node name is escaped with the standard metacharacter escape before
     // it is interpolated into the RegExp below.
-    return page
-        .locator(".directory-tree .tree-item-name")
-        .filter({ hasText: new RegExp(`^${escaped}(\\(\\d+\\))?$`) }) // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
+    const caret = page.locator(".tree-item-caret");
+    const byName = (within ?? page.locator(".directory-tree"))
+        .locator(".tree-item-content")
+        .filter({
+            has: page
+                .locator(".tree-item-name")
+                .filter({ hasText: new RegExp(`^\\s*${escaped}(\\([^)]*\\))?\\s*$`) }), // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
+        });
+    // A folder row carries a caret; a file row never does.
+    return (kind === "folder" ? byName.filter({ has: caret }) : byName.filter({ hasNot: caret }))
+        .locator(".tree-item-name")
         .first();
 }
 
@@ -584,6 +889,95 @@ export async function chooseSelectOption(
         await page.waitForTimeout(200);
     }
     await page.keyboard.press("Enter");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Unified search: keyword / natural-language mode
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * Which engines the deployment offers, from the cached feature switches — the same derivation the
+ * container makes (`searchMode.ts`): NOOPENSEARCH is the negative switch, VECTORSEARCH the positive
+ * one. Specs derive their expected controls from this rather than assuming a fixture.
+ */
+export type SearchModeCase = "both" | "nlp-only" | "keyword-only" | "none";
+
+export function searchModeCase(features: string[]): SearchModeCase {
+    const vector = features.includes("VECTORSEARCH");
+    const keyword = !features.includes("NOOPENSEARCH");
+    if (vector && keyword) return "both";
+    if (vector) return "nlp-only";
+    if (keyword) return "keyword-only";
+    return "none";
+}
+
+/**
+ * The keyword / natural-language switch. Cloudscape renders SegmentedControl as a `toolbar` named by
+ * its `label`, holding one `aria-pressed` button per option — so this is where the mode lives, not
+ * under a `group` or `radiogroup`. Absent when only OpenSearch is on.
+ */
+export function modeToolbar(page: Page): Locator {
+    return page.getByRole("toolbar", { name: "Search mode" });
+}
+
+/** The Search view's query box: an `Input type="search"`, so a `searchbox`, never a `textbox`. */
+export function searchQueryBox(page: Page): Locator {
+    return page.getByRole("searchbox").first();
+}
+
+/**
+ * The Search view's Search button, in the query band. Scoped there because the view switch in the
+ * title row has a `Search` segment, which is a button of the same name.
+ */
+export function searchSubmitButton(page: Page): Locator {
+    return page.locator(".search-query-band").getByRole("button", { name: "Search", exact: true });
+}
+
+/** Press the mode segment and wait for the placeholder to confirm the container switched. */
+export async function selectSearchMode(page: Page, mode: "keyword" | "nlp"): Promise<void> {
+    const name = mode === "nlp" ? "Natural language" : "Keyword";
+    await modeToolbar(page).getByRole("button", { name }).click();
+    await expect(searchQueryBox(page)).toHaveAttribute(
+        "placeholder",
+        mode === "nlp" ? /Describe what you are looking for/ : /Search by keywords/
+    );
+}
+
+/**
+ * WCAG contrast ratio of an element's text against its effective background, walking up the tree
+ * until an opaque background is found (Cloudscape leaves most containers transparent).
+ */
+export async function textContrastRatio(target: Locator): Promise<number> {
+    return target.evaluate((el) => {
+        const parse = (c: string): [number, number, number, number] => {
+            const m = c.match(/rgba?\(([^)]+)\)/);
+            if (!m) return [255, 255, 255, 1];
+            const p = m[1].split(",").map((v) => parseFloat(v.trim()));
+            return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1];
+        };
+        const lum = ([r, g, b]: number[]) => {
+            const f = (v: number) => {
+                const s = v / 255;
+                return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+            };
+            return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+        };
+        let node: HTMLElement | null = el as HTMLElement;
+        let bg: [number, number, number, number] = [255, 255, 255, 0];
+        while (node) {
+            const c = parse(getComputedStyle(node).backgroundColor);
+            if (c[3] > 0.99) {
+                bg = c;
+                break;
+            }
+            node = node.parentElement;
+        }
+        const fg = parse(getComputedStyle(el).color);
+        const l1 = lum(fg);
+        const l2 = lum(bg);
+        const [hi, lo] = l1 > l2 ? [l1, l2] : [l2, l1];
+        return (hi + 0.05) / (lo + 0.05);
+    });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1001,6 +1395,14 @@ export async function canvasStats(
     timeouts: CaptureTimeouts = {}
 ): Promise<CanvasStats> {
     const png = await captureCanvas(page, canvas, timeouts);
+    return await pngStats(page, png);
+}
+
+/**
+ * The same pixel statistics as `canvasStats`, for any PNG (an element screenshot of an `<img>`, say).
+ * The PNG is decoded in the page from bytes passed in, so nothing is fetched.
+ */
+export async function pngStats(page: Page, png: Buffer): Promise<CanvasStats> {
     return await page.evaluate(async (base64: string) => {
         const binary = atob(base64);
         const bytes = new Uint8Array(binary.length);
@@ -1148,9 +1550,9 @@ export async function expectNoNewCspViolations(
 /**
  * Records the host of every request the page, its frames and its workers make. `thirdParty()`
  * lists the hosts outside the deployment: anything but the app origin, the API host, Amazon S3,
- * Amazon Cognito and other `amazonaws.com` endpoints. That is how a viewer that reaches out to a
- * public CDN at run time (unpkg, jsDelivr) fails, which air-gapped and GovCloud deployments cannot
- * serve. `options.extraHosts` adds hosts a case legitimately reaches, and `E2E_EXTRA_HOSTS`
+ * Amazon Cognito and other AWS endpoints (`amazonaws.com`, `amazonaws.com.cn`, `amazonaws.eu`).
+ * That is how a viewer that reaches out to a public CDN at run time (unpkg, jsDelivr) fails, which
+ * air-gapped and GovCloud deployments cannot serve. `options.extraHosts` adds hosts a case legitimately reaches, and `E2E_EXTRA_HOSTS`
  * (comma-separated) adds a deployment's own custom domains.
  */
 export function watchRequestHosts(page: Page, options: { extraHosts?: string[] } = {}) {
@@ -1174,7 +1576,9 @@ export function watchRequestHosts(page: Page, options: { extraHosts?: string[] }
                 .map((host) => host.trim())
                 .filter(Boolean)
                 .forEach((host) => allowed.add(host));
-            const awsEndpoint = /(^|\.)(amazonaws\.com|amazonaws\.com\.cn|amazoncognito\.com)$/i;
+            // amazonaws.eu is the AWS European Sovereign Cloud partition (aws-eusc).
+            const awsEndpoint =
+                /(^|\.)(amazonaws\.com|amazonaws\.com\.cn|amazonaws\.eu|amazoncognito\.com)$/i;
             return [...hosts]
                 .filter((host) => !allowed.has(host) && !awsEndpoint.test(host.split(":")[0]))
                 .sort();
@@ -1269,26 +1673,9 @@ export async function openViewerFile(
     }
 }
 
-/** The deployment's feature list, read from the app's cached config (as security.spec.ts does). */
+/** The deployment's feature list: the same reader as `featureSwitches`, under its older name. */
 export async function featuresEnabled(page: Page): Promise<string[]> {
-    if (!page.url().startsWith("http")) {
-        await page.goto("/", { waitUntil: "domcontentloaded" });
-    }
-    const deadline = Date.now() + 20_000;
-    for (;;) {
-        const features = await page.evaluate(() => {
-            try {
-                const raw = localStorage.getItem("vams_cache_config");
-                const parsed = raw ? JSON.parse(raw) : null;
-                return ((parsed?.value ?? parsed ?? {}).featuresEnabled ?? null) as string[] | null;
-            } catch {
-                return null;
-            }
-        });
-        if (features && features.length) return features;
-        if (Date.now() > deadline) return features ?? [];
-        await page.waitForTimeout(1000);
-    }
+    return featureSwitches(page);
 }
 
 /** The entries of `required` (one feature or a list) that `features` lacks. */
@@ -1349,6 +1736,77 @@ export async function pickViewerIfAsked(
     const option = select ?? new RegExp(escapeRegExp(expected)); // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp
     if (asked) await chooseViewer(page, option);
     await expectViewerSelected(page, expected);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Top-bar profile menu (the user's own pages from the navigation registry, then Sign out)
+// ---------------------------------------------------------------------------------------------
+
+/** The signed-in user's name as the top bar shows it (the `user` entry the auth flow stores). */
+export async function profileMenuName(page: Page): Promise<string | null> {
+    return page.evaluate(() => {
+        try {
+            const user = JSON.parse(localStorage.getItem("user") ?? "null");
+            return typeof user?.username === "string" && user.username ? user.username : null;
+        } catch {
+            return null;
+        }
+    });
+}
+
+/**
+ * The profile menu's trigger in the top bar: the button named with the user's name, or "Profile
+ * menu" when the top bar has no name to show. Settings never collapses. At phone widths (320-390
+ * px) the trigger stays in the top bar as the user icon; only at about 280 px does TopNavigation
+ * move it into the "More" overflow menu, so use `openProfileMenu` to reach it at any width.
+ */
+export async function profileMenuTrigger(page: Page): Promise<Locator> {
+    const name = await profileMenuName(page);
+    return page
+        .locator("#headerWrapper")
+        .getByRole("button", { name: name ?? "Profile menu", exact: true });
+}
+
+/**
+ * Open the profile menu by keyboard (focus, then Enter) and return how it was reached: `menu` when
+ * the trigger is in the top bar (including the user icon at phone widths), `overflow` when
+ * TopNavigation collapsed it into "More" (about 280 px and below), where the user's entry opens a
+ * submenu view. Page links are `a[href="#/..."]` in both.
+ */
+export async function openProfileMenu(page: Page): Promise<"menu" | "overflow"> {
+    const header = page.locator("#headerWrapper");
+    const trigger = await profileMenuTrigger(page);
+    if (await trigger.isVisible()) {
+        await trigger.focus();
+        await page.keyboard.press("Enter");
+        return "menu";
+    }
+    const more = header.getByRole("button", { name: "More", exact: true });
+    await expect(
+        more,
+        "neither the profile menu nor the More menu is in the top bar"
+    ).toBeVisible();
+    await more.focus();
+    await page.keyboard.press("Enter");
+    const name = await profileMenuName(page);
+    const entry = page.getByRole("button", { name: name ?? "Profile menu", exact: true }).last();
+    await expect(entry, "the profile entry of the More menu").toBeVisible();
+    await entry.focus();
+    await page.keyboard.press("Enter");
+    return "overflow";
+}
+
+/** A page link in the open profile menu, by its href (for example `#/auth/api-keys/?mode=user`). */
+export function profileMenuLink(page: Page, href: string): Locator {
+    return page.locator(`a[href="${href}"]`).filter({ visible: true });
+}
+
+/**
+ * The side navigation: the `nav` landmark holding the app's hash-route links. The top bar's links
+ * are outside any `nav`, and the phone toolbar's `nav` holds no links.
+ */
+export function sideNavigation(page: Page): Locator {
+    return page.locator("nav").filter({ has: page.locator('a[href^="#/"]') });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1479,4 +1937,64 @@ export async function expectSuperSplatRendered(
         `${what}: the SuperSplat canvas matches the empty editor`
     ).toBeGreaterThanOrEqual(minChangedFraction);
     return { splats, changedFraction };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Feature switches and a second signed-in user
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The deployment's feature switches (`featuresEnabled`, a list or a comma-separated string), read
+ * from the app's own cached config (localStorage `vams_cache_config`): what the running application
+ * itself reads. Not `/api/secure-config` through `page.request`: that carries no bearer token,
+ * answers 401, and every feature then reads as disabled. The entry is written after the app boots,
+ * later than `page.goto` resolving, so it is polled to a short deadline while it is absent or
+ * empty; an empty list after the deadline is returned as such. The harness's one reader of the
+ * cached switches (`cachedFeaturesEnabled` and `featuresEnabled` call it).
+ */
+export async function featureSwitches(page: Page): Promise<string[]> {
+    if (!page.url().startsWith("http")) {
+        await page.goto("/", { waitUntil: "domcontentloaded" });
+    }
+    const deadline = Date.now() + 20_000;
+    for (;;) {
+        const switches = await page.evaluate(() => {
+            try {
+                const raw = localStorage.getItem("vams_cache_config");
+                const parsed = raw ? JSON.parse(raw) : null;
+                const config = parsed?.value ?? parsed ?? {};
+                const value = config.featuresEnabled;
+                if (Array.isArray(value))
+                    return value.filter((v: unknown) => typeof v === "string");
+                if (typeof value === "string")
+                    return value
+                        .split(",")
+                        .map((v) => v.trim())
+                        .filter(Boolean);
+                return null;
+            } catch {
+                return null;
+            }
+        });
+        if (switches && switches.length) return switches;
+        if (Date.now() > deadline) return switches ?? [];
+        await page.waitForTimeout(1000);
+    }
+}
+
+/**
+ * Sign a fresh page in through the Amplify Authenticator as another user (the admin state comes
+ * from `auth.setup.ts`). Use with `test.use({ storageState: { cookies: [], origins: [] } })` or a
+ * new browser context, and read the credentials from the environment, never from the spec.
+ */
+export async function signInAs(page: Page, username: string, password: string): Promise<void> {
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    const userField = page
+        .locator('input[name="username"], input[autocomplete="username"], input[type="email"]')
+        .first();
+    await userField.waitFor({ state: "visible", timeout: 45_000 });
+    await userField.fill(username);
+    await page.locator('input[name="password"], input[type="password"]').first().fill(password);
+    await page.getByRole("button", { name: /sign in/i }).click();
+    await expect(page.getByRole("button", { name: username })).toBeVisible({ timeout: 45_000 });
 }

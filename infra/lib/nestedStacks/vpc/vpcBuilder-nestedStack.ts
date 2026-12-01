@@ -13,7 +13,8 @@ import { LogGroup, RetentionDays } from "aws-cdk-lib/aws-logs";
 import { NagSuppressions } from "cdk-nag";
 import * as Config from "../../../config/config";
 import { generateUniqueNameHash } from "../../helper/security";
-import { addonInterfaceEndpoints } from "../addon/addonVpcEndpoints";
+import { searchLambdasInVpc } from "../../helper/searchPlacement";
+import { addonInterfaceEndpoints, addonNeedsPrivateSubnets } from "../addon/addonVpcEndpoints";
 
 export interface VPCBuilderNestedStackProps extends cdk.StackProps {
     config: Config.Config;
@@ -366,13 +367,16 @@ export class VPCBuilderNestedStack extends NestedStack {
                 props.config.app.pipelines.useNvidiaGr00t.enabled ||
                 (props.config.app.pipelines.useGenAiCadStepAgent?.enabled &&
                     props.config.app.pipelines.useGenAiCadStepAgent.runtime === "fargate") ||
-                props.config.app.pipelines.useImageTo3d?.enabled
+                props.config.app.pipelines.useImageTo3d?.enabled ||
+                addonNeedsPrivateSubnets(props.config)
             ) {
-                // Only pipelines whose compute is placed in PRIVATE subnets belong here. A pipeline
-                // running in isolated subnets reaches AWS through the interface endpoints created
-                // below, so listing it would add public subnets and one NAT gateway per Availability
-                // Zone that nothing routes through. The CAD STEP agent counts only on its Fargate
-                // runtime: on AgentCore the agent container runs outside the VPC entirely.
+                // Only features whose compute is placed in PRIVATE subnets belong here: those
+                // pipelines, and an add-on that asks for private subnets (addonNeedsPrivateSubnets).
+                // A pipeline running in isolated subnets reaches AWS through the interface endpoints
+                // created below, so listing it would add public subnets and one NAT gateway per
+                // Availability Zone that nothing routes through. The CAD STEP agent counts only on
+                // its Fargate runtime: on AgentCore the agent container runs outside the VPC entirely.
+                // The isolated group stays first, so adding these groups keeps its subnet CIDRs.
                 subnetConfigurations.push(subnetPublicConfig);
                 subnetConfigurations.push(subnetPrivateConfig);
             }
@@ -694,8 +698,13 @@ export class VPCBuilderNestedStack extends NestedStack {
             if (
                 props.config.app.pipelines.usePreviewPcPotreeViewer.enabled ||
                 props.config.app.pipelines.usePreview3dThumbnail.enabled ||
-                props.config.app.pipelines.useGenAiMetadata3dLabeling.enabled ||
+                props.config.app.pipelines.useMediaPreviews?.enabled ||
+                (props.config.app.pipelines.useConversion3dBasic.enabled &&
+                    props.config.app.pipelines.useConversion3dBasic.batchTier?.enabled) ||
+                (props.config.app.pipelines.useSystemGenAiMetadata.enabled &&
+                    props.config.app.pipelines.useSystemGenAiMetadata.useFargateRenderer) ||
                 props.config.app.pipelines.useConversionCoordinateTransform?.enabled ||
+                props.config.app.pipelines.useCogConversion?.enabled ||
                 props.config.app.pipelines.useGenAiVideoSopBom?.enabled ||
                 props.config.app.pipelines.useRapidPipeline.useEcs.enabled ||
                 props.config.app.pipelines.useRapidPipeline.useEks.enabled ||
@@ -707,7 +716,9 @@ export class VPCBuilderNestedStack extends NestedStack {
                 props.config.app.pipelines.useNvidiaGr00t.enabled ||
                 (props.config.app.pipelines.useGenAiCadStepAgent?.enabled &&
                     props.config.app.pipelines.useGenAiCadStepAgent.runtime === "fargate") ||
-                props.config.app.pipelines.useImageTo3d?.enabled
+                props.config.app.pipelines.useImageTo3d?.enabled ||
+                // Download as Zip: the zipArchive system pipeline's Fargate jobs (isolated subnets).
+                props.config.app.pipelines.useZipDownloads?.enabled
             ) {
                 // Create VPC endpoint for Batch
                 new ec2.InterfaceVpcEndpoint(this, "BatchEndpoint", {
@@ -771,34 +782,27 @@ export class VPCBuilderNestedStack extends NestedStack {
                 });
             }
 
-            // Amazon Bedrock Runtime has two in-VPC callers: the GenAI metadata-labeling Lambda, which
-            // is in the VPC only when every Lambda is, and the video SOP/BOM Batch container, which
-            // always runs in the isolated subnets. Amazon Rekognition has only the Lambda caller. A VPC
-            // allows one private-DNS endpoint per service, so the two callers share the BedrockEndpoint
-            // construct and only its condition is the union.
-            const bedrockRuntimeFromLambda =
+            // Amazon Bedrock Runtime endpoint. A VPC allows one private-DNS endpoint per service, so its
+            // in-VPC callers share it and only its condition is the union: the SYSTEM GenAI analysis and
+            // embedding Lambdas, which call Bedrock from the isolated subnets when every Lambda runs in
+            // the VPC and the pipeline makes Bedrock calls (its GenAI analysis layer, or the embeddings
+            // vector search needs; an attributes-only pipeline with vector search off calls none); the
+            // vector search Lambda, whenever the search stack's placement puts it in the VPC; and the
+            // video SOP/BOM Batch container, which always runs in the isolated subnets.
+            const bedrockFromAllLambdas =
                 props.config.app.useGlobalVpc.useForAllLambdas &&
-                props.config.app.pipelines.useGenAiMetadata3dLabeling.enabled;
+                ((props.config.app.pipelines.useSystemGenAiMetadata.enabled &&
+                    props.config.app.pipelines.useSystemGenAiMetadata.useGenAiAnalysis !== false) ||
+                    props.config.app.vectorSearch.enabled);
+            const bedrockFromSearch =
+                props.config.app.vectorSearch.enabled && searchLambdasInVpc(props.config);
             const bedrockRuntimeFromContainer =
                 props.config.app.pipelines.useGenAiVideoSopBom?.enabled === true;
-
-            if (bedrockRuntimeFromLambda || bedrockRuntimeFromContainer) {
-                // Create VPC endpoint for Bedrock Runtime
+            if (bedrockFromAllLambdas || bedrockFromSearch || bedrockRuntimeFromContainer) {
                 new ec2.InterfaceVpcEndpoint(this, "BedrockEndpoint", {
                     vpc: this.vpc,
                     privateDnsEnabled: true,
                     service: ec2.InterfaceVpcEndpointAwsService.BEDROCK_RUNTIME,
-                    subnets: { subnets: this.isolatedSubnets },
-                    securityGroups: [vpceSecurityGroup],
-                });
-            }
-
-            if (bedrockRuntimeFromLambda) {
-                // Create VPC endpoint for Rekognition
-                new ec2.InterfaceVpcEndpoint(this, "RekognitionEndpoint", {
-                    vpc: this.vpc,
-                    privateDnsEnabled: true,
-                    service: ec2.InterfaceVpcEndpointAwsService.REKOGNITION,
                     subnets: { subnets: this.isolatedSubnets },
                     securityGroups: [vpceSecurityGroup],
                 });

@@ -8,8 +8,8 @@
  *
  * Most 3D formats name other files: glTF buffers and images, OBJ material libraries and their
  * textures, COLLADA/3DS/FBX textures, USD references, payloads, sublayers and textures. The
- * resolver turns those names into files of the SAME asset, downloaded through the authenticated
- * stream route, and hands them to the three.js loaders through a `LoadingManager` URL modifier.
+ * resolver turns those names into files of the SAME asset, downloaded through presigned URLs of the
+ * authorized download route, and hands them to the three.js loaders through a `LoadingManager` URL modifier.
  *
  * Path rules (security):
  * - A name resolves relative to the directory of the file that names it, then is normalized.
@@ -23,7 +23,8 @@
  * is kept, and the remaining names are recorded so the viewer can say what was not loaded.
  */
 
-import { getDualAuthorizationHeader } from "../../../../utils/authTokenUtils";
+import { fetchPresignedFile, PresignedReadError } from "../../../core/presignedFetch";
+import { isApiRefusalError } from "../../../core/streamFailure";
 
 const MiB = 1024 * 1024;
 
@@ -62,6 +63,10 @@ export function placeholderImageBytes(): Uint8Array {
 /** Why a referenced file was not loaded. */
 export type UnloadedReason =
     | "not-found"
+    /** The API refused the file's download (401, 403, or a refusal with its own reason). */
+    | "refused"
+    /** The request failed for any other reason: a 5xx, a throttle, no response. */
+    | "failed"
     | "outside-asset"
     | "external"
     | "udim"
@@ -100,15 +105,11 @@ export type NormalizedDependencyPath =
 export interface DependencyResolverContext {
     assetId: string;
     databaseId: string;
-    /** API base URL ending with "/" (config.api). */
-    apiEndpoint: string;
     /** Logical asset version every dependency is resolved from, when viewing a version. */
     assetVersionId?: string;
     /** Aborts in-flight downloads when the viewer closes. */
     signal?: AbortSignal;
     limits?: Partial<DependencyLimits>;
-    /** Defaults to the session's dual authorization header. */
-    getAuthHeader?: () => Promise<string>;
 }
 
 export interface ResolveOptions {
@@ -209,21 +210,6 @@ export function normalizeDependencyPath(
     return { kind: "key", key: resolved.join("/") };
 }
 
-/** Stream route URL for an asset-relative key; every path segment is URL-encoded. */
-export function buildDependencyUrl(key: string, context: DependencyResolverContext): string {
-    const encodedPath = key
-        .split("/")
-        .map((segment) => encodeURIComponent(segment))
-        .join("/");
-    let url = `${context.apiEndpoint}database/${context.databaseId}/assets/${context.assetId}/download/stream/${encodedPath}`;
-    // A dependency is part of the same asset version as the model, so the S3 versionId of the
-    // model file is never passed on; the logical asset version is.
-    if (context.assetVersionId) {
-        url += `?assetVersionId=${encodeURIComponent(context.assetVersionId)}`;
-    }
-    return url;
-}
-
 const IMAGE_MIME_TYPES: Record<string, string> = {
     png: "image/png",
     jpg: "image/jpeg",
@@ -239,7 +225,8 @@ function mimeTypeFor(key: string): string {
     return IMAGE_MIME_TYPES[extension] || "";
 }
 
-function isAbortError(error: any): boolean {
+/** Whether `error` is an abort (a DOMException or Error named "AbortError"). */
+export function isAbortError(error: any): boolean {
     return error?.name === "AbortError";
 }
 
@@ -269,7 +256,6 @@ export class AssetDependencyResolver {
     private readonly visited = new Set<string>();
     private readonly unloaded = new Map<string, UnloadedDependency>();
     private readonly blobUrls = new Map<string, string>();
-    private authHeader: Promise<string> | null = null;
     private attempts = 0;
     private totalBytes = 0;
     private stopped = false;
@@ -398,6 +384,23 @@ export class AssetDependencyResolver {
     }
 
     /**
+     * The key a percent-encoded name decodes to, when it decodes to another in-asset key. Decoded as
+     * the glTF rewrite decodes a URI (`decodeURIComponent`), so an encoded `#`, `?`, `&` or `,` is
+     * recorded under the same key as the name the rewrite asked for.
+     */
+    private decodedKey(url: string, baseFileKey: string): string | undefined {
+        try {
+            const decoded = decodeURIComponent(url);
+            if (decoded === url) return undefined;
+            const normalized = this.normalize(decoded, baseFileKey);
+            return normalized.kind === "key" ? normalized.key : undefined;
+        } catch {
+            // Not a valid escape sequence: the name is kept as written.
+            return undefined;
+        }
+    }
+
+    /**
      * URL modifier for a `LoadingManager`: a URL naming a resolved file returns its blob URL,
      * `blob:`/`data:` URLs pass through, and anything else returns the placeholder and is recorded.
      * Names resolve relative to `baseFileKey`.
@@ -454,7 +457,12 @@ export class AssetDependencyResolver {
 
             const normalized = this.normalize(url, baseFileKey);
             if (normalized.kind === "key") {
-                this.recordUnloaded(normalized.key, "not-found");
+                // A loader may ask for a name as it is written percent-encoded; the file it names
+                // (and any reason already recorded for it) is under the decoded key.
+                this.recordUnloaded(
+                    this.decodedKey(url, baseFileKey) ?? normalized.key,
+                    "not-found"
+                );
             } else if (normalized.kind === "rejected") {
                 this.recordUnloaded(url, normalized.reason);
             } else if (normalized.kind === "udim") {
@@ -484,15 +492,6 @@ export class AssetDependencyResolver {
         this.blobUrls.clear();
     }
 
-    private getAuthHeader(): Promise<string> {
-        if (!this.authHeader) {
-            this.authHeader = this.context.getAuthHeader
-                ? this.context.getAuthHeader()
-                : getDualAuthorizationHeader();
-        }
-        return this.authHeader;
-    }
-
     private download(key: string): Promise<Uint8Array | null> {
         const existing = this.downloads.get(key);
         if (existing) {
@@ -513,20 +512,24 @@ export class AssetDependencyResolver {
 
         let response: Response;
         try {
-            response = await fetch(buildDependencyUrl(key, this.context), {
-                headers: { Authorization: await this.getAuthHeader() },
-                signal: this.context.signal,
-            });
+            // Straight from S3 through a presigned URL of the authorized download route; a
+            // dependency is part of the same asset version as the model, so the model file's S3
+            // versionId is never passed on, the logical asset version is (#1623).
+            response = await fetchPresignedFile(
+                {
+                    databaseId: this.context.databaseId,
+                    assetId: this.context.assetId,
+                    key,
+                    assetVersionId: this.context.assetVersionId,
+                    signal: this.context.signal,
+                },
+                key
+            );
         } catch (error) {
             if (isAbortError(error)) {
                 throw error;
             }
-            this.recordUnloaded(key, "not-found");
-            return null;
-        }
-
-        if (!response.ok) {
-            this.recordUnloaded(key, "not-found");
+            this.recordUnloaded(key, failedReadReason(error));
             return null;
         }
 
@@ -544,7 +547,7 @@ export class AssetDependencyResolver {
             if (isAbortError(error)) {
                 throw error;
             }
-            this.recordUnloaded(key, "not-found");
+            this.recordUnloaded(key, "failed");
             return null;
         }
 
@@ -564,8 +567,30 @@ export class AssetDependencyResolver {
     }
 }
 
+/**
+ * Why a referenced file's read failed, from the answer the API or S3 gave. The API checks the
+ * object before it signs a URL, so a file missing from the asset is the API's own missing-file
+ * answer (a `400` naming it, flagged `fileNotFound`) or a 404; either is "not found", and so is
+ * S3's 404. S3's 403 on a URL the API just signed means S3 refused the read of a file that exists
+ * (bucket policy, KMS, expired signing credentials), so it is "failed". The API's own refusal (401,
+ * 403, or a refusal with its reason) is "refused". Anything else (a 5xx, a throttle, no response)
+ * is "failed".
+ */
+function failedReadReason(error: unknown): UnloadedReason {
+    const failure = error as { status?: unknown; fileNotFound?: unknown } | null;
+    const status = failure?.status;
+    if (error instanceof PresignedReadError) {
+        return status === 404 ? "not-found" : "failed";
+    }
+    if (status === 404 || failure?.fileNotFound === true) return "not-found";
+    if (status === 401 || status === 403 || isApiRefusalError(error)) return "refused";
+    return "failed";
+}
+
 const REASON_TEXT: Record<UnloadedReason, string> = {
     "not-found": "not found in this asset",
+    refused: "download refused",
+    failed: "could not be downloaded",
     "outside-asset": "outside this asset",
     external: "external URL, not fetched",
     udim: "UDIM texture sets are not supported",

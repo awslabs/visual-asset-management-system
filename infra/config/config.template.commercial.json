@@ -14,6 +14,8 @@
                 "allowedIpRanges": [],
                 "allowedVpceIds": []
             },
+            "useS3TransferAcceleration": false,
+            "tagSyncedObjects": true,
             "externalAssetBuckets": null
         },
         "adminUserId": "administrator",
@@ -66,6 +68,11 @@
             },
             "reindexOnCdkDeploy": false
         },
+        "vectorSearch": {
+            "enabled": true,
+            "indexingConcurrency": 5,
+            "reindexOnCdkDeploy": false
+        },
         "useLocationService": {
             "enabled": true
         },
@@ -98,7 +105,12 @@
             ],
             "useConversion3dBasic": {
                 "enabled": true,
-                "autoRegisterWithVAMS": true
+                "autoRegisterWithVAMS": true,
+                "enableStepInput": false,
+                "batchTier": {
+                    "enabled": false,
+                    "maxMemoryGiB": 120
+                }
             },
             "usePreview3dThumbnail": {
                 "enabled": false,
@@ -116,12 +128,49 @@
                 },
                 "largeTierThresholdGiB": 2
             },
-            "useConversionCadMeshMetadataExtraction": {
+            "useMediaPreviews": {
                 "enabled": false,
+                "autoRegisterAutoTriggerOnFileUpload": false,
+                "downscaleSelfPreviewableImages": false
+            },
+            "useSystemGenAiMetadata": {
+                "enabled": true,
                 "autoRegisterWithVAMS": true,
-                "autoRegisterAutoTriggerOnFileUpload": true
+                "autoRegisterAutoTriggerOnFileUpload": true,
+                "useFargateRenderer": false,
+                "useGenAiAnalysis": true,
+                "bedrockModels": {
+                    "analysisModelId": "global.anthropic.claude-haiku-4-5-20251001-v1:0",
+                    "textModelId": "",
+                    "analysisModelSupportsImages": true,
+                    "embeddingModelId": "amazon.titan-embed-text-v2:0",
+                    "embeddingDimensions": 1024,
+                    "inference": {
+                        "maxTokens": 2048,
+                        "temperature": 0.2
+                    }
+                },
+                "lambdaLimits": {
+                    "maxInputFileSizeMb": 2048,
+                    "maxPointCloudPoints": 20000000
+                },
+                "bedrockGuardrail": {
+                    "guardrailIdentifier": "",
+                    "guardrailVersion": "",
+                    "create": {
+                        "enabled": true,
+                        "promptAttackInputStrength": "LOW",
+                        "piiFilter": "anonymize"
+                    }
+                }
             },
             "useConversionCoordinateTransform": {
+                "enabled": false,
+                "useCodeBuild": false,
+                "autoRegisterWithVAMS": true,
+                "autoRegisterAutoTriggerOnFileUpload": false
+            },
+            "useCogConversion": {
                 "enabled": false,
                 "useCodeBuild": false,
                 "autoRegisterWithVAMS": true,
@@ -133,12 +182,12 @@
                 "useCodeBuild": true,
                 "autoRegisterWithVAMS": true,
                 "autoRegisterAutoTriggerOnFileUpload": false,
-                "bedrockModelId": "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+                "bedrockModelId": "global.anthropic.claude-sonnet-5-5",
                 "openAi": {
                     "modelId": "",
                     "apiKeySecretArn": ""
                 },
-                "allowInternetResearch": true,
+                "allowInternetResearch": false,
                 "bedrockGuardrail": {
                     "guardrailId": "",
                     "guardrailVersion": ""
@@ -154,12 +203,6 @@
                 "enabled": false,
                 "autoRegisterWithVAMS": true,
                 "autoRegisterAutoTriggerOnFileUpload": true
-            },
-            "useGenAiMetadata3dLabeling": {
-                "enabled": false,
-                "bedrockModelId": "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
-                "autoRegisterWithVAMS": true,
-                "autoRegisterAutoTriggerOnFileUpload": false
             },
             "useGenAiVideoSopBom": {
                 "enabled": false,
@@ -212,11 +255,25 @@
                 "acceptNvidiaEula": false,
                 "useCodeBuild": false,
                 "autoRegisterWithVAMS": true,
-                "keepWarmInstance": false
+                "keepWarmInstance": false,
+                "instanceTypes": [
+                    "g6.4xlarge",
+                    "g6.8xlarge",
+                    "g6.16xlarge",
+                    "gr6.4xlarge",
+                    "gr6.8xlarge",
+                    "g6e.2xlarge",
+                    "g6e.4xlarge",
+                    "g6e.8xlarge",
+                    "g5.4xlarge",
+                    "g5.8xlarge",
+                    "g5.16xlarge"
+                ]
             },
             "useNvidiaCosmos": {
                 "enabled": false,
                 "huggingFaceToken": "",
+                "huggingFaceTokenSecretArn": "",
                 "useCodeBuild": false,
                 "useWarmInstances": false,
                 "warmInstanceCount": 1,
@@ -277,6 +334,7 @@
             "useNvidiaCosmos3": {
                 "enabled": false,
                 "huggingFaceToken": "",
+                "huggingFaceTokenSecretArn": "",
                 "useCodeBuild": false,
                 "useWarmInstances": false,
                 "warmInstanceCount": 1,
@@ -313,6 +371,7 @@
             "useNvidiaGr00t": {
                 "enabled": false,
                 "huggingFaceToken": "",
+                "huggingFaceTokenSecretArn": "",
                 "useCodeBuild": false,
                 "useWarmInstances": false,
                 "warmInstanceCount": 1,
@@ -320,7 +379,7 @@
                     "gr00tN1_5_3B": {
                         "enabled": false,
                         "autoRegisterWithVAMS": true,
-                        "instanceTypes": ["g6e.4xlarge", "g6e.12xlarge", "g5.12xlarge"],
+                        "instanceTypes": ["g6e.4xlarge", "g6e.12xlarge"],
                         "maxVCpus": 192
                     }
                 }
@@ -328,6 +387,7 @@
             "useImageTo3d": {
                 "enabled": false,
                 "huggingFaceToken": "",
+                "huggingFaceTokenSecretArn": "",
                 "useCodeBuild": true,
                 "autoRegisterWithVAMS": true,
                 "autoTriggerOnFileExtensionsUpload": "",
@@ -343,6 +403,7 @@
                     "g5.8xlarge"
                 ],
                 "maxVCpus": 48,
+                "modelCacheGeneration": 0,
                 "models": {
                     "sam3d": {
                         "enabled": false
@@ -368,6 +429,15 @@
                         "useStabilityImageEditing": true
                     }
                 }
+            },
+            "useZipDownloads": {
+                "enabled": false,
+                "maxFilesPerRequest": 100000,
+                "maxTotalBytesPerRequest": 5497558138880,
+                "maxActiveRequestsPerUser": 5,
+                "computeVcpu": 16,
+                "computeMemoryGiB": 32,
+                "useCodeBuild": false
             }
         },
         "addons": {
@@ -394,6 +464,7 @@
                 "edhApiCaBundleSecretArn": "",
                 "edhApiTlsServerName": "",
                 "edhClusterId": "",
+                "lambdaSubnets": "isolated",
                 "edhRootKeyAutoSync": true,
                 "autoProvisionUsers": true,
                 "edhAllowedInstanceTypes": [],
@@ -465,7 +536,24 @@
                 "idpAuthProviderDiscoveryEndpoint": null,
                 "lambdaAuthorizorJWTIssuerUrl": null,
                 "lambdaAuthorizorJWTAudience": null,
+                "lambdaAuthorizorJWTAudienceClaims": ["aud"],
+                "lambdaAuthorizorJWTUserIdClaim": "",
                 "additionalTokenAudiences": []
+            }
+        },
+        "auditLogging": {
+            "recordReads": true,
+            "search": {
+                "enabled": true,
+                "maxQueryWindowDays": 31,
+                "maxRows": 1000,
+                "maxConcurrentQueries": 5,
+                "maxConcurrentQueriesPerUser": 2,
+                "queryDeadlineSeconds": 300,
+                "longPollWaitSeconds": 20,
+                "maxContainsTermLength": 64,
+                "maxContainsTerms": 3,
+                "handleRetentionMinutes": 60
             }
         },
         "webUi": {
@@ -494,6 +582,10 @@
             "autoLoadDefaultDatabaseSchema": true,
             "autoLoadDefaultAssetSchema": true,
             "autoLoadDefaultAssetFileSchema": true
+        },
+        "compliance": {
+            "autoLoadDefaultSchema": true,
+            "quarantineBlocksDownload": false
         }
     }
 }
