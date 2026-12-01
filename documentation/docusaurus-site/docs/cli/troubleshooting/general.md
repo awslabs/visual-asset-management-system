@@ -43,6 +43,8 @@ Add `--verbose` to any command for detailed console output, including the active
 vamscli --verbose assets get my-asset -d my-db
 ```
 
+Verbose output shows each request and response as the CLI sends and receives it, except for credentials, which appear as `***REDACTED***`. That covers credential headers such as `Authorization`; credential-named command arguments, configuration entries, and request and response fields (passwords, tokens, API keys, and connection URLs); values shaped like a VAMS API key, a JSON Web Token, or a `Bearer` value; and the `X-Amz-Signature` and `X-Amz-Security-Token` parameters of a presigned Amazon S3 URL. Each header, field, and parameter keeps its name, so the output still shows which ones were present, and an error traceback shown with `--verbose` is masked the same way. Masking works by name and shape, so review verbose output before you share it.
+
 :::tip
 Verbose log messages are written to the rotating log file and do not interfere with `--json-output`, so both flags can be combined safely in scripts.
 :::
@@ -77,11 +79,11 @@ VamsCLI prints Unicode status indicators (for example, `✓` and `✗`) and sets
 
 **Cause:**
 
-An older VamsCLI release left the output encoding to the operating system. On Windows that resolves to the ANSI code page (typically `cp1252`) whenever output is not going to a console, so redirecting or piping a command that printed a status indicator failed instead of producing output — `vamscli profile list > profiles.txt` wrote a single line naming a codec error.
+The installed VamsCLI leaves the output encoding to the operating system. On Windows that resolves to the ANSI code page (typically `cp1252`) whenever output is not going to a console, so redirecting or piping a command that prints a status indicator fails instead of producing output — `vamscli profile list > profiles.txt` writes a single line naming a codec error.
 
 **Resolution:**
 
-Upgrade to VamsCLI 2.6.0 or later, which sets the encoding itself. On an earlier release, set the encoding before invoking the CLI:
+Update VamsCLI to the release that matches your deployment (see [Updating VamsCLI](../installation.md#updating-vamscli)); it sets the encoding itself. Until you can update, set the encoding before invoking the CLI:
 
 ```bash
 export PYTHONIOENCODING=utf-8
@@ -187,9 +189,9 @@ API Gateway also answers a block with a bare `403` `{"message": "Forbidden"}` wh
 
 ## Request Path Refused
 
-**Symptoms:** A command fails before anything is sent, with an error that includes `A request path may not have an empty, '.' or '..' segment: it would address another route`. With `--json-output`, the `error_type` is `InvalidRequestPathError`, or the command's own error type with that text in its message.
+**Symptoms:** A command fails before anything is sent, with an error that includes `A request path may not have an empty, '.' or '..' segment`, `A request path may not contain a control character` or `A request path may not contain '?' or '#'`. With `--json-output`, the `error_type` is `InvalidRequestPathError`, or the command's own error type with that text in its message.
 
-**Cause:** A value the command puts into the request path, such as a database, asset or other ID, is empty, `.` or `..`, or contains such a segment. The CLI refuses such a path.
+**Cause:** A value the command puts into the request path, such as a database, asset or other ID, is empty, `.` or `..`, contains such a segment, or contains a control character such as a tab or a line break. The CLI refuses such a path. A `/`, `?`, `#` or `%` in an ID is sent percent-encoded as part of that ID.
 
 **Resolution:** Pass the ID as the API returns it, for example from the matching `list` command.
 

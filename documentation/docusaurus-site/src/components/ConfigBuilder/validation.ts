@@ -33,6 +33,15 @@ import type { ConfigShape, Rule } from "./types";
 import { isCidr, isVpceId } from "./fields/presignedUrlFormats";
 import { ipAddressFamily } from "./fields/ipAddressFormats";
 import {
+    BEDROCK_MODEL_ID_MAX_LENGTH,
+    SYSTEM_GENAI_MAX_MAX_TOKENS,
+    SYSTEM_GENAI_MIN_MAX_TOKENS,
+    embeddingFamilySummary,
+    embeddingModelFamily,
+    bedrockProfilePrefixIssue,
+    systemGenAiModelIdIssue,
+} from "./fields/bedrockModelFormats";
+import {
     g,
     isAbsent,
     isBlank,
@@ -52,8 +61,13 @@ const ACM_CERTIFICATE_ARN_PATTERN =
 const API_CUSTOM_DOMAIN_HOST_PATTERN =
     /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const ROUTE53_HOSTED_ZONE_ID_PATTERN = /^Z[A-Z0-9]{1,31}$/;
+// config.ts EXTERNAL_OAUTH_USER_ID_CLAIM_PATTERN and EXTERNAL_OAUTH_JWT_AUDIENCE_CLAIMS.
+const EXTERNAL_OAUTH_USER_ID_CLAIM_PATTERN = /^(?!vams:)[A-Za-z0-9_:.-]+$/i;
+const EXTERNAL_OAUTH_JWT_AUDIENCE_CLAIMS = ["aud", "client_id"];
 // config.ts API_CUSTOM_DOMAIN_PARTITIONS.
 const API_CUSTOM_DOMAIN_PARTITIONS = ["aws", "aws-us-gov"];
+// config.ts VECTOR_SEARCH_PARTITIONS.
+const VECTOR_SEARCH_PARTITIONS = ["aws", "aws-us-gov"];
 const COMMERCIAL_DNS_SUFFIX = "amazonaws.com";
 
 /**
@@ -216,6 +230,80 @@ function physnaHasInlineCreds(cfg: ConfigShape): boolean {
 }
 
 /**
+ * Rules for app.authProvider.<provider>.additionalTokenAudiences (config.ts:
+ * validateAdditionalTokenAudiences, and the "additionalTokenAudiences is ignored because" warning
+ * getConfig() gives when the provider is disabled). Each entry is matched exactly by the API
+ * authorizer, so the shape rules reject what could never match or would widen it.
+ */
+const MAX_ADDITIONAL_TOKEN_AUDIENCES = 10;
+const ADDITIONAL_TOKEN_AUDIENCE_MAX_LENGTH = 512;
+const COGNITO_APP_CLIENT_ID_PATTERN = /^[\w+]{1,128}$/;
+
+function additionalTokenAudienceRules(
+    base: string,
+    provider: "cognito" | "external",
+    enabledLabel: string,
+    primaryLabel: string
+): Rule[] {
+    const path = `${base}.additionalTokenAudiences`;
+    const list = (c: ConfigShape): unknown[] | undefined => {
+        const value = g(c, path);
+        return Array.isArray(value) ? value : undefined;
+    };
+    const enabled = (c: ConfigShape) => !!g(c, `${base}.enabled`);
+    return [
+        {
+            id: `${provider}-additional-token-audiences-ignored-warn`,
+            severity: "warning",
+            fieldPaths: [path],
+            appliesWhen: (c) => !enabled(c) && (list(c)?.length ?? 0) > 0,
+            message: `${path} is ignored because ${enabledLabel} is false.`,
+        },
+        {
+            id: `${provider}-additional-token-audiences-shape`,
+            severity: "error",
+            fieldPaths: [path],
+            appliesWhen: (c) => {
+                if (!enabled(c)) return false;
+                const value = g(c, path);
+                if (value == null) return false;
+                if (!Array.isArray(value) || value.length > MAX_ADDITIONAL_TOKEN_AUDIENCES)
+                    return true;
+                return value.some(
+                    (a: unknown) =>
+                        typeof a !== "string" ||
+                        a.trim() === "" ||
+                        a !== a.trim() ||
+                        a.includes("*") ||
+                        a.length > ADDITIONAL_TOKEN_AUDIENCE_MAX_LENGTH ||
+                        (provider === "cognito" && !COGNITO_APP_CLIENT_ID_PATTERN.test(a))
+                );
+            },
+            message:
+                provider === "cognito"
+                    ? `${path} must list at most ${MAX_ADDITIONAL_TOKEN_AUDIENCES} exact Amazon Cognito app client ids (letters, digits, '_' and '+') of app clients in the VAMS user pool; wildcards, blank entries and surrounding whitespace are not accepted.`
+                    : `${path} must list at most ${MAX_ADDITIONAL_TOKEN_AUDIENCES} exact audience values of up to ${ADDITIONAL_TOKEN_AUDIENCE_MAX_LENGTH} characters; wildcards, blank entries and surrounding whitespace are not accepted.`,
+        },
+        {
+            id: `${provider}-additional-token-audiences-duplicate`,
+            severity: "error",
+            fieldPaths: [path],
+            appliesWhen: (c) => {
+                const value = list(c);
+                if (!enabled(c) || !value) return false;
+                if (new Set(value.map((a) => String(a))).size !== value.length) return true;
+                const primary =
+                    provider === "external"
+                        ? g(c, `${base}.lambdaAuthorizorJWTAudience`)
+                        : undefined;
+                return !!primary && value.some((a) => a === primary);
+            },
+            message: `${path} lists an audience more than once, or repeats ${primaryLabel}, which is always accepted.`,
+        },
+    ];
+}
+
+/**
  * True if any external-OAuth IdP required field is unset (config.ts: the
  * `useExternalOAuthIdp` required-field checks under "Check when implementing auth providers").
  * The MFA scope, principal domain and discovery endpoint are optional there: only "" and the
@@ -283,6 +371,23 @@ function anyImageTo3dModelEnabled(cfg: ConfigShape): boolean {
     );
 }
 
+/** Complete Secrets Manager secret ARN (config.ts: HUGGING_FACE_TOKEN_SECRET_ARN_PATTERN). */
+const HF_SECRET_ARN =
+    /^arn:aws(?:-[a-z]+)*:secretsmanager:[a-z0-9-]+:\d{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$/;
+
+/** True when an enabled Image to 3D model other than the Blender agent needs the token (config.ts). */
+function imageTo3dNeedsToken(cfg: ConfigShape): boolean {
+    const p = "app.pipelines.useImageTo3d.models";
+    return (
+        !!g(cfg, `${p}.sam3d.enabled`) ||
+        !!g(cfg, `${p}.stable3dgen.enabled`) ||
+        !!g(cfg, `${p}.trellis2.enabled`) ||
+        !!g(cfg, `${p}.triposr.enabled`) ||
+        !!g(cfg, `${p}.step1x3d.enabled`) ||
+        !!g(cfg, `${p}.hunyuan3d.enabled`)
+    );
+}
+
 /** A Cosmos/Gr00t model with `enabled` true but an empty instanceTypes array. */
 function modelInstanceTypesEmpty(cfg: ConfigShape, modelPath: string): boolean {
     if (!g(cfg, `${modelPath}.enabled`)) return false;
@@ -324,6 +429,8 @@ const GPU_COUNT_BY_INSTANCE_TYPE: Record<string, number> = {
     "g6.12xlarge": 4,
     "g6.24xlarge": 4,
     "g6.48xlarge": 8,
+    "gr6.4xlarge": 1,
+    "gr6.8xlarge": 1,
     "g6e.xlarge": 1,
     "g6e.2xlarge": 1,
     "g6e.4xlarge": 1,
@@ -358,6 +465,98 @@ function unverifiedGpuInstanceTypes(cfg: ConfigShape, path: string): string[] {
     const types = g(cfg, path);
     if (!Array.isArray(types)) return [];
     return types.filter((t) => GPU_COUNT_BY_INSTANCE_TYPE[String(t)] === undefined);
+}
+
+// What one Isaac Lab Batch job reserves, mirroring ISAAC_LAB_JOB_VCPUS / ISAAC_LAB_JOB_MEMORY_MIB /
+// ISAAC_LAB_JOB_GPUS in infra/config/config.ts. AWS Batch accepts a compute environment whose instance
+// types cannot hold the job and then leaves the job RUNNABLE with no error.
+const ISAAC_LAB_JOB_VCPUS = 8;
+const ISAAC_LAB_JOB_MEMORY_MIB = 32768;
+const ISAAC_LAB_JOB_GPUS = 1;
+
+// vCPUs and installed memory (MiB) of the g5, g6, gr6 and g6e types, mirroring
+// ISAAC_LAB_CAPABLE_INSTANCE_SPECS in infra/config/config.ts. Keep the two tables in step; the drift
+// check does not cover this file.
+const ISAAC_LAB_CAPABLE_INSTANCE_SPECS: Record<string, { vcpus: number; memoryMiB: number }> = {
+    "g5.xlarge": { vcpus: 4, memoryMiB: 16384 },
+    "g5.2xlarge": { vcpus: 8, memoryMiB: 32768 },
+    "g5.4xlarge": { vcpus: 16, memoryMiB: 65536 },
+    "g5.8xlarge": { vcpus: 32, memoryMiB: 131072 },
+    "g5.16xlarge": { vcpus: 64, memoryMiB: 262144 },
+    "g5.12xlarge": { vcpus: 48, memoryMiB: 196608 },
+    "g5.24xlarge": { vcpus: 96, memoryMiB: 393216 },
+    "g5.48xlarge": { vcpus: 192, memoryMiB: 786432 },
+    "g6.xlarge": { vcpus: 4, memoryMiB: 16384 },
+    "g6.2xlarge": { vcpus: 8, memoryMiB: 32768 },
+    "g6.4xlarge": { vcpus: 16, memoryMiB: 65536 },
+    "g6.8xlarge": { vcpus: 32, memoryMiB: 131072 },
+    "g6.16xlarge": { vcpus: 64, memoryMiB: 262144 },
+    "g6.12xlarge": { vcpus: 48, memoryMiB: 196608 },
+    "g6.24xlarge": { vcpus: 96, memoryMiB: 393216 },
+    "g6.48xlarge": { vcpus: 192, memoryMiB: 786432 },
+    "gr6.4xlarge": { vcpus: 16, memoryMiB: 131072 },
+    "gr6.8xlarge": { vcpus: 32, memoryMiB: 262144 },
+    "g6e.xlarge": { vcpus: 4, memoryMiB: 32768 },
+    "g6e.2xlarge": { vcpus: 8, memoryMiB: 65536 },
+    "g6e.4xlarge": { vcpus: 16, memoryMiB: 131072 },
+    "g6e.8xlarge": { vcpus: 32, memoryMiB: 262144 },
+    "g6e.16xlarge": { vcpus: 64, memoryMiB: 524288 },
+    "g6e.12xlarge": { vcpus: 48, memoryMiB: 393216 },
+    "g6e.24xlarge": { vcpus: 96, memoryMiB: 786432 },
+    "g6e.48xlarge": { vcpus: 192, memoryMiB: 1572864 },
+};
+
+// Families whose GPU has no RT cores, or under 16 GB of video memory, mirroring
+// ISAAC_LAB_UNSUPPORTED_FAMILIES in infra/config/config.ts.
+const ISAAC_LAB_UNSUPPORTED_FAMILIES = ["g4dn", "p3", "p3dn", "p4d", "p4de", "p5", "p5e", "p5en"];
+
+/** Memory ECS registers for an instance, mirroring estimatedRegisteredMemoryMiB in config.ts. */
+function estimatedRegisteredMemoryMiB(installedMiB: number): number {
+    return Math.floor(installedMiB * 0.97) - 32;
+}
+
+/** Why an Isaac Lab instance type can never run the job, or undefined when it can (or is unknown). */
+function isaacLabInstanceTypeProblem(instanceType: string): string | undefined {
+    if (ISAAC_LAB_UNSUPPORTED_FAMILIES.includes(instanceType.split(".")[0])) {
+        return `${instanceType} has a GPU without RT cores or with under 16 GB of video memory`;
+    }
+    const spec = ISAAC_LAB_CAPABLE_INSTANCE_SPECS[instanceType];
+    if (spec === undefined) return undefined;
+    const gpus = GPU_COUNT_BY_INSTANCE_TYPE[instanceType];
+    if (gpus !== ISAAC_LAB_JOB_GPUS) {
+        return `${instanceType} has ${gpus} GPUs and the job uses ${ISAAC_LAB_JOB_GPUS}`;
+    }
+    if (spec.vcpus < ISAAC_LAB_JOB_VCPUS) {
+        return `${instanceType} has ${spec.vcpus} vCPUs and the job needs ${ISAAC_LAB_JOB_VCPUS}`;
+    }
+    if (estimatedRegisteredMemoryMiB(spec.memoryMiB) < ISAAC_LAB_JOB_MEMORY_MIB) {
+        return `${instanceType} registers under ${ISAAC_LAB_JOB_MEMORY_MIB} MiB of memory with Amazon ECS`;
+    }
+    return undefined;
+}
+
+/** The Isaac Lab instanceTypes entries, or undefined when the field is absent (getConfig() defaults it). */
+function isaacLabInstanceTypes(cfg: ConfigShape): unknown[] | undefined {
+    const types = g(cfg, "app.pipelines.useIsaacLabTraining.instanceTypes");
+    return types === undefined ? undefined : Array.isArray(types) ? types : [];
+}
+
+// The families in GPU_COUNT_BY_INSTANCE_TYPE whose GPU has 24 GB of memory or less, mirroring
+// GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES in infra/config/config.ts. The default GR00T fine-tune runs
+// out of memory at step 0 on them. A family outside that table (g6f, gr6f) is not checked.
+const GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES = ["g4dn", "g5", "g6", "gr6", "p3"];
+
+/** The enabled GR00T model's instanceTypes entries whose GPU is too small for the default fine-tune. */
+function gr00tUndersizedGpuInstanceTypes(cfg: ConfigShape): string[] {
+    const modelPath = "app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B";
+    if (!g(cfg, `${modelPath}.enabled`)) return [];
+    const types = g(cfg, `${modelPath}.instanceTypes`);
+    if (!Array.isArray(types)) return [];
+    return types.filter(
+        (t) =>
+            typeof t === "string" &&
+            GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES.includes(t.split(".")[0])
+    );
 }
 
 /** The three NVIDIA Cosmos 3 Super variants that share one AWS Batch compute environment. */
@@ -425,6 +624,55 @@ function hasExternalVpc(cfg: ConfigShape): boolean {
 function externalBuckets(cfg: ConfigShape): any[] {
     const value = g(cfg, "app.assetBuckets.externalAssetBuckets");
     return Array.isArray(value) ? value.filter((entry) => !!entry) : [];
+}
+
+/** True when S3 Transfer Acceleration is requested on the created bucket or any external entry. */
+function s3taRequested(cfg: ConfigShape): boolean {
+    return (
+        g(cfg, "app.assetBuckets.useS3TransferAcceleration") === true ||
+        externalBuckets(cfg).some((b) => b.useS3TransferAcceleration === true)
+    );
+}
+
+/**
+ * Mirror of config.ts `ACCELERATE_ALLOWS_IP_RANGE_RESTRICTION` (decision D6): whether
+ * presignedUrlNetworkRestrictions.allowedIpRanges may be combined with S3 Transfer Acceleration.
+ * Change both together.
+ */
+export const ACCELERATE_ALLOWS_IP_RANGE_RESTRICTION = true;
+
+/**
+ * True when the presigned URL restriction covers an accelerated bucket. The restriction is applied
+ * only to the VAMS-created asset bucket and the auxiliary bucket, which follows the effective default
+ * asset bucket (config.ts: createdBucketAccelerated / effectiveDefaultBucketAccelerated).
+ */
+function s3taRestrictionCoversAcceleratedBucket(cfg: ConfigShape): boolean {
+    const created =
+        !!g(cfg, "app.assetBuckets.createNewBucket") &&
+        g(cfg, "app.assetBuckets.useS3TransferAcceleration") === true;
+    const externalDefault = externalBuckets(cfg).find((b) => b.isDefault);
+    const effectiveDefault = externalDefault
+        ? externalDefault.useS3TransferAcceleration === true
+        : created;
+    return created || effectiveDefault;
+}
+
+/** True when the named presigned URL restriction list is non-empty. */
+function s3taRestrictionList(cfg: ConfigShape, key: "allowedVpceIds" | "allowedIpRanges"): boolean {
+    const list = g(cfg, `app.assetBuckets.presignedUrlNetworkRestrictions.${key}`);
+    return Array.isArray(list) && list.length > 0;
+}
+
+/** Whether the IP-range rule fires; `allow` defaults to the constant and is a parameter for tests. */
+export function s3taIpRangeRuleApplies(
+    cfg: ConfigShape,
+    allow: boolean = ACCELERATE_ALLOWS_IP_RANGE_RESTRICTION
+): boolean {
+    return (
+        !allow &&
+        s3taRestrictionCoversAcceleratedBucket(cfg) &&
+        s3taRestrictionList(cfg, "allowedIpRanges")
+    );
 }
 
 /** Region-name shape accepted for bucketRegion (config.ts: `AWS_REGION_NAME_PATTERN`, copied verbatim). */
@@ -532,6 +780,21 @@ function externalPrefixesOverlap(a: string, b: string): boolean {
     return a === b || a.startsWith(b) || b.startsWith(a);
 }
 
+/**
+ * True when a `bucketArn` names one bucket (config.ts: `EXTERNAL_BUCKET_ARN_PATTERN` and
+ * `assertExternalBucketArnShape`): `arn:<partition>:s3:::<name>` with no wildcard and nothing after the
+ * name, and a name the CDK bucket import accepts (3 to 63 letters, digits, `.`, `_` and `-`, a letter
+ * or digit at both ends, no `..`, `.-` or `-.`, not an IPv4 address).
+ */
+function isValidExternalBucketArn(arn: unknown): boolean {
+    return (
+        typeof arn === "string" &&
+        /^arn:[a-z-]+:s3:::(?!\d{1,3}(\.\d{1,3}){3}$)(?!.*(\.\.|\.-|-\.))[A-Za-z0-9][A-Za-z0-9._-]{1,61}[A-Za-z0-9]$/.test(
+            arn
+        )
+    );
+}
+
 /** A per-bucket attribute reduced to undefined when unset (config.ts: `normalizeOptional`). */
 function normalizeExternalAttribute(value: unknown): string | undefined {
     return isUnset(value) ? undefined : String(value);
@@ -636,12 +899,6 @@ const VPC_REQUIRING_FEATURES: VpcRequiringFeature[] = [
         appliesWhen: (c) => !!g(c, "app.pipelines.useSplatToolbox.enabled"),
     },
     {
-        id: "vpc-required-genai-metadata-labeling",
-        label: "pipelines.useGenAiMetadata3dLabeling",
-        fieldPaths: ["app.pipelines.useGenAiMetadata3dLabeling.enabled"],
-        appliesWhen: (c) => !!g(c, "app.pipelines.useGenAiMetadata3dLabeling.enabled"),
-    },
-    {
         id: "vpc-required-rapidpipeline-ecs",
         label: "pipelines.useRapidPipeline.useEcs",
         fieldPaths: ["app.pipelines.useRapidPipeline.useEcs.enabled"],
@@ -666,10 +923,36 @@ const VPC_REQUIRING_FEATURES: VpcRequiringFeature[] = [
         appliesWhen: (c) => !!g(c, "app.pipelines.useIsaacLabTraining.enabled"),
     },
     {
+        id: "vpc-required-media-previews",
+        label: "pipelines.useMediaPreviews",
+        fieldPaths: ["app.pipelines.useMediaPreviews.enabled"],
+        appliesWhen: (c) => !!g(c, "app.pipelines.useMediaPreviews.enabled"),
+    },
+    {
+        id: "vpc-required-conversion-3dbasic-batch-tier",
+        label: "pipelines.useConversion3dBasic.batchTier",
+        fieldPaths: ["app.pipelines.useConversion3dBasic.batchTier.enabled"],
+        appliesWhen: (c) =>
+            !!g(c, "app.pipelines.useConversion3dBasic.enabled") &&
+            !!g(c, "app.pipelines.useConversion3dBasic.batchTier.enabled"),
+    },
+    {
         id: "vpc-required-preview-3d-thumbnail",
         label: "pipelines.usePreview3dThumbnail",
         fieldPaths: ["app.pipelines.usePreview3dThumbnail.enabled"],
         appliesWhen: (c) => !!g(c, "app.pipelines.usePreview3dThumbnail.enabled"),
+    },
+    {
+        id: "vpc-required-system-genai-fargate-renderer",
+        label: "pipelines.useSystemGenAiMetadata.useFargateRenderer",
+        fieldPaths: [
+            "app.pipelines.useSystemGenAiMetadata.enabled",
+            "app.pipelines.useSystemGenAiMetadata.useFargateRenderer",
+        ],
+        // The render branch exists only in an enabled pipeline, so both flags are the condition.
+        appliesWhen: (c) =>
+            !!g(c, "app.pipelines.useSystemGenAiMetadata.enabled") &&
+            !!g(c, "app.pipelines.useSystemGenAiMetadata.useFargateRenderer"),
     },
     {
         id: "vpc-required-nvidia-cosmos",
@@ -690,10 +973,22 @@ const VPC_REQUIRING_FEATURES: VpcRequiringFeature[] = [
         appliesWhen: (c) => !!g(c, "app.pipelines.useNvidiaGr00t.enabled"),
     },
     {
+        id: "vpc-required-image-to-3d",
+        label: "pipelines.useImageTo3d",
+        fieldPaths: ["app.pipelines.useImageTo3d.enabled"],
+        appliesWhen: (c) => !!g(c, "app.pipelines.useImageTo3d.enabled"),
+    },
+    {
         id: "vpc-required-coordinate-transform",
         label: "pipelines.useConversionCoordinateTransform",
         fieldPaths: ["app.pipelines.useConversionCoordinateTransform.enabled"],
         appliesWhen: (c) => !!g(c, "app.pipelines.useConversionCoordinateTransform.enabled"),
+    },
+    {
+        id: "vpc-required-cog-conversion",
+        label: "pipelines.useCogConversion",
+        fieldPaths: ["app.pipelines.useCogConversion.enabled"],
+        appliesWhen: (c) => !!g(c, "app.pipelines.useCogConversion.enabled"),
     },
     {
         id: "vpc-required-genai-video-sop-bom",
@@ -707,6 +1002,12 @@ const VPC_REQUIRING_FEATURES: VpcRequiringFeature[] = [
         fieldPaths: ["app.pipelines.useGenAiCadStepAgent.enabled"],
         appliesWhen: (c) => !!g(c, "app.pipelines.useGenAiCadStepAgent.enabled"),
     },
+    {
+        id: "vpc-required-pipelines-use-zip-downloads",
+        label: "pipelines.useZipDownloads",
+        fieldPaths: ["app.pipelines.useZipDownloads.enabled"],
+        appliesWhen: (c) => !!g(c, "app.pipelines.useZipDownloads.enabled"),
+    },
     ...ADDON_VPC_REQUIRING_FEATURES,
 ];
 
@@ -717,30 +1018,107 @@ function requiresGovCloudFlag(region: unknown): boolean {
 }
 
 /**
- * The GenAI labeling pipeline is enabled in a Region without Amazon Rekognition: the aws-eusc
- * partition or the us-gov-east-1 Region. Silent while the region is unset.
+ * The partition rules of a GenAI pipeline's Amazon Bedrock model id (config.ts:
+ * `validateBedrockProfilePrefix`, which the Video SOP/BOM, CAD STEP agent and Blender agent checks
+ * call): an error for a cross-Region inference-profile prefix the configured Region's partition does
+ * not offer (fields/bedrockModelFormats.ts), and a warning for the commercial "us." prefix in an AWS
+ * GovCloud (US) Region. Silent while the pipeline is off, the id is empty or the Region is unset.
  */
-function genAiRekognitionUnavailable(c: ConfigShape): boolean {
-    const region = g(c, "env.region");
-    return (
-        !!g(c, "app.pipelines.useGenAiMetadata3dLabeling.enabled") &&
-        (partitionForRegionName(region) === "aws-eusc" || region === "us-gov-east-1")
-    );
+function bedrockProfilePrefixRules(
+    idPrefix: string,
+    field: string,
+    path: string,
+    enabled: (c: ConfigShape) => boolean
+): Rule[] {
+    const issue = (c: ConfigShape) => {
+        if (!enabled(c)) return undefined;
+        const id = String(g(c, path) ?? "").trim();
+        if (id === "") return undefined;
+        return bedrockProfilePrefixIssue(id, partitionForRegionName(g(c, "env.region")));
+    };
+    return [
+        {
+            id: `${idPrefix}-prefix-partition`,
+            severity: "error",
+            fieldPaths: [path, "env.region"],
+            appliesWhen: (c) => issue(c) === "foreign-prefix",
+            message: `${field} carries a cross-Region inference-profile prefix from another partition: "us-gov." exists only in AWS GovCloud (US); "global.", "eu.", "apac.", "au.", "jp." and "in." only in the commercial partition; "us." in the commercial partition, and in AWS GovCloud (US) with a warning. Use a model id or inference profile offered in the configured Region's partition.`,
+        },
+        {
+            id: `${idPrefix}-prefix-unverified`,
+            severity: "warning",
+            fieldPaths: [path, "env.region"],
+            appliesWhen: (c) => issue(c) === "unverified-prefix",
+            message: `${field} carries the commercial "us." cross-Region inference-profile prefix in an AWS GovCloud (US) Region. Verify that this inference profile exists in your GovCloud account before deploying; GovCloud profiles use the "us-gov." prefix.`,
+        },
+    ];
 }
 
-/**
- * True when the VPC builder creates the Rekognition interface endpoint for the GenAI labeling
- * pipeline (vpcBuilder-nestedStack.ts: addVpcEndpoints, not loadContextIgnoreVPCStacks, and
- * useForAllLambdas).
- */
-function createsRekognitionEndpoint(c: ConfigShape): boolean {
-    return (
-        !!g(c, "app.useGlobalVpc.enabled") &&
-        !!g(c, "app.useGlobalVpc.useForAllLambdas") &&
-        !!g(c, "app.useGlobalVpc.addVpcEndpoints") &&
-        !g(c, "env.loadContextIgnoreVPCStacks")
-    );
+// ----- Audit log search limits (config.ts resolveAuditSearchConfig: an absent key takes its default, a
+// present one must be an integer in range) -----
+const AUDIT_SEARCH_LIMITS: ReadonlyArray<readonly [string, number, number]> = [
+    ["maxQueryWindowDays", 1, 366],
+    ["maxRows", 1, 10000],
+    ["maxConcurrentQueries", 1, 20],
+    ["queryDeadlineSeconds", 10, 900],
+    ["maxContainsTermLength", 3, 128],
+    ["maxContainsTerms", 1, 5],
+    ["handleRetentionMinutes", 5, 1440],
+];
+
+function auditSearchValue(c: ConfigShape, key: string): unknown {
+    return g(c, `app.auditLogging.search.${key}`);
 }
+
+function outOfRange(value: unknown, min: number, max: number): boolean {
+    if (value === undefined || value === null) return false;
+    return typeof value !== "number" || !Number.isInteger(value) || value < min || value > max;
+}
+
+function auditSearchLongPollMax(c: ConfigShape): number {
+    const apiTimeout = g(c, "app.api.apiGatewayRest.apiGatewayTimeoutTime");
+    return Math.min(25, (typeof apiTimeout === "number" ? apiTimeout : 29) - 4);
+}
+
+const AUDIT_SEARCH_RULES: Rule[] = [
+    ...AUDIT_SEARCH_LIMITS.map(
+        ([key, min, max]): Rule => ({
+            id: `audit-search-${key}-in-range`,
+            severity: "error",
+            fieldPaths: [`app.auditLogging.search.${key}`],
+            appliesWhen: (c) => outOfRange(auditSearchValue(c, key), min, max),
+            message: `app.auditLogging.search.${key} must be an integer from ${min} to ${max}. Leave it out for the default.`,
+        })
+    ),
+    {
+        id: "audit-search-per-user-cap-within-vams-wide",
+        severity: "error",
+        fieldPaths: [
+            "app.auditLogging.search.maxConcurrentQueriesPerUser",
+            "app.auditLogging.search.maxConcurrentQueries",
+        ],
+        appliesWhen: (c) => {
+            const wide = auditSearchValue(c, "maxConcurrentQueries");
+            const perUser = auditSearchValue(c, "maxConcurrentQueriesPerUser");
+            const wideValue = typeof wide === "number" ? wide : 5;
+            return outOfRange(perUser, 1, wideValue);
+        },
+        message:
+            "app.auditLogging.search.maxConcurrentQueriesPerUser must be an integer from 1 to the VAMS-wide maxConcurrentQueries. Leave it out for the default.",
+    },
+    {
+        id: "audit-search-long-poll-within-api-timeout",
+        severity: "error",
+        fieldPaths: [
+            "app.auditLogging.search.longPollWaitSeconds",
+            "app.api.apiGatewayRest.apiGatewayTimeoutTime",
+        ],
+        appliesWhen: (c) =>
+            outOfRange(auditSearchValue(c, "longPollWaitSeconds"), 0, auditSearchLongPollMax(c)),
+        message:
+            "app.auditLogging.search.longPollWaitSeconds must be an integer from 0 to 25 and at most the API Gateway timeout minus 4 seconds. Leave it out for the default.",
+    },
+];
 
 const CORE_RULES: Rule[] = [
     // ----- Restricted-partition flag agreement
@@ -785,6 +1163,75 @@ const CORE_RULES: Rule[] = [
         fieldPaths: ["app.govCloud.enabled", "app.useLocationService.enabled"],
         appliesWhen: (c) => g(c, "app.govCloud.enabled") && g(c, "app.useLocationService.enabled"),
         message: "GovCloud must have app.useLocationService.enabled set to false.",
+    },
+    // ----- 3D basic conversion STEP input (config.ts resolveConversion3dBasicStepInput: absent = false) -----
+    {
+        id: "conversion-3dbasic-step-input-boolean",
+        severity: "error",
+        fieldPaths: ["app.pipelines.useConversion3dBasic.enableStepInput"],
+        appliesWhen: (c) => {
+            const value = g(c, "app.pipelines.useConversion3dBasic.enableStepInput");
+            return value !== undefined && value !== null && typeof value !== "boolean";
+        },
+        message:
+            "app.pipelines.useConversion3dBasic.enableStepInput must be true or false (a JSON boolean). Leave it out to keep STEP input off.",
+    },
+    // ----- 3D basic conversion Batch tier (config.ts resolveConversion3dBasicBatchTier) -----
+    {
+        id: "conversion-3dbasic-batch-tier-enabled-boolean",
+        severity: "error",
+        fieldPaths: ["app.pipelines.useConversion3dBasic.batchTier.enabled"],
+        appliesWhen: (c) => {
+            const value = g(c, "app.pipelines.useConversion3dBasic.batchTier.enabled");
+            return value !== undefined && value !== null && typeof value !== "boolean";
+        },
+        message:
+            "app.pipelines.useConversion3dBasic.batchTier.enabled must be true or false (a JSON boolean). Leave it out to keep the Batch tier off.",
+    },
+    {
+        id: "conversion-3dbasic-batch-tier-max-memory",
+        severity: "error",
+        fieldPaths: ["app.pipelines.useConversion3dBasic.batchTier.maxMemoryGiB"],
+        appliesWhen: (c) => {
+            const value = g(c, "app.pipelines.useConversion3dBasic.batchTier.maxMemoryGiB");
+            return value !== undefined && value !== null && ![30, 60, 120].includes(value);
+        },
+        message:
+            "app.pipelines.useConversion3dBasic.batchTier.maxMemoryGiB must be one of 30, 60, 120 (the memory in GiB of the largest job the tier may start).",
+    },
+    // ----- Audit logging (config.ts resolveAuditLoggingConfig: absent = true, else a boolean) -----
+    {
+        id: "audit-logging-record-reads-boolean",
+        severity: "error",
+        fieldPaths: ["app.auditLogging.recordReads"],
+        appliesWhen: (c) => {
+            const value = g(c, "app.auditLogging.recordReads");
+            return value !== undefined && value !== null && typeof value !== "boolean";
+        },
+        message:
+            "app.auditLogging.recordReads must be true or false (a JSON boolean). Leave it out to record reads.",
+    },
+    ...AUDIT_SEARCH_RULES,
+    {
+        id: "audit-search-enabled-boolean",
+        severity: "error",
+        fieldPaths: ["app.auditLogging.search.enabled"],
+        appliesWhen: (c) => {
+            const value = g(c, "app.auditLogging.search.enabled");
+            return value !== undefined && value !== null && typeof value !== "boolean";
+        },
+        message:
+            "app.auditLogging.search.enabled must be true or false (a JSON boolean). Leave it out to deploy Audit Log Search.",
+    },
+    {
+        id: "audit-search-not-in-eusc",
+        severity: "error",
+        fieldPaths: ["env.region", "app.auditLogging.search.enabled"],
+        appliesWhen: (c) =>
+            partitionForRegionName(g(c, "env.region")) === "aws-eusc" &&
+            g(c, "app.auditLogging.search.enabled") === true,
+        message:
+            "Audit Log Search needs Amazon CloudWatch Logs Insights, which is not available in the AWS European Sovereign Cloud (aws-eusc). Set app.auditLogging.search.enabled to false there; the recording of audit events is not affected.",
     },
     {
         id: "govcloud-no-deadline-cloud",
@@ -876,21 +1323,67 @@ const CORE_RULES: Rule[] = [
             "Isaac Lab Training requires accepting the NVIDIA EULA — set useIsaacLabTraining.acceptNvidiaEula to true.",
     },
 
+    // ----- Isaac Lab instance types
+    // (config.ts: "Every instance type must be able to run the job" in the useIsaacLabTraining block,
+    // and validateIsaacLabInstanceTypes) -----
+    {
+        id: "isaac-instance-types",
+        severity: "error",
+        fieldPaths: ["app.pipelines.useIsaacLabTraining.instanceTypes"],
+        appliesWhen: (c) => {
+            if (!g(c, "app.pipelines.useIsaacLabTraining.enabled")) return false;
+            const types = isaacLabInstanceTypes(c);
+            if (types === undefined) return false;
+            return (
+                types.length === 0 ||
+                types.some((t) => typeof t !== "string" || t.trim() === "") ||
+                types.some((t) => isaacLabInstanceTypeProblem(String(t)) !== undefined)
+            );
+        },
+        message:
+            "useIsaacLabTraining.instanceTypes must be a non-empty list of instance types that can each run " +
+            "the Isaac Lab job: one GPU with RT cores and 16 GB or more of video memory (G5, G6, GR6 or G6e), " +
+            `at least ${ISAAC_LAB_JOB_VCPUS} vCPUs and more than ${ISAAC_LAB_JOB_MEMORY_MIB} MiB of registered ` +
+            "memory. g5.2xlarge and g6.2xlarge are too small, multi-GPU sizes such as g6e.12xlarge leave GPUs " +
+            "idle, and g4dn and P-series GPUs lack RT cores or video memory. AWS Batch otherwise leaves the job " +
+            "RUNNABLE without an error.",
+    },
+    {
+        id: "isaac-instance-types-unverified",
+        severity: "warning",
+        fieldPaths: ["app.pipelines.useIsaacLabTraining.instanceTypes"],
+        appliesWhen: (c) =>
+            !!g(c, "app.pipelines.useIsaacLabTraining.enabled") &&
+            (isaacLabInstanceTypes(c) || []).some(
+                (t) =>
+                    typeof t === "string" &&
+                    t.trim() !== "" &&
+                    !ISAAC_LAB_UNSUPPORTED_FAMILIES.includes(t.split(".")[0]) &&
+                    ISAAC_LAB_CAPABLE_INSTANCE_SPECS[t] === undefined
+            ),
+        message:
+            "useIsaacLabTraining.instanceTypes includes an instance type whose size and GPU cannot be " +
+            `verified here. The Isaac Lab job needs ${ISAAC_LAB_JOB_VCPUS} vCPUs, ${ISAAC_LAB_JOB_MEMORY_MIB} ` +
+            `MiB of registered memory, ${ISAAC_LAB_JOB_GPUS} GPU and an NVIDIA GPU with RT cores and 16 GB of ` +
+            "video memory. Confirm the type offers them, because AWS Batch leaves the job RUNNABLE on one that " +
+            "does not.",
+    },
+
     // ----- Pipeline upload trigger without registration
     // (config.ts: "The upload trigger ships with the VamsSchemaRegistration custom resource") -----
     //
     // The trigger is created by the registration custom resource, which exists only when
     // autoRegisterWithVAMS is true, so an armed trigger on an unregistered pipeline is discarded
-    // silently. One rule per pipeline, over the same five config.ts iterates, so the marker lands on
+    // silently. One rule per pipeline, over the same pipelines config.ts iterates, so the marker lands on
     // the pipeline whose two adjacent toggles disagree.
     ...(
         [
-            "useConversionCadMeshMetadataExtraction",
             "useConversionCoordinateTransform",
+            "useCogConversion",
             "useGenAiCadStepAgent",
             "usePreviewPcPotreeViewer",
             "usePreview3dThumbnail",
-            "useGenAiMetadata3dLabeling",
+            "useSystemGenAiMetadata",
         ] as const
     ).map((name): Rule => {
         const base = `app.pipelines.${name}`;
@@ -925,11 +1418,45 @@ const CORE_RULES: Rule[] = [
     {
         id: "cosmos-hf-token",
         severity: "error",
-        fieldPaths: ["app.pipelines.useNvidiaCosmos.huggingFaceToken"],
+        fieldPaths: [
+            "app.pipelines.useNvidiaCosmos.huggingFaceToken",
+            "app.pipelines.useNvidiaCosmos.huggingFaceTokenSecretArn",
+        ],
         appliesWhen: (c) =>
             g(c, "app.pipelines.useNvidiaCosmos.enabled") &&
-            isBlank(g(c, "app.pipelines.useNvidiaCosmos.huggingFaceToken")),
-        message: "useNvidiaCosmos requires a huggingFaceToken for model downloads.",
+            isBlank(g(c, "app.pipelines.useNvidiaCosmos.huggingFaceToken")) &&
+            isBlank(g(c, "app.pipelines.useNvidiaCosmos.huggingFaceTokenSecretArn")),
+        message:
+            "useNvidiaCosmos requires a HuggingFace token for model downloads. Set huggingFaceToken (the token value itself) or huggingFaceTokenSecretArn (the ARN of an existing Secrets Manager secret that holds it), not both.",
+    },
+    {
+        id: "cosmos-hf-token-source-both",
+        severity: "error",
+        fieldPaths: [
+            "app.pipelines.useNvidiaCosmos.huggingFaceToken",
+            "app.pipelines.useNvidiaCosmos.huggingFaceTokenSecretArn",
+        ],
+        appliesWhen: (c) =>
+            g(c, "app.pipelines.useNvidiaCosmos.enabled") &&
+            !isBlank(g(c, "app.pipelines.useNvidiaCosmos.huggingFaceToken")) &&
+            !isBlank(g(c, "app.pipelines.useNvidiaCosmos.huggingFaceTokenSecretArn")),
+        message:
+            "useNvidiaCosmos sets both huggingFaceToken and huggingFaceTokenSecretArn. Set exactly one: the token value itself, or the ARN of an existing Secrets Manager secret that holds it.",
+    },
+    {
+        id: "cosmos-hf-token-secret-arn-shape",
+        severity: "error",
+        fieldPaths: ["app.pipelines.useNvidiaCosmos.huggingFaceTokenSecretArn"],
+        appliesWhen: (c) => {
+            const arn = g(c, "app.pipelines.useNvidiaCosmos.huggingFaceTokenSecretArn");
+            return (
+                !!g(c, "app.pipelines.useNvidiaCosmos.enabled") &&
+                !isBlank(arn) &&
+                !(typeof arn === "string" && HF_SECRET_ARN.test(arn.trim()))
+            );
+        },
+        message:
+            "useNvidiaCosmos.huggingFaceTokenSecretArn must be the complete ARN of a Secrets Manager secret (arn:<partition>:secretsmanager:<region>:<account>:secret:<name>-<6 characters>).",
     },
     {
         id: "cosmos-text2world2b-instancetypes",
@@ -1026,11 +1553,45 @@ const CORE_RULES: Rule[] = [
     {
         id: "gr00t-hf-token",
         severity: "error",
-        fieldPaths: ["app.pipelines.useNvidiaGr00t.huggingFaceToken"],
+        fieldPaths: [
+            "app.pipelines.useNvidiaGr00t.huggingFaceToken",
+            "app.pipelines.useNvidiaGr00t.huggingFaceTokenSecretArn",
+        ],
         appliesWhen: (c) =>
             g(c, "app.pipelines.useNvidiaGr00t.enabled") &&
-            isBlank(g(c, "app.pipelines.useNvidiaGr00t.huggingFaceToken")),
-        message: "useNvidiaGr00t requires a huggingFaceToken for model downloads from HuggingFace.",
+            isBlank(g(c, "app.pipelines.useNvidiaGr00t.huggingFaceToken")) &&
+            isBlank(g(c, "app.pipelines.useNvidiaGr00t.huggingFaceTokenSecretArn")),
+        message:
+            "useNvidiaGr00t requires a HuggingFace token for model downloads. Set huggingFaceToken (the token value itself) or huggingFaceTokenSecretArn (the ARN of an existing Secrets Manager secret that holds it), not both.",
+    },
+    {
+        id: "gr00t-hf-token-source-both",
+        severity: "error",
+        fieldPaths: [
+            "app.pipelines.useNvidiaGr00t.huggingFaceToken",
+            "app.pipelines.useNvidiaGr00t.huggingFaceTokenSecretArn",
+        ],
+        appliesWhen: (c) =>
+            g(c, "app.pipelines.useNvidiaGr00t.enabled") &&
+            !isBlank(g(c, "app.pipelines.useNvidiaGr00t.huggingFaceToken")) &&
+            !isBlank(g(c, "app.pipelines.useNvidiaGr00t.huggingFaceTokenSecretArn")),
+        message:
+            "useNvidiaGr00t sets both huggingFaceToken and huggingFaceTokenSecretArn. Set exactly one: the token value itself, or the ARN of an existing Secrets Manager secret that holds it.",
+    },
+    {
+        id: "gr00t-hf-token-secret-arn-shape",
+        severity: "error",
+        fieldPaths: ["app.pipelines.useNvidiaGr00t.huggingFaceTokenSecretArn"],
+        appliesWhen: (c) => {
+            const arn = g(c, "app.pipelines.useNvidiaGr00t.huggingFaceTokenSecretArn");
+            return (
+                !!g(c, "app.pipelines.useNvidiaGr00t.enabled") &&
+                !isBlank(arn) &&
+                !(typeof arn === "string" && HF_SECRET_ARN.test(arn.trim()))
+            );
+        },
+        message:
+            "useNvidiaGr00t.huggingFaceTokenSecretArn must be the complete ARN of a Secrets Manager secret (arn:<partition>:secretsmanager:<region>:<account>:secret:<name>-<6 characters>).",
     },
     {
         id: "gr00t-instancetypes",
@@ -1041,6 +1602,21 @@ const CORE_RULES: Rule[] = [
             modelInstanceTypesEmpty(c, "app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B"),
         message:
             "useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.instanceTypes must be a non-empty array.",
+    },
+    {
+        id: "gr00t-instancetypes-gpu-memory",
+        severity: "warning",
+        fieldPaths: ["app.pipelines.useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.instanceTypes"],
+        appliesWhen: (c) =>
+            g(c, "app.pipelines.useNvidiaGr00t.enabled") &&
+            gr00tUndersizedGpuInstanceTypes(c).length > 0,
+        message:
+            "useNvidiaGr00t.modelsFinetune.gr00tN1_5_3B.instanceTypes includes an instance type whose " +
+            "GPU has 24 GB of memory or less " +
+            `(${GR00T_FINETUNE_UNDERSIZED_GPU_FAMILIES.join(", ")}). ` +
+            "Each fine-tune job uses one GPU, and the default fine-tune (loraRank 0, projector and " +
+            "diffusion model tuned) runs out of GPU memory at step 0 on a 24 GB GPU. Use GPUs with " +
+            "48 GB (for example g6e.4xlarge), unless you have checked that your fine-tune settings fit.",
     },
 
     // ----- RapidPipeline EKS cluster version (config.ts: "RapidPipeline EKS cluster version") -----
@@ -1125,7 +1701,7 @@ const CORE_RULES: Rule[] = [
                 `app.pipelines.usePreview3dThumbnail.computeTiers.${tier}.memoryGiB`,
             ],
             appliesWhen: (c) => {
-                if (!g(c, "app.pipelines.usePreview3dThumbnail.enabled")) return false;
+                if (!containerDeploys(c)) return false;
                 const base = `app.pipelines.usePreview3dThumbnail.computeTiers.${tier}`;
                 const vcpu = g(c, `${base}.vcpu`);
                 const memoryGiB = g(c, `${base}.memoryGiB`);
@@ -1150,13 +1726,59 @@ const CORE_RULES: Rule[] = [
         severity: "error",
         fieldPaths: ["app.pipelines.usePreview3dThumbnail.largeTierThresholdGiB"],
         appliesWhen: (c) => {
-            if (!g(c, "app.pipelines.usePreview3dThumbnail.enabled")) return false;
+            if (!containerDeploys(c)) return false;
             const threshold = g(c, "app.pipelines.usePreview3dThumbnail.largeTierThresholdGiB");
             if (isAbsent(threshold)) return false;
             return typeof threshold !== "number" || !Number.isFinite(threshold) || threshold <= 0;
         },
         message: "usePreview3dThumbnail.largeTierThresholdGiB must be a positive number of GiB.",
     },
+
+    // ----- Media previews
+    // (config.ts: "Media previews (images, TGA/TIFF and video) share the 3D preview thumbnail container") -----
+    {
+        id: "media-previews-renamed",
+        severity: "error",
+        fieldPaths: ["app.pipelines.usePreview3dThumbnail.mediaPreviews"],
+        appliesWhen: (c) => g(c, "app.pipelines.usePreview3dThumbnail.mediaPreviews") !== undefined,
+        message:
+            "usePreview3dThumbnail.mediaPreviews has been renamed to pipelines.useMediaPreviews " +
+            "(a sibling of usePreview3dThumbnail with the same keys). Move the block and delete the old key.",
+    },
+    ...(
+        [
+            "enabled",
+            "autoRegisterAutoTriggerOnFileUpload",
+            "downscaleSelfPreviewableImages",
+        ] as const
+    ).map(
+        (key): Rule => ({
+            id: `media-previews-${key}-boolean`,
+            severity: "error",
+            fieldPaths: [`app.pipelines.useMediaPreviews.${key}`],
+            appliesWhen: (c) => {
+                const value = g(c, `app.pipelines.useMediaPreviews.${key}`);
+                return !isAbsent(value) && typeof value !== "boolean";
+            },
+            message: `useMediaPreviews.${key} must be true or false.`,
+        })
+    ),
+    ...(["autoRegisterAutoTriggerOnFileUpload", "downscaleSelfPreviewableImages"] as const).map(
+        (key): Rule => ({
+            id: `media-previews-${key}-needs-media`,
+            severity: "error",
+            fieldPaths: [
+                `app.pipelines.useMediaPreviews.${key}`,
+                "app.pipelines.useMediaPreviews.enabled",
+            ],
+            appliesWhen: (c) =>
+                g(c, `app.pipelines.useMediaPreviews.${key}`) === true &&
+                g(c, "app.pipelines.useMediaPreviews.enabled") !== true,
+            message:
+                `useMediaPreviews.${key} requires useMediaPreviews.enabled to be true. Enable ` +
+                `media previews, or set ${key} to false.`,
+        })
+    ),
 
     // ----- NVIDIA Cosmos 3
     // (config.ts: the `useNvidiaCosmos3.enabled` block, "Enable at least one model in
@@ -1173,11 +1795,45 @@ const CORE_RULES: Rule[] = [
     {
         id: "cosmos3-hf-token",
         severity: "error",
-        fieldPaths: ["app.pipelines.useNvidiaCosmos3.huggingFaceToken"],
+        fieldPaths: [
+            "app.pipelines.useNvidiaCosmos3.huggingFaceToken",
+            "app.pipelines.useNvidiaCosmos3.huggingFaceTokenSecretArn",
+        ],
         appliesWhen: (c) =>
             g(c, "app.pipelines.useNvidiaCosmos3.enabled") &&
-            isBlank(g(c, "app.pipelines.useNvidiaCosmos3.huggingFaceToken")),
-        message: "useNvidiaCosmos3 requires a huggingFaceToken for model downloads.",
+            isBlank(g(c, "app.pipelines.useNvidiaCosmos3.huggingFaceToken")) &&
+            isBlank(g(c, "app.pipelines.useNvidiaCosmos3.huggingFaceTokenSecretArn")),
+        message:
+            "useNvidiaCosmos3 requires a HuggingFace token for model downloads. Set huggingFaceToken (the token value itself) or huggingFaceTokenSecretArn (the ARN of an existing Secrets Manager secret that holds it), not both.",
+    },
+    {
+        id: "cosmos3-hf-token-source-both",
+        severity: "error",
+        fieldPaths: [
+            "app.pipelines.useNvidiaCosmos3.huggingFaceToken",
+            "app.pipelines.useNvidiaCosmos3.huggingFaceTokenSecretArn",
+        ],
+        appliesWhen: (c) =>
+            g(c, "app.pipelines.useNvidiaCosmos3.enabled") &&
+            !isBlank(g(c, "app.pipelines.useNvidiaCosmos3.huggingFaceToken")) &&
+            !isBlank(g(c, "app.pipelines.useNvidiaCosmos3.huggingFaceTokenSecretArn")),
+        message:
+            "useNvidiaCosmos3 sets both huggingFaceToken and huggingFaceTokenSecretArn. Set exactly one: the token value itself, or the ARN of an existing Secrets Manager secret that holds it.",
+    },
+    {
+        id: "cosmos3-hf-token-secret-arn-shape",
+        severity: "error",
+        fieldPaths: ["app.pipelines.useNvidiaCosmos3.huggingFaceTokenSecretArn"],
+        appliesWhen: (c) => {
+            const arn = g(c, "app.pipelines.useNvidiaCosmos3.huggingFaceTokenSecretArn");
+            return (
+                !!g(c, "app.pipelines.useNvidiaCosmos3.enabled") &&
+                !isBlank(arn) &&
+                !(typeof arn === "string" && HF_SECRET_ARN.test(arn.trim()))
+            );
+        },
+        message:
+            "useNvidiaCosmos3.huggingFaceTokenSecretArn must be the complete ARN of a Secrets Manager secret (arn:<partition>:secretsmanager:<region>:<account>:secret:<name>-<6 characters>).",
     },
     {
         id: "cosmos3-nano16b-instancetypes",
@@ -1237,11 +1893,46 @@ const CORE_RULES: Rule[] = [
     {
         id: "imageto3d-hf-token",
         severity: "error",
-        fieldPaths: ["app.pipelines.useImageTo3d.huggingFaceToken"],
+        fieldPaths: [
+            "app.pipelines.useImageTo3d.huggingFaceToken",
+            "app.pipelines.useImageTo3d.huggingFaceTokenSecretArn",
+        ],
         appliesWhen: (c) =>
             g(c, "app.pipelines.useImageTo3d.enabled") &&
-            isBlank(g(c, "app.pipelines.useImageTo3d.huggingFaceToken")),
-        message: "useImageTo3d requires huggingFaceToken for model downloads from HuggingFace.",
+            imageTo3dNeedsToken(c) &&
+            isBlank(g(c, "app.pipelines.useImageTo3d.huggingFaceToken")) &&
+            isBlank(g(c, "app.pipelines.useImageTo3d.huggingFaceTokenSecretArn")),
+        message:
+            "useImageTo3d requires a HuggingFace token for model downloads. Set huggingFaceToken (the token value itself) or huggingFaceTokenSecretArn (the ARN of an existing Secrets Manager secret that holds it), not both.",
+    },
+    {
+        id: "imageto3d-hf-token-source-both",
+        severity: "error",
+        fieldPaths: [
+            "app.pipelines.useImageTo3d.huggingFaceToken",
+            "app.pipelines.useImageTo3d.huggingFaceTokenSecretArn",
+        ],
+        appliesWhen: (c) =>
+            g(c, "app.pipelines.useImageTo3d.enabled") &&
+            !isBlank(g(c, "app.pipelines.useImageTo3d.huggingFaceToken")) &&
+            !isBlank(g(c, "app.pipelines.useImageTo3d.huggingFaceTokenSecretArn")),
+        message:
+            "useImageTo3d sets both huggingFaceToken and huggingFaceTokenSecretArn. Set exactly one: the token value itself, or the ARN of an existing Secrets Manager secret that holds it.",
+    },
+    {
+        id: "imageto3d-hf-token-secret-arn-shape",
+        severity: "error",
+        fieldPaths: ["app.pipelines.useImageTo3d.huggingFaceTokenSecretArn"],
+        appliesWhen: (c) => {
+            const arn = g(c, "app.pipelines.useImageTo3d.huggingFaceTokenSecretArn");
+            return (
+                !!g(c, "app.pipelines.useImageTo3d.enabled") &&
+                !isBlank(arn) &&
+                !(typeof arn === "string" && HF_SECRET_ARN.test(arn.trim()))
+            );
+        },
+        message:
+            "useImageTo3d.huggingFaceTokenSecretArn must be the complete ARN of a Secrets Manager secret (arn:<partition>:secretsmanager:<region>:<account>:secret:<name>-<6 characters>).",
     },
     {
         id: "imageto3d-instancetypes",
@@ -1255,6 +1946,18 @@ const CORE_RULES: Rule[] = [
         message: "useImageTo3d.instanceTypes must be a non-empty array.",
     },
     {
+        id: "imageto3d-model-cache-generation",
+        severity: "error",
+        fieldPaths: ["app.pipelines.useImageTo3d.modelCacheGeneration"],
+        appliesWhen: (c) => {
+            if (!g(c, "app.pipelines.useImageTo3d.enabled")) return false;
+            const generation = g(c, "app.pipelines.useImageTo3d.modelCacheGeneration");
+            return !Number.isSafeInteger(generation) || generation < 0;
+        },
+        message:
+            "useImageTo3d.modelCacheGeneration must be a whole number of 0 or more. Raise it by one to start every model on an empty weight cache.",
+    },
+    {
         id: "imageto3d-blenderagent-model-id",
         severity: "error",
         fieldPaths: ["app.pipelines.useImageTo3d.models.blenderagent.bedrockModelId"],
@@ -1265,21 +1968,14 @@ const CORE_RULES: Rule[] = [
         message:
             "useImageTo3d.models.blenderagent.bedrockModelId must be set when the Blender agent is enabled. Foundation model availability differs by partition and account; the restricted-partition presets leave it empty.",
     },
-    {
-        id: "imageto3d-blenderagent-model-id-commercial-only-prefix",
-        severity: "error",
-        fieldPaths: ["app.pipelines.useImageTo3d.models.blenderagent.bedrockModelId", "env.region"],
-        appliesWhen: (c) => {
-            if (!g(c, "app.pipelines.useImageTo3d.enabled")) return false;
-            if (!g(c, "app.pipelines.useImageTo3d.models.blenderagent.enabled")) return false;
-            const id = String(
-                g(c, "app.pipelines.useImageTo3d.models.blenderagent.bedrockModelId") ?? ""
-            );
-            return !isCommercialPartition(c) && (id.startsWith("global.") || id.startsWith("us."));
-        },
-        message:
-            'useImageTo3d.models.blenderagent.bedrockModelId uses a "global." or "us." cross-Region inference-profile prefix, which exists only in the commercial partition. Use a model id offered in this partition.',
-    },
+    ...bedrockProfilePrefixRules(
+        "imageto3d-blenderagent-model-id",
+        "useImageTo3d.models.blenderagent.bedrockModelId",
+        "app.pipelines.useImageTo3d.models.blenderagent.bedrockModelId",
+        (c) =>
+            !!g(c, "app.pipelines.useImageTo3d.enabled") &&
+            !!g(c, "app.pipelines.useImageTo3d.models.blenderagent.enabled")
+    ),
     {
         id: "imageto3d-blenderagent-image-editing-region",
         severity: "error",
@@ -1610,13 +2306,24 @@ const CORE_RULES: Rule[] = [
                 ? undefined
                 : partitionForRegionName(g(c, "env.region"));
             if (!partition) return false;
+            // A malformed ARN gets only the externalbucket-arn-shape message, as in config.ts, where
+            // the shape check runs before the partition check.
             return externalBuckets(c).some((b) => {
+                if (!isValidExternalBucketArn(b.bucketArn)) return false;
                 const arnPartition = String(b.bucketArn ?? "").split(":")[1];
                 return !!arnPartition && arnPartition !== partition;
             });
         },
         message:
             "Every app.assetBuckets.externalAssetBuckets bucketArn must use the same AWS partition as the deployment region.",
+    },
+    {
+        id: "externalbucket-arn-shape",
+        severity: "error",
+        fieldPaths: ["app.assetBuckets.externalAssetBuckets"],
+        appliesWhen: (c) => externalBuckets(c).some((b) => !isValidExternalBucketArn(b.bucketArn)),
+        message:
+            "An app.assetBuckets.externalAssetBuckets bucketArn is not valid. It must name one bucket as arn:<partition>:s3:::<bucket-name>, with no wildcard (* or ?) and nothing after the name; the name is 3 to 63 characters of letters, digits, '.', '_' and '-', starts and ends with a letter or digit, has no '..', '.-' or '-.', and is not shaped like an IP address. List the bucket as arn:<partition>:s3:::<bucket-name> and set the key prefix in baseAssetsPrefix.",
     },
     {
         id: "externalbucket-overlapping-prefixes",
@@ -1636,6 +2343,125 @@ const CORE_RULES: Rule[] = [
         appliesWhen: (c) => externalBucketsWithInconsistentAttributes(c).length > 0,
         message:
             "An app.assetBuckets.externalAssetBuckets bucketArn is registered with inconsistent bucketAccountId, bucketRegion, or bucketKmsKeyArn values across its entries. One ARN is one physical bucket, so those must match on every entry for it.",
+    },
+    // ----- S3 Transfer Acceleration (config.ts: validateS3TransferAcceleration) -----
+    {
+        id: "s3ta-commercial-only",
+        severity: "error",
+        fieldPaths: [
+            "app.assetBuckets.useS3TransferAcceleration",
+            "app.assetBuckets.externalAssetBuckets",
+            "env.region",
+        ],
+        appliesWhen: (c) => s3taRequested(c) && !isCommercialPartition(c),
+        message:
+            "S3 Transfer Acceleration (app.assetBuckets.useS3TransferAcceleration, or the same key on an externalAssetBuckets entry) is available in the commercial partition only. Set it to false in this partition.",
+    },
+    {
+        id: "s3ta-needs-created-bucket",
+        severity: "error",
+        fieldPaths: [
+            "app.assetBuckets.useS3TransferAcceleration",
+            "app.assetBuckets.createNewBucket",
+        ],
+        appliesWhen: (c) =>
+            g(c, "app.assetBuckets.useS3TransferAcceleration") === true &&
+            !g(c, "app.assetBuckets.createNewBucket"),
+        message:
+            "app.assetBuckets.useS3TransferAcceleration is true but createNewBucket is false, so there is no VAMS-created asset bucket to accelerate. Set useS3TransferAcceleration on the externalAssetBuckets entries instead; the auxiliary bucket follows the default asset bucket.",
+    },
+    {
+        id: "s3ta-external-bucket-name",
+        severity: "error",
+        fieldPaths: ["app.assetBuckets.externalAssetBuckets"],
+        appliesWhen: (c) =>
+            externalBuckets(c).some(
+                (b) =>
+                    b.useS3TransferAcceleration === true &&
+                    !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(
+                        String(b.bucketArn ?? "")
+                            .replace(/^.*:::/, "")
+                            .split("/")[0]
+                    )
+            ),
+        message:
+            "An app.assetBuckets.externalAssetBuckets entry sets useS3TransferAcceleration but its bucket name is not valid for S3 Transfer Acceleration. The name must be 3 to 63 characters of lowercase letters, digits and hyphens with no period.",
+    },
+    {
+        id: "s3ta-external-inconsistent",
+        severity: "error",
+        fieldPaths: ["app.assetBuckets.externalAssetBuckets"],
+        appliesWhen: (c) => {
+            const seen = new Map<string, boolean>();
+            for (const b of externalBuckets(c)) {
+                const flag = b.useS3TransferAcceleration === true;
+                const arn = String(b.bucketArn ?? "");
+                if (seen.has(arn) && seen.get(arn) !== flag) return true;
+                seen.set(arn, flag);
+            }
+            return false;
+        },
+        message:
+            "An app.assetBuckets.externalAssetBuckets bucketArn is registered with inconsistent useS3TransferAcceleration values across its entries. One ARN is one physical bucket, so every entry for it must agree.",
+    },
+    {
+        id: "s3ta-not-boolean",
+        severity: "error",
+        fieldPaths: [
+            "app.assetBuckets.useS3TransferAcceleration",
+            "app.assetBuckets.externalAssetBuckets",
+        ],
+        appliesWhen: (c) => {
+            const top = g(c, "app.assetBuckets.useS3TransferAcceleration");
+            if (top !== undefined && top !== null && typeof top !== "boolean") return true;
+            return externalBuckets(c).some(
+                (b) =>
+                    b.useS3TransferAcceleration !== undefined &&
+                    typeof b.useS3TransferAcceleration !== "boolean"
+            );
+        },
+        message:
+            "app.assetBuckets.useS3TransferAcceleration and the same key on externalAssetBuckets entries must be a boolean (true or false, not a string).",
+    },
+    // ----- VAMS object tags (config.ts: validateTagSyncedObjects) -----
+    {
+        id: "tag-synced-objects-not-boolean",
+        severity: "error",
+        fieldPaths: ["app.assetBuckets.tagSyncedObjects", "app.assetBuckets.externalAssetBuckets"],
+        appliesWhen: (c) => {
+            const top = g(c, "app.assetBuckets.tagSyncedObjects");
+            if (top !== undefined && top !== null && typeof top !== "boolean") return true;
+            return externalBuckets(c).some(
+                (b) => b.tagSyncedObjects !== undefined && typeof b.tagSyncedObjects !== "boolean"
+            );
+        },
+        message:
+            "app.assetBuckets.tagSyncedObjects and the same key on externalAssetBuckets entries must be a boolean (true or false, not a string).",
+    },
+    {
+        id: "s3ta-vpce-restriction",
+        severity: "error",
+        fieldPaths: [
+            "app.assetBuckets.useS3TransferAcceleration",
+            "app.assetBuckets.externalAssetBuckets",
+            "app.assetBuckets.presignedUrlNetworkRestrictions",
+        ],
+        appliesWhen: (c) =>
+            s3taRestrictionCoversAcceleratedBucket(c) && s3taRestrictionList(c, "allowedVpceIds"),
+        message:
+            "S3 Transfer Acceleration cannot be combined with presignedUrlNetworkRestrictions.allowedVpceIds. Accelerated requests do not arrive through a VPC endpoint, so the restriction would deny them. Use allowedIpRanges, or turn useS3TransferAcceleration off.",
+    },
+    {
+        id: "s3ta-ip-range-restriction",
+        severity: "error",
+        fieldPaths: [
+            "app.assetBuckets.useS3TransferAcceleration",
+            "app.assetBuckets.externalAssetBuckets",
+            "app.assetBuckets.presignedUrlNetworkRestrictions",
+        ],
+        appliesWhen: (c) => s3taIpRangeRuleApplies(c),
+        message:
+            "S3 Transfer Acceleration cannot be combined with presignedUrlNetworkRestrictions.allowedIpRanges, because it is not confirmed that aws:SourceIp is the client's address for accelerated requests. Remove the IP-range restriction, or turn useS3TransferAcceleration off.",
     },
     {
         id: "externalbucket-account-matches-deployment-warn",
@@ -1749,7 +2575,7 @@ const CORE_RULES: Rule[] = [
 
     // ----- Execution log read allow-list (config.ts: "executionLogReadPrefixes") -----
     //
-    // Each entry is used verbatim as an IAM log-group resource name on the executionService read
+    // Each entry is used verbatim as an IAM log-group resource name on the executionLogs read
     // grant, so getConfig() rejects '*', '/', '/aws/', '/aws/*', '/aws/<service>/*', anything outside
     // '/aws/', a '*' anywhere but last, '?', duplicates, an empty list and names over 512 characters.
     {
@@ -2090,6 +2916,18 @@ const CORE_RULES: Rule[] = [
         message: "reindexOnCdkDeploy requires OpenSearch Serverless or Provisioned to be enabled.",
     },
 
+    // ----- Vector reindex flag (config.ts: "Error check for the vector reindex flag") -----
+    {
+        id: "vector-reindex-requires-vector-search",
+        severity: "error",
+        fieldPaths: ["app.vectorSearch.reindexOnCdkDeploy", "app.vectorSearch.enabled"],
+        appliesWhen: (c) =>
+            g(c, "app.vectorSearch.reindexOnCdkDeploy") === true &&
+            !g(c, "app.vectorSearch.enabled"),
+        message:
+            "app.vectorSearch.reindexOnCdkDeploy requires app.vectorSearch.enabled to be true.",
+    },
+
     // ----- Auth providers (config.ts: "Check when implementing auth providers") -----
     {
         id: "auth-one",
@@ -2112,6 +2950,52 @@ const CORE_RULES: Rule[] = [
             g(c, "app.authProvider.useExternalOAuthIdp.enabled") && oauthFieldsMissing(c),
         message:
             "External OAuth IdP requires its provider URL, client ID, scope, token and authorization endpoints, JWT issuer URL and audience. The MFA scope, principal domain and discovery endpoint may be left null, but not empty or UNDEFINED.",
+    },
+
+    // ----- External OAuth claim settings (config.ts: "External OAuth claim settings, read only in
+    // external OAuth mode"). Both are optional: an absent (null) value takes its default. -----
+    {
+        id: "oauth-user-id-claim",
+        severity: "error",
+        fieldPaths: ["app.authProvider.useExternalOAuthIdp.lambdaAuthorizorJWTUserIdClaim"],
+        appliesWhen: (c) => {
+            if (!g(c, "app.authProvider.useExternalOAuthIdp.enabled")) return false;
+            const claim = g(
+                c,
+                "app.authProvider.useExternalOAuthIdp.lambdaAuthorizorJWTUserIdClaim"
+            );
+            if (isAbsent(claim)) return false;
+            return (
+                typeof claim !== "string" ||
+                (claim !== "" && !EXTERNAL_OAUTH_USER_ID_CLAIM_PATTERN.test(claim))
+            );
+        },
+        message:
+            "JWT user ID claim must be empty (cognito:username, then username, then sub) or a token claim name of letters, digits, '_', ':', '.' and '-' that does not start with the reserved prefix 'vams:'.",
+    },
+    {
+        id: "oauth-audience-claims",
+        severity: "error",
+        fieldPaths: ["app.authProvider.useExternalOAuthIdp.lambdaAuthorizorJWTAudienceClaims"],
+        appliesWhen: (c) => {
+            if (!g(c, "app.authProvider.useExternalOAuthIdp.enabled")) return false;
+            const claims = g(
+                c,
+                "app.authProvider.useExternalOAuthIdp.lambdaAuthorizorJWTAudienceClaims"
+            );
+            if (isAbsent(claims)) return false;
+            return (
+                !Array.isArray(claims) ||
+                claims.some(
+                    (claim: unknown) =>
+                        typeof claim !== "string" ||
+                        !EXTERNAL_OAUTH_JWT_AUDIENCE_CLAIMS.includes(claim)
+                ) ||
+                new Set(claims).size !== claims.length
+            );
+        },
+        message:
+            'JWT audience claims must be a list (empty means the default, aud) of distinct claim names from "aud" and "client_id".',
     },
 
     // ----- Cognito federation: SAML or OIDC, or neither
@@ -2502,7 +3386,39 @@ const CORE_RULES: Rule[] = [
             "app.authProvider.presignedUrlTimeoutSeconds should be a whole number of seconds between 1 and 604800 (7 days, the longest an Amazon S3 presigned URL can be signed for). With another value the presigned URLs VAMS returns for downloads, streams, uploads and exports fail.",
     },
 
+    // ----- Cognito token timeout
+    // (config.ts: "credTokenTimeoutSeconds should be a whole") -----
+    {
+        id: "cred-token-timeout-range",
+        severity: "warning",
+        fieldPaths: ["app.authProvider.useCognito.credTokenTimeoutSeconds"],
+        // getConfig() warns only with Amazon Cognito enabled, the only case that builds the web app
+        // client, and reads the value as the client does, as Number() does.
+        appliesWhen: (c) => {
+            if (!g(c, "app.authProvider.useCognito.enabled")) return false;
+            const t = g(c, "app.authProvider.useCognito.credTokenTimeoutSeconds");
+            if (!t) return false; // getConfig() falls back to the environment variable or 3600
+            const n = Number(t);
+            return !Number.isInteger(n) || n < 300 || n > 86400 || n % 60 !== 0;
+        },
+        message:
+            "app.authProvider.useCognito.credTokenTimeoutSeconds should be a whole number of minutes, in seconds, from 300 to 86400: 5 minutes to 1 day (the Amazon Cognito limit), in whole minutes (the VAMS web app client sets the lifetimes in minutes). With another value the synthesis stops at the web app client.",
+    },
+
     // ----- IP ranges (config.ts: "Validate IP ranges configuration") -----
+    {
+        // An unset value is backfilled to []; any other value that is not an array is rejected,
+        // since the authorizer refuses every request for a list it cannot read as an array.
+        id: "ip-ranges-array",
+        severity: "error",
+        fieldPaths: ["app.authProvider.authorizerOptions.allowedIpRanges"],
+        appliesWhen: (c) => {
+            const ranges = g(c, "app.authProvider.authorizerOptions.allowedIpRanges");
+            return ranges !== undefined && ranges !== null && !Array.isArray(ranges);
+        },
+        message:
+            "app.authProvider.authorizerOptions.allowedIpRanges must be an array of [min, max] IP address ranges ([] for no restriction).",
+    },
     {
         id: "ip-range-shape",
         severity: "error",
@@ -2781,6 +3697,18 @@ const CORE_RULES: Rule[] = [
         message:
             "useCognito.retainLegacyGroupsAttribute is not set, so it defaults to true and the user pool keeps declaring the custom:groups attribute that existing deployments' user pools carry. Leave it unset or true for an existing deployment. A new deployment must set it to false, or creating the user pool fails with Amazon Cognito's attribute name error.",
     },
+    ...additionalTokenAudienceRules(
+        "app.authProvider.useCognito",
+        "cognito",
+        "useCognito.enabled",
+        "the web app client"
+    ),
+    ...additionalTokenAudienceRules(
+        "app.authProvider.useExternalOAuthIdp",
+        "external",
+        "useExternalOAuthIdp.enabled",
+        "lambdaAuthorizorJWTAudience"
+    ),
     {
         id: "external-vpc-context-warn",
         severity: "warning",
@@ -2985,55 +3913,494 @@ const CORE_RULES: Rule[] = [
         message: `${label} is enabled but ecrContainerImageURI is still empty or holds the template placeholder. Subscribe to the AWS Marketplace container and set the image URI, or disable the pipeline.`,
     })),
 
-    // ----- Amazon Rekognition availability (config.ts: "Amazon Rekognition is not offered in the AWS European Sovereign Cloud partition") -----
+    // ----- Retired pipeline blocks (config.ts: "is not a supported configuration option") -----
+    // Only a block whose enabled is exactly true fails; a disabled block, or one without enabled, is
+    // ignored by getConfig() and passes here too.
     {
-        id: "genai-rekognition-endpoint-unavailable-in-region",
+        id: "retired-pipeline-keys",
         severity: "error",
-        fieldPaths: [
-            "app.pipelines.useGenAiMetadata3dLabeling.enabled",
-            "app.useGlobalVpc.useForAllLambdas",
-            "app.useGlobalVpc.addVpcEndpoints",
-            "env.region",
-        ],
-        appliesWhen: (c) => genAiRekognitionUnavailable(c) && createsRekognitionEndpoint(c),
+        fieldPaths: ["app.pipelines.useSystemGenAiMetadata.enabled"],
+        appliesWhen: (c) =>
+            g(c, "app.pipelines.useGenAiMetadata3dLabeling.enabled") === true ||
+            g(c, "app.pipelines.useConversionCadMeshMetadataExtraction.enabled") === true,
         message:
-            "useGenAiMetadata3dLabeling calls Amazon Rekognition, which is not offered in the AWS European Sovereign Cloud (aws-eusc) or in AWS GovCloud (US-East) (us-gov-east-1). With useGlobalVpc.useForAllLambdas and addVpcEndpoints the VPC builder also requests a Rekognition interface endpoint the Region does not offer. Set useGenAiMetadata3dLabeling.enabled to false for this Region.",
-    },
-    {
-        id: "genai-rekognition-unavailable-in-region",
-        severity: "warning",
-        fieldPaths: ["app.pipelines.useGenAiMetadata3dLabeling.enabled", "env.region"],
-        appliesWhen: (c) => genAiRekognitionUnavailable(c) && !createsRekognitionEndpoint(c),
-        message:
-            "useGenAiMetadata3dLabeling calls Amazon Rekognition, which is not offered in the AWS European Sovereign Cloud (aws-eusc) or in AWS GovCloud (US-East) (us-gov-east-1). The deployment succeeds, but every execution of the pipeline fails at its Rekognition call. Set useGenAiMetadata3dLabeling.enabled to false for this Region.",
+            "An enabled app.pipelines.useGenAiMetadata3dLabeling or app.pipelines.useConversionCadMeshMetadataExtraction block is not a supported configuration option; the pipelines they configured are replaced by app.pipelines.useSystemGenAiMetadata. Set the block's enabled to false or remove it (see Update the solution, v2.6 to v2.7).",
     },
 
-    // ----- Bedrock model id (config.ts: "cross-Region inference-profile prefix exists only in the commercial partition") -----
+    // ----- System GenAI metadata pipeline
+    // (config.ts: "pipelines.useSystemGenAiMetadata is enabled with useGenAiAnalysis but
+    // bedrockModels.analysisModelId is empty",
+    // "lambdaLimits.${field} must be a positive integer") -----
+    // The analysis model is required by the GenAI layer only: an attributes-only pipeline
+    // (useGenAiAnalysis false, the EU Sovereign preset) names none. useGenAiAnalysis is absent-as-true.
     {
-        id: "bedrock-model-id-required",
+        id: "system-genai-analysis-model-id",
         severity: "error",
-        fieldPaths: ["app.pipelines.useGenAiMetadata3dLabeling.bedrockModelId"],
+        fieldPaths: [
+            "app.pipelines.useSystemGenAiMetadata.bedrockModels.analysisModelId",
+            "app.pipelines.useSystemGenAiMetadata.useGenAiAnalysis",
+        ],
         appliesWhen: (c) =>
-            g(c, "app.pipelines.useGenAiMetadata3dLabeling.enabled") &&
-            isBlank(g(c, "app.pipelines.useGenAiMetadata3dLabeling.bedrockModelId")),
+            !!g(c, "app.pipelines.useSystemGenAiMetadata.enabled") &&
+            g(c, "app.pipelines.useSystemGenAiMetadata.useGenAiAnalysis") !== false &&
+            isBlank(g(c, "app.pipelines.useSystemGenAiMetadata.bedrockModels.analysisModelId")),
         message:
-            "useGenAiMetadata3dLabeling requires a bedrockModelId available in this partition and Region. The restricted-partition presets leave it empty because the commercial cross-Region inference profiles do not exist there.",
+            "useSystemGenAiMetadata with the GenAI analysis on requires bedrockModels.analysisModelId: a vision-capable model id or inference profile available in this partition and Region. Set useGenAiAnalysis to false for an attributes-only pipeline (the EU Sovereign Cloud preset ships that way because no model is verified there).",
     },
+    // (config.ts validateSystemGenAiModelId: "is an ARN", "which is not an Amazon Bedrock model id",
+    // "cross-Region inference-profile prefix exists only in the", "verify that this inference profile
+    // exists in your") -----
+    // One rule per field and outcome. The analysis and text models are checked while the GenAI layer is
+    // on (the text model only when set); the embedding model whenever the pipeline is enabled and the id
+    // is set, because the embedding function is granted it either way. The partition rules are keyed on
+    // the partition the configured region resolves to; `env.partition` is derived at synth and is not
+    // part of config.json.
+    ...(
+        [
+            ["analysis", "analysisModelId", true],
+            ["text", "textModelId", true],
+            ["embedding", "embeddingModelId", false],
+        ] as const
+    ).flatMap(([name, field, needsGenAi]): Rule[] => {
+        const path = `app.pipelines.useSystemGenAiMetadata.bedrockModels.${field}`;
+        const checked = (c: ConfigShape): string | undefined => {
+            if (!g(c, "app.pipelines.useSystemGenAiMetadata.enabled")) return undefined;
+            if (
+                needsGenAi &&
+                g(c, "app.pipelines.useSystemGenAiMetadata.useGenAiAnalysis") === false
+            )
+                return undefined;
+            const id = g(c, path);
+            return typeof id === "string" && id.trim() !== "" ? id : undefined;
+        };
+        const issue = (c: ConfigShape) => {
+            const id = checked(c);
+            return id === undefined
+                ? undefined
+                : systemGenAiModelIdIssue(id, partitionForRegionName(g(c, "env.region")));
+        };
+        return [
+            {
+                id: `system-genai-${name}-model-arn`,
+                severity: "error",
+                fieldPaths: [path],
+                appliesWhen: (c) => issue(c) === "arn",
+                message: `pipelines.useSystemGenAiMetadata.bedrockModels.${field} is an ARN. Set the foundation-model id or the system-defined cross-Region inference-profile id instead: each function is granted the model it names, so an application inference profile, provisioned throughput or imported model ARN is not supported.`,
+            },
+            {
+                id: `system-genai-${name}-model-format`,
+                severity: "error",
+                fieldPaths: [path],
+                appliesWhen: (c) => issue(c) === "format",
+                message: `pipelines.useSystemGenAiMetadata.bedrockModels.${field} is not an Amazon Bedrock model id: expected provider.model with an optional :version, in lower case letters, digits, '.', '-' and '_', optionally behind a cross-Region inference-profile prefix, at most ${BEDROCK_MODEL_ID_MAX_LENGTH} characters.`,
+            },
+            {
+                id: `system-genai-${name}-model-prefix-partition`,
+                severity: "error",
+                fieldPaths: [path, "env.region"],
+                appliesWhen: (c) => issue(c) === "foreign-prefix",
+                message: `pipelines.useSystemGenAiMetadata.bedrockModels.${field} carries a cross-Region inference-profile prefix from another partition: "us-gov." exists only in AWS GovCloud (US); "global.", "eu.", "apac.", "au.", "jp." and "in." only in the commercial partition; "us." in the commercial partition, and in AWS GovCloud (US) with a warning. Use a model id or inference profile offered in the configured Region's partition.`,
+            },
+            {
+                id: `system-genai-${name}-model-prefix-unverified`,
+                severity: "warning",
+                fieldPaths: [path, "env.region"],
+                // The commercial "us." prefix in a GovCloud Region is accepted, not rejected: some model
+                // cards list the GovCloud source Regions under it.
+                appliesWhen: (c) => issue(c) === "unverified-prefix",
+                message: `pipelines.useSystemGenAiMetadata.bedrockModels.${field} carries the commercial "us." cross-Region inference-profile prefix in an AWS GovCloud (US) Region. Verify that this inference profile exists in your GovCloud account before deploying; the GovCloud preset names the "us-gov." form.`,
+            },
+        ];
+    }),
     {
-        id: "bedrock-model-id-commercial-only-prefix",
+        id: "system-genai-text-model-type",
         severity: "error",
-        fieldPaths: ["app.pipelines.useGenAiMetadata3dLabeling.bedrockModelId", "env.region"],
-        // Keyed on the partition the configured region resolves to. `env.partition` is derived at
-        // synth from that region and is not part of config.json, so it is never present here.
+        fieldPaths: ["app.pipelines.useSystemGenAiMetadata.bedrockModels.textModelId"],
+        // null is the cleared text field and is backfilled to empty (the analysis model answers).
         appliesWhen: (c) => {
-            if (!g(c, "app.pipelines.useGenAiMetadata3dLabeling.enabled")) return false;
-            const id = String(
-                g(c, "app.pipelines.useGenAiMetadata3dLabeling.bedrockModelId") ?? ""
-            );
-            return !isCommercialPartition(c) && (id.startsWith("global.") || id.startsWith("us."));
+            if (!g(c, "app.pipelines.useSystemGenAiMetadata.enabled")) return false;
+            if (g(c, "app.pipelines.useSystemGenAiMetadata.useGenAiAnalysis") === false)
+                return false;
+            const value = g(c, "app.pipelines.useSystemGenAiMetadata.bedrockModels.textModelId");
+            return !isAbsent(value) && typeof value !== "string";
         },
         message:
-            'bedrockModelId uses a "global." or "us." cross-Region inference-profile prefix, which exists only in the commercial partition. Use a model id offered in this partition (GovCloud uses the "us-gov." prefix).',
+            "pipelines.useSystemGenAiMetadata.bedrockModels.textModelId must be a model id string, or empty to use the analysis model.",
+    },
+    {
+        id: "system-genai-anthropic-use-case-form",
+        severity: "warning",
+        fieldPaths: [
+            "app.pipelines.useSystemGenAiMetadata.bedrockModels.analysisModelId",
+            "app.pipelines.useSystemGenAiMetadata.bedrockModels.textModelId",
+        ],
+        // The condition is the ids alone: a disabled pipeline with an Anthropic id warns too.
+        appliesWhen: (c) =>
+            ["analysisModelId", "textModelId"].some((field) =>
+                String(
+                    g(c, `app.pipelines.useSystemGenAiMetadata.bedrockModels.${field}`) ?? ""
+                ).includes("anthropic.")
+            ),
+        message:
+            "The analysis or text model is an Anthropic model. Anthropic requires a one-time use-case form per AWS organization before the first invocation; until it is submitted, executions end FAILED with BedrockAccessDenied while file attributes are still written.",
+    },
+    // (config.ts: "analysisModelSupportsImages must be true or false",
+    // "inference.maxTokens must be an integer between", "inference.temperature must be a number between
+    // 0 and 1, or null") -----
+    // Checked whenever the pipeline is enabled. An absent value is backfilled with its default; an
+    // explicit null temperature means "send no temperature" and is valid.
+    {
+        id: "system-genai-analysis-model-supports-images",
+        severity: "error",
+        fieldPaths: [
+            "app.pipelines.useSystemGenAiMetadata.bedrockModels.analysisModelSupportsImages",
+        ],
+        appliesWhen: (c) => {
+            if (!g(c, "app.pipelines.useSystemGenAiMetadata.enabled")) return false;
+            const value = g(
+                c,
+                "app.pipelines.useSystemGenAiMetadata.bedrockModels.analysisModelSupportsImages"
+            );
+            return !isAbsent(value) && typeof value !== "boolean";
+        },
+        message:
+            "pipelines.useSystemGenAiMetadata.bedrockModels.analysisModelSupportsImages must be true or false.",
+    },
+    {
+        id: "system-genai-inference-max-tokens",
+        severity: "error",
+        fieldPaths: ["app.pipelines.useSystemGenAiMetadata.bedrockModels.inference.maxTokens"],
+        appliesWhen: (c) => {
+            if (!g(c, "app.pipelines.useSystemGenAiMetadata.enabled")) return false;
+            const value = g(
+                c,
+                "app.pipelines.useSystemGenAiMetadata.bedrockModels.inference.maxTokens"
+            );
+            if (isAbsent(value)) return false;
+            return (
+                typeof value !== "number" ||
+                !Number.isInteger(value) ||
+                value < SYSTEM_GENAI_MIN_MAX_TOKENS ||
+                value > SYSTEM_GENAI_MAX_MAX_TOKENS
+            );
+        },
+        message: `pipelines.useSystemGenAiMetadata.bedrockModels.inference.maxTokens must be an integer between ${SYSTEM_GENAI_MIN_MAX_TOKENS} and ${SYSTEM_GENAI_MAX_MAX_TOKENS}.`,
+    },
+    {
+        id: "system-genai-inference-temperature",
+        severity: "error",
+        fieldPaths: ["app.pipelines.useSystemGenAiMetadata.bedrockModels.inference.temperature"],
+        // undefined is backfilled with the default; null is valid. A cleared number field is "".
+        appliesWhen: (c) => {
+            if (!g(c, "app.pipelines.useSystemGenAiMetadata.enabled")) return false;
+            const value = g(
+                c,
+                "app.pipelines.useSystemGenAiMetadata.bedrockModels.inference.temperature"
+            );
+            if (value === undefined || value === null) return false;
+            return typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 1;
+        },
+        message:
+            "pipelines.useSystemGenAiMetadata.bedrockModels.inference.temperature must be a number between 0 and 1, or null in config.json to send no temperature (for a model that rejects the parameter).",
+    },
+    ...(
+        [
+            ["system-genai-max-input-file-size", "maxInputFileSizeMb"],
+            ["system-genai-max-point-cloud-points", "maxPointCloudPoints"],
+        ] as const
+    ).map(
+        ([id, field]): Rule => ({
+            id,
+            severity: "error",
+            fieldPaths: [`app.pipelines.useSystemGenAiMetadata.lambdaLimits.${field}`],
+            appliesWhen: (c) => {
+                if (!g(c, "app.pipelines.useSystemGenAiMetadata.enabled")) return false;
+                const value = g(c, `app.pipelines.useSystemGenAiMetadata.lambdaLimits.${field}`);
+                if (isAbsent(value)) return false; // getConfig() fills an absent limit with its default
+                return typeof value !== "number" || !Number.isInteger(value) || value <= 0;
+            },
+            message: `pipelines.useSystemGenAiMetadata.lambdaLimits.${field} must be a positive integer.`,
+        })
+    ),
+    {
+        id: "system-genai-bedrock-guardrail-pair",
+        severity: "error",
+        fieldPaths: [
+            "app.pipelines.useSystemGenAiMetadata.bedrockGuardrail.guardrailIdentifier",
+            "app.pipelines.useSystemGenAiMetadata.bedrockGuardrail.guardrailVersion",
+        ],
+        // Both fields name one guardrail; the check is not gated on the pipeline state.
+        appliesWhen: (c) =>
+            !isBlank(
+                g(c, "app.pipelines.useSystemGenAiMetadata.bedrockGuardrail.guardrailIdentifier")
+            ) !==
+            !isBlank(
+                g(c, "app.pipelines.useSystemGenAiMetadata.bedrockGuardrail.guardrailVersion")
+            ),
+        message:
+            "pipelines.useSystemGenAiMetadata.bedrockGuardrail requires both guardrailIdentifier and guardrailVersion, or neither.",
+    },
+    // (config.ts: "guardrailIdentifier must be the guardrail's 12-character id", "guardrailVersion must
+    // be "DRAFT" or a published version number", "is enabled without a bedrockGuardrail")
+    {
+        id: "system-genai-guardrail-identifier-format",
+        severity: "error",
+        fieldPaths: ["app.pipelines.useSystemGenAiMetadata.bedrockGuardrail.guardrailIdentifier"],
+        // The IAM grant composes the guardrail ARN from the id, so an ARN or a name here is a malformed
+        // resource and every analysis call is denied. Not gated on the pipeline state, like the pair rule.
+        appliesWhen: (c) => {
+            const id = g(
+                c,
+                "app.pipelines.useSystemGenAiMetadata.bedrockGuardrail.guardrailIdentifier"
+            );
+            return !isBlank(id) && !/^[a-z0-9]{12}$/.test(String(id));
+        },
+        message:
+            'pipelines.useSystemGenAiMetadata.bedrockGuardrail.guardrailIdentifier must be the guardrail\'s 12-character id (lowercase letters and digits, for example "kb4v3hkqvi6f"), not its ARN or name.',
+    },
+    {
+        id: "system-genai-guardrail-version-format",
+        severity: "error",
+        fieldPaths: ["app.pipelines.useSystemGenAiMetadata.bedrockGuardrail.guardrailVersion"],
+        appliesWhen: (c) => {
+            const version = g(
+                c,
+                "app.pipelines.useSystemGenAiMetadata.bedrockGuardrail.guardrailVersion"
+            );
+            return !isBlank(version) && !/^(DRAFT|[1-9][0-9]{0,7})$/.test(String(version));
+        },
+        message:
+            'pipelines.useSystemGenAiMetadata.bedrockGuardrail.guardrailVersion must be "DRAFT" or a published version number (for example "1").',
+    },
+    // (config.ts: "create.promptAttackInputStrength must be one of", "create.piiFilter must be one of",
+    // "create.enabled is true while guardrailIdentifier names an operator-owned guardrail")
+    {
+        id: "system-genai-guardrail-prompt-attack-strength",
+        severity: "error",
+        fieldPaths: [
+            "app.pipelines.useSystemGenAiMetadata.bedrockGuardrail.create.promptAttackInputStrength",
+        ],
+        // getConfig() fills an absent value with LOW, so only a present value outside the set fails.
+        appliesWhen: (c) => {
+            const strength = g(
+                c,
+                "app.pipelines.useSystemGenAiMetadata.bedrockGuardrail.create.promptAttackInputStrength"
+            );
+            return !isAbsent(strength) && !["LOW", "MEDIUM", "HIGH"].includes(String(strength));
+        },
+        message:
+            'pipelines.useSystemGenAiMetadata.bedrockGuardrail.create.promptAttackInputStrength must be "LOW", "MEDIUM" or "HIGH".',
+    },
+    {
+        id: "system-genai-guardrail-pii-filter",
+        severity: "error",
+        fieldPaths: ["app.pipelines.useSystemGenAiMetadata.bedrockGuardrail.create.piiFilter"],
+        appliesWhen: (c) => {
+            const filter = g(
+                c,
+                "app.pipelines.useSystemGenAiMetadata.bedrockGuardrail.create.piiFilter"
+            );
+            return !isAbsent(filter) && !["off", "anonymize", "block"].includes(String(filter));
+        },
+        message:
+            'pipelines.useSystemGenAiMetadata.bedrockGuardrail.create.piiFilter must be "off", "anonymize" or "block".',
+    },
+    {
+        id: "system-genai-guardrail-create-and-identifier",
+        severity: "error",
+        fieldPaths: [
+            "app.pipelines.useSystemGenAiMetadata.bedrockGuardrail.create.enabled",
+            "app.pipelines.useSystemGenAiMetadata.bedrockGuardrail.guardrailIdentifier",
+        ],
+        // The analysis functions carry one guardrail identifier, so the created guardrail and an
+        // operator-owned one are exclusive. Not gated on the pipeline state, like the pair rule.
+        appliesWhen: (c) =>
+            g(c, "app.pipelines.useSystemGenAiMetadata.bedrockGuardrail.create.enabled") === true &&
+            !isBlank(
+                g(c, "app.pipelines.useSystemGenAiMetadata.bedrockGuardrail.guardrailIdentifier")
+            ),
+        message:
+            "pipelines.useSystemGenAiMetadata.bedrockGuardrail.create.enabled is true while guardrailIdentifier names an operator-owned guardrail. Turn the created guardrail off to use the operator-owned one, or clear guardrailIdentifier and guardrailVersion.",
+    },
+    // (config.ts: "Every Amazon Bedrock call the system GenAI metadata pipeline makes carries a guardrail")
+    {
+        id: "system-genai-guardrail-required",
+        severity: "error",
+        fieldPaths: [
+            "app.pipelines.useSystemGenAiMetadata.enabled",
+            "app.pipelines.useSystemGenAiMetadata.useGenAiAnalysis",
+            "app.vectorSearch.enabled",
+            "app.pipelines.useSystemGenAiMetadata.bedrockGuardrail.create.enabled",
+            "app.pipelines.useSystemGenAiMetadata.bedrockGuardrail.guardrailIdentifier",
+        ],
+        // The analysis Converse calls (GenAI layer on) and the screen of the embedded text (vector search
+        // on) both go through the guardrail, in every partition. getConfig() fills an absent
+        // create.enabled with true when no guardrail is named and an absent useGenAiAnalysis with true.
+        appliesWhen: (c) => {
+            if (!g(c, "app.pipelines.useSystemGenAiMetadata.enabled")) return false;
+            const analysis = g(c, "app.pipelines.useSystemGenAiMetadata.useGenAiAnalysis");
+            const analysisOn = isAbsent(analysis) ? true : analysis === true;
+            const vectorOn = g(c, "app.vectorSearch.enabled") === true;
+            if (!analysisOn && !vectorOn) return false;
+            return (
+                g(c, "app.pipelines.useSystemGenAiMetadata.bedrockGuardrail.create.enabled") ===
+                    false &&
+                isBlank(
+                    g(
+                        c,
+                        "app.pipelines.useSystemGenAiMetadata.bedrockGuardrail.guardrailIdentifier"
+                    )
+                )
+            );
+        },
+        message:
+            "pipelines.useSystemGenAiMetadata.bedrockGuardrail creates no guardrail and names none, while the GenAI analysis or vector search sends file content to Amazon Bedrock. Turn on bedrockGuardrail.create.enabled, or create a guardrail with a prompt-attack input filter in this account and Region and set bedrockGuardrail.guardrailIdentifier and guardrailVersion.",
+    },
+
+    // ----- Vector search (config.ts: "Vector search runs on Amazon DynamoDB vector search and an Amazon
+    // Bedrock embedding model", "app.vectorSearch.enabled requires app.pipelines.useSystemGenAiMetadata.enabled",
+    // "vectorSearch.indexingConcurrency must be an integer between") -----
+    {
+        id: "vector-search-partition",
+        severity: "error",
+        fieldPaths: ["app.vectorSearch.enabled", "env.region"],
+        // An allow-list (config.ts VECTOR_SEARCH_PARTITIONS): the European Sovereign Cloud has no DynamoDB
+        // vector search, and China and the ISO partitions are unverified. Silent while the region is unset.
+        appliesWhen: (c) => {
+            if (!g(c, "app.vectorSearch.enabled")) return false;
+            const partition = partitionForRegionName(g(c, "env.region"));
+            return partition !== undefined && !VECTOR_SEARCH_PARTITIONS.includes(partition);
+        },
+        message:
+            "Vector search (DynamoDB vector search with an Amazon Bedrock embedding model) is supported only in the commercial (aws) and AWS GovCloud (US) (aws-us-gov) partitions. Set app.vectorSearch.enabled to false in this Region's partition.",
+    },
+    {
+        id: "vector-search-govcloud-model-access",
+        severity: "warning",
+        fieldPaths: ["app.vectorSearch.enabled", "app.govCloud.enabled"],
+        appliesWhen: (c) => !!g(c, "app.vectorSearch.enabled") && !!g(c, "app.govCloud.enabled"),
+        message:
+            "Vector search in a GovCloud deployment: Amazon Bedrock model access is a manual step in both the GovCloud account and its linked commercial account. Confirm the embedding and analysis models are enabled before the first execution.",
+    },
+    {
+        id: "vector-search-requires-system-genai",
+        severity: "error",
+        fieldPaths: ["app.vectorSearch.enabled", "app.pipelines.useSystemGenAiMetadata.enabled"],
+        appliesWhen: (c) =>
+            !!g(c, "app.vectorSearch.enabled") &&
+            !g(c, "app.pipelines.useSystemGenAiMetadata.enabled"),
+        message:
+            "app.vectorSearch.enabled requires app.pipelines.useSystemGenAiMetadata.enabled; the system GenAI metadata pipeline produces the embeddings the vector index holds.",
+    },
+    {
+        id: "vector-search-trigger-required",
+        severity: "error",
+        fieldPaths: [
+            "app.vectorSearch.enabled",
+            "app.pipelines.useSystemGenAiMetadata.autoRegisterWithVAMS",
+            "app.pipelines.useSystemGenAiMetadata.autoRegisterAutoTriggerOnFileUpload",
+        ],
+        appliesWhen: (c) => {
+            if (!g(c, "app.vectorSearch.enabled")) return false;
+            // getConfig() fills an absent autoRegisterWithVAMS with true and an absent trigger with false.
+            const register = g(c, "app.pipelines.useSystemGenAiMetadata.autoRegisterWithVAMS");
+            const registerOn = isAbsent(register) ? true : register === true;
+            const triggerOn =
+                g(c, "app.pipelines.useSystemGenAiMetadata.autoRegisterAutoTriggerOnFileUpload") ===
+                true;
+            return !(registerOn && triggerOn);
+        },
+        message:
+            "app.vectorSearch.enabled requires app.pipelines.useSystemGenAiMetadata.autoRegisterWithVAMS and autoRegisterAutoTriggerOnFileUpload to be true; vectors are produced by the system workflow's upload trigger.",
+    },
+    // (config.ts: "bedrockModels.embeddingModelId is empty while app.vectorSearch.enabled is true",
+    // "bedrockModels.embeddingDimensions must be an integer between 1 and") -----
+    {
+        id: "vector-search-embedding-model-id",
+        severity: "error",
+        fieldPaths: ["app.pipelines.useSystemGenAiMetadata.bedrockModels.embeddingModelId"],
+        appliesWhen: (c) =>
+            !!g(c, "app.vectorSearch.enabled") &&
+            isBlank(g(c, "app.pipelines.useSystemGenAiMetadata.bedrockModels.embeddingModelId")),
+        message:
+            "pipelines.useSystemGenAiMetadata.bedrockModels.embeddingModelId is empty while app.vectorSearch.enabled is true. Set an embedding model id available in this partition and Region (for example amazon.titan-embed-text-v2:0).",
+    },
+    {
+        id: "vector-search-embedding-dimensions",
+        severity: "error",
+        fieldPaths: ["app.pipelines.useSystemGenAiMetadata.bedrockModels.embeddingDimensions"],
+        appliesWhen: (c) => {
+            if (!g(c, "app.vectorSearch.enabled")) return false;
+            const value = g(
+                c,
+                "app.pipelines.useSystemGenAiMetadata.bedrockModels.embeddingDimensions"
+            );
+            if (isAbsent(value)) return false; // filled with 1024 by getConfig()
+            return (
+                typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 4096
+            );
+        },
+        message:
+            "pipelines.useSystemGenAiMetadata.bedrockModels.embeddingDimensions must be an integer between 1 and 4096 (the vector index dimension).",
+    },
+    // (config.ts: "which is not a model of a supported embedding family", "Supported widths:") -----
+    // The families and widths of the backend's embedding model table (fields/bedrockModelFormats.ts).
+    // An absent id or width is backfilled with Titan Text Embeddings V2 at 1024, which is supported.
+    {
+        id: "vector-search-embedding-model-family",
+        severity: "error",
+        fieldPaths: ["app.pipelines.useSystemGenAiMetadata.bedrockModels.embeddingModelId"],
+        appliesWhen: (c) => {
+            if (!g(c, "app.vectorSearch.enabled")) return false;
+            const id = g(c, "app.pipelines.useSystemGenAiMetadata.bedrockModels.embeddingModelId");
+            if (isBlank(id) || typeof id !== "string") return false;
+            return embeddingModelFamily(id) === undefined;
+        },
+        message: `pipelines.useSystemGenAiMetadata.bedrockModels.embeddingModelId is not a model of a supported embedding family. Supported families and widths: ${embeddingFamilySummary()}.`,
+    },
+    {
+        id: "vector-search-embedding-dimensions-family",
+        severity: "error",
+        fieldPaths: [
+            "app.pipelines.useSystemGenAiMetadata.bedrockModels.embeddingModelId",
+            "app.pipelines.useSystemGenAiMetadata.bedrockModels.embeddingDimensions",
+        ],
+        appliesWhen: (c) => {
+            if (!g(c, "app.vectorSearch.enabled")) return false;
+            const rawId = g(
+                c,
+                "app.pipelines.useSystemGenAiMetadata.bedrockModels.embeddingModelId"
+            );
+            const id = isAbsent(rawId) ? "amazon.titan-embed-text-v2:0" : rawId;
+            if (typeof id !== "string") return false;
+            const family = embeddingModelFamily(id);
+            if (family === undefined) return false;
+            const rawWidth = g(
+                c,
+                "app.pipelines.useSystemGenAiMetadata.bedrockModels.embeddingDimensions"
+            );
+            const width = isAbsent(rawWidth) ? 1024 : rawWidth;
+            // An out-of-range width is the range rule's finding.
+            if (typeof width !== "number" || !Number.isInteger(width) || width < 1 || width > 4096)
+                return false;
+            return !family.dimensions.includes(width);
+        },
+        message: `pipelines.useSystemGenAiMetadata.bedrockModels.embeddingDimensions is a width the embedding model does not produce. Supported families and widths: ${embeddingFamilySummary()}.`,
+    },
+    {
+        id: "vector-search-indexing-concurrency-range",
+        severity: "error",
+        fieldPaths: ["app.vectorSearch.indexingConcurrency"],
+        appliesWhen: (c) => {
+            if (!g(c, "app.vectorSearch.enabled")) return false;
+            const value = g(c, "app.vectorSearch.indexingConcurrency");
+            if (isAbsent(value)) return false; // filled with 5 by getConfig()
+            return (
+                typeof value !== "number" || !Number.isInteger(value) || value < 2 || value > 1000
+            );
+        },
+        message:
+            "vectorSearch.indexingConcurrency must be an integer between 2 and 1000 (Lambda SQS event-source MaximumConcurrency bound).",
     },
     // The Video SOP/BOM Extraction pipeline's id goes through the same getConfig() helper
     // (validateBedrockModelId), so the two rules above are restated for its path.
@@ -3047,18 +4414,12 @@ const CORE_RULES: Rule[] = [
         message:
             "useGenAiVideoSopBom requires a bedrockModelId available in this partition and Region; one model serves the pipeline's text and vision calls. The restricted-partition presets leave it empty because the commercial cross-Region inference profiles do not exist there.",
     },
-    {
-        id: "video-sop-bom-bedrock-model-id-commercial-only-prefix",
-        severity: "error",
-        fieldPaths: ["app.pipelines.useGenAiVideoSopBom.bedrockModelId", "env.region"],
-        appliesWhen: (c) => {
-            if (!g(c, "app.pipelines.useGenAiVideoSopBom.enabled")) return false;
-            const id = String(g(c, "app.pipelines.useGenAiVideoSopBom.bedrockModelId") ?? "");
-            return !isCommercialPartition(c) && (id.startsWith("global.") || id.startsWith("us."));
-        },
-        message:
-            'useGenAiVideoSopBom.bedrockModelId uses a "global." or "us." cross-Region inference-profile prefix, which exists only in the commercial partition. Use a model id offered in this partition (GovCloud uses the "us-gov." prefix).',
-    },
+    ...bedrockProfilePrefixRules(
+        "video-sop-bom-bedrock-model-id",
+        "useGenAiVideoSopBom.bedrockModelId",
+        "app.pipelines.useGenAiVideoSopBom.bedrockModelId",
+        (c) => !!g(c, "app.pipelines.useGenAiVideoSopBom.enabled")
+    ),
 
     // ----- Video SOP/BOM Extraction partition and limits
     // (config.ts: "not validated outside the commercial and GovCloud partitions") -----
@@ -3114,6 +4475,18 @@ const CORE_RULES: Rule[] = [
     // ----- GenAI CAD STEP agent (config.ts: "GenAI CAD STEP agent pipeline. The AgentCore runtime
     // exists only in the commercial partition") -----
     {
+        // config.ts: "GenAI CAD STEP agent internet research ... is always off in the GovCloud and EU
+        // Sovereign partitions", whether or not the pipeline is enabled.
+        id: "cad-step-agent-research-off-in-restricted-partitions",
+        severity: "error",
+        fieldPaths: ["app.pipelines.useGenAiCadStepAgent.allowInternetResearch", "env.region"],
+        appliesWhen: (c) =>
+            g(c, "app.pipelines.useGenAiCadStepAgent.allowInternetResearch") === true &&
+            requiresGovCloudFlag(g(c, "env.region")),
+        message:
+            "pipelines.useGenAiCadStepAgent.allowInternetResearch must be false in the GovCloud, EU Sovereign and ISO partitions. Internet research sends the agent's search queries to third-party web search engines and fetches public web pages, outside AWS and outside the partition.",
+    },
+    {
         id: "cad-step-agent-runtime-value",
         severity: "error",
         fieldPaths: ["app.pipelines.useGenAiCadStepAgent.runtime"],
@@ -3159,18 +4532,12 @@ const CORE_RULES: Rule[] = [
         message:
             "useGenAiCadStepAgent requires a bedrockModelId available in this partition and Region.",
     },
-    {
-        id: "cad-step-agent-bedrock-model-id-commercial-only-prefix",
-        severity: "error",
-        fieldPaths: ["app.pipelines.useGenAiCadStepAgent.bedrockModelId", "env.region"],
-        appliesWhen: (c) => {
-            if (!g(c, "app.pipelines.useGenAiCadStepAgent.enabled")) return false;
-            const id = String(g(c, "app.pipelines.useGenAiCadStepAgent.bedrockModelId") ?? "");
-            return !isCommercialPartition(c) && (id.startsWith("global.") || id.startsWith("us."));
-        },
-        message:
-            'useGenAiCadStepAgent.bedrockModelId uses a "global." or "us." cross-Region inference-profile prefix, which exists only in the commercial partition.',
-    },
+    ...bedrockProfilePrefixRules(
+        "cad-step-agent-bedrock-model-id",
+        "useGenAiCadStepAgent.bedrockModelId",
+        "app.pipelines.useGenAiCadStepAgent.bedrockModelId",
+        (c) => !!g(c, "app.pipelines.useGenAiCadStepAgent.enabled")
+    ),
     {
         id: "cad-step-agent-openai-secret-arn",
         severity: "error",
@@ -3365,7 +4732,115 @@ const CORE_RULES: Rule[] = [
         },
         message: `usePhysnaSync.${label} points at a loopback, link-local, or private address. It is called by a Lambda that can read the VAMS asset buckets, so it must name an external service.`,
     })),
+
+    // ----- Download as Zip
+    // (config.ts: "app.pipelines.useZipDownloads.<key> must be a whole number of",
+    // "app.pipelines.useZipDownloads.computeVcpu must be 4, 8 or 16", "is not an AWS Fargate memory size") -----
+    {
+        id: "zip-downloads-enabled-boolean",
+        severity: "error",
+        fieldPaths: ["app.pipelines.useZipDownloads.enabled"],
+        appliesWhen: (c) => {
+            const value = g(c, "app.pipelines.useZipDownloads.enabled");
+            return value !== undefined && value !== null && typeof value !== "boolean";
+        },
+        message: "app.pipelines.useZipDownloads.enabled must be true or false.",
+    },
+    {
+        id: "zip-downloads-use-codebuild-boolean",
+        severity: "error",
+        fieldPaths: ["app.pipelines.useZipDownloads.useCodeBuild"],
+        appliesWhen: (c) => {
+            const value = g(c, "app.pipelines.useZipDownloads.useCodeBuild");
+            return value !== undefined && value !== null && typeof value !== "boolean";
+        },
+        message: "app.pipelines.useZipDownloads.useCodeBuild must be true or false.",
+    },
+    ...(
+        [
+            ["maxFilesPerRequest", 1, 1000000, "files"],
+            ["maxTotalBytesPerRequest", 1, 5497558138880, "bytes"],
+            ["maxActiveRequestsPerUser", 1, 100, "jobs"],
+            ["computeVcpu", 4, 16, "vCPU"],
+            ["computeMemoryGiB", 8, 120, "GiB"],
+        ] as Array<[string, number, number, string]>
+    ).map(([key, min, max, unit]) => ({
+        id: `zip-downloads-${key}-range`,
+        severity: "error" as const,
+        fieldPaths: [`app.pipelines.useZipDownloads.${key}`],
+        appliesWhen: (c: ConfigShape) => {
+            const value = g(c, `app.pipelines.useZipDownloads.${key}`);
+            if (value === undefined || value === null || value === "") return false;
+            const n = Number(value);
+            return !Number.isInteger(n) || n < min || n > max;
+        },
+        message: `app.pipelines.useZipDownloads.${key} must be a whole number of ${unit} between ${min} and ${max}.`,
+    })),
+    {
+        id: "zip-downloads-compute-vcpu",
+        severity: "error",
+        fieldPaths: ["app.pipelines.useZipDownloads.computeVcpu"],
+        appliesWhen: (c) => {
+            const value = g(c, "app.pipelines.useZipDownloads.computeVcpu");
+            if (value === undefined || value === null || value === "") return false;
+            return ![4, 8, 16].includes(Number(value));
+        },
+        message: "app.pipelines.useZipDownloads.computeVcpu must be 4, 8 or 16.",
+    },
+    {
+        id: "zip-downloads-compute-fargate-size",
+        severity: "error",
+        fieldPaths: [
+            "app.pipelines.useZipDownloads.computeVcpu",
+            "app.pipelines.useZipDownloads.computeMemoryGiB",
+        ],
+        appliesWhen: (c) => {
+            const vcpu = Number(g(c, "app.pipelines.useZipDownloads.computeVcpu") ?? 16);
+            const memoryGiB = Number(g(c, "app.pipelines.useZipDownloads.computeMemoryGiB") ?? 32);
+            if (![4, 8, 16].includes(vcpu)) return false;
+            return !isFargateCpuMemory(vcpu, memoryGiB);
+        },
+        message:
+            "app.pipelines.useZipDownloads.computeMemoryGiB is not an AWS Fargate memory size for the vCPU: 4 vCPU " +
+            "takes 8-30 GiB, 8 vCPU 16-60 GiB in 4 GiB steps, 16 vCPU 32-120 GiB in 8 GiB steps.",
+    },
+    // ----- Compliance default schema
+    // (config.ts: "The default compliance schema holds one metadata rule against the GLOBAL
+    // `defaultAsset` metadata schema") -----
+    //
+    // The seeded compliance schema's only rule references the GLOBAL `defaultAsset` metadata schema,
+    // which is seeded by `autoLoadDefaultAssetSchema` alone. Without it the rule cannot be checked
+    // (a tooling error, "Metadata schema not found"), so every evaluation under the schema ends in an
+    // error with no verdict. Absence follows `getConfig()`'s backfills: a missing `metadataSchema`
+    // BLOCK is every flag true, a missing flag inside a present block is false (the seeding construct
+    // tests it for truthiness), and a missing `autoLoadDefaultSchema` (or `compliance` block) follows
+    // `autoLoadDefaultAssetSchema`, so only an explicit `true` can break the rule.
+    {
+        id: "compliance-default-schema-requires-default-asset-metadata-schema",
+        severity: "error",
+        fieldPaths: [
+            "app.compliance.autoLoadDefaultSchema",
+            "app.metadataSchema.autoLoadDefaultAssetSchema",
+        ],
+        appliesWhen: (c) => {
+            const autoLoadDefaultSchema = g(c, "app.compliance.autoLoadDefaultSchema");
+            const seedsDefaultAssetSchema = isAbsent(g(c, "app.metadataSchema"))
+                ? true
+                : !!g(c, "app.metadataSchema.autoLoadDefaultAssetSchema");
+            const seedsComplianceSchema = isAbsent(autoLoadDefaultSchema)
+                ? seedsDefaultAssetSchema
+                : !!autoLoadDefaultSchema;
+            return seedsComplianceSchema && !seedsDefaultAssetSchema;
+        },
+        message:
+            "app.compliance.autoLoadDefaultSchema is true but app.metadataSchema.autoLoadDefaultAssetSchema is false. The default compliance schema validates assets against the GLOBAL defaultAsset metadata schema, which only that flag seeds; without it every evaluation under the default schema ends in an error with no verdict (Metadata schema not found). Set autoLoadDefaultAssetSchema to true, or set autoLoadDefaultSchema to false.",
+    },
 ];
+
+/** The 3D thumbnail container deploys when the 3D pipeline or media previews is enabled. */
+const containerDeploys = (c: ConfigShape): boolean =>
+    !!g(c, "app.pipelines.usePreview3dThumbnail.enabled") ||
+    !!g(c, "app.pipelines.useMediaPreviews.enabled");
 
 export const RULES: Rule[] = [...CORE_RULES, ...ADDON_RULES];
 

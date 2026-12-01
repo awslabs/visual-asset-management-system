@@ -27,6 +27,7 @@ import StoppedRunSubProcessesHint, {
     stillRunningSubProcessCount,
 } from "./StoppedRunSubProcessesHint";
 import ResultText from "./ResultText";
+import OutputIngestionProgress, { IngestedBadge } from "./OutputIngestionProgress";
 import SkippedLaunchPanel from "./SkippedLaunchPanel";
 import { ResultDownloadButton } from "./ResultDownloadButton";
 import type { ExecutionStatus } from "../types";
@@ -704,7 +705,16 @@ const databaseMetadataColumns: ColumnDef<any, any>[] = [
 ];
 
 const outputFileColumns: ColumnDef<any, any>[] = [
-    { accessorKey: "relativeFilePath", header: "Path" },
+    {
+        accessorKey: "relativeFilePath",
+        header: "Path",
+        cell: (c) => (
+            <>
+                {c.getValue()}
+                <IngestedBadge ingestionStatus={c.row.original?.ingestionStatus} />
+            </>
+        ),
+    },
     { accessorKey: "pipelineId", header: "Pipeline", cell: (c) => c.getValue() || "—" },
     // No Asset/Database column: every output row shares the execution's single output target,
     // which the header states once. The row identifies the FILE (path + version).
@@ -917,7 +927,9 @@ const ExecutionDetailPage: React.FC<ExecutionDetailPageProps> = ({ executionId }
         );
     }
 
-    if (error || !execution) {
+    // A failed poll keeps the last answer in `execution` and sets `error`: the page stays and says
+    // it could not be refreshed. The error screen is for a run with no answer at all.
+    if (!execution) {
         return (
             <div className="flex items-center justify-center min-h-screen bg-surface text-text-primary">
                 <div className="text-center">
@@ -929,6 +941,7 @@ const ExecutionDetailPage: React.FC<ExecutionDetailPageProps> = ({ executionId }
             </div>
         );
     }
+    const refreshError = error ? toastErrorMessage(error).replace(/\.$/, "") : null;
 
     const stillRunningSubs = stillRunningSubProcessCount(execution);
 
@@ -965,6 +978,12 @@ const ExecutionDetailPage: React.FC<ExecutionDetailPageProps> = ({ executionId }
                     { label: execution.workflowExecutionId },
                 ]}
             />
+
+            {refreshError && (
+                <p role="status" className="text-vams-error text-sm">
+                    Could not refresh: {refreshError}. The page shows the last answer.
+                </p>
+            )}
 
             {/* Header card */}
             <Card>
@@ -1079,6 +1098,10 @@ const ExecutionDetailPage: React.FC<ExecutionDetailPageProps> = ({ executionId }
                         </>
                     )}
                 </div>
+                <OutputIngestionProgress
+                    executionPhase={execution.executionPhase}
+                    outputIngestion={execution.outputIngestion}
+                />
                 {execution.executionError && (
                     <div className="orch-outline mt-4 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded">
                         <p className="text-sm font-semibold text-red-800 dark:text-red-300 mb-1">

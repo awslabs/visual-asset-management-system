@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { test, expect, Locator, Page, Request, Response } from "@playwright/test";
+import { test, expect, ConsoleMessage, Locator, Page, Request, Response } from "@playwright/test";
 import {
     apiContext,
     type AssetFileRef,
@@ -20,6 +20,7 @@ import {
     featuresEnabled,
     findAssetFiles,
     largestCanvas,
+    pngStats,
     missingFeatures,
     openViewerFile,
     pickViewerIfAsked,
@@ -61,7 +62,8 @@ const cases = [
     // `referenceChecks: true` = the Three.js viewer loads the files a model references from the
     // asset; the case also asserts that no request to the web app's origin failed (an unresolved
     // texture used to be requested from the site root, which answers 403) and that no Content
-    // Security Policy violation was reported. USD opens in Three.js with or without
+    // Security Policy violation was reported. A referenced file the asset lacks is the viewer's
+    // documented notice, not a failure (see RESOURCE_400). USD opens in Three.js with or without
     // ALLOWUNSAFEEVAL: a viewer is chosen only when Needle is listed too.
     { ext: ".glb", viewer: "Three.js", select: /Three\.js/i, referenceChecks: true },
     { ext: ".usdz", viewer: "Three.js", select: /Three\.js/i, referenceChecks: true },
@@ -92,6 +94,146 @@ const cases = [
     // Referer, which would put the credential into the web access logs.
     { ext: ".mcap", viewer: "Robotics", requiresFeature: "ALLOWUNSAFEEVAL", signedUrlChecks: true },
 ];
+
+/**
+ * The Three.js viewer's documented answer to a USD file with nothing it can draw (a layer file whose
+ * content sits in sublayers, variants or payloads): it shows `USD_NO_GEOMETRY_MESSAGE` in place of the
+ * scene and logs the same error. The first file of an extension the lookup finds can be such a layer
+ * (`/assemblies/arm.usda` of a scene, seen in the 2026-11-18 regression), so a USD case accepts that
+ * outcome, and only that line, when the page shows the message (#1634). Any other console error still
+ * fails the case.
+ */
+const USD_EMPTY_SCENE = /This USD scene opened, but the viewer found nothing in it to display/;
+const USD_EXTENSIONS = new Set([".usd", ".usda", ".usdc", ".usdz"]);
+
+/**
+ * The Three.js viewer's documented answer to a model that references files its asset does not hold
+ * (#1625): it asks the download route for each one, the API refuses a missing file with 400 ("File
+ * not found in S3"), Chromium logs one "Failed to load resource" line per refusal, and the viewer
+ * names the files in its notice ("4 referenced files were not loaded", one "<path> (not found in
+ * this asset)" line each, ten by name and then "and N more"). The `/assemblies/arm.usda` layer of
+ * the 2026-11-18 regression references four `../parts/*.usda` files its asset lacks (D136). A case
+ * accepts those lines only as many times as the API refused a presign, only for a refused presign's
+ * URL, and only when every refused key is a file the notice accounts for. Any other console error
+ * still fails the case.
+ */
+const RESOURCE_400 = /^Failed to load resource: the server responded with a status of 400\b/;
+const PRESIGN_ROUTE = /\/database\/[^/]+\/assets\/[^/]+\/download$/;
+const NOT_FOUND_LINE = /^(.+) \(not found in this asset\)$/;
+/** How many files the notice lists by name (`NOTICE_LISTED_FILES` in ThreeJSViewerComponent). */
+const NOTICE_LISTED_FILES = 10;
+
+interface RefusalVerdict {
+    /** How many "Failed to load resource ... 400" console lines the case may drop. */
+    lines: number;
+    /** Why refusals were seen but not accepted; shown with the failing errors. */
+    problem?: string;
+    note?: string;
+}
+
+/**
+ * Records the presigns the download route refused with 400 (with the key each asked for) and the
+ * console lines Chromium logged for them, from before the viewer opens. `verdict` then reads the
+ * viewer's referenced-files notice and says how many of those lines are the documented outcome.
+ */
+function trackRefusedReferences(page: Page) {
+    const refused: { url: string; key: string }[] = [];
+    const loggedAt: string[] = [];
+    const onResponse = (response: Response) => {
+        const request = response.request();
+        if (response.status() !== 400 || request.method() !== "POST") return;
+        let path: string;
+        try {
+            path = new URL(response.url()).pathname;
+        } catch {
+            return;
+        }
+        if (!PRESIGN_ROUTE.test(path)) return;
+        let key = "";
+        try {
+            key = String(request.postDataJSON()?.key ?? "");
+        } catch {
+            // Not a JSON body: the key stays empty, which no notice line accounts for.
+        }
+        refused.push({ url: response.url(), key: key.replace(/^\/+/, "") });
+    };
+    const onConsole = (message: ConsoleMessage) => {
+        if (message.type() === "error" && RESOURCE_400.test(message.text())) {
+            loggedAt.push(message.location().url);
+        }
+    };
+    page.on("response", onResponse);
+    page.on("console", onConsole);
+    return {
+        async verdict(): Promise<RefusalVerdict> {
+            page.off("response", onResponse);
+            page.off("console", onConsole);
+            if (refused.length === 0) return { lines: 0 };
+            const keys = [...new Set(refused.map((r) => r.key))];
+            const named = keys.map((key) => key || "(no key)").join(", ");
+            const notice = page.getByTestId("threejs-unloaded-references");
+            const shown = await notice
+                .waitFor({ state: "visible", timeout: 5_000 })
+                .then(() => true)
+                .catch(() => false);
+            if (!shown) {
+                return {
+                    lines: 0,
+                    problem: `the API refused presigns for ${named}, and the viewer showed no referenced-files notice`,
+                };
+            }
+            const header = /(\d+) referenced files? (?:was|were) not loaded/.exec(
+                await notice.innerText()
+            );
+            const total = header ? Number(header[1]) : 0;
+            const listed = (await notice.getByRole("listitem").allInnerTexts()).map((l) =>
+                l.trim()
+            );
+            const notFound = listed.flatMap((line) => {
+                const match = NOT_FOUND_LINE.exec(line);
+                return match ? [match[1].replace(/^\/+/, "")] : [];
+            });
+            const accounted = (key: string) =>
+                key !== "" && notFound.some((path) => key === path || key.endsWith(`/${path}`));
+            const unlisted = keys.filter((key) => !accounted(key));
+            // Files past the first NOTICE_LISTED_FILES appear only as "and N more".
+            const unnamed = Math.max(0, total - listed.length);
+            if (
+                !header ||
+                listed.length !== Math.min(total, NOTICE_LISTED_FILES) ||
+                unlisted.length > unnamed
+            ) {
+                return {
+                    lines: 0,
+                    problem:
+                        `the API refused presigns for ${named}, which the referenced-files notice ` +
+                        `does not account for (header: ${header?.[0] ?? "none"}; listed: ` +
+                        `${listed.join("; ") || "none"})`,
+                };
+            }
+            const urls = new Set(refused.map((r) => r.url));
+            const lines = Math.min(loggedAt.filter((url) => urls.has(url)).length, refused.length);
+            return {
+                lines,
+                note:
+                    `the asset lacks ${keys.length} referenced file(s) (${named}); the API refused ` +
+                    `${refused.length} presign(s) and the viewer's notice lists them as not found`,
+            };
+        },
+    };
+}
+
+/** `errors` without the first `n` "Failed to load resource ... 400" console lines. */
+function withoutRefusalLines(errors: string[], n: number): string[] {
+    let left = n;
+    return errors.filter((line) => {
+        if (left > 0 && RESOURCE_400.test(line.replace(/^console: /, ""))) {
+            left -= 1;
+            return false;
+        }
+        return true;
+    });
+}
 
 // `maxBytes` keeps the scan off very large files, whose download alone can outlast a case's waits.
 const SCAN = { maxDatabases: 8, maxAssetsPerDatabase: 20, maxBytes: 50 * 1024 * 1024 };
@@ -245,6 +387,7 @@ for (const c of cases) {
         const errors = watchConsoleErrors(page);
         const signedUrls = c.signedUrlChecks ? trackSignedUrls(page) : null;
         const references = c.referenceChecks ? await trackReferenceRequests(page) : null;
+        const refusals = c.referenceChecks ? trackRefusedReferences(page) : null;
         await openViewerFile(page, subject!);
 
         // Wait for the ViewFile shell (the file heading) to render. A plain substring match, not a
@@ -296,8 +439,39 @@ for (const c of cases) {
         // Let the loader pull the file + render a frame, then check for runtime errors.
         await page.waitForTimeout(6000);
 
-        // No uncaught page errors or viewer-init console errors.
-        expect(errors, `viewer errors for ${fileName}:\n${errors.join("\n")}`).toEqual([]);
+        // No uncaught page errors or viewer-init console errors. A USD scene with nothing to draw is
+        // the viewer's documented, handled outcome when it shows its message (see USD_EMPTY_SCENE),
+        // and so are the API's refusals of referenced files the notice lists (see RESOURCE_400).
+        const emptyUsdScene =
+            c.viewer === "Three.js" &&
+            USD_EXTENSIONS.has(c.ext) &&
+            (await page
+                .getByText(USD_EMPTY_SCENE)
+                .first()
+                .isVisible()
+                .catch(() => false));
+        if (emptyUsdScene) {
+            test.info().annotations.push({
+                type: "note",
+                description: `${fileName} holds nothing the Three.js viewer can draw; the viewer showed its documented message`,
+            });
+        }
+        const withoutEmptyScene = emptyUsdScene
+            ? errors.filter((line) => !USD_EMPTY_SCENE.test(line))
+            : errors;
+        const refused: RefusalVerdict = refusals ? await refusals.verdict() : { lines: 0 };
+        if (refused.note) {
+            test.info().annotations.push({
+                type: "note",
+                description: `${fileName}: ${refused.note}`,
+            });
+        }
+        const counted = withoutRefusalLines(withoutEmptyScene, refused.lines);
+        expect(
+            counted,
+            `viewer errors for ${fileName}:\n${counted.join("\n")}` +
+                (refused.problem ? `\n(${refused.problem})` : "")
+        ).toEqual([]);
 
         if (references) {
             const { appOriginFailures, cspViolations } = await references.summary();
@@ -361,10 +535,22 @@ type RenderKind =
     | "text-binary"
     /** The Text Viewer names an encoding it cannot show (UTF-16 without a BOM, UTF-32) (#1198). */
     | "text-encoding"
+    /** The TIFF/TGA viewer refuses the file and shows its fallback notice (`expect.notice`). */
+    | "raster-notice"
+    /** The Image Viewer's `<img>` loaded and shows content (a screenshot of the element). */
+    | "image"
     | "not-offered"
     | "refused"
     | "supersplat"
-    | "potree";
+    | "potree"
+    /**
+     * The GeoTIFF Map Viewer drew the raster: its layer row names the file with the sample's mode
+     * (`expect.mode` "tile" for a Web Mercator COG, "placed" otherwise, `expect.approximate` for the
+     * approximate-placement label), no notice is shown, and the map canvas has content (#1599).
+     */
+    | "raster-map"
+    /** The GeoTIFF Map Viewer refused the raster with a notice matching `expect.notice` (#1599). */
+    | "raster-refused";
 
 interface RenderCase {
     /** Manifest id of the sample (`e2e/fixtures/viewer-samples.json`). */
@@ -404,6 +590,11 @@ interface RenderCase {
      * green, then deselect it and check the green goes again (#1275).
      */
     selectInPanel?: boolean;
+    /**
+     * Abort every request for the TIFF/TGA decode worker's script, as a blocked or stale file would
+     * be: the viewer must decode on the page and draw real content (#1551).
+     */
+    blockDecodeWorker?: boolean;
 }
 
 /** Whether the deployment serves `path` as JavaScript (the SPA answers a missing file with HTML). */
@@ -546,6 +737,35 @@ const renderCases: RenderCase[] = [
         reads: [206],
     },
     { sample: "env-example", viewer: "no viewer (.env.example)", kind: "not-offered" },
+    // Formats browsers cannot draw (#1551): decoded in the page onto a canvas.
+    { sample: "tga-rgba-rle", viewer: "TIFF/TGA Image Viewer", kind: "canvas" },
+    { sample: "tga-rgb-rle-small", viewer: "TIFF/TGA Image Viewer", kind: "canvas" },
+    { sample: "tiff-lzw-rgb", viewer: "TIFF/TGA Image Viewer", kind: "canvas" },
+    { sample: "tiff-16bit-rgb", viewer: "TIFF/TGA Image Viewer", kind: "canvas" },
+    { sample: "tiff-12in16-grey", viewer: "TIFF/TGA Image Viewer", kind: "canvas" },
+    { sample: "tiff-cmyk-jpeg", viewer: "TIFF/TGA Image Viewer", kind: "canvas" },
+    { sample: "tiff-multipage", viewer: "TIFF/TGA Image Viewer", kind: "canvas" },
+    { sample: "tiff-large-8mp", viewer: "TIFF/TGA Image Viewer", kind: "canvas" },
+    {
+        sample: "tga-rgb-rle-small",
+        viewer: "TIFF/TGA Image Viewer",
+        kind: "canvas",
+        blockDecodeWorker: true,
+        // The browser logs the aborted script request; nothing else may be logged.
+        consoleAllowed: [/Failed to load resource/i, /net::ERR_FAILED/i],
+    },
+    {
+        sample: "tiff-lzw-rgb",
+        viewer: "TIFF/TGA Image Viewer",
+        kind: "canvas",
+        blockDecodeWorker: true,
+        consoleAllowed: [/Failed to load resource/i, /net::ERR_FAILED/i],
+    },
+    { sample: "tiff-orientation-6", viewer: "TIFF/TGA Image Viewer", kind: "canvas" },
+    { sample: "tga-truncated-rle", viewer: "TIFF/TGA Image Viewer", kind: "raster-notice" },
+    { sample: "webp", viewer: "Image Viewer", kind: "image" },
+    { sample: "bmp", viewer: "Image Viewer", kind: "image" },
+    { sample: "mdl-core-definitions", viewer: "Text Viewer", kind: "text", reads: [206, 200] },
     { sample: "potree-las", viewer: "Potree Viewer", kind: "potree" },
     { sample: "potree-laz", viewer: "Potree Viewer", kind: "potree" },
     { sample: "potree-e57", viewer: "Potree Viewer", kind: "potree" },
@@ -580,6 +800,31 @@ const renderCases: RenderCase[] = [
     { sample: "ifc-haus", viewer: "ThatOpen IFC BIM Viewer", kind: "canvas" },
     { sample: "ifc-haus-zip", viewer: "ThatOpen IFC BIM Viewer", kind: "canvas" },
     { sample: "ifc-school-structural", viewer: "ThatOpen IFC BIM Viewer", kind: "canvas" },
+    // GeoTIFF Map Viewer (#1599): Web Mercator COGs on the tile path, small rasters in other bundled
+    // coordinate systems placed approximately, a Web Mercator file that is not a COG placed exactly,
+    // and a custom (non-EPSG) coordinate system refused. Offered only with LOCATIONSERVICES; the
+    // TIFF image viewer may also be offered for the file, so the case picks this viewer by name.
+    ...[
+        "geotiff-cog-3857-uint16",
+        "geotiff-nad83-utm13-jpeg",
+        "geotiff-wgs84-striped",
+        "geotiff-3857-striped",
+    ].map(
+        (sample): RenderCase => ({
+            sample,
+            viewer: "GeoTIFF Map Viewer",
+            kind: "raster-map",
+            select: /GeoTIFF Map Viewer/,
+            requiresFeature: "LOCATIONSERVICES",
+        })
+    ),
+    {
+        sample: "geotiff-custom-albers",
+        viewer: "GeoTIFF Map Viewer",
+        kind: "raster-refused",
+        select: /GeoTIFF Map Viewer/,
+        requiresFeature: "LOCATIONSERVICES",
+    },
     // SuperSplat Editor (iframe, WebGPU): splat count > 0 and a canvas that differs from the empty
     // editor's, inside the frame (expectSuperSplatRendered). One case per single-file format it is
     // offered for, SPZ v3 and v4 separately: PR-3 sends users with SPZ v4 here on ALLOWUNSAFEEVAL
@@ -637,10 +882,14 @@ const seeded = viewerSamples();
 
 test.describe("viewer render proof (seeded samples)", () => {
     for (const c of renderCases) {
-        const label = c.withoutFeature ? `${c.sample} without ${c.withoutFeature}` : c.sample;
-        test(`${c.viewer} ${c.kind === "refused" ? "refuses" : "renders"} ${label}`, async ({
-            page,
-        }) => {
+        const label = c.withoutFeature
+            ? `${c.sample} without ${c.withoutFeature}`
+            : c.blockDecodeWorker
+            ? `${c.sample} with the decode worker blocked`
+            : c.sample;
+        test(`${c.viewer} ${
+            c.kind === "refused" || c.kind === "raster-refused" ? "refuses" : "renders"
+        } ${label}`, async ({ page }) => {
             test.skip(
                 !seeded,
                 "E2E_VIEWER_SAMPLES is not set (or unreadable): run " +
@@ -652,6 +901,9 @@ test.describe("viewer render proof (seeded samples)", () => {
                 `the seed fixture has no ${c.sample} sample; re-run the seed script`
             );
 
+            if (c.blockDecodeWorker) {
+                await page.route("**/assets/rasterWorker-*.js", (route) => route.abort());
+            }
             // Watchers go in before the first navigation so they see the app's first document.
             const csp = await watchCspViolations(page);
             const hosts = watchRequestHosts(page);
@@ -738,13 +990,17 @@ test.describe("viewer render proof (seeded samples)", () => {
 
             if (c.kind === "canvas") {
                 await expect(page.locator("canvas").first()).toBeVisible({ timeout: 60_000 });
-                const stats = await expectCanvasRendered(
-                    page,
-                    await largestCanvas(page),
-                    `${c.viewer} (${fileName})`,
-                    caseThresholds(c, sample)
-                );
-                console.log(`[viewers] ${c.sample} canvas ${JSON.stringify(stats)}`);
+                // A sample made of solid-colour pages has no pixel variety to measure; its case
+                // checks the decoded sizes and the page picker below.
+                if (!sample.expect?.solid) {
+                    const stats = await expectCanvasRendered(
+                        page,
+                        await largestCanvas(page),
+                        `${c.viewer} (${fileName})`,
+                        caseThresholds(c, sample)
+                    );
+                    console.log(`[viewers] ${c.sample} canvas ${JSON.stringify(stats)}`);
+                }
                 // A sample may name how many vertices (for a point cloud, points) the viewer's
                 // info box must report, as the Three.js viewer's "▲ N vertices" line does.
                 if (typeof sample.expect?.vertexCount === "number") {
@@ -755,6 +1011,50 @@ test.describe("viewer render proof (seeded samples)", () => {
                     ).toBeVisible({ timeout: 30_000 });
                 }
                 if (c.selectInPanel) await expectPanelSelectionHighlight(page, fileName);
+                // The TIFF/TGA viewer names the decoded size on its canvas, so a sample can pin it.
+                if (typeof sample.expect?.canvasWidth === "number") {
+                    const raster = page.getByTestId("raster-viewer-canvas");
+                    await expect(raster).toHaveAttribute(
+                        "data-width",
+                        String(sample.expect.canvasWidth)
+                    );
+                    await expect(raster).toHaveAttribute(
+                        "data-height",
+                        String(sample.expect.canvasHeight)
+                    );
+                }
+                // A multi-page TIFF shows its page picker; the second page has its own size.
+                if (typeof sample.expect?.pages === "number") {
+                    const picker = page.getByTestId("raster-viewer-page-picker");
+                    await expect(picker).toBeVisible();
+                    await picker.getByRole("button").click();
+                    await page.getByRole("option", { name: /Page 3 of/ }).click();
+                    await expect(page.getByTestId("raster-viewer-canvas")).toHaveAttribute(
+                        "data-width",
+                        String(sample.expect.lastPageWidth)
+                    );
+                }
+            } else if (c.kind === "raster-notice") {
+                // A damaged file shows the shared notice, never a blank canvas.
+                const notice = page.getByTestId("raster-viewer-fallback-notice");
+                await expect(notice).toBeVisible({ timeout: 60_000 });
+                await expect(notice).toContainText(sample.expect.notice);
+                await expect(page.getByTestId("raster-viewer-canvas")).toHaveCount(0);
+            } else if (c.kind === "image") {
+                const image = page.locator('img[alt$="preview"]').first();
+                await expect(image).toBeVisible({ timeout: 60_000 });
+                await expect
+                    .poll(() => image.evaluate((el: HTMLImageElement) => el.naturalWidth), {
+                        timeout: 30_000,
+                        message: `${fileName} did not decode in the <img>`,
+                    })
+                    .toBeGreaterThan(0);
+                const stats = await pngStats(page, await image.screenshot());
+                expect(
+                    stats.distinctColours,
+                    `${c.viewer} (${fileName}) shows a blank image: ${JSON.stringify(stats)}`
+                ).toBeGreaterThanOrEqual(8);
+                console.log(`[viewers] ${c.sample} image ${JSON.stringify(stats)}`);
             } else if (c.kind === "pdf") {
                 const pageCanvas = page.locator(".react-pdf__Page canvas").first();
                 await expect(pageCanvas).toBeVisible({ timeout: 60_000 });
@@ -839,6 +1139,31 @@ test.describe("viewer render proof (seeded samples)", () => {
                     await expect(alert).toContainText("does not support");
                     await expect(alert).not.toContainText("SuperSplat");
                 }
+            } else if (c.kind === "raster-map") {
+                const viewer = page.getByTestId("cog-map-viewer");
+                const row = viewer.getByTestId("raster-layer-row").filter({ hasText: fileName });
+                await expect(row).toHaveCount(1, { timeout: 90_000 });
+                await expect(viewer.getByTestId("raster-notice")).toHaveCount(0);
+                if (sample.expect?.mode === "tile") {
+                    await expect(row.getByText("COG tiles")).toBeVisible();
+                }
+                await expect(row.getByTestId("raster-approximate-badge")).toHaveCount(
+                    sample.expect?.approximate ? 1 : 0
+                );
+                const stats = await expectCanvasRendered(
+                    page,
+                    viewer.locator("canvas").first(),
+                    `${c.viewer} (${fileName})`,
+                    caseThresholds(c, sample)
+                );
+                console.log(`[viewers] ${c.sample} map canvas ${JSON.stringify(stats)}`);
+            } else if (c.kind === "raster-refused") {
+                const viewer = page.getByTestId("cog-map-viewer");
+                await expect(viewer.getByTestId("raster-notice")).toContainText(
+                    sample.expect?.notice ?? "",
+                    { timeout: 90_000 }
+                );
+                await expect(viewer.getByTestId("raster-layer-row")).toHaveCount(0);
             } else if (c.kind === "text") {
                 // The highlighter's own controls prove the text rendered, even for an empty file.
                 await expect(page.getByText("Line numbers", { exact: true })).toBeVisible({

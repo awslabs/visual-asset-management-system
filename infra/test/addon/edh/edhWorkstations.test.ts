@@ -19,7 +19,9 @@
  *   * the Lambdas are in the VPC because the ADD-ON is enabled, not because
  *     `useGlobalVpc.useForAllLambdas` is — the templates leave that false, and the AddonBuilder
  *     placeholder Lambda staying out of the VPC is the control that proves it. The root key sync,
- *     which calls no EDH route, follows the deployment-wide rule instead (`edhRootKeySync.test.ts`);
+ *     which calls no EDH route, follows the deployment-wide rule instead (`edhRootKeySync.test.ts`).
+ *     They run in the isolated subnets by default and in the private subnets with `lambdaSubnets`
+ *     "private" (`edhPrivateSubnetVpc.test.ts` covers the VPC that setting builds);
  *   * a Lambda is API-facing exactly when the REST API holds an invoke permission on it; every API-facing
  *     Lambda finishes inside the API Gateway integration timeout, so a request the gateway has already
  *     answered with 504 does not keep running against EDH, and every other Lambda (the launch worker; the
@@ -82,13 +84,14 @@ import {
     edhFunctions,
     enableEdh,
     enableEdhAmiBuilds,
+    enableEdhPrivateSubnets,
     inEdhStack,
 } from "./support/edhSynth";
 
-// A full-app synth is ~20 s and this file needs eleven of them (two templates, stock + hybrid, and the
+// A full-app synth is ~20 s and this file needs twelve of them (two templates, stock + hybrid, and the
 // commercial hybrid on a non-default EDH port, on an explicit :443, with a CA bundle, with AMI
-// builds on, with AMI builds on and a non-default session secret prefix, and with VPC endpoints on
-// both with and without AMI builds).
+// builds on, with AMI builds on and a non-default session secret prefix, with VPC endpoints on
+// both with and without AMI builds, and with lambdaSubnets private).
 jest.setTimeout(600_000);
 
 const EDH_TEMPLATES: TemplateName[] = ["commercial", "govcloud"];
@@ -238,6 +241,38 @@ describe("EDH add-on Lambdas", () => {
         }
     );
 
+    test("commercial: with lambdaSubnets private, every add-on Lambda that calls EDH is in a Private subnet behind the add-on security group", () => {
+        const s = synthTemplate("commercial", {
+            mutate: enableEdhPrivateSubnets,
+            mutateKey: "edhWorkstationsPrivateSubnets",
+        });
+        const fns = edhClientFunctions(s);
+        // Without this the loop below is satisfied by an empty set.
+        expect(fns.length).toBeGreaterThan(0);
+        for (const fn of fns) {
+            const vpcConfig = fn.properties.VpcConfig;
+            expect(vpcConfig).toBeDefined();
+            expect(vpcConfig.SubnetIds.length).toBeGreaterThan(0);
+            for (const subnetId of vpcConfig.SubnetIds) {
+                const subnet = resolveReference(s, fn.stack, subnetId);
+                expect(subnet?.type).toBe("AWS::EC2::Subnet");
+                expect([handlerOf(fn), subnet?.properties.Tags]).toEqual([
+                    handlerOf(fn),
+                    expect.arrayContaining([{ Key: "aws-cdk:subnet-type", Value: "Private" }]),
+                ]);
+            }
+            expect(SynthResult.flatten(vpcConfig.SecurityGroupIds)).toContain(
+                "EdhAddonLambdaSecurityGroup"
+            );
+        }
+        // The root key sync calls no EDH route; with useForAllLambdas false it stays out of the VPC.
+        const sync = edhFunctions(s).filter(
+            (fn) => handlerOf(fn) === "handlers.addon.edh.edhRootKeySync.lambda_handler"
+        );
+        expect(sync).toHaveLength(1);
+        expect(sync[0].properties.VpcConfig).toBeUndefined();
+    });
+
     test.each(EDH_TEMPLATES)(
         "%s: the service runs inside the gateway timeout and the launch worker for six minutes",
         (name) => {
@@ -253,49 +288,57 @@ describe("EDH add-on Lambdas", () => {
     );
 
     test.each(EDH_TEMPLATES)(
-        "%s: the launch worker reads instances on every resource with a reasoned suppression, and may stop, start or terminate none",
+        "%s: the launch worker, the workstation service and the session reconciler read instances on every resource with a reasoned suppression, and may stop, start or terminate none",
         (name) => {
             const s = edhSynth(name);
             const fns = edhFunctions(s);
-            const [worker] = fns.filter(
-                (r) => handlerOf(r) === "handlers.addon.edh.edhLaunchWorker.lambda_handler"
-            );
-            expect(worker).toBeDefined();
             const allowedOn = (fn: Resource) =>
                 statementsOf(s, fn).filter((st) => st.Effect === "Allow");
-            // A refused start names the Availability Zone of the stopped desktop's instance.
-            const describe = allowedOn(worker).filter((st) =>
-                actionsOf(st).includes("ec2:DescribeInstances")
-            );
-            expect(describe.length).toBeGreaterThan(0);
-            expect([...new Set(describe.flatMap(resourcesOf))]).toEqual(["*"]);
             const covers = (pattern: string, action: string) =>
                 new RegExp(`^${pattern.replace(/\*/g, ".*").replace(/\?/g, ".")}$`, "i").test(
                     action
                 );
-            const lifecycle = allowedOn(worker)
-                .flatMap(actionsOf)
-                .filter((a) =>
-                    ["ec2:StartInstances", "ec2:StopInstances", "ec2:TerminateInstances"].some(
-                        (x) => covers(a, x)
-                    )
-                );
-            expect(lifecycle).toEqual([]);
-            // Neither API-facing workstation role reads instances: the start runs in the worker.
-            for (const module of ["edhWorkstationService", "edhAdminService"]) {
+            // A refused start names the Availability Zone of the stopped desktop's instance (the worker); a
+            // start EC2 accepted and then returned to stopped records the instance's state reason (the
+            // workstation service's list and get, and the sweep).
+            for (const module of [
+                "edhLaunchWorker",
+                "edhWorkstationService",
+                "edhSessionReconciler",
+            ]) {
                 const [fn] = fns.filter(
                     (r) => handlerOf(r) === `handlers.addon.edh.${module}.lambda_handler`
                 );
+                expect(fn).toBeDefined();
+                const describe = allowedOn(fn).filter((st) =>
+                    actionsOf(st).includes("ec2:DescribeInstances")
+                );
+                expect(describe.length).toBeGreaterThan(0);
+                expect([...new Set(describe.flatMap(resourcesOf))]).toEqual(["*"]);
+                const lifecycle = allowedOn(fn)
+                    .flatMap(actionsOf)
+                    .filter((a) =>
+                        ["ec2:StartInstances", "ec2:StopInstances", "ec2:TerminateInstances"].some(
+                            (x) => covers(a, x)
+                        )
+                    );
+                expect(lifecycle).toEqual([]);
+                const reasons = (
+                    (fn.raw.Metadata?.cdk_nag?.rules_to_suppress ?? []) as Array<{ reason: string }>
+                ).map((r) => r.reason);
                 expect(
-                    allowedOn(fn).some((st) => actionsOf(st).includes("ec2:DescribeInstances"))
-                ).toBe(false);
+                    reasons.some((r) =>
+                        r.startsWith("ec2:DescribeInstances accepts no resource ARN")
+                    )
+                ).toBe(true);
             }
-            const reasons = (
-                (worker.raw.Metadata?.cdk_nag?.rules_to_suppress ?? []) as Array<{ reason: string }>
-            ).map((r) => r.reason);
+            // The admin service does not read instances: its stop and deactivate go through EDH.
+            const [admin] = fns.filter(
+                (r) => handlerOf(r) === "handlers.addon.edh.edhAdminService.lambda_handler"
+            );
             expect(
-                reasons.some((r) => r.startsWith("ec2:DescribeInstances accepts no resource ARN"))
-            ).toBe(true);
+                allowedOn(admin).some((st) => actionsOf(st).includes("ec2:DescribeInstances"))
+            ).toBe(false);
         }
     );
 
@@ -771,11 +814,14 @@ describe("EDH table names", () => {
 });
 
 describe("EDH AMI builds", () => {
-    // Every `Source.asset` call the AMI builds synth makes, recorded while it runs.
+    // Every `Source.asset` call the AMI builds synth makes, recorded while it runs. The synth must run
+    // here rather than come from the per-run disk cache, where another file's synth of the same
+    // configuration would leave the spy with no calls.
     const sourceAsset = jest.spyOn(s3deployment.Source, "asset");
     const withAmiBuilds = synthTemplate("commercial", {
         mutate: enableEdhAmiBuilds,
         mutateKey: "edhAmiBuilds",
+        sharedCache: false,
     });
     const sourceAssetCalls = [...sourceAsset.mock.calls];
     sourceAsset.mockRestore();
@@ -1003,8 +1049,9 @@ describe("EDH AMI builds", () => {
     });
 
     test("Image Builder grants are scoped to the deployment prefix", () => {
+        // Inline, or in the overflow policy CDK splits a large role's statements into (#1499).
         const policies = edhStackResources(withAmiBuilds).filter(
-            (r) => r.type === "AWS::IAM::Policy"
+            (r) => r.type === "AWS::IAM::Policy" || r.type === "AWS::IAM::ManagedPolicy"
         );
         const text = JSON.stringify(policies.map((p) => p.properties.PolicyDocument));
         expect(text).toContain("imagebuilder:StartImagePipelineExecution");
@@ -1023,7 +1070,7 @@ describe("EDH AMI builds", () => {
         expect(text).not.toMatch(/"imagebuilder:\*"/);
     });
 
-    test("AMI and snapshot tagging and deletion are bound to this deployment's tag value", () => {
+    test("AMI tagging and AMI and snapshot deletion are bound to this deployment's tag value", () => {
         // The tag key alone scopes nothing: a role holding CreateTags on the key could tag any AMI and
         // then delete it, another deployment's included. Every statement names the prefix as the value.
         const fns = edhFunctions(withAmiBuilds);
@@ -1043,7 +1090,7 @@ describe("EDH AMI builds", () => {
                     ["ec2:CreateTags", "ec2:DeregisterImage", "ec2:DeleteSnapshot"].includes(a)
                 )
             );
-            expect(sts.length).toBeGreaterThanOrEqual(2);
+            expect(sts.length).toBeGreaterThanOrEqual(1);
             for (const st of sts) {
                 const equals = st.Condition?.StringEquals ?? {};
                 const named = Object.entries(equals).filter(([key]) =>
@@ -1063,6 +1110,37 @@ describe("EDH AMI builds", () => {
                     );
                 }
             }
+        }
+    });
+
+    test("a snapshot is never tagged, and is deleted only when it already carries this deployment's tag", () => {
+        // Image Builder writes the distribution configuration's tags on an AMI's snapshots, so no Lambda
+        // holds a tag write on a snapshot, and every snapshot grant is conditioned on the deployment tag
+        // the snapshot already carries.
+        const fns = edhFunctions(withAmiBuilds);
+        const prefix = fns.find((f) => moduleOf(f) === "edhAmiRecipeService")!.properties
+            .Environment.Variables.EDH_AMI_BUILD_PREFIX;
+        const onSnapshots = (fn: Resource) =>
+            statementsOf(withAmiBuilds, fn).filter(
+                (st) =>
+                    st.Effect === "Allow" &&
+                    resourcesOf(st).some((r) => /:snapshot\//.test(r)) &&
+                    !actionsOf(st).every((a) => a.startsWith("ec2:Describe"))
+            );
+        for (const fn of fns) {
+            for (const st of onSnapshots(fn)) {
+                expect(actionsOf(st)).not.toContain("ec2:CreateTags");
+                expect(actionsOf(st)).not.toContain("ec2:*");
+                expect(st.Condition?.StringEquals?.["aws:ResourceTag/vams:deployment"]).toBe(
+                    prefix
+                );
+            }
+        }
+        // EC2 checks ec2:DeleteSnapshot on each snapshot DeregisterImage deletes, so the Lambdas that
+        // retire and prune hold it.
+        for (const module of ["edhAmiRecipeService", "edhAmiBuildRegistrar"]) {
+            const fn = fns.find((f) => moduleOf(f) === module)!;
+            expect(onSnapshots(fn).flatMap((st) => actionsOf(st))).toContain("ec2:DeleteSnapshot");
         }
     });
 

@@ -25,11 +25,12 @@ retry_config = Config(retries={'max_attempts': 5, 'mode': 'adaptive'})
 
 logger = safeLogger(service="ConstructPipeline-CadStepAgent")
 s3 = boto3.client('s3', config=retry_config)
-sfn = boto3.client('stepfunctions', region_name=os.environ.get('AWS_REGION', 'us-east-1'), config=retry_config)
+sfn = boto3.client('stepfunctions', region_name=os.environ['AWS_REGION'], config=retry_config)
 
 # Deployment-level settings the CDK passes through; per-run values narrow them, never widen them.
 MAX_RUN_SECONDS = int(os.environ.get("MAX_RUN_SECONDS", "3600"))
-ALLOW_INTERNET_RESEARCH = os.environ.get("ALLOW_INTERNET_RESEARCH", "true").strip().lower() == "true"
+# Off when the variable is missing: research sends queries to third-party search engines.
+ALLOW_INTERNET_RESEARCH = os.environ.get("ALLOW_INTERNET_RESEARCH", "false").strip().lower() == "true"
 OPENAI_ENABLED = os.environ.get("OPENAI_ENABLED", "false").strip().lower() == "true"
 # The deployment's bedrockModelId, the one Bedrock model the container role's IAM grant names. A run
 # may name it again but no other Bedrock model, which would fail at InvokeModel after the run had
@@ -175,6 +176,20 @@ def lambda_handler(event, context):
         raise
 
 
+def input_relative_subdir(event, input_key, asset_id):
+    """The input file's directory within its asset ('sub/dir/' or ''): the folder of its manifest
+    relativePath when the event carries one, which holds for an asset created on an existing bucket
+    folder and for a chained step's input alike; else derived from the key
+    (``cad_step_naming.relative_subdir_of``). Only the path's first '/' is removed and empty segments
+    are kept: '//part.step' is its own file in the empty-named folder ('/'), so a modify-mode result is
+    a new version of it, never of '/part.step'."""
+    relative = event.get("inputRelativePath") or ""
+    relative = (relative[1:] if relative.startswith("/") else relative).rstrip("/")
+    if relative:
+        return relative.rsplit("/", 1)[0] + "/" if "/" in relative else ""
+    return cad_step_naming.relative_subdir_of(input_key, asset_id)
+
+
 def _build_execution_params(event):
     """The state machine payload for the agent run."""
     output_bucket, output_key = _split_s3_uri(
@@ -204,7 +219,7 @@ def _build_execution_params(event):
             **({"versionId": event["inputVersionId"]} if event.get("inputVersionId") else {}),
         }
         input_file_name = input_key.rsplit("/", 1)[-1]
-        relative_subdir = cad_step_naming.relative_subdir_of(input_key, asset_id)
+        relative_subdir = input_relative_subdir(event, input_key, asset_id)
 
     # The modify template raises the pipeline's arity to one; a modify run with no file, or a
     # generate run handed one, is a template/workflow mismatch worth refusing here.

@@ -17,6 +17,10 @@ VAMS supports four pipeline execution types. Each type determines how the pipeli
 VAMS validates the form of the target a pipeline names -- an AWS Lambda function ARN or function name, an Amazon SQS queue URL, an Amazon EventBridge bus ARN -- and does not check that the resource exists or that it belongs to the deployment. IAM is the boundary. The shared VAMS workflow role that the generated AWS Step Functions state machines assume allows `lambda:InvokeFunction` and `sqs:SendMessage` on functions and queues in the deployment's own account and Region whose names contain the top-level `name` configuration value (default `vams`), plus Lambda functions matching `vams-*`, and `events:PutEvents` on event buses matching the same name pattern together with the account's `default` bus. A target outside those patterns is accepted when the pipeline is saved and the execution fails at invoke time with an access-denied error. A deployment may also allow exact cross-account targets by listing them in `app.pipelines.externalPipelineBridges[].invokeTargets`; those ARNs are added to the role verbatim (see [Externally owned pipelines](#externally-owned-pipelines-bridge-pattern)). Treat creating and updating pipelines as an administrator-equivalent capability and grant those routes only to roles trusted with that reach -- see [Pipeline permissions](../concepts/pipelines-and-workflows.md#pipeline-permissions).
 :::
 
+:::tip[Job tags]
+The VAMS-deployed pipelines tag every AWS Batch job and Amazon ECS task they start with `vams:stackname` and `vams:pipeline`, ahead of tag-scoped job permissions in a later release. A custom pipeline that starts its own jobs may use the same tags. See [Job tags](overview.md#job-tags).
+:::
+
 ### Synchronous vs. asynchronous execution
 
 -   **Synchronous (Lambda only)** -- The VAMS workflow invokes the Lambda function and waits for a response. Suitable for operations that complete within the Lambda timeout (15 minutes).
@@ -344,6 +348,7 @@ An asset file's key is the asset's root key followed by the file's relative path
 `{assetRoot}{relative_path}/{filename}`, where the relative path has zero or more subdirectories. The
 root is usually `{baseAssetsPrefix}{assetId}/`. An asset created on an existing bucket folder
 (`bucketExistingKey`) keeps that folder as its root, so its keys need not contain the asset ID.
+An asset created from a single object key before v2.7 (a `bucketExistingKey` that named a file, which v2.7 refuses), until the upgrade step `assetLocationFileToFolder` converts it to a folder asset, holds that object at `/{file name}`, its companion folder `{key}/` and its previews; see [Files](../api/files.md#list-files).
 
 The output paths point to the run's output folders, not to the asset. The process-output step writes
 each file it finds there to the same relative path within the asset.
@@ -356,26 +361,53 @@ Correct output: {outputS3AssetFilesPath}test/pump.e57.previewFile.gif
 Wrong output:   {outputS3AssetFilesPath}pump.e57.previewFile.gif   (relative path lost)
 ```
 
+The key below the output folder is the file's path in the asset without its leading `/`, every segment
+kept. An asset can hold a file whose key has an empty segment right after the asset's folder: its
+`relativePath` is `//x.glb`, and it is another file than `/x.glb`. To write an output at an input's path,
+append the input's `relativePath` without its first `/` to the output folder. For `//x.glb` that is
+`{outputS3AssetFilesPath}/x.glb`, which is written to `//x.glb`. `{outputS3AssetFilesPath}x.glb` is
+written to `/x.glb`. The same rule applies to `.metadata.json` and `.attribute.json` files under
+`outputS3AssetMetadataPath`: `/x.glb.metadata.json` below that folder is the metadata of `//x.glb`.
+
+:::note[Built-in pipelines and a `//x` input]
+The built-in pipelines follow this rule: for a `//x.glb` input they stage their outputs, metadata and
+previews at `/x.glb` or a name derived from it below each output folder, so they are written beside
+`//x.glb` (`//x.obj`, for example). A pipeline that writes its result at the input's own name, such as
+the CAD STEP agent in modify mode, adds a version to `//x.glb`. The process-output step writes every
+output at its staged path, so a custom pipeline that removes every leading `/` writes to `/x.glb`.
+:::
+
 ### Computing the relative subdirectory
 
-The `assetId` is resolved from the manifest in the `vamsExecute` Lambda and threaded from there through
-the rest of the chain. Use it in the container to compute the relative subdirectory. The input's Amazon
-S3 key does not always contain the asset ID: an asset created on an existing bucket folder keeps that
-folder as its root, and from the second step of a workflow on, an input can be a file an earlier step
-wrote, which is keyed under the run's output folder. Allow for a key that does not contain the asset ID:
-for such a key the search below returns `""`, and the output is written at the top of the output folder.
+Take the subdirectory from the input file's manifest entry, not from its Amazon S3 key. The key does not
+always contain the asset ID: an asset created on an existing bucket folder keeps that folder as its root,
+a bucket's base prefix sits in front of the asset ID, and from the second step of a workflow on an input
+can be a file an earlier step wrote, which is keyed under the run's output folder in the run bucket.
 
-To keep the subfolder for such a key, take it from the input file's path within its asset, which is that
-file's manifest `relativePath` (with a leading `/`). In a `vamsExecute` Lambda it is
-`resolved['inputFiles'][0]['relativePath']`, which `manifestHelper.resolved_file_key(resolved)` returns
-normalized (`/` when the run has no input file).
+Each manifest input entry carries the file's asset-relative `relativePath` (with a leading `/`); its folder is the subdirectory.
+In a `vamsExecute` Lambda it is `resolved['inputFiles'][0]['relativePath']`, which `manifestHelper.resolved_file_key(resolved)` returns normalized (`/` when the run has no input file).
+A file whose key has an empty segment right after the asset's folder (`A1//x.las`) has the path `//x.las`, and its metadata record is keyed by that path, apart from the record of `/x.las`.
+Pass the `relativePath` on to the container with the rest of the definition, and search the key for the asset ID
+only for a launch that carries no `relativePath`:
 
 ```python
-# assetId comes from the pipeline definition (resolved from the manifest in vamsExecute)
-input_parts = stage_input.objectKey.split("/")
-relative_subdir = ("/".join(input_parts[input_parts.index(assetId) + 1:-1])
-                   if assetId and assetId in input_parts else "")  # "" at the asset root or for a key without the asset ID
+# relative_path is the input's manifest relativePath ("" when the launch named none)
+# Only the first "/" is dropped: "//pump.e57" is its own file in the empty-named folder "/", not "/pump.e57".
+relative = relative_path or ""
+relative = (relative[1:] if relative.startswith("/") else relative).rstrip("/")
+if relative:
+    relative_subdir = relative.rsplit("/", 1)[0] + "/" if "/" in relative else ""
+else:
+    input_parts = stage_input.objectKey.split("/")
+    relative_subdir = ("".join(part + "/" for part in input_parts[input_parts.index(assetId) + 1:-1])
+                       if assetId and assetId in input_parts else "")  # "" at the asset root or for a key without the asset ID
+# relative_subdir is "" or ends in "/" ("scans/a/", "/" for "//pump.e57", "a//" for "/a//pump.e57");
+# append it and the file name to the output folder as they are: f"{output_dir}{relative_subdir}{name}"
 ```
+
+To read another file of the same asset, join its asset-relative path to the entry's `assetRootS3Key` in
+the bucket `assetRootBucket`, never in the entry's `bucket`: an input an earlier step rewrote is read
+from the run bucket while its asset root stays in the asset bucket.
 
 ## Threading assetId through the pipeline
 
@@ -466,7 +498,7 @@ resolved["inputOutputS3AssetAuxiliaryFilesPath"]    # temporary working files
 resolved["inputVersionId"]                          # S3 version of the first input file ("" for none)
 ```
 
-Three behaviors are worth knowing:
+Four behaviors are worth knowing:
 
 -   **Read the input at its recorded version.** Each manifest input file carries the S3 `versionId` the
     run reads it at: the version selected at launch, or the one current when the run started.
@@ -485,6 +517,26 @@ Three behaviors are worth knowing:
     accessors -- `asset_metadata_for`, `file_metadata_for`, `file_attributes_for`, and
     `database_metadata_for` -- to resolve records for a specific `(databaseId, assetId, fileKey)`
     rather than indexing the envelope directly.
+-   **Each `inputFiles` entry is self-locating.** It carries the file's asset-relative `relativePath`;
+    its S3 location by bucket name (`bucket`, `key`, and `versionId` -- empty on an unversioned
+    bucket); its asset identity (`databaseId`, `assetId`, and the asset's root folder,
+    `assetRootS3Key` in the bucket `assetRootBucket`); its auxiliary-bucket
+    preview prefix (`auxPreviewPrefix`); `bucketId`, the asset bucket's registration id; and the
+    bucket's placement -- `bucketRegion`, the Region the bucket is in (`""` for the deployment
+    Region), and `bucketAccountId`, its owning account when that is not the deployment account
+    (`""` otherwise). A folder input (a `key` ending in `/`, or the whole asset) whose asset holds the
+    location of another asset inside it also carries `excludeLocations`, those stored locations, in every step's manifest: their
+    keys are the other assets' files, so a pipeline that lists the folder leaves out every key one of
+    them holds (a folder location holds every key under it; a single-file location, which an asset
+    created on a file before v2.7 keeps until the upgrade converts it, its own key, the keys under `{key}/` and its previews). Read S3 with `bucket`, through a client for `bucketRegion`
+    (`manifestHelper.s3_client_for_region`); the resolved inputs expose the first file's Region as
+    `inputBucketRegion` and the output bucket's as `outputBucketRegion`. From the second step of a
+    workflow on, an input that an earlier step rewrote is read from the run's output bucket, so its
+    `bucket` is that bucket while `assetRootBucket` stays the asset's; join the asset root with
+    `assetRootBucket`, never with `bucket`. `bucketId` is for a consumer
+    downstream of the pipeline that must resolve the registered bucket row itself -- the vector
+    indexer does, from the embedding event a pipeline publishes -- and is `""` only on an entry no
+    asset row produced.
 
 ### The metadata envelope
 
@@ -653,15 +705,19 @@ Write to the resolved output locations, preserving each input file's relative pa
 The workflow's process-output step then moves the results onto the asset. Metadata write-back has its
 own file convention:
 
-| Output          | Location                    | Naming                                                     |
-| --------------- | --------------------------- | ---------------------------------------------------------- |
-| Files           | `outputS3AssetFilesPath`    | Preserve the input's relative path                         |
-| File previews   | `outputS3AssetFilesPath`    | `{inputFile}.previewFile.{ext}` (png, jpg, jpeg, gif, svg) |
-| Asset preview   | `outputS3AssetPreviewPath`  | Any allowed image name                                     |
-| File metadata   | `outputS3AssetMetadataPath` | `{targetFilePath}.metadata.json`                           |
-| File attributes | `outputS3AssetMetadataPath` | `{targetFilePath}.attribute.json`                          |
-| Asset metadata  | `outputS3AssetMetadataPath` | `asset.metadata.json` (reserved basename)                  |
-| Results         | `outputS3AssetResultsPath`  | Any name except the reserved `execution.status.json`       |
+| Output          | Location                    | Naming                                                                |
+| --------------- | --------------------------- | --------------------------------------------------------------------- |
+| Files           | `outputS3AssetFilesPath`    | Preserve the input's relative path                                    |
+| File previews   | `outputS3AssetFilesPath`    | `{inputFile}.previewFile.{ext}` (png, jpg, jpeg, gif, svg, webp, bmp) |
+| Asset preview   | `outputS3AssetPreviewPath`  | Any allowed image name                                                |
+| File metadata   | `outputS3AssetMetadataPath` | `{targetFilePath}.metadata.json`                                      |
+| File attributes | `outputS3AssetMetadataPath` | `{targetFilePath}.attribute.json`                                     |
+| Asset metadata  | `outputS3AssetMetadataPath` | `asset.metadata.json` (reserved basename)                             |
+| Results         | `outputS3AssetResultsPath`  | Any name except the reserved `execution.status.json`                  |
+
+A pipeline that backs a compliance rule reports its measurements in one results file,
+`compliance-output.json`; see
+[Building a pipeline for compliance checks](../user-guide/compliance.md#building-a-pipeline-for-compliance-checks).
 
 Metadata and attribute files share one body:
 `{"metadata": [{"metadataKey": "...", "metadataValue": "..."}], "updateType": "update"}`, adding
@@ -719,6 +775,20 @@ not read), or valid JSON that is not an object whose `status` is exactly `SUCCEE
 crash that raises keeps the existing contract -- the task fails and staged outputs are not ingested -- so
 use the status object for failures the pipeline chooses to record.
 :::
+
+### Publishing embeddings for vector search
+
+A pipeline can contribute embeddings to [natural-language search](../concepts/vector-search.md) without touching the vector table: the SYSTEM GenAI metadata pipeline does it, and any pipeline whose role holds `events:PutEvents` on the VAMS orchestration bus can do the same. Write the embedding document to the auxiliary bucket under the execution's temporary prefix, then publish one event per file version:
+
+| Field        | Value                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Source`     | The manifest's `systemConfig.orchestrationEventPrefix`                                                                                                                                                                                                                                                                                                                                                                 |
+| `DetailType` | `vector.embedding.ready`                                                                                                                                                                                                                                                                                                                                                                                               |
+| `Detail`     | `schemaVersion: 1`, `databaseId`, `assetId`, `filePath`, `versionId`, `contentEtag`, `bucketId`, `fileClass`, `fileExt`, `fileSize`, `contentType`, `embeddingModelId`, `embeddingDimensions`, `analysisModelId`, `sourceModalities`, `pipelineExecutionId`, `workflowExecutionId`, `generatedAt`, `documentS3Location`, `segmentKey`, `segmentKind`, `segmentLabel`, `segmentStartMs`, `segmentEndMs`, `segmentCount` |
+
+The document at `documentS3Location` carries the same fields plus `embedding` (the vector) and `sourceText`. The vector indexer reads it, writes the item, marks the file's other versions as not latest, and deletes the document; it drops a document whose `embeddingModelId` or `embeddingDimensions` differ from the deployed index, so read both from the deployment's `app.vectorSearch` configuration. Never publish the vector inside the event itself. `sourceText` is stored on the vector item exactly as published, so treat it as content at rest: the SYSTEM GenAI metadata pipeline screens the text it embeds through its Amazon Bedrock guardrail's `ApplyGuardrail` operation first and publishes the masked output (see [Amazon Bedrock guardrail](system-genai-metadata.md#amazon-bedrock-guardrail)); a custom producer that embeds file text should do the same rather than publish the raw excerpt.
+
+A pipeline may publish **several vectors for one file version** — a time window of a video, a chunk of a document — by giving each document and event a distinct `segmentKey` (at most 32 bytes; a fixed-width key that sorts in content order, such as `t` plus a 10-digit start millisecond or `c` plus a 6-digit 1-based ordinal), a `segmentKind` of `videoTime` or `textChunk`, a human-readable `segmentLabel`, `segmentStartMs` and `segmentEndMs` for `videoTime` (null otherwise), and the run's total in `segmentCount`. Publish the whole-file vector with `segmentKey` empty, `segmentKind` `none`, and the same `pipelineExecutionId` as its segments: when the indexer writes a whole-file document it deletes the same version's segment vectors that carry a **different** `pipelineExecutionId`, so an earlier run's windows or chunks do not outlive the run that replaced them. A `Detail` without the six fields is indexed as a whole-file vector (`segmentKey` empty, `segmentKind` `none`, `segmentCount` 0); a key over 32 bytes or an unknown kind is logged and dropped. Search collapses a file's vectors to one hit — see [Vector search](../concepts/vector-search.md) — and the SYSTEM GenAI metadata pipeline's [video windows](system-genai-metadata.md#video-windows) and [content chunks](system-genai-metadata.md#content-chunks) are the worked example.
 
 ## Callbacks
 
@@ -1516,6 +1586,19 @@ override name — `lambdaName`, `sqsQueueUrl`, `eventBridgeBusArn` / `eventBridg
 importer reads only these flat keys; a nested object is ignored and the pipeline registers with an
 empty resource identifier, so every execution of it fails at the invoke state.
 
+A deployment can register a bundle with a different execution config than the one in its
+`pipeline.json` by passing `executionConfigOverrides` to `VamsSchemaRegistration`. It takes any of
+`waitForCallback` (`"Enabled"` or `"Disabled"`), `taskTimeout` and `taskHeartbeatTimeout` (seconds; `""`
+clears the value, so the pipeline has no heartbeat and a `taskTimeout` of 24 hours) and `lambdaName` (the Lambda invoke target; Lambda execution type only), and each
+value replaces the bundle's own. Setting `waitForCallback` to `"Enabled"` is only safe when the target
+Lambda reports back with the task token it receives (`SendTaskSuccess` or `SendTaskFailure`); otherwise
+every run waits until `taskTimeout` and then fails. Leave the property out and the registration is exactly what it was.
+A malformed value, such as an unknown key or a `waitForCallback` other than `Enabled` or `Disabled`,
+fails the registration before anything is written. When a value changes the state machines a pipeline
+produces (`waitForCallback`, `taskTimeout`, `taskHeartbeatTimeout`, `lambdaName`), VAMS redeploys every
+workflow that uses the pipeline, including custom workflows. Executions already running finish on the
+definition they started with.
+
 Set `autoRegisterWithVAMS` to `true` in the pipeline's configuration to enable registration. To also
 create a file-upload trigger on the registered workflow, a pipeline uses one of two configuration
 fields, depending on which the pipeline's construct reads:
@@ -1820,6 +1903,7 @@ Use this checklist when building a new pipeline:
 -   [ ] VPC endpoint conditions updated if pipeline uses AWS Batch, Amazon ECS, or Amazon ECR
 -   [ ] CDK Nag suppressions added with detailed justification
 -   [ ] Configuration documented in the [Configuration Reference](../deployment/configuration-reference.md)
+-   [ ] If the pipeline contributes embeddings, it publishes `vector.embedding.ready` with the documented `Detail` fields and holds `events:PutEvents` on the orchestration bus — see [Publishing embeddings for vector search](#publishing-embeddings-for-vector-search)
 
 ## Related pages
 

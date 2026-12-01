@@ -259,7 +259,13 @@ CORE_ALLOWED_CONSTRAINT_OBJECT_TYPES = [
     'userRole',
     'pipeline',
     'workflow',
-    'metadataSchema'
+    'metadataSchema',
+    'complianceSchema',
+    'complianceEvaluation',
+    'complianceCascade',
+    'complianceBinding',
+    'auditLog',
+    'bucket',
 ]
 
 ALLOWED_CONSTRAINT_OPERATORS = [
@@ -297,6 +303,21 @@ CORE_PERMISSION_CONSTRAINT_FIELDS = {
             "metadataSchemaName": "",
             "metadataSchemaEntityType": "",
             #"field": "", //deprecated, old metadata schema
+
+            "complianceSchemaName": "",
+            "complianceState": "",
+            "cascadeId": "",
+
+            # auditLog: the audit log group key. Matched with the usual operators, not a closed
+            # enum, so a group registered later needs no change here.
+            "auditLogGroup": "",
+
+            # bucket: an asset bucket registration (one bucket and prefix). Checked on the bucket
+            # routes only, never on asset or file operations.
+            "bucketId": "",
+            "bucketName": "",
+            "bucketRegion": "",
+            "source": "",
 
             "object__type": "",
             "route__path": "",
@@ -362,6 +383,32 @@ CORE_CONSTRAINT_OBJECT_TYPE_FIELDS = {
         {"label": "Database ID", "value": "databaseId"},
         {"label": "Metadata Schema Name", "value": "metadataSchemaName"},
         {"label": "Metadata Schema Entity Type", "value": "metadataSchemaEntityType"}]},
+    # databaseId is the schema's scope: a database id, or GLOBAL for a schema every database may
+    # bind. A stored constraint without it matches every scope.
+    "complianceSchema": {"label": "Compliance Schema", "fields": [
+        {"label": "Database ID", "value": "databaseId"},
+        {"label": "Schema Name", "value": "complianceSchemaName"}]},
+    "complianceEvaluation": {"label": "Compliance Evaluation", "fields": [
+        {"label": "Database ID", "value": "databaseId"},
+        {"label": "Compliance State", "value": "complianceState"}]},
+    # databaseId is the database of the cascade's parent (trigger) asset. A stored constraint
+    # without it matches every database.
+    "complianceCascade": {"label": "Compliance Cascade", "fields": [
+        {"label": "Database ID", "value": "databaseId"},
+        {"label": "Cascade ID", "value": "cascadeId"}]},
+    "complianceBinding": {"label": "Compliance Binding", "fields": [
+        {"label": "Database ID", "value": "databaseId"}]},
+    # auditLogGroup is the audit log group key (a token such as "authorization"). Additive: a
+    # databaseId field can be added without changing a stored auditLog constraint.
+    "auditLog": {"label": "Audit Log", "fields": [
+        {"label": "Audit Log Group", "value": "auditLogGroup"}]},
+    # An asset bucket registration. source is "static" (from the deployment's configuration) or
+    # "runtime" (added at run time).
+    "bucket": {"label": "Bucket", "fields": [
+        {"label": "Bucket ID", "value": "bucketId"},
+        {"label": "Bucket Name", "value": "bucketName"},
+        {"label": "Bucket Region", "value": "bucketRegion"},
+        {"label": "Source", "value": "source"}]},
 }
 
 _MERGED_CONSTRAINT_CONSTANTS = merge_constraint_extensions(
@@ -444,12 +491,26 @@ CORE_UNALLOWED_FILE_EXTENSION_LIST = [
     ".cmd",
     ".lnk",
     ".docm",
+    ".dotm",
+    ".xlsm",
+    ".xltm",
+    ".xlam",
+    ".pptm",
+    ".potm",
+    ".ppsm",
+    ".ppam",
+    ".sldm",
     ".vbs",
     ".bat"
 ] 
 
 #Unallowed MIME type list for many of the equivilent file extensions in UNALLOWED_FILE_EXTENSION_LIST.
 #Same contract: lower-case entries, matched against the lower-cased media type (parameters stripped).
+#Word documents (application/vnd.openxmlformats-officedocument.wordprocessingml.document, which runs no
+#macros) and JavaScript (application/javascript) are ordinary asset content and are not core entries; a
+#deployment that wants either refused adds it to its add-on or custom lane. The macro-enabled Office types
+#(Word, Excel and PowerPoint documents, templates, add-ins and slides) are blocked here and by their
+#extensions above.
 CORE_UNALLOWED_MIME_LIST = [
     "application/java-archive",
     "application/x-python-code",
@@ -463,11 +524,18 @@ CORE_UNALLOWED_MIME_LIST = [
     "application/x-ini",
     "application/x-inf",
     "application/x-sql",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "application/x-ms-shortcut",
     "application/x-bat-script",
     "application/vnd.ms-word.document.macroenabled.12",
-    "application/javascript",
+    "application/vnd.ms-word.template.macroenabled.12",
+    "application/vnd.ms-excel.sheet.macroenabled.12",
+    "application/vnd.ms-excel.template.macroenabled.12",
+    "application/vnd.ms-excel.addin.macroenabled.12",
+    "application/vnd.ms-powerpoint.presentation.macroenabled.12",
+    "application/vnd.ms-powerpoint.template.macroenabled.12",
+    "application/vnd.ms-powerpoint.slideshow.macroenabled.12",
+    "application/vnd.ms-powerpoint.addin.macroenabled.12",
+    "application/vnd.ms-powerpoint.slide.macroenabled.12",
     "application/x-vbs",
     "application/x-powershell",
     "application/x-msdos-program",
@@ -509,14 +577,35 @@ CORE_LOG_SENSITIVE_KEYS = ("authorization", "idJwtToken", "Credentials", "Access
                            "SessionToken", "apiKey", "apiKeySecret", "rawKey",
                            # The origin verification value CloudFront adds to forwarded API requests
                            # (common/auth/originVerify.py ORIGIN_VERIFY_HEADER_NAME).
-                           "x-vams-origin-verify")
+                           "x-vams-origin-verify",
+                           # The digest of that value the REST authorizer adds to its context for
+                           # handlers' audit records (common/auth/viewerAddress.py).
+                           "vams:originVerifyDigest",
+                           # Request and response headers that carry a credential: a client's
+                           # cookies (session cookies included), an API Gateway API key, proxy
+                           # credentials, and an AWS SigV4 session token.
+                           "cookie", "set-cookie", "x-api-key", "proxy-authorization",
+                           "x-amz-security-token",
+                           # Credential field names a request, a record or a third-party response
+                           # can carry; each is matched as a whole name in any letter case, so
+                           # ordinary fields that merely contain the word (passwordPolicy,
+                           # secretArn, accessTokenExpiry) stay readable.
+                           "password", "secret", "clientSecret", "client_secret", "accessToken",
+                           "access_token", "refreshToken", "refresh_token", "privateKey", "private_key")
 
 # Keys the free-text redactor (common/logRedaction.py) finds in log text returned to a caller: the
 # AWS and token credential keys above, plus the two that reach a caller only through returned log
 # text: the security-token header, and a Step Functions task token (an opaque capability to complete
 # or fail the pending pipeline task that no IAM policy can resource-scope).
 CORE_LOG_TEXT_SENSITIVE_KEYS = ("authorization", "idJwtToken", "Credentials", "AccessKeyId",
-                                "SecretAccessKey", "SessionToken", "x-amz-security-token", "TaskToken")
+                                "SecretAccessKey", "SessionToken", "x-amz-security-token", "TaskToken",
+                                # The credential field names above, so a value the structured logger
+                                # redacts is redacted in returned log text alike. The bare word
+                                # "secret" is left out here: in free text it labels ordinary values
+                                # ("Fetched secret: <ARN>") rather than a credential field.
+                                "password", "clientSecret", "client_secret", "accessToken",
+                                "access_token", "refreshToken", "refresh_token", "privateKey",
+                                "private_key")
 
 # The names the redactors import: core + add-on + custom, append-only (see "Extension lanes").
 LOG_SENSITIVE_KEYS = merge_log_keys(

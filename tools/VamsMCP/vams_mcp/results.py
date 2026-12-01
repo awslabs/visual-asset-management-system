@@ -138,6 +138,51 @@ class AssetVersion(ToolResult):
     versionedMetadata: Optional[List[Any]] = None
 
 
+class FileInfo(ToolResult):
+    fileName: Optional[str] = None
+    key: Optional[str] = None
+    relativePath: Optional[str] = Field(None, description="The file_key other tools take.")
+    isFolder: Optional[bool] = None
+    size: Optional[Any] = None
+    contentType: Optional[Any] = None
+    lastModified: Optional[Any] = None
+    etag: Optional[Any] = None
+    storageClass: Optional[Any] = None
+    isArchived: Optional[Any] = None
+    primaryType: Optional[Any] = None
+    previewFile: Optional[Any] = None
+    changeSource: Optional[Any] = Field(None, description="How the current version was created.")
+    changeUserId: Optional[Any] = None
+    relocatedBy: Optional[Any] = Field(
+        None, description="fileRelocate: the v2.7 upgrade relocated the version; changeSource is the original."
+    )
+    versions: Optional[List[Any]] = Field(
+        None, description="With include_versions: versionId, lastModified, size, isLatest, isArchived, "
+        "changeSource, relocatedBy."
+    )
+
+
+class AssetExport(ToolResult):
+    assets: Optional[List[Any]] = Field(
+        None,
+        description="This page's assets with their metadata and files. files_truncated: the asset's "
+        "remaining files are on the next page.",
+    )
+    relationships: Optional[List[Any]] = Field(None, description="Parent/child links of the tree (first page).")
+    totalAssetsInTree: Optional[Any] = None
+    assetsInThisPage: Optional[Any] = None
+    NextToken: Optional[str] = Field(None, description="Pass back as starting_token to read the next page.")
+    truncated: Optional[bool] = Field(None, description="True: more pages exist; this is not the whole tree.")
+    note: Optional[str] = None
+
+
+class Features(ToolResult):
+    enabled: Optional[List[Any]] = Field(None, description="The deployment's enabled feature switches.")
+    total: Optional[int] = None
+    fetched_at: Optional[Any] = Field(None, description="When the switches were read: the profile's last sign-in.")
+    note: Optional[str] = None
+
+
 class MetadataPage(Page):
     Items: Optional[List[Any]] = Field(
         None, description="Metadata rows: metadataKey, metadataValue, metadataValueType."
@@ -154,6 +199,22 @@ class SearchResult(ToolResult):
     results: Optional[List[Any]] = Field(
         None, description="Hits: id, score, source (str_databaseid, str_assetid, str_assetname, MD_ ...)."
     )
+
+
+class NlpSearchResult(SearchResult):
+    """search_nlp: the keyword shape plus the vector search's own report."""
+
+    returned: Optional[int] = Field(None, description="Hits returned. No offset paging: narrow the filters.")
+    results: Optional[List[Any]] = Field(
+        None, description="Hits: id, score, source (str_ fields plus _vector: distance, fileClass, bestSegment)."
+    )
+    relation: Optional[str] = Field(
+        None, description='"gte": total is a lower bound (every non-zero total); "eq": exact (zero).'
+    )
+    nlp: Optional[Dict[str, Any]] = Field(
+        None, description="truncated: a window filled or a database was not searched; classIntent: boosted classes."
+    )
+    warnings: Optional[List[Any]] = Field(None, description="Codes from the closed set the tool description lists.")
 
 
 class ExecutionPage(Page):
@@ -229,3 +290,34 @@ class Status(ToolResult):
     cliVersion: Optional[str] = None
     reason: Optional[str] = None
     note: Optional[str] = None
+
+
+class ZipDownloadPage(Page):
+    Items: Optional[List[Any]] = Field(
+        None,
+        description="Jobs: requestId, status, archiveFileName, archiveFormat, progress, errorMessage, "
+        "expiresAt, canDownload, canRemove (the API's decisions for the caller); the all-users list adds "
+        "requestedBy, isOwn.",
+    )
+
+
+class ZipDownload(ToolResult):
+    requestId: Optional[str] = None
+    status: Optional[str] = Field(None, description="QUEUED, RUNNING, SUCCEEDED, FAILED or CANCELLED.")
+    databaseId: Optional[str] = None
+    assetId: Optional[str] = None
+    assetName: Optional[str] = None
+    assetVersionId: Optional[str] = None
+    archiveFileName: Optional[str] = None
+    archiveFormat: Optional[str] = None
+    compression: Optional[str] = None
+    archiveSizeBytes: Optional[Any] = None
+    progress: Optional[Dict[str, Any]] = Field(None, description="filesDone, filesTotal, bytesDone, bytesTotal.")
+    errorMessage: Optional[str] = Field(None, description="Why a FAILED job failed.")
+    cancelledBy: Optional[str] = None
+    selectionSummary: Optional[Dict[str, Any]] = None
+    selectionPreview: Optional[List[Any]] = None
+    createdAt: Optional[str] = None
+    startedAt: Optional[str] = None
+    completedAt: Optional[str] = None
+    expiresAt: Optional[Any] = Field(None, description="When the job and its archive are removed.")

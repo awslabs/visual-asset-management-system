@@ -17,6 +17,19 @@ An [Omniverse Kit](https://docs.omniverse.nvidia.com/kit/docs/kit-manual/latest/
 -   **Real-time Authentication**: Cognito login and token/API key support via the VAMS CLI
 -   **File Metadata**: View file names, sizes, types, and preview info
 
+### Content Window Connection (Isaac Sim 6.1+)
+
+With the `content_window` setting on, VAMS appears in the Isaac Sim **Content** window once you are signed in, under **Omniverse Storage** > **VAMS**, as a Nucleus server does. Its tree is `<database>` > `<asset name> (<asset id>)` > the asset's files and folders, with the databases you can see directly under **VAMS**. The **VAMS Connector** window stays for sign-in, workflows, export and upload. The connection is read-only.
+
+-   **Paths**: files have `vams://vams/<database>/<asset name> (<asset id>)/<path>` URLs, which USD layers, references and textures can name directly, including by relative path between assets (for example `@../robot (x346a6c0c-...)/robot.usda@`). Nothing is copied to a local folder first.
+-   **Folder names**: an asset folder is named `<asset name> (<asset id>)` and is at most 255 bytes, the folder-name limit of Linux, Windows and macOS file systems. The full asset id is always kept; a name too long to fit is cut and ends in `...`. Only the id resolves the folder, so a path written before an asset was renamed still opens it.
+-   **Access**: everything listed and read goes through the VAMS API as you, so you see what your VAMS role allows. Files download straight from their presigned VAMS URLs.
+-   **When it connects**: as soon as the extension has a sign-in, on an EDH Workstations desktop or anywhere else. A sign-in the VAMS CLI profile already holds when Isaac Sim starts (the desktop's session sign-in, or an earlier `vamscli auth login`) is taken over at startup. Without one, sign in under **Authentication** in the **VAMS Connector** window; a sign-in made outside Isaac Sim after it started (a desktop sign-in that finishes late, or `vamscli auth login` in a terminal) is found within 30 seconds, or at once with **Refresh Databases**.
+-   **How it runs**: the extension starts a small adapter (`vams/connector/isaacsim/storage_adapter/`) with the VAMS CLI's Python, listening on `127.0.0.1` only, and registers it with the Content window. The adapter holds no credential: each request carries your own VAMS CLI sign-in, which the extension reads from the CLI profile when Isaac Sim asks for it; an expired Cognito sign-in is renewed then with the profile's refresh token, as `vamscli auth refresh` does. The Content window keeps its entries in your `omniverse.toml`; the VAMS entry is removed again, and the adapter stopped, when you sign out or close Isaac Sim, and an entry left by a session that did not close cleanly is removed at the next sign-in.
+-   **Requirements**: Isaac Sim 6.1 or later (Kit 110.2+), VAMS CLI 2.7.0 or later, and `grpcio` and `protobuf` in the VAMS CLI's environment: `pip install --require-hashes --only-binary :all: -r locks/storage/requirements.lock` with that environment's `pip` (a hashed export of `locks/storage/uv.lock`, which the CI dependency audit checks). Without them, or on Isaac Sim 5.1, the VAMS Connector window works as before and the Isaac Sim log says why the Content window entry was not added.
+-   **Limits**: the database list is read when the connection is made, so a database created later appears after the next sign-in. A folder shows changes made elsewhere when it is opened again, not live. Folders show no modification date (the Omniverse Storage API carries no date for folders; the Content window shows 1970-01-01).
+-   **Turning it on**: the connection is off unless `content_window` is `true`, because the Content window keeps its connections in your `omniverse.toml` and the VAMS entry is written there while the connection is on. The EDH Workstations `isaacsim` desktop image installs the dependencies and turns it on.
+
 ### Asset Download & Import
 
 -   **Single File Download**: Download individual files from any asset
@@ -60,8 +73,9 @@ The Execute view offers **Run** only for the files that pass the input-file filt
 ### Prerequisites
 
 -   **NVIDIA Isaac Sim 5.1 or 6.2** (other Isaac Sim 6.x releases are untested)
--   **Python 3.10+** (included with Isaac Sim)
+-   **Python 3.10+** for the extension (included with Isaac Sim), and **Python 3.12+** for the VAMS CLI's own environment
 -   **VAMS CLI** installed and configured (see below)
+-   For the optional Content window connection: **Isaac Sim 6.1 or later**, **VAMS CLI 2.7.0 or later** (from the same VAMS release as the connector), and `grpcio` and `protobuf` in the VAMS CLI's environment (see [Content window connection](#content-window-connection-optional-isaac-sim-61))
 
 ### VAMS CLI Setup
 
@@ -108,7 +122,8 @@ For VAMS deployments using AWS Cognito as the identity provider. Use the `login(
 CLI equivalent:
 
 ```bash
-vamscli auth login -u user@example.com -p yourpassword
+vamscli auth login -u user@example.com            # prompts for the password
+printf '%s\n' "$VAMS_PASSWORD" | vamscli auth login -u user@example.com --password-stdin   # in a script
 ```
 
 #### Token Override Authentication (IDP JWT Token or VAMS API Key)
@@ -121,8 +136,9 @@ For VAMS deployments using an external identity provider, or when authenticating
 CLI equivalent:
 
 ```bash
-vamscli auth login --user-id user@example.com --token-override "vams_your-api-key"
-vamscli auth login --user-id user@example.com --token-override "eyJhbGciOiJSUzI1NiIs..."
+# The key or token is read from stdin, so it never appears in the process's arguments
+echo "$VAMS_API_KEY" | vamscli auth login --user-id user@example.com --token-override-stdin
+echo "$IDP_JWT" | vamscli auth login --user-id user@example.com --token-override-stdin
 ```
 
 ---
@@ -167,6 +183,32 @@ Then search for "VAMS" and enable `vams.connector.isaacsim`.
 folders = ["/path/to/kit-exts"]
 ```
 
+### Content window connection (optional, Isaac Sim 6.1+)
+
+To browse VAMS in the Isaac Sim **Content** window as well (see [Content Window Connection](#content-window-connection-isaac-sim-61)), after installing the extension:
+
+1.  Check that the VAMS CLI is 2.7.0 or later, then install `grpcio` and `protobuf` into the **VAMS CLI's** environment (not Isaac Sim's bundled Python) from the connector's hashed lock, with that environment's `pip`. The environment needs Python 3.12 or later, as the VAMS CLI does. The storage adapter sends each request with the signed-in user's own token through the VAMS CLI's API client, which an earlier VAMS CLI cannot do: with one, VAMS appears in the Content window with nothing under it, and no log names the cause. Install the VAMS CLI from the same VAMS release as the connector:
+
+    ```bash
+    # Linux and macOS
+    ~/vamscli-venv/bin/vamscli --version    # VamsCLI version 2.7.0 or later
+    ~/vamscli-venv/bin/pip install --require-hashes --only-binary :all: -r /path/to/kit-exts/vams.connector.isaacsim/locks/storage/requirements.lock
+    # Windows
+    %USERPROFILE%\vamscli-venv\Scripts\vamscli --version
+    %USERPROFILE%\vamscli-venv\Scripts\pip install --require-hashes --only-binary :all: -r C:\path\to\kit-exts\vams.connector.isaacsim\locks\storage\requirements.lock
+    ```
+
+2.  Turn the connection on in `/path/to/kit-exts/vams.connector.isaacsim/config/extension.toml`:
+
+    ```toml
+    [settings]
+    exts."vams.connector.isaacsim".content_window = true
+    ```
+
+3.  Start Isaac Sim and sign in (or start it with a CLI profile that is already signed in). VAMS appears under **Omniverse Storage** > **VAMS**.
+
+The setting lives in the copy Kit loads, so set it again after each update of the connector, and run step 1 again when an update changes `locks/storage/requirements.lock`. Without the packages, or on Isaac Sim 5.1, the extension leaves the Content window alone and logs why. The EDH Workstations `isaacsim` desktop image does all three steps. The connection has been tested on Linux only.
+
 ---
 
 ## Ubuntu / EC2 Setup
@@ -195,10 +237,16 @@ Point the extension to the venv executable so it does not depend on `PATH`, in `
 exts."vams.connector.isaacsim".vamscli_path = "/home/ubuntu/vamscli-venv/bin/vamscli"
 ```
 
+Optionally, for the Content window connection (Isaac Sim 6.1+), install its packages into the same environment and set `content_window = true` in the same file (see [Content window connection](#content-window-connection-optional-isaac-sim-61)):
+
+```bash
+~/vamscli-venv/bin/pip install --require-hashes --only-binary :all: -r /path/to/kit-exts/vams.connector.isaacsim/locks/storage/requirements.lock
+```
+
 ### 4. Verify the CLI works
 
 ```bash
-~/vamscli-venv/bin/vamscli auth login -u your-email@example.com -p yourpassword
+~/vamscli-venv/bin/vamscli auth login -u your-email@example.com   # prompts for the password
 ~/vamscli-venv/bin/vamscli database list --json-output
 ```
 
@@ -252,7 +300,7 @@ Once enabled, the extension opens a **VAMS Connector** window with:
     -   **Any file**: **Download Only (save to disk)** saves it to `~/vams_downloads`, under its path within the asset
 5.  **Workflows** - Lists the enabled workflows of `GLOBAL` and the selected database, and the asset's execution history, where each execution's input file is shown by its path within the asset and a value too long for its column is shortened, with the workflow ID and the file's full key in tooltips. Choosing a workflow opens its Execute view: **Run on Entire Asset** where the workflow takes a whole asset, **Run** for each file the workflow and its first pipeline accept, and a template choice for a pipeline that requires one (see [Workflow Execution](#workflow-execution))
 
-When the extension's CLI profile is already signed in, as on a desktop that signs the profile in when it starts, the window takes that session over at startup, and **Refresh Databases** takes over a sign-in that completes after Isaac Sim started. Closing Isaac Sim leaves a session taken over this way signed in, and signs out one entered under **Authentication**. A request refused on a session taken over this way shows the CLI's error on the status line, followed by how to recover. On an EDH Workstations desktop whose sign-in ran (the extension uses the desktop's own profile `edh-<instance-id>` and finds the sign-in's log under `~/.vams/hosts/<instance-id>/`), that is `if this desktop was just started, its VAMS sign-in may not have completed; …`, which also names renewing the workstation's lease; anywhere else it is `the session this extension took over was refused; sign in under Authentication`. A key taken over this way lasts as long as whatever signed the profile in allows, and once the profile is signed in again with a new key the window uses it from its next request. For the sign-in of an EDH Workstations desktop, see [The workstation's VAMS sign-in](../../../documentation/docusaurus-site/docs/developer/edh-workstations/user-guide.md#the-workstations-vams-sign-in).
+When the extension's CLI profile is already signed in, as on a desktop that signs the profile in when it starts, the window takes that session over at startup, and **Refresh Databases** takes over a sign-in that completes after Isaac Sim started. Closing Isaac Sim leaves a session taken over this way signed in, and signs out one entered under **Authentication**. A request on a session taken over this way whose key VAMS does not accept (HTTP 401) shows the CLI's error on the status line, followed by how to recover; a request VAMS denies for a role, an entity or the network path (HTTP 403) shows the CLI's error alone, because signing in again does not change it. On an EDH Workstations desktop whose sign-in ran (the extension uses the desktop's own profile `edh-<instance-id>` and finds the sign-in's log under `~/.vams/hosts/<instance-id>/`), that is `if this desktop was just started, its VAMS sign-in may not have completed; …`, which also names renewing the workstation's lease; anywhere else it is `the session this extension took over was refused; sign in under Authentication`. A key taken over this way lasts as long as whatever signed the profile in allows, and once the profile is signed in again with a new key the window uses it from its next request. For the sign-in of an EDH Workstations desktop, see [The workstation's VAMS sign-in](../../../documentation/docusaurus-site/docs/developer/edh-workstations/user-guide.md#the-workstations-vams-sign-in).
 
 ### Viewing a loaded asset
 
@@ -410,10 +458,11 @@ prim_path = connector.import_mjcf_file("/tmp/ant/ant.xml")
 
 Settings can be configured in `config/extension.toml` or overridden at runtime via Carbonite settings:
 
-| Setting                                       | Default     | Description                                            |
-| --------------------------------------------- | ----------- | ------------------------------------------------------ |
-| `exts."vams.connector.isaacsim".profile`      | `"default"` | VAMS CLI profile name                                  |
-| `exts."vams.connector.isaacsim".vamscli_path` | `""`        | Explicit path to vamscli executable (empty = use PATH) |
+| Setting                                         | Default     | Description                                                    |
+| ----------------------------------------------- | ----------- | -------------------------------------------------------------- |
+| `exts."vams.connector.isaacsim".profile`        | `"default"` | VAMS CLI profile name                                          |
+| `exts."vams.connector.isaacsim".vamscli_path`   | `""`        | Explicit path to vamscli executable (empty = use PATH)         |
+| `exts."vams.connector.isaacsim".content_window` | `false`     | Add VAMS to the Content window once signed in (Isaac Sim 6.1+) |
 
 ### Multiple VAMS Deployments
 
@@ -482,7 +531,7 @@ UI button handlers are deferred via `omni.kit.app`'s update event stream to avoi
 | **"VAMS CLI not found"**            | Install the CLI from the VAMS repository, `pip install -e /path/to/vams/tools/VamsCLI`, and ensure it is on PATH, or set `vamscli_path` in extension.toml                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | **"Profile may not be configured"** | Run `vamscli setup <api-gateway-url>` to configure the default profile                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | **Login fails (Cognito)**           | Verify credentials with `vamscli auth login -u <email>` in a terminal                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| **Login fails (token/API key)**     | Verify with `vamscli auth login --user-id <email> --token-override <token>`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| **Login fails (token/API key)**     | Verify with `vamscli auth login --user-id <email> --token-override-stdin`, piping the token in                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | **Refused-session status**          | The session taken over from the CLI profile holds a key VAMS no longer accepts: a previous key while the desktop's own sign-in is still running, or a key that has expired. Select **Refresh Databases** once the sign-in completes, or sign in under **Authentication**; an expired key stays refused until the profile is signed in again. The lease advice is shown only on an EDH Workstations desktop whose sign-in ran. On an EDH Workstations desktop, see [The workstation's VAMS sign-in](../../../documentation/docusaurus-site/docs/developer/edh-workstations/user-guide.md#the-workstations-vams-sign-in) |
 | **Extension not found**             | Ensure the extension search path names the folder that contains the connector as `vams.connector.isaacsim` (see [Installation](#installation)), not the `isaacsim_vams_integration/` directory itself                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | **omni.usd import errors**          | Stage operations (`export_and_upload_scene`, etc.) must be called from within Isaac Sim                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
@@ -500,7 +549,7 @@ UI button handlers are deferred via `omni.kit.app`'s update event stream to avoi
 
 -   Credentials are managed by the VAMS CLI profile system, not stored in extension code
 -   For headless or non-interactive environments, use VAMS API keys (prefixed `vams_`) or IDP JWT tokens via `login_with_token()`
--   The VAMS CLI handles Cognito token refresh automatically
+-   A Cognito sign-in whose access token has expired is renewed once with the CLI's refresh token (`vamscli auth refresh`) before the next call, a session taken over from the CLI profile included; a key or token with no refresh token stays refused until the profile is signed in again
 -   The extension caches credentials in memory only for automatic re-authentication during the session
 
 ---

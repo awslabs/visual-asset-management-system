@@ -5,6 +5,7 @@ import aiohttp
 import aiofiles
 import time
 import os
+import shlex
 from datetime import datetime
 from typing import List, Dict, Any, Optional, Callable, NamedTuple
 from pathlib import Path
@@ -14,7 +15,7 @@ from ..constants import (
     MAX_DOWNLOAD_KEYS_PER_REQUEST
 )
 from .exceptions import FileDownloadError, DownloadError
-from .api_client import APIClient
+from .api_client import APIClient, has_control_character
 
 
 class DownloadFileInfo(NamedTuple):
@@ -25,6 +26,201 @@ class DownloadFileInfo(NamedTuple):
     file_size: Optional[int] = None
     version_id: Optional[str] = None
     last_modified: Optional[float] = None  # Epoch seconds; applied to the local file mtime
+
+
+# The reason a file is reported failed when its asset-relative path would put it outside the directory
+# the download writes to.
+DOWNLOAD_PATH_OUTSIDE_TARGET_REASON = "Not downloaded: the file path does not stay inside the download directory"
+
+
+def confined_local_path(root: Path, relative_path: str) -> Optional[Path]:
+    """``root`` joined with an asset-relative file path, or None when the file would not land under it.
+
+    Leading slashes are removed, as an asset key starts with one. The path is refused when nothing is
+    left, when a segment is ``..``, or when the joined path does not resolve to a location inside the
+    resolved ``root`` (an absolute or drive path, or a symlink leading out of it), or cannot be
+    resolved at all (a NUL character). The joined path is returned unresolved, so the location reported
+    is the one the caller named.
+    """
+    text = (relative_path or "").lstrip("/")
+    if not text or ".." in text.replace("\\", "/").split("/"):
+        return None
+    candidate = Path(root) / text
+    try:
+        inside = Path(root).resolve() in candidate.resolve().parents
+    except (ValueError, OSError):
+        return None
+    return candidate if inside else None
+
+
+# The reason a file is reported failed when another file of the same download is saved at its local path,
+# followed by that file's path in the asset.
+DOWNLOAD_PATH_TAKEN_REASON = "Not downloaded: another file of this download is saved at the same local path"
+
+
+def _has_empty_segment(relative_path: str) -> bool:
+    """Whether an asset-relative path has an empty segment once one leading ``/`` is read as the marker."""
+    path = relative_path if relative_path.startswith("/") else "/" + relative_path
+    return "//" in path
+
+
+def confined_local_paths(root: Path, entries: List[tuple]) -> List[tuple]:
+    """The local path of each file of one download, or None with the reason it is not written.
+
+    ``entries`` are ``(relative_path, target)`` pairs in listing order: the file's asset-relative path and
+    the path under ``root`` it is saved at (the relative path itself, or a flattened or reorganized one).
+    Each target goes through ``confined_local_path``; one outside ``root`` gets
+    ``DOWNLOAD_PATH_OUTSIDE_TARGET_REASON``. Two files never share a local path, so neither replaces the other
+    on disk: a local folder cannot have an empty name, so ``/x`` and ``//x`` (the key with an empty segment
+    after the asset's folder, #1977) both map to ``<root>/x``, and a flattened download maps every file of
+    one name to one path. Per local path the file is kept whose path has no empty segment, else the first
+    listed; every other one gets ``DOWNLOAD_PATH_TAKEN_REASON`` naming the file kept. Paths are compared
+    with ``os.path.normcase``, so a case-insensitive file system does not merge two files either.
+    Returns ``(local_path, None)`` or ``(None, reason)`` per entry, in order.
+    """
+    paths = [confined_local_path(root, target) for _, target in entries]
+    owners: Dict[str, int] = {}
+    for index, ((relative_path, _), path) in enumerate(zip(entries, paths)):
+        if path is None:
+            continue
+        claim = os.path.normcase(os.path.abspath(path))
+        owner = owners.get(claim)
+        if owner is None or (_has_empty_segment(entries[owner][0]) and not _has_empty_segment(relative_path)):
+            owners[claim] = index
+    results = []
+    for index, ((relative_path, _), path) in enumerate(zip(entries, paths)):
+        if path is None:
+            results.append((None, DOWNLOAD_PATH_OUTSIDE_TARGET_REASON))
+            continue
+        owner = owners[os.path.normcase(os.path.abspath(path))]
+        if owner == index:
+            results.append((path, None))
+        else:
+            results.append((None, f"{DOWNLOAD_PATH_TAKEN_REASON} ({entries[owner][0]})"))
+    return results
+
+
+def file_folder_collision(relative_paths: List[str]) -> Optional[tuple]:
+    """``(file_path, other_path)`` when one file's local path is also a folder of another file's, else None.
+
+    An asset can hold a file ``/a.txt`` and files under ``/a.txt/`` (two ordinary keys in Amazon S3), and a
+    converted single-file asset holds ``/model.glb`` and ``/model.glb/...``. No local folder holds a file
+    and a folder of one name, so one of the two could not be written. Local paths drop empty segments (as
+    ``confined_local_path`` joins them) and are compared with ``os.path.normcase``. The first file listed
+    that is such a folder is returned with the first path listed under it (#2070)."""
+    def local_segments(path: str) -> List[str]:
+        return [segment for segment in (path or '').split('/') if segment and segment != '.']
+
+    files = {}
+    for path in relative_paths:
+        files.setdefault(os.path.normcase('/'.join(local_segments(path))), path)
+    for path in relative_paths:
+        segments = local_segments(path)
+        for depth in range(1, len(segments)):
+            folder = os.path.normcase('/'.join(segments[:depth]))
+            if folder in files:
+                return files[folder], path
+    return None
+
+
+# The control characters (C0, DEL and C1) that shell_quote prints escaped; the named escapes, else \xHH
+_NAMED_ESCAPES = {'\n': '\\n', '\t': '\\t', '\r': '\\r'}
+
+
+def is_control_character(char: str) -> bool:
+    """Whether ``char`` is a C0 control character, DEL or a C1 control character (U+0000-U+001F, U+007F-U+009F)."""
+    code = ord(char)
+    return code < 0x20 or 0x7f <= code <= 0x9f
+
+
+def shell_quote(value: str) -> str:
+    """``value`` as one shell word that prints on one line.
+
+    A value holding a control character (``is_control_character``: a line break, a tab, an escape, ...) is
+    printed in the ANSI-C form ``$'...'`` that bash and zsh read, each such character escaped (``\\n``,
+    ``\\t``, ``\\r``, else ``\\xHH``, a C1 character as its two UTF-8 bytes) and a quote or a backslash as
+    ``\\'`` or ``\\\\``, so no line break or terminal sequence reaches the output and the shell reads the exact
+    value back. Any other value is ``shlex.quote``d."""
+    if not any(is_control_character(char) for char in value):
+        return shlex.quote(value)
+    escaped = []
+    for char in value:
+        if char in _NAMED_ESCAPES:
+            escaped.append(_NAMED_ESCAPES[char])
+        elif is_control_character(char):
+            escaped.append(''.join(f"\\x{byte:02x}" for byte in char.encode('utf-8')))
+        elif char in ("'", '\\'):
+            escaped.append('\\' + char)
+        else:
+            escaped.append(char)
+    return "$'" + ''.join(escaped) + "'"
+
+
+def path_argument(path) -> str:
+    """A local path as the positional argument of a printed command: ``shell_quote``d, with ``./`` in front
+    when it starts with ``-``, which the command would read as an option."""
+    text = str(path)
+    if text.startswith('-'):
+        text = './' + text
+    return shell_quote(text)
+
+
+def quoted_name(value: str) -> str:
+    """A name in a sentence: in single quotes, or in ``shell_quote``'s ``$'...'`` form when it holds a control
+    character, so the sentence stays on one line."""
+    if any(is_control_character(char) for char in value):
+        return shell_quote(value)
+    return f"'{value}'"
+
+
+# What a file-and-folder refusal says instead of the commands that would download the file or the folder of an
+# asset on its own, when the asset's id holds a character no request path may carry (cli_cannot_name_asset)
+UNREQUESTABLE_ASSET_ID_SENTENCE = ("This asset's id holds a control character and cannot be used in a CLI request, "
+                                   "so vamscli cannot download the file or the folder on its own.")
+
+
+# What a file-and-folder refusal says instead of those commands when the asset's id names no folder inside the
+# download folder (confined_local_path), so the download into the folder of its id has nowhere to go
+UNPLACEABLE_ASSET_ID_SENTENCE = ("This asset's id does not name a folder inside the download folder, so vamscli "
+                                 "cannot download the file or the folder on its own into it.")
+
+
+def cli_cannot_name_asset(asset_id: str) -> bool:
+    """Whether no vamscli command can name the asset: its id holds a character a request path refuses
+    (``api_client.has_control_character``), so a hint command with ``-a <id>`` would be refused too."""
+    return has_control_character(asset_id or '')
+
+
+def hint_lines(sentence: str, *commands: str) -> str:
+    """A refusal's way out: ``sentence``, then each command on a line of its own, so no sentence punctuation
+    touches a command. Every value interpolated into a command must be ``shell_quote``d by the caller, so each
+    command stays one line."""
+    return sentence + ''.join(f"\n  {command}" for command in commands)
+
+
+def check_no_file_folder_collision(relative_paths: List[str],
+                                   hint: Optional[Callable[[str, str], str]] = None) -> None:
+    """Raise ``FileDownloadError`` before anything is written when two files of one download cannot both
+    be written locally (``file_folder_collision``): it names both and how to download each on its own.
+
+    ``hint(file_path, folder)`` gives that last part for a command whose options differ from
+    ``assets download``'s (``--file-key``), such as ``assets export`` and ``sync file pull``. The commands and
+    options a hint names stand one per line (``hint_lines``), with every value they carry shell-quoted
+    (``shell_quote``), so a name holding a quote, a space or ``$(...)`` is pasted as one argument and never run,
+    and a name holding a line break or another control character prints escaped, on the command's own line. The
+    sentence names both paths with ``quoted_name``."""
+    collision = file_folder_collision(relative_paths)
+    if collision:
+        file_path, other_path = collision
+        folder = file_path.rstrip('/') + '/'
+        how = hint(file_path, folder) if hint else hint_lines(
+            "Download the file or the folder on its own, with the same command and one of these options:",
+            f"--file-key {shell_quote(file_path)}",
+            f"--file-key {shell_quote(folder)} --recursive")
+        file_name, other_name = quoted_name(file_path), quoted_name(other_path)
+        raise FileDownloadError(
+            f"Cannot download both {file_name} and {other_name}: {file_name} is a file and "
+            f"{other_name} is in a folder of the same name, and no local folder can hold both. {how}")
 
 
 def parse_remote_timestamp(timestamp: Optional[str]) -> Optional[float]:
@@ -258,7 +454,16 @@ class DownloadManager:
         """Async context manager entry."""
         connector = aiohttp.TCPConnector(limit=self.max_parallel * 2)
         timeout = aiohttp.ClientTimeout(total=self.timeout)
-        self.session = aiohttp.ClientSession(connector=connector, timeout=timeout)
+        # Each file is saved byte for byte as Amazon S3 stores it, as `aws s3 cp` saves it: a body
+        # stored with a Content-Encoding (a gzip-compressed glTF, for example) is not decoded, so
+        # the bytes written match the response's Content-Length and the size VAMS lists for the
+        # file. `identity` asks every hop not to add an encoding the session would leave in place.
+        self.session = aiohttp.ClientSession(
+            connector=connector,
+            timeout=timeout,
+            auto_decompress=False,
+            headers={'Accept-Encoding': 'identity'},
+        )
         return self
     
     async def __aexit__(self, exc_type, exc_val, exc_tb):

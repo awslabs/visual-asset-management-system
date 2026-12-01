@@ -134,10 +134,28 @@ def iso_seconds_since(iso_timestamp: str) -> float:
 
 
 def normalize_file_key(file_key: str) -> str:
-    """Return an asset-relative key with exactly one leading slash."""
+    """Return an asset-relative key with a leading slash, adding one only when it has none.
+
+    One leading ``/`` marks a path in the asset (``common.assetLocations.object_key_for_request``), so
+    ``//x`` is the path of the key with an empty segment right after the asset's location (``A1//x``) and
+    ``/x`` the path of ``A1/x``. Repeated slashes are kept, so the two files keep their own input rows,
+    manifest entries and metadata records (#1977). Mirrored by the web wizard's
+    ``laterStepSelectionEntries`` (``assetFilePath``) and by the pipelines' vendored
+    ``manifestHelper._normalize_file_key``."""
     if not file_key:
         return "/"
-    return "/" + file_key.lstrip("/")
+    return file_key if file_key.startswith("/") else "/" + file_key
+
+
+def output_file_record_path(file_path: str) -> str:
+    """The relativeFilePath a workflow output is recorded and keyed under, for its path in the asset.
+
+    The path without its leading ``/`` (``/a/x.glb`` is ``a/x.glb``), the form output rows have always
+    used, except a path with an empty segment right after the asset's location (``//x.glb``), which is
+    kept whole: without its first ``/`` it would read as ``/x.glb``, another file. ``normalize_file_key``
+    gives back the path in the asset for every value this returns (#2126)."""
+    path = normalize_file_key(file_path)
+    return path if path.startswith("//") else path[1:]
 
 
 def workflow_composite_key(workflow_database_id: str, workflow_id: str) -> str:
@@ -175,6 +193,45 @@ def orchestration_event_prefix(event_source_prefix: str, execution_id: str,
     return f"{event_source_prefix}.execution.{execution_id}.pipeline.{pipeline_execution_id}"
 
 
+# DetailType of the orchestration-bus event emitted once a workflow execution's main row holds a
+# terminal status. Consumers (the compliance workflow callback) match on this detail type and on
+# `Source` under the deployment's event source prefix.
+WORKFLOW_EXECUTION_COMPLETED_DETAIL_TYPE = "workflow.execution.completed"
+
+
+def workflow_execution_completed_source(event_source_prefix: str, execution_id: str) -> str:
+    """EventBridge `Source` of a completion event: '<eventSourcePrefix>.execution.<executionId>'."""
+    return f"{event_source_prefix}.execution.{execution_id}"
+
+
+def workflow_execution_completed_event(
+    event_bus_arn: str, event_source_prefix: str, execution_id: str, workflow_database_id: str,
+    workflow_id: str, status: str, started_at: str, completed_at: str, execution_group_id: str = "",
+) -> dict:
+    """One `put_events` entry announcing a workflow execution's terminal status.
+
+    `status` is the terminal status string stored on the main execution row (SUCCEEDED / FAILED /
+    ABORTED / TIMED_OUT); the timestamps are ISO-8601 UTC. The detail carries identifiers only —
+    no template bodies, tag values, or file locations.
+    """
+    detail = {
+        "executionId": execution_id,
+        "workflowDatabaseId": workflow_database_id,
+        "workflowId": workflow_id,
+        "status": status,
+        "startedAt": started_at or "",
+        "completedAt": completed_at or "",
+    }
+    if execution_group_id:
+        detail["executionGroupId"] = execution_group_id
+    return {
+        "EventBusName": event_bus_arn,
+        "Source": workflow_execution_completed_source(event_source_prefix, execution_id),
+        "DetailType": WORKFLOW_EXECUTION_COMPLETED_DETAIL_TYPE,
+        "Detail": json.dumps(detail),
+    }
+
+
 # Reserved S3 prefix literals (mirror common/s3PathPatterns.py; duplicated here
 # as plain strings to keep this module dependency-free).
 _PIPELINES_PREFIX = "pipelines/"
@@ -195,8 +252,9 @@ def normalize_base_prefix(base_prefix: str) -> str:
     else names a folder within the bucket, so the run I/O of a bucket registered under a prefix stays
     inside it rather than at the bucket root.
     """
-    trimmed = (base_prefix or "").strip("/")
-    return f"{trimmed}/" if trimmed else ""
+    # The one shared normalizer; imported here so this module keeps no AWS dependency at import.
+    from common.assetLocations import normalize_base_prefix as shared_normalize_base_prefix
+    return shared_normalize_base_prefix(base_prefix)
 
 
 def run_bucket_key(base_prefix: str, key: str) -> str:
@@ -320,29 +378,46 @@ def pipeline_input_manifest_key(execution_id: str, pipeline_index: int) -> str:
 def build_manifest_entry(relative_path: str, bucket: str, key: str, version_id: str = "",
                          database_id: str = "", asset_id: str = "",
                          asset_root_s3_key: str = "", aux_preview_prefix: str = "",
-                         bucket_region: str = "", bucket_account_id: str = "") -> dict:
+                         bucket_id: str = "", bucket_region: str = "",
+                         bucket_account_id: str = "", asset_root_bucket: str = "",
+                         exclude_locations=None) -> dict:
     """One self-locating input-manifest entry: an asset-relative path mapped to the S3
     location (bucket/key/versionId) and asset identity a pipeline reads for that path.
 
     Locations are carried as relative keys plus the file's own bucket (never a pre-built
-    s3:// URI): `assetRootS3Key` is this file's asset-root prefix within `bucket`, and
+    s3:// URI): `assetRootS3Key` is the asset-root prefix of this file's asset within
+    `assetRootBucket`, the asset's own bucket. That is `bucket` for a file read from its asset
+    (the default when `asset_root_bucket` is not given) and the asset bucket, not the run bucket,
+    for an entry an earlier step's output shadows; both are empty for an entry no asset owns.
     `auxPreviewPrefix` is this file's unique auxiliary-bucket preview prefix. Downstream
     consumers reconstruct s3:// as needed from `bucket` + the relevant relative key.
+    `bucketId` is the asset bucket's registration id (the asset-buckets table key), carried
+    beside the bucket NAME for a consumer that resolves the registration row -- its name and
+    baseAssetsPrefix -- from the manifest alone; empty when the writer has no asset row.
     `bucketRegion` is the Region the file's bucket is in, which a pipeline uses to build the
     client that reads the file; a consumer treats an empty value as the deployment Region.
-    `bucketAccountId` is the bucket's owning account when it is not the deployment account."""
-    return {
+    `bucketAccountId` is the bucket's owning account when it is not the deployment account.
+    `excludeLocations`, present only when not empty, lists the stored locations of other assets nested in
+    the input asset's location under a folder input: the keys they hold are those assets' files, so a
+    pipeline that lists the folder leaves them out. Every step's entry carries it (the interim step
+    recomputes it for steps 2+, `fileAttribution.folder_input_exclude_locations`)."""
+    entry = {
         "relativePath": normalize_file_key(relative_path),
         "databaseId": database_id or "",
         "assetId": asset_id or "",
         "assetRootS3Key": asset_root_s3_key or "",
+        "assetRootBucket": (asset_root_bucket or bucket or "") if asset_root_s3_key else "",
         "auxPreviewPrefix": aux_preview_prefix or "",
         "bucket": bucket,
+        "bucketId": bucket_id or "",
         "bucketRegion": bucket_region or "",
         "bucketAccountId": bucket_account_id or "",
         "key": key,
         "versionId": version_id or "",
     }
+    if exclude_locations:
+        entry["excludeLocations"] = sorted(exclude_locations)
+    return entry
 
 
 def build_manifest_output_target(location_type="asset", asset_id="", database_id="",
@@ -857,13 +932,24 @@ def build_workflow_execution_record(
     workflow_execution_arn, execution_start_date, execution_status,
     triggered_by_user_id, trigger_type, execution_log_group_arn,
     last_sfn_sync_check_date="", execution_group_id="", workflow_version_arn="",
+    system_execution_context="",
+    is_system=False,
 ):
     """Main WorkflowExecutionsStorageTableV2 row (workflow-keyed; no asset coupling).
+
+    system_execution_context is the serialized server-only context of a system-pipeline run
+    (common.workflows.systemPipelines). It is written only when set, so every other row keeps its
+    existing shape, and no list or details projection reads it.
 
     execution_group_id groups executions launched together (bulk / re-run). When set it is the PK of
     the WorkflowExecutionsByGroupGSI (SK executionStartDate), so abort-by-group can enumerate a group's
     executions. Empty when the execution is not part of a group (the attribute is omitted so it stays
     out of the sparse GSI).
+
+    is_system is the launched workflow's stored isSystem flag, copied onto the row at launch so the
+    execution lists can hide system runs by default without reading the workflow table per row. Only
+    an exact boolean True marks the run as system; a row written before the flag existed has no
+    attribute and lists as a user run (see execution_row_is_system).
     """
     record = {
         "workflowExecutionId": execution_id,  # PK
@@ -894,6 +980,9 @@ def build_workflow_execution_record(
         # Both empty at launch.
         "executionError": "",
         "executionLog": "",
+        # Whether the run was launched from a system workflow (isSystem on the workflow row). The
+        # execution lists hide these unless the caller asks for them (includeSystem).
+        "isSystem": is_system is True,
     }
     # executionGroupId is a sparse GSI PK: set it only when the execution belongs to a group, so
     # ungrouped executions do not populate the WorkflowExecutionsByGroupGSI.
@@ -903,9 +992,17 @@ def build_workflow_execution_record(
     # Absent for an execution started on the unqualified state machine ARN.
     if workflow_version_arn:
         record["workflowVersionArn"] = workflow_version_arn
+    if system_execution_context:
+        record["systemExecutionContext"] = system_execution_context
     return record
 
 
+def execution_row_is_system(main_item) -> bool:
+    """True only when an execution main row carries isSystem as the boolean True.
+
+    A missing attribute (a row written before the flag existed), False, or any non-boolean value reads
+    as a user run, so a row the launch did not stamp stays visible rather than hidden."""
+    return isinstance(main_item, dict) and main_item.get("isSystem") is True
 # A fileUpload trigger launch refused by the workflow's concurrency restriction is recorded as ONE
 # SKIPPED execution per blocking run and lock key, however many launches that run refuses: the record
 # counts them (skippedLaunchCount) and lists the files they named, up to MAX_SKIP_RECORD_INPUT_ROWS input
@@ -939,7 +1036,7 @@ def is_skip_record(main_item) -> bool:
 
 def build_skip_record_update(execution_id, workflow_database_id, workflow_id, workflow_arn,
                              skipped_at, skip_scope, skip_reason, blocking_execution_id,
-                             first_skipped_at=None):
+                             first_skipped_at=None, is_system=False):
     """The UpdateItem arguments (minus the table) that create or extend a skip record's main row.
 
     One atomic call: every attribute a launched run's main row carries is SET only if absent
@@ -951,13 +1048,17 @@ def build_skip_record_update(execution_id, workflow_database_id, workflow_id, wo
 
     first_skipped_at is the start and stop date the record keeps (the date its configuration and input
     rows were first written with, so all of the record's rows agree); skipped_at, the time of THIS
-    refusal, is lastSkippedDate. It defaults to skipped_at."""
+    refusal, is lastSkippedDate. It defaults to skipped_at.
+
+    is_system is the refused workflow's stored isSystem flag, recorded as a launched run's main row
+    records it (build_workflow_execution_record), so the lists hide a system workflow's skipped launches
+    with its runs. Like the record's identity, the first skip sets it."""
     first_skipped_at = first_skipped_at or skipped_at
     base = build_workflow_execution_record(
         execution_id=execution_id, workflow_database_id=workflow_database_id, workflow_id=workflow_id,
         workflow_arn=workflow_arn or "", workflow_execution_arn="", execution_start_date=first_skipped_at,
         execution_status=EXECUTION_STATUS_SKIPPED, triggered_by_user_id="SYSTEM_USER",
-        trigger_type="File-Upload", execution_log_group_arn="")
+        trigger_type="File-Upload", execution_log_group_arn="", is_system=is_system)
     # Terminal from the first write: the stop date is the first skip, like the start date.
     base["executionStopDate"] = first_skipped_at
     base["skipScope"] = skip_scope or ""
@@ -1011,9 +1112,15 @@ def build_pipeline_execution_record(
     input_metadata_file_prefix, input_config_file_prefix, aux_temp_prefix,
     aux_preview_prefix, pipeline_execution_type, wait_for_callback,
     pipeline_resource_arn, from_pipeline_execution_id="",
-    orchestration_bus_event_prefix="",
+    orchestration_bus_event_prefix="", s3_asset_bucket_id="", s3_asset_bucket_base_prefix="",
 ):
-    """PipelineExecutionsStorageTable row (one per pipeline in the workflow)."""
+    """PipelineExecutionsStorageTable row (one per pipeline in the workflow).
+
+    `s3_asset_bucket` is the run bucket's name, handed to the pipeline. `s3_asset_bucket_id` is the
+    run bucket's registration (`bucketId`, its identity inside VAMS) and `s3_asset_bucket_base_prefix`
+    the area VAMS owns in it (its normalized `baseAssetsPrefix`, '' at the bucket root); the recorded
+    full keys are relative to the bucket, so a key relative to the registration is the key without that
+    prefix. Both are written only when given, so a row recorded before they existed reads as unknown."""
     rec = {
         "pipelineExecutionId": pipeline_execution_id,  # PK
         "workflowExecutionId": workflow_execution_id,  # SK + GSI1/2/3 PK
@@ -1059,6 +1166,9 @@ def build_pipeline_execution_record(
     # (a sparse GSI — first/unchained pipelines are simply absent from the chain index).
     if from_pipeline_execution_id:
         rec["from_pipeline_execution_id"] = from_pipeline_execution_id
+    if s3_asset_bucket_id:
+        rec["S3AssetPipelineBucketId"] = s3_asset_bucket_id
+        rec["S3AssetPipelineBucketBasePrefix"] = s3_asset_bucket_base_prefix or ""
     return rec
 
 
@@ -1382,10 +1492,14 @@ def build_input_configuration_record(
 
 def build_output_file_record(
     pipeline_execution_id, file_type, relative_file_path, s3_bucket, s3_key,
-    file_size, content_type, s3_version_id,
+    file_size, content_type, s3_version_id, ingestion_status="",
 ):
-    """PipelineExecutionOutputFilesStorageTable row (file_type in {file, preview})."""
-    return {
+    """PipelineExecutionOutputFilesStorageTable row (file_type in {file, preview}).
+
+    ingestion_status is set only for a file a large object copy job ingested (its outcome; s3Key and
+    s3VersionId stay the staged object's locator, as for every other row). Rows without it read as
+    before."""
+    row = {
         "pipelineExecutionId": pipeline_execution_id,  # PK
         "fileType:relativeFilePath": f"{file_type}:{relative_file_path}",  # SK
         "fileType": file_type,
@@ -1396,6 +1510,9 @@ def build_output_file_record(
         "contentType": content_type or "",
         "s3VersionId": s3_version_id or "",
     }
+    if ingestion_status:
+        row["ingestionStatus"] = ingestion_status
+    return row
 
 
 OUTPUT_METADATA_TYPE_METADATA = "metadata"

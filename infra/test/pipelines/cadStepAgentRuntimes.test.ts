@@ -36,6 +36,11 @@ function onlyCadStepAgent(runtime: "agentcore" | "fargate", extra?: (c: any) => 
             c.app.pipelines.useRapidPipeline.useEcs.enabled = false;
             c.app.pipelines.useRapidPipeline.useEks.enabled = false;
         }
+        // Vector search is not a pipeline, so the loop above leaves it on; its query embedder carries a
+        // Bedrock grant of its own that the grant scans below would otherwise read as the agent's.
+        if (c.app.vectorSearch) {
+            c.app.vectorSearch.enabled = false;
+        }
         c.app.pipelines.useGenAiCadStepAgent.runtime = runtime;
         c.app.pipelines.useGenAiCadStepAgent.useCodeBuild = true;
         c.app.pipelines.useGenAiCadStepAgent.autoRegisterWithVAMS = true;
@@ -200,7 +205,7 @@ describe("CAD STEP agent on the AgentCore runtime", () => {
             "OPENAI_API_KEY_SECRET_ARN",
             "OPENAI_MODEL_ID",
         ]);
-        expect(env.BEDROCK_MODEL_ID).toBe("global.anthropic.claude-sonnet-4-5-20250929-v1:0");
+        expect(env.BEDROCK_MODEL_ID).toBe("global.anthropic.claude-sonnet-5-5");
         expect(env.OPENAI_API_KEY_SECRET_ARN).toBe("");
         // The deployment-created guardrail's id and numbered version, not literals.
         expect(JSON.stringify(env.BEDROCK_GUARDRAIL_ID)).toMatch(
@@ -402,6 +407,18 @@ describe("CAD STEP agent on the Fargate runtime", () => {
         expect((jobDef.properties as any).Timeout.AttemptDurationSeconds).toBe(6600);
     });
 
+    test("the job definition is sized for the agent, not the shared 16 vCPU / 64 GiB default", () => {
+        const jobDef = synth
+            .ofType("AWS::Batch::JobDefinition")
+            .find((j) => /CadStepAgent/.test(j.logicalId))!;
+        const requirements = (jobDef.properties as any).ContainerProperties
+            .ResourceRequirements as Array<{ Type: string; Value: string }>;
+        expect(Object.fromEntries(requirements.map((r) => [r.Type, r.Value]))).toEqual({
+            VCPU: "2",
+            MEMORY: "16384",
+        });
+    });
+
     test("the job definition is created only after the image build custom resource completes", () => {
         const jobDef = synth
             .ofType("AWS::Batch::JobDefinition")
@@ -460,10 +477,8 @@ describe("CAD STEP agent grants (either runtime)", () => {
         expect(bedrock.length).toBeGreaterThan(0);
         for (const s of bedrock) {
             const flat = SynthResult.flatten(s.statement.Resource);
-            expect(flat).toMatch(/foundation-model\/anthropic\.claude-sonnet-4-5-20250929-v1:0/);
-            expect(flat).toMatch(
-                /inference-profile\/global\.anthropic\.claude-sonnet-4-5-20250929-v1:0/
-            );
+            expect(flat).toMatch(/foundation-model\/anthropic\.claude-sonnet-5-5/);
+            expect(flat).toMatch(/inference-profile\/global\.anthropic\.claude-sonnet-5-5/);
             expect(flat).not.toMatch(/foundation-model\/\*/);
         }
     });
@@ -474,7 +489,7 @@ describe("CAD STEP agent grants (either runtime)", () => {
         )!;
         expect(construct).toBeDefined();
         expect((construct.properties as any).Environment.Variables.BEDROCK_MODEL_ID).toBe(
-            "global.anthropic.claude-sonnet-4-5-20250929-v1:0"
+            "global.anthropic.claude-sonnet-5-5"
         );
     });
 
@@ -486,9 +501,7 @@ describe("CAD STEP agent grants (either runtime)", () => {
             const flat = SynthResult.flatten(s.statement.Resource);
             // The `global.` profile routes requests out of the deployment Region, and Amazon Bedrock
             // authorizes the foundation-model ARN of the Region it routed to.
-            expect(flat).toMatch(
-                /:bedrock:\*::foundation-model\/anthropic\.claude-sonnet-4-5-20250929-v1:0/
-            );
+            expect(flat).toMatch(/:bedrock:\*::foundation-model\/anthropic\.claude-sonnet-5-5/);
             // `arn:...:bedrock:::foundation-model/<id>` (empty Region segment) matches no real ARN.
             expect(flat).not.toMatch(/:bedrock:::foundation-model\//);
         }
