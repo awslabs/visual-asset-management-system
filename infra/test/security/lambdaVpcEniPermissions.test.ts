@@ -10,8 +10,8 @@
  * Lambda deleted the function's network interfaces, and the interfaces were orphaned.
  *
  * - Unit: `LambdaVpcEniPermissionsAspect` on a small stack: the policy on in-VPC and out-of-VPC roles
- *   once each, the function-code Deny only outside the VPC, imported roles untouched, role names and
- *   permissions boundaries unchanged.
+ *   once each, the function-code Deny inline and only outside the VPC, no customer managed policy,
+ *   imported roles untouched, role names and permissions boundaries unchanged.
  * - T1: between `useForAllLambdas` on and off (VPC on), no role loses the policy, and every function that
  *   is in the VPC with it on keeps the policy on its role with it off; outside the VPC the Deny is there.
  *   With no VPC nothing is added. The GovCloud and EU Sovereign templates (VPC on by default) get the
@@ -26,6 +26,8 @@ import { Template } from "aws-cdk-lib/assertions";
 import { IamRoleTransform } from "../../lib/aspects/iam-role-transform.aspect";
 import {
     LAMBDA_ENI_CHANGE_ACTIONS,
+    LAMBDA_ENI_DENY_POLICY_ID,
+    LAMBDA_ENI_DENY_SID,
     LambdaVpcEniPermissionsAspect,
 } from "../../lib/aspects/lambda-vpc-eni-permissions.aspect";
 import {
@@ -42,7 +44,7 @@ import { newTestApp } from "../support/testApp";
 jest.setTimeout(900_000);
 
 const VPC_ACCESS = "iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole";
-const DENY_SID = "DenyEniChangesByFunctionCode";
+const DENY_SID = LAMBDA_ENI_DENY_SID;
 
 const vpcAccessCount = (role: Resource): number =>
     ((role.properties.ManagedPolicyArns ?? []) as any[]).filter((arn) =>
@@ -148,10 +150,15 @@ describe("LambdaVpcEniPermissionsAspect (unit)", () => {
         (res[roleId].Properties.ManagedPolicyArns ?? []).filter((a: any) =>
             SynthResult.flatten(a).endsWith(VPC_ACCESS)
         ).length;
+    const inlineOf = (res: Record<string, any>, roleId: string) =>
+        Object.values(res).filter(
+            (r) =>
+                r.Type === "AWS::IAM::Policy" &&
+                ((r.Properties.Roles ?? []) as any[]).some((ref) => ref?.Ref === roleId)
+        );
     const denyOn = (res: Record<string, any>, roleId: string) =>
-        ((res[roleId].Properties.ManagedPolicyArns ?? []) as any[])
-            .filter((a) => a?.Ref && res[a.Ref]?.Type === "AWS::IAM::ManagedPolicy")
-            .flatMap((a) => res[a.Ref].Properties.PolicyDocument.Statement)
+        inlineOf(res, roleId)
+            .flatMap((p) => p.Properties.PolicyDocument.Statement as any[])
             .filter((st: any) => st.Sid === DENY_SID);
 
     test("without the aspect, CDK gives the policy only to the in-VPC function's role (the bug)", () => {
@@ -177,22 +184,38 @@ describe("LambdaVpcEniPermissionsAspect (unit)", () => {
         ]);
         // A role shared with a function outside the VPC carries one Deny, whatever the visit order.
         expect(denyOn(res, roleOf(res, "SharedInVpc"))).toHaveLength(1);
-        // One Deny policy for the whole stack, not one per role.
-        expect(Object.values(res).filter((r) => r.Type === "AWS::IAM::ManagedPolicy")).toHaveLength(
-            1
+        // VAMS creates no customer managed policy of its own (#1499): the Deny is one inline policy
+        // for the whole stack, separate from each role's default policy.
+        expect(Object.values(res).filter((r) => r.Type === "AWS::IAM::ManagedPolicy")).toEqual([]);
+        const denyPolicies = Object.entries(res).filter(
+            ([, r]) =>
+                r.Type === "AWS::IAM::Policy" &&
+                (r.Properties.PolicyDocument.Statement as any[]).some((st) => st.Sid === DENY_SID)
         );
+        expect(denyPolicies.map(([id]) => id)).toEqual([
+            expect.stringMatching(new RegExp(`^${LAMBDA_ENI_DENY_POLICY_ID}`)),
+        ]);
+        expect(denyPolicies[0][1].Properties.PolicyDocument.Statement).toHaveLength(1);
+        for (const fn of ["InVpc", "OutOfVpc", "SharedInVpc"]) {
+            for (const arn of res[roleOf(res, fn)].Properties.ManagedPolicyArns as any[]) {
+                expect(SynthResult.flatten(arn)).toMatch(/:iam::aws:policy\//);
+            }
+        }
     });
 
-    test("the Deny adds nothing to a role's inline policies", () => {
+    test("the Deny is the only change to the inline policies", () => {
         const without = build({ aspect: false });
         const withIt = build({ aspect: true });
-        const inline = (res: Record<string, any>) =>
-            JSON.stringify(
-                Object.entries(res)
-                    .filter(([, r]) => r.Type === "AWS::IAM::Policy")
-                    .map(([id, r]) => [id, r.Properties.PolicyDocument])
+        const statements = (res: Record<string, any>, fn: string) =>
+            inlineOf(res, roleOf(res, fn)).flatMap(
+                (p) => p.Properties.PolicyDocument.Statement as any[]
             );
-        expect(inline(withIt)).toBe(inline(without));
+        // In the VPC: unchanged.
+        expect(statements(withIt, "InVpc")).toEqual(statements(without, "InVpc"));
+        // Outside it: the same statements plus the Deny.
+        const out = statements(withIt, "OutOfVpc");
+        expect(out.filter((st) => st.Sid !== DENY_SID)).toEqual(statements(without, "OutOfVpc"));
+        expect(out.filter((st) => st.Sid === DENY_SID)).toHaveLength(1);
     });
 
     test("the Deny leaves the read actions alone, which VAMS function code calls", () => {
@@ -367,6 +390,32 @@ describe.each<TemplateName>(["govcloud", "eusovereign"])(
             expect(outside.filter((p) => !hasCodeDeny(s, p.role)).map((p) => key(p.fn))).toEqual(
                 []
             );
+        });
+
+        test("the code Deny is in inline policies only, never in a managed policy", () => {
+            const s = synthTemplate(name);
+            const inInline = s
+                .ofType("AWS::IAM::Policy")
+                .filter((p) =>
+                    ((p.properties.PolicyDocument?.Statement ?? []) as any[]).some(
+                        (st) => st.Sid === DENY_SID
+                    )
+                );
+            // One policy per stack, attached to every role outside the VPC in that stack.
+            const rolesDenied = inInline.flatMap((p) => (p.properties.Roles ?? []) as any[]);
+            expect(rolesDenied.length).toBeGreaterThan(50);
+            expect(inInline.every((p) => p.properties.PolicyDocument.Statement.length === 1)).toBe(
+                true
+            );
+            const inManaged = s
+                .ofType("AWS::IAM::ManagedPolicy")
+                .filter((p) =>
+                    ((p.properties.PolicyDocument?.Statement ?? []) as any[]).some(
+                        (st) => st.Sid === DENY_SID
+                    )
+                )
+                .map(key);
+            expect(inManaged).toEqual([]);
         });
     }
 );

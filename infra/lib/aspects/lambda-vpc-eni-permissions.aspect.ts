@@ -24,8 +24,22 @@ export const LAMBDA_ENI_CHANGE_ACTIONS = [
     "ec2:UnassignPrivateIpAddresses",
 ];
 
-/** Construct id of the per-stack customer managed policy that holds the function-code Deny. */
+/** Statement id of the function-code Deny. */
+export const LAMBDA_ENI_DENY_SID = "DenyEniChangesByFunctionCode";
+
+/** Construct id of the per-stack inline policy (`AWS::IAM::Policy`) that holds the function-code Deny. */
 export const LAMBDA_ENI_DENY_POLICY_ID = "LambdaEniChangesDeniedToFunctionCode";
+
+/** Denies the network interface changes to calls made by Lambda function code. */
+export function lambdaEniCodeDenyStatement(): iam.PolicyStatement {
+    return new iam.PolicyStatement({
+        sid: LAMBDA_ENI_DENY_SID,
+        effect: iam.Effect.DENY,
+        actions: LAMBDA_ENI_CHANGE_ACTIONS,
+        resources: ["*"],
+        conditions: { Null: { "lambda:SourceFunctionArn": "false" } },
+    });
+}
 
 /**
  * Keeps the network interface permissions on every Lambda execution role while the deployment has a VPC.
@@ -41,8 +55,8 @@ export const LAMBDA_ENI_DENY_POLICY_ID = "LambdaEniChangesDeniedToFunctionCode";
  * With a VPC present, this aspect attaches the policy to the role of every function, in the VPC or not, so
  * an update that moves a function never removes it. CDK renders `ManagedPolicyArns` as a set, so a role
  * that already has the policy is unchanged. The allow stays on `Resource: "*"`, which Lambda requires for
- * these actions. For a function outside the VPC, the role also gets a customer managed policy (one per
- * stack) with a Deny of the network interface changes for calls made by function code: Lambda adds
+ * these actions. For a function outside the VPC, the role also gets an inline policy with a Deny of the
+ * network interface changes for calls made by function code: Lambda adds
  * `lambda:SourceFunctionArn` to the credentials of the execution environment and not to its own network
  * interface calls, so the Deny takes nothing from Lambda and gives the code of a function outside the VPC
  * no new EC2 access. A partition without that condition key leaves the Deny inert, never stricter.
@@ -55,7 +69,7 @@ export class LambdaVpcEniPermissionsAspect implements cdk.IAspect {
     private readonly vpcAccessPolicy = iam.ManagedPolicy.fromAwsManagedPolicyName(
         LAMBDA_VPC_ACCESS_POLICY_NAME
     );
-    private readonly codeDenyPolicies = new WeakMap<cdk.Stack, iam.ManagedPolicy>();
+    private readonly codeDenyPolicies = new WeakMap<cdk.Stack, iam.Policy>();
 
     public visit(node: IConstruct): void {
         // Imported roles are managed outside VAMS; precreated roles (iamRoleConfig) record these in the
@@ -66,30 +80,20 @@ export class LambdaVpcEniPermissionsAspect implements cdk.IAspect {
         const role = node.role;
         role.addManagedPolicy(this.vpcAccessPolicy);
         if (!node.isBoundToVpc) {
-            role.addManagedPolicy(this.codeDenyPolicy(cdk.Stack.of(role)));
+            this.codeDenyPolicy(cdk.Stack.of(role)).attachToRole(role);
         }
     }
 
     /**
-     * One customer managed policy per stack, so the Deny does not count against a role's inline policy
-     * quota (several API roles are close to it in the GovCloud and EU Sovereign partitions).
+     * One inline policy per stack, attached to each role outside the VPC. VAMS creates no customer managed
+     * policy of its own, and a policy separate from the role's default policy leaves CDK's overflow split
+     * of that default policy as it is, so the Deny adds no `AWS::IAM::ManagedPolicy`.
      */
-    private codeDenyPolicy(stack: cdk.Stack): iam.ManagedPolicy {
+    private codeDenyPolicy(stack: cdk.Stack): iam.Policy {
         let policy = this.codeDenyPolicies.get(stack);
         if (!policy) {
-            policy = new iam.ManagedPolicy(stack, LAMBDA_ENI_DENY_POLICY_ID, {
-                description:
-                    "Denies Lambda function code the network interface changes that " +
-                    "AWSLambdaVPCAccessExecutionRole allows; Lambda's own calls are not affected.",
-                statements: [
-                    new iam.PolicyStatement({
-                        sid: "DenyEniChangesByFunctionCode",
-                        effect: iam.Effect.DENY,
-                        actions: LAMBDA_ENI_CHANGE_ACTIONS,
-                        resources: ["*"],
-                        conditions: { Null: { "lambda:SourceFunctionArn": "false" } },
-                    }),
-                ],
+            policy = new iam.Policy(stack, LAMBDA_ENI_DENY_POLICY_ID, {
+                statements: [lambdaEniCodeDenyStatement()],
             });
             this.codeDenyPolicies.set(stack, policy);
         }

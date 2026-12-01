@@ -27,23 +27,9 @@ import {
 } from "../../lib/lambdaBuilder/workflowFunctions";
 import { ALL_TEMPLATES, SynthResult, synthTemplate } from "../support/templateSynth";
 import { inlinePolicies, managedPolicies, nestedTemplateKeyFor } from "../support/iamPolicySize";
-import { LAMBDA_ENI_DENY_POLICY_ID } from "../../lib/aspects/lambda-vpc-eni-permissions.aspect";
 
 /** CDK's generated overflow policy of a role (#1499 allows only those as managed policies). */
 const isOverflow = (id: string) => /OverflowPolicy\d+[0-9A-F]{8}$/.test(id);
-
-/**
- * The network interface Deny a function outside the VPC carries while the VPC is enabled (the GovCloud and
- * EU Sovereign templates, #1347). It grants nothing.
- */
-const isEniDeny = (id: string) => id.startsWith(LAMBDA_ENI_DENY_POLICY_ID);
-
-/**
- * A role's own customer managed policies: neither CDK's overflow of the role (#1499) nor the network
- * interface Deny.
- */
-const ownManagedPolicies = (synth: SynthResult, role: string, stack: string): [string, any][] =>
-    managedPolicies(synth, role, stack).filter(([id]) => !isOverflow(id) && !isEniDeny(id));
 
 /** A role's own statements: its inline documents and CDK's overflow policies of it (#1499). */
 const roleDocs = (synth: SynthResult, role: string, stack: string): [string, any][] => [
@@ -290,13 +276,14 @@ describe.each(ALL_TEMPLATES)("execution service route split (%s template)", (nam
         (construct) => {
             const role = roleId(synth, stack, construct);
             // Inline, or in CDK's overflow of the role (#1499); never a policy of our own.
-            expect(ownManagedPolicies(synth, role, stack)).toEqual([]);
-            // The role names only the AWS managed Lambda execution policies, apart from the network
-            // interface Deny.
+            expect(managedPolicies(synth, role, stack).filter(([id]) => !isOverflow(id))).toEqual(
+                []
+            );
+            // The role names only the AWS managed Lambda execution policies.
             const roleResource = synth.ofType("AWS::IAM::Role").find((r) => r.logicalId === role)!;
-            const named = ((roleResource.properties.ManagedPolicyArns ?? []) as any[])
-                .map((arn) => JSON.stringify(arn))
-                .filter((arn) => !arn.includes(`"${LAMBDA_ENI_DENY_POLICY_ID}`));
+            const named = ((roleResource.properties.ManagedPolicyArns ?? []) as any[]).map((arn) =>
+                JSON.stringify(arn)
+            );
             expect(named.length).toBeGreaterThan(0);
             for (const arn of named) {
                 expect(arn).toMatch(/:iam::aws:policy\/service-role\/AWSLambda/);
@@ -418,7 +405,7 @@ describe.each(ALL_TEMPLATES)("execution service route split (%s template)", (nam
             "states:DescribeExecution",
         ]);
         expect(actions.filter((a) => /^(lambda|batch|sagemaker|deadline):/.test(a))).toEqual([]);
-        expect(ownManagedPolicies(synth, role, stack)).toEqual([]);
+        expect(managedPolicies(synth, role, stack).filter(([id]) => !isOverflow(id))).toEqual([]);
     });
 
     test("the execute handler holds exactly the calls its launch makes", () => {
