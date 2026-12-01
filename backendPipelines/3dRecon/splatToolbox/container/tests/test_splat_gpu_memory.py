@@ -17,6 +17,7 @@ import os
 import re
 import subprocess
 import sys
+from unittest import mock
 
 import pytest
 
@@ -176,3 +177,60 @@ class TestGpuOutOfMemoryIsReported:
 
         assert re.search(r"_run_streaming\(\s*\[sys\.executable, '-c', launcher\]", source)
         assert "failure_cause(e, gpu_out_of_memory)" in source
+
+
+class _RanPastTheCapCheck(Exception):
+    """Raised by the steps ``main()`` takes after its Gaussian cap check."""
+
+
+def _splat_definition():
+    """A pipeline definition shaped like the one ``constructPipeline`` writes."""
+    return {
+        "jobName": "splat-job",
+        "stages": [{
+            "type": "SPLAT",
+            "inputFile": {"bucketName": "asset-bucket", "objectKey": "asset-1/capture.zip",
+                          "fileExtension": ".zip"},
+            "outputFiles": {"bucketName": "asset-bucket", "objectDir": "pipelines/out/files/"},
+        }],
+        "bucketRegions": {},
+        "inputMetadataS3Location": "s3://aux-bucket/run/metadata.json",
+        "inputConfigurationS3Location": "s3://aux-bucket/run/configuration.json",
+        "externalSfnTaskToken": "task-token-placeholder",
+    }
+
+
+@pytest.mark.unit
+class TestABadCapStopsTheRunBeforeTheLaunch:
+    @pytest.mark.parametrize("value", ["abc", 0])
+    def test_main_reports_the_cause_and_exits_before_the_launcher_runs(
+            self, container_main, monkeypatch, tmp_path, value):
+        # set_config_parameters writes os.environ directly; delenv records each key so it is restored.
+        for key in ("MODEL", "NUM_GAUSSIANS", "VAMS_INPUT_METADATA", "VAMS_INPUT_PARAMETERS"):
+            monkeypatch.delenv(key, raising=False)
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "config.json").write_text(json.dumps({"MODEL": "splatfacto", "NUM_GAUSSIANS": "1000000"}))
+        monkeypatch.setattr(sys, "argv", ["__main__.py", json.dumps(_splat_definition())])
+
+        manifest_io = mock.MagicMock()
+        manifest_io.fetch_metadata.return_value = {}
+        manifest_io.fetch_input_configuration.return_value = {"MODEL": "splatfacto-mcmc", "NUM_GAUSSIANS": value}
+        monkeypatch.setattr(container_main, "manifest_io", manifest_io)
+        aws = mock.MagicMock()
+        monkeypatch.setattr(container_main, "boto3", aws)
+        vams_s3 = mock.MagicMock()
+        vams_s3.register_bucket_regions.side_effect = _RanPastTheCapCheck
+        monkeypatch.setattr(container_main, "vams_s3", vams_s3)
+        launcher = mock.MagicMock(side_effect=_RanPastTheCapCheck)
+        monkeypatch.setattr(container_main, "_run_streaming", launcher)
+
+        with pytest.raises(SystemExit) as exit_info:
+            container_main.main()
+
+        assert exit_info.value.code == 1
+        assert aws.client.call_args.args == ("stepfunctions",)
+        aws.client.return_value.send_task_failure.assert_called_once_with(
+            taskToken="task-token-placeholder", error="Pipeline Failure",
+            cause=f"NUM_GAUSSIANS must be a positive whole number of Gaussians, not {str(value)!r}")
+        vams_s3.register_bucket_regions.assert_not_called()
+        launcher.assert_not_called()
