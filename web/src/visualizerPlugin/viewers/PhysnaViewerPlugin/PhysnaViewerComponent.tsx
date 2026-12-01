@@ -11,6 +11,8 @@ import {
     PhysnaViewerMetadataResponse,
 } from "../../../services/addons/physnaAPIService";
 import { ViewerPluginProps } from "../../core/types";
+import { readAssetLocationKey } from "../../../common/assetPaths";
+import { physnaRelativePath } from "./physnaRelativePath";
 import styles from "./PhysnaViewer.module.css";
 
 type ThemeMode = "light" | "dark";
@@ -31,11 +33,6 @@ type ViewerRuntimeState =
 
 const detectTheme = (): ThemeMode =>
     document.body.classList.contains("awsui-dark-mode") ? "dark" : "light";
-
-const ensureLeadingSlash = (value: string): string => {
-    if (!value) return "/";
-    return value.startsWith("/") ? value : `/${value}`;
-};
 
 // How often we re-check the viewer endpoint while Physna is still indexing.
 // The backend's lookup + state read is fast, but we don't want to hammer it.
@@ -89,10 +86,13 @@ const PhysnaViewerComponent: React.FC<ViewerPluginProps> = ({ assetId, databaseI
                 return;
             }
             setState({ kind: "loading" });
+            // The file's path in its asset, read against the asset's stored location (#2166)
+            const assetLocationKey = await readAssetLocationKey(databaseId, assetId);
+            if (thisRequestId !== requestIdRef.current) return;
             const [ok, data] = await fetchPhysnaViewerMetadata({
                 databaseId,
                 assetId,
-                relativePath: ensureLeadingSlash(assetKey),
+                relativePath: physnaRelativePath(assetKey, assetId, assetLocationKey),
             });
             // A fresher request has been kicked off — drop this result.
             if (thisRequestId !== requestIdRef.current) return;
