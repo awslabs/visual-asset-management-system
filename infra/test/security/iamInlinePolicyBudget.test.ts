@@ -23,6 +23,7 @@
  */
 
 import * as fs from "fs";
+import { LAMBDA_ENI_DENY_POLICY_ID } from "../../lib/aspects/lambda-vpc-eni-permissions.aspect";
 import { SynthResult, TemplateName, synthTemplate } from "../support/templateSynth";
 
 /** Whether the synth emitted a nested template for the construct. */
@@ -197,6 +198,8 @@ describe.each(CELLS)("API Lambda role inline policy budget ($name)", (cell) => {
             for (const [policyId, size] of s.managed) {
                 report[cell.name][`${s.roleId}:${policyId}`] = size;
             }
+            const eniDeny = s.policies.find(([id]) => id.includes(LAMBDA_ENI_DENY_POLICY_ID));
+            if (eniDeny) report[cell.name][`${s.roleId}:${ENI_DENY_KEY}`] = eniDeny[1];
         }
         console.log(
             `[${cell.name}] API Lambda role inline policy estimates (budget ${INLINE_POLICY_BUDGET}, ` +
@@ -243,6 +246,16 @@ describe.each(CELLS)("API Lambda role inline policy budget ($name)", (cell) => {
     });
 });
 
+/**
+ * Report key of a role's network interface Deny, which the VPC adds to the role of a function outside it
+ * (lib/aspects/lambda-vpc-eni-permissions.aspect.ts).
+ */
+const ENI_DENY_KEY = "eniDeny";
+
+/** A role's inline total without the network interface Deny. */
+const withoutEniDeny = (sizes: Record<string, number>, roleId: string): number =>
+    sizes[roleId] - (sizes[`${roleId}:${ENI_DENY_KEY}`] ?? 0);
+
 /** Construct id of the terminal writers' callback invoke policy (lambdaBuilder/systemPipelineCallbacks.ts). */
 const CALLBACK_INVOKE_POLICY_ID = "SystemPipelineCallbackInvokePolicy";
 
@@ -256,7 +269,8 @@ test.each(CELLS.filter((c) => c.zipOnTwinOf))(
             const re = new RegExp(`^${prefix}[0-9A-F]{8}$`);
             const roleId = Object.keys(registered).find((k) => re.test(k));
             expect(roleId).toBeDefined();
-            expect(registered[roleId!]).toBe(base[roleId!]);
+            // The zip cells turn the VPC on, which adds the network interface Deny; that is the VPC's.
+            expect(withoutEniDeny(registered, roleId!)).toBe(withoutEniDeny(base, roleId!));
             // No terminal callback is registered, so no callback invoke policy is attached.
             expect(
                 Object.keys(registered).some(
