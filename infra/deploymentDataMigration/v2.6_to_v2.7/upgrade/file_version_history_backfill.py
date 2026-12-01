@@ -314,9 +314,9 @@ def backfill_asset(dynamodb_client, s3_client, cfg: Dict, row: Dict,
         if entry['Marker']:
             pending_markers.append((key, file_path, entry))
             continue
-        head_kwargs = {'Bucket': bucket, 'Key': key}
-        if version_id != 'null':
-            head_kwargs['VersionId'] = version_id
+        # Always by version id: 'null' names the version written before the bucket had versioning, which a
+        # read without an id would miss once a later version or a delete marker is current (#2151)
+        head_kwargs = {'Bucket': bucket, 'Key': key, 'VersionId': version_id}
         try:
             try:
                 head = s3_client.head_object(**head_kwargs)

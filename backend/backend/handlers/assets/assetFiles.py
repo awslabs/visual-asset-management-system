@@ -354,9 +354,11 @@ def get_version_history_rows(database_id, asset_id, keys):
 
 def version_metadata_change_fields(bucket, key, version_id):
     """The change fields an object version's own user metadata names (one HeadObject of that version), or None
-    when the version cannot be read: its change source is then unknown, never direct (#2151)."""
+    when the version cannot be read: its change source is then unknown, never direct (#2151). A version id of
+    "null" (the version written before the bucket had versioning) is read by that id, as a later version or a delete
+    marker may be current; only an entry without a version id reads the key's current version."""
     head_kwargs = {"Bucket": bucket, "Key": key}
-    if version_id and version_id != "null":
+    if version_id:
         head_kwargs["VersionId"] = version_id
     try:
         metadata = s3_client.head_object(**head_kwargs).get("Metadata", {}) or {}
@@ -4681,10 +4683,10 @@ def list_asset_files_from_version(databaseId: str, assetId: str, asset: Dict,
                            file_item.versionId or 'null') for file_item in file_items]
         snapshot_rows, snapshot_unread = get_version_history_rows(databaseId, assetId, snapshot_paths)
         fill_version_change_fields(bucket, [
-            VersionEntry(fields, file_item.key, path, version_id, False,
+            VersionEntry(fields, file_item.key, path, file_item.versionId, False,
                          known_fields=listed_change_fields.get(index),
                          readable=not file_item.isPermanentlyDeleted)
-            for index, (fields, file_item, (path, version_id))
+            for index, (fields, file_item, (path, _version_id))
             in enumerate(zip(snapshot_fields, file_items, snapshot_paths))],
             snapshot_rows, unread=snapshot_unread)
         for fields, file_item in zip(snapshot_fields, file_items):

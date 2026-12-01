@@ -2387,9 +2387,8 @@ def import_version_history(record: Dict, bucket_name: str, object_key: str, data
         write_direct_delete_marker_history(database_id_value, asset_id, relative_path, version_id,
                                            record.get("eventTime"), resolved_by=RESOLVED_BY_IMPORT)
         return True, False, f"Recorded delete marker {version_id} of {object_key}"
-    head_kwargs = {"Bucket": bucket_name, "Key": object_key}
-    if version_id != "null":
-        head_kwargs["VersionId"] = version_id
+    # By version id, "null" included: an older null version is not the key's current version (#2151)
+    head_kwargs = {"Bucket": bucket_name, "Key": object_key, "VersionId": version_id}
     try:
         head = s3_client.head_object(**head_kwargs)
     except ClientError as e:

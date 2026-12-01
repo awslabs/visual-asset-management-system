@@ -143,6 +143,28 @@ class TestAnImportRecordsEveryVersionOfAKey:
         assert _history_rows(m) == []
         m.s3_client.head_object.assert_not_called()
 
+    def test_an_older_null_version_is_read_by_its_id(self):
+        """D8: the version written before the bucket had versioning is read as VersionId "null"; without an id the
+        read would get the current version, a later upload."""
+        m = _load()
+        _wire(m, live=_row())
+        m.dynamodb.Table.return_value.get_item.return_value = {"Item": _row()}
+        m.asset_file_version_history_table.get_item.return_value = {}
+        current = {"VersionId": "v2", "Metadata": {"vams-changesource": "upload", "vams-changeuserid": "alice"}}
+        m.s3_client.head_object.side_effect = lambda **kw: {
+            **(current if "VersionId" not in kw else {"VersionId": kw["VersionId"], "Metadata": {}}),
+            "LastModified": _when(0), "ETag": '"e"', "ContentLength": 3}
+        record = m.import_record(BUCKET, _version("a1/model.glb", "null"), dict(OWNER), history_only="version")
+        m.lambda_handler_created({"Records": [_page_message([record])]}, MagicMock())
+
+        rows = {row["versionId"]: row for row in _history_rows(m)}
+        assert set(rows) == {"null"}
+        assert rows["null"]["changeSource"] == "direct" and "changeUserId" not in rows["null"]
+        assert [c.kwargs.get("VersionId") for c in m.s3_client.head_object.call_args_list] == ["null"]
+
+
+MARKER_CREATED = "ObjectRemoved:DeleteMarkerCreated"
+
 
 def _deleted(key, version_id, event_name):
     return {"eventSource": "aws:s3", "eventName": event_name, "eventTime": "2026-11-30T10:00:00.000Z",

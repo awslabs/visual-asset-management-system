@@ -449,6 +449,50 @@ class TestTheSnapshotListingReadsEachVersionOnceAndOnlyWhenItExists:
         assert s3.version_heads == ["v-old"]
 
 
+# --- The null version is read by its id (#2151, in-dev D8) ----------------------------------------------------
+
+UPLOADED = {"vams-changesource": "upload", "vams-changeuserid": "alice"}
+
+
+def _null_version():
+    """The version written before the bucket had versioning; S3 lists its version id as "null"."""
+    return {"Key": FULL_KEY, "VersionId": "null", "IsLatest": False, "Size": 4, "ETag": '"e"',
+            "LastModified": datetime(2026, 11, 30, 9, 0)}
+
+
+@pytest.mark.unit
+class TestTheNullVersionIsReadByItsId:
+    """A read without a version id gets the key's current version: a later upload, or nothing behind a delete
+    marker. The null version is read as VersionId "null"."""
+
+    def test_a_null_version_a_later_upload_overwrote_is_direct(self, monkeypatch):
+        s3 = _S3({"VersionId": "v2", "Metadata": UPLOADED}, {"v2": UPLOADED, "null": {}})
+        response, _ = _file_info(monkeypatch, [_row("v2", changeSource="upload", changeUserId="alice")],
+                                 [_version("v2", latest=True), _null_version()], s3, include_versions=True)
+
+        versions = {v.versionId: v for v in response.versions}
+        assert (versions["null"].changeSource, versions["null"].changeUserId) == ("direct", None)
+        assert versions["v2"].changeSource == "upload"
+        assert s3.version_heads == ["null"]
+
+    def test_a_null_version_behind_a_delete_marker_is_direct(self, monkeypatch):
+        s3 = _S3({}, {"null": {}}, archived=True)
+        response, _ = _file_info(monkeypatch, [], [_marker("m2", latest=True), _null_version()], s3,
+                                 include_versions=True)
+
+        assert {v.versionId: v.changeSource for v in response.versions} == {"m2": "direct", "null": "direct"}
+        assert s3.version_heads == ["null"]
+
+    def test_a_snapshot_that_holds_the_null_version_shows_its_source(self, monkeypatch):
+        s3 = _SnapshotS3({"VersionId": "v-new", "Metadata": UPLOADED}, {"null": {}})
+        items = _snapshot_listing(monkeypatch, [
+            {"relativeKey": "a.glb", "versionId": "null", "size": 4, "lastModified": "2026-11-30T09:00:00"}],
+            [_listed("a.glb", "v-new", changeSource="upload", changeUserId="alice")], [], s3)
+
+        assert (items["/a.glb"].changeSource, items["/a.glb"].changeUserId) == ("direct", None)
+        assert s3.version_heads == ["null"]
+
+
 # --- A relocated version without a row shows relocatedBy from its metadata (#2151, in-dev D6) -----------------
 
 RELOCATED = {"vams-changesource": "fileRelocate", "vams-changeuserid": "SYSTEM_USER",

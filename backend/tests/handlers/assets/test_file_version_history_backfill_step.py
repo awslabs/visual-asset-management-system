@@ -215,6 +215,52 @@ class TestReadFailures:
         assert [(line["outcome"], line["error"]) for line in z1] == [("errors", "NoSuchBucket")]
 
 
+LEGACY_BUCKET = "legacy-bucket"
+
+
+def _null_versions(ddb, s3):
+    """An asset in a bucket that had no versioning when its two files were written, so each file's first version is
+    the null version; then versioning is on, one file gets a VAMS upload and the other is deleted straight in S3."""
+    s3.create_bucket(Bucket=LEGACY_BUCKET)
+    s3.put_object(Bucket=LEGACY_BUCKET, Key="old/over.glb", Body=b"1")
+    s3.put_object(Bucket=LEGACY_BUCKET, Key="old/del.glb", Body=b"1")
+    s3.put_bucket_versioning(Bucket=LEGACY_BUCKET, VersioningConfiguration={"Status": "Enabled"})
+    upload = s3.put_object(Bucket=LEGACY_BUCKET, Key="old/over.glb", Body=b"2", Metadata={
+        "vams-changesource": "upload", "vams-changeuserid": "alice"})["VersionId"]
+    marker = s3.delete_object(Bucket=LEGACY_BUCKET, Key="old/del.glb")["VersionId"]
+    ddb.put_item(TableName="buckets", Item={"bucketId": {"S": "b-legacy"}, "bucketName": {"S": LEGACY_BUCKET},
+                                            "baseAssetsPrefix": {"S": "/"}})
+    ddb.put_item(TableName="assets", Item={"databaseId": {"S": "db1"}, "assetId": {"S": "old"},
+                                           "bucketId": {"S": "b-legacy"},
+                                           "assetLocation": {"M": {"Key": {"S": "old/"}}}})
+    return upload, marker
+
+
+@pytest.mark.unit
+class TestTheNullVersionIsReadByItsId:
+    """D8: a read without a version id gets the key's current version, not the null version."""
+
+    def test_a_null_version_a_later_upload_overwrote_is_direct(self, world):
+        ddb, s3, _, cfg, _ = world
+        upload, _ = _null_versions(ddb, s3)
+        counts = HB.run_backfill(ddb, s3, cfg, dry_run=False)
+        rows = _rows(ddb)
+        assert rows[("/over.glb", "null")]["changeSource"] == "direct"
+        assert "changeUserId" not in rows[("/over.glb", "null")]
+        assert (rows[("/over.glb", upload)]["changeSource"], rows[("/over.glb", upload)]["changeUserId"]) == (
+            "upload", "alice")
+        assert counts["errors"] == 0
+
+    def test_a_null_version_behind_a_delete_marker_is_recorded_not_gone(self, world):
+        ddb, s3, _, cfg, _ = world
+        _, marker = _null_versions(ddb, s3)
+        counts = HB.run_backfill(ddb, s3, cfg, dry_run=False)
+        rows = _rows(ddb)
+        assert rows[("/del.glb", "null")]["changeSource"] == "direct"
+        assert rows[("/del.glb", marker)]["changeSource"] == "direct"
+        assert (counts["gone"], counts["errors"]) == (0, 0)
+
+
 def _move_metadata(source, path_from, version_from, user):
     return {"vams-changesource": source, "vams-changeuserid": user, "vams-changeassetidfrom": "a1",
             "vams-changedatabaseidfrom": "db1", "vams-changeassetfilepathfrom": path_from,
