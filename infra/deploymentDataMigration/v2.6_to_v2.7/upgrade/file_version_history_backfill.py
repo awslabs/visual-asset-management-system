@@ -445,6 +445,7 @@ def run_backfill(dynamodb_client, s3_client, cfg: Dict, dry_run: bool, resume: b
     already recorded. ``limit`` caps the assets this run scans; a run that stops there before the
     scan's end says so (``STOPPED_AT_LIMIT``) and keeps its position for ``--resume``. ``RESUMED_ASSETS`` is the
     number of assets the run it resumed had scanned."""
+    os.makedirs(cfg['output_dir'], exist_ok=True)
     checkpoint_path, report_path = _files(cfg['output_dir'], dry_run)
     counts = {name: 0 for name in COUNTERS}
     start_key = None
