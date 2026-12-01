@@ -57,13 +57,13 @@ RUN apt-get update && apt-get upgrade -y \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Python dependencies from the hash-locked set into a virtual environment the runtime stage
-# copies whole. requirements.txt lists the direct dependencies; requirements.lock is generated from it
-# (command in its header) and pins every package, transitive ones included, by version and hash, so two
-# builds of the same commit install the same packages.
-COPY requirements.lock /build/requirements.lock
-RUN chmod a+r /build/requirements.lock && \
+# copies whole. requirements.txt is exported from uv.lock (command in its header; direct dependencies are
+# in pyproject.toml) and pins every package, transitive ones included, by version and hash, so two builds
+# of the same commit install the same packages.
+COPY requirements.txt /build/requirements.txt
+RUN chmod a+r /build/requirements.txt && \
     python3 -m venv /opt/venv && \
-    /opt/venv/bin/pip install --no-cache-dir --require-hashes -r /build/requirements.lock && \
+    /opt/venv/bin/pip install --no-cache-dir --require-hashes --only-binary=imagecodecs,av,tifffile -r /build/requirements.txt && \
     chmod -R a+rX /opt/venv
 
 # Node.js for the PlayCanvas splat-transform CLI, which converts .spz/.sog/.ksplat/.lcc/.compressed.ply
@@ -146,11 +146,14 @@ ENV PATH=/opt/venv/bin:$PATH
 
 WORKDIR /app
 
-# Copy pipeline code
+# Copy pipeline code. lambda_handler.py is the render3d branch handler the Fargate render branch of the
+# SYSTEM GenAI metadata pipeline runs through `python3 -m preview_pipeline analysisBatch`.
 COPY ./preview_pipeline /app/preview_pipeline
 # Normalize read bits: COPY preserves the build host's umask, so a hardened checkout (umask 077/027)
 # leaves these root-owned 600/640 and unreadable to the non-root USER below.
 RUN chmod -R a+rX /app/preview_pipeline
+COPY lambda_handler.py /app/lambda_handler.py
+RUN chmod a+r /app/lambda_handler.py
 
 # Create the runtime user and every path it has to write.
 #

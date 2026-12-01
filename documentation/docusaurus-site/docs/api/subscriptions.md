@@ -1,16 +1,22 @@
 # Subscriptions API
 
-The Subscriptions API allows you to manage email notification subscriptions for asset events. Users can subscribe to receive notifications when specific events occur on assets, such as when a new version is created.
+The Subscriptions API manages email notification subscriptions for asset events. Each user subscribes to an asset to receive notifications when specific events occur on it, such as when a new version is created, and unsubscribes to stop them.
 
 :::info[Authorization]
-All endpoints require a valid JWT token in the `Authorization` header. Subscription endpoints enforce Casbin authorization on the associated asset.
+All endpoints require a valid JWT token in the `Authorization` header. Subscription endpoints enforce Casbin authorization on the associated asset, evaluated for the database in the request: each endpoint needs its API route and `GET` on the asset.
 :::
+
+:::info[Every route acts only for the caller]
+The caller is the signed-in user, identified by the user ID in the request's token. Every subscription route acts only for the caller, administrators included, and no permission lets a caller subscribe, list, check, or remove another user. `POST /subscriptions` and `DELETE /unsubscribe` take exactly one subscriber, the caller's own user ID. `GET /subscriptions` and `POST /check-subscription` report only the caller's own entries. `PUT /subscriptions` and `DELETE /subscriptions` are refused for every caller.
+:::
+
+The same asset ID can exist in more than one database, so a subscription names its asset by `databaseId` and `entityId` together. Every request that names one subscription carries both.
 
 ---
 
 ## List subscriptions
 
-Retrieves all subscriptions the current user has access to.
+Retrieves the caller's own subscriptions: each subscription whose subscribers include the caller, with `subscribers` holding only the caller's user ID. A subscription is returned only when the caller can read (`GET`) its asset.
 
 ```
 GET /subscriptions
@@ -36,7 +42,7 @@ GET /subscriptions
                 "entityId": "my-asset-id",
                 "entityValue": "Building Model",
                 "databaseId": "architecture-db",
-                "subscribers": ["user1@example.com", "user2@example.com"]
+                "subscribers": ["user@example.com"]
             }
         ],
         "NextToken": null
@@ -45,7 +51,7 @@ GET /subscriptions
 ```
 
 :::note
-The `entityValue` field contains the asset name, and `databaseId` contains the asset's database. These are resolved at query time from the asset record.
+`databaseId` is the database of the subscribed asset, stored with the subscription. The `entityValue` field contains the asset name, resolved at query time from the asset record. `subscribers` lists only the caller, whoever else the subscription names.
 :::
 
 ### Error responses
@@ -59,7 +65,7 @@ The `entityValue` field contains the asset name, and `databaseId` contains the a
 
 ## Create a subscription
 
-Creates a new subscription for an event on a specific entity, or adds subscribers to an existing subscription.
+Subscribes the caller to an event on a specific entity. If the entity has no subscription for the event, one is created; otherwise the caller is added to it.
 
 ```
 POST /subscriptions
@@ -67,12 +73,13 @@ POST /subscriptions
 
 ### Request body
 
-| Field         | Type   | Required | Description                                                               |
-| ------------- | ------ | -------- | ------------------------------------------------------------------------- |
-| `eventName`   | string | Yes      | Event type. Must be `Asset Version Change`.                               |
-| `entityName`  | string | Yes      | Entity type. Must be `Asset`.                                             |
-| `entityId`    | string | Yes      | Asset ID to subscribe to (3-63 chars, alphanumeric, hyphens, underscores) |
-| `subscribers` | array  | Yes      | Array of user IDs to subscribe                                            |
+| Field         | Type   | Required | Description                                                                        |
+| ------------- | ------ | -------- | ---------------------------------------------------------------------------------- |
+| `eventName`   | string | Yes      | Event type. Must be `Asset Version Change`.                                        |
+| `entityName`  | string | Yes      | Entity type. Must be `Asset`.                                                      |
+| `databaseId`  | string | Yes      | Database ID of the asset to subscribe to                                           |
+| `entityId`    | string | Yes      | Asset ID to subscribe to (any ID the asset API accepts, including dots and spaces) |
+| `subscribers` | array  | Yes      | Array holding exactly one value, the caller's own user ID                          |
 
 ### Request body example
 
@@ -80,13 +87,14 @@ POST /subscriptions
 {
     "eventName": "Asset Version Change",
     "entityName": "Asset",
+    "databaseId": "architecture-db",
     "entityId": "building-model",
-    "subscribers": ["user1@example.com", "user2@example.com"]
+    "subscribers": ["user@example.com"]
 }
 ```
 
 :::note[Subscriber email resolution]
-VAMS resolves each subscriber's email from their user profile. If a subscriber does not have a valid email in their profile, and their user ID is not in email format, the request is rejected.
+VAMS subscribes the email address on the caller's user profile. If the profile has no email, the user ID itself is used when it is in email format; otherwise the request is rejected. Amazon SNS sends a confirmation request to each new address. A caller whose token carries no email claim, such as an API key, sets its profile email with [`POST /auth/loginProfile/{userId}`](authentication.md#update-user-login-profile).
 :::
 
 ### Response
@@ -99,107 +107,64 @@ VAMS resolves each subscriber's email from their user profile. If a subscriber d
 
 ### Error responses
 
-| Status | Description                                                                 |
-| ------ | --------------------------------------------------------------------------- |
-| `400`  | Invalid fields, subscriber already exists, or subscriber has no valid email |
-| `403`  | Not authorized to modify subscriptions for this asset                       |
-| `404`  | Asset not found                                                             |
-| `500`  | Internal server error                                                       |
+| Status | Description                                                                                                                                                            |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid fields, more than one subscriber (`Exactly one subscriber is accepted: your own user ID.`), the caller is already subscribed, or the caller has no valid email |
+| `403`  | The subscriber is not the caller's own user ID (`You can only subscribe or unsubscribe your own user ID.`), or the caller may not call the route or read the asset     |
+| `404`  | Asset not found                                                                                                                                                        |
+| `500`  | Internal server error                                                                                                                                                  |
 
 ---
 
 ## Update a subscription
 
-Updates the subscriber list for an existing subscription. Subscribers not in the new list are removed; new subscribers are added.
+Refused for every caller, administrators included. The request is refused once the route is authorized, before its body is read.
 
 ```
 PUT /subscriptions
 ```
 
-### Request body
-
-Same structure as [Create a subscription](#create-a-subscription). The full subscriber list replaces the existing one.
-
-### Request body example
-
-```json
-{
-    "eventName": "Asset Version Change",
-    "entityName": "Asset",
-    "entityId": "building-model",
-    "subscribers": ["user1@example.com", "user3@example.com"]
-}
-```
-
 ### Response
 
 ```json
 {
-    "message": "success"
+    "message": "Subscriber lists cannot be edited or deleted. Each user subscribes and unsubscribes themselves."
 }
 ```
 
 ### Error responses
 
-| Status | Description                                             |
-| ------ | ------------------------------------------------------- |
-| `400`  | Subscription does not exist or invalid subscriber email |
-| `403`  | Not authorized                                          |
-| `404`  | Asset not found                                         |
-| `500`  | Internal server error                                   |
+| Status | Description                                                                                                                  |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `403`  | Refused for every caller (`Subscriber lists cannot be edited or deleted. Each user subscribes and unsubscribes themselves.`) |
+| `500`  | Internal server error                                                                                                        |
+
+To subscribe yourself, use [Create a subscription](#create-a-subscription); to remove yourself, use [Unsubscribe](#unsubscribe).
 
 ---
 
 ## Delete a subscription
 
-Deletes a subscription and removes the associated SNS topic from the asset.
+Refused for every caller, administrators included, with the same response as [Update a subscription](#update-a-subscription). The request is refused once the route is authorized, before its body is read.
 
 ```
 DELETE /subscriptions
 ```
 
-### Request body
-
-| Field         | Type   | Required | Description                  |
-| ------------- | ------ | -------- | ---------------------------- |
-| `eventName`   | string | Yes      | Event type                   |
-| `entityName`  | string | Yes      | Entity type                  |
-| `entityId`    | string | Yes      | Asset ID                     |
-| `subscribers` | array  | Yes      | Array of subscriber user IDs |
-
-### Request body example
-
-```json
-{
-    "eventName": "Asset Version Change",
-    "entityName": "Asset",
-    "entityId": "building-model",
-    "subscribers": ["user1@example.com"]
-}
-```
-
-### Response
-
-```json
-{
-    "message": "success"
-}
-```
-
 ### Error responses
 
-| Status | Description            |
-| ------ | ---------------------- |
-| `400`  | Subscription not found |
-| `403`  | Not authorized         |
-| `404`  | Asset not found        |
-| `500`  | Internal server error  |
+| Status | Description                                                                                                                  |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `403`  | Refused for every caller (`Subscriber lists cannot be edited or deleted. Each user subscribes and unsubscribes themselves.`) |
+| `500`  | Internal server error                                                                                                        |
+
+To remove yourself from a subscription, use [Unsubscribe](#unsubscribe).
 
 ---
 
 ## Check subscription status
 
-Checks whether a specific user is subscribed to a specific asset's version change events.
+Checks whether the caller is subscribed to a specific asset's version change events.
 
 ```
 POST /check-subscription
@@ -207,16 +172,18 @@ POST /check-subscription
 
 ### Request body
 
-| Field     | Type   | Required | Description       |
-| --------- | ------ | -------- | ----------------- |
-| `userId`  | string | Yes      | User ID to check  |
-| `assetId` | string | Yes      | Asset ID to check |
+| Field        | Type   | Required | Description                       |
+| ------------ | ------ | -------- | --------------------------------- |
+| `userId`     | string | Yes      | The caller's own user ID          |
+| `databaseId` | string | Yes      | Database ID of the asset to check |
+| `assetId`    | string | Yes      | Asset ID to check                 |
 
 ### Request body example
 
 ```json
 {
     "userId": "user@example.com",
+    "databaseId": "architecture-db",
     "assetId": "building-model"
 }
 ```
@@ -237,11 +204,20 @@ POST /check-subscription
 }
 ```
 
+### Error responses
+
+| Status | Description                                                                                                                                    |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Missing or invalid `userId`, `databaseId` or `assetId`                                                                                         |
+| `403`  | `userId` is not the caller's own user ID (`You can only check your own subscription.`), or the caller may not call the route or read the asset |
+| `404`  | Asset not found                                                                                                                                |
+| `500`  | Internal server error                                                                                                                          |
+
 ---
 
 ## Unsubscribe
 
-Removes a user's subscription from an asset.
+Removes the caller's own entry from an asset's subscription and releases the caller's address on the asset's Amazon SNS topic. Other subscribers stay subscribed: an address that another entry still resolves to (another user's profile email, or an entry's own value) stays on the topic, so when two entries share one address, that address keeps receiving notifications until the last of them unsubscribes.
 
 ```
 DELETE /unsubscribe
@@ -249,12 +225,13 @@ DELETE /unsubscribe
 
 ### Request body
 
-| Field         | Type   | Required | Description                                                                        |
-| ------------- | ------ | -------- | ---------------------------------------------------------------------------------- |
-| `eventName`   | string | Yes      | Event type                                                                         |
-| `entityName`  | string | Yes      | Entity type                                                                        |
-| `entityId`    | string | Yes      | Asset ID                                                                           |
-| `subscribers` | array  | Yes      | Array of subscriber user IDs. Only the first user ID in the array is unsubscribed. |
+| Field         | Type   | Required | Description                                               |
+| ------------- | ------ | -------- | --------------------------------------------------------- |
+| `eventName`   | string | Yes      | Event type                                                |
+| `entityName`  | string | Yes      | Entity type                                               |
+| `databaseId`  | string | Yes      | Database ID of the asset                                  |
+| `entityId`    | string | Yes      | Asset ID                                                  |
+| `subscribers` | array  | Yes      | Array holding exactly one value, the caller's own user ID |
 
 ### Request body example
 
@@ -262,6 +239,7 @@ DELETE /unsubscribe
 {
     "eventName": "Asset Version Change",
     "entityName": "Asset",
+    "databaseId": "architecture-db",
     "entityId": "building-model",
     "subscribers": ["user@example.com"]
 }
@@ -274,6 +252,19 @@ DELETE /unsubscribe
     "message": "success"
 }
 ```
+
+### Error responses
+
+| Status | Description                                                                                                                                                        |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `400`  | Invalid fields, more than one subscriber (`Exactly one subscriber is accepted: your own user ID.`), or the asset has no subscription for the event                 |
+| `403`  | The subscriber is not the caller's own user ID (`You can only subscribe or unsubscribe your own user ID.`), or the caller may not call the route or read the asset |
+| `404`  | Asset not found                                                                                                                                                    |
+| `500`  | Internal server error                                                                                                                                              |
+
+:::note
+The unsubscribe link in a notification email stops mail to that address, but it leaves the entry in the subscription, so `POST /check-subscription` still reports the caller as subscribed until the caller calls `DELETE /unsubscribe`.
+:::
 
 ---
 

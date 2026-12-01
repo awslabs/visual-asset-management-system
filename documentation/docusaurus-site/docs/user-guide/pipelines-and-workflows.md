@@ -36,14 +36,15 @@ Workflows can be:
 2. Select a database from the database selector, or view all pipelines across databases.
 3. The pipeline list displays all pipelines you have permission to access, showing the pipeline name and id, its owning database, execution type, status, and template count. The list can be grouped by category or by database, filtered by execution type, status and database, and archived pipelines can be included.
 
-![Pipelines page showing registered pipelines with properties](/img/pipelines_page_20260803_v2.6.png)
+![Pipelines page showing two built-in pipelines with their properties](/img/pipelines_page_20261109_v2.7.png)
 
 Each entry's **⋮** actions menu holds what you can do with that pipeline: **Edit** opens its form, where its
 execution settings and the admin settings that govern how it may be run are shown; **Templates** opens its
 configuration templates as a separate list; **Archive** withdraws it from use. Only the actions your
 permissions allow appear in the menu, so a read-only user sees **Templates** alone. A
 [system pipeline](../concepts/pipelines-and-workflows.md#system-pipelines), marked **System**, offers
-**View** in place of **Edit**, where only **Enabled** can change, and lists **Archive** disabled with the
+**View** in place of **Edit**, where only **Enabled** can change (when your role may update pipelines; otherwise
+**Enabled** and **Update** are disabled with the reason), and lists **Archive** disabled with the
 reason shown on hover or focus; its template list shows **Create Template** and **Delete** the same way.
 
 Deleting a template from that list is permanent and is never blocked. When an auto-triggered workflow's
@@ -55,7 +56,7 @@ named workflows fail until each trigger picks a different default template for t
 
 Navigate to **Pipelines** and choose **Create Pipeline**. The form is a three-step wizard — **Basic**, **Execution**, then **Settings** — and the pipeline is created when you finish the last step.
 
-![Pipeline wizard showing the Basic step and the three-step progress indicator](/img/pipeline_wizard_20260803_v2.6.png)
+![Pipeline wizard showing the Basic step and the three-step progress indicator](/img/pipeline_wizard_20261109_v2.7.png)
 
 ### Basic
 
@@ -80,6 +81,8 @@ The owning database is the one you are creating within — pipelines created fro
 | **DeadlineCloud** | **Farm ID** and **Queue ID** (required), **Job Template** (required), plus **Storage Profile ID**, **Priority**, **Max Retries Per Task**, **Max Failed Tasks Count**, and **Template Type** (`JSON` or `YAML`). |
 
 `DeadlineCloud` is available only when the deployment enables it; the fields are shown but disabled otherwise.
+
+**Priority** takes a whole number from 0 to 100 (50 when blank), and **Max Retries Per Task** and **Max Failed Tasks Count** each take a whole number from 0 to 2,147,483,647. These are the ranges AWS Deadline Cloud accepts, so VAMS refuses to save a pipeline with a value outside them.
 
 The remaining execution fields apply to any type:
 
@@ -197,9 +200,9 @@ for the tag schema fields and the quoting rule in detail.
 2. Select a database or view all workflows across databases.
 3. The workflow list displays each workflow's name and id, its database, category, and how many pipelines, executions and triggers it has — with the number of enabled triggers called out when some are switched off. The list can be filtered by status, by whether the workflow has an enabled trigger, and by database.
 
-![Workflows page showing available workflows](/img/workflows_page_20260803_v2.6.png)
+![Workflows page showing two built-in workflows](/img/workflows_page_20261109_v2.7.png)
 
-Each entry's **⋮** actions menu holds **Edit**, **Execute**, **View Executions**, and **Archive**, limited to the actions your permissions allow. A system workflow, marked **System**, offers **View** in place of **Edit** and lists **Archive** disabled with the reason shown on hover or focus; in its trigger list **Add** and **Delete** are disabled the same way, and **Edit** switches a trigger on or off.
+Each entry's **⋮** actions menu holds **Edit**, **Execute**, **View Executions**, and **Archive**, limited to the actions your permissions allow. A system workflow, marked **System**, offers **View** in place of **Edit**, where only **Enabled** can change when your role may update workflows (otherwise **Enabled** and **Save** are disabled with the reason), and lists **Archive** disabled with the reason shown on hover or focus; in its trigger list **Add** and **Delete** are disabled the same way, and **Edit** switches a trigger on or off.
 
 ## Creating a workflow
 
@@ -306,11 +309,11 @@ A **Validation** panel reports what it found before and after saving, split by c
     Warnings are worth resolving before anyone tries to run the workflow: a mismatch here becomes a
     rejected execution, or a step that fails partway through a run, when the reason is less obvious.
 
-![Workflow editor with pipeline steps configured and visual graph](/img/workflow_editor_20260803_v2.6.png)
+![Workflow editor with pipeline steps configured and visual graph](/img/workflow_editor_20261109_v2.7.png)
 
 ## Executing workflows
 
-![Workflow executions tab showing execution history on asset detail page](/img/view_asset_workflow_executions_tab_20260803_v2.6.png)
+![Workflow executions tab showing execution history on asset detail page](/img/view_asset_workflow_executions_tab_20261109_v2.7.png)
 
 Workflows can be executed in two ways:
 
@@ -501,13 +504,27 @@ Execution progress can be monitored from the **Executions** page or from the ass
 
 The **Executions** page lists every execution you may see, across all workflows and databases. A run is listed when you can view its workflow, every asset it read — each selected file's asset plus each asset named as a metadata source — and the asset it wrote to. A run that wrote its output into an asset you cannot open is therefore not listed, even when you can open every asset it read; ask an administrator for read access to the destination asset if you expect to see such a run. A run that produced results only, writing no files, has no destination asset, so being able to view its workflow is enough. The status, trigger, workflow, workflow database, and time-window filters narrow the list, and the output columns identify the asset each run wrote to.
 
-![Executions page listing workflow executions with status, trigger, and output columns](/img/executions_page_20260803_v2.6.png)
+Runs of system workflows, the workflows shipped with your deployment, are hidden so the list shows the runs people start. Select **Show system runs** on the **Executions** page or an asset's **Executions** tab to include them; each one then carries a **System** badge. A run a system feature started (for example a zip download) lists **Rerun** disabled with the reason: start it again from that feature. The choice is kept in the page address, so a shared or reloaded link keeps it. A view opened for one system workflow shows its runs from the start, and clearing **Show system runs** hides them. The same holds for the **System reindex** trigger filter, offered when natural-language search is enabled: the vector-search reindexer's runs are runs of the SYSTEM GenAI metadata workflow, so choosing it shows them.
+
+![Executions page listing workflow executions with status, trigger, and output columns](/img/executions_page_20261109_v2.7.png)
 
 Aborting a run from an execution's **⋮** actions menu signals it to stop and records it as **Aborted**. Some
 steps submit work that VAMS stops separately from the workflow itself — a container job, or a Deadline Cloud
 farm job. When one of those could not be stopped, the abort still succeeds and reports a warning naming the
 job, which stays on the page after the notification clears; that work may still be running and billing until
 it is stopped where it runs.
+
+#### Output types and results
+
+The **Output Types** column, on the **Executions** page and on an asset's **Executions** tab, shows what each run produced: **File** (files written into an asset), **Metadata** (metadata written to an asset or its files) and **Result** (result text recorded on the execution, such as a report or a summary). A run that produced none of them shows a dash.
+
+Select the **Result** badge to read the run's result text without leaving the list:
+
+1. The result opens in a scrollable window; select **Copy** to copy the text shown.
+2. A long result arrives in pages. Select **Load more** to append the next page.
+3. Select **Download** to save the whole result as a `.txt` file, for a result too large to read on the page.
+
+A banner marks a result one of whose rows was cut to fit. The execution's detail view lists the same results under **Outputs**.
 
 :::note
 Workflow execution is asynchronous. Results (output files, previews, metadata) appear on the asset after all pipeline steps complete. Changes may take a few minutes to propagate through the system, including search results.
@@ -520,6 +537,13 @@ workflow, trigger, start and stop times and duration — together with where it 
 (an asset, or **Results only** for a run that writes no files), the destination database and asset, and the
 **Output Path Prefix** the run wrote beneath. Knowing the prefix is what lets you find a particular run's
 output in the asset when several runs have written to the same place.
+
+Output files over 1 GiB are copied into the asset after the last pipeline step, and the run stays
+**Running** until they have landed. While that lasts, the header and the quick view show **Ingesting
+outputs (n of m)** with the bytes copied, and the detail page lists each file with its status
+(Queued, Copying, Landed, Failed or Cancelled), its progress and, for a failed file, the reason. On a
+finished run, the **Outputs** tab marks each output file the copy engine landed with **Ingested by
+copy engine**; a file that did not land is named in the execution error.
 
 The header also shows the **Workflow Version** the run started on: the published version of the
 workflow's state machine, the exact definition the run executed. It reads **(latest)** while the
@@ -602,21 +626,24 @@ been edited since, the two can legitimately differ — the tab labels which is w
 | **Database-specific** | Available only within the database they belong to | Can use pipelines from their database and GLOBAL pipelines |
 | **GLOBAL**            | Available to workflows in any database            | Can only use GLOBAL pipelines                              |
 
-GLOBAL pipelines are typically built-in processing pipelines deployed with VAMS (such as 3D conversion, preview generation, and metadata extraction). Database-specific pipelines are user-created for domain-specific processing needs.
+GLOBAL pipelines are typically built-in processing pipelines deployed with VAMS (such as 3D conversion, preview generation, and GenAI metadata generation). Database-specific pipelines are user-created for domain-specific processing needs.
 
 ## Built-in pipelines
 
 VAMS may include built-in pipelines depending on your deployment configuration. These are created during deployment and registered as GLOBAL pipelines. Common built-in pipelines include:
 
 -   **3D Conversion** -- Converts 3D mesh file formats (for example, OBJ to glTF).
--   **Preview Generation** -- Creates thumbnail preview images for assets and files.
+-   **GenAI Metadata Generation** (`SYSTEM - GenAI`) -- Analyzes every uploaded file, of any type: records its attributes and, with the GenAI layer on, describes it with Amazon Bedrock; produces the embeddings behind natural-language search.
+-   **Preview Generation** (`SYSTEM - Preview`) -- Creates thumbnail preview images for 3D files and, with media previews enabled, for images, TGA/TIFF files and video.
+-   **Zip Archive** (`SYSTEM - Utility`) -- Writes selected files, folders, or a whole asset into one zip, tar, or tar.gz file, for [Download as Zip](zip-downloads.md) or as a new file of the asset.
 -   **Point Cloud Processing** -- Processes point cloud data (for example, E57, LAS) for web visualization.
--   **Metadata Extraction** -- Extracts metadata from file headers and content.
--   **GenAI Labeling** -- Uses generative AI to automatically generate labels and descriptions.
+-   **Coordinate Transform** -- Reprojects point clouds between coordinate reference systems.
 -   **Video SOP/BOM Extraction** -- Transcribes narrated teardown videos and derives a step-by-step procedure, a bill of materials, and a lab summary; select one to four video files of one asset explicitly.
 -   **GenAI CAD Generation** -- Creates or modifies a CAD STEP file from a natural-language instruction.
 -   **Gaussian Splatting** -- Generates 3D Gaussian splats from image and video media files.
 -   **Physical AI Inference and Fine-Tuning** -- GPU-accelerated pipelines for NVIDIA world foundation models, vision language models (VLMs), and vision-language-action models (VLAs) including inference, simulation training, and model fine-tuning.
+
+Pipelines and workflows marked **System** are owned by the deployment. They open read-only in the web interface: you can pause or resume them with their `enabled` switches and edit a system template's configuration body and tag schema, but you cannot edit, archive, or delete them or add and remove their templates and triggers. A deployment re-asserts their shipped settings, so a paused system trigger resumes after the next deployment that revises its bundle. See [System pipelines](../pipelines/system-pipelines.md).
 
 For detailed pipeline documentation, see the [Pipelines overview](../pipelines/overview.md), [deployment configuration reference](../deployment/configuration-reference.md), and [custom pipelines guide](../pipelines/custom-pipelines.md).
 

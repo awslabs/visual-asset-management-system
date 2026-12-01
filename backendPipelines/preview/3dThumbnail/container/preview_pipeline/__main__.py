@@ -8,7 +8,8 @@ import sys
 import traceback
 from .core import run, hello
 from . import resources
-from .utils.pipeline.objects import PipelineStatus, apply_input_versions
+from .utils.pipeline.objects import (PipelineStatus, apply_input_versions, input_asset_location,
+                                     results_location)
 from .utils.logging import set_log_level
 from botocore.config import Config
 
@@ -25,6 +26,13 @@ set_log_level(logging.INFO)
 
 
 def main():
+    # The SYSTEM GenAI metadata pipeline's Fargate render branch runs this image with the state in
+    # ANALYSIS_STATE_JSON and no thumbnail definition; the branch entry module owns that run.
+    if len(sys.argv) > 1 and sys.argv[1] == "analysisBatch":
+        from .analysis import batch_job
+
+        sys.exit(batch_job.main())
+
     hello()
 
     # Run the CPU rasteriser on the task's CPUs (the cgroup quota, not the host's CPU count). Set
@@ -72,8 +80,11 @@ def main():
         response = run(json.loads(testInput))
     else:
         try:
-            # The definition, then (when the run has one) the input's launch version (#994)
-            response = run(apply_input_versions(json.loads(sys.argv[1]), sys.argv[2:]))
+            # The definition, then (when the run has any) the input's launch version (#994), the
+            # execution's results location and where the input sits in its asset
+            response = run(apply_input_versions(json.loads(sys.argv[1]), sys.argv[2:]),
+                           results_location=results_location(sys.argv[2:]),
+                           input_asset=input_asset_location(sys.argv[2:]))
         except Exception as e:
             # Fatal error: ensure SFN callback fires before exiting
             error_msg = f"Fatal pipeline error: {str(e)}\n{traceback.format_exc()}"
@@ -98,7 +109,7 @@ def _send_sfn_failure_on_fatal(error_msg: str):
     try:
         import boto3
         client = boto3.client(
-            "stepfunctions", region_name=os.getenv("AWS_REGION", "us-east-1"),
+            "stepfunctions", region_name=os.environ["AWS_REGION"],
             config=retry_config
         )
         # The Step Functions failure cause is limited to 32,768 characters (256 is the limit for the

@@ -39,6 +39,8 @@ from typing import Dict, List, Union
 ADDON_PERMISSION_CONSTRAINT_FIELDS: Dict[str, Union[str, List[str]]] = {
     # EDH Workstations (handlers/addon/edh/)
     "edhImageId": "",
+    "edhStackName": "",
+    "edhRecipeId": "",
     "edhOsFamily": "",
     "edhInstanceType": "",
     "edhCapacityReservationId": "",
@@ -51,8 +53,13 @@ ADDON_CONSTRAINT_OBJECT_TYPE_FIELDS: Dict[str, dict] = {
         {"label": "EDH Image ID", "value": "edhImageId"},
         {"label": "EDH OS Family", "value": "edhOsFamily"},
         {"label": "EDH Instance Type", "value": "edhInstanceType"}]},
+    # An image (an EDH software stack) or an AMI recipe. Each field names one identifier; a route that has
+    # no value for a field evaluates it as "": the stack id is unknown on registration, and the image
+    # fields are empty on the AMI recipe routes, as the recipe id is on the image routes.
     "edhImage": {"label": "EDH Image", "fields": [
         {"label": "EDH Image ID", "value": "edhImageId"},
+        {"label": "EDH Stack Name", "value": "edhStackName"},
+        {"label": "EDH AMI Recipe ID", "value": "edhRecipeId"},
         {"label": "EDH OS Family", "value": "edhOsFamily"}]},
     # A registered EC2 capacity reservation: GET lists it in the launch catalog, POST launches into it.
     "edhCapacityReservation": {"label": "EDH Capacity Reservation", "fields": [
@@ -77,8 +84,8 @@ ADDON_LOG_SENSITIVE_KEYS: List[str] = [
     # EDH Workstations (handlers/addon/edh/): the EDH root key travels as the X-EDH-TOKEN header and
     # as the rootKey field of its secret; a desktop row carries its DCV session_token,
     # authentication_token (returned a second time under broker_session_id) and
-    # session_local_admin_password; a connection_string embeds an authToken; the directory user the
-    # client creates is sent with a throw-away password.
+    # session_local_admin_password; a connection_string embeds an authToken. The throw-away password
+    # of the directory user the client creates is a "password" field, which the core lists redact.
     "X-EDH-TOKEN",
     "rootKey",
     "connection_string",
@@ -87,5 +94,4 @@ ADDON_LOG_SENSITIVE_KEYS: List[str] = [
     "authentication_token",
     "session_local_admin_password",
     "broker_session_id",
-    "password",
 ]

@@ -9,7 +9,6 @@ import * as cloudfront from "aws-cdk-lib/aws-cloudfront";
 import * as path from "path";
 import { Construct } from "constructs";
 import { ArnFormat, Duration, Stack } from "aws-cdk-lib";
-import { NagSuppressions } from "cdk-nag";
 import { storageResources } from "../nestedStacks/storage/storageBuilder-nestedStack";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
 import { LAMBDA_PYTHON_RUNTIME } from "../../config/config";
@@ -18,6 +17,7 @@ import { Service } from "../helper/service-helper";
 import * as Config from "../../config/config";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import {
+    addIamNagSuppressions,
     kmsKeyLambdaPermissionAddToResourcePolicy,
     globalLambdaEnvironmentsAndPermissions,
     suppressCdkNagLambda,
@@ -396,6 +396,16 @@ export function buildApiGatewayAuthorizerRestFunction(
             config.app.authProvider.useExternalOAuthIdp.lambdaAuthorizorJWTIssuerUrl;
         environment.JWT_AUDIENCE =
             config.app.authProvider.useExternalOAuthIdp.lambdaAuthorizorJWTAudience;
+        // The claims compared with JWT_AUDIENCE, in order (JSON array), and the claim whose value
+        // is the user id ("" = cognito:username, then username, then sub). Both validated and
+        // defaulted by getConfig(); parsed by backend/backend/common/auth/authorizerCore.py.
+        environment.JWT_AUDIENCE_CLAIMS = JSON.stringify(
+            config.app.authProvider.useExternalOAuthIdp.lambdaAuthorizorJWTAudienceClaims ??
+                Config.EXTERNAL_OAUTH_DEFAULT_JWT_AUDIENCE_CLAIMS
+        );
+        environment.JWT_USER_ID_CLAIM =
+            config.app.authProvider.useExternalOAuthIdp.lambdaAuthorizorJWTUserIdClaim ?? "";
+
         // Extra audiences the API accepts from the external IdP. Set only when the list is non-empty.
         const additionalAudiences =
             config.app.authProvider.useExternalOAuthIdp.additionalTokenAudiences;
@@ -598,26 +608,22 @@ export function buildApiOriginVerifyRotationFunction(
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);
     suppressCdkNagErrorsByGrantReadWrite(fun);
-    NagSuppressions.addResourceSuppressions(
-        fun,
-        [
-            {
-                id: "AwsSolutions-IAM5",
-                reason: "secretsmanager:GetRandomPassword generates the new value and supports no resource-level permission.",
-                appliesTo: ["Resource::*"],
-            },
-            {
-                id: "AwsSolutions-IAM5",
-                reason: "UpdateWebACL is authorized against each AWS managed rule group the regional web ACL references; the action is the only one granted on them.",
-                appliesTo: [
-                    {
-                        regex: "/^Resource::arn:.*:wafv2:.*:regional\\/managedruleset\\/\\*\\/\\*$/g",
-                    },
-                ],
-            },
-        ],
-        true
-    );
+    addIamNagSuppressions(fun, [
+        {
+            id: "AwsSolutions-IAM5",
+            reason: "secretsmanager:GetRandomPassword generates the new value and supports no resource-level permission.",
+            appliesTo: ["Resource::*"],
+        },
+        {
+            id: "AwsSolutions-IAM5",
+            reason: "UpdateWebACL is authorized against each AWS managed rule group the regional web ACL references; the action is the only one granted on them.",
+            appliesTo: [
+                {
+                    regex: "/^Resource::arn:.*:wafv2:.*:regional\\/managedruleset\\/\\*\\/\\*$/g",
+                },
+            ],
+        },
+    ]);
 
     return fun;
 }

@@ -3,7 +3,7 @@
 
 """Make the container's handler importable without installing the container's own dependencies.
 
-`requirements.txt` here declares `pydantic>=2.0`, plus pyproj, open3d, pye57, laspy and structlog. The
+`pyproject.toml` here declares `pydantic>=2.0`, plus pyproj, open3d, pye57, laspy and structlog. The
 repository's backend runs on pydantic **1.10.13** in the same interpreter, so installing this container's
 requirements alongside it breaks every backend test. These tests therefore run against the shared
 interpreter and stub exactly one module: `coord_xform.pipeline`, the only place the heavy geospatial chain
@@ -27,6 +27,9 @@ import types
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _CONTAINER = os.path.dirname(_HERE)
 sys.path.insert(0, _CONTAINER)
+
+# The container reads the Region from AWS_REGION with no fallback; the job definition sets it.
+os.environ.setdefault("AWS_REGION", "us-east-1")
 
 
 def _install_pipeline_stub():

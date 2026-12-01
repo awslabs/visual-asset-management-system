@@ -18,6 +18,8 @@ or non-zero on failure.
 import json
 import logging
 import os
+import posixpath
+import re
 import subprocess
 import sys
 import time
@@ -54,6 +56,20 @@ OUTPUT_DIR = Path("/tmp/output")
 HF_CACHE_BASE = f"/mnt/efs/cosmos-models/hf_cache/{S3_HF_CACHE_PREFIX.split('/')[0]}"
 
 
+def describe_definition_source(definition_source: str) -> str:
+    """How the pipeline definition was passed, for the job log: inline JSON or a file path, and its
+    length. The text itself is not logged."""
+    kind = "inline JSON" if definition_source.lstrip().startswith("{") else "file path"
+    return f"{kind}, {len(definition_source)} characters"
+
+
+def describe_definition(definition) -> str:
+    """The parsed pipeline definition as the job log shows it: its top-level keys, not their values."""
+    if isinstance(definition, dict):
+        return f"keys {list(definition)}"
+    return f"a JSON {type(definition).__name__}"
+
+
 def load_pipeline_definition() -> Dict:
     """
     Load pipeline definition from command line argument or environment variable.
@@ -79,7 +95,7 @@ def load_pipeline_definition() -> Dict:
     else:
         raise ValueError("No pipeline definition provided via command line or PIPELINE_DEFINITION env var")
 
-    logger.info(f"Loading pipeline definition from: {definition_source[:100]}...")
+    logger.info(f"Loading pipeline definition: {describe_definition_source(definition_source)}")
 
     # Try parsing as JSON string first
     try:
@@ -93,10 +109,15 @@ def load_pipeline_definition() -> Dict:
         if definition_path.exists():
             with open(definition_path, "r") as f:
                 return json.load(f)
+    except OSError as e:
+        # An OSError names the path it was given, which here can be the inline text.
+        logger.warning(f"Failed to load as file: {e.strerror or type(e).__name__}")
     except Exception as e:
         logger.warning(f"Failed to load as file: {e}")
 
-    raise ValueError(f"Could not parse pipeline definition as JSON or load from file: {definition_source}")
+    raise ValueError(
+        f"Could not parse pipeline definition as JSON or load from file "
+        f"({describe_definition_source(definition_source)})")
 
 
 def parse_s3_uri(s3_uri: str) -> Tuple[str, str]:
@@ -174,11 +195,66 @@ def upload_to_s3(local_path: Path, s3_uri: str) -> None:
     logger.info(f"Uploaded {local_path.stat().st_size} bytes to S3")
 
 
-def compute_relative_subdir(input_s3_path: str, asset_id: str) -> str:
+# The control input is a file of the run's asset, named relative to the asset root.
+MAX_CONTROL_PATH_LENGTH = 1024
+_CONTROL_PATH_CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
+_CONTROL_PATH_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]*:")
+CONTROL_PATH_RULE = (
+    "The control path must name a file in the asset, relative to the asset root: no URI scheme, "
+    f"backslash, control character, or '.', '..' or empty path segment, at most {MAX_CONTROL_PATH_LENGTH} "
+    "characters")
+
+
+def normalize_control_path(value) -> str:
+    """The control input path as a file path relative to the asset root (a leading ``/`` names the
+    asset root), or ``""`` when the definition names none. Any other value raises ``ValueError``."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return ""
+    if not isinstance(value, str):
+        raise ValueError(CONTROL_PATH_RULE)
+    path = value.strip()
+    if (len(path) > MAX_CONTROL_PATH_LENGTH or _CONTROL_PATH_CONTROL_CHARACTERS.search(path)
+            or "\\" in path or _CONTROL_PATH_SCHEME.match(path)):
+        raise ValueError(CONTROL_PATH_RULE)
+    segments = path.lstrip("/").split("/")
+    if any(segment in ("", ".", "..") for segment in segments):
+        raise ValueError(CONTROL_PATH_RULE)
+    return "/".join(segments)
+
+
+def control_input_s3_uri(control_path: str, definition: Dict, input_s3_path: str, asset_id: str) -> str:
+    """The ``s3://`` URI of the control input: ``control_path`` under the asset root.
+
+    The asset root is the manifest's ``inputAssetRootS3Key`` in ``inputAssetRootBucket`` (the input's
+    bucket when the definition names no root bucket). A definition that names no asset root (a launch
+    without a manifest entry) takes the input key up to its asset ID segment, and fails when the key
+    has none. A path that is not a file within that root raises ``ValueError``."""
+    relative = normalize_control_path(control_path)
+    if not relative:
+        raise ValueError(CONTROL_PATH_RULE)
+    input_bucket, input_key = parse_s3_uri(input_s3_path)
+    root = (definition.get("inputAssetRootS3Key") or "").lstrip("/")
+    bucket = definition.get("inputAssetRootBucket") or input_bucket
+    if not root:
+        parts = input_key.split("/")
+        if not asset_id or asset_id not in parts[:-1]:
+            raise ValueError("The control input cannot be located: the run names no asset root")
+        root = "/".join(parts[:parts.index(asset_id) + 1])
+    root = root if root.endswith("/") else root + "/"
+    key = posixpath.normpath(root + relative)
+    if not key.startswith(root) or key == root.rstrip("/"):
+        raise ValueError(CONTROL_PATH_RULE)
+    return f"s3://{bucket}/{key}"
+
+
+def compute_relative_subdir(input_s3_path: str, asset_id: str, relative_path: str = "") -> str:
     """
-    Extract relative path between assetId and filename in S3 key.
+    The input's subdirectory within its asset: the folder of its manifest ``relativePath`` when the
+    definition names one, else the key segments between the asset ID and the filename.
 
     Example:
+        relative_path: /test/pump.mp4 -> "test/"
+    Example (no relative_path):
         input_s3_path: s3://bucket/xd130a6d6.../test/pump.mp4
         asset_id: xd130a6d6...
         -> "test/"
@@ -186,10 +262,16 @@ def compute_relative_subdir(input_s3_path: str, asset_id: str) -> str:
     Args:
         input_s3_path: Full S3 URI of input file
         asset_id: Asset ID
+        relative_path: The input's manifest relativePath ("" when the definition names none)
 
     Returns:
         Relative subdirectory path (with trailing slash, or empty string)
     """
+    # Only the first '/' is removed: '//clip.mp4' is its own file in the empty-named folder ('/').
+    relative = str(relative_path or "")
+    relative = (relative[1:] if relative.startswith("/") else relative).rstrip("/")
+    if relative:
+        return relative.rsplit("/", 1)[0] + "/" if "/" in relative else ""
     _, key = parse_s3_uri(input_s3_path)
     parts = key.split("/")
 
@@ -270,7 +352,7 @@ def main():
         definition = load_pipeline_definition()
         # Each asset bucket's Region, so every S3 command below addresses the bucket where it is.
         manifest_io.register_bucket_regions(definition.get("bucketRegions"))
-        logger.info(f"Pipeline definition loaded: {json.dumps(definition, indent=2)}")
+        logger.info(f"Pipeline definition loaded: {describe_definition(definition)}")
 
         # Extract required fields
         model_type = definition.get("modelType", "transfer")
@@ -328,6 +410,11 @@ def main():
         if not input_s3_asset_file_path:
             raise ValueError("inputS3AssetFilePath is required for transfer pipeline")
 
+        # A control input the run names is located, and its path checked, before any model or file
+        # is fetched.
+        control_s3_uri = (control_input_s3_uri(control_path, definition, input_s3_asset_file_path, asset_id)
+                          if normalize_control_path(control_path) else "")
+
         # Determine prompt (cosmosPrompt takes precedence)
         prompt = cosmos_prompt if cosmos_prompt else (input_parameters_prompt or "Transform the video")
 
@@ -367,15 +454,13 @@ def main():
 
         # Step 3: Download control signal (optional)
         control_video_path = None
-        if control_path:
+        if control_s3_uri:
             logger.info("=" * 80)
             logger.info("Step 3: Downloading control signal video")
             logger.info("=" * 80)
 
-            # control_path is a relative path within the asset in the same bucket
-            # Construct full S3 URI from the input file's bucket and asset ID
-            input_bucket, _ = parse_s3_uri(input_s3_asset_file_path)
-            control_s3_uri = f"s3://{input_bucket}/{asset_id}/{control_path}"
+            # control_path names a file of the run's asset, relative to the asset root the manifest
+            # recorded (assetRootS3Key, in the bucket assetRootBucket)
             control_video_path = INPUT_DIR / "control.mp4"
             download_from_s3(control_s3_uri, control_video_path)
         else:
@@ -424,7 +509,8 @@ def main():
         output_base = output_base.rstrip("/") + "/"
 
         # Preserve relative path and input filename from the input file
-        relative_subdir = compute_relative_subdir(input_s3_asset_file_path, asset_id)
+        relative_subdir = compute_relative_subdir(input_s3_asset_file_path, asset_id,
+                                                  definition.get("inputRelativePath") or "")
         input_filename_stem = Path(parse_s3_uri(input_s3_asset_file_path)[1]).stem
 
         output_filename = f"{input_filename_stem}_CosmosTransfer_{control_type}_{timestamp}.mp4"

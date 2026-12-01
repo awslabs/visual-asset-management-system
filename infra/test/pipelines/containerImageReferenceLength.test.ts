@@ -47,6 +47,9 @@ const MUST_BE_EXPLICITLY_NAMED: Record<string, string> = {
     EcrRepoCoordTransform:
         "auto-generated URI measured 237 chars on the reference deployment; 237 + 33 = 270 > 255, and " +
         "AWS Batch rejected every job at submit",
+    EcrRepoCogConvert:
+        "nested under PipelineBuilder at the same depth as coordinateTransform, whose identically " +
+        "shaped path measured 237 chars; an auto-generated name would overrun the cap the same way",
     EcrRepoVideoSopBom:
         "nested under PipelineBuilder at the same depth as coordinateTransform, whose identically " +
         "shaped path measured 237 chars; an auto-generated name would overrun the cap the same way",
@@ -106,6 +109,12 @@ describe.each(["commercial", "govcloud", "eusovereign"] as TemplateName[])(
                         !pipelines.useGenAiVideoSopBom.bedrockModelId
                     )
                         pipelines.useGenAiVideoSopBom.bedrockModelId = "synth-only-model";
+                    // The Download as Zip zipArchive pipeline (app.pipelines.useZipDownloads).
+                    c.app.pipelines.useZipDownloads = {
+                        ...(c.app.pipelines.useZipDownloads ?? {}),
+                        enabled: true,
+                        useCodeBuild: true,
+                    };
                 },
             });
         });

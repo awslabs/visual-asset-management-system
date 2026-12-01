@@ -24,7 +24,7 @@ retry_config = Config(retries={'max_attempts': 5, 'mode': 'adaptive'})
 logger = safeLogger(service="VamsExecuteCosmosReasonPipeline")
 lambda_client = boto3.client('lambda', config=retry_config)
 s3_client = boto3.client('s3', config=retry_config)
-sfn_client = boto3.client('stepfunctions', region_name=os.environ.get('AWS_REGION', 'us-east-1'), config=retry_config)
+sfn_client = boto3.client('stepfunctions', region_name=os.environ['AWS_REGION'], config=retry_config)
 OPEN_PIPELINE_FUNCTION_NAME = os.environ["OPEN_PIPELINE_FUNCTION_NAME"]
 
 
@@ -33,7 +33,8 @@ def execute_pipeline(input_s3_asset_file_path, output_s3_asset_files_path, outpu
                       input_metadata_s3_location, input_configuration_s3_location, external_task_token,
                       executing_userName, executing_requestContext, asset_id, database_id, cosmos_prompt,
                       orchestration_event_prefix="",
-                      input_bucket_region="", output_bucket_region="", input_version_id=""):
+                      input_bucket_region="", output_bucket_region="", input_version_id="",
+                      input_asset=None):
     """
     Execute the Cosmos Reason pipeline by invoking the openPipeline Lambda.
     Reason requires an input video file path to analyze.
@@ -59,6 +60,11 @@ def execute_pipeline(input_s3_asset_file_path, output_s3_asset_files_path, outpu
         "inputBucketRegion": input_bucket_region,
         # The S3 version the run reads its input at, recorded at launch; "" reads the current object.
         "inputVersionId": input_version_id,
+        # Where the input sits in its asset, from its manifest entry (empty without one): its
+        # asset-relative path, whose folder is the output subfolder, and the asset root.
+        "inputRelativePath": (input_asset or {}).get("relativePath") or "",
+        "inputAssetRootS3Key": (input_asset or {}).get("assetRootS3Key") or "",
+        "inputAssetRootBucket": (input_asset or {}).get("assetRootBucket") or "",
         "outputBucketRegion": output_bucket_region,
         "cosmosPrompt": cosmos_prompt,
         "orchestrationEventPrefix": orchestration_event_prefix
@@ -169,6 +175,7 @@ def lambda_handler(event, context):
             resolved['orchestrationEventPrefix'],
             input_bucket_region=resolved['inputBucketRegion'],
             input_version_id=resolved['inputVersionId'],
+            input_asset=(resolved['inputFiles'] or [None])[0],
             output_bucket_region=resolved['outputBucketRegion'],
         )
 

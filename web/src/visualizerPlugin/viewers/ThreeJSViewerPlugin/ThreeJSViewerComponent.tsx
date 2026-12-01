@@ -7,7 +7,6 @@ import React, { useEffect, useRef, useState } from "react";
 import { appCache } from "../../../services/appCache";
 import { ViewerPluginProps } from "../../core/types";
 import { ThreeJSDependencyManager } from "./dependencies";
-import { getDualAuthorizationHeader } from "../../../utils/authTokenUtils";
 import { MouseControls } from "./MouseControls";
 import ThreeJSPanel from "./ThreeJSPanel";
 import LoadingSpinner from "../../components/LoadingSpinner";
@@ -17,10 +16,12 @@ import { useInfoBoxClearOfPanel } from "../../core/useOverlap";
 import { MaterialLibraryItem } from "./ThreeJSMaterialLibrary";
 import Alert from "@cloudscape-design/components/alert";
 import { isCadSupportError } from "./utils/fileLoaders";
-import { AssetDependencyResolver } from "./utils/assetDependencyResolver";
+import { isOcctNoGeometryError } from "./utils/occtLoader";
+import { AssetDependencyResolver, isAbortError } from "./utils/assetDependencyResolver";
 import { loadWithDependencies, USD_NO_GEOMETRY_MESSAGE } from "./utils/dependencyLoading";
 import { applySceneEnvironment, applySceneLighting, SceneEnvironment } from "./utils/sceneLighting";
-import { downloadStatusMessage } from "../../core/streamFailure";
+import { ApiRefusalError, isApiRefusalError } from "../../core/streamFailure";
+import { fetchPresignedFile } from "../../core/presignedFetch";
 import {
     applySelectionHighlight,
     createHighlightMaterial,
@@ -101,6 +102,8 @@ const ThreeJSViewerComponent: React.FC<ViewerPluginProps> = ({
     const [isLoading, setIsLoading] = useState(true);
     const [loadingMessage, setLoadingMessage] = useState("Initializing viewer...");
     const [error, setError] = useState<string | null>(null);
+    // Whether `error` is the API's refusal of the file with its own reason (D170): shown alone.
+    const [errorIsRefusal, setErrorIsRefusal] = useState(false);
     const [fileErrors, setFileErrors] = useState<Array<{ file: string; error: string }>>([]);
     // Referenced files (textures, material libraries, USD layers) that were not loaded.
     const [unloadedReferences, setUnloadedReferences] = useState<string[]>([]);
@@ -131,9 +134,8 @@ const ThreeJSViewerComponent: React.FC<ViewerPluginProps> = ({
     // Scene tree height the user picked. Held here, as the panel unmounts the scene tree when it
     // switches tabs or is hidden; cleared when the viewer is given other files
     const keptTreeHeight = useKeptSceneTreeHeight(loadTargetKey);
-    // Render loop handle and the in-flight download, both torn down on unmount.
+    // Render loop handle, stopped on unmount.
     const animationFrameRef = useRef<number | null>(null);
-    const downloadAbortRef = useRef<AbortController | null>(null);
     const sceneEnvironmentRef = useRef<SceneEnvironment | null>(null);
 
     // 3D selection toggle
@@ -277,6 +279,7 @@ const ThreeJSViewerComponent: React.FC<ViewerPluginProps> = ({
             } catch (error) {
                 console.error("Failed to initialize ThreeJS:", error);
                 setError("Failed to load ThreeJS dependencies");
+                setErrorIsRefusal(false);
                 setIsLoading(false);
             }
         };
@@ -304,6 +307,14 @@ const ThreeJSViewerComponent: React.FC<ViewerPluginProps> = ({
         // the abandoned first load carry on writing into the live scene. The closure gives each run
         // its own flag, so the abandoned one stops and the live one proceeds.
         let cancelled = false;
+        // This run's downloads, aborted by its cleanup so closing the viewer or giving it other
+        // files mid-download stops the transfer instead of letting it run to completion for a
+        // scene nobody is looking at. Per run, like `cancelled`, so a run never reads another run's
+        // signal. An abort from this controller is the run's own cancellation, not a failure: it is
+        // not logged or listed, and the rest of the load stops (#1643).
+        const runAbort = new AbortController();
+        const cancelledByCleanup = (error: unknown) =>
+            runAbort.signal.aborted && isAbortError(error);
         // The renderer is created before any file loads, while viewerInstanceRef is set only once
         // the scene is ready, so this run's renderer is held here: cleanup releases it after a
         // load that failed or was cancelled too.
@@ -362,16 +373,10 @@ const ThreeJSViewerComponent: React.FC<ViewerPluginProps> = ({
                 if (filesToLoad.length === 0) throw new Error("No files specified");
 
                 const loadedGroups: any[] = [];
-                const errors: Array<{ file: string; error: string }> = [];
+                // `refusal`: the API refused the file with its own reason (an ApiRefusalError).
+                const errors: Array<{ file: string; error: string; refusal?: boolean }> = [];
                 const allAnimations: any[] = [];
                 const unloaded: string[] = [];
-
-                // Get authorization header for streaming endpoint
-                const authHeader = await getDualAuthorizationHeader();
-
-                // Aborted by cleanup so closing the viewer mid-download stops the transfer instead
-                // of letting it run to completion for a scene nobody is looking at.
-                downloadAbortRef.current = new AbortController();
 
                 for (let i = 0; i < filesToLoad.length; i++) {
                     if (cancelled) {
@@ -402,37 +407,26 @@ const ThreeJSViewerComponent: React.FC<ViewerPluginProps> = ({
                             return;
                         }
 
-                        // Download file using streaming endpoint
-                        const pathSegments = fileKey.split("/");
-                        const encodedSegments = pathSegments.map((segment) =>
-                            encodeURIComponent(segment)
-                        );
-                        const encodedFileKey = encodedSegments.join("/");
-                        let assetUrl = `${config.api}database/${fileDatabaseId}/assets/${fileAssetId}/download/stream/${encodedFileKey}`;
-
+                        // Read the file straight from S3 through a presigned URL from the
+                        // authorized download route. The streaming route's 307 makes the browser
+                        // send `Origin: null` to S3, which an external bucket's single-origin CORS
+                        // rule rejects (#1623). Nothing is sent to S3 but the signed URL.
                         // assetVersionId takes precedence (used for all files including deps)
                         // versionId is S3 file version, only for the primary file (isMainFile)
-                        if (assetVersionId) {
-                            assetUrl += `?assetVersionId=${encodeURIComponent(assetVersionId)}`;
-                        } else if (versionId && fileKey === assetKey) {
-                            assetUrl += `?versionId=${encodeURIComponent(versionId)}`;
-                        }
-
-                        const response = await fetch(assetUrl, {
-                            headers: { Authorization: authHeader },
-                            signal: downloadAbortRef.current?.signal,
-                        });
-
-                        if (!response.ok) {
-                            // A refused download (401/403/404/410) is named from the API's status
-                            // (#1211); any other status keeps this file's own message.
-                            throw new Error(
-                                downloadStatusMessage(
-                                    response.status,
-                                    `Failed to load: ${fileName} (${response.status})`
-                                )
-                            );
-                        }
+                        const response = await fetchPresignedFile(
+                            {
+                                databaseId: fileDatabaseId,
+                                assetId: fileAssetId,
+                                key: fileKey,
+                                assetVersionId: assetVersionId || undefined,
+                                versionId:
+                                    !assetVersionId && versionId && fileKey === assetKey
+                                        ? versionId
+                                        : undefined,
+                                signal: runAbort.signal,
+                            },
+                            `Failed to load: ${fileName}`
+                        );
 
                         const arrayBuffer = await response.arrayBuffer();
                         console.log(`Downloaded: ${fileName} (${arrayBuffer.byteLength} bytes)`);
@@ -442,10 +436,8 @@ const ThreeJSViewerComponent: React.FC<ViewerPluginProps> = ({
                         const resolver = new AssetDependencyResolver({
                             assetId: fileAssetId,
                             databaseId: fileDatabaseId,
-                            apiEndpoint: config.api,
                             assetVersionId: assetVersionId,
-                            signal: downloadAbortRef.current?.signal,
-                            getAuthHeader: () => Promise.resolve(authHeader),
+                            signal: runAbort.signal,
                         });
                         runResolvers.push(resolver);
 
@@ -495,6 +487,9 @@ const ThreeJSViewerComponent: React.FC<ViewerPluginProps> = ({
 
                         console.log(`Successfully loaded ${fileName}`);
                     } catch (fileError: any) {
+                        // This run's cleanup aborted the download: a cancellation, so nothing is
+                        // logged or listed and the rest of this load stops.
+                        if (cancelledByCleanup(fileError)) return;
                         // Console logging only: a % specifier in the interpolated value can at most
                         // garble this one log line; nothing is executed, stored or returned from
                         // it.
@@ -506,6 +501,7 @@ const ThreeJSViewerComponent: React.FC<ViewerPluginProps> = ({
                         errors.push({
                             file: fileKey,
                             error: fileError?.message || "Unknown error",
+                            refusal: isApiRefusalError(fileError),
                         });
                     }
                 }
@@ -544,8 +540,11 @@ const ThreeJSViewerComponent: React.FC<ViewerPluginProps> = ({
                         // Show CAD/WASM error prominently
                         throw new Error(cadError.error);
                     } else if (errors.length > 0) {
-                        // Show the first error if available
-                        throw new Error(errors[0].error);
+                        // Show the first error if available; the API's refusal stays one, so no
+                        // format hint is added under its reason (D170).
+                        throw errors[0].refusal
+                            ? new ApiRefusalError(errors[0].error)
+                            : new Error(errors[0].error);
                     } else {
                         throw new Error("No files loaded successfully");
                     }
@@ -740,6 +739,7 @@ const ThreeJSViewerComponent: React.FC<ViewerPluginProps> = ({
             } catch (error) {
                 console.error("Error loading ThreeJS assets:", error);
                 setError(error instanceof Error ? error.message : "Failed to load 3D files");
+                setErrorIsRefusal(isApiRefusalError(error));
                 setIsLoading(false);
             }
         };
@@ -755,8 +755,7 @@ const ThreeJSViewerComponent: React.FC<ViewerPluginProps> = ({
                 cancelAnimationFrame(animationFrameRef.current);
                 animationFrameRef.current = null;
             }
-            downloadAbortRef.current?.abort();
-            downloadAbortRef.current = null;
+            runAbort.abort();
 
             if (viewerInstanceRef.current) {
                 const { renderer, controls, clickHandler } = viewerInstanceRef.current;
@@ -1353,17 +1352,22 @@ const ThreeJSViewerComponent: React.FC<ViewerPluginProps> = ({
                     }}
                 >
                     {error}
-                    {/* A CAD setup message is about the deployment or browser, not the file, and
-                        a USD scene with nothing to draw is a supported format. */}
-                    {!isCadSupportError(error) && error !== USD_NO_GEOMETRY_MESSAGE && (
-                        <>
-                            <br />
-                            <br />
-                            <span style={{ fontSize: ".9em", color: "#d13212" }}>
-                                Please ensure the file is a supported 3D format
-                            </span>
-                        </>
-                    )}
+                    {/* A CAD setup message is about the deployment or browser, not the file, a
+                        USD scene or a CAD file with nothing to draw is a supported format whose
+                        message names what to do, and the API's refusal names its own reason
+                        (D170). */}
+                    {!errorIsRefusal &&
+                        !isCadSupportError(error) &&
+                        error !== USD_NO_GEOMETRY_MESSAGE &&
+                        !isOcctNoGeometryError(error) && (
+                            <>
+                                <br />
+                                <br />
+                                <span style={{ fontSize: ".9em", color: "#d13212" }}>
+                                    Please ensure the file is a supported 3D format
+                                </span>
+                            </>
+                        )}
                 </div>
                 {referencesNotice}
             </div>

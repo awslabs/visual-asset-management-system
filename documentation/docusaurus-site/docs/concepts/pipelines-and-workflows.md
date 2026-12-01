@@ -66,7 +66,7 @@ Pipelines can be scoped to a specific database or declared as `GLOBAL`.
 -   **GLOBAL pipelines** set `databaseId` to the literal string `GLOBAL`. They are available across all databases and are typically used for shared processing capabilities such as format conversion or thumbnail generation.
 
 :::tip[Built-in pipelines]
-VAMS includes several built-in pipelines that are auto-registered as `GLOBAL` during deployment. These include 3D model conversion, point cloud processing, Gaussian splatting, GenAI metadata labeling, video SOP/BOM extraction, GenAI CAD STEP file generation, and 3D preview thumbnail generation. Built-in pipelines are configured through the CDK deployment configuration. For details, see the [Pipelines](../pipelines/overview.md) section.
+VAMS includes several built-in pipelines that are auto-registered as `GLOBAL` during deployment. These include 3D model conversion, point cloud processing, Gaussian splatting, GenAI metadata generation, video SOP/BOM extraction, GenAI CAD STEP file generation, 3D preview thumbnail generation, and (optionally) media previews for images, TGA/TIFF and video. Built-in pipelines are configured through the CDK deployment configuration. For details, see the [Pipelines](../pipelines/overview.md) section.
 :::
 
 :::warning[Built-in pipelines, workflows, and templates are schema-owned by the CDK]
@@ -77,7 +77,7 @@ Control a built-in through the deployment configuration instead: `autoRegisterWi
 
 ### System pipelines
 
-A pipeline or workflow whose `vamsSchema` bundle declares `isSystem: true` is a **system** record: shipped by the deployment, owned by it, and read-only through the API, the web interface, the CLI, and the MCP server except for a small set of switches. Only the deployment's registration importer sets `isSystem`, and only from a bundle whose value is a JSON boolean (any other value fails the registration). The pipeline and workflow request models ignore the key, so a caller who sends `isSystem: true` creates an ordinary record. The value is returned on every pipeline and workflow response, where the web interface renders it as a **System** badge. The built-in pipelines that ship with VAMS are not marked system; an external pipeline's bridge stack or a custom bundle can mark its own records.
+A pipeline or workflow whose `vamsSchema` bundle declares `isSystem: true` is a **system** record: shipped by the deployment, owned by it, and read-only through the API, the web interface, the CLI, and the MCP server except for a small set of switches. Only the deployment's registration importer sets `isSystem`, and only from a bundle whose value is a JSON boolean (any other value fails the registration). The pipeline and workflow request models ignore the key, so a caller who sends `isSystem: true` creates an ordinary record. The value is returned on every pipeline and workflow response, where the web interface renders it as a **System** badge. System records carry a category of the form `SYSTEM - <Area>`: `SYSTEM - GenAI` for the GenAI metadata pipeline, `SYSTEM - Preview` for the 3D and media preview thumbnail pipelines and `SYSTEM - Utility` for the Zip Archive pipeline of Download as Zip. An external pipeline's bridge stack or a custom bundle can mark its own records.
 
 | Operation on a system record                         | Allowed                                                                                               | Response when refused                                                                                              |
 | ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
@@ -178,10 +178,6 @@ A workflow's `systemConfig` governs how the workflow consumes input, which asset
 The `outputTarget.locationType` is `asset` to write output files and metadata to a VAMS asset, or `none` for a results-only workflow that records only results text and logs and writes no asset output. A results-only workflow may still take input files -- for example, reading files to emit a metadata report. When `locationType` is `asset`, `allowOverride` gates whether an execution may redirect output to a chosen asset.
 
 `concurrencyRestriction` bounds how many executions of the workflow run at once. The three restrictions are locks at different granularities, taken before the state machine starts: `perAsset` locks each selected input asset, `perInputFile` each selected input file, and `perInputFileVersion` each selected file version. A second launch that overlaps a running one at the workflow's granularity -- a duplicate upload notification, two operators submitting the same file, or two files of one asset under `perAsset` -- is refused with `400`, and of two launches racing for one scope exactly one starts. Under `perInputFileVersion` a new version of a file runs while a run on its previous version is still going; a file with no version id (an unversioned bucket, a folder or whole-asset selection) locks as it does under `perInputFile`. A whole-asset or folder selection locks the asset root or the folder, not the files inside it, so under `perInputFile` and `perInputFileVersion` it does not block a run on one of those files. The locks are released when the execution ends, including an execution stopped outside VAMS, within about 30 seconds of the asset's executions list or the execution details view being read, and a lock whose release never ran expires on its own. A lock left by a launch that stopped before recording its execution is taken over by the next launch on its scope after 20 minutes, and an operator can delete any lock row by its `lockKey`. A `fileUpload` trigger launch a lock refuses is recorded as a `SKIPPED` execution: one record per blocking execution and lock, counting every launch that execution refused. See [Concurrency restriction](../api/workflows.md#concurrency-restriction) and [Skipped trigger launches](../api/workflows.md#skipped-trigger-launches).
-
-:::note[Executions running during the update to version 2.7.0 hold no lock]
-An execution that started before the update holds no lock, so a launch on the same scope is not refused until it ends.
-:::
 
 :::warning[Chained workflows can trigger one another indefinitely]
 Nothing bounds the length of a chain. Two workflows that each enable `allowWorkflowTriggerChaining` and each accept a file the other writes trigger one another indefinitely -- A fires on B's output, B fires on A's, and each round runs their pipelines again and writes their output again. VAMS applies no depth limit and performs no cycle detection: the self-output rule compares a file only against the workflow that produced that file, not against the chain of runs that led to it.
@@ -321,7 +317,11 @@ sequenceDiagram
 
 Each execution is identified by a workflow execution id and tracked in Amazon DynamoDB, independent of any single asset (an execution may span input files across multiple assets). The main execution record holds the workflow identity, status (`NEW`, `RUNNING`, `SUCCEEDED`, `FAILED`, `TIMED_OUT`, `ABORTED`), start and stop dates, trigger type, and the initiating user. Related records capture the input files (with the exact Amazon S3 version read), the gathered metadata, per-pipeline configuration snapshots, and the produced outputs.
 
+The main record also carries `isSystem`, copied from the workflow when the run starts, or when a refused trigger launch is first recorded as a `SKIPPED` execution. Runs of [system workflows](#system-pipelines), their skipped launches included, are left out of the execution listings unless the caller asks for them (`includeSystem=true`, or **Show system runs** in the web app), except on a listing narrowed to one system workflow, which shows its runs, or to a system trigger value (such as `System-Reindex`, the vector-search reindexer's runs) or one execution group, which shows them too. A run recorded before the field existed is treated as a user run.
+
 An output index keyed by `databaseId:assetId` records which execution wrote to each output asset, so a caller with access to an output asset can see the runs that produced it. Execution listings are permission-filtered: an execution is visible when the caller can view its workflow, every asset the run read — each input file's asset plus each asset named as a metadata source — and the asset the run wrote to whenever it wrote to one. Every asset is required rather than any one of them because the listing and the details both return the metadata of all of them, and the output asset counts on the same footing: the same views return its identity, the inventory of files written into it, and the metadata and results produced against it. A results-only run neither reads nor writes an asset, leaving the workflow as its whole gate. An asset that has been permanently deleted is authorized on the database it lived in, so deleting an asset leaves the history of the runs against it reachable by whoever can read that database rather than by nobody. Archiving an asset is not a deletion: its record is retained, so it stays authorized on its own attributes.
+
+When an execution reaches a terminal status (`SUCCEEDED`, `FAILED`, `ABORTED` or `TIMED_OUT`), VAMS puts one `workflow.execution.completed` event on the deployment's Amazon EventBridge orchestration bus. The event carries the execution and workflow identifiers, the status and the start and end times, not the outputs; a system that reacts to finished runs, such as an external pipeline bridge or a notifier, subscribes with a rule on the bus and reads the execution records by `executionId`. Publishing is best-effort: a failed publish is logged and does not change the stored status. The event contract is in the [workflow execution data model](../developer/workflow-execution-data-model-handoff.md#workflow-completion-event).
 
 :::note[Traceability and logs]
 The execution details endpoint returns full input/output traceability -- the underlying pipelines with their rendered configuration, the input files and metadata, the output target, and a listing of all output files, metadata, and results. The logs endpoint returns the stored execution log, falling back to a live Amazon CloudWatch Logs search, and can be narrowed to a single pipeline execution.
@@ -348,6 +348,17 @@ version it produced. Anything a pipeline writes to the **auxiliary** location is
 not appear in the execution's outputs — including special preview-file locations. Those are working and
 viewer-support files rather than tracked asset outputs, so they exist in the auxiliary bucket without a
 corresponding output record.
+:::
+
+:::note[A file whose key has an empty segment]
+An asset can hold a file whose key has an empty segment right after the asset's folder, listed at
+`//x.glb` and separate from `/x.glb`. A pipeline that writes its output below the output folder at
+`/x.glb` writes it to `//x.glb`, and its metadata and attribute files follow the same rule (see
+[Preserving relative paths in output](../pipelines/custom-pipelines.md#preserving-relative-paths-in-output)).
+The built-in pipelines keep that empty segment, so their outputs, metadata and previews for a `//x.glb`
+input are written beside `//x.glb` (`//x.obj`, for example), never to `/x.glb`. A pipeline that writes
+its result at the input's own name, such as the CAD STEP agent in modify mode, adds a version to
+`//x.glb`.
 :::
 
 ## Related topics

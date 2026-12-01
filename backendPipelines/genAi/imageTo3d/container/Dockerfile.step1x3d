@@ -9,26 +9,38 @@
 # position Dockerfile.trellis2 is in, and not visible in either model's licence. Found by a failed build
 # rather than by reading the manifest, where nvdiffrast appears as a plain git requirement.
 
-FROM nvidia/cuda:12.8.1-cudnn-devel-ubuntu24.04
+FROM nvidia/cuda:12.8.1-cudnn-devel-ubuntu24.04@sha256:24c8e3581ea6330038b0d374920721983312627f8adbfcf390bdb4b399d280ed
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV PYTHONUNBUFFERED=1
 
-# The upstream repo is pinned to a reviewed commit so the image is reproducible. An empty value
-# clones the default branch, which makes the build non-reproducible. This commit is the one the
+# Non-root runtime user (the #327 design), created first so HOME is /home/vams for every step below:
+# anything a build step writes under HOME (git-lfs's .gitconfig, tool caches) lands where uid 10000 can
+# reach it at run time.
+RUN groupadd -g 10000 vams && \
+    useradd -u 10000 -g 10000 -m -d /home/vams -s /bin/bash vams
+ENV HOME=/home/vams
+
+# The upstream repo is pinned to a reviewed commit so the image is reproducible; each clone below fails
+# the build if HEAD is anything other than its pin. This commit is the one the
 # adapter's driver was written against: its geometry pipeline accepts a file path and rejects a PIL
 # image, and its texture pipeline takes (image_path, mesh, seed).
 # pragma: allowlist nextline secret
-ARG STEP1X3D_COMMIT="cb5ac944709c6c913109070c7b90c3447f57f3d4"
-# nvdiffrast is taken at the tag Dockerfile.trellis2 names, so both images carry one revision.
-ARG NVDIFFRAST_TAG="v0.4.0"
+ARG STEP1X3D_COMMIT=cb5ac944709c6c913109070c7b90c3447f57f3d4
+# nvdiffrast at the commit its v0.4.0 tag names, the revision Dockerfile.trellis2 carries too. A tag can
+# be moved, so the commit is what is checked.
+ARG NVDIFFRAST_COMMIT=253ac4fcea7de5f396371124af597e6cc957bfae
+# pytorch3d at the commit the upstream manifest's `git+...pytorch3d.git@stable` pointed to when the lock was made.
+# `stable` is a tag upstream, and a tag can be moved, so it is the commit that is pinned and checked, not the tag.
+# pragma: allowlist nextline secret
+ARG PYTORCH3D_COMMIT=75ebeeaea0908c5527e7b1e305fbc7681382db47
 # The GPL-3.0 mesh-repair rungs (pymeshfix, pymeshlab) complete the repair ladder. A run selects
 # which rungs it walks through the template's REPAIR_BACKENDS setting.
 ARG ENABLE_GPL_MESH_REPAIR=true
 
 # Install system dependencies. The GL/EGL libraries back the texture stage's UV rasterization;
 # cmake and ninja build the geometry stage's CUDA extensions.
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get upgrade -y && apt-get install -y \
     build-essential \
     cmake \
     curl \
@@ -51,9 +63,13 @@ RUN apt-get update && apt-get install -y \
 
 RUN git lfs install
 
-# Install AWS CLI v2
-RUN curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip" && \
-    unzip awscliv2.zip && \
+# Install AWS CLI v2 at a fixed version, checked against its SHA-256 before it is installed. A
+# --build-arg that moves the version has to move the digest with it.
+ARG AWS_CLI_VERSION=2.36.39
+ARG AWS_CLI_SHA256=2b337174417c159f8fd825637841f5425308108bd6f99681664409fb0d7ebe01
+RUN curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-${AWS_CLI_VERSION}.zip" -o "awscliv2.zip" && \
+    echo "${AWS_CLI_SHA256}  awscliv2.zip" | sha256sum -c - && \
+    unzip -q awscliv2.zip && \
     ./aws/install && \
     rm -rf aws awscliv2.zip
 
@@ -62,26 +78,35 @@ RUN curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2
 RUN python3 -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 ENV VIRTUAL_ENV=/opt/venv
-RUN pip install --no-cache-dir --upgrade pip setuptools wheel
+# Every Python package of this image is installed from locks/step1x3d, hashed exports of its uv.lock (#1726): the
+# same versions, from the same files, on every build. The lock holds the image's whole set, so nothing is resolved
+# at build time and no later step can move a version. pip and the build tools come first from their own lock, then
+# the rest with --require-hashes --no-deps: pip refuses a file whose hash is not in the lock and installs nothing the
+# lock does not name. The four extensions built from source below compile AFTER this install, against the numpy and
+# torch the image ships, and nothing installs a package after them.
+COPY locks/step1x3d/requirements-build.lock locks/step1x3d/requirements.lock locks/step1x3d/requirements-gpl.lock locks/step1x3d/out-of-lock.json /opt/locks/step1x3d/
+COPY locks/step1x3d/upstream /opt/locks/step1x3d/upstream
+COPY locks/tools/check_installed_set.py locks/tools/check_upstream_requirements.py /opt/locks/tools/
+RUN pip install --no-cache-dir --require-hashes --no-deps -r /opt/locks/step1x3d/requirements-build.lock
 
-# CUDA 12.8 torch stack. The geometry stage's extensions compile against this torch, so it comes
-# first.
-RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cu128 \
-    torch torchvision
+# CUDA 12.8 torch stack, at fixed versions, and every shared and upstream package: torch and torchvision are the
+# CUDA 12.8 builds from the PyTorch index (the lock pins them to 2.11.0+cu128 and the hashes are those files'),
+# every other package comes from the default index.
+RUN pip install --no-cache-dir --require-hashes --no-deps \
+    --extra-index-url https://download.pytorch.org/whl/cu128 \
+    -r /opt/locks/step1x3d/requirements.lock
 
-# Shared pipeline dependencies
-COPY requirements.txt /opt/ml/code/requirements.txt
-RUN pip install --no-cache-dir -r /opt/ml/code/requirements.txt
-
-# Clone Step1X-3D and install both stages' dependency stacks. The texture stage pulls the SD-XL
-# diffusion stack, which is the bulk of the image.
+# Clone Step1X-3D. Its dependency stack, the SD-XL diffusion stack of the texture stage included, is already
+# installed from the lock; the check after the clone fails the build when the upstream requirements.txt differs
+# from the copy the lock was resolved from, which is what a moved STEP1X3D_COMMIT without a re-lock looks like.
 RUN git clone --recurse-submodules https://github.com/stepfun-ai/Step1X-3D.git /opt/step1x3d && \
-    if [ -n "$STEP1X3D_COMMIT" ]; then \
-        git -C /opt/step1x3d checkout "$STEP1X3D_COMMIT" && \
-        git -C /opt/step1x3d submodule update --init --recursive; \
-    else \
-        echo "WARNING: STEP1X3D_COMMIT is unset; this image tracks the default branch and is not reproducible"; \
-    fi
+    cd /opt/step1x3d && \
+    git checkout --detach ${STEP1X3D_COMMIT} && \
+    test "$(git rev-parse HEAD)" = "${STEP1X3D_COMMIT}" && \
+    git submodule update --init --recursive && \
+    git rev-parse HEAD > /opt/step1x3d/VAMS_UPSTREAM_COMMIT && \
+    python /opt/locks/tools/check_upstream_requirements.py \
+        --recorded /opt/locks/step1x3d/upstream --clone /opt/step1x3d requirements.txt
 WORKDIR /opt/step1x3d
 # Every GPU family the pipeline can schedule onto has to be in this list, or an extension
 # compiles for the wrong architecture and fails at runtime with "no kernel image is available
@@ -91,48 +116,37 @@ ENV TORCH_CUDA_ARCH_LIST="8.6;8.9;9.0"
 # nvcc parallelism, capped as the two peers that also compile from source cap it: an uncapped job
 # count exhausts the CodeBuild container's memory and the compile is killed rather than failing.
 ENV MAX_JOBS=2
-# nvdiffrast is installed BEFORE the upstream manifest and separately from it, because the two need
-# opposite pip settings. nvdiffrast cannot build under build isolation -- its setup.py imports torch to
-# find the CUDA toolchain, and an isolated build environment has no torch, so the wheel step fails with
-# "Cannot compile nvdiffrast CUDA extension". PyMCubes, in the same manifest, needs isolation for the
-# opposite reason: its metadata step wants build-time packages the image does not carry. Installing the
-# manifest with isolation off to satisfy the first breaks the second, which is how both were found.
+# The four packages below are built from source, after the locked install, against the torch and numpy the image
+# ships (out-of-lock.json records each). They need pip's build isolation OFF: their setup.py imports torch to find
+# the CUDA toolchain, and an isolated build environment has no torch -- nvdiffrast fails with "Cannot compile
+# nvdiffrast CUDA extension". --no-deps keeps pip from resolving anything: their dependencies are in the lock.
 #
 # The import is asserted rather than assumed: the compile is the part that fails, and a package whose
 # extension did not build still installs.
-RUN git clone -b "$NVDIFFRAST_TAG" https://github.com/NVlabs/nvdiffrast.git /tmp/nvdiffrast && \
-    pip install --no-cache-dir --no-build-isolation /tmp/nvdiffrast && \
-    rm -rf /tmp/nvdiffrast && \
+RUN git clone https://github.com/NVlabs/nvdiffrast.git /tmp/nvdiffrast && \
+    cd /tmp/nvdiffrast && \
+    git checkout --detach ${NVDIFFRAST_COMMIT} && \
+    test "$(git rev-parse HEAD)" = "${NVDIFFRAST_COMMIT}" && \
+    mkdir -p /opt/vams-upstream && git rev-parse HEAD > /opt/vams-upstream/nvdiffrast.VAMS_UPSTREAM_COMMIT && \
+    pip install --no-cache-dir --no-build-isolation --no-deps /tmp/nvdiffrast && \
+    cd / && rm -rf /tmp/nvdiffrast && \
     python -c "import nvdiffrast; print('nvdiffrast imported')"
 
-# The manifest is installed in two passes, split by requirement KIND rather than by package name.
-#
-# A `git+` requirement in this manifest is a source build whose setup.py imports torch to find the CUDA
-# toolchain, so it needs pip's build isolation OFF -- an isolated build environment has no torch.
-# Everything else is an exact PyPI pin that needs isolation ON, because its build-time dependencies are
-# not in the image. Switching isolation off for the whole file to satisfy the first kind breaks the
-# second: nvdiffrast fails isolated, and PyMCubes fails unisolated. At the pinned commit the manifest has
-# exactly two source requirements, nvdiffrast and pytorch3d, and fifty pins.
-#
-# nvdiffrast is dropped from the source pass because it is already installed above; pip treats a direct
-# git requirement as always-rebuild and would compile it a second time.
+# pytorch3d: upstream's manifest names it as a git requirement on the `stable` tag, which can be moved, so it is built here
+# from a clone at PYTORCH3D_COMMIT, which is checked.
 #
 # FORCE_CUDA=1 is required, not optional: pytorch3d decides at build time whether to compile its CUDA
 # kernels by asking torch whether a GPU is visible, and no GPU is visible in a build container. Without
 # it the wheel installs cleanly and every CUDA op it provides is simply absent at run time -- on a GPU
 # instance, minutes into a job.
-RUN set -eux; \
-    for req in requirements.txt requirements/base.txt; do \
-        if [ -f "$req" ]; then \
-            grep -v 'git+' "$req" > /tmp/req.pypi || true; \
-            grep 'git+' "$req" | sed '/nvdiffrast/d' > /tmp/req.source || true; \
-            if [ -s /tmp/req.pypi ]; then pip install --no-cache-dir -r /tmp/req.pypi; fi; \
-            if [ -s /tmp/req.source ]; then \
-                FORCE_CUDA=1 pip install --no-cache-dir --no-build-isolation -r /tmp/req.source; \
-            fi; \
-        fi; \
-    done; \
-    rm -f /tmp/req.pypi /tmp/req.source
+RUN git clone https://github.com/facebookresearch/pytorch3d.git /tmp/pytorch3d && \
+    cd /tmp/pytorch3d && \
+    git checkout --detach ${PYTORCH3D_COMMIT} && \
+    test "$(git rev-parse HEAD)" = "${PYTORCH3D_COMMIT}" && \
+    mkdir -p /opt/vams-upstream && git rev-parse HEAD > /opt/vams-upstream/pytorch3d.VAMS_UPSTREAM_COMMIT && \
+    FORCE_CUDA=1 pip install --no-cache-dir --no-build-isolation --no-deps /tmp/pytorch3d && \
+    cd /opt && rm -rf /tmp/pytorch3d && \
+    python -c "import pytorch3d; print('pytorch3d imported')"
 
 # The texture stage rasterizes UVs through a differentiable renderer and the geometry stage packs
 # them with custom CUDA kernels; both ship in the repo's step1x3d_texture extension tree.
@@ -140,15 +154,16 @@ RUN set -eux; \
 # silently would push an image whose texture stage fails at run time on a GPU instance. If a later
 # commit moves them, the build fails here naming the path, which is where that belongs.
 RUN set -eux; \
-    pip install --no-cache-dir --no-build-isolation \
+    pip install --no-cache-dir --no-build-isolation --no-deps \
         /opt/step1x3d/step1x3d_texture/custom_rasterizer; \
-    pip install --no-cache-dir --no-build-isolation \
+    pip install --no-cache-dir --no-build-isolation --no-deps \
         /opt/step1x3d/step1x3d_texture/differentiable_renderer
 
-# GPL-3.0 mesh-repair rungs, installed only when the operator opts in
+# GPL-3.0 mesh-repair rungs. Both VAMS build paths pass ENABLE_GPL_MESH_REPAIR=true, so every image
+# carries them; only a hand-run build that sets it to false leaves them out.
 RUN if [ "$ENABLE_GPL_MESH_REPAIR" = "true" ]; then \
         echo "Installing GPL-3.0 mesh repair backends (pymeshfix, pymeshlab)" && \
-        pip install --no-cache-dir pymeshfix pymeshlab; \
+        pip install --no-cache-dir --require-hashes --no-deps -r /opt/locks/step1x3d/requirements-gpl.lock; \
     else \
         echo "GPL mesh repair backends not installed (ENABLE_GPL_MESH_REPAIR=$ENABLE_GPL_MESH_REPAIR)"; \
     fi
@@ -157,31 +172,48 @@ RUN if [ "$ENABLE_GPL_MESH_REPAIR" = "true" ]; then \
 # its working directory; adding it to PYTHONPATH keeps the imports working from anywhere.
 ENV PYTHONPATH="/opt/step1x3d:${PYTHONPATH}"
 
-# A model repo's own requirements are installed after the shared ones and can pull a shared
-# dependency backwards -- TripoSR pins trimesh 4.0.5, whose manifold backend calls an API that
-# manifold3d 3.x removed, silently disabling the manifold repair rung. Reasserting the shared
-# constraint here restores the version the pipeline's own code is written against.
-COPY requirements.txt /opt/ml/code/requirements.txt
-RUN pip install --no-cache-dir -r /opt/ml/code/requirements.txt && python -c "import trimesh, manifold3d; print('trimesh', trimesh.__version__)"
+# The installed set is exactly the lock plus the four packages built above: this fails the build on any package
+# that is missing, extra or at another version than locks/step1x3d names (the GPL pair only when it was requested),
+# and pip check confirms the declared dependencies of what is installed. The import check confirms the CUDA torch
+# build survived and the repair stack the pipeline's own code is written against is present.
+RUN python /opt/locks/tools/check_installed_set.py --dir /opt/locks/step1x3d --gpl "$ENABLE_GPL_MESH_REPAIR" && \
+    pip check
+RUN python -c "import trimesh, manifold3d, torch; \
+assert torch.version.cuda, 'the locked install displaced the CUDA torch build'; \
+print('trimesh', trimesh.__version__, 'torch', torch.__version__)"
 
 # rembg resolves its segmentation weights under U2NET_HOME and downloads them on first use,
 # defaulting to a home directory nothing carries between jobs -- which had the preprocessing stage
 # re-fetching 176 MB on every run and taking longer than the reconstruction itself. Pointing the
 # variable at a baked-in copy removes the download entirely.
 ENV U2NET_HOME=/opt/rembg
+# Checked against its SHA-256; it is the same file rembg's own download checks by MD5.
+ARG U2NET_SHA256=8d10d2f3bb75ae3b6d527c77944fc5e7dcd94b29809d47a739a7a728a912b491
 RUN mkdir -p /opt/rembg && \
     curl -fsSL -o /opt/rembg/u2net.onnx \
     https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2net.onnx && \
-    python -c "import os; p='/opt/rembg/u2net.onnx'; size=os.path.getsize(p); \
-assert size > 150_000_000, f'the u2net weights are only {size} bytes'; print('u2net', size, 'bytes')"
+    echo "${U2NET_SHA256}  /opt/rembg/u2net.onnx" | sha256sum -c -
 
 # VAMS container code
 COPY __init__.py __main__.py model_manager.py preprocess.py framing.py generate.py benchmark.py meshcleanup.py printfeatures.py texturing.py export.py agent_broker.py config.json entrypoint.sh /opt/ml/code/
 COPY models /opt/ml/code/models
 COPY vams_utils /opt/ml/code/vams_utils
+COPY hfguard /opt/ml/code/hfguard
 # Strip CRLF line endings from entrypoint.sh in case the source was bundled from a Windows working
 # tree; otherwise the shebang becomes `/bin/bash\r` and the kernel returns ENOENT on exec.
-RUN sed -i 's/\r$//' /opt/ml/code/entrypoint.sh && chmod +x /opt/ml/code/entrypoint.sh
+# COPY keeps the build host's mode bits, so a checkout made under umask 077 or 027 would leave files
+# the runtime user cannot read: a+rX normalizes them.
+RUN sed -i 's/\r$//' /opt/ml/code/entrypoint.sh && chmod +x /opt/ml/code/entrypoint.sh && \
+    chmod -R a+rX /opt/ml/code
+# The upstream checkout is the working directory of the model's process, and an upstream tool may
+# create files relative to it. Group vams and mode 1775 let the runtime user add entries while the
+# sticky bit keeps the root-owned sources as they are. HOME belongs to the runtime user.
+RUN chgrp vams /opt/step1x3d && chmod 1775 /opt/step1x3d && chown -R vams:vams /home/vams
+# Every HuggingFace download in this image is held to its pinned commit (hfguard/hf_pins.py). Checked
+# at build time, so an image whose huggingface_hub lacks what the guard wraps fails here rather than
+# on its first run.
+RUN cd /opt/ml/code && python -c "from hfguard import hf_pins; assert hf_pins.install(), 'huggingface_hub is missing'"
 
 WORKDIR /opt/ml/code
+USER 10000:10000
 ENTRYPOINT ["/opt/ml/code/entrypoint.sh"]

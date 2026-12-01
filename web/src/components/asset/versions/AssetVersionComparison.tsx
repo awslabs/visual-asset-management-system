@@ -24,6 +24,7 @@ import FileViewerModal from "../../filemanager/modals/FileViewerModal";
 import { FileInfo } from "../../../visualizerPlugin/core/types";
 import { isFilenameComparableAsVersions } from "../../../visualizerPlugin/core/viewableExtensions";
 import { useViewerRegistryReady } from "../../../visualizerPlugin/core/useViewerRegistryReady";
+import { storedVersionEntryKey, versionFilePath } from "./versionFilePath";
 
 // TypeScript interfaces - using imported AssetVersion from AssetVersionManager
 
@@ -160,7 +161,7 @@ const buildVersionCompareFiles = (
     const filename = file.relativeKey.split("/").pop() || file.relativeKey;
     const toFileInfo = (fv: FileVersion): FileInfo => ({
         filename,
-        key: file.relativeKey,
+        key: versionFilePath(file.relativeKey),
         isDirectory: false,
         assetId,
         databaseId,
@@ -170,6 +171,35 @@ const buildVersionCompareFiles = (
         isArchived: fv.isArchived,
     });
     return [toFileInfo(file.version1File), toFileInfo(file.version2File)];
+};
+
+/**
+ * The asset's current files from the list-files API, keyed as a version snapshot keys its files.
+ * The API names a file by `relativePath`, which starts with "/", while a snapshot's `relativeKey`
+ * usually has no leading slash and lists no folders, so folders are skipped and both sides are matched
+ * in the snapshot's stored form (storedVersionEntryKey): one leading "/" dropped, so "/x", "x" and a
+ * legacy "/x" match, and "//x" (the key with an empty segment after the location) is another file.
+ */
+
+const currentFilesByRelativeKey = (files: any[]): Map<string, FileVersion> => {
+    const byKey = new Map<string, FileVersion>();
+    files.forEach((file: any) => {
+        const relativeKey = storedVersionEntryKey(file?.relativePath);
+        if (file?.isFolder || !relativeKey) {
+            return;
+        }
+        byKey.set(relativeKey, {
+            relativeKey,
+            versionId: file.versionId,
+            isArchived: Boolean(file.isArchived),
+            exists: true,
+            isPermanentlyDeleted: file.isPermanentlyDeleted,
+            size: file.size,
+            lastModified: file.dateCreatedCurrentVersion,
+            etag: file.etag,
+        });
+    });
+    return byKey;
 };
 
 // Original standalone component for comparing with current files
@@ -254,23 +284,24 @@ const AssetVersionComparison: React.FC<ComparisonProps> = ({
                             // Create a comparison object manually
                             const fileComparisons: FileComparison[] = [];
                             const allKeys = new Set<string>();
+                            const currentByKey = currentFilesByRelativeKey(files);
 
                             // Add all keys from version files
                             versionDetails.files.forEach((file: FileVersion) => {
-                                allKeys.add(file.relativeKey);
+                                allKeys.add(storedVersionEntryKey(file.relativeKey));
                             });
 
                             // Add all keys from current files
-                            files.forEach((file: any) => {
-                                allKeys.add(file.relativeKey);
+                            currentByKey.forEach((_file, key) => {
+                                allKeys.add(key);
                             });
 
                             // Create comparison objects
                             allKeys.forEach((key) => {
                                 const versionFile = versionDetails.files.find(
-                                    (f: FileVersion) => f.relativeKey === key
+                                    (f: FileVersion) => storedVersionEntryKey(f.relativeKey) === key
                                 );
-                                const currentFile = files.find((f: any) => f.relativeKey === key);
+                                const currentFile = currentByKey.get(key);
 
                                 let status: "added" | "removed" | "modified" | "unchanged" =
                                     "unchanged";
@@ -475,10 +506,10 @@ const AssetVersionComparison: React.FC<ComparisonProps> = ({
             return;
         }
 
-        navigate(`/databases/${databaseId}/assets/${assetId}/file`, {
+        navigate(`/databases/${databaseId}/assets/${encodeURIComponent(assetId)}/file`, {
             state: {
                 filename: file.relativeKey.split("/").pop() || file.relativeKey,
-                key: file.relativeKey,
+                key: versionFilePath(file.relativeKey),
                 isDirectory: false,
                 versionId: file.versionId,
                 size: file.size,
@@ -1329,10 +1360,10 @@ export const EnhancedAssetVersionComparison: React.FC<EnhancedComparisonProps> =
             return;
         }
 
-        navigate(`/databases/${databaseId}/assets/${assetId}/file`, {
+        navigate(`/databases/${databaseId}/assets/${encodeURIComponent(String(assetId))}/file`, {
             state: {
                 filename: file.relativeKey.split("/").pop() || file.relativeKey,
-                key: file.relativeKey,
+                key: versionFilePath(file.relativeKey),
                 isDirectory: false,
                 versionId: file.versionId,
                 size: file.size,

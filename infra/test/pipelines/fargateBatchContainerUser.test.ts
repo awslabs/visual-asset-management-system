@@ -14,9 +14,9 @@
  * green. Removing the override is what makes every one of those Dockerfiles take effect, and the
  * assertion below is what stops it coming back.
  *
- * The construct is shared by seven job definitions — conversion/coordinateTransform,
- * genAi/metadata3dLabeling (whose image declares no `USER`, so it keeps running as root either way),
- * genAi/videoSopBom, genAi/cadStepAgent (its Fargate runtime), preview/3dThumbnail, and both
+ * The construct is shared by seven job definitions — conversion/coordinateTransform, the system GenAI
+ * metadata render job (preview/3dThumbnail/container/Dockerfile, the image the thumbnail pipeline also
+ * runs), genAi/videoSopBom, genAi/cadStepAgent (its Fargate runtime), preview/3dThumbnail, and both
  * preview/pcPotreeViewer images — so the assertion is written over all of them rather than over a
  * named subset.
  *
@@ -65,7 +65,8 @@ function fargatePipelines(c: any) {
     c.app.useGlobalVpc.addVpcEndpoints = true;
     for (const flag of [
         "useConversionCoordinateTransform",
-        "useGenAiMetadata3dLabeling",
+        "useCogConversion",
+        "useSystemGenAiMetadata",
         "usePreview3dThumbnail",
         "usePreviewPcPotreeViewer",
         "useGenAiVideoSopBom",
@@ -78,6 +79,10 @@ function fargatePipelines(c: any) {
             }
         }
     }
+    // The system GenAI metadata pipeline builds its Fargate render job on the sub-flag only, and its
+    // vector search dependant requires the registration the loop just disarmed.
+    c.app.pipelines.useSystemGenAiMetadata.useFargateRenderer = true;
+    c.app.vectorSearch.enabled = false;
     // Its AgentCore runtime runs no Batch job, so the default runtime would add nothing here.
     c.app.pipelines.useGenAiCadStepAgent.runtime = "fargate";
 }
@@ -101,10 +106,10 @@ describe("Fargate Batch container user", () => {
     });
 
     test("[control] Fargate job definitions ARE emitted in this synth", () => {
-        // All six pipelines ship disabled, so the absence assertion below is otherwise satisfied by a
-        // template that emitted nothing to inspect. Seven are expected: coordinate transform, metadata
-        // labeling, the 3D thumbnail, the video SOP/BOM job, the CAD STEP agent, and PDAL plus Potree
-        // from the point-cloud viewer.
+        // Every Fargate arm ships disabled, so the absence assertion below is otherwise satisfied by a
+        // template that emitted nothing to inspect. Seven are expected: coordinate transform, the system
+        // GenAI metadata render job, the 3D thumbnail, the video SOP/BOM job, the CAD STEP agent, and PDAL
+        // plus Potree from the point-cloud viewer.
         expect(fargateJobDefinitions(synth).length).toBeGreaterThanOrEqual(7);
     });
 
@@ -196,18 +201,26 @@ describe.each(GPU_DOCKERFILES)("GPU image $label runs as non-root (issue #327)",
         .map((l, i) => ({ i, m: /^USER\s+(\S+)/.exec(l.trim()) }))
         .filter((x) => x.m !== null);
 
-    it("declares exactly one USER, set to 10000:10000", () => {
+    // The last USER is the one the container runs as. An image whose base runs as its own non-root
+    // user (the Isaac Lab 3.0 image runs as ubuntu, uid 1000) needs a `USER root` ahead of its build
+    // steps (useradd, chown); any USER before the last one may only be that.
+    const finalUser = userLines[userLines.length - 1];
+
+    it("declares a final USER set to 10000:10000, with only `USER root` ahead of it", () => {
         // Numeric uid:gid, not a name: a runtime runAsNonRoot check verifies it without reading the
         // image's /etc/passwd, and the EFS ownership (userdata chown / access point) is on 10000:10000.
-        expect(userLines.length).toBe(1);
-        expect(userLines[0].m![1]).toBe("10000:10000");
+        expect(userLines.length).toBeGreaterThanOrEqual(1);
+        expect(finalUser.m![1]).toBe("10000:10000");
+        for (const earlier of userLines.slice(0, -1)) {
+            expect(earlier.m![1]).toBe("root");
+        }
     });
 
     it("switches to that USER after the last COPY", () => {
         // A USER ahead of the last COPY leaves the copied application root-owned; several of these
         // images regressed exactly that way (USER before the build steps) and could not even build.
         const lastCopyAt = lines.reduce((acc, l, i) => (/^COPY\s/.test(l.trim()) ? i : acc), -1);
-        expect(userLines[0].i).toBeGreaterThan(lastCopyAt);
+        expect(finalUser.i).toBeGreaterThan(lastCopyAt);
     });
 });
 

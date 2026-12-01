@@ -105,10 +105,18 @@ All plugin behavior is defined in `viewerConfig.json`:
 ### 1. ImageViewerPlugin
 
 -   **ID**: `image-viewer`
--   **Extensions**: `.png`, `.jpg`, `.jpeg`, `.svg`, `.gif`
+-   **Extensions**: `.png`, `.jpg`, `.jpeg`, `.svg`, `.gif`, `.webp`, `.bmp`
 -   **Features**: Image display fitted to the viewer panel
 -   **Multi-file**: No
 -   **Dependencies**: None
+
+### 1b. RasterImageViewerPlugin
+
+-   **ID**: `tiff-tga-viewer`
+-   **Extensions**: `.tga`, `.tif`, `.tiff`
+-   **Features**: Decodes in the browser with `utif2` (TIFF) and `tga-js` (TGA), pure JavaScript drawn to a canvas, so no CSP change and no `ALLOWUNSAFEEVAL`. Multi-page TIFF page picker; 16-bit, floating-point and CMYK data converted for display. `customParameters.maxDecodeBytes` (default 268435456) and `maxDecodePixels` (default 100000000) are checked from the file size and the header before decoding; above a cap or on a decode failure the file's generated preview (`fileInfo.previewFile`) is shown with a notice, else a message. Decoding runs in a same-origin module worker (`rasterWorker.ts`; the base `worker-src 'self'` covers it, so no CSP change) behind `rasterSession.ts`, which decodes on the page with the same engine and caps when the worker cannot be created, its script cannot be loaded or it does not start in 15 s (module workers: Chrome/Edge 80, Firefox 114, Safari 15). The TIFF Orientation tag is applied. BigTIFF, separate-colour-plane TIFF and old-style JPEG TIFF are not decoded
+-   **Multi-file**: No
+-   **Dependencies**: `utif2`, `tga-js`, `pako` (loaded inside the worker; `RasterImageDependencyManager` loads them on the page for the fallback). Receives the single selected file as `fileInfo`
 
 ### 2. Online3dViewerPlugin
 
@@ -188,7 +196,7 @@ All plugin behavior is defined in `viewerConfig.json`:
 ### 10. TextViewerPlugin
 
 -   **ID**: `text-viewer`
--   **Extensions**: `.txt`, `.json`, `.xml`, `.html`, `.htm`, `.yaml`, `.yml`, `.toml`, `.ini`, `.ipynb`, `.inf`, `.cfg`, `.md`, `.sh`, `.csv`, `.py`, `.log`, `.js`, `.ts`, `.sql`, `.ps1`, and files with no extension (`(none)`: `README`, `LICENSE`, `.gitignore`)
+-   **Extensions**: `.txt`, `.json`, `.xml`, `.html`, `.htm`, `.yaml`, `.yml`, `.toml`, `.ini`, `.ipynb`, `.inf`, `.cfg`, `.md`, `.sh`, `.csv`, `.py`, `.log`, `.js`, `.ts`, `.sql`, `.ps1`, `.mdl` (NVIDIA MDL material files), and files with no extension (`(none)`: `README`, `LICENSE`, `.gitignore`)
 -   **Features**: View and syntax highlight text-based files with advanced formatting options. Reads the first 8 KiB through `core/textContent.ts` and shows a notice instead of binary content or an unsupported encoding; decodes UTF-16 with a byte-order mark
 -   **Multi-file**: No
 -   **Dependencies**: `react-syntax-highlighter`
@@ -336,6 +344,19 @@ All plugin behavior is defined in `viewerConfig.json`:
     -   `basePath`: Path of the hosted app page (default: `/viewers/robotics/index.html`)
     -   `maxWholeFileBytes`: Size limit for the files downloaded whole (`.db3`, `.ulg`, `.ulog`), applied to the selection's total (default: `1073741824`, 1 GiB)
 -   **Note**: The presigned URLs reach the app only in the iframe's URL fragment (`roboticsDeepLink.ts`), the reference for `CLAUDE.md` → "A Framed Viewer Must Not Receive a Signed URL in the Query String".
+
+### 22. CogMapViewerPlugin (GeoTIFF Map Viewer)
+
+-   **ID**: `geotiff-map-viewer`
+-   **Extensions**: `.tif`, `.tiff`
+-   **Features**: Georeferenced rasters on the Location Service basemap. A Cloud Optimized GeoTIFF in EPSG:3857 streams as map tiles (`@geomatico/maplibre-cog-protocol`, ranged reads of a presigned URL); a small file in another bundled coordinate system is placed approximately on four corners (geotiff.js, proj4). Layer list with opacity, order, zoom and remove, shared with the Search map's **Show raster** action (`src/common/cogRaster/`).
+-   **Multi-file**: Yes, up to 8 rasters at once, each under its own asset
+-   **Dependencies**: `@geomatico/maplibre-cog-protocol`, `geotiff`, `proj4` (lazy chunks)
+-   **Priority**: 2
+-   **Category**: data
+-   **Feature restriction**: `LOCATIONSERVICES`
+-   **Limits**: placed path up to 128 MiB, 100 km across, 100 Mpx / 256 MiB decoded (`rasterEligibility.ts`)
+-   **Note**: Only EPSG:3857 COGs take the tile path; the tile library does not reproject. See `CLAUDE.md` for the eligibility rules.
 
 ## 🚀 Usage
 
@@ -929,6 +950,9 @@ const MyViewerComponent: React.FC<ViewerPluginProps> = (props) => {
 | `requiresPreprocessing`      | boolean           | ❌       | Needs preprocessing              |
 | `isPreviewViewer`            | boolean           | ❌       | Is preview viewer                |
 | `featuresEnabledRestriction` | string[]          | ❌       | Required feature flags           |
+| `customParameters`           | object            | ❌       | Passed to the viewer as a prop   |
+| `enabled`                    | boolean           | ❌       | `false` removes the viewer       |
+| `compareMode`                | object            | ❌       | Compare-mode capability (below)  |
 
 ### ViewerPluginProps Interface
 
@@ -939,15 +963,20 @@ interface ViewerPluginProps {
     assetKey?: string; // Single file key
     multiFileKeys?: string[]; // Multiple file keys
     multiFiles?: FileInfo[]; // Owning asset and database of each file in multiFileKeys
+    fileInfo?: FileInfo; // The one file of a single-file selection: size and generated preview key
     versionId?: string; // File version
     assetVersionId?: string; // Asset version to read files from
     viewerMode: string; // Display mode ("collapse", "wide", "fullscreen")
     onViewerModeChange: (mode: string) => void;
     onDeletePreview?: () => void;
-    isPreviewFile?: boolean; // Is this a preview file
+    isPreviewFile?: boolean; // Is this a preview file (its entry carries no versionId: a preview is its own S3 object)
     customParameters?: Record<string, any>; // The entry's customParameters from viewerConfig.json
+    compareMode?: boolean; // Rendered in compare mode: read compareFiles instead of the single-file props
+    compareFiles?: FileInfo[]; // Compare mode only: ordered entries, index 0 is the base ("left") side
 }
 ```
+
+`compareMode` in the plugin configuration (`CompareModeConfig` in `core/types.ts`) offers the viewer in compare mode: `enabled`, `minFiles` and `maxFiles` (the number of entries it compares), `allowSameFileDifferentVersions`, `allowDifferentFiles`, `allowCrossAsset` (entries from different assets, each fetched and authorized under its own asset) and `compareOnly` (never offered for visualizing). A viewer without the block is never offered in compare mode. See `documentation/docusaurus-site/docs/developer/viewer-plugins.md` for the full contract.
 
 ## 🔄 Migration from Old System
 
