@@ -3641,8 +3641,8 @@ def _config_limit(value) -> Optional[int]:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description='VAMS v2.6 to v2.7 data migration (asset location folder keys, file version history backfill, '
-                    'orphaned trigger cleanup, '
+        description='VAMS v2.6 to v2.7 data migration (asset location folder keys, asset location file to folder, '
+                    'file version history backfill, orphaned trigger cleanup, bucket registration layouts, '
                     'bucket read constraints, vector index backfill, system-pipeline retirement report, comment '
                     'and subscription keys, asset location index backfill). '
                     'Dry run by default.',
@@ -3670,6 +3670,10 @@ Examples:
 
   # Delete orphaned trigger rows only
   python v2.6_to_v2.7_migration.py --config v2.6_to_v2.7_migration_config.json --execute --steps orphanedTriggers
+
+  # Report each asset bucket registration's layout and record {assetId} where none is stored
+  python v2.6_to_v2.7_migration.py --config v2.6_to_v2.7_migration_config.json --execute \\
+      --steps bucketRegistrationLayouts
 
   # Give roles allowed the bucket routes the bucket read the shipped templates carry (writes constraints)
   python v2.6_to_v2.7_migration.py --config v2.6_to_v2.7_migration_config.json --execute --steps bucketReadConstraints
@@ -3756,6 +3760,15 @@ Notes:
     'ambiguous': name their database in comment_subscription_resolution_file and run the step again. A
     repeat copies only what earlier runs left ('alreadyCopied' for the rest), so it never brings back a
     deleted comment, an unsubscribed user or a deleted subscription.
+  - bucketRegistrationLayouts reads the S3 asset buckets table (one paged Scan) and reports every asset bucket
+    registration, retired and run-time rows included, with its stored layout (assetLayout). A real run records
+    {assetId}, the layout of every registration before 2.7.0, on each row that stores none (one UpdateItem,
+    conditional on the attribute still being absent) and changes nothing else; no file moves. The v2.7
+    deployment records the same layout on the rows of the registrations its configuration lists, so this is a
+    check, not a required action. One line per registration goes to
+    bucketRegistrationLayouts-<mode>-report-<UTC time>.jsonl in bucket_registration_layouts_output_dir; a
+    repeat records nothing. It runs after orphanedTriggers under --steps all and does not wait for the
+    location steps.
   - bucketReadConstraints reads the api and bucket constraints (two Query calls on the constraints table's
     ObjectTypeIndex) and the database ids (one Scan of the database table) and, for each role whose own
     constraints allow GET /buckets, POST /database or PUT /database/<id> for a database it holds, and that
@@ -3912,11 +3925,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     # resolve identical parameter paths, and nothing else in this script would reveal which account
     # it had reached.
     #
-    # The gate covers every step that deletes, bills or rewrites rows: orphanedTriggers deletes rows,
-    # a real vectorBackfill launches one Bedrock-billed execution per file whether or not it clears the
-    # stored vectors first, assetLocationIndex writes every asset row, bucketReadConstraints writes
-    # constraints and bucketRegistrationLayouts writes bucket registration rows. systemPipelineRetirement only
-    # reads.
+    # The gate covers every step that deletes, bills or rewrites rows: commentSubscriptionKeys writes comment
+    # and subscription rows, assetLocationFolderKeys and assetLocationFileToFolder change asset rows (a move
+    # copies files), fileVersionHistoryBackfill writes file version history rows, orphanedTriggers deletes
+    # rows, bucketRegistrationLayouts writes bucket registration rows, bucketReadConstraints writes
+    # constraints, a real vectorBackfill or metadataBackfill launches one Bedrock-billed execution per file
+    # (vectorBackfill whether or not it clears the stored vectors first) and assetLocationIndex writes every
+    # asset row. systemPipelineRetirement only reads.
     clears_vectors = backfills_vectors and clear_vectors
     if not confirm_migration_target(
         profile=profile,
