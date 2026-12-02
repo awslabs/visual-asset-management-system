@@ -33,10 +33,12 @@ from common.s3MetadataKeys import folder_marker_metadata
 from common.assetLocations import (
     LocationTooDeepError,
     derive_location,
+    layout_fields,
     find_conflicts,
     index_ready,
     location_attributes,
     locations_share_key,
+    names_database,
     normalize_base_prefix,
 )
 from common.s3PathPatterns import AUXILIARY_PREPARED_DOWNLOADS_PREFIX, RESERVED_S3_PREFIX_FOLDERS
@@ -148,6 +150,7 @@ def get_default_bucket_details(databaseId):
             # The registration's bucket-sync created-events queue, written by the deploy (absent on
             # rows from earlier releases).
             'syncCreatedQueueUrl': bucket.get('syncCreatedQueueUrl'),
+            **layout_fields(bucket),
             **bucket_region_fields(bucket)
         }
     except Exception as e:
@@ -398,6 +401,23 @@ FILE_EXISTING_KEY_MESSAGE = ("The specified bucketExistingKey names a file. It m
                              "in /) that holds the asset's files.")
 RESERVED_ASSET_ID_MESSAGE = ("The specified assetId is the name of a folder VAMS reserves for system use. "
                              "Choose another asset ID.")
+DATABASE_FOLDER_EXISTING_KEY_MESSAGE = ("The specified bucketExistingKey must name a folder inside this database's "
+                                        "own folder (the folder named after the database ID) in the database "
+                                        "default S3 bucket location.")
+
+
+def existing_key_in_database_folder(s3_key, base_prefix, database_id):
+    """Whether a resolved bucketExistingKey names a folder strictly inside `{base prefix}{databaseId}/`, the folder a
+    `{databaseId}/{assetId}` registration keeps the database's assets in (#1979).
+
+    The key is read as the folder it names: its leading slashes are dropped, as normalize_location_key drops them,
+    and a trailing `/` is added. The comparison is exact, as S3 keys are. The database folder itself, a folder of
+    only empty segments directly in it, and every key outside it are not inside."""
+    folder = normalize_location_key(s3_key)
+    if not folder.endswith('/'):
+        folder += '/'
+    database_folder = f"{normalize_base_prefix(base_prefix)}{database_id}/"
+    return folder.startswith(database_folder) and folder[len(database_folder):].strip('/') != ''
 
 
 def is_reserved_asset_id(asset_id):
@@ -926,6 +946,16 @@ def create_asset(request_model: CreateAssetRequestModel, claims_and_roles, s3Ext
                 f"{error_msg}: resolved {s3_key} equals base prefix root "
                 f"{normalize_base_prefix(s3_bucket_prefix)!r}")
             raise VAMSGeneralErrorResponse(error_msg)
+
+        # On a `{databaseId}/{assetId}` registration the key names a folder inside the caller's database folder,
+        # `{prefix}{databaseId}/`, never that folder itself, as the registration root is refused above (#1979).
+        # Checked here, before the S3 reads and the ownership checks below, with one message. Bucket sync's own
+        # create (s3ExternalGenerated) places an asset of the fallback database at a folder that names a database
+        # that does not exist, and is not checked here.
+        if (names_database(bucketDetails) and not s3ExternalGenerated
+                and not existing_key_in_database_folder(s3_key, s3_bucket_prefix, databaseId)):
+            logger.error(f"bucketExistingKey {s3_key} is not inside the folder of database {databaseId}")
+            raise VAMSGeneralErrorResponse(DATABASE_FOLDER_EXISTING_KEY_MESSAGE)
 
         # A key inside a VAMS system folder holds system data, never an asset's files. Refused before any
         # S3 read, with a message that names no other record.
