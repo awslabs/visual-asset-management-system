@@ -146,7 +146,8 @@ def test_a_shadowed_input_of_another_asset_is_still_refused(s3):
     job, _ = _job(s3, entries)
     with pytest.raises(runner.ArchiveFailure) as e:
         job.run()
-    assert e.value.refusal and "one asset" in e.value.reason
+    assert e.value.refusal and "outside the run's asset" in e.value.reason
+    assert s3.completed == {}
 
 
 def test_a_shadowed_relative_path_cannot_leave_the_asset(s3):
@@ -163,3 +164,44 @@ def test_a_run_with_only_new_output_files_is_refused(s3):
     with pytest.raises(runner.ArchiveFailure) as e:
         job.run()
     assert e.value.refusal and e.value.reason == "The run has no input files from the asset"
+
+
+# ---- input validation: an entry names the run's asset and database ------------------------------------
+def test_a_manifest_of_only_another_assets_entries_is_refused(s3):
+    s3.add("xother/model.glb", b"OTHER", content_type="model/gltf-binary")
+    entry = _entry("/model.glb", ASSETS, "xother/model.glb", asset_id="xother", root="xother/")
+    job, _ = _job(s3, [entry])
+    with pytest.raises(runner.ArchiveFailure) as e:
+        job.run()
+    assert e.value.refusal and "outside the run's asset" in e.value.reason
+    assert s3.completed == {}
+
+
+def test_a_shadowed_entry_of_another_asset_alone_is_refused(s3):
+    s3.add("xother/model.glb", b"OTHER", content_type="model/gltf-binary")
+    s3.add(OUT_KEY + "model.glb", b"STEP-OUTPUT", bucket=RUN_BUCKET)
+    entry = _entry("/model.glb", RUN_BUCKET, OUT_KEY + "model.glb", version="v", asset_id="xother",
+                   root="xother/", root_bucket=ASSETS)
+    job, _ = _job(s3, [entry])
+    with pytest.raises(runner.ArchiveFailure) as e:
+        job.run()
+    assert e.value.refusal and "outside the run's asset" in e.value.reason
+    assert s3.completed == {}
+
+
+def test_an_entry_of_another_database_is_refused(s3):
+    entry = _entry("/model.glb", ASSETS, "xasset1/model.glb", root="xasset1/")
+    entry["databaseId"] = "other-db"
+    job, _ = _job(s3, [entry])
+    with pytest.raises(runner.ArchiveFailure) as e:
+        job.run()
+    assert e.value.refusal and "outside the run's asset" in e.value.reason
+
+
+def test_an_entry_without_asset_or_database_names_keeps_its_path_checks(s3):
+    """A manifest of an earlier build names neither: the root and key checks decide, as before."""
+    entry = _entry("/model.glb", ASSETS, "xasset1/model.glb", root="xasset1/")
+    entry.pop("assetId")
+    entry.pop("databaseId")
+    job, _ = _job(s3, [entry])
+    assert _members(s3, job.run()) == {"model.glb": b"ORIGINAL"}

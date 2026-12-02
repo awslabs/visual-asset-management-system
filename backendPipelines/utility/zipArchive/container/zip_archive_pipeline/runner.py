@@ -530,8 +530,14 @@ class Job:
         client = self.clients.for_bucket(location["bucket"])
         manifest = json.loads(client.get_object(Bucket=location["bucket"], Key=location["key"])["Body"].read())
         asset_id = spec.get("assetId", "")
+        database_id = spec.get("databaseId", "")
         bucket, base_key, inputs, exclude, left_out = None, None, [], set(), []
         for entry in manifest.get("inputFiles") or []:
+            # An entry that names an asset or database other than the run's is not read, whichever root it carries
+            for field, expected in (("assetId", asset_id), ("databaseId", database_id)):
+                named = entry.get(field)
+                if expected and isinstance(named, str) and named and named != expected:
+                    raise Refusal("An input file is outside the run's asset")
             # Locations of other assets nested in a folder input: their keys are those assets' files
             exclude.update(loc for loc in entry.get("excludeLocations") or [] if isinstance(loc, str) and loc)
             key = entry.get("key", "")
