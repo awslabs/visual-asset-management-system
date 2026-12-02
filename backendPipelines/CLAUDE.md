@@ -1168,6 +1168,14 @@ inference. Audit a new copy against these.
     not the session's reports a miss. Each backend names its session explicitly rather than taking the
     library default, so the file fetched is the file read.
 
+    **The start-up sweep of a shared cache removes only files older than any live job (#1689).** Every
+    NVIDIA `entrypoint.sh` (Cosmos 3, Predict v1 and v2.5, Reason, Transfer, GR00T, and Image to 3D, whose
+    sweep it copies) deletes `*.incomplete`, `*.lock` and xet files only when they are older than
+    `HF_CACHE_STALE_MINUTES`, which the job definition sets from the Batch attempt duration plus an hour
+    (`infra/lib/nestedStacks/pipelines/genAi/nvidia/hfCacheStale.ts`); without a whole number of minutes it
+    removes nothing. An unconditional delete made a job that started during another job's download delete
+    that job's partial files. `nvidia/tests/test_entrypoint_cache_sweep.py` runs each entrypoint's sweep.
+
 2.  **Ask whether THIS RUN's weights are cached, not whether ANY are, and stop at the first file.**
     `matches = list(hub_dir.rglob(f"*{ext}"))` walks the whole tree once per extension and builds a list
     of every match only to test it for emptiness -- over a network filesystem, before any GPU work.
