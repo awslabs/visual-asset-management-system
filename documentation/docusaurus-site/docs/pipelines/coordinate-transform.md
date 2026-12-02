@@ -94,19 +94,19 @@ The pipeline accepts transform parameters that control the coordinate reprojecti
 
 ### Parameter Reference
 
-| Parameter              | Type    | Required | Default | Description                                                         |
-| :--------------------- | :------ | :------- | :------ | :------------------------------------------------------------------ |
-| `sourceCrs`            | string  | Yes      | --      | Source coordinate reference system (EPSG code, WKT, or PROJ string) |
-| `targetCrs`            | string  | Yes      | --      | Target coordinate reference system (EPSG code, WKT, or PROJ string) |
-| `outputFormats`        | array   | No       | `[laz]` | Output format(s): `laz`, `las`, `e57`, `ply`                        |
-| `sourceScaleFactor`    | number  | No       | `1.0`   | Scale factor for source grid                                        |
-| `targetScaleFactor`    | number  | No       | `1.0`   | Scale factor for target grid                                        |
-| `applyScaleCorrection` | boolean | No       | `true`  | Whether to apply scale factor correction during transformation      |
-| `combinedScaleFactor`  | number  | No       | --      | Override: apply a single combined scale factor directly             |
-| `chunkSize`            | number  | No       | 1000000 | Points transformed and written at a time -- see the note on memory  |
-| `enforceSourceCrs`     | boolean | No       | `true`  | Fail validation when the file records no CRS of its own             |
-| `onMismatch`           | string  | No       | `warn`  | Action on a failed CRS validation: `error`, `warn`, or `skip`       |
-| `compressLaz`          | boolean | No       | `true`  | Whether LAZ output is compressed; must agree with `outputFormats`   |
+| Parameter              | Type    | Required | Default | Description                                                                                    |
+| :--------------------- | :------ | :------- | :------ | :--------------------------------------------------------------------------------------------- |
+| `sourceCrs`            | string  | Yes      | --      | Source coordinate reference system (EPSG code, WKT, or PROJ string)                            |
+| `targetCrs`            | string  | Yes      | --      | Target coordinate reference system (EPSG code, WKT, or PROJ string)                            |
+| `outputFormats`        | array   | No       | `[laz]` | Output format(s): `laz`, `las`, `e57`, `ply`                                                   |
+| `sourceScaleFactor`    | number  | No       | `1.0`   | Scale factor for source grid                                                                   |
+| `targetScaleFactor`    | number  | No       | `1.0`   | Scale factor for target grid                                                                   |
+| `applyScaleCorrection` | boolean | No       | `true`  | Whether to apply scale factor correction during transformation                                 |
+| `combinedScaleFactor`  | number  | No       | --      | Override: apply a single combined scale factor directly                                        |
+| `chunkSize`            | number  | No       | 1000000 | Points transformed and written at a time -- see the note on memory                             |
+| `enforceSourceCrs`     | boolean | No       | `true`  | Fail validation when the file records no CRS of its own                                        |
+| `onMismatch`           | string  | No       | `warn`  | Action on a failed CRS validation: `error`, `warn`, or `skip`                                  |
+| `compressLaz`          | boolean | No       | `true`  | Whether LAZ output is compressed; must agree with `outputFormats`                              |
 | `colorDepth`           | string  | No       | `auto`  | Bit depth of a LAS or LAZ file's colour values: `auto`, `8`, or `16` -- see the note on colour |
 
 :::note[What `chunkSize` bounds, and what it does not]
