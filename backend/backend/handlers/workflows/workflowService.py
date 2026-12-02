@@ -82,6 +82,7 @@ try:
     workflow_table_name = get_table_name(ResourceKeys.WORKFLOW_STORAGE_TABLE_V2)
     triggers_table_name = get_table_name(ResourceKeys.WORKFLOW_TRIGGERS_STORAGE_TABLE)
     pipeline_table_name = get_table_name(ResourceKeys.PIPELINE_STORAGE_TABLE_V2)
+    templates_table_name = get_table_name(ResourceKeys.PIPELINE_TEMPLATES_STORAGE_TABLE)
     workflow_execution_table_name = get_table_name(ResourceKeys.WORKFLOW_EXECUTIONS_STORAGE_TABLE_V2)
 except Exception as e:
     logger.exception("Failed resolving resource names")
@@ -147,6 +148,10 @@ def _triggers_table():
 
 def _pipeline_table():
     return dynamodb.Table(pipeline_table_name)
+
+
+def _templates_table():
+    return dynamodb.Table(templates_table_name)
 
 
 def _execution_count(database_id, workflow_id):
@@ -269,6 +274,43 @@ def _resolve_referenced_pipelines(workflow_database_id, specified_pipelines, cla
 
         records.append((ref, record))
     return None, records
+
+
+def _template_exists(pipeline_database_id, pipeline_id, template_id):
+    return bool(_templates_table().get_item(
+        Key={"pipelineDatabaseId:pipelineId": pr.pipeline_composite_key(pipeline_database_id, pipeline_id),
+             "templateId": template_id}).get("Item"))
+
+
+def _check_default_templates(ref_records, stored_refs=None):
+    """Check each step's `defaultTemplateId` against the pipeline's templates (#1411).
+
+    Returns (error_response_or_None, warnings). A reference that is new or changed in this save and
+    names a template its pipeline does not have is refused with a 400. The caller already passed Tier-2
+    GET on the pipeline (_resolve_referenced_pipelines), so naming the template id discloses nothing
+    beyond what the pipeline's template list shows. A reference that is unchanged from the stored
+    workflow and has since gone stale (the template was deleted) is a warning only, so a rename or an
+    unrelated edit still saves, as for an archived pipeline."""
+    unchanged = {(ref.get("pipelineDatabaseId", ""), ref.get("pipelineId", ""), ref.get("defaultTemplateId") or "")
+                 for ref in (stored_refs or [])}
+    warnings = []
+    for ref, rec in ref_records:
+        template_id = ref.defaultTemplateId or ""
+        if not template_id:
+            continue
+        pipeline_db = rec.get("databaseId", "")
+        pipeline_id = rec.get("pipelineId", "")
+        if _template_exists(pipeline_db, pipeline_id, template_id):
+            continue
+        message = f"template '{template_id}' was not found for pipeline '{pipeline_db}:{pipeline_id}'."
+        if (pipeline_db, pipeline_id, template_id) in unchanged:
+            logger.info(f"Stored default template {template_id} of {pipeline_db}:{pipeline_id} no longer exists")
+            warnings.append(f"The default {message}")
+            continue
+        logger.info(f"Workflow save names unknown default template {template_id} for "
+                    f"{pipeline_db}:{pipeline_id}")
+        return validation_error(body={"message": f"The default {message}"}), warnings
+    return None, warnings
 
 
 #######################
@@ -857,6 +899,9 @@ def create_workflow(database_id, request, username, claims_and_roles, event=None
         database_id, request.specifiedPipelines, claims_and_roles)
     if err:
         return err
+    err, template_warnings = _check_default_templates(ref_records)
+    if err:
+        return err
 
     record = dict(provisional)
     record["specifiedPipelines"] = [
@@ -870,6 +915,7 @@ def create_workflow(database_id, request, username, claims_and_roles, event=None
     errors, warnings = _save_validation(system_config, pipeline_records)
     if errors:
         return validation_error(body={"message": {"saveErrors": errors}})
+    warnings = list(warnings) + template_warnings
 
     # Generate + deploy the state machine from the referenced pipelines. The returned job names are
     # the ASL's uuid-prefixed per-pipeline output-path job names; persist them on the record so the
@@ -929,6 +975,10 @@ def update_workflow(database_id, workflow_id, request, username, claims_and_role
             database_id, request.specifiedPipelines, claims_and_roles)
         if err:
             return err
+        err, template_warnings = _check_default_templates(
+            ref_records, stored_deployment.get("specifiedPipelines"))
+        if err:
+            return err
         updates["specifiedPipelines"] = [
             wr.build_specified_pipeline_ref(rec.get("databaseId", ""), rec.get("pipelineId", ""),
                                             ref.jobName or "", ref.defaultTemplateId or "")
@@ -977,6 +1027,8 @@ def update_workflow(database_id, workflow_id, request, username, claims_and_role
         if ref_records is not None:
             return validation_error(body={"message": {"saveErrors": errors}})
         warnings = list(warnings) + errors
+    if ref_records is not None:
+        warnings = list(warnings) + template_warnings
 
     # Regenerate the state machine when the pipeline set changed. Persist the refreshed jobNames on
     # the record so the execute handler's output-path reconstruction stays in parity (the per-ref

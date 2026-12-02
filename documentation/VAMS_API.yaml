@@ -17904,6 +17904,11 @@ components:
                 dateModified:
                     type: string
                     description: "ISO-8601 last-modified timestamp."
+                warnings:
+                    type: array
+                    description: "Set and replace responses only, and only when present: one notice for each default template whose headless check was skipped because the default bucket could not be resolved. The trigger was saved."
+                    items:
+                        type: string
         setWorkflowTriggerRequest:
             type: object
             description: "Request body for setting or replacing a workflow trigger."

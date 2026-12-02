@@ -55,7 +55,8 @@ from models.workflows import (
 from common.workflows import workflowRecords as wr
 from common.workflows import pipelineRecords as pr
 from common.workflows import templateBodyStorage as tbs
-from common.workflows.defaultBucket import resolve_default_bucket, default_bucket_key
+from common.workflows.defaultBucket import (
+    DefaultBucketNotFoundError, resolve_default_bucket, default_bucket_key)
 from common.s3 import region_routing_s3_client
 from common.workflows.triggerTemplateValidation import (
     validate_trigger_default_templates,
@@ -151,7 +152,9 @@ def _load_template_tag_schema_fields(pipeline_database_id, pipeline_id, template
 
     Best-effort: returns None on any read/parse failure so the headless-template validation can never
     turn a trigger save (including the trusted deploy-time built-in registration) into a 500 — a
-    load failure simply skips the check for that template."""
+    load failure simply skips the check for that template. The one exception is an unresolvable default
+    bucket (DefaultBucketNotFoundError), which is raised so set_trigger can tell the caller which
+    template's check was skipped (#1926)."""
     try:
         owner = pr.template_owner_key(pipeline_database_id, pipeline_id, template_id)
         rows = _tag_schema_table().query(
@@ -168,6 +171,8 @@ def _load_template_tag_schema_fields(pipeline_database_id, pipeline_id, template
             return json.loads(text) if text else []
         fields = row.get("fields") or ""
         return json.loads(fields) if fields else []
+    except DefaultBucketNotFoundError:
+        raise
     except Exception as e:
         logger.warning(
             f"Could not load tag schema for {pipeline_database_id}:{pipeline_id}:{template_id} "
@@ -486,8 +491,21 @@ def set_trigger(database_id, workflow_id, trigger_type, request, event=None,
     # user-supplied tags: reject the save if a chosen default template has a required tag with no
     # default value. (A trigger never REQUIRES a template — defaultTemplateIds is optional; this only
     # validates the templates it DID choose.)
+    skipped_checks = []
+
+    def _load_fields(pipeline_database_id, pipeline_id, template_id):
+        try:
+            return _load_template_tag_schema_fields(pipeline_database_id, pipeline_id, template_id)
+        except DefaultBucketNotFoundError as e:
+            # The template's body is in S3 and the default bucket cannot be resolved: the check cannot
+            # run. The save goes on (it must not become a 500) and says so in the response.
+            logger.warning(f"Headless-template check skipped for {pipeline_database_id}:{pipeline_id}:"
+                           f"{template_id}: default bucket not resolved: {e}")
+            skipped_checks.append(f"{pipeline_database_id}:{pipeline_id}:{template_id}")
+            return None
+
     template_errors = validate_trigger_default_templates(
-        request.defaultTemplateIds or {}, _load_template_tag_schema_fields)
+        request.defaultTemplateIds or {}, _load_fields)
     if template_errors:
         return validation_error(body={"message": {"triggerTemplateErrors": template_errors}})
 
@@ -560,7 +578,13 @@ def set_trigger(database_id, workflow_id, trigger_type, request, event=None,
         "enabled": bool(record.get("enabled")),
         "operation": "set",
     })
-    return success(body={"message": _row_to_response(record).dict()})
+    response_body = _row_to_response(record).dict()
+    if skipped_checks:
+        response_body["warnings"] = [
+            f"The headless check of template '{template}' was skipped because the default bucket could "
+            f"not be resolved. The trigger was saved; check that the template has no required tag "
+            f"without a default value." for template in skipped_checks]
+    return success(body={"message": response_body})
 
 
 def delete_trigger(database_id, workflow_id, trigger_type, event=None):

@@ -57,7 +57,8 @@ from common.assetLocations import (
     names_own_object, normalize_base_prefix, object_key_for_request, relative_path_in,
 )
 from common.fileAttribution import nested_locations_for_asset_type, nested_locations_of_asset
-from common.workflows.defaultBucket import DefaultBucketNotFoundError, resolve_default_bucket
+from common.workflows.defaultBucket import (
+    DEFAULT_BUCKET_UNRESOLVED_MESSAGE, DefaultBucketNotFoundError, resolve_default_bucket)
 from handlers.authz import CasbinEnforcer
 from handlers.auth import request_to_claims
 from customLogging.logger import safeLogger
@@ -269,7 +270,7 @@ def external_upload_source(workflow_execution_id, asset_bucket, named_source_buc
             run_bucket = resolve_default_bucket(buckets_table)
         except DefaultBucketNotFoundError as e:
             logger.exception(f"The workflow run bucket could not be resolved: {e}")
-            raise VAMSGeneralErrorResponse("The workflow run bucket could not be resolved.")
+            raise VAMSGeneralErrorResponse(DEFAULT_BUCKET_UNRESOLVED_MESSAGE)
         source = asset_bucket if run_bucket.get('bucketId') == asset_bucket.get('bucketId') else run_bucket
     if named_source_bucket and named_source_bucket != source.get('bucketName'):
         logger.warning(f"An external completion named source bucket {named_source_bucket}; reading from "
