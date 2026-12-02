@@ -660,6 +660,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **NVIDIA pipelines report the error message of a failed run** — A failed Cosmos or GR00T run reports the error message of the failing step to the workflow, where it showed the start of a Lambda error document with its stack trace. (issue #1155)
 -   **Failed run errors no longer repeat the prefix or name a container path** — The 3D Preview Thumbnail, Coordinate Transform and Gaussian Splat Toolbox pipelines report a failed run's error once with the `Pipeline Failure:` prefix and the container's own cause, and their error messages name the file, not a path inside the container. (issue #1779)
 -   **Isaac Lab heartbeat timeout message** — The Isaac Lab Training pipeline's heartbeat timeout failure says the job sent no heartbeat within 45 minutes and may have waited for GPU capacity or crashed, and its documentation gives the 45-minute window. (issue #1305)
+-   **PlayCanvas viewer bundle names no build path** — The PlayCanvas Gaussian Splat Viewer bundle no longer contains the file path of the machine that built it, and the viewer build fails if a bundle does. (issue #1165)
 
 **Documentation:**
 

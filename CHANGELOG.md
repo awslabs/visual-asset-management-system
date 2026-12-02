@@ -827,6 +827,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Pipelines** A failed Cosmos or GR00T run reports the error message of the failing step to the workflow, where it showed the start of a Lambda error document with its stack trace. ([#1155](https://github.com/awslabs/visual-asset-management-system/issues/1155))
 -   **Pipelines** The 3D Preview Thumbnail, Coordinate Transform and Gaussian Splat Toolbox pipelines report a failed run's error once with the `Pipeline Failure:` prefix and the container's own cause, and their error messages name the file, not a path inside the container. ([#1779](https://github.com/awslabs/visual-asset-management-system/issues/1779))
 -   **Pipelines** The Isaac Lab Training pipeline's heartbeat timeout failure says the job sent no heartbeat within 45 minutes and may have waited for GPU capacity or crashed, and its documentation gives the 45-minute window. ([#1305](https://github.com/awslabs/visual-asset-management-system/issues/1305))
+-   **Web** The PlayCanvas Gaussian Splat Viewer bundle no longer contains the file path of the machine that built it, and the viewer build fails if a bundle does. ([#1165](https://github.com/awslabs/visual-asset-management-system/issues/1165))
 
 ### Chores
 
