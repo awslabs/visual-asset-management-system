@@ -693,7 +693,7 @@ VAMS provides two customization points for organizations to extend authenticatio
 
 The file `customAuthLoginProfile.py` controls how user profile information is updated when a user authenticates. Override the `customAuthProfileLoginWriteOverride()` function to customize profile data.
 
-**Default behavior:** Extracts the `email` claim from the JWT token and writes it to the user's VAMS profile. The login profile is updated via an authenticated POST call to `/api/auth/loginProfile/{userId}` from the web UI on each login.
+**Default behavior:** Extracts the `email` claim from the JWT token and writes it to the user's VAMS profile. The login profile is updated via an authenticated POST call to `/api/auth/loginProfile/{userId}` from the web UI on each login, and from `vamscli auth login` and `vamscli auth set-override` when the stored profile has no email (not for a VAMS API key).
 
 **Common customizations:**
 

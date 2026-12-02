@@ -12,7 +12,11 @@
  * authorized download route, and hands them to the three.js loaders through a `LoadingManager` URL modifier.
  *
  * Path rules (security):
- * - A name resolves relative to the directory of the file that names it, then is normalized.
+ * - A name resolves relative to the directory of the file that names it, within the asset: the
+ *   naming file's key is read as its path in the asset against the asset's stored location
+ *   (`src/common/assetPaths.ts`), never by an `{assetId}/` folder, so the root is the asset's own folder
+ *   wherever the registration puts it (#2087). The resolved file is requested by that path with its
+ *   leading "/".
  * - A name that climbs above the asset root, is absolute (`/x`, `C:\x`, `//host/x`) or carries a
  *   scheme (`http:`, `https:`, `file:`, `omniverse:`, ...) is never fetched. It is recorded as
  *   rejected and the loader receives a 1x1 transparent placeholder image instead.
@@ -23,6 +27,7 @@
  * is kept, and the remaining names are recorded so the viewer can say what was not loaded.
  */
 
+import { dependencyDownloadKey, pathInAsset } from "../../../../common/assetPaths";
 import { fetchPresignedFile, PresignedReadError } from "../../../core/presignedFetch";
 import { isApiRefusalError } from "../../../core/streamFailure";
 
@@ -105,6 +110,11 @@ export type NormalizedDependencyPath =
 export interface DependencyResolverContext {
     assetId: string;
     databaseId: string;
+    /**
+     * The asset's stored location key (`readAssetLocationKey`), the folder names resolve within. Without
+     * it a naming file's full key is read whole, as the download route reads it.
+     */
+    assetLocationKey?: string | null;
     /** Logical asset version every dependency is resolved from, when viewing a version. */
     assetVersionId?: string;
     /** Aborts in-flight downloads when the viewer closes. */
@@ -145,23 +155,21 @@ export function stripUsdAssetDelimiters(ref: string): string {
     return value.trim();
 }
 
-/** Path segments of a file key relative to the asset root, without a leading asset id segment. */
-function assetRelativeSegments(fileKey: string, assetId: string): string[] {
-    const segments = fileKey.split("/").filter((segment) => segment !== "");
-    if (segments.length > 0 && segments[0] === assetId) {
-        segments.shift();
-    }
-    return segments;
+/** Path segments of a file in its asset, read against the asset's location (`pathInAsset`). */
+function assetRelativeSegments(fileKey: string, assetLocationKey?: string | null): string[] {
+    return pathInAsset(fileKey, assetLocationKey)
+        .split("/")
+        .filter((segment) => segment !== "");
 }
 
 /**
- * Resolves a dependency name written in `baseFileKey` to a key relative to the asset root, or says
- * why it must not be fetched.
+ * Resolves a dependency name written in `baseFileKey` to a path in the asset (no leading "/"), or
+ * says why it must not be fetched. `assetLocationKey` is the asset's stored location.
  */
 export function normalizeDependencyPath(
     ref: string,
     baseFileKey: string,
-    assetId: string
+    assetLocationKey?: string | null
 ): NormalizedDependencyPath {
     const cleaned = stripUsdAssetDelimiters(ref).replace(/\\/g, "/");
     if (cleaned === "") {
@@ -187,7 +195,7 @@ export function normalizeDependencyPath(
         return { kind: "empty" };
     }
 
-    const resolved = assetRelativeSegments(baseFileKey, assetId);
+    const resolved = assetRelativeSegments(baseFileKey, assetLocationKey);
     resolved.pop(); // the referencing file's own name
 
     for (const segment of segments) {
@@ -267,7 +275,7 @@ export class AssetDependencyResolver {
 
     /** Normalizes `ref` as written in `baseFileKey` (see normalizeDependencyPath). */
     normalize(ref: string, baseFileKey: string): NormalizedDependencyPath {
-        return normalizeDependencyPath(ref, baseFileKey, this.context.assetId);
+        return normalizeDependencyPath(ref, baseFileKey, this.context.assetLocationKey);
     }
 
     /** Marks a file as visited; false when it already was, which breaks reference cycles. */
@@ -519,7 +527,7 @@ export class AssetDependencyResolver {
                 {
                     databaseId: this.context.databaseId,
                     assetId: this.context.assetId,
-                    key,
+                    key: dependencyDownloadKey(key, this.context.assetLocationKey),
                     assetVersionId: this.context.assetVersionId,
                     signal: this.context.signal,
                 },

@@ -468,7 +468,7 @@ Login flow:
 
 1. `CognitoAuthenticator.authenticate()` (handles MFA, new password challenges)
 2. Save auth profile via `ProfileManager`
-3. Call `/auth/loginProfile/{userId}` to get user profile
+3. `APIClient.call_login_profile`: `GET /auth/loginProfile/{userId}` validates the sign-in; when the stored profile has no email, the web application's `POST` follows with no body (the Cognito ID token, else the GET's credential; never for a `vams_` API key), so the API records the email from the token's claims. The CLI never sends an email of its own
 4. Call `/secure-config` for feature switches
 5. Store feature switches in profile config
 

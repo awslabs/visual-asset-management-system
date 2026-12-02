@@ -79,7 +79,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Dict, Iterable, Iterator, List, NamedTuple, Optional, Tuple
 
-from common.s3PathPatterns import PREVIEW_FILE_PATTERN
+from common.s3PathPatterns import PREVIEW_FILE_PATTERN, PREVIEW_PREFIX
 from customLogging.logger import safeLogger
 
 logger = safeLogger()
@@ -613,12 +613,91 @@ def normalize_base_prefix(base_assets_prefix: Optional[str]) -> str:
     return f"{trimmed}/" if trimmed else ''
 
 
-def derive_location(registration: Dict[str, Any], database_id: str, asset_id: str) -> str:
-    """The location of a new asset that names none: its folder under the registration's prefix.
+#######################
+# Registration layouts
+#######################
 
-    Today the layout is `{baseAssetsPrefix}{assetId}/` for every registration; the database id
-    is not part of the key."""
-    return normalize_base_prefix((registration or {}).get('baseAssetsPrefix')) + asset_id + '/'
+# The folder layouts of new assets under a registration's `baseAssetsPrefix`, stored on the registration row
+# (`assetLayout`) by the deploy-time table populator. A row without one is a registration from an earlier
+# version, whose layout is the asset id alone, whatever the configuration's default. The layout only derives
+# the location of a new asset and attributes a key no stored location holds; the location index stays the
+# only authority on which asset owns a key, so changing a layout moves no file.
+ASSET_LAYOUT_FIELD = 'assetLayout'
+ASSET_LAYOUT_ASSET_ID = '{assetId}'
+ASSET_LAYOUT_DATABASE_ASSET_ID = '{databaseId}/{assetId}'
+ASSET_LAYOUTS = (ASSET_LAYOUT_ASSET_ID, ASSET_LAYOUT_DATABASE_ASSET_ID)
+
+
+def layout_of(registration: Optional[Dict[str, Any]]) -> str:
+    """A registration row's layout: its stored `assetLayout`, or `{assetId}` for a row that stores none or an
+    unknown value."""
+    stored = (registration or {}).get(ASSET_LAYOUT_FIELD)
+    return stored if stored in ASSET_LAYOUTS else ASSET_LAYOUT_ASSET_ID
+
+
+def names_database(registration: Optional[Dict[str, Any]]) -> bool:
+    """Whether the registration's layout puts the database id in an asset's folder (`{databaseId}/{assetId}`)."""
+    return layout_of(registration) == ASSET_LAYOUT_DATABASE_ASSET_ID
+
+
+def layout_fields(registration: Optional[Dict[str, Any]]) -> Dict[str, str]:
+    """`{'assetLayout': <layout>}` of a registration row, for the bucket details a handler builds from it, so
+    the composition helpers below see the layout."""
+    return {ASSET_LAYOUT_FIELD: layout_of(registration)}
+
+
+def _asset_folder(registration: Optional[Dict[str, Any]], database_id: Optional[str], asset_id: str) -> str:
+    """`{assetId}/` or `{databaseId}/{assetId}/` under no prefix, per the registration's layout. A
+    `{databaseId}/{assetId}` registration needs the database id: a key without it would read as another
+    asset's folder, so an empty one is refused."""
+    if names_database(registration):
+        if not database_id:
+            raise ValueError("A {databaseId}/{assetId} registration needs the database id to build an asset folder")
+        return f"{database_id}/{asset_id}/"
+    return f"{asset_id}/"
+
+
+def derive_location(registration: Dict[str, Any], database_id: str, asset_id: str) -> str:
+    """The location of a new asset that names none: its folder under the registration's prefix,
+    `{baseAssetsPrefix}{assetId}/` or `{baseAssetsPrefix}{databaseId}/{assetId}/` per the registration's
+    layout (`layout_of`). Also the location of an asset row from before stored locations, which exists only
+    on `{assetId}` registrations."""
+    return normalize_base_prefix((registration or {}).get('baseAssetsPrefix')) + _asset_folder(
+        registration, database_id, asset_id)
+
+
+def derive_asset_preview_prefix(registration: Dict[str, Any], database_id: str, asset_id: str) -> str:
+    """The folder of an asset's own preview images in its bucket: `{baseAssetsPrefix}previews/{assetId}/`, or
+    `{baseAssetsPrefix}previews/{databaseId}/{assetId}/` on a `{databaseId}/{assetId}` registration, where two
+    databases may each hold an asset with one id."""
+    return normalize_base_prefix((registration or {}).get('baseAssetsPrefix')) + PREVIEW_PREFIX + _asset_folder(
+        registration, database_id, asset_id)
+
+
+class ParsedKey(NamedTuple):
+    """A key under a registration's prefix read with its layout: the database id (None for `{assetId}`), the
+    asset id and the asset folder the layout derives for them."""
+    database_id: Optional[str]
+    asset_id: str
+    folder: str
+
+
+def parse_layout(registration: Optional[Dict[str, Any]], object_key: Optional[str]) -> Optional[ParsedKey]:
+    """The ids a key names by the registration's layout, or None when the key is not under the prefix or is
+    too short for the layout (a `{databaseId}/{assetId}` key needs both folders and something below them,
+    an `{assetId}` key a first folder and something below it). The ids are not validated here."""
+    prefix = normalize_base_prefix((registration or {}).get('baseAssetsPrefix'))
+    key = normalize_location(object_key)
+    if not key.startswith(prefix):
+        return None
+    segments = key[len(prefix):].split('/')
+    if names_database(registration):
+        if len(segments) < 3 or not segments[0] or not segments[1]:
+            return None
+        return ParsedKey(segments[0], segments[1], f"{prefix}{segments[0]}/{segments[1]}/")
+    if len(segments) < 2 or not segments[0]:
+        return None
+    return ParsedKey(None, segments[0], f"{prefix}{segments[0]}/")
 
 
 def legacy_location_in_key(object_key: Optional[str], asset_id: str) -> str:

@@ -72,6 +72,7 @@ VAMS enables acceleration on the created asset bucket and on the auxiliary bucke
                     "bucketArn": "arn:aws:s3:::my-vams-assets",
                     "baseAssetsPrefix": "/",
                     "defaultSyncDatabaseId": "default",
+                    "assetLayout": "{assetId}",
                     "isDefault": true,
                     "useS3TransferAcceleration": true
                 }

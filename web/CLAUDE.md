@@ -85,6 +85,9 @@ web/
                             #   rows with ingestionStatus SUCCEEDED; display only)
                             #   SkippedLaunchPanel.tsx (details `skip` block of a SKIPPED record; the
                             #   blocking run is linked only when the API returned its id)
+                            #   InputFilePath.tsx (an input file's path in its asset: the stored full
+                            #   key read against the asset's stored location, useAssetLocationKey +
+                            #   src/common/assetPaths storedKeyPathInAsset; never stripped by assetId)
       wizard/               # ExecuteWizard.tsx (ExecuteWizardBody) + WizardRail, RequirementsStrip,
                             #   WorkflowPicker, WizardPipelineStage/WizardInputStage/WizardReviewStage,
                             #   railSteps.ts reviewBlockers.ts InputFileSelector, MetadataSourceSelector,
@@ -273,6 +276,8 @@ web/
 
     common/                 # Shared utilities and helpers
       GlobalHeader.tsx common-components.tsx
+      assetPaths.ts           # A file's path in its asset, read against the asset's stored location (the
+                              #   viewers and the workflow execution views; see visualizerPlugin/CLAUDE.md)
       cogRaster/              # Shared GeoTIFF/COG raster code of the GeoTIFF Map Viewer and the Search map's Show raster
                               #   (rasterResolver.ts, cogProtocol.ts, placedImage.ts, RasterLayerManager.ts)
       constants/              # apiKeys.ts authRoutes.ts featuresEnabled.ts fileFormats.ts
