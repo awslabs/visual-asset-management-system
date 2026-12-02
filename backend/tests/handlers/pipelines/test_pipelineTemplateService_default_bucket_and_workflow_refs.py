@@ -14,8 +14,7 @@ from backend.backend.handlers.pipelines.pipelineTemplateService import lambda_ha
 from backend.tests.handlers.pipelines.test_pipelineTemplateService import (
     BASE_PARAMS, BASE_PATH, MOD, PIPELINE_ITEM, _enforcer, _event)
 
-DEFAULT_BUCKET_NOT_FOUND = pts.DefaultBucketNotFoundError
-UNRESOLVED = pts.DEFAULT_BUCKET_UNRESOLVED_MESSAGE
+UNRESOLVED = "The workflow run bucket could not be resolved."
 TEMPLATE_PATH = BASE_PATH + "/tmpl1"
 TEMPLATE_PARAMS = dict(BASE_PARAMS, templateId="tmpl1")
 

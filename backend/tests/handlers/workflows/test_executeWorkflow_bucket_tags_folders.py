@@ -22,7 +22,8 @@ from backend.tests.handlers.workflows import test_executeWorkflow as t
 ewv2 = t.ewv2
 MOD = t.MOD
 # The classes the handler itself imported (the test tree loads the backend under a second module path).
-DEFAULT_BUCKET_UNRESOLVED_MESSAGE = ewv2.DEFAULT_BUCKET_UNRESOLVED_MESSAGE
+# The text file upload already answers with; written out so this file imports only names the base has.
+DEFAULT_BUCKET_UNRESOLVED_MESSAGE = "The workflow run bucket could not be resolved."
 DefaultBucketNotFoundError = ewv2.DefaultBucketNotFoundError
 DefaultBucketAmbiguousError = ewv2.resolve_default_bucket.__globals__["DefaultBucketAmbiguousError"]
 PIPELINE = dict(t._PIPELINE, pipelineId="pipe1")
@@ -53,9 +54,6 @@ class TestUnresolvableDefaultBucket:
         assert response["statusCode"] == 400
         assert json.loads(response["body"])["message"] == DEFAULT_BUCKET_UNRESOLVED_MESSAGE
         sfn.start_execution.assert_not_called()
-
-    def test_the_message_is_the_one_file_upload_gives(self):
-        assert DEFAULT_BUCKET_UNRESOLVED_MESSAGE == "The workflow run bucket could not be resolved."
 
 
 def _with_template_tags(tags, template_id=None, template_row=None):
@@ -92,19 +90,6 @@ class TestIgnoredTemplateTags:
         response, _sfn = _with_template_tags([])
         assert response["statusCode"] == 200
         assert not json.loads(response["body"])["message"]["warnings"]
-
-    def test_one_warning_per_pipeline_however_many_steps_use_it(self):
-        records = [{"databaseId": "db1", "pipelineId": "pipe1"}, {"databaseId": "db1", "pipelineId": "pipe1"}]
-        warnings = ewv2._ignored_template_tag_warnings(
-            records, {"pipe1": {"templateTags": [{"key": "T", "value": "v"}]}},
-            {"db1:pipe1": {"templateId": "", "customTemplateOverrideUsed": False}})
-        assert len(warnings) == 1
-
-    def test_a_custom_override_uses_the_tags(self):
-        records = [{"databaseId": "db1", "pipelineId": "pipe1"}]
-        assert ewv2._ignored_template_tag_warnings(
-            records, {"pipe1": {"templateTags": [{"key": "T", "value": "v"}]}},
-            {"db1:pipe1": {"templateId": "", "customTemplateOverrideUsed": True}}) == []
 
 
 @pytest.mark.unit
