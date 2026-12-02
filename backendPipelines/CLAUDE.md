@@ -852,6 +852,9 @@ at every hop (`MANIFEST_NAMED_VERSION_PIPELINES` in `backendPipelines/tests/test
     three functions run different builds (a stack update or a rollback), views are read at the current
     object, and a file selected at two versions is read once; where the `constructPipeline` that runs reads
     `inputViews`, the primary input keeps its version.
+    Each view also carries `bucketRegion`, the Region of its own bucket (from `manifestHelper.input_file_region`; an
+    empty value is the deployment Region), and `constructPipeline.bucket_regions` addresses each bucket in its view's Region (#1154). A view
+    without the key, from an earlier build, is read in the primary input's Region.
 
 `backendPipelines/tests/test_pipeline_input_versions.py` checks every `vamsExecute*.py`,
 `openPipeline.py` and `constructPipeline.py` in the tree (and the RapidPipeline EKS
