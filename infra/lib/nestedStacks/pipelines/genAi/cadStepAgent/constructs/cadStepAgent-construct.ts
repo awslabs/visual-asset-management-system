@@ -28,6 +28,7 @@ import {
     generateUniqueNameHash,
     grantExternalAssetBucketKmsKeys,
     kmsKeyPolicyStatementGenerator,
+    addRoleDefaultPolicySuppressionsByPath,
 } from "../../../../../helper/security";
 import {
     buildConstructPipelineFunction,
@@ -691,7 +692,7 @@ export class CadStepAgentConstruct extends Construct {
             true
         );
 
-        NagSuppressions.addResourceSuppressionsByPath(
+        addRoleDefaultPolicySuppressionsByPath(
             Stack.of(this),
             `/${this.toString()}/CadStepAgent-StateMachine/Role/DefaultPolicy/Resource`,
             [

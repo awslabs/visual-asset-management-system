@@ -38,6 +38,7 @@ import {
     grantExternalAssetBucketKmsKeys,
     kmsKeyPolicyStatementGenerator,
     suppressCdkNagEcrAuthTokenWildcard,
+    addRoleDefaultPolicySuppressionsByPath,
 } from "../../../../../../helper/security";
 import { VamsSchemaRegistration } from "../../../../constructs/vamsSchemaRegistration-construct";
 import {
@@ -877,7 +878,7 @@ chown -R 10000:10000 /mnt/efs/cosmos-models
 
         // State machine role suppressions
         if (transfer2BConfig.enabled) {
-            NagSuppressions.addResourceSuppressionsByPath(
+            addRoleDefaultPolicySuppressionsByPath(
                 Stack.of(this),
                 `/${this.toString()}/CosmosTransfer-transfer2B-StateMachine/Role/DefaultPolicy/Resource`,
                 [

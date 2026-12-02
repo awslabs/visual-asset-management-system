@@ -38,6 +38,7 @@ import {
     grantExternalAssetBucketKmsKeys,
     kmsKeyPolicyStatementGenerator,
     suppressCdkNagEcrAuthTokenWildcard,
+    addRoleDefaultPolicySuppressionsByPath,
 } from "../../../../../../helper/security";
 import { VamsSchemaRegistration } from "../../../../constructs/vamsSchemaRegistration-construct";
 import {
@@ -965,7 +966,7 @@ chown -R 10000:10000 /mnt/efs/cosmos-models
         if (cosmosConfig.modelsReason?.reason8B?.enabled) modelKeys.push("reason8B");
 
         for (const modelKey of modelKeys) {
-            NagSuppressions.addResourceSuppressionsByPath(
+            addRoleDefaultPolicySuppressionsByPath(
                 Stack.of(this),
                 `/${this.toString()}/CosmosReason-${modelKey}-StateMachine/Role/DefaultPolicy/Resource`,
                 [
