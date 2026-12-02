@@ -169,6 +169,14 @@ export class CoreVAMSStack extends cdk.Stack {
             props.crossRegionBucketTopics || {}
         );
 
+        // Asset bucket registrations whose configured assetLayout differs from the stored layout, which
+        // the deployment keeps (#1979). A root-stack output, so cdk deploy prints it.
+        new cdk.CfnOutput(this, "AssetBucketLayoutWarnings", {
+            value: storageResourcesNestedStack.assetBucketLayoutWarnings,
+            description:
+                "Asset bucket registrations whose assetLayout in the configuration differs from the stored layout, which is kept ('none' when every one matches)",
+        });
+
         //Deploy Resource Names SSM Parameters (nested stack). Deploys directly after storage
         //and before the downstream Lambda-bearing stacks so the parameters exist before any of
         //their functions resolve them, and so the parameter-creation burst does not race other

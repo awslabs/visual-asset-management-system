@@ -32,6 +32,8 @@ jest.mock("../../../../services/APIService", () => ({
 }));
 
 const ASSET = "asset-1";
+/** The asset's folder at the root of an `{assetId}` registration. */
+const ROOT_LOCATION = `${ASSET}/`;
 const CONTEXT = {
     assetId: ASSET,
     databaseId: "db-1",
@@ -87,7 +89,7 @@ describe("normalizeDependencyPath", () => {
         ["@./layer.usda@</Root/Geom>", "models/car/layer.usda"],
         ["pkg.usdz[inner.usda]", "models/car/pkg.usdz"],
     ])("resolves %s inside the asset", (ref, key) => {
-        expect(normalizeDependencyPath(ref, base, ASSET)).toEqual({ kind: "key", key });
+        expect(normalizeDependencyPath(ref, base, ROOT_LOCATION)).toEqual({ kind: "key", key });
     });
 
     it.each([
@@ -102,35 +104,88 @@ describe("normalizeDependencyPath", () => {
         ["file:///tmp/x.png", "external"],
         ["omniverse://server/x.usd", "external"],
     ])("rejects %s (%s)", (ref, reason) => {
-        expect(normalizeDependencyPath(ref, base, ASSET)).toEqual({ kind: "rejected", reason });
+        expect(normalizeDependencyPath(ref, base, ROOT_LOCATION)).toEqual({
+            kind: "rejected",
+            reason,
+        });
     });
 
     it("never climbs into another asset through the asset id segment", () => {
         // The asset id is not part of the asset's own tree, so `..` cannot step over it.
         expect(
-            normalizeDependencyPath("../other-asset/x.usda", `${ASSET}/scene.usda`, ASSET)
+            normalizeDependencyPath("../other-asset/x.usda", `${ASSET}/scene.usda`, ROOT_LOCATION)
         ).toEqual({ kind: "rejected", reason: "outside-asset" });
-        expect(normalizeDependencyPath("tex.png", `${ASSET}/a/scene.usda`, ASSET)).toEqual({
+        expect(normalizeDependencyPath("tex.png", `${ASSET}/a/scene.usda`, ROOT_LOCATION)).toEqual({
             kind: "key",
             key: "a/tex.png",
         });
     });
 
+    // The asset's folder is `{assetId}/` only at the root of an `{assetId}` registration (#2087).
+    it.each([
+        ["under a base prefix", "team1/asset-1/"],
+        ["on the {databaseId}/{assetId} layout", "db-1/asset-1/"],
+        ["under a base prefix on the {databaseId}/{assetId} layout", "team1/db-1/asset-1/"],
+    ])("resolves within the asset's folder %s", (_label, location) => {
+        const inFolder = `${location}models/scene.usda`;
+        expect(normalizeDependencyPath("../tex.png", inFolder, location)).toEqual({
+            kind: "key",
+            key: "tex.png",
+        });
+        expect(normalizeDependencyPath("./tex.png", inFolder, location)).toEqual({
+            kind: "key",
+            key: "models/tex.png",
+        });
+        const atRoot = `${location}scene.usda`;
+        expect(normalizeDependencyPath("tex.png", atRoot, location)).toEqual({
+            kind: "key",
+            key: "tex.png",
+        });
+    });
+
+    it.each([
+        ["under a base prefix", "team1/asset-1/"],
+        ["on the {databaseId}/{assetId} layout", "db-1/asset-1/"],
+    ])("rejects a name that climbs above the asset's folder %s", (_label, location) => {
+        expect(
+            normalizeDependencyPath("../../x.png", `${location}models/scene.usda`, location)
+        ).toEqual({ kind: "rejected", reason: "outside-asset" });
+        expect(normalizeDependencyPath("../x.png", `${location}scene.usda`, location)).toEqual({
+            kind: "rejected",
+            reason: "outside-asset",
+        });
+        expect(
+            normalizeDependencyPath("../other-asset/x.usda", `${location}scene.usda`, location)
+        ).toEqual({ kind: "rejected", reason: "outside-asset" });
+    });
+
+    it("[control] resolves a path in the asset the same way whatever the location", () => {
+        expect(
+            normalizeDependencyPath("../tex.png", "/models/scene.usda", "team1/asset-1/")
+        ).toEqual({ kind: "key", key: "tex.png" });
+    });
+
     it("treats UDIM tokens as not fetched", () => {
-        expect(normalizeDependencyPath("tex.<UDIM>.png", base, ASSET)).toEqual({ kind: "udim" });
-        expect(normalizeDependencyPath("tex.<udim>.png", base, ASSET)).toEqual({ kind: "udim" });
+        expect(normalizeDependencyPath("tex.<UDIM>.png", base, ROOT_LOCATION)).toEqual({
+            kind: "udim",
+        });
+        expect(normalizeDependencyPath("tex.<udim>.png", base, ROOT_LOCATION)).toEqual({
+            kind: "udim",
+        });
     });
 
     it("passes inline URLs and ignores empty names", () => {
-        expect(normalizeDependencyPath("data:image/png;base64,AA", base, ASSET)).toEqual({
+        expect(normalizeDependencyPath("data:image/png;base64,AA", base, ROOT_LOCATION)).toEqual({
             kind: "inline",
         });
-        expect(normalizeDependencyPath("blob:https://x/1", base, ASSET)).toEqual({
+        expect(normalizeDependencyPath("blob:https://x/1", base, ROOT_LOCATION)).toEqual({
             kind: "inline",
         });
-        expect(normalizeDependencyPath("  ", base, ASSET)).toEqual({ kind: "empty" });
-        expect(normalizeDependencyPath("./", base, ASSET)).toEqual({ kind: "empty" });
-        expect(normalizeDependencyPath("textures/..", base, ASSET)).toEqual({ kind: "empty" });
+        expect(normalizeDependencyPath("  ", base, ROOT_LOCATION)).toEqual({ kind: "empty" });
+        expect(normalizeDependencyPath("./", base, ROOT_LOCATION)).toEqual({ kind: "empty" });
+        expect(normalizeDependencyPath("textures/..", base, ROOT_LOCATION)).toEqual({
+            kind: "empty",
+        });
     });
 });
 
@@ -149,6 +204,27 @@ describe("AssetDependencyResolver.resolveDependencies", () => {
 
     afterEach(() => {
         global.fetch = originalFetch;
+    });
+
+    it("requests a referenced file by its path in the asset with its leading slash (#2087)", async () => {
+        (downloadAsset as jest.Mock).mockClear();
+        installFetch({ "/models/tex.png": { bytes: 6 } });
+        const resolver = new AssetDependencyResolver({
+            ...CONTEXT,
+            assetLocationKey: "team1/asset-1/",
+        });
+
+        const result = await resolver.resolveDependencies("team1/asset-1/models/scene.obj", [
+            "./tex.png",
+            "../../outside.png",
+        ]);
+
+        expect(result.resolved.get("./tex.png")?.key).toBe("models/tex.png");
+        expect(result.rejected).toEqual(["../../outside.png"]);
+        expect(downloadAsset).toHaveBeenCalledTimes(1);
+        expect(downloadAsset).toHaveBeenCalledWith(
+            expect.objectContaining({ assetId: ASSET, key: "/models/tex.png" })
+        );
     });
 
     it("downloads in-asset files from presigned URLs and keys them by the name as written", async () => {

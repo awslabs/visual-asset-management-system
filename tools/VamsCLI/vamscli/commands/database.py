@@ -872,6 +872,11 @@ def list_buckets(ctx: click.Context, page_size: Optional[int], max_items: Option
             # a response from an earlier release carries neither.
             lines.append(f"Source: {bucket.get('source') or 'static'}")
             lines.append(f"Status: {bucket.get('status') or 'active'}")
+            # The folder layout of new assets under the prefix and the direct-write settings; a response from
+            # an earlier release carries none, which is the {assetId} layout creating assets and not databases.
+            lines.append(f"Asset Layout: {bucket.get('assetLayout') or '{assetId}'}")
+            lines.append(f"Create Assets For Direct Writes: {'No' if bucket.get('autoCreateAssets') is False else 'Yes'}")
+            lines.append(f"Create Databases For Direct Writes: {'Yes' if bucket.get('autoCreateDatabases') is True else 'No'}")
             lines.append("-" * 80)
         
         # Show nextToken for manual pagination

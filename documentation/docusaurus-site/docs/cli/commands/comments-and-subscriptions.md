@@ -217,7 +217,7 @@ vamscli subscription create -d my-database -i my-asset -s your-username@example.
 
 Another user's ID is refused with `403`, and more than one `-s` with `400` (`Exactly one subscriber is accepted: your own user ID.`). If you are already subscribed, the call is rejected rather than ignored.
 
-Notifications go to the email address on your user profile, or to your user ID when it is an email address; without either, the call is rejected. Amazon SNS sends a confirmation request to each new address, and notifications start once the address is confirmed. When your sign-in carries no email claim, as with an API key, set the profile email with `POST /auth/loginProfile/{userId}` (see [Authentication API](../../api/authentication.md)).
+Notifications go to the email address on your user profile, or to your user ID when it is an email address; without either, the call is rejected. Signing in to the web application, or with `vamscli auth login`, records the email address your sign-in carries on the profile (see [User profile at sign-in](setup-and-auth.md#auth-login)). Amazon SNS sends a confirmation request to each new address, and notifications start once the address is confirmed. When your sign-in carries no email claim, as with an API key, set the profile email with `POST /auth/loginProfile/{userId}` (see [Authentication API](../../api/authentication.md)).
 
 ---
 

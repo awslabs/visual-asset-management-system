@@ -35,7 +35,7 @@ vamscli assets create -d my-database --json-input '{"assetName":"test","descript
 vamscli assets create -d my-database --name "Site Scan" --description "Scan files already in S3" --distributable --bucket-key scans/site-7/
 ```
 
-`--bucket-key` (`bucketExistingKey` in `--json-input`) names a folder that already holds the asset's files. A key without the trailing `/` is accepted when nothing is stored at the key itself and objects are stored under it. A key that names a file is refused with `The specified bucketExistingKey names a file. It must name a folder (a key ending in /) that holds the asset's files.` and the command exits with status 1.
+`--bucket-key` (`bucketExistingKey` in `--json-input`) names a folder that already holds the asset's files. A key without the trailing `/` is accepted when nothing is stored at the key itself and objects are stored under it. A key that names a file is refused with `The specified bucketExistingKey names a file. It must name a folder (a key ending in /) that holds the asset's files.` and the command exits with status 1. On a bucket with the `{databaseId}/{assetId}` layout, the key names a folder inside the database's own folder (for `-d my-database`, `my-database/scans/site-7/`); another key is refused with `The specified bucketExistingKey must name a folder inside this database's own folder (the folder named after the database ID) in the database default S3 bucket location.` and the command exits with status 1.
 
 ---
 

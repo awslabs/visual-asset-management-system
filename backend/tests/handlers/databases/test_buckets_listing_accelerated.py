@@ -105,4 +105,8 @@ class TestBucketsListingIsAccelerated:
             "isAccelerated": True,
             "source": "static",
             "status": "active",
+            # A row from an earlier version: the {assetId} layout, creating assets and not databases (#1979)
+            "assetLayout": "{assetId}",
+            "autoCreateAssets": True,
+            "autoCreateDatabases": False,
         }
