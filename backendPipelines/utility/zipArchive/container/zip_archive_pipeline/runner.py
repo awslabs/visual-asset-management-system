@@ -242,19 +242,48 @@ def input_asset_root(entry, asset_id):
 
     The entry's ``assetRootS3Key`` names it when the entry is read from that root's bucket
     (``assetRootBucket``, else the entry's own) and its key is the root or lies under it, which holds
-    for an asset created on an existing bucket folder, whose keys need not contain the asset ID. An
+    for an asset created on an existing bucket folder, whose keys need not contain the asset ID. A
+    single-file asset's root is the object's own key (no trailing ``/``): its root is the folder that
+    holds the file, so the entry reads as that one file in it and never lists its siblings (#1854). An
     entry without a root takes the key up to its asset ID segment. Any other entry (another asset's
     file, or an earlier step's output read from the run bucket) is None."""
     key = entry.get("key") or ""
     root = (entry.get("assetRootS3Key") or "").lstrip("/")
     if root:
-        root = root if root.endswith("/") else root + "/"
         root_bucket = entry.get("assetRootBucket") or entry.get("bucket") or ""
-        return root if root_bucket == entry.get("bucket") and key.startswith(root) else None
+        if root_bucket != entry.get("bucket"):
+            return None
+        if key and key == root.rstrip("/") and not root.endswith("/"):
+            return key[:key.rfind("/") + 1]
+        root = root if root.endswith("/") else root + "/"
+        return root if key.startswith(root) else None
     parts = key.split("/")
     if not asset_id or asset_id not in parts:
         return None
     return "/".join(parts[:parts.index(asset_id) + 1]) + "/"
+
+
+def shadowed_original(entry):
+    """``(bucket, base, key)`` of the asset original a run manifest entry stands for when an earlier
+    workflow step's output shadows it, else None (#1850).
+
+    The resolved manifest of a later step keeps a shadowed input's asset identity and root
+    (``assetRootS3Key`` in ``assetRootBucket``, the asset's bucket) but points its ``bucket``, ``key``
+    and ``versionId`` at the earlier step's output. The archive covers the asset's own files, so the
+    entry is read as the original: the root plus the entry's ``relativePath``, at its current version
+    (the entry's pinned version is the output's). ``base`` is the folder prefix the path is relative
+    to: the root, or for a single-file asset (root without a trailing ``/``) the folder holding it."""
+    root = (entry.get("assetRootS3Key") or "").lstrip("/")
+    rel = entry.get("relativePath") or ""
+    bucket = entry.get("assetRootBucket") or entry.get("bucket") or ""
+    parts = [p for p in rel.split("/") if p]
+    if not root or not bucket or not parts or ".." in parts:
+        return None
+    if root.endswith("/"):
+        return bucket, root, root + rel[1:] if rel.startswith("/") else root + rel
+    base = root[:root.rfind("/") + 1]
+    name = root[len(base):]
+    return bucket, base, root if all(p == name for p in parts) else root + "/" + "/".join(parts)
 
 
 class Job:
@@ -501,22 +530,35 @@ class Job:
         client = self.clients.for_bucket(location["bucket"])
         manifest = json.loads(client.get_object(Bucket=location["bucket"], Key=location["key"])["Body"].read())
         asset_id = spec.get("assetId", "")
-        bucket, base_key, inputs, exclude = None, None, [], set()
+        bucket, base_key, inputs, exclude, left_out = None, None, [], set(), []
         for entry in manifest.get("inputFiles") or []:
             # Locations of other assets nested in a folder input: their keys are those assets' files
             exclude.update(loc for loc in entry.get("excludeLocations") or [] if isinstance(loc, str) and loc)
             key = entry.get("key", "")
-            entry_base = input_asset_root(entry, asset_id)
-            if entry_base is None:
-                raise Refusal("An input file is outside the run's asset")
-            if bucket is None:
-                bucket, base_key = entry.get("bucket", ""), entry_base
-            elif entry.get("bucket") != bucket or entry_base != base_key:
-                raise Refusal("A zipArchive run archives files of one asset")
+            entry_bucket, entry_base = entry.get("bucket", ""), input_asset_root(entry, asset_id)
             version = entry.get("versionId") if isinstance(entry.get("versionId"), str) else ""
+            if entry_base is None:
+                shadowed = shadowed_original(entry)
+                if shadowed is not None:
+                    # An earlier step's output shadows an asset file: archive the asset's own file.
+                    entry_bucket, entry_base, key = shadowed
+                    version = ""
+                elif entry.get("assetId") == "" and not entry.get("assetRootS3Key"):
+                    # A new file an earlier step produced: it belongs to no asset, so it is not archived.
+                    left_out.append(entry.get("relativePath") or key)
+                    continue
+                else:
+                    raise Refusal("An input file is outside the run's asset")
+            if bucket is None:
+                bucket, base_key = entry_bucket, entry_base
+            elif entry_bucket != bucket or entry_base != base_key:
+                raise Refusal("A zipArchive run archives files of one asset")
             inputs.append({"relativePrefix": "/" + key[len(entry_base):], "versionId": version or None})
+        if left_out:
+            self.log("Left out of the archive (files an earlier step produced, not part of the asset): "
+                     + ", ".join(sorted(left_out)))
         if not inputs:
-            raise Refusal("The run has no input files")
+            raise Refusal("The run has no input files from the asset" if left_out else "The run has no input files")
         return {"assetBucket": bucket, "assetBaseKey": base_key, "inputs": inputs,
                 "assetId": asset_id, "databaseId": spec.get("databaseId", ""),
                 "excludeLocations": sorted(exclude)}
