@@ -830,6 +830,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Web** The PlayCanvas Gaussian Splat Viewer bundle no longer contains the file path of the machine that built it, and the viewer build fails if a bundle does. ([#1165](https://github.com/awslabs/visual-asset-management-system/issues/1165))
 -   **Pipelines** Fixed the Potree point cloud viewer failing with `std::bad_function_call` on LAS/LAZ files with an Extra Bytes field of data type 0 (undocumented extra bytes): the pipeline reads each field's data type from the file's header and converts these files with PDAL first. ([#1222](https://github.com/awslabs/visual-asset-management-system/issues/1222))
     -   Note: these files lose their Extra Bytes attributes in the preview.
+-   **Pipelines** The 3D Preview Thumbnail pipeline leaves out the floor and walls of a room or environment box around a model (such as the OpenUSD StandardShaderBall environment), so the preview shows the model and not the outside of the box. ([#1427](https://github.com/awslabs/visual-asset-management-system/issues/1427))
 
 ### Chores
 

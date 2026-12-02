@@ -662,6 +662,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Isaac Lab heartbeat timeout message** — The Isaac Lab Training pipeline's heartbeat timeout failure says the job sent no heartbeat within 45 minutes and may have waited for GPU capacity or crashed, and its documentation gives the 45-minute window. (issue #1305)
 -   **PlayCanvas viewer bundle names no build path** — The PlayCanvas Gaussian Splat Viewer bundle no longer contains the file path of the machine that built it, and the viewer build fails if a bundle does. (issue #1165)
 -   **Potree viewer converts LAS files with unsupported Extra Bytes** — Fixed the Potree point cloud viewer failing with `std::bad_function_call` on LAS/LAZ files with an Extra Bytes field of data type 0 (undocumented extra bytes): the pipeline reads each field's data type from the file's header and converts these files with PDAL first. (issue #1222) These files lose their Extra Bytes attributes in the preview.
+-   **3D thumbnails leave out a room or environment box** — The 3D Preview Thumbnail pipeline leaves out the floor and walls of a room or environment box around a model (such as the OpenUSD StandardShaderBall environment), so the preview shows the model and not the outside of the box. (issue #1427)
 
 **Documentation:**
 
