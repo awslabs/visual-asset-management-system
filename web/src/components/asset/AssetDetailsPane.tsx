@@ -214,7 +214,6 @@ export const AssetDetailsPane: React.FC<AssetDetailsPaneProps> = ({
                 const response = await downloadAsset({
                     databaseId,
                     assetId: asset.assetId,
-                    key: previewKey,
                     versionId: "",
                     downloadType: "assetPreview",
                 });

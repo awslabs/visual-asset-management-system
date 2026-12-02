@@ -56,7 +56,6 @@ export const AssetPreviewThumbnail: React.FC<AssetPreviewThumbnailProps> = ({
                 const response = await downloadAsset({
                     databaseId,
                     assetId,
-                    key: previewKey,
                     versionId: "",
                     downloadType: "assetPreview",
                 });

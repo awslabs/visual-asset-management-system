@@ -58,10 +58,11 @@ export const AssetPreviewModal: React.FC<AssetPreviewModalProps> = ({
             console.log("Loading preview modal with key:", previewKey);
             const loadPreviewImage = async () => {
                 try {
+                    // Only a file is named; an asset preview is the one the asset stores
                     const response = await downloadAsset({
                         databaseId,
                         assetId,
-                        key: previewKey,
+                        ...(downloadType === "assetFile" ? { key: previewKey } : {}),
                         versionId: "",
                         downloadType: downloadType,
                     });
