@@ -1,5 +1,6 @@
 """Asset version management commands for VamsCLI."""
 
+import functools
 import json
 import click
 from typing import Dict, Any, Optional, List
@@ -293,18 +294,31 @@ def asset_version():
     pass
 
 
+def _require_comment_or_json_input(func):
+    """Refuse `create` without --comment unless --json-input carries the whole request."""
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        if not kwargs.get('json_input') and not kwargs.get('comment'):
+            raise click.UsageError(
+                "Missing option '--comment'. Provide --comment, or supply the comment in --json-input."
+            )
+        return func(*args, **kwargs)
+    return wrapper
+
+
 @asset_version.command()
 @click.option('-d', '--database', required=True, help='Database ID containing the asset')
 @click.option('-a', '--asset', required=True, help='Asset ID to create version for')
-@click.option('--comment', required=True, help='Comment for the new version')
+@click.option('--comment', default=None, help='Comment for the new version (required unless --json-input supplies it)')
 @click.option('--alias', default=None, help='Optional alias for the version (e.g., RC1, GA, Beta). Max 64 characters.')
 @click.option('--use-latest-files/--no-use-latest-files', default=True, help='Use latest files in S3 (default: true)')
 @click.option('--files', help='JSON string or file path with specific files to version')
 @click.option('--json-input', help='JSON input file path or JSON string with complete request data')
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
+@_require_comment_or_json_input
 @requires_setup_and_auth
-def create(ctx: click.Context, database: str, asset: str, comment: str, alias: Optional[str],
+def create(ctx: click.Context, database: str, asset: str, comment: Optional[str], alias: Optional[str],
           use_latest_files: bool, files: Optional[str], json_input: Optional[str], json_output: bool):
     """
     Create a new asset version.
