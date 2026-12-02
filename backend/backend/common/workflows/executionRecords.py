@@ -1492,7 +1492,7 @@ def build_input_configuration_record(
 
 def build_output_file_record(
     pipeline_execution_id, file_type, relative_file_path, s3_bucket, s3_key,
-    file_size, content_type, s3_version_id, ingestion_status="", asset_version_id="",
+    file_size, content_type, s3_version_id, ingestion_status="", asset_file_version_id="",
 ):
     """PipelineExecutionOutputFilesStorageTable row (file_type in {file, preview}).
 
@@ -1500,7 +1500,7 @@ def build_output_file_record(
     s3VersionId stay the staged object's locator, as for every other row). Rows without it read as
     before.
 
-    asset_version_id is the S3 VersionId of the asset file the output became (#1929), set only when the
+    asset_file_version_id is the S3 VersionId of the asset file the output became (#1929), set only when the
     write-back knew it; s3Key/s3Bucket/s3VersionId always name the staging object. A row without it
     (every row written before it existed) has an unknown asset version."""
     row = {
@@ -1516,8 +1516,8 @@ def build_output_file_record(
     }
     if ingestion_status:
         row["ingestionStatus"] = ingestion_status
-    if asset_version_id:
-        row["assetVersionId"] = asset_version_id
+    if asset_file_version_id:
+        row["assetFileVersionId"] = asset_file_version_id
     return row
 
 

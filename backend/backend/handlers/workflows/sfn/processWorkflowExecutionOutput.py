@@ -1861,7 +1861,7 @@ def _write_execution_outputs(dynamo, workflow_execution_id, end_state_pipeline_e
                     file_size=f.get("fileSize", 0), content_type=f.get("contentType", ""),
                     s3_version_id=f.get("s3VersionId", ""),
                     ingestion_status=f.get("ingestionStatus", ""),
-                    asset_version_id=f.get("assetVersionId", ""),
+                    asset_file_version_id=f.get("assetFileVersionId", ""),
                 ))
 
     # Output metadata
@@ -2283,9 +2283,9 @@ def _earlier_attempt_started_copies(event):
 
 
 def _job_asset_version(row):
-    """{"assetVersionId": ...} for a copy job that landed its object (destVersionId), else {} (#1929)."""
+    """{"assetFileVersionId": ...} for a copy job that landed its object (destVersionId), else {} (#1929)."""
     version_id = row.get("destVersionId")
-    return {"assetVersionId": version_id} if isinstance(version_id, str) and version_id else {}
+    return {"assetFileVersionId": version_id} if isinstance(version_id, str) and version_id else {}
 
 
 def _descriptor_from_job(row):
@@ -3012,7 +3012,7 @@ def lambda_handler(event, context):
                             asset_versions = _landed_asset_versions(result)
                             for k, rel in chunk_keys.items():
                                 if rel in asset_versions and k in landed and k not in handed:
-                                    descriptor_by_key[k]["assetVersionId"] = asset_versions[rel]
+                                    descriptor_by_key[k]["assetFileVersionId"] = asset_versions[rel]
                             # Staged versions go first, while the rows are still this attempt's
                             # `moving`: a waiting attempt never lists a prefix mid-delete (D2). The
                             # engine rows are no longer `moving`, so the drop leaves them alone.

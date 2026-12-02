@@ -6,7 +6,7 @@
 ``s3VersionId`` of an output row is the staging object's version (the ingest ledger deletes exactly that
 version and the end-state attribution compares it); it was read as the asset file's version. The upload
 completion now answers each file's landed ``versionId``, the output step records it as
-``assetVersionId`` on the output row and the ledger row, and the execution details expose it. A
+``assetFileVersionId`` on the output row and the ledger row, and the execution details expose it. A
 retried step records it from the ledger. Absent means unknown.
 
 Runs the real output step against the real upload handler on moto (the harness of
@@ -37,7 +37,7 @@ class TestTheRecordedRowNamesTheAssetFileVersion:
         assert set(rows) == set(h.SMALL)
         for name in h.SMALL:
             (landed,) = _asset_versions(result, name)
-            assert rows[name]["assetVersionId"] == landed
+            assert rows[name]["assetFileVersionId"] == landed
             # The staging locator is kept, and is not the asset's version.
             assert rows[name]["s3VersionId"] and rows[name]["s3VersionId"] != landed
 
@@ -49,9 +49,9 @@ class TestTheRecordedRowNamesTheAssetFileVersion:
         # a.glb was ingested by the first attempt (a ledger row), b.glb by the retry.
         for name in h.SMALL:
             (landed,) = _asset_versions(result, name)
-            assert rows[name]["assetVersionId"] == landed
+            assert rows[name]["assetFileVersionId"] == landed
         ledger = result["ledgers"][0]
-        assert [r.get("assetVersionId") for r in ledger.values()] == [_asset_versions(result, h.SMALL[0])[0]]
+        assert [r.get("assetFileVersionId") for r in ledger.values()] == [_asset_versions(result, h.SMALL[0])[0]]
 
     def test_the_large_file_row_takes_the_copy_jobs_landed_version(self):
         with mock_aws():
@@ -59,7 +59,7 @@ class TestTheRecordedRowNamesTheAssetFileVersion:
         large = next(f for f in result["output_files"] if f["relativeFilePath"].lstrip("/") == h.LARGE)
         # The fake engine's job row carries destVersionId; the finalize row takes it.
         (landed,) = _asset_versions(result, h.LARGE)
-        assert large["assetVersionId"] == landed
+        assert large["assetFileVersionId"] == landed
 
 
 @pytest.mark.unit
@@ -67,13 +67,13 @@ class TestRecordsAndDetails:
     def test_the_row_carries_the_attribute_only_when_known(self):
         base = dict(pipeline_execution_id="p", file_type="file", relative_file_path="a", s3_bucket="b",
                     s3_key="k", file_size=1, content_type="", s3_version_id="stage")
-        assert "assetVersionId" not in er.build_output_file_record(**base)
-        assert er.build_output_file_record(**base, asset_version_id="v1")["assetVersionId"] == "v1"
+        assert "assetFileVersionId" not in er.build_output_file_record(**base)
+        assert er.build_output_file_record(**base, asset_file_version_id="v1")["assetFileVersionId"] == "v1"
 
     def test_the_ledger_descriptor_round_trips_it(self):
         row = er.build_output_file_record(pipeline_execution_id="p", file_type="file", relative_file_path="a",
                                           s3_bucket="b", s3_key="k", file_size=1, content_type="",
-                                          s3_version_id="stage", asset_version_id="v1")
-        assert eo.ledger_row_descriptor(row)["assetVersionId"] == "v1"
-        del row["assetVersionId"]
-        assert "assetVersionId" not in eo.ledger_row_descriptor(row)
+                                          s3_version_id="stage", asset_file_version_id="v1")
+        assert eo.ledger_row_descriptor(row)["assetFileVersionId"] == "v1"
+        del row["assetFileVersionId"]
+        assert "assetFileVersionId" not in eo.ledger_row_descriptor(row)

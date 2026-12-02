@@ -30,8 +30,31 @@ from backend.backend.handlers.workflows import executionService as svc  # noqa: 
 class TestOutputFileScrub:
     def test_execution_details_expose_it_next_to_the_staging_version(self):
         out = svc._scrub_output_file({"relativeFilePath": "a", "fileType": "file", "s3VersionId": "stage",
-                                      "assetVersionId": "v1", "s3Key": "internal"})
-        assert out["assetVersionId"] == "v1" and out["s3VersionId"] == "stage" and "s3Key" not in out
+                                      "assetFileVersionId": "v1", "s3Key": "internal"})
+        assert out["assetFileVersionId"] == "v1" and out["s3VersionId"] == "stage" and "s3Key" not in out
 
     def test_absent_when_unknown(self):
-        assert "assetVersionId" not in svc._scrub_output_file({"relativeFilePath": "a", "fileType": "file"})
+        assert "assetFileVersionId" not in svc._scrub_output_file({"relativeFilePath": "a", "fileType": "file"})
+
+
+@pytest.mark.unit
+class TestHistoryJoinFillsOnlyRowsWithoutTheVersion:
+    CONFIG = {"outputLocationType": "asset", "outputDatabaseId": "db1", "outputAssetId": "a1"}
+
+    def _enrich(self, files, history):
+        from unittest.mock import patch
+        with patch.object(svc, "get_produced_file_versions", return_value=history):
+            return svc._enrich_output_files_with_asset_versions(files, "exec1", self.CONFIG)
+
+    def test_the_version_recorded_at_write_back_wins_over_history(self):
+        (out,) = self._enrich([{"relativeFilePath": "a.glb", "assetFileVersionId": "row-v"}],
+                              {("db1", "a1", "/a.glb"): "hist-v"})
+        assert out["assetFileVersionId"] == "row-v"
+
+    def test_a_row_without_it_takes_the_history_version(self):
+        (out,) = self._enrich([{"relativeFilePath": "a.glb"}], {("db1", "a1", "/a.glb"): "hist-v"})
+        assert out["assetFileVersionId"] == "hist-v"
+
+    def test_a_row_without_it_and_no_history_has_none(self):
+        (out,) = self._enrich([{"relativeFilePath": "a.glb"}], {})
+        assert "assetFileVersionId" not in out
