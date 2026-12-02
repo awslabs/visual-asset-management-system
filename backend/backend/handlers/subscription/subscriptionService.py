@@ -12,6 +12,12 @@ from handlers.auth import request_to_claims
 from common.auth.apiEvent import normalize_event
 from common.constants import STANDARD_JSON_RESPONSE
 from common.validators import validate, normalize_userid_array
+from common.subscriptionCaller import (
+    LIST_WRITE_REFUSED_MESSAGE,
+    caller_user_id,
+    refusal_audit_data,
+    self_only_refusal,
+)
 from models.common import VAMSGeneralErrorResponse
 from handlers.authz import CasbinEnforcer
 from common.dynamodb import get_asset_object_from_id, asset_authorization_object, batch_get_items
@@ -22,7 +28,7 @@ from common.commentSubscriptionKeys import (
     subscription_key,
 )
 from customLogging.logger import safeLogger
-from customLogging.auditLogging import audited_handler, log_action
+from customLogging.auditLogging import audited_handler, log_action, log_authorization
 from common.dynamodb import validate_pagination_info
 from common.snsTopicNames import asset_sns_topic_name
 from boto3.dynamodb.types import TypeDeserializer, TypeSerializer
@@ -120,16 +126,21 @@ def get_subscriptions(query_params, event=None):
         }
     ).build_full_result()
 
+    # The listing holds the caller's own entries only: a row that does not list the caller is left
+    # out, and a row that does is returned with the caller as its one subscriber
+    caller = caller_user_id(claims_and_roles)
     rows = []
     for obj in page_iterator.get('Items', []):
         document = {k: deserializer.deserialize(v) for k, v in obj.items()}
+        if caller is None or caller not in (document.get("subscribers") or []):
+            continue
         entity_name, database_id, entity_id = _row_entity(document)
         rows.append({
             "eventName": document["eventName"],
             "entityName": entity_name,
             "databaseId": database_id,
             "entityId": entity_id,
-            "subscribers": document.get("subscribers", []),
+            "subscribers": [caller],
         })
 
     # Each distinct asset is read once for the page, by its database and asset id
@@ -505,7 +516,15 @@ def lambda_handler(event, context):
         #Handle GET request
         if httpMethod == 'GET':
             return get_subscriptions(queryParameters, event=event)
-        
+
+        # A subscriber list is never replaced or deleted as a whole, by any caller: each user
+        # subscribes (POST) and unsubscribes (DELETE /unsubscribe) only themselves
+        if httpMethod in ('PUT', 'DELETE'):
+            log_authorization(claims_and_roles, False, refusal_audit_data(httpMethod, "/subscriptions"))
+            response['statusCode'] = 403
+            response['body'] = json.dumps({"message": LIST_WRITE_REFUSED_MESSAGE})
+            return response
+
         # Parse request body
         if not event.get('body'):
             message = 'Request body is required'
@@ -563,12 +582,22 @@ def lambda_handler(event, context):
             response['body'] = json.dumps({"message": "EntityName provided not supported for subscriptions"})
             return response
 
-        # Tier 2 on the asset of the named database, decided before its existence is revealed. Every
-        # subscription write is a POST on the asset, a delete included.
+        # The one subscriber is the caller, decided before the asset is read
+        refusal = self_only_refusal(body['subscribers'], claims_and_roles)
+        if refusal:
+            response['statusCode'], message = refusal
+            if response['statusCode'] == 403:
+                log_authorization(claims_and_roles, False, refusal_audit_data(
+                    httpMethod, "/subscriptions", body["databaseId"], body["entityId"]))
+            response['body'] = json.dumps({"message": message})
+            return response
+
+        # Tier 2 on the asset of the named database, decided before its existence is revealed.
+        # Subscribing yourself needs read access to the asset.
         database_id, asset_id = body["databaseId"], body["entityId"]
         asset_object = get_asset_object_from_id(database_id, asset_id)
         authorization_object = asset_authorization_object(asset_object, database_id, asset_id)
-        if not casbin_enforcer.enforce(authorization_object, "POST"):
+        if not casbin_enforcer.enforce(authorization_object, "GET"):
             response['statusCode'] = 403
             response['body'] = json.dumps({"message": "Not Authorized"})
             return response
@@ -579,6 +608,8 @@ def lambda_handler(event, context):
 
         if httpMethod == 'POST':
             return _log_subscription_write(event, "subscriptionCreate", create_subscription(body))
+        # PUT and DELETE are refused above for every caller, so these two branches are unreachable;
+        # they keep the registered subscriptionUpdate and subscriptionDelete actions' recording site.
         if httpMethod == 'PUT':
             return _log_subscription_write(event, "subscriptionUpdate", update_subscription(body))
         if httpMethod == 'DELETE':

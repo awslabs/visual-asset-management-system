@@ -38,23 +38,23 @@ class TestTheSubfolderComesFromTheRelativePath:
         key = "projects/site-a/maps/north/scene.tif"
         # The key does not contain the asset ID: the search alone puts the COG at the output root.
         assert convert.relative_subdir(key, ASSET) == ""
-        assert convert.relative_subdir(key, ASSET, "/maps/north/scene.tif") == "maps/north"
+        assert convert.relative_subdir(key, ASSET, "/maps/north/scene.tif") == "maps/north/"
 
     def test_a_chained_input(self):
         key = "pipelines/p0/J/output/E1/files/maps/scene.tif"
         assert convert.relative_subdir(key, ASSET) == ""
-        assert convert.relative_subdir(key, ASSET, "/maps/scene.tif") == "maps"
+        assert convert.relative_subdir(key, ASSET, "/maps/scene.tif") == "maps/"
 
     def test_same_named_inputs_in_two_folders_keep_apart(self):
         left = convert.relative_subdir("projects/site-a/left/scene.tif", ASSET, "/left/scene.tif")
         right = convert.relative_subdir("projects/site-a/right/scene.tif", ASSET, "/right/scene.tif")
-        assert (left, right) == ("left", "right")
+        assert (left, right) == ("left/", "right/")
 
     def test_a_file_at_the_asset_root(self):
         assert convert.relative_subdir(f"{ASSET}/scene.tif", ASSET, "/scene.tif") == ""
 
     def test_without_the_manifest_the_key_is_searched(self):
-        assert convert.relative_subdir(f"{ASSET}/maps/scene.tif", ASSET, "") == "maps"
+        assert convert.relative_subdir(f"{ASSET}/maps/scene.tif", ASSET, "") == "maps/"
 
 
 @pytest.mark.unit

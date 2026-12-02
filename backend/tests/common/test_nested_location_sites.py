@@ -27,6 +27,10 @@ REVIEWED = {
         "the reindex walk attributes each listed key to its deepest owner, live or archived, through the location "
         "index once it is ready (BucketLocations.owner) and keeps it only when that owner is live; by its first "
         "folder before, as before",
+    "common/assetLocationConversion.py":
+        "deletes at a moved asset's former file key and its previews (outside the location) only the versions the "
+        "asset's own relocated copies name; a version another asset or a user wrote there is named by no copy and "
+        "stays, so no location decides what is deleted",
     "common/s3PathPatterns.py": "pure path joining; callers decide ownership",
     "handlers/addon/garnetFramework/garnetDataIndexFile.py":
         "attributes each file event with fileAttribution.attribute_object (the deepest owner)",
@@ -46,6 +50,9 @@ REVIEWED = {
         "attributes each file event with fileAttribution.attribute_object (the deepest owner)",
     "handlers/osVectorSearch/vectorIndexer.py":
         "attributes each file event with fileAttribution.attribute_object (the deepest owner)",
+    "handlers/workflows/executionService.py":
+        "a re-run maps each stored input key back to its path in the asset (relative_path_in); the "
+        "re-run's execute request checks the nested locations again",
     "handlers/workflows/sfn/processWorkflowExecutionOutput.py":
         "outputs are written through the upload completion, which refuses a nested path; the refusal is "
         "user-correctable (USER_CORRECTABLE_WRITE_BACK_REFUSALS)",

@@ -23,6 +23,7 @@ import {
     generateUniqueNameHash,
     kmsKeyPolicyStatementGenerator,
     grantExternalAssetBucketKmsKeys,
+    addRoleDefaultPolicySuppressionsByPath,
 } from "../../../../../helper/security";
 import {
     BatchFargatePipelineConstruct,
@@ -455,14 +456,15 @@ export class SystemGenAiMetadataConstruct extends NestedStack {
         // BlenderRenderTask's next state is set with the Fargate render job below: with the renderer
         // sub-flag a DependencyOverflowChoice sits between the task and usdFallbackChoice.
 
-        // Embeddings follow a completed analysis only, and only when vector search is on.
+        // Embeddings follow a completed analysis only (not a failed or skipped one), and only when vector search is on.
         const vectorSearchChoice = new sfn.Choice(this, "VectorSearchChoice")
             .when(
                 sfn.Condition.and(
                     sfn.Condition.isPresent("$.vectorSearchEnabled"),
                     sfn.Condition.booleanEquals("$.vectorSearchEnabled", true),
                     sfn.Condition.isPresent("$.analysisStatus"),
-                    sfn.Condition.not(sfn.Condition.stringEquals("$.analysisStatus", "FAILED"))
+                    sfn.Condition.not(sfn.Condition.stringEquals("$.analysisStatus", "FAILED")),
+                    sfn.Condition.not(sfn.Condition.stringEquals("$.analysisStatus", "SKIPPED"))
                 ),
                 generateEmbeddingTask
             )
@@ -743,7 +745,7 @@ export class SystemGenAiMetadataConstruct extends NestedStack {
          * per-function Bedrock justification in the lambda builder; only the state machine role's own
          * policies need entries here.
          */
-        NagSuppressions.addResourceSuppressionsByPath(
+        addRoleDefaultPolicySuppressionsByPath(
             Stack.of(this),
             `/${this.toString()}/SystemGenAiMetadataProcessing-StateMachine/Role/DefaultPolicy/Resource`,
             [

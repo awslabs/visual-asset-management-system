@@ -35,17 +35,19 @@ A role is a named collection of constraints that can be assigned to users. Roles
 
 VAMS is deployed with two default roles:
 
-| Role            | Description                                                                                                                                         |
-| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `admin`         | Full access to all features, all databases, and all administrative functions including user management, role management, and constraint management. |
-| `basicReadOnly` | Read-only access to view assets, databases, pipelines, and workflows across all databases. Cannot create, modify, or delete any data.               |
+| Role            | Description                                                                                                                                                                                                      |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `admin`         | Full access to all features, all databases, and all administrative functions including user management, role management, and constraint management.                                                              |
+| `basicReadOnly` | Read-only access to view assets, databases, pipelines, and workflows across all databases. Cannot create, modify, or delete any data, except that its users can unsubscribe themselves from asset notifications. |
 
 The deployment assigns the administrator account named by `app.adminUserId` to `admin`. The reserved
 `SYSTEM_USER` identity is also assigned to `admin` so system processes pass both authorization tiers.
 
 `basicReadOnly` reads assets, files, metadata, databases, pipelines, workflows, executions, tags,
 comments, subscriptions, and metadata schemas, opens files in the viewers and downloads them, exports
-assets (`vamscli assets export`), and it may manage its own API keys. It cannot reach the
+assets (`vamscli assets export`), and it may manage its own API keys. Its users can unsubscribe
+themselves from an asset they can read (`DELETE /unsubscribe`), but they cannot subscribe, because the
+role holds no `POST /subscriptions`. It cannot reach the
 administrative routes that `admin` holds: detailed execution logs
 (`GET /workflows/executions/{executionId}/logs`) and execution permanent delete
 (`DELETE /workflows/executions/{executionId}/permanent`). Because read access is granted through
@@ -69,7 +71,7 @@ separate role with its own constraints.
 
 1. Navigate to **Roles** from the left navigation menu.
 2. Choose **Create Role**.
-3. Enter a **Role Name** (3-64 characters, letters, numbers, hyphens, and underscores).
+3. Enter a **Role Name** of 3-64 characters (the form's limit; the API and the CLI accept 1-256). The name can contain letters, numbers, spaces, hyphens (`-`), periods (`.`), and underscores (`_`). Spaces before and after the name are removed when it is saved.
 4. Enter a **Description** (4-256 characters).
 5. Optionally enable **MFA Required** -- when checked, this role is only active for users who have authenticated with multi-factor authentication.
 6. Choose **Create**.
@@ -187,6 +189,10 @@ Both templates require `DATABASE_ID` and `ROLE_NAME` variables. For details on c
 
 Access to audit log records is set per audit log group through the `auditLog` object type, whose one field, `auditLogGroup`, is the group key. The seeded `admin` role holds it for every group. No other role does, including custom roles that mirror `admin` by listing each object type, until an administrator adds a constraint on `auditLog` or imports the **Audit Reader** template (`ROLE_NAME` and `ALLOWED_GROUPS`, a pattern matched against the whole group key, for example `auditActions` or `(auditActions|auditErrors)`; the keys are those `GET /audit/log-groups` lists: `auditAuthentication`, `auditAuthorization`, `auditFileUpload`, `auditFileDownload`, `auditFileDownloadStreamed`, `auditAuthOther`, `auditAuthChanges`, `auditActions` and `auditErrors`; the default `.*` allows every group). Audit records can name users and request details, so give the role to few people and prefer an MFA-required role.
 
+### Bucket permissions
+
+Which asset buckets a role sees and can put a database on is set through the `bucket` object type (fields `bucketId`, `bucketName`, `bucketRegion` and `source`). It is checked only on the bucket list (`GET /buckets`) and on the bucket chosen when a database is created or moved to another bucket; access to assets and files is still decided by the `database` and `asset` constraints. The seeded `admin` and read-only roles and every shipped role template read every bucket; the Deny Tagged Asset Editing overlay adds no `bucket` constraint, so a role it is applied to keeps its own. A custom role needs its own `bucket` constraint, for example `bucketName` `starts_with` `team-a-` with `GET`, or it lists no bucket and cannot choose one.
+
 For template details, JSON format, and instructions on applying templates via the CLI or API, see [Developer Guide: Permissions](../developer/permissions.md#permission-templates).
 
 ## Troubleshooting: why can't I access a resource?
@@ -203,6 +209,7 @@ If you receive a 403 Forbidden error or cannot see expected data, check both aut
     - Does the user's role have a constraint on the correct object type (for example, `asset`, `database`)? For an object type the deployment registered itself, even an administrator needs a constraint on that type.
     - Does the criteria match the specific resource? Check `databaseId`, `assetName`, or other filter fields.
     - For an archived asset or a deleted database's record, does the criteria also match its stored id `<databaseId>#deleted`? An archived record must pass on both its stored id and its database id (see [Permissions Model: Archived records](../concepts/permissions-model.md#archived-records)).
+    - For an asset rename or tag change, does the criteria also match the asset under its new name or tags? The update needs `GET` on the asset as stored and `GET` and `PUT` on the asset as it will be stored, so a role with asset `PUT` but no asset `GET` cannot rename or retag an asset (see [Permissions Model](../concepts/permissions-model.md)).
     - Is there a **deny** constraint that overrides the allow?
 
 3. **Check role assignment:**

@@ -151,10 +151,17 @@ class FileInfo(ToolResult):
     isArchived: Optional[Any] = None
     primaryType: Optional[Any] = None
     previewFile: Optional[Any] = None
-    changeSource: Optional[Any] = Field(None, description="How the current version was created.")
+    changeSource: Optional[Any] = Field(
+        None, description="How the current version was created; direct: no VAMS stamp (written or deleted straight in "
+        "Amazon S3, or by VAMS before v2.6.0)."
+    )
     changeUserId: Optional[Any] = None
+    relocatedBy: Optional[Any] = Field(
+        None, description="fileRelocate: the v2.7 upgrade relocated the version; changeSource is the original."
+    )
     versions: Optional[List[Any]] = Field(
-        None, description="With include_versions: versionId, lastModified, size, isLatest, isArchived."
+        None, description="With include_versions: versionId, lastModified, size, isLatest, isArchived, "
+        "changeSource (null only when it could not be read), relocatedBy."
     )
 
 

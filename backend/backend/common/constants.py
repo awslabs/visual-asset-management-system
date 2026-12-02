@@ -265,6 +265,7 @@ CORE_ALLOWED_CONSTRAINT_OBJECT_TYPES = [
     'complianceCascade',
     'complianceBinding',
     'auditLog',
+    'bucket',
 ]
 
 ALLOWED_CONSTRAINT_OPERATORS = [
@@ -310,6 +311,13 @@ CORE_PERMISSION_CONSTRAINT_FIELDS = {
             # auditLog: the audit log group key. Matched with the usual operators, not a closed
             # enum, so a group registered later needs no change here.
             "auditLogGroup": "",
+
+            # bucket: an asset bucket registration (one bucket and prefix). Checked on the bucket
+            # routes only, never on asset or file operations.
+            "bucketId": "",
+            "bucketName": "",
+            "bucketRegion": "",
+            "source": "",
 
             "object__type": "",
             "route__path": "",
@@ -394,6 +402,13 @@ CORE_CONSTRAINT_OBJECT_TYPE_FIELDS = {
     # databaseId field can be added without changing a stored auditLog constraint.
     "auditLog": {"label": "Audit Log", "fields": [
         {"label": "Audit Log Group", "value": "auditLogGroup"}]},
+    # An asset bucket registration. source is "static" (from the deployment's configuration) or
+    # "runtime" (added at run time).
+    "bucket": {"label": "Bucket", "fields": [
+        {"label": "Bucket ID", "value": "bucketId"},
+        {"label": "Bucket Name", "value": "bucketName"},
+        {"label": "Bucket Region", "value": "bucketRegion"},
+        {"label": "Source", "value": "source"}]},
 }
 
 _MERGED_CONSTRAINT_CONSTANTS = merge_constraint_extensions(
@@ -476,12 +491,26 @@ CORE_UNALLOWED_FILE_EXTENSION_LIST = [
     ".cmd",
     ".lnk",
     ".docm",
+    ".dotm",
+    ".xlsm",
+    ".xltm",
+    ".xlam",
+    ".pptm",
+    ".potm",
+    ".ppsm",
+    ".ppam",
+    ".sldm",
     ".vbs",
     ".bat"
 ] 
 
 #Unallowed MIME type list for many of the equivilent file extensions in UNALLOWED_FILE_EXTENSION_LIST.
 #Same contract: lower-case entries, matched against the lower-cased media type (parameters stripped).
+#Word documents (application/vnd.openxmlformats-officedocument.wordprocessingml.document, which runs no
+#macros) and JavaScript (application/javascript) are ordinary asset content and are not core entries; a
+#deployment that wants either refused adds it to its add-on or custom lane. The macro-enabled Office types
+#(Word, Excel and PowerPoint documents, templates, add-ins and slides) are blocked here and by their
+#extensions above.
 CORE_UNALLOWED_MIME_LIST = [
     "application/java-archive",
     "application/x-python-code",
@@ -495,11 +524,18 @@ CORE_UNALLOWED_MIME_LIST = [
     "application/x-ini",
     "application/x-inf",
     "application/x-sql",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "application/x-ms-shortcut",
     "application/x-bat-script",
     "application/vnd.ms-word.document.macroenabled.12",
-    "application/javascript",
+    "application/vnd.ms-word.template.macroenabled.12",
+    "application/vnd.ms-excel.sheet.macroenabled.12",
+    "application/vnd.ms-excel.template.macroenabled.12",
+    "application/vnd.ms-excel.addin.macroenabled.12",
+    "application/vnd.ms-powerpoint.presentation.macroenabled.12",
+    "application/vnd.ms-powerpoint.template.macroenabled.12",
+    "application/vnd.ms-powerpoint.slideshow.macroenabled.12",
+    "application/vnd.ms-powerpoint.addin.macroenabled.12",
+    "application/vnd.ms-powerpoint.slide.macroenabled.12",
     "application/x-vbs",
     "application/x-powershell",
     "application/x-msdos-program",

@@ -469,3 +469,20 @@ class TestCosmosSubfolder:
 
     def test_without_the_manifest_the_key_is_searched(self, cosmos_entrypoint):
         assert cosmos_entrypoint.compute_relative_subdir("s3://abkt/xidA/clips/source.mp4", "xidA") == "clips/"
+
+    # '//source.mp4' is its own file (an empty segment after the asset's folder), so its output is staged
+    # at files//<name>, which the workflow's output step writes beside it; 'files/<name>' would land beside
+    # the other file '/source.mp4'.
+    @pytest.mark.parametrize("relative_path, subdir", [
+        ("/source.mp4", ""),
+        ("//source.mp4", "/"),
+        ("///source.mp4", "//"),
+        ("/a//source.mp4", "a//"),
+        ("/sub/source.mp4", "sub/"),
+    ])
+    def test_every_empty_segment_is_kept(self, cosmos_entrypoint, relative_path, subdir):
+        uri = "s3://abkt/projects/site-a/" + relative_path[1:]
+        assert cosmos_entrypoint.compute_relative_subdir(uri, "xidA", relative_path) == subdir
+
+    def test_without_the_manifest_the_key_keeps_its_empty_segments(self, cosmos_entrypoint):
+        assert cosmos_entrypoint.compute_relative_subdir("s3://abkt/xidA//source.mp4", "xidA") == "/"

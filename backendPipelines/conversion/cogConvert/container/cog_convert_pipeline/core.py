@@ -191,7 +191,7 @@ def _run_convert_stage(stage: PipelineStage, input_parameters, local_test: bool,
         convert.validate_output(local_output)
         out_header = read_header(local_output)
 
-        output_key = convert.join_key(stage_output.objectDir, subdir, output_name)
+        output_key = convert.key_under(stage_output.objectDir, subdir, output_name)
         if s3.upload(stage_output.bucketName, output_key, local_output) is None:
             raise RuntimeError(f"Failed to upload the COG to s3://{stage_output.bucketName}/{output_key}")
         logger.info(f"Uploaded: s3://{stage_output.bucketName}/{output_key}")
@@ -237,7 +237,7 @@ def _write_link_attributes(stage_meta, subdir, input_name, output_name, source_v
     }
     failed = []
     for name, body in documents.items():
-        key = convert.join_key(stage_meta.objectDir, subdir, name)
+        key = convert.key_under(stage_meta.objectDir, subdir, name)
         if s3.put_text(stage_meta.bucketName, key, body) is None:
             failed.append(key)
     if failed:

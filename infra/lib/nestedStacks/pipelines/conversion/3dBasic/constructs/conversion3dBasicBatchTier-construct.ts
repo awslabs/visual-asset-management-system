@@ -24,6 +24,7 @@ import {
     generateUniqueNameHash,
     grantExternalAssetBucketKmsKeys,
     kmsKeyPolicyStatementGenerator,
+    addRoleDefaultPolicySuppressionsByPath,
 } from "../../../../../helper/security";
 import {
     BatchFargatePipelineConstruct,
@@ -598,7 +599,7 @@ export class Conversion3dBasicBatchTier extends Construct {
             ],
             true
         );
-        NagSuppressions.addResourceSuppressionsByPath(
+        addRoleDefaultPolicySuppressionsByPath(
             stack,
             `/${this.toString()}/Conversion3dBasicProcessing-StateMachine/Role/DefaultPolicy/Resource`,
             [

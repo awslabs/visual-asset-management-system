@@ -258,12 +258,12 @@ export function buildAssetFiles(
     storageResources.dynamo.assetStorageTable.grantReadWriteData(fun);
     storageResources.s3.assetAuxiliaryBucket.grantReadWrite(fun);
     storageResources.dynamo.assetFileVersionsStorageTable.grantReadData(fun);
-    // A file delete removes the deleted files' version snapshot rows with a batch write
+    // A file delete removes the deleted files' version snapshot rows one row at a time
     // (assetFiles.delete_file_version_records); the role writes nothing else to this table.
     fun.addToRolePolicy(
         new iam.PolicyStatement({
             effect: iam.Effect.ALLOW,
-            actions: ["dynamodb:BatchWriteItem"],
+            actions: ["dynamodb:DeleteItem"],
             resources: [storageResources.dynamo.assetFileVersionsStorageTable.tableArn],
         })
     );
@@ -323,6 +323,10 @@ export function buildUploadFileFunction(
     storageResources.s3.assetAuxiliaryBucket.grantReadWrite(fun);
     storageResources.dynamo.assetStorageTable.grantReadWriteData(fun);
     storageResources.dynamo.assetUploadsStorageTable.grantReadWriteData(fun);
+    // Records the change source of the delete marker a workflow output leaves on a replaced preview file (#2151): one
+    // PutItem per marker; the table's customer managed key permissions come from
+    // kmsKeyLambdaPermissionAddToResourcePolicy.
+    storageResources.dynamo.assetFileVersionHistoryStorageTable.grant(fun, "dynamodb:PutItem");
     sendEmailFunction.grantInvoke(fun);
 
     grantReadWritePermissionsToAllAssetBuckets(fun);

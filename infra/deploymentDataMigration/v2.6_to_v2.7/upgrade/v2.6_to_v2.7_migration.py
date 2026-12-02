@@ -11,9 +11,19 @@ The v2.7 release introduces:
   0. One meaning for an asset location key: a key ending in '/' is a folder, any other key names one
      Amazon S3 object (a single-file asset). Before v2.7 a folder key written without the '/' still
      listed its files. The ``assetLocationFolderKeys`` step finds asset rows whose key has no trailing
-     '/', no object at the key and objects under ``{key}/``, reports them, and on a real run appends the
-     '/'. It runs first, before the backfills that walk every asset's location; it saves its scan
+     '/', no object at the key or at its previews and objects under ``{key}/``, reports them, and on a real
+     run appends the '/'. It runs first of the location steps (after ``commentSubscriptionKeys``), before the backfills
+     that walk every asset's location; it saves its scan
      position after every page (``--resume``) and writes one report line per finding.
+  0b. An asset is created on a folder only: from v2.7 ``POST /assets`` refuses a ``bucketExistingKey``
+     that names a file. The ``assetLocationFileToFolder`` step (module ``asset_location_file_to_folder.py``)
+     converts every asset whose location still names a file into a folder asset: in place on the file's
+     parent folder when that folder holds only the asset's own keys (no Amazon S3 write; the records,
+     vector items and search entries of the companion paths that change follow them), with the '/'
+     appended when nothing is stored at the key, and by the operator's per-asset choice from a resolutions
+     file (move the file into its companion folder, or let the other files in the folder join the asset).
+     Every other layout is refused and reported, and the row is left unchanged. It runs right after
+     ``assetLocationFolderKeys``.
   1. A consolidated SYSTEM GenAI metadata pipeline (``system-genai-metadata``) that replaces the
      GenAI 3D Metadata Labeling and CAD/Mesh Metadata Extraction built-ins. The v2.7 deploy removes
      the two retired nested stacks, and the schema importer archives their pipeline and workflow
@@ -41,8 +51,9 @@ The v2.7 release introduces:
   3. Executions of the retired workflows that were RUNNING during the deploy lose their inner state
      machine and stay RUNNING until the workflow task times out (18 000 s for GenAI labeling, 900 s
      for CAD/Mesh extraction), then turn FAILED. User workflows that reference a retired pipeline id
-     fail at execute because the pipeline is archived. The ``systemPipelineRetirement`` step reports
-     both sets and prints guidance. It writes nothing.
+     fail at execute because the pipeline is archived, and a role or user constraint whose criteria name a
+     retired id stays but grants nothing usable. The ``systemPipelineRetirement`` step reports all three sets
+     and prints guidance. It writes nothing and repoints nothing.
   4. A location index on the asset table (``AssetLocationGSI``: bucket name and stored location to
      database and asset). The ``assetLocationIndex`` step writes the two indexed attributes,
      ``locationBucket`` and ``locationKey``, on every asset row whose two attributes are missing or
@@ -59,6 +70,14 @@ The v2.7 release introduces:
      reported and left where it is; no v2.6 row is ever written or deleted. Each copy is recorded with it,
      so a repeat copies only what earlier runs left and never undoes what users changed since. Required
      right after the deploy on a deployment with comments or subscriptions; resumable.
+  6. A ``bucket`` permission object type on the bucket routes: from v2.7 ``GET /buckets`` lists a bucket, and
+     ``POST /database`` and ``PUT /database/{databaseId}`` put a database on one, only for a role that may
+     read it through a ``bucket`` constraint. A role stored before 2.7.0 holds those routes and no such
+     constraint. The ``bucketReadConstraints`` step (module ``bucket_read_constraints.py``) gives every role
+     whose own constraints allow one of the three routes (the update route decided for every database the
+     deployment holds) and that has no ``bucket`` constraint the one the shipped role templates carry
+     (``GET`` on every registration). It changes no other constraint, reports user-level grants without
+     changing them, and a repeat writes nothing.
 
 Configuration: set ``resource_names_ssm_param_prefix`` (from the core stack output
 ``ResourceNamesSSMParamPrefixOutput``); every table and function name is then resolved from SSM
@@ -66,8 +85,8 @@ Parameter Store. Explicit ``*_table_name`` / ``vector_reindexer_function_name`` 
 supported as optional overrides.
 
 Safety: every run is a DRY RUN unless ``--execute`` is given and the config's ``dry_run`` is false (the
-shipped config sets it true). A real run that changes asset location keys, deletes trigger rows, deletes vectors,
-or launches
+shipped config sets it true). A real run that changes asset location keys, deletes trigger rows, writes
+constraints, deletes vectors, or launches
 Bedrock-billed executions is confirmed against the resolved AWS account id - typed at a prompt or
 passed as ``--confirm-account`` - and refused when the identity cannot be resolved or confirmed.
 
@@ -117,6 +136,13 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 # Shared migration tooling (infra/deploymentDataMigration/tools)
 sys.path.insert(0, os.path.join(_HERE, "..", "..", "tools"))
 from ssm_resource_lookup import ResourceParamKeys, SsmResourceLookup  # noqa: E402
+
+# The assetLocationFileToFolder, fileVersionHistoryBackfill and bucketReadConstraints steps live in their own
+# modules beside this script.
+sys.path.insert(0, _HERE)
+import asset_location_file_to_folder as file_to_folder  # noqa: E402
+import bucket_read_constraints  # noqa: E402
+import file_version_history_backfill as history_backfill  # noqa: E402
 
 logging.basicConfig(
     level=logging.INFO,
@@ -389,10 +415,13 @@ def _paginate(read: Callable[..., Dict], **kwargs) -> Iterator[Dict]:
 # An asset location key ending in '/' is a folder; any other key names one Amazon S3 object (a
 # single-file asset). Before v2.7 a folder key written without the trailing '/' still listed its files,
 # and v2.7 reads such a key as a single object. This step finds the asset rows whose key has no
-# trailing '/', no object at the key and objects under '{key}/' (current or archived), reports them and,
-# on a real run, appends the '/' (part a). It reads one object (HeadObject) and, when there is none, the
-# newest version of the key, at most one listed key under '{key}/' and, when that lists nothing, at most
-# one version under '{key}/' (each MaxKeys=1) per such row; it never walks a bucket.
+# trailing '/', no object at the key, no preview of it ('{key}.previewFile.{ext}') and objects under '{key}/'
+# (current or archived), reports them and, on a real run, appends the '/' (part a). A key whose previews remain
+# is a file location (#2131): its previews are its own files, which the folder '{key}/' does not hold, so
+# assetLocationFileToFolder converts it with them. It reads one object (HeadObject) and, when there is none,
+# the newest version of the key, the versions under '{key}.previewFile.' until one is a preview of the key, at
+# most one listed key under '{key}/' and, when that lists nothing, at most one version under '{key}/' (each
+# MaxKeys=1) per such row; it never walks a bucket.
 #
 # Part (b): before v2.7 the companion copy '{key}/{name}' of a single-file location had the asset-relative
 # path '/{name}', and the records that describe a file are keyed by that path. v2.7 lists the object at
@@ -459,6 +488,9 @@ def classify_asset_location(s3_client, bucket: str, key: str) -> Tuple[str, str]
     try:
         if exact_key_versions(s3_client, bucket, key, first_page_only=True):
             return 'single-file', 'archived'
+        # The key's previews (current or archived) are its own files: the folder '{key}/' would not hold them
+        if has_own_preview_versions(s3_client, bucket, key):
+            return 'single-file', 'previews only'
     except ClientError as e:
         return 'unreadable', f"ListObjectVersions: {e.response.get('Error', {}).get('Code', '') or e}"
     try:
@@ -476,6 +508,23 @@ def classify_asset_location(s3_client, bucket: str, key: str) -> Tuple[str, str]
     if versions.get('Versions') or versions.get('DeleteMarkers'):
         return 'folder-without-slash', 'archived'
     return 'no-objects', ''
+
+
+def has_own_preview_versions(s3_client, bucket: str, key: str) -> bool:
+    """Whether any ``{key}.previewFile.{ext}`` (no ``/`` in the extension) has a version or delete marker. The
+    listing names ``{key}.previewFile.`` as its prefix and stops at the first such key."""
+    kwargs = {'Bucket': bucket, 'Prefix': key + ASSET_LOCATION_PREVIEW_FILE_PATTERN}
+    while True:
+        page = s3_client.list_object_versions(**kwargs)
+        entries = page.get('Versions', []) + page.get('DeleteMarkers', [])
+        if any(_is_preview_of(key, entry['Key']) for entry in entries):
+            return True
+        if not page.get('IsTruncated'):
+            return False
+        kwargs['KeyMarker'] = page.get('NextKeyMarker')
+        kwargs['VersionIdMarker'] = page.get('NextVersionIdMarker')
+        if not kwargs['VersionIdMarker']:
+            kwargs.pop('VersionIdMarker')
 
 
 def exact_key_versions(s3_client, bucket: str, key: str, first_page_only: bool = False) -> set:
@@ -987,6 +1036,152 @@ def run_asset_location_folder_keys_step(config: dict, args, base_param_prefix, p
 
 
 #######################
+# STEP: assetLocationFileToFolder
+#######################
+
+FILE_TO_FOLDER_STEP = file_to_folder.STEP
+FILE_TO_FOLDER_SKIPPED_AFTER_FOLDER_KEYS = 'skipped: assetLocationFolderKeys failed in this run'
+BACKFILL_SKIPPED_AFTER_FILE_TO_FOLDER = ('skipped: assetLocationFileToFolder did not finish; re-run it until it '
+                                         'exits 0, then run this step')
+
+
+def run_asset_location_file_to_folder_step(config: dict, args, base_param_prefix, profile, region,
+                                           dry_run, folder_keys_in_run: bool = False) -> int:
+    """Convert asset locations that name a file into folder locations. Returns 0 when nothing failed;
+    layout refusals, which only an operator decision resolves, are reported and do not fail the step.
+    ``folder_keys_in_run``: assetLocationFolderKeys ran before it in this run, so a dry run plans the rows
+    that step has not marked yet instead of reporting them folder-keys-pending."""
+    try:
+        resolve = make_resolver(config, base_param_prefix, profile, region)
+        cfg = {
+            'asset_storage_table_name': resolve(
+                'asset_storage_table_name', ResourceParamKeys.ASSET_STORAGE_TABLE),
+            's3_asset_buckets_storage_table_name': resolve(
+                's3_asset_buckets_storage_table_name', ResourceParamKeys.S3_ASSET_BUCKETS_STORAGE_TABLE),
+            'asset_history_storage_table_name': resolve(
+                'asset_history_storage_table_name', ResourceParamKeys.ASSET_HISTORY_STORAGE_TABLE),
+            'vector_embeddings_storage_table_name': resolve(
+                'vector_embeddings_storage_table_name', ResourceParamKeys.VECTOR_EMBEDDINGS_STORAGE_TABLE),
+            # A move carries the moved file's own viewer and preview data, {databaseId}/{file key}/preview/.
+            'asset_auxiliary_bucket_name': resolve(
+                'asset_auxiliary_bucket_name', ResourceParamKeys.ASSET_AUXILIARY_BUCKET),
+            'output_dir': config.get('asset_location_output_dir') or os.getcwd(),
+        }
+        for cfg_key, param_name in COPY_TABLE_KEYS:
+            cfg[cfg_key] = resolve(cfg_key, getattr(ResourceParamKeys, param_name))
+    except Exception as e:
+        logger.error(f"Failed resolving resource names for the {FILE_TO_FOLDER_STEP} step: {e}")
+        return 1
+    try:
+        cfg[LEGACY_COPY_TABLE_KEY[0]] = resolve(LEGACY_COPY_TABLE_KEY[0],
+                                                getattr(ResourceParamKeys, LEGACY_COPY_TABLE_KEY[1]))
+    except Exception:
+        cfg[LEGACY_COPY_TABLE_KEY[0]] = None
+    resolutions_path = config.get('asset_location_file_to_folder_resolutions')
+    try:
+        resolutions = file_to_folder.load_resolutions(None if _is_unset(resolutions_path) else resolutions_path)
+    except (OSError, ValueError) as e:
+        logger.error(f"The {FILE_TO_FOLDER_STEP} resolutions file cannot be used: {e}")
+        return 1
+
+    limit = args.limit if args.limit is not None else config.get('limit')
+    pace = config.get('asset_location_pace_seconds')
+    pace = file_to_folder.PACE_SECONDS if pace is None else float(pace)
+    session = _session(profile, region)
+    dynamodb_client = session.client('dynamodb', config=_DYNAMODB_CLIENT_CONFIG)
+    s3_client = session.client('s3', config=_S3_CLIENT_CONFIG)
+
+    logger.info("=" * 80)
+    logger.info("VAMS v2.6 -> v2.7 ASSET LOCATION FILE TO FOLDER")
+    logger.info(f"Asset table:  {cfg['asset_storage_table_name']}")
+    logger.info(f"Output dir:   {cfg['output_dir']}")
+    logger.info(f"Resolutions:  {len(resolutions)} asset(s)"
+                f"{f' from {resolutions_path}' if resolutions else ''}")
+    logger.info(f"Dry Run: {dry_run}   Limit: {limit}   Resume: {args.resume}   Pace: {pace}s")
+    logger.info("=" * 80)
+
+    start = datetime.now(timezone.utc)
+    try:
+        counts = file_to_folder.run_file_to_folder(dynamodb_client, s3_client, cfg, dry_run, resume=args.resume,
+                                                   limit=limit, pace_seconds=pace, resolutions=resolutions,
+                                                   folder_keys_in_run=folder_keys_in_run)
+    except Exception as e:
+        logger.error(f"{FILE_TO_FOLDER_STEP} step failed: {e}. Run it again (with --resume to continue from the "
+                     "last saved position); a converted asset is never converted twice.")
+        return 1
+    duration = (datetime.now(timezone.utc) - start).total_seconds()
+
+    logger.info("=" * 80)
+    logger.info("ASSET LOCATION FILE TO FOLDER SUMMARY")
+    logger.info(f"  Duration: {duration:.1f}s   Dry Run: {dry_run}")
+    for line in file_to_folder.summary_lines(counts, dry_run):
+        logger.info(f"  {line}")
+    logger.info("=" * 80)
+    return file_to_folder.exit_status(counts, dry_run)
+
+
+FILE_VERSION_HISTORY_STEP = history_backfill.STEP
+FILE_VERSION_HISTORY_SKIPPED_AFTER_LOCATIONS = ('skipped: a location step did not finish in this run; re-run it until '
+                                                'it exits 0, then run this step')
+
+
+def run_file_version_history_backfill_step(config: dict, args, base_param_prefix, profile, region,
+                                           dry_run) -> 'StepResult':
+    """Write the file version history rows existing asset files and delete markers lack (#2151): a version's from
+    its own metadata (direct when it has none), a marker's as the move or rename that left it when a moved copy
+    names its source version, else as direct. Conditional writes only; no Amazon S3 object is changed. Returns its
+    exit code (0 when nothing failed) and its outcome, which says when a --limit run stopped before the scan's
+    end."""
+    try:
+        resolve = make_resolver(config, base_param_prefix, profile, region)
+        cfg = {
+            'asset_storage_table_name': resolve(
+                'asset_storage_table_name', ResourceParamKeys.ASSET_STORAGE_TABLE),
+            's3_asset_buckets_storage_table_name': resolve(
+                's3_asset_buckets_storage_table_name', ResourceParamKeys.S3_ASSET_BUCKETS_STORAGE_TABLE),
+            'asset_file_version_history_storage_table_name': resolve(
+                'asset_file_version_history_storage_table_name',
+                ResourceParamKeys.ASSET_FILE_VERSION_HISTORY_STORAGE_TABLE),
+            'output_dir': (config.get('file_version_history_output_dir')
+                           or config.get('asset_location_output_dir') or os.getcwd()),
+        }
+    except Exception as e:
+        logger.error(f"Failed resolving resource names for the {FILE_VERSION_HISTORY_STEP} step: {e}")
+        return StepResult(1, "failed (exit 1)")
+
+    limit = args.limit if args.limit is not None else config.get('limit')
+    session = _session(profile, region)
+    dynamodb_client = session.client('dynamodb', config=_DYNAMODB_CLIENT_CONFIG)
+    s3_client = session.client('s3', config=_S3_CLIENT_CONFIG)
+
+    logger.info("=" * 80)
+    logger.info("VAMS v2.6 -> v2.7 FILE VERSION HISTORY BACKFILL")
+    logger.info(f"Asset table:   {cfg['asset_storage_table_name']}")
+    logger.info(f"History table: {cfg['asset_file_version_history_storage_table_name']}")
+    logger.info(f"Output dir:    {cfg['output_dir']}")
+    logger.info(f"Dry Run: {dry_run}   Limit: {limit}   Resume: {args.resume}")
+    logger.info("=" * 80)
+
+    start = datetime.now(timezone.utc)
+    try:
+        counts = history_backfill.run_backfill(dynamodb_client, s3_client, cfg, dry_run, resume=args.resume,
+                                               limit=limit)
+    except Exception as e:
+        logger.error(f"{FILE_VERSION_HISTORY_STEP} step failed: {e}. Run it again (with --resume to continue from "
+                     "the last saved position); a row is never written twice.")
+        return StepResult(1, "failed (exit 1)")
+    duration = (datetime.now(timezone.utc) - start).total_seconds()
+
+    logger.info("=" * 80)
+    logger.info("FILE VERSION HISTORY BACKFILL SUMMARY")
+    logger.info(f"  Duration: {duration:.1f}s   Dry Run: {dry_run}")
+    for line in history_backfill.summary_lines(counts, dry_run):
+        logger.info(f"  {line}")
+    logger.info("=" * 80)
+    return StepResult(history_backfill.exit_status(counts), history_backfill.outcome(counts))
+
+
+#######################
 # STEP: orphanedTriggers
 #######################
 
@@ -1148,6 +1343,53 @@ def run_orphaned_triggers_step(config: dict, args, base_param_prefix, profile, r
     logger.info("=" * 80)
 
     return 0 if counts['errors'] == 0 else 1
+
+
+#######################
+# STEP: bucketReadConstraints
+#######################
+
+def run_bucket_read_constraints_step(config: dict, args, base_param_prefix, profile, region, dry_run) -> int:
+    """Give each role allowed GET /buckets, POST /database or PUT /database/{databaseId} with no bucket
+    constraint the shipped templates' bucket read. Returns 0 unless a write failed; a role whose constraints
+    cannot be read is reported and left alone."""
+    step = bucket_read_constraints.STEP
+    try:
+        resolve = make_resolver(config, base_param_prefix, profile, region)
+        constraints_table = resolve('constraints_storage_table_name', ResourceParamKeys.CONSTRAINTS_STORAGE_TABLE)
+        database_table = resolve('database_storage_table_name', ResourceParamKeys.DATABASE_STORAGE_TABLE)
+    except Exception as e:
+        logger.error(f"Failed resolving the constraints and database table names for the {step} step: {e}")
+        return 1
+    output_dir = config.get('bucket_read_constraints_output_dir') or os.getcwd()
+    dynamodb_client = _session(profile, region).client('dynamodb', config=_DYNAMODB_CLIENT_CONFIG)
+
+    logger.info("=" * 80)
+    logger.info("VAMS v2.6 -> v2.7 BUCKET READ CONSTRAINTS")
+    logger.info(f"Constraints table: {constraints_table}")
+    logger.info(f"Database table:    {database_table}")
+    logger.info(f"Output dir:        {output_dir}")
+    logger.info(f"Dry Run: {dry_run}")
+    logger.info("=" * 80)
+
+    start = datetime.now(timezone.utc)
+    try:
+        result = bucket_read_constraints.run_bucket_read_constraints(
+            dynamodb_client, constraints_table, dry_run, output_dir, log=logger.info, now=start,
+            database_table=database_table)
+    except Exception as e:
+        logger.error(f"{step} step failed: {e}. Run it again; a role that already has a bucket constraint "
+                     "is never changed, so a repeat writes only what this run did not.")
+        return 1
+    duration = (datetime.now(timezone.utc) - start).total_seconds()
+
+    logger.info("=" * 80)
+    logger.info("BUCKET READ CONSTRAINTS SUMMARY")
+    logger.info(f"  Duration: {duration:.1f}s   Dry Run: {dry_run}")
+    for line in bucket_read_constraints.summary_lines(result, dry_run):
+        logger.info(f"  {line}")
+    logger.info("=" * 80)
+    return bucket_read_constraints.exit_status(result)
 
 
 #######################
@@ -1656,6 +1898,57 @@ def find_workflows_referencing_retired_pipelines(dynamodb_client, workflow_table
     return found
 
 
+def _criterion_values(criterion) -> List[str]:
+    """The value(s) of one stored constraint criterion as strings (a value may be a string or a list)."""
+    value = criterion.get('value') if isinstance(criterion, dict) else None
+    if isinstance(value, (list, tuple)):
+        return [str(entry) for entry in value]
+    return [] if value is None else [str(value)]
+
+
+def find_constraints_naming_retired_pipelines(dynamodb_client, constraints_table: str,
+                                              limit: Optional[int] = None) -> List[Dict]:
+    """Stored constraints (role or user lines, any object type) whose criteria name a retired GLOBAL
+    pipeline or workflow id. A line on such an id grants nothing usable once the built-in is archived, so
+    the role keeps a rule that no longer applies. A criterion is listed when one of its values contains a
+    whole retired id; a pattern on part of one (``contains "labeling"``, ``starts_with "genai-metadata"``)
+    is not. Read only; a constraint whose criteria cannot be read is listed as unreadable rather than
+    skipped. ``limit`` caps the rows scanned."""
+    found: List[Dict] = []
+    scanned = 0
+    for row in _paginate(dynamodb_client.scan, TableName=constraints_table):
+        if limit is not None and scanned >= limit:
+            break
+        scanned += 1
+        hits: List[Dict] = []
+        unreadable = ''
+        for attribute in ('criteriaAnd', 'criteriaOr'):
+            try:
+                criteria = bucket_read_constraints._json_list(row, attribute)
+            except bucket_read_constraints.UnreadableConstraint as e:
+                unreadable = str(e)
+                continue
+            for criterion in criteria:
+                named = sorted({retired for retired in RETIRED_PIPELINE_IDS
+                                for value in _criterion_values(criterion) if retired in value})
+                if named:
+                    hits.append({'field': str(criterion.get('field', '')),
+                                 'operator': str(criterion.get('operator', '')),
+                                 'retiredIds': named})
+        if not hits and not unreadable:
+            continue
+        found.append({
+            'constraintId': _attr_s(row, 'constraintId'),
+            'name': _attr_s(row, 'name'),
+            'objectType': _attr_s(row, 'objectType'),
+            'role': _attr_s(row, 'groupId'),
+            'user': _attr_s(row, 'userId'),
+            'criteria': hits,
+            'unreadable': unreadable,
+        })
+    return found
+
+
 def describe_retired_definitions(dynamodb_client, workflow_table: str, pipeline_table: str) -> List[Dict]:
     """Presence and archive state of the retired GLOBAL pipeline and workflow rows."""
     rows: List[Dict] = []
@@ -1679,15 +1972,25 @@ def describe_retired_definitions(dynamodb_client, workflow_table: str, pipeline_
 
 def build_system_pipeline_retirement_report(dynamodb_client, cfg: Dict,
                                             limit: Optional[int] = None) -> Dict:
-    """Read-only: the three listings the operator needs after retiring the two built-ins."""
-    return {
+    """Read-only: the listings the operator needs after retiring the two built-ins. The constraints
+    scan runs last and a failure of it is reported on its own (``namingConstraintsError``), so an
+    AccessDenied or throttle on the constraints table keeps the other three listings."""
+    report = {
         'definitions': describe_retired_definitions(
             dynamodb_client, cfg['workflow_storage_table_name_v2'], cfg['pipeline_storage_table_name_v2']),
         'inflightExecutions': list_inflight_retired_executions(
             dynamodb_client, cfg['workflow_executions_storage_table_name_v2'], limit),
         'referencingWorkflows': find_workflows_referencing_retired_pipelines(
             dynamodb_client, cfg['workflow_storage_table_name_v2'], limit),
+        'namingConstraints': [],
+        'namingConstraintsError': '',
     }
+    try:
+        report['namingConstraints'] = find_constraints_naming_retired_pipelines(
+            dynamodb_client, cfg['constraints_storage_table_name'], limit)
+    except Exception as e:
+        report['namingConstraintsError'] = str(e)
+    return report
 
 
 def print_system_pipeline_retirement_report(report: Dict) -> None:
@@ -1736,8 +2039,38 @@ def print_system_pipeline_retirement_report(report: Dict) -> None:
                        f"(template {REPLACEMENT_TEMPLATE_ID}) or remove the step. A fileUpload trigger whose "
                        "defaultTemplateIds names a retired pipeline resolves nothing until then.")
 
-    if not inflight and not referencing:
-        logger.info("Nothing to do: no in-flight retired executions and no referencing workflows.")
+    constraints = report.get('namingConstraints', [])
+    constraints_error = report.get('namingConstraintsError', '')
+    logger.info("")
+    if constraints_error:
+        logger.error("Role and user constraints naming a retired pipeline or workflow: could not be "
+                     f"listed (the constraints table read failed: {constraints_error}). The listings "
+                     "above are complete; grant dynamodb:Scan on the constraints table and run the step "
+                     "again for this one.")
+    else:
+        logger.info(f"Role and user constraints naming a retired pipeline or workflow: {len(constraints)}")
+    for constraint in constraints:
+        principal = (f"role {constraint['role']}" if constraint['role']
+                     else f"user {constraint['user']}" if constraint['user'] else 'no principal')
+        logger.info(f"  {constraint['constraintId']}  {constraint['objectType'] or 'unknown type'}  "
+                    f"{principal}  name={constraint['name'] or '-'}")
+        for criterion in constraint['criteria']:
+            logger.info(f"    {criterion['field']} {criterion['operator']} -> "
+                        f"{', '.join(criterion['retiredIds'])}")
+        if constraint['unreadable']:
+            logger.info(f"    criteria could not be read: {constraint['unreadable']}")
+    if constraints:
+        logger.warning("  ACTION REQUIRED (nothing is changed automatically): each line above grants "
+                       "nothing usable once the retired built-in is archived. Edit or delete it "
+                       f"(vamscli role constraint update/delete), and add a line for {REPLACEMENT_PIPELINE_COMPOSITE} "
+                       "where the role should keep access to the replacement pipeline.")
+
+    if not constraints_error:
+        logger.info("  A line whose value names only part of a retired id (for example contains "
+                    "\"labeling\") is not listed; check such lines by hand.")
+    if not inflight and not referencing and not constraints and not constraints_error:
+        logger.info("Nothing to do: no in-flight retired executions, no referencing workflows and no "
+                    "constraints naming a retired pipeline.")
     logger.info("=" * 80)
 
 
@@ -1754,6 +2087,8 @@ def run_system_pipeline_retirement_step(config: dict, args, base_param_prefix, p
                 'workflow_storage_table_name_v2', ResourceParamKeys.WORKFLOW_STORAGE_TABLE_V2),
             'pipeline_storage_table_name_v2': resolve(
                 'pipeline_storage_table_name_v2', ResourceParamKeys.PIPELINE_STORAGE_TABLE_V2),
+            'constraints_storage_table_name': resolve(
+                'constraints_storage_table_name', ResourceParamKeys.CONSTRAINTS_STORAGE_TABLE),
         }
     except Exception as e:
         logger.error(f"Failed resolving table names for the systemPipelineRetirement step: {e}")
@@ -1767,6 +2102,7 @@ def run_system_pipeline_retirement_step(config: dict, args, base_param_prefix, p
     logger.info(f"Executions table: {cfg['workflow_executions_storage_table_name_v2']}")
     logger.info(f"Workflow table:   {cfg['workflow_storage_table_name_v2']}")
     logger.info(f"Pipeline table:   {cfg['pipeline_storage_table_name_v2']}")
+    logger.info(f"Constraints table: {cfg['constraints_storage_table_name']}")
     logger.info(f"Limit: {limit}   (this step only reads; dry run or not, it changes nothing)")
     logger.info("=" * 80)
 
@@ -1776,7 +2112,7 @@ def run_system_pipeline_retirement_step(config: dict, args, base_param_prefix, p
         logger.error(f"systemPipelineRetirement step failed: {e}")
         return 1
     print_system_pipeline_retirement_report(report)
-    return 0
+    return 1 if report.get('namingConstraintsError') else 0
 
 
 #######################
@@ -2434,14 +2770,36 @@ COMMENT_SUBSCRIPTION_ATTEMPTS = 5
 # Classes of the JSON Lines report: one per v2.6 comment row, one per subscriber of a v2.6 subscription row.
 COMMENT_SUBSCRIPTION_CLASSES = (
     'placed', 'resolvedByVersions', 'resolvedBySnsTopic', 'resolvedByMapping', 'alreadyPresent', 'alreadyCopied',
-    'ambiguous', 'duplicateCommentId', 'noAsset', 'noSubscribers', 'unreadable',
+    'ambiguous', 'duplicateCommentId', 'notOnTopic', 'noAsset', 'noSubscribers', 'unreadable',
 )
-_COMMENT_SUBSCRIPTION_LEFT = ('ambiguous', 'duplicateCommentId', 'noAsset', 'unreadable')
+_COMMENT_SUBSCRIPTION_LEFT = ('ambiguous', 'duplicateCommentId', 'notOnTopic', 'noAsset', 'unreadable')
+# A permanent asset delete (v2.6 and later) writes an asset history record with this changeSource under
+# '<databaseId>:<assetId>' and removes the asset row, its versions and its V2 comments and subscription row, but
+# not its v2.6 rows. The value mirrors backend/backend/common/assetHistory.py CHANGE_SOURCE_PERMANENT_DELETE.
+ASSET_HISTORY_PARTITION_KEY = 'databaseId:assetId'
+ASSET_HISTORY_PERMANENT_DELETE = 'permanentDelete'
 _RETRYABLE_CANCELLATIONS = {'None', 'ConditionalCheckFailed', 'TransactionConflict'}
+
+
+class HistoryScanError(Exception):
+    """The asset history read failed. Not a ClientError, so it ends the commentSubscriptionKeys step at once."""
 
 
 def _plain(item: Dict) -> Dict:
     return {k: _ASSET_LOCATION_DESERIALIZER.deserialize(v) for k, v in (item or {}).items()}
+
+
+def _iso_before(earlier: str, later: str) -> bool:
+    """Whether the ISO 8601 time ``earlier`` is before ``later`` (UTC when no offset is given). False when either
+    cannot be read, so a deleted candidate is never ruled out on a time that cannot be compared."""
+    def parse(value: str) -> Optional[datetime]:
+        try:
+            parsed = datetime.fromisoformat(str(value).strip().replace('Z', '+00:00'))
+        except ValueError:
+            return None
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    first, second = parse(earlier), parse(later)
+    return first is not None and second is not None and first < second
 
 
 def _wire(value: Dict) -> Dict:
@@ -2518,6 +2876,8 @@ class CommentSubscriptionCopy:
         self.run_id = run_id or uuid.uuid4().hex
         self.current_run_id = self.run_id
         self._candidates: Dict[str, List[str]] = {}
+        self._deletes: Optional[Dict[str, Dict[str, str]]] = None
+        self._deleted: Dict[str, Dict[str, str]] = {}
         self._versions: Dict[Tuple[str, str], Optional[Tuple[set, str]]] = {}
         self._endpoints: Dict[Tuple[str, str], set] = {}
         self._emails: Dict[str, str] = {}
@@ -2541,6 +2901,54 @@ class CommentSubscriptionCopy:
                     databases.add(database_id)
             self._candidates[asset_id] = sorted(databases)
         return self._candidates[asset_id]
+
+    def _permanent_deletes(self) -> Dict[str, Dict[str, str]]:
+        """{assetId: {databaseId: time of its latest permanent delete}} from one paged Scan of the asset history
+        table, filtered on the permanentDelete records and projected to their key and time, read once per run.
+
+        The cost follows the size of the history table (one read per 1 MB page), not the number of databases
+        times the number of asset ids, and it is paid only when some v2.6 row's id has a live candidate.
+
+        A failed read is tried once per run: it raises HistoryScanError, which is not a ClientError, so it is not
+        reported against the row (run_table) but ends the step as an interruption does, and --resume continues
+        from the last saved page with the scan tried again."""
+        if self._deletes is None:
+            deletes: Dict[str, Dict[str, str]] = {}
+            try:
+                for row in _paginate(self.ddb.scan, TableName=self.cfg['asset_history_storage_table_name'],
+                                     FilterExpression='#c = :d', ProjectionExpression='#p, #db, #a, #r',
+                                     ExpressionAttributeNames={'#c': 'changeSource',
+                                                               '#p': ASSET_HISTORY_PARTITION_KEY, '#db': 'databaseId',
+                                                               '#a': 'assetId', '#r': 'recordDate'},
+                                     ExpressionAttributeValues=_wire({':d': ASSET_HISTORY_PERMANENT_DELETE})):
+                    key_database, _, key_asset = _attr_s(row, ASSET_HISTORY_PARTITION_KEY).partition(':')
+                    database_id = _attr_s(row, 'databaseId') or key_database
+                    asset_id = _attr_s(row, 'assetId') or key_asset
+                    if not database_id or not asset_id:
+                        continue
+                    when = _attr_s(row, 'recordDate')
+                    latest = deletes.setdefault(asset_id, {})
+                    latest[database_id] = max(when, latest.get(database_id, ''))
+            except ClientError as e:
+                raise HistoryScanError(
+                    f"could not read the permanentDelete records of the asset history table "
+                    f"({e.response.get('Error', {}).get('Code', 'error')}), so no row of an id a database still "
+                    f"holds was placed past this point") from e
+            self._deletes = deletes
+        return self._deletes
+
+    def deleted_databases(self, asset_id: str) -> Dict[str, str]:
+        """{databaseId: time of its latest permanent delete} for the databases that no longer hold an asset with
+        this id but whose asset history records a permanent delete of it (_permanent_deletes).
+
+        Such a database's asset may own some of the id's v2.6 rows (a permanent delete on v2.7 leaves them), and
+        its versions and topic are gone with it, so its evidence cannot be read. It is counted as a candidate."""
+        if asset_id not in self._deleted:
+            live = set(self.candidate_databases(asset_id))
+            self._deleted[asset_id] = {database_id: when for database_id, when
+                                       in self._permanent_deletes().get(asset_id, {}).items()
+                                       if database_id not in live}
+        return self._deleted[asset_id]
 
     def _asset_row(self, database_id: str, asset_id: str) -> Optional[Dict]:
         for partition in (database_id, f"{database_id}{ARCHIVED_DATABASE_SUFFIX}"):
@@ -2600,35 +3008,55 @@ class CommentSubscriptionCopy:
             self._endpoints[key] = endpoints
         return self._endpoints[key]
 
-    def resolve(self, asset_id: str, evidence: Callable[[str], bool], evidence_class: str
-                ) -> Tuple[Optional[str], str, List[str]]:
+    def resolve(self, asset_id: str, evidence: Callable[[str], bool], evidence_class: str,
+                made: str = '') -> Tuple[Optional[str], str, List[str]]:
         """(databaseId or None, report class, candidates) for a V1 comment row or subscriber of this asset id.
 
-        One candidate database: placed there. Several: the evidence rule, then the operator mapping file
-        (honoured only when it names a candidate); otherwise ambiguous. Never more than one database."""
-        candidates = self.candidate_databases(asset_id)
-        if not candidates:
-            return None, 'noAsset', candidates
+        The candidates are the databases holding the id and the databases whose asset with the id was
+        permanently deleted (deleted_databases), except one deleted before ``made`` (a comment's dateCreated),
+        whose asset was gone when the comment was made. One candidate: placed there; the evidence is not
+        applied to a single candidate (an asset version record can be younger than the comments made on the
+        asset). Several: the evidence rule, then the operator mapping file (honoured only when it names a
+        candidate); otherwise ambiguous. A row the evidence or the mapping gives to a deleted candidate belongs
+        to that deleted asset and is reported noAsset. Never more than one database."""
+        live = self.candidate_databases(asset_id)
+        if not live:
+            return None, 'noAsset', live
+        deleted = [database_id for database_id, when in self.deleted_databases(asset_id).items()
+                   if not made or not _iso_before(when, made)]
+        candidates = sorted(set(live) | set(deleted))
         if len(candidates) == 1:
             return candidates[0], 'placed', candidates
         matching = [database_id for database_id in candidates if evidence(database_id)]
         if len(matching) == 1:
+            if matching[0] in deleted:
+                return None, 'noAsset', candidates
             return matching[0], evidence_class, candidates
         mapped = self.mapping.get(asset_id)
         if mapped in candidates:
+            if mapped in deleted:
+                return None, 'noAsset', candidates
             return mapped, 'resolvedByMapping', candidates
         return None, 'ambiguous', candidates
 
     def place_subscriber(self, asset_id: str, subscriber: str) -> Tuple[Optional[str], str, List[str]]:
         """Where one v2.6 subscriber goes: the database whose asset topic has the subscriber's endpoint (its id
         or its e-mail address in the user table). The mapping file decides only for a subscriber on no
-        candidate's topic, or on several."""
+        candidate's topic, or on several. With one candidate the subscriber must be on its topic too; one who
+        is not (unsubscribed, or the subscription deleted, on v2.7 before the first run) is reported
+        notOnTopic, unless the mapping file names that database."""
         addresses = self._subscriber_addresses([subscriber])
 
         def evidence(database_id: str) -> bool:
+            # A deleted candidate has no asset row, so no topic: it never matches
             return bool(self._topic_endpoints(database_id, asset_id) & addresses)
 
-        return self.resolve(asset_id, evidence, 'resolvedBySnsTopic')
+        database_id, result, candidates = self.resolve(asset_id, evidence, 'resolvedBySnsTopic')
+        if result == 'placed' and not evidence(database_id):
+            if self.mapping.get(asset_id) == database_id:
+                return database_id, 'resolvedByMapping', candidates
+            return None, 'notOnTopic', candidates
+        return database_id, result, candidates
 
     # ----- copy records -----
 
@@ -2728,7 +3156,10 @@ class CommentSubscriptionCopy:
         def evidence(database_id: str) -> bool:
             # The comment's version counts only when some candidate has it: a comment made in the web app
             # before v2.7 may carry another value (the S3 version or the asset id) in place of the asset
-            # version id. The asset must also have existed when the comment was made.
+            # version id. The asset must also have existed when the comment was made. A permanently deleted
+            # candidate's versions are gone, so nothing rules it out: it matches.
+            if database_id in self.deleted_databases(asset_id):
+                return True
             versions = self._asset_versions(database_id, asset_id)
             if versions is None:
                 return False
@@ -2744,8 +3175,11 @@ class CommentSubscriptionCopy:
             copied = self._copy_record(asset_id, source_hash, legacy_source)
             if copied:
                 return [self._reported(record, copied)]
-            database_id, result, candidates = self.resolve(asset_id, evidence, 'resolvedByVersions')
+            database_id, result, candidates = self.resolve(asset_id, evidence, 'resolvedByVersions', made=created)
             record['candidates'] = candidates
+            deleted_candidates = sorted(set(candidates) & set(self.deleted_databases(asset_id))) if candidates else []
+            if deleted_candidates:
+                record['deletedCandidates'] = deleted_candidates
             if database_id is None:
                 return [dict(record, result=result)]
             record['databaseId'] = database_id
@@ -2841,6 +3275,10 @@ class CommentSubscriptionCopy:
                     continue
                 database_id, result, candidates = self.place_subscriber(asset_id, subscriber)
                 lines[subscriber] = dict(line, candidates=candidates, result=result)
+                deleted_candidates = (sorted(set(candidates) & set(self.deleted_databases(asset_id)))
+                                      if candidates else [])
+                if deleted_candidates:
+                    lines[subscriber]['deletedCandidates'] = deleted_candidates
                 if database_id is not None:
                     lines[subscriber]['databaseId'] = database_id
                     pending.setdefault(database_id, []).append(subscriber)
@@ -2966,6 +3404,9 @@ def run_comment_subscription_keys_step(config: dict, args, base_param_prefix, pr
             'asset_versions_storage_table_name': resolve(
                 'asset_versions_storage_table_name', ResourceParamKeys.ASSET_VERSIONS_STORAGE_TABLE),
             'user_storage_table_name': resolve('user_storage_table_name', ResourceParamKeys.USER_STORAGE_TABLE),
+            # The databases whose asset with an id was permanently deleted are candidates too (deleted_databases)
+            'asset_history_storage_table_name': resolve(
+                'asset_history_storage_table_name', ResourceParamKeys.ASSET_HISTORY_STORAGE_TABLE),
         }
         mapping = load_resolution_file(config.get('comment_subscription_resolution_file'))
     except Exception as e:
@@ -3045,10 +3486,11 @@ def run_comment_subscription_keys_step(config: dict, args, base_param_prefix, pr
         logger.info(f"  {copier.legacy_records_found} copy record(s) of a pre-release build found and honoured, "
                     f"{copier.legacy_records_rewritten} rewritten in the hashed form"
                     f"{' (a real run rewrites them)' if dry_run else ''}.")
-    left = sum(counts['ambiguous'] + counts['duplicateCommentId'] for counts in totals.values())
+    left = sum(counts['ambiguous'] + counts['duplicateCommentId'] + counts['notOnTopic']
+               for counts in totals.values())
     if left:
-        logger.info(f"  {left} comment row(s) or subscriber(s) were left in the V1 tables (ambiguous or "
-                    "duplicateCommentId). Name the database of each ambiguous asset id in "
+        logger.info(f"  {left} comment row(s) or subscriber(s) were left in the V1 tables (ambiguous, "
+                    "duplicateCommentId or notOnTopic). Name the database of each ambiguous asset id in "
                     "comment_subscription_resolution_file and run the step again: it copies only what earlier "
                     "runs left.")
     logger.info("=" * 80)
@@ -3059,23 +3501,36 @@ def run_comment_subscription_keys_step(config: dict, args, base_param_prefix, pr
 # CLI
 #######################
 
-STEP_CHOICES = ('assetLocationFolderKeys', 'orphanedTriggers', 'vectorBackfill', 'metadataBackfill',
-                'systemPipelineRetirement', 'commentSubscriptionKeys', 'assetLocationIndex', 'all')
+STEP_CHOICES = ('commentSubscriptionKeys', 'assetLocationFolderKeys', 'assetLocationFileToFolder',
+                'fileVersionHistoryBackfill', 'orphanedTriggers', 'bucketReadConstraints', 'vectorBackfill',
+                'metadataBackfill', 'systemPipelineRetirement', 'assetLocationIndex', 'all')
 
 
 def _gated_summary(deletes_triggers: bool, backfills_vectors: bool, clears_vectors: bool,
                    backfills_metadata: bool = False, fixes_locations: bool = False,
-                   indexes_locations: bool = False, copies_comments: bool = False) -> str:
+                   indexes_locations: bool = False, converts_locations: bool = False,
+                   copies_comments: bool = False, adds_bucket_reads: bool = False,
+                   backfills_history: bool = False) -> str:
     """What a real run changes, deletes, bills or rewrites, phrased to follow "This run will"."""
     parts = []
     if fixes_locations:
         parts.append("append '/' to asset location keys that name a folder and move the records of a "
                      "single-file asset's copy named like its file (assetLocationFolderKeys)")
+    if converts_locations:
+        parts.append("convert asset locations that name a file into folders, moving their records, vector "
+                     "items and search entries, and, for the assets the resolutions file names, copying a file "
+                     "into its companion folder (assetLocationFileToFolder)")
+    if backfills_history:
+        parts.append('write the missing file version history rows of existing asset files and delete markers '
+                     '(fileVersionHistoryBackfill)')
     if deletes_triggers:
         parts.append('delete orphaned workflow-trigger rows (orphanedTriggers)')
     if copies_comments:
         parts.append('copy every comment and subscription into the tables keyed by database and asset id '
                      '(commentSubscriptionKeys)')
+    if adds_bucket_reads:
+        parts.append('add a bucket read constraint to each role allowed GET /buckets, POST /database or '
+                     'PUT /database/{databaseId} that has no bucket constraint (bucketReadConstraints)')
     if clears_vectors:
         parts.append('delete every stored vector (vectorBackfill --clear-vectors)')
     if backfills_vectors:
@@ -3109,11 +3564,34 @@ def _account_id(value: str) -> str:
     return value
 
 
+def _positive_int(value: str) -> int:
+    """argparse type for --limit: a whole number of at least 1 (0 or less would stop every step before its first
+    row)."""
+    try:
+        number = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected a whole number of at least 1, not {value!r}")
+    if number < 1:
+        raise argparse.ArgumentTypeError(f"expected a whole number of at least 1, not {number}")
+    return number
+
+
+def _config_limit(value) -> Optional[int]:
+    """The config file's limit by the --limit rule: null, or a whole number of at least 1. Every step reads it when
+    --limit is not given."""
+    if value is None:
+        return None
+    if isinstance(value, (bool, float)):
+        raise argparse.ArgumentTypeError(f"expected a whole number of at least 1, not {value!r}")
+    return _positive_int(str(value))
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description='VAMS v2.6 to v2.7 data migration (asset location folder keys, orphaned trigger cleanup, '
-                    'vector index backfill, system-pipeline retirement report, comment and subscription keys, '
-                    'asset location index backfill). '
+        description='VAMS v2.6 to v2.7 data migration (asset location folder keys, file version history backfill, '
+                    'orphaned trigger cleanup, '
+                    'bucket read constraints, vector index backfill, system-pipeline retirement report, comment '
+                    'and subscription keys, asset location index backfill). '
                     'Dry run by default.',
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
@@ -3130,8 +3608,18 @@ Examples:
   # Append the trailing '/' to asset location keys that name a folder (run before the backfills)
   python v2.6_to_v2.7_migration.py --config v2.6_to_v2.7_migration_config.json --execute --steps assetLocationFolderKeys
 
+  # Convert assets whose location names a file into folder assets (after assetLocationFolderKeys)
+  python v2.6_to_v2.7_migration.py --config v2.6_to_v2.7_migration_config.json --execute --steps assetLocationFileToFolder
+
+  # Write the file version history rows existing files and delete markers lack (after the location steps)
+  python v2.6_to_v2.7_migration.py --config v2.6_to_v2.7_migration_config.json --execute \\
+      --steps fileVersionHistoryBackfill
+
   # Delete orphaned trigger rows only
   python v2.6_to_v2.7_migration.py --config v2.6_to_v2.7_migration_config.json --execute --steps orphanedTriggers
+
+  # Give roles allowed the bucket routes the bucket read the shipped templates carry (writes constraints)
+  python v2.6_to_v2.7_migration.py --config v2.6_to_v2.7_migration_config.json --execute --steps bucketReadConstraints
 
   # Rebuild the vector index from scratch (clears every stored vector first)
   python v2.6_to_v2.7_migration.py --config v2.6_to_v2.7_migration_config.json --execute --steps vectorBackfill --clear-vectors
@@ -3153,7 +3641,7 @@ Notes:
   - Every run is a DRY RUN unless --execute is given AND the config's dry_run is false. The shipped
     config sets "dry_run": true; set it to false once the dry run's counts look right.
   - A real run that changes asset rows (assetLocationFolderKeys), deletes rows (orphanedTriggers),
-    deletes vectors (--clear-vectors), or launches
+    writes constraints (bucketReadConstraints), deletes vectors (--clear-vectors), or launches
     Bedrock-billed executions (vectorBackfill, with or without --clear-vectors) is confirmed against
     the resolved AWS account id: type it at the prompt, or pass --confirm-account <account-id>. No
     flag skips the check; an unresolved identity or a non-interactive run without --confirm-account
@@ -3176,25 +3664,57 @@ Notes:
     assetLocationFolderKeys-<mode>-report.jsonl, and saves its scan position after every page (--resume
     continues from it). Part (b) moves the records of a single-file asset's copy '{key}/{name}' to
     '/{name}/{name}' and marks the asset row done, so no later run moves them again. Run it before users
-    edit metadata on single-file assets. It runs first under --steps all.
+    edit metadata on single-file assets. It runs first of the location steps under --steps all, after
+    commentSubscriptionKeys.
+  - assetLocationFileToFolder runs right after assetLocationFolderKeys and converts each asset whose location
+    names a file: in place on the parent folder when it holds only the asset's keys (no S3 write), '/'
+    appended when nothing is at the key, and a move or an include-siblings only for the assets named in
+    asset_location_file_to_folder_resolutions. Every other layout is reported in
+    assetLocationFileToFolder-<mode>-report-<time>.jsonl and left unchanged. A real run that leaves a row
+    pending, or fails, makes vectorBackfill and metadataBackfill wait under --steps all.
   - assetLocationIndex is required after the v2.7 deploy and runs after assetLocationFolderKeys (last under
     --steps all, and skipped in a real run when assetLocationFolderKeys did not finish): it writes
     locationBucket and locationKey on every asset row (one UpdateItem per row whose attributes are missing
     or wrong, paced), verifies them with strongly consistent passes, writes a report of the rows it could
     not index, and writes the completion marker last. It resumes from its checkpoint file after an
     interruption, and a second run writes no row.
-  - --limit caps asset rows examined (assetLocationFolderKeys, assetLocationIndex; a limited index run never
-    writes the completion marker), trigger rows examined (orphanedTriggers), is forwarded as the reindexer's
-    limit (vectorBackfill), caps rows listed per section (systemPipelineRetirement), and caps V1 rows examined
-    per table (commentSubscriptionKeys).
-  - commentSubscriptionKeys is required after the v2.7 deploy on a deployment with comments or subscriptions:
-    until it runs, existing comments do not show and existing subscriptions read as not subscribed (change
-    e-mails keep arriving: they use each asset's topic). It writes commentSubscriptionKeys-<mode>-report.jsonl,
-    saves its scan position after every page (--resume continues from it), never overwrites a V2 row, and
-    never writes or deletes a v2.6 row. Ids several databases hold that the evidence cannot place are left as
+  - fileVersionHistoryBackfill runs right after assetLocationFileToFolder (and is skipped in a real run when a
+    location step did not finish): for every asset row it lists the versions and delete markers its location
+    holds and, for each one with no file version history row, writes one (conditional PutItem, never over a
+    row): a version's from its own metadata after one HeadObject, 'direct' when it carries no vams-changesource
+    (versions VAMS wrote before v2.6.0 included); a marker's as fileMove or fileRename with the moving user when a
+    moved copy in the asset names the version right before it as its source, else 'direct'. It changes no Amazon
+    S3 object, writes fileVersionHistoryBackfill-<mode>-report-
+    <UTC time>.jsonl, saves its scan position after every asset (--resume continues after the last asset saved and
+    reports each asset once), and a second run writes no row. A run that stops at --limit before the end says so.
+  - --limit (at least 1) caps asset rows examined (assetLocationFolderKeys, fileVersionHistoryBackfill,
+    assetLocationIndex; a limited index run never writes the completion marker), trigger rows examined
+    (orphanedTriggers), is forwarded as the reindexer's limit (vectorBackfill), caps rows listed per section
+    (systemPipelineRetirement), and caps V1 rows examined per table (commentSubscriptionKeys).
+  - commentSubscriptionKeys is required after the v2.7 deploy on a deployment with comments or subscriptions,
+    and runs first under --steps all: until it runs, existing comments do not show and existing subscriptions
+    read as not subscribed (change e-mails keep arriving: they use each asset's topic). Run it right after the
+    deploy; until it has run, do not permanently delete assets or change subscriptions. It writes
+    commentSubscriptionKeys-<mode>-report.jsonl, saves its scan position after every page (--resume continues
+    from it), never overwrites a V2 row, and never writes or deletes a v2.6 row. A database whose asset with an
+    id was permanently deleted counts as a candidate for that id's rows ('deletedCandidates'), and a
+    subscriber of a single candidate is copied only from its asset's topic ('notOnTopic' otherwise). Ids
+    several databases hold that the evidence cannot place are left as
     'ambiguous': name their database in comment_subscription_resolution_file and run the step again. A
     repeat copies only what earlier runs left ('alreadyCopied' for the rest), so it never brings back a
     deleted comment, an unsubscribed user or a deleted subscription.
+  - bucketReadConstraints reads the api and bucket constraints (two Query calls on the constraints table's
+    ObjectTypeIndex) and the database ids (one Scan of the database table) and, for each role whose own
+    constraints allow GET /buckets, POST /database or PUT /database/<id> for a database it holds, and that
+    has no bucket constraint, writes the bucket constraint the shipped role templates carry (GET, bucketId
+    contains .*; one conditional PutItem). It changes no other constraint, reports users granted a route
+    directly without changing them, and leaves a role whose constraints cannot be read unchanged. One line
+    per role, naming the routes that qualified it, goes to bucketReadConstraints-<mode>-report-<UTC
+    time>.jsonl; a repeat writes nothing for a role that still has a bucket constraint (a role whose bucket
+    constraint was removed after the first run gets the bucket read again, so run it during the upgrade
+    only). It runs after orphanedTriggers under --steps all and does not
+    wait for the location steps. Skipping it: re-import the templates (or add a bucket constraint by hand)
+    for roles that list buckets or create or update databases.
         """
     )
 
@@ -3206,11 +3726,13 @@ Notes:
                         help='Run for real. Without it the migration is a dry run that reports what '
                              'would change and deletes or launches nothing. The config\'s dry_run '
                              'must also be false (the shipped config sets it true).')
-    parser.add_argument('--limit', type=int,
-                        help='Cap on rows examined / files enqueued (testing)')
+    parser.add_argument('--limit', type=_positive_int,
+                        help='Cap on rows examined / files enqueued, at least 1 (testing)')
     parser.add_argument('--resume', action='store_true',
-                        help='assetLocationFolderKeys and commentSubscriptionKeys: continue the scan from the checkpoint a '
-                             'stopped run of the same mode (dry run or real) saved. Default: start over.')
+                        help='assetLocationFolderKeys, assetLocationFileToFolder, fileVersionHistoryBackfill and '
+                             'commentSubscriptionKeys: '
+                             'continue from the checkpoint a stopped run of the same mode (dry run or real) '
+                             'saved. Default: start over.')
     parser.add_argument('--clear-vectors', dest='clear_vectors', action='store_true',
                         help='vectorBackfill: delete every stored vector before re-embedding '
                              '(reindexer operation "both" instead of "enqueue"). Default: false.')
@@ -3237,19 +3759,29 @@ Notes:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
 
     logging.getLogger().setLevel(getattr(logging, args.log_level))
 
     config = load_config_from_file(args.config)
+    # The config's limit follows the --limit rule, so a 0 or a negative there cannot stop a step before its first
+    # row either; refused before anything is read
+    try:
+        config['limit'] = _config_limit(config.get('limit'))
+    except argparse.ArgumentTypeError as e:
+        parser.error(f"limit in {args.config}: {e}")
 
     run_location_keys = args.steps in ('assetLocationFolderKeys', 'all')
+    run_file_to_folder = args.steps in ('assetLocationFileToFolder', 'all')
+    run_history_backfill = args.steps in ('fileVersionHistoryBackfill', 'all')
     run_orphaned_triggers = args.steps in ('orphanedTriggers', 'all')
     run_vector_backfill = args.steps in ('vectorBackfill', 'all')
     run_metadata_backfill = args.steps in ('metadataBackfill', 'all')
     run_retirement_report = args.steps in ('systemPipelineRetirement', 'all')
     run_asset_location_index = args.steps in ('assetLocationIndex', 'all')
     run_comment_subscription_keys = args.steps in ('commentSubscriptionKeys', 'all')
+    run_bucket_read_constraints = args.steps in ('bucketReadConstraints', 'all')
 
     # Dry run unless --execute was given (args.dry_run is False only then) AND the config does not
     # pin dry_run: true. Either source can force a dry run; neither can force a real one alone.
@@ -3286,10 +3818,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     backfills_metadata = run_metadata_backfill and metadata_plan.action == 'run'
 
     step_plan = []
+    if run_comment_subscription_keys:
+        step_plan.append('commentSubscriptionKeys')
     if run_location_keys:
         step_plan.append('assetLocationFolderKeys')
+    if run_file_to_folder:
+        step_plan.append('assetLocationFileToFolder')
+    if run_history_backfill:
+        step_plan.append('fileVersionHistoryBackfill')
     if run_orphaned_triggers:
         step_plan.append('orphanedTriggers')
+    if run_bucket_read_constraints:
+        step_plan.append('bucketReadConstraints')
     if run_vector_backfill:
         if vector_plan.action == 'skip':
             step_plan.append(f"vectorBackfill ({VECTOR_BACKFILL_SKIPPED_OUTCOME})")
@@ -3306,8 +3846,6 @@ def main(argv: Optional[List[str]] = None) -> int:
             step_plan.append('metadataBackfill')
     if run_retirement_report:
         step_plan.append('systemPipelineRetirement')
-    if run_comment_subscription_keys:
-        step_plan.append('commentSubscriptionKeys')
     if run_asset_location_index:
         step_plan.append('assetLocationIndex')
 
@@ -3320,8 +3858,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     #
     # The gate covers every step that deletes, bills or rewrites rows: orphanedTriggers deletes rows,
     # a real vectorBackfill launches one Bedrock-billed execution per file whether or not it clears the
-    # stored vectors first, and assetLocationIndex writes every asset row. systemPipelineRetirement only
-    # reads.
+    # stored vectors first, assetLocationIndex writes every asset row, and bucketReadConstraints writes
+    # constraints. systemPipelineRetirement only reads.
     clears_vectors = backfills_vectors and clear_vectors
     if not confirm_migration_target(
         profile=profile,
@@ -3329,12 +3867,16 @@ def main(argv: Optional[List[str]] = None) -> int:
         base_param_prefix=base_param_prefix,
         dry_run=dry_run,
         args_dry_run=args.dry_run,
-        gated=run_location_keys or run_orphaned_triggers or backfills_vectors or backfills_metadata
-        or run_asset_location_index or run_comment_subscription_keys,
+        gated=run_location_keys or run_file_to_folder or run_orphaned_triggers or backfills_vectors or backfills_metadata
+        or run_asset_location_index or run_comment_subscription_keys or run_bucket_read_constraints
+        or run_history_backfill,
         gated_summary=_gated_summary(run_orphaned_triggers, backfills_vectors, clears_vectors,
                                      backfills_metadata, fixes_locations=run_location_keys,
                                      indexes_locations=run_asset_location_index,
-                                     copies_comments=run_comment_subscription_keys),
+                                     converts_locations=run_file_to_folder,
+                                     copies_comments=run_comment_subscription_keys,
+                                     adds_bucket_reads=run_bucket_read_constraints,
+                                     backfills_history=run_history_backfill),
         confirm_account=args.confirm_account,
         step_plan=step_plan,
     ):
@@ -3354,7 +3896,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     def _record(step: str, rc: int) -> None:
         outcomes.append((step, "completed" if rc == 0 else f"failed (exit {rc})"))
 
-    # First: the backfills below walk every asset's location, so a folder key gets its '/' before them.
+    # First: comments and subscriptions stay hidden until this step has run, and the asset deletes and
+    # subscription changes users make before it are what it cannot see. It is independent of the location
+    # steps (it reads no location attribute and writes no table they read), and their failure never holds it.
+    if run_comment_subscription_keys:
+        logger.info("")
+        logger.info("##### STEP: Comment and subscription keys #####")
+        rc = run_comment_subscription_keys_step(config, args, base_param_prefix, profile, region, dry_run)
+        _record('commentSubscriptionKeys', rc)
+        if rc != 0:
+            exit_code = rc
+
+    # Then: the backfills below walk every asset's location, so a folder key gets its '/' before them.
     if run_location_keys:
         logger.info("")
         logger.info("##### STEP: Asset location folder keys #####")
@@ -3364,11 +3917,61 @@ def main(argv: Optional[List[str]] = None) -> int:
             exit_code = rc
             location_keys_unfinished = not dry_run
 
+    # Next: the conversion reads the copy records assetLocationFolderKeys moved, and the backfills below
+    # write vectors and metadata at the paths it settles.
+    file_to_folder_failed = False
+    if run_file_to_folder and location_keys_unfinished:
+        logger.info("")
+        logger.error(f"{FILE_TO_FOLDER_STEP} skipped: assetLocationFolderKeys failed in this run, and the "
+                     "conversion needs its results. Fix its errors, run it again, then run "
+                     f"--steps {FILE_TO_FOLDER_STEP}.")
+        outcomes.append((FILE_TO_FOLDER_STEP, FILE_TO_FOLDER_SKIPPED_AFTER_FOLDER_KEYS))
+        exit_code = exit_code or 1
+        file_to_folder_failed = True
+    elif run_file_to_folder:
+        logger.info("")
+        logger.info("##### STEP: Asset location file to folder #####")
+        rc = run_asset_location_file_to_folder_step(config, args, base_param_prefix, profile, region, dry_run,
+                                                    folder_keys_in_run=run_location_keys)
+        _record(FILE_TO_FOLDER_STEP, rc)
+        if rc != 0:
+            exit_code = rc
+            file_to_folder_failed = True
+    # A billed backfill waits for a conversion that did not finish, so no file is analysed at a path that
+    # is about to change. When assetLocationFolderKeys did not finish, the hold below already covers them.
+    backfills_wait = file_to_folder_failed and not dry_run and not location_keys_unfinished
+
+    # After the location steps: the rows are keyed by each file's path in its asset, which they settle. A real run
+    # whose location step did not finish holds it, so no row is written at a path that is about to change.
+    if run_history_backfill and not dry_run and (location_keys_unfinished or file_to_folder_failed):
+        logger.info("")
+        logger.error(f"{FILE_VERSION_HISTORY_STEP} skipped: a location step did not finish in this run. Re-run it "
+                     f"until it exits 0, then run --steps {FILE_VERSION_HISTORY_STEP}.")
+        outcomes.append((FILE_VERSION_HISTORY_STEP, FILE_VERSION_HISTORY_SKIPPED_AFTER_LOCATIONS))
+        exit_code = exit_code or 1
+    elif run_history_backfill:
+        logger.info("")
+        logger.info("##### STEP: File version history backfill #####")
+        result = run_file_version_history_backfill_step(config, args, base_param_prefix, profile, region, dry_run)
+        outcomes.append((FILE_VERSION_HISTORY_STEP, result.outcome))
+        if result.rc != 0:
+            exit_code = result.rc
+
     if run_orphaned_triggers:
         logger.info("")
         logger.info("##### STEP: Orphaned workflow-trigger cleanup #####")
         rc = run_orphaned_triggers_step(config, args, base_param_prefix, profile, region, dry_run)
         _record('orphanedTriggers', rc)
+        if rc != 0:
+            exit_code = rc
+
+    # Reads and writes the constraints table only, so the location steps never hold it; it runs before the
+    # long backfills so a role's bucket listing is back as soon as possible after the deploy.
+    if run_bucket_read_constraints:
+        logger.info("")
+        logger.info("##### STEP: Bucket read constraints #####")
+        rc = run_bucket_read_constraints_step(config, args, base_param_prefix, profile, region, dry_run)
+        _record('bucketReadConstraints', rc)
         if rc != 0:
             exit_code = rc
 
@@ -3385,7 +3988,11 @@ def main(argv: Optional[List[str]] = None) -> int:
             if step != 'assetLocationIndex':
                 outcomes.append((step, held_outcome))
 
-    if run_vector_backfill and not location_keys_unfinished:
+    if run_vector_backfill and backfills_wait:
+        logger.error(f"vectorBackfill skipped: {FILE_TO_FOLDER_STEP} did not finish in this run.")
+        outcomes.append(('vectorBackfill', BACKFILL_SKIPPED_AFTER_FILE_TO_FOLDER))
+        exit_code = exit_code or 1
+    elif run_vector_backfill and not location_keys_unfinished:
         logger.info("")
         logger.info("##### STEP: Vector index backfill #####")
         result = run_vector_backfill_step(config, args, base_param_prefix, profile, region, dry_run,
@@ -3394,7 +4001,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         if result.rc != 0:
             exit_code = result.rc
 
-    if run_metadata_backfill and not location_keys_unfinished:
+    if run_metadata_backfill and backfills_wait and metadata_plan.action == 'run':
+        logger.error(f"metadataBackfill skipped: {FILE_TO_FOLDER_STEP} did not finish in this run.")
+        outcomes.append(('metadataBackfill', BACKFILL_SKIPPED_AFTER_FILE_TO_FOLDER))
+        exit_code = exit_code or 1
+    elif run_metadata_backfill and not location_keys_unfinished:
         logger.info("")
         logger.info("##### STEP: Metadata backfill for existing files (vector search off) #####")
         result = run_metadata_backfill_step(config, args, base_param_prefix, profile, region, dry_run,
@@ -3410,15 +4021,6 @@ def main(argv: Optional[List[str]] = None) -> int:
         rc = run_system_pipeline_retirement_step(config, args, base_param_prefix, profile, region,
                                                  dry_run)
         _record('systemPipelineRetirement', rc)
-        if rc != 0:
-            exit_code = rc
-
-    # Independent of the location steps: it reads the asset table's assetIdGSI and the version records only.
-    if run_comment_subscription_keys:
-        logger.info("")
-        logger.info("##### STEP: Comment and subscription keys #####")
-        rc = run_comment_subscription_keys_step(config, args, base_param_prefix, profile, region, dry_run)
-        _record('commentSubscriptionKeys', rc)
         if rc != 0:
             exit_code = rc
 

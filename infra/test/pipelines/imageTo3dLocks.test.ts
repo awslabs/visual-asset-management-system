@@ -543,6 +543,27 @@ describe.each(LEFT_OUT)(
     }
 );
 
+describe("the dependency maintenance of #2108", () => {
+    const lockedPins = (model: string) => {
+        const dir = path.join(CONTAINER_DIR, "locks", model);
+        return new Map(
+            ["requirements-build.lock", "requirements.lock", "requirements-gpl.lock"].flatMap(
+                (file) =>
+                    exportPins(fs.readFileSync(path.join(dir, file), "utf-8")).map(
+                        (p) => [normalize(p.name), p.version] as [string, string]
+                    )
+            )
+        );
+    };
+    it("locks transformers 4 in the Hunyuan3D-2 image, whose checkpoint keeps the transformers 4 image-encoder key names", () => {
+        const pins = lockedPins("hunyuan3d");
+        expect(Number((pins.get("transformers") ?? "0").split(".")[0])).toBe(4);
+        // transformers 4 needs huggingface_hub below 1, and diffusers 0.43 needs 1.32 or later.
+        expect(Number((pins.get("huggingface-hub") ?? "9").split(".")[0])).toBe(0);
+        expect(pins.get("diffusers")).toBe("0.36.0");
+    });
+});
+
 describe("the shared requirement files", () => {
     const root = path.join(__dirname, "..", "..", "..");
     const exemptions = (): string[] =>

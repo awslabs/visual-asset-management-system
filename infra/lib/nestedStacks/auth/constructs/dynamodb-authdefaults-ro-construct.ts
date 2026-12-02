@@ -1475,8 +1475,6 @@ export class DynamoDbAuthDefaultsROConstructStack extends Construct {
                     S: "api",
                 },
             },
-            // Last of the core items: the custom resource ids are index-based, so a core item
-            // added here moves no earlier core resource (only the add-on items after it).
             {
                 entityType: {
                     S: "constraint",
@@ -1535,6 +1533,133 @@ export class DynamoDbAuthDefaultsROConstructStack extends Construct {
                 },
                 name: {
                     S: `${roleNameIDClean}-allow-export-api`,
+                },
+                objectType: {
+                    S: "api",
+                },
+            },
+            // Last of the core items: the custom resource ids are index-based, so a core item
+            // added here moves no earlier core resource (only the add-on items after it).
+            // Read of every asset bucket registration. The role holds no route that lists buckets,
+            // so it changes nothing today; a route granted later lists every bucket, as for admin.
+            {
+                entityType: {
+                    S: "constraint",
+                },
+                sk: {
+                    S: `initial_${roleNameIDClean}_allow_all_buckets`,
+                },
+                constraintId: {
+                    S: `initial_${roleNameIDClean}_allow_all_buckets`,
+                },
+                criteriaAnd: {
+                    L: [
+                        {
+                            M: {
+                                field: {
+                                    S: "bucketId",
+                                },
+                                id: {
+                                    S: `${roleNameIDClean}_all_buckets`,
+                                },
+                                operator: {
+                                    S: "contains",
+                                },
+                                value: {
+                                    S: ".*",
+                                },
+                            },
+                        },
+                    ],
+                },
+                description: {
+                    S: "Allow GET on all asset bucket registrations for basic read only",
+                },
+                groupPermissions: {
+                    L: [
+                        {
+                            M: {
+                                groupId: {
+                                    S: roleName,
+                                },
+                                id: {
+                                    S: `${roleNameIDClean}-allow-get-all-buckets`,
+                                },
+                                permission: {
+                                    S: "GET",
+                                },
+                                permissionType: {
+                                    S: "allow",
+                                },
+                            },
+                        },
+                    ],
+                },
+                name: {
+                    S: `${roleNameIDClean}-allow-all-buckets`,
+                },
+                objectType: {
+                    S: "bucket",
+                },
+            },
+            // Appended after the bucket item for the same index-based reason. Unsubscribing yourself
+            // from an asset's notifications: the route removes only the caller's own entry and also
+            // needs GET on the asset. The role holds no POST /subscriptions, so it cannot subscribe.
+            {
+                entityType: {
+                    S: "constraint",
+                },
+                sk: {
+                    S: `initial_${roleNameIDClean}_allow_unsubscribe_api`,
+                },
+                constraintId: {
+                    S: `initial_${roleNameIDClean}_allow_unsubscribe_api`,
+                },
+                criteriaAnd: {
+                    L: [
+                        {
+                            M: {
+                                field: {
+                                    S: "route__path",
+                                },
+                                id: {
+                                    S: `0_${roleNameIDClean}_api_paths_unsubscribe`,
+                                },
+                                operator: {
+                                    S: "equals",
+                                },
+                                value: {
+                                    S: "/unsubscribe",
+                                },
+                            },
+                        },
+                    ],
+                },
+                description: {
+                    S: "Allow DELETE on /unsubscribe for basic read only - users unsubscribe themselves from asset notifications",
+                },
+                groupPermissions: {
+                    L: [
+                        {
+                            M: {
+                                groupId: {
+                                    S: roleName,
+                                },
+                                id: {
+                                    S: `${roleNameIDClean}-allow-unsubscribe-api`,
+                                },
+                                permission: {
+                                    S: "DELETE",
+                                },
+                                permissionType: {
+                                    S: "allow",
+                                },
+                            },
+                        },
+                    ],
+                },
+                name: {
+                    S: `${roleNameIDClean}-allow-unsubscribe-api`,
                 },
                 objectType: {
                     S: "api",

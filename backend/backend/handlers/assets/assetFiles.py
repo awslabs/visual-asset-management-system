@@ -5,9 +5,10 @@ import os
 import boto3
 import json
 import re
-from concurrent.futures import ThreadPoolExecutor, as_completed
+import time
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 from common.timestamps import utc_now
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 from botocore.config import Config
@@ -32,7 +33,10 @@ from common.s3MetadataKeys import (
     VAMS_CHANGE_SOURCE_FILE_ARCHIVE,
     VAMS_CHANGE_SOURCE_FILE_UNARCHIVE,
     VAMS_CHANGE_SOURCE_FILE_REVERT,
+    VAMS_CHANGE_SOURCE_RELOCATION_VALUES,
     VAMS_CHANGE_SOURCE_FILE_METADATA_UPDATE,
+    VAMS_CHANGE_SOURCE_DIRECT,
+    change_fields_from_metadata,
     folder_marker_metadata,
     normalize_history_file_path,
     replace_metadata_copy_args,
@@ -45,10 +49,14 @@ from common.s3PathPatterns import (
 )
 from common.assetLocations import (
     NESTED_PATH_REFUSAL, SHARED_LOCATION_WRITE_REFUSAL, SHARED_PATH_REFUSAL, NestedLocations,
-    aux_owner_filter, aux_scope, contains,
-    fill_location_attributes, folder_listing_prefix, held_objects, in_folder, is_folder_location,
-    names_own_object, normalize_base_prefix, object_key_for, relative_path_in,
+    _is_preview_of, aux_owner_filter, aux_scope, contains,
+    fill_location_attributes, folder_aux_keep, folder_listing_prefix, held_objects, in_folder, is_folder_location,
+    names_own_object, normalize_base_prefix, object_key_for_path, object_key_for_request, relative_path_in,
     viewer_data_prefix, viewer_data_scope,
+)
+from common.assetLocationConversion import (
+    MOVE_PENDING_REFUSAL, MovedVersionsDeleteIncomplete, delete_moved_source_versions, is_pending_move,
+    moved_file_key,
 )
 from common.fileAttribution import nested_locations_of_asset
 from common.s3 import list_all_object_versions, is_object_version_archived, S3_VERSIONS_PAGE_SIZE, region_routing_s3_client, region_routing_s3_resource, bucket_region_fields
@@ -145,6 +153,47 @@ VERSION_LISTING_PAGE_SIZE = 1500
 # checks). Bounds Lambda memory/thread usage; not a data cap.
 MAX_PARALLEL_S3_WORKERS = 10
 
+# Change-history rows read in one BatchGetItem (the DynamoDB limit), and the reads of a batch's unprocessed
+# keys before they are left unread (those versions then show the change source their metadata names).
+VERSION_HISTORY_BATCH_GET_SIZE = 100
+VERSION_HISTORY_BATCH_GET_ATTEMPTS = 3
+
+# DeleteItem calls in flight at once when a file delete removes its version snapshot rows. Below the
+# DynamoDB client's 10 pooled connections, so no call waits for a connection; the table is on-demand.
+VERSION_ROWS_DELETE_WORKERS = 8
+# A row whose DeleteItem is still throttled after the client's own adaptive retries is retried this
+# many more times, waiting VERSION_ROW_THROTTLE_BASE_DELAY_SECONDS, then twice that, and so on.
+VERSION_ROW_THROTTLE_RETRIES = 3
+VERSION_ROW_THROTTLE_BASE_DELAY_SECONDS = 0.5
+DYNAMODB_THROTTLING_ERROR_CODES = frozenset({
+    "ProvisionedThroughputExceededException", "ThrottlingException", "RequestLimitExceeded",
+})
+# No new row delete starts once less than this is left of the invocation's time, so the function
+# answers instead of timing out; the rows not reached are logged.
+VERSION_ROWS_DELETE_TIME_MARGIN_SECONDS = 60
+# Files named in the log line of rows left behind.
+VERSION_ROWS_LEFT_LOGGED_FILES = 20
+
+# The Lambda context of the running invocation, recorded by the handler (record_invocation_context).
+_invocation_context = None
+
+
+def record_invocation_context(context) -> None:
+    """Record the running invocation's Lambda context, so the version row cleanup stops before its timeout."""
+    global _invocation_context
+    _invocation_context = context
+
+
+def _version_rows_delete_deadline() -> Optional[float]:
+    """The time.monotonic() value after which no new row delete starts, or None without a Lambda context."""
+    try:
+        remaining_ms = _invocation_context.get_remaining_time_in_millis()
+    except Exception:
+        return None
+    if isinstance(remaining_ms, bool) or not isinstance(remaining_ms, (int, float)):
+        return None
+    return time.monotonic() + remaining_ms / 1000.0 - VERSION_ROWS_DELETE_TIME_MARGIN_SECONDS
+
 # Default list_objects_v2 page sizes for the current-file listing path. These are
 # per-page batch sizes; the current-file path returns a NextToken for external paging.
 DEFAULT_LIST_PAGE_SIZE_BASIC = 1500
@@ -164,12 +213,19 @@ USER_METADATA_TOO_LARGE_MESSAGE = (
     "The file's Amazon S3 user metadata would exceed the 2 KB limit, so the new version cannot be written."
 )
 
-# Change-provenance columns surfaced on file version-history entries.
+# Change-provenance columns surfaced on file version-history entries. relocatedBy marks a version the v2.6 to v2.7
+# upgrade relocated (its value is the relocating change source, fileRelocate); the other columns keep the
+# provenance of the version it was copied from.
 CHANGE_HISTORY_COLUMNS = (
     "changeSource", "changeUserId", "changeWorkflowId",
     "changeWorkflowExecutionId", "changeAssetIdFrom",
     "changeDatabaseIdFrom", "changeAssetFilePathFrom",
-    "changeAssetFileVersionFrom",
+    "changeAssetFileVersionFrom", "relocatedBy",
+)
+
+# The current-version provenance fields a file's info returns (FileInfoResponseModel).
+CURRENT_CHANGE_COLUMNS = (
+    "changeSource", "changeUserId", "changeWorkflowId", "changeWorkflowExecutionId", "relocatedBy",
 )
 
 #######################
@@ -181,8 +237,8 @@ def query_asset_version_history_map(database_id, asset_id):
     """Fetch all change-history records for an asset, keyed by (filePath, versionId).
 
     Single bulk read on the DatabaseIdAssetIdIndex GSI so per-version enrichment is
-    an in-memory lookup (no N+1). Returns {} if the table is unconfigured or empty.
-    Best-effort: never raises.
+    an in-memory lookup (no N+1). Returns {} if the table is unconfigured or empty, and None when the read
+    fails, so no version is given a change source it was not read with (#2151). Best-effort: never raises.
     """
     if not asset_file_version_history_table:
         return {}
@@ -202,14 +258,51 @@ def query_asset_version_history_map(database_id, asset_id):
                 break
     except Exception as e:
         logger.exception(f"Failed querying version history for {database_id}:{asset_id}: {e}")
-        return {}
+        return None
     return result
+
+
+# get_version_history_row's answer when the row could not be read: neither a row nor "no row" (#2151).
+HISTORY_ROW_UNREADABLE = object()
+
+
+def get_version_history_row(database_id, asset_id, history_path, version_id):
+    """The change-history record of one (file, version), None when it has none, or HISTORY_ROW_UNREADABLE when the
+    read fails. Best-effort: never raises."""
+    if not asset_file_version_history_table or not version_id:
+        return None
+    try:
+        return asset_file_version_history_table.get_item(Key={
+            "databaseId:assetId:filePath": f"{database_id}:{asset_id}:{history_path}",
+            "versionId": version_id,
+        }).get("Item")
+    except Exception as e:
+        logger.exception(f"Failed reading version history for {database_id}:{asset_id}: {e}")
+        return HISTORY_ROW_UNREADABLE
+
+
+def apply_history_to_current_version(metadata, history_item):
+    """Take the current version's provenance from its change-history record when it has one, as the version
+    list does, so a file's info and its version list agree: a version the upgrade relocated shows the
+    provenance of the version it was copied from and its relocatedBy, where the object metadata names only the
+    relocation. Without a record the object metadata stays. A record that could not be read
+    (HISTORY_ROW_UNREADABLE) leaves the fields unknown (None), never what the metadata or the rule would say."""
+    if history_item is HISTORY_ROW_UNREADABLE:
+        for col in CURRENT_CHANGE_COLUMNS:
+            metadata[col] = None
+        return metadata
+    if not history_item:
+        return metadata
+    for col in CURRENT_CHANGE_COLUMNS:
+        metadata[col] = history_item.get(col) or None
+    return metadata
 
 
 def apply_change_fields_to_version(version_dict, history_item):
     """Overlay change-provenance columns from a history record onto a version dict.
 
-    Missing history_item leaves all fields as None (legacy/unknown data).
+    Missing history_item leaves the fields as they are (fill_version_change_fields then gives the version
+    the change source its own metadata names, or direct).
     """
     if not history_item:
         return version_dict
@@ -217,6 +310,127 @@ def apply_change_fields_to_version(version_dict, history_item):
         if history_item.get(col):
             version_dict[col] = history_item[col]
     return version_dict
+
+
+def history_key(history_path, version_id):
+    """The (filePath, versionId) a version's change-history row is keyed by, as query_asset_version_history_map
+    returns it: an object of a bucket without versioning has the version id 'null'."""
+    return (history_path, version_id or "null")
+
+
+def get_version_history_rows(database_id, asset_id, keys):
+    """The change-history rows of the given (filePath, versionId) keys of one asset, keyed by them, and the set of
+    keys whose row could not be read (a failed batch, or keys still unprocessed after
+    VERSION_HISTORY_BATCH_GET_ATTEMPTS): one BatchGetItem per VERSION_HISTORY_BATCH_GET_SIZE keys, never one read
+    per version. Best-effort: never raises."""
+    rows, unread = {}, set()
+    wanted = list(dict.fromkeys(history_key(path, vid) for path, vid in keys if path))
+    if not asset_file_version_history_table_name or not wanted:
+        return rows, unread
+    for start in range(0, len(wanted), VERSION_HISTORY_BATCH_GET_SIZE):
+        batch = wanted[start:start + VERSION_HISTORY_BATCH_GET_SIZE]
+        request = {asset_file_version_history_table_name: {"Keys": [
+            {"databaseId:assetId:filePath": f"{database_id}:{asset_id}:{path}", "versionId": vid}
+            for path, vid in batch]}}
+        try:
+            for _ in range(VERSION_HISTORY_BATCH_GET_ATTEMPTS):
+                response = dynamodb.batch_get_item(RequestItems=request)
+                for item in response.get("Responses", {}).get(asset_file_version_history_table_name, []):
+                    rows[history_key(item.get("filePath"), item.get("versionId"))] = item
+                request = response.get("UnprocessedKeys") or {}
+                if not request:
+                    break
+            prefix = f"{database_id}:{asset_id}:"
+            for left in (request.get(asset_file_version_history_table_name) or {}).get("Keys", []):
+                unread.add(history_key(str(left["databaseId:assetId:filePath"])[len(prefix):], left["versionId"]))
+            if request:
+                logger.warning(f"Version history rows of {database_id}:{asset_id} left unread after "
+                               f"{VERSION_HISTORY_BATCH_GET_ATTEMPTS} attempts")
+        except Exception as e:
+            unread.update(batch)
+            logger.warning(f"Failed reading version history rows of {database_id}:{asset_id}: {e}")
+    return rows, unread
+
+
+def version_metadata_change_fields(bucket, key, version_id):
+    """The change fields an object version's own user metadata names (one HeadObject of that version), or None
+    when the version cannot be read: its change source is then unknown, never direct (#2151). A version id of
+    "null" (the version written before the bucket had versioning) is read by that id, as a later version or a delete
+    marker may be current; only an entry without a version id reads the key's current version."""
+    head_kwargs = {"Bucket": bucket, "Key": key}
+    if version_id:
+        head_kwargs["VersionId"] = version_id
+    try:
+        metadata = s3_client.head_object(**head_kwargs).get("Metadata", {}) or {}
+    except Exception as e:
+        logger.warning(f"Could not read the metadata of version {version_id} of {key}; its change source is "
+                       f"left unknown: {e}")
+        return None
+    return change_fields_from_metadata(metadata)
+
+
+class VersionEntry(NamedTuple):
+    """One file version or delete marker whose change fields fill_version_change_fields sets."""
+    target: Dict
+    key: str
+    history_path: str
+    version_id: Optional[str]
+    is_marker: bool
+    # The change fields already read from this version's own metadata, so it is not read again
+    known_fields: Optional[Dict] = None
+    # False for a version no longer in Amazon S3 (a permanently deleted snapshot file): it is not read
+    readable: bool = True
+
+
+def fill_version_change_fields(bucket, entries, rows, unread=frozenset()):
+    """Give every file version or delete marker in `entries` its change fields, by one rule (#2151): its change-
+    history row when it has one; else, for a version, the change source its own metadata names (one HeadObject of
+    that version, MAX_PARALLEL_S3_WORKERS at a time, only for versions without a row and not already read); else
+    direct. A delete marker carries no metadata, so one whose row lookup found none is direct.
+
+    A read that fails never becomes direct: an entry whose row could not be read (rows None, or its key in
+    `unread`), a version whose HeadObject fails, and a version no longer in Amazon S3 without a row keep their
+    change fields None (unknown), and each is logged.
+
+    entries: VersionEntry per version or marker.
+    rows: the change-history rows by history_key (query_asset_version_history_map or get_version_history_rows),
+        or None when they could not be read.
+    unread: the history_key of each entry whose row could not be read.
+    """
+    needs_metadata = []
+    unknown = 0
+    for entry in entries:
+        target = entry.target
+        target.update({col: None for col in CHANGE_HISTORY_COLUMNS})
+        key = history_key(entry.history_path, entry.version_id)
+        if rows is None or key in unread:
+            unknown += 1
+            continue
+        row = rows.get(key)
+        if row and row.get("changeSource"):
+            for col in CHANGE_HISTORY_COLUMNS:
+                target[col] = row.get(col) or None
+        elif entry.is_marker:
+            target["changeSource"] = VAMS_CHANGE_SOURCE_DIRECT
+        elif entry.known_fields is not None:
+            target.update(entry.known_fields)
+        elif not entry.readable:
+            unknown += 1
+        else:
+            needs_metadata.append(entry)
+    if unknown:
+        logger.warning(f"{unknown} file version(s) of {bucket} keep no change source: their history row or object "
+                       "could not be read")
+    if not needs_metadata:
+        return
+
+    def _fill(entry):
+        fields = version_metadata_change_fields(bucket, entry.key, entry.version_id)
+        if fields is not None:
+            entry.target.update(fields)
+
+    with ThreadPoolExecutor(max_workers=min(MAX_PARALLEL_S3_WORKERS, len(needs_metadata))) as executor:
+        list(executor.map(_fill, needs_metadata))
 
 def send_subscription_email(database_id, asset_id):
     """Send email notifications to subscribers when an asset is updated"""
@@ -341,44 +555,26 @@ def get_asset_s3_location(asset: Dict) -> Tuple[str, str]:
     return bucket, key
 
 def resolve_asset_file_path(asset_base_key: str, file_path: str) -> str:
-    """
-    Intelligently resolve the full S3 key, avoiding duplication if file_path already contains the asset base key.
-    
+    """The S3 key a request's file path names in the asset (common.assetLocations.object_key_for_request).
+
+    A path with a leading '/' is the file's path in the asset; a path without one is the file's full key
+    when the asset's location holds it, else the path in the asset. A single-file location's paths name
+    its object, its previews and its companion folder {key}/.
+
     Args:
         asset_base_key: The base key from assetLocation (e.g., "assetId/" or "custom/path/")
-        file_path: The file path from the request (may or may not include the base key)
-        
+        file_path: The file path from the request
+
     Returns:
-        The properly resolved S3 key without duplication
+        The S3 key, always one the asset's location holds
 
     Raises:
-        VAMSGeneralErrorResponse: the asset is a single file and the path does not name it
+        VAMSGeneralErrorResponse: the path names no key of the asset
     """
-    # A single-file location's paths name its object, its previews and its companion folder {key}/
-    if asset_base_key and not is_folder_location(asset_base_key):
-        object_key = object_key_for(asset_base_key, file_path)
-        if object_key is None:
-            raise VAMSGeneralErrorResponse("Requested file is not part of this asset")
-        return object_key
-
-    # Normalize the asset base key to ensure it ends with '/'
-    if asset_base_key and not asset_base_key.endswith('/'):
-        asset_base_key = asset_base_key + '/'
-    
-    # Remove leading slash from file path if present
-    if file_path.startswith('/'):
-        file_path = file_path[1:]
-    
-    # Check if file_path already starts with the asset_base_key
-    if file_path.startswith(asset_base_key):
-        # File path already contains the base key, use as-is
-        logger.info(f"File path '{file_path}' already contains base key '{asset_base_key}', using as-is")
-        return file_path
-    else:
-        # File path doesn't contain base key, combine them
-        resolved_path = asset_base_key + file_path
-        logger.info(f"Combined base key '{asset_base_key}' with file path '{file_path}' to get '{resolved_path}'")
-        return resolved_path
+    object_key = object_key_for_request(asset_base_key, file_path)
+    if object_key is None:
+        raise VAMSGeneralErrorResponse("Requested file is not part of this asset")
+    return object_key
 
 def nested_locations_for(asset: Dict, bucket: str, base_key: str, destructive: bool = False,
                          include_shared: bool = False) -> NestedLocations:
@@ -447,10 +643,14 @@ def _held_in_folder(location: str, folder: Optional[str], key: str,
     return held and (not nested or nested.keep(key))
 
 def _relative_to_location(base_key: str, key: str) -> str:
-    """The asset-relative path ('/...') of an S3 key in an asset's location."""
-    if base_key and not is_folder_location(base_key):
-        return relative_path_in(base_key, key) or '/' + key
-    if base_key and key.startswith(base_key):
+    """The asset-relative path ('/...') of an S3 key in an asset's location: the path the file is listed at and
+    its records are keyed by (common.assetLocations.relative_path_in, which reads a stored location without its
+    leading '/'). In a folder location a key spelled with the stored location's leading '/' keeps the path after
+    it."""
+    path = relative_path_in(base_key, key)
+    if path:
+        return path
+    if base_key and is_folder_location(base_key) and key.startswith(base_key):
         return '/' + key[len(base_key):]
     return '/' + key
 
@@ -1175,7 +1375,9 @@ def validate_cross_asset_permissions(source_asset: Dict, dest_asset: Dict, claim
 
     return True
 
-def move_s3_object(source_bucket: str, source_key: str, dest_bucket: str, dest_key: str, change_source: str = None, change_user_id: str = None, from_db: str = None, from_asset: str = None, from_path: str = None) -> bool:
+def move_s3_object(source_bucket: str, source_key: str, dest_bucket: str, dest_key: str, change_source: str = None,
+                   change_user_id: str = None, from_db: str = None, from_asset: str = None, from_path: str = None,
+                   marker_history: Optional[Dict] = None) -> bool:
     """Move an S3 object from one location to another
 
     Args:
@@ -1186,6 +1388,8 @@ def move_s3_object(source_bucket: str, source_key: str, dest_bucket: str, dest_k
         change_source: Change source for provenance tracking (optional)
         change_user_id: User ID for provenance tracking (optional)
         from_db/from_asset/from_path: Source provenance for move/rename (optional)
+        marker_history: databaseId, assetId, path (the source's listed path), changeSource and userId of the
+            delete marker the move leaves at the source, recorded in the file version history (optional)
 
     Returns:
         True if successful, False otherwise
@@ -1232,10 +1436,17 @@ def move_s3_object(source_bucket: str, source_key: str, dest_bucket: str, dest_k
             )
 
         # Delete the original object
-        s3_client.delete_object(
+        delete_response = s3_client.delete_object(
             Bucket=source_bucket,
             Key=source_key
         )
+
+        # On a versioned bucket the delete leaves a marker at the source, a version of that file: record who
+        # made it, so the version list does not read it as a delete made straight in Amazon S3 (#2151)
+        if marker_history and (delete_response or {}).get('DeleteMarker'):
+            write_marker_history(marker_history['databaseId'], marker_history['assetId'], marker_history['path'],
+                                 delete_response.get('VersionId'), marker_history['userId'],
+                                 marker_history['changeSource'])
 
         return True
     except Exception as e:
@@ -1253,7 +1464,8 @@ def process_preview_files(
     dest_asset_id: str = None,
     dest_database_id: str = None,
     dest_bucket: str = None,
-    source_location: str = None
+    source_location: str = None,
+    marker_change: Optional[Tuple[str, str]] = None
 ) -> List[str]:
     """Process preview files for move, copy, or rename operations
 
@@ -1269,6 +1481,8 @@ def process_preview_files(
         dest_database_id: Destination database ID (for copy operations)
         dest_bucket: Destination S3 bucket (defaults to source bucket if not provided)
         source_location: The source asset's location; preview files outside it are left alone
+        marker_change: (change source, user id) recorded for the delete marker a move or rename leaves at each
+            preview file's source, with source_database_id, source_asset_id and source_location (optional)
 
     Returns:
         List of affected preview file paths (source and destination for move/rename)
@@ -1298,7 +1512,13 @@ def process_preview_files(
         # Perform the operation based on type
         if operation == 'move' or operation == 'rename':
             # Use move_s3_object for move and rename operations
-            operation_success = move_s3_object(bucket, preview_file, bucket, preview_dest)
+            marker_history = None
+            if marker_change and source_database_id and source_asset_id and source_location:
+                marker_history = {'databaseId': source_database_id, 'assetId': source_asset_id,
+                                  'path': _relative_to_location(source_location, preview_file),
+                                  'changeSource': marker_change[0], 'userId': marker_change[1]}
+            operation_success = move_s3_object(bucket, preview_file, bucket, preview_dest,
+                                               marker_history=marker_history)
         elif operation == 'copy':
             # Use copy_s3_object for copy operations
             operation_success = copy_s3_object(
@@ -1354,8 +1574,10 @@ def get_s3_object_metadata(bucket: str, key: str, include_versions: bool = False
         # Get object metadata
         response = s3_client.head_object(Bucket=bucket, Key=key)
 
-        # Extract basic metadata
+        # Extract basic metadata. currentVersionId is not part of the response model: get_file_info reads
+        # the current version's history row by it.
         result = {
+            'currentVersionId': response.get('VersionId'),
             'fileName': os.path.basename(key),
             'key': key,
             'relativePath': '/' + key.split('/', 1)[1] if '/' in key else key,
@@ -1371,20 +1593,18 @@ def get_s3_object_metadata(bucket: str, key: str, include_versions: bool = False
         # Add primaryType and current-version change provenance from S3 metadata
         # (only for non-folder objects). changeSource/changeUserId and the workflow
         # ids come straight from the live object metadata already fetched here — no
-        # extra DynamoDB read. The workflow ids are stamped only by workflow output
-        # writes and are blank on every other change source.
+        # extra DynamoDB read; get_file_info then takes them from the version's history
+        # row when it has one. A version without a vams-changesource was written straight
+        # to Amazon S3 or by VAMS before v2.6.0, which stamped none, so its source is
+        # direct (#2151). The workflow ids are stamped only by workflow output writes and
+        # are blank on every other change source.
         if not result['isFolder']:
             metadata = response.get('Metadata', {})
             primary_type = metadata.get(VAMS_PRIMARY_TYPE_METADATA_KEY, '')
             result['primaryType'] = primary_type if primary_type else None
-            change_source = metadata.get(VAMS_CHANGE_SOURCE_METADATA_KEY, '')
-            result['changeSource'] = change_source if change_source else None
-            change_user_id = metadata.get(VAMS_CHANGE_USER_ID_METADATA_KEY, '')
-            result['changeUserId'] = change_user_id if change_user_id else None
-            change_workflow_id = metadata.get(VAMS_CHANGE_WORKFLOW_ID_METADATA_KEY, '')
-            result['changeWorkflowId'] = change_workflow_id if change_workflow_id else None
-            change_execution_id = metadata.get(VAMS_CHANGE_WORKFLOW_EXECUTION_ID_METADATA_KEY, '')
-            result['changeWorkflowExecutionId'] = change_execution_id if change_execution_id else None
+            change_fields = change_fields_from_metadata(metadata)
+            for col in CURRENT_CHANGE_COLUMNS:
+                result[col] = change_fields.get(col)
         else:
             result['primaryType'] = None
             result['changeSource'] = None
@@ -1453,7 +1673,11 @@ def get_s3_object_metadata(bucket: str, key: str, include_versions: bool = False
                 has_versions = any(version['Key'] == key for version in versions_response.get('Versions', []))
                 
                 if has_delete_markers or has_versions:
-                    # File exists but is archived, construct metadata
+                    # File exists but is archived, construct metadata. Its current version is the delete
+                    # marker, whose change source get_file_info takes from the marker's history row; a
+                    # marker carries no metadata, so one without a row was made straight in Amazon S3 (#2151)
+                    current_marker = next((marker for marker in versions_response.get('DeleteMarkers', [])
+                                           if marker['Key'] == key and marker.get('IsLatest')), None)
                     result = {
                         'fileName': os.path.basename(key),
                         'key': key,
@@ -1462,6 +1686,9 @@ def get_s3_object_metadata(bucket: str, key: str, include_versions: bool = False
                         'isArchived': True,
                         'storageClass': 'STANDARD'
                     }
+                    if current_marker and not result['isFolder']:
+                        result['currentVersionId'] = current_marker['VersionId']
+                        result['changeSource'] = VAMS_CHANGE_SOURCE_DIRECT
                     
                     # Find the latest version to get additional metadata
                     latest_version = None
@@ -1522,8 +1749,22 @@ def get_s3_object_metadata(bucket: str, key: str, include_versions: bool = False
                 raise VAMSGeneralErrorResponse(f"Error retrieving file metadata.")
         raise VAMSGeneralErrorResponse(f"Error retrieving file metadata.")
 
+def listed_relative_path(prefix: str, key: str) -> str:
+    """The path a folder listing names a key at: the key after the listing's ``prefix`` with one leading '/'.
+
+    A prefix that ends in '/' (the asset's folder, or a folder filter) always gets exactly one '/' added, so a
+    key with an empty segment right after it (``A1//x`` under ``A1/``) is listed at ``//x``, the path that names
+    it on the file routes (common.assetLocations.relative_path_in), never at ``/x``, the path of ``A1/x``
+    (#1977). A filter prefix that does not end in '/' keeps the listing's earlier form."""
+    rest = key[len(prefix):]
+    if prefix.endswith('/') or not rest.startswith('/'):
+        return '/' + rest
+    return rest
+
+
 def list_s3_objects_with_archive_status(bucket: str, prefix: str, query_params: Dict, include_archived: bool = False,
-                                        basic_mode: bool = False, nested: Optional[NestedLocations] = None) -> Dict:
+                                        basic_mode: bool = False, nested: Optional[NestedLocations] = None,
+                                        history_owner: Optional[Tuple[str, str]] = None) -> Dict:
     """List S3 objects with pagination and archive status
     
     Args:
@@ -1533,6 +1774,8 @@ def list_s3_objects_with_archive_status(bucket: str, prefix: str, query_params: 
         include_archived: Whether to include archived files
         basic_mode: If True, skip expensive head_object calls and return only S3 list data
         nested: The locations of other assets nested in the asset's location; their files are not listed
+        history_owner: (databaseId, assetId) whose file version history is read for a current version the
+            v2.6 to v2.7 upgrade relocated, so the item shows that version's history row (get_file_info)
         
     Returns:
         Dictionary containing the list of files and pagination token if applicable
@@ -1544,7 +1787,9 @@ def list_s3_objects_with_archive_status(bucket: str, prefix: str, query_params: 
     # ({key}.bak, {key}_tiles/...) are never read and cannot fill a page.
     location = prefix
     single_object = not is_folder_location(location)
-    single_object_filter = (query_params.get('prefix') or '').lstrip('/')
+    # The prefix filter is a path in the asset: exactly one leading '/' is dropped, so '//' is the folder of the
+    # keys with an empty segment after the location ('A1//'), not the whole asset (#1977)
+    single_object_filter = version_entry_key(query_params.get('prefix') or '')
 
     def _listed(key):
         if nested and not nested.keep(key):
@@ -1552,13 +1797,13 @@ def list_s3_objects_with_archive_status(bucket: str, prefix: str, query_params: 
         if not single_object:
             return True
         return (contains(location, key)
-                and relative_path_in(location, key).lstrip('/').startswith(single_object_filter))
+                and version_entry_key(relative_path_in(location, key)).startswith(single_object_filter))
     
     # If prefix filter is provided, append it to the base prefix
     if query_params.get('prefix') and not single_object:
         if not prefix.endswith('/'):
             prefix = prefix + '/'
-        prefix = prefix + query_params['prefix'].lstrip('/')
+        prefix = prefix + version_entry_key(query_params['prefix'])
     
     # List objects with pagination
     result = {
@@ -1605,10 +1850,7 @@ def list_s3_objects_with_archive_status(bucket: str, prefix: str, query_params: 
             if single_object:
                 relative_path = relative_path_in(location, relative_path)
             elif relative_path.startswith(prefix):
-                relative_path = relative_path[len(prefix):]
-                # Ensure relative path starts with /
-                if not relative_path.startswith('/'):
-                    relative_path = '/' + relative_path
+                relative_path = listed_relative_path(prefix, relative_path)
             
             # Create the item with fields available from S3 list operation
             item = {
@@ -1656,21 +1898,29 @@ def list_s3_objects_with_archive_status(bucket: str, prefix: str, query_params: 
                         metadata = version_info.get('Metadata', {})
                         primary_type = metadata.get(VAMS_PRIMARY_TYPE_METADATA_KEY, '')
                         item['primaryType'] = primary_type if primary_type else None
-                        # Current-version change provenance from live S3 metadata (no DynamoDB read)
+                        # Current-version change provenance from live S3 metadata (no DynamoDB read). A
+                        # version without a vams-changesource was written straight to Amazon S3 (or by VAMS
+                        # before v2.6.0, which stamped none): direct, as bucket sync's row for it says (#2151)
+                        change_fields = change_fields_from_metadata(metadata)
                         ct = metadata.get(VAMS_CHANGE_SOURCE_METADATA_KEY)
-                        item['changeSource'] = ct if ct else None
-                        cu = metadata.get(VAMS_CHANGE_USER_ID_METADATA_KEY)
-                        item['changeUserId'] = cu if cu else None
-                        cw = metadata.get(VAMS_CHANGE_WORKFLOW_ID_METADATA_KEY)
-                        item['changeWorkflowId'] = cw if cw else None
-                        ce = metadata.get(VAMS_CHANGE_WORKFLOW_EXECUTION_ID_METADATA_KEY)
-                        item['changeWorkflowExecutionId'] = ce if ce else None
+                        for col in CURRENT_CHANGE_COLUMNS:
+                            item[col] = change_fields.get(col)
+                        # A relocated version's own history row keeps the provenance of the version it was
+                        # copied from and its relocatedBy; any other version's row says what its metadata says
+                        # (bucket sync, the upgrade's backfill and the import build it from that metadata)
+                        if history_owner and ct in VAMS_CHANGE_SOURCE_RELOCATION_VALUES:
+                            history_path = '/' + version_entry_key(relative_path_in(location, item['key']))
+                            apply_history_to_current_version(item, get_version_history_row(
+                                history_owner[0], history_owner[1], history_path, item['versionId']))
                     else:
                         item['primaryType'] = None
                 except Exception as e:
                     logger.warning(f"Error getting version info for {item['key']}: {e}")
                     item['versionId'] = 'null'
                     item['primaryType'] = None
+                    # The version could not be read, so its change source stays unknown, never direct (#2151)
+                    for col in CURRENT_CHANGE_COLUMNS:
+                        item[col] = None
                 return item
 
             max_workers = min(MAX_PARALLEL_S3_WORKERS, len(items_needing_enrichment))
@@ -1688,6 +1938,7 @@ def list_s3_objects_with_archive_status(bucket: str, prefix: str, query_params: 
         # are not part of the S3 continuation token, so they are listed once, on the first page.
         if include_archived and not query_params.get('startingToken'):
             logger.info("Including archived files with delete markers")
+            archived_items = []
             # Use list_object_versions to get delete markers
             try:
                 # Configure pagination for versions
@@ -1742,9 +1993,7 @@ def list_s3_objects_with_archive_status(bucket: str, prefix: str, query_params: 
                         if single_object:
                             relative_path = relative_path_in(location, relative_path)
                         elif relative_path.startswith(prefix):
-                            relative_path = relative_path[len(prefix):]
-                            if not relative_path.startswith('/'):
-                                relative_path = '/' + relative_path
+                            relative_path = listed_relative_path(prefix, relative_path)
                         
                         # Find the latest version before the delete marker
                         latest_version = None
@@ -1772,6 +2021,7 @@ def list_s3_objects_with_archive_status(bucket: str, prefix: str, query_params: 
 
                         # Add to results
                         result["items"].append(item)
+                        archived_items.append(item)
                         existing_keys.add(key)
                     
                     # We don't update the nextToken here as we're just supplementing the main listing
@@ -1779,6 +2029,20 @@ def list_s3_objects_with_archive_status(bucket: str, prefix: str, query_params: 
             except Exception as e:
                 logger.warning(f"Error listing delete markers: {e}")
                 # Continue with what we have, don't fail the whole request
+
+            # An archived file's current version is its delete marker: the marker's history row names its
+            # change source (fileArchive, assetArchive, ...), read in batches; a marker without one was made
+            # straight in Amazon S3 (#2151)
+            if archived_items:
+                marker_paths = [('/' + version_entry_key(relative_path_in(location, item['key']) or ''),
+                                 item['versionId']) for item in archived_items]
+                marker_rows, marker_unread = (
+                    get_version_history_rows(history_owner[0], history_owner[1], marker_paths)
+                    if history_owner else ({}, set()))
+                fill_version_change_fields(bucket, [
+                    VersionEntry(item, item['key'], path, version_id, True)
+                    for item, (path, version_id) in zip(archived_items, marker_paths)], marker_rows,
+                    unread=marker_unread)
     
     except ClientError as e:
         logger.exception(f"Error listing S3 objects: {e}")
@@ -1864,26 +2128,20 @@ def list_preview_files_for_base(bucket: str, base_key: str) -> List[str]:
         List of preview file keys
     """
     preview_files = []
-    filename = os.path.basename(base_key)
 
     # The prefix is the base file's own key, so a same-named file in a subfolder does not match
     prefix = f"{base_key}{PREVIEW_FILE_PATTERN}"
 
-    # Create the pattern to match preview files for this base file
-    pattern = f"{filename}{PREVIEW_FILE_PATTERN}"
-
     logger.info(f"Searching for preview files in bucket {bucket} with prefix {prefix}")
-    logger.info(f"Looking for pattern: {pattern}")
 
     # List objects in the directory
     paginator = s3_client.get_paginator('list_objects_v2')
     for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
         for obj in page.get('Contents', []):
             key = obj['Key']
-            base_filename = os.path.basename(key)
 
-            # Check if this is a preview file for our base file
-            if base_filename.startswith(pattern):
+            # A preview is {base key}.previewFile.{ext}; a longer key that only shares the prefix is not one
+            if _is_preview_of(base_key, key):
                 preview_files.append(key)
 
     # Sort the preview files alphabetically
@@ -1903,16 +2161,10 @@ def find_preview_files_for_base_including_archived(bucket: str, base_key: str) -
     preview_files = []
     
     try:
-        filename = os.path.basename(base_key)
-
         # The prefix is the base file's own key, so a same-named file in a subfolder does not match
         prefix = f"{base_key}{PREVIEW_FILE_PATTERN}"
         
-        # Create the pattern to match preview files for this base file
-        pattern = f"{filename}{PREVIEW_FILE_PATTERN}"
-        
         logger.info(f"Searching for preview files (including archived) in bucket {bucket} with prefix {prefix}")
-        logger.info(f"Looking for pattern: {pattern}")
         
         # Use list_object_versions to find both current and archived files.
         # Page fully so preview files are not missed in directories with many versions.
@@ -1924,10 +2176,9 @@ def find_preview_files_for_base_including_archived(bucket: str, base_key: str) -
         # Process all versions to find preview files
         for version in versions_response.get('Versions', []):
             key = version['Key']
-            base_filename = os.path.basename(key)
             
             # Skip if already processed or not a preview file for our base file
-            if key in processed_keys or not base_filename.startswith(pattern):
+            if key in processed_keys or not _is_preview_of(base_key, key):
                 continue
             
             # Add to processed keys to avoid duplicates
@@ -1954,10 +2205,9 @@ def find_preview_files_for_base_including_archived(bucket: str, base_key: str) -
         # Also check delete markers for files that might only have delete markers
         for marker in versions_response.get('DeleteMarkers', []):
             key = marker['Key']
-            base_filename = os.path.basename(key)
             
             # Skip if already processed or not a preview file for our base file
-            if key in processed_keys or not base_filename.startswith(pattern):
+            if key in processed_keys or not _is_preview_of(base_key, key):
                 continue
             
             # Add to processed keys to avoid duplicates
@@ -1982,7 +2232,10 @@ def find_preview_files_for_base_including_archived(bucket: str, base_key: str) -
     return preview_files
 
 def find_newest_preview_file_for_base(bucket: str, base_key: str) -> Optional[str]:
-    """The key of the newest allowed preview object for ``base_key`` (see select_newest_preview_file)."""
+    """The key of the newest allowed preview object for ``base_key`` (see select_newest_preview_file).
+
+    Only the file's own previews count (``_is_preview_of``): the listed prefix also matches keys inside a
+    folder whose name starts with it, such as ``p/model.glb.previewFile.png/model.glb.previewFile.jpg``."""
     directory = os.path.dirname(base_key)
     prefix = f"{directory}/" if directory else ""
     pattern = f"{os.path.basename(base_key)}{PREVIEW_FILE_PATTERN}"
@@ -1991,11 +2244,50 @@ def find_newest_preview_file_for_base(bucket: str, base_key: str) -> Optional[st
         paginator = s3_client.get_paginator('list_objects_v2')
         for page in paginator.paginate(Bucket=bucket, Prefix=prefix + pattern):
             for obj in page.get('Contents', []):
-                if os.path.basename(obj['Key']).startswith(pattern):
+                if _is_preview_of(base_key, obj['Key']):
                     candidates.append((obj['Key'], obj.get('LastModified'), False))
     except Exception as e:
         logger.warning(f"Error finding preview files for {base_key}: {e}")
     return select_newest_preview_file(candidates)
+
+def version_entry_key(file_key) -> str:
+    """The key a version entry is compared and deduplicated by: its path with exactly one leading '/'
+    removed, the key's part after the asset's location. The same rule as assetVersions.version_entry_key:
+    'x' and the legacy '/x' name one file, '//x' names the key with an empty segment after the location."""
+    file_key = str(file_key or '')
+    return file_key[1:] if file_key.startswith('/') else file_key
+
+
+def stored_version_entry_key(file_key) -> str:
+    """The form a version entry is stored and handed out in ('x', or '//x' for a key whose first segment
+    after the location is empty), as assetVersions.stored_version_entry_key."""
+    key = version_entry_key(file_key)
+    return '/' + key if key.startswith('/') else key
+
+
+def names_no_file(file_key) -> bool:
+    """Whether a version entry's key is made only of '/' (or is empty): the asset root, not a file."""
+    return not str(file_key or '').strip('/')
+
+
+def collapse_version_entries(items: List[Dict]) -> List[Dict]:
+    """The rows of an asset version's files, one per file, keyed by version_entry_key.
+
+    A version a file list created before #1795 can name one file both as '/a.txt' and 'a.txt' (D1),
+    and can hold a '/' row that names no file. The row stored in the current form
+    (stored_version_entry_key) wins, the first one read otherwise, and a row that names no file is
+    left out. '//a.txt' is another file and stays its own entry.
+    """
+    chosen: Dict[str, Dict] = {}
+    for item in items:
+        stored_key = str(item.get('fileKey') or '')
+        if names_no_file(stored_key):
+            continue
+        relative_key = version_entry_key(stored_key)
+        if relative_key not in chosen or stored_key == stored_version_entry_key(stored_key):
+            chosen[relative_key] = item
+    return list(chosen.values())
+
 
 def get_asset_file_versions(databaseId: str, assetId: str, assetVersionId: str, relativeFileKey: Optional[str]) -> Optional[Dict]:
     """Get file versions for a specific asset version using the databaseIdAssetIdVersionIdIndex GSI
@@ -2016,28 +2308,40 @@ def get_asset_file_versions(databaseId: str, assetId: str, assetVersionId: str, 
 
         # Build query kwargs using the table PK directly (no IndexName needed)
         # fileKey is the table sort key, so we can use it directly in the KeyConditionExpression
-        query_kwargs = {
-            'KeyConditionExpression': Key('databaseId:assetId:assetVersionId').eq(version_composite_key)
-        }
+        version_key_condition = Key('databaseId:assetId:assetVersionId').eq(version_composite_key)
 
-        # Add fileKey to key condition if provided (fileKey is the table sort key)
+        # relativeFileKey is the file's key after the asset's location (version_entry_key form). An
+        # entry is stored as stored_version_entry_key of it; one a file list stored before #1795 can
+        # carry a leading slash ('/x' for 'x'), so a single-file lookup (fileKey is the table sort key)
+        # reads the stored form first and that legacy form on a miss.
         if relativeFileKey:
-            query_kwargs['KeyConditionExpression'] = Key('databaseId:assetId:assetVersionId').eq(version_composite_key) & Key('fileKey').eq(relativeFileKey)
-
-        # Page to exhaustion: a version snapshot can hold more files than fit in one
-        # 1 MB query page, and a partial file list would misreport the version. A
-        # single-file lookup (relativeFileKey set) returns one item and never pages.
-        items = query_all_items(asset_version_files_table, **query_kwargs)
+            stored_file_key = '/' + relativeFileKey if relativeFileKey.startswith('/') else relativeFileKey
+            candidates = [stored_file_key]
+            if not stored_file_key.startswith('/'):
+                candidates.append('/' + stored_file_key)
+            items = []
+            for stored_file_key in candidates:
+                # A single-file lookup returns one item and never pages.
+                items = query_all_items(
+                    asset_version_files_table,
+                    KeyConditionExpression=version_key_condition & Key('fileKey').eq(stored_file_key))
+                if items:
+                    break
+        else:
+            # Page to exhaustion: a version snapshot can hold more files than fit in one
+            # 1 MB query page, and a partial file list would misreport the version.
+            items = query_all_items(asset_version_files_table, KeyConditionExpression=version_key_condition)
 
         # If no items found, return None
         if not items:
             return None
 
-        # Reconstruct the file versions structure
+        # Reconstruct the file versions structure. The key is handed out in the form new entries are
+        # stored in (stored_version_entry_key) whatever form it is stored in (#1795), once per file.
         files = []
-        for item in items:
+        for item in collapse_version_entries(items):
             file_info = {
-                'relativeKey': item.get('fileKey'),
+                'relativeKey': stored_version_entry_key(item.get('fileKey')),
                 'versionId': item.get('versionId'),
                 'size': item.get('size'),
                 'lastModified': item.get('lastModified'),
@@ -2306,6 +2610,23 @@ def delete_file_metadata(databaseId: str, assetId: str, relative_file_path: str)
         logger.exception(f"Error deleting metadata for file: {e}")
         return False
 
+def _delete_version_row(item: dict) -> None:
+    """Delete one version snapshot row by the key it is stored under, retrying a throttled call."""
+    key = {
+        'databaseId:assetId:assetVersionId': item['databaseId:assetId:assetVersionId'],
+        'fileKey': item['fileKey']
+    }
+    for attempt in range(VERSION_ROW_THROTTLE_RETRIES + 1):
+        try:
+            asset_version_files_table.delete_item(Key=key)
+            return
+        except ClientError as e:
+            throttled = e.response.get('Error', {}).get('Code') in DYNAMODB_THROTTLING_ERROR_CODES
+            if not throttled or attempt == VERSION_ROW_THROTTLE_RETRIES:
+                raise
+            time.sleep(VERSION_ROW_THROTTLE_BASE_DELAY_SECONDS * (2 ** attempt))
+
+
 def delete_file_version_records(databaseId: str, assetId: str, file_paths: list) -> int:
     """Delete version snapshot records from asset_version_files_table for given file paths.
 
@@ -2315,10 +2636,14 @@ def delete_file_version_records(databaseId: str, assetId: str, file_paths: list)
     Args:
         databaseId: The database ID
         assetId: The asset ID
-        file_paths: List of relative file paths (with or without leading slash)
+        file_paths: The files' paths in the asset (the listed path, or the path without its leading slash).
+            Rows are matched by version_entry_key, exactly one leading slash removed: '/x', 'x' and a legacy
+            '/x' row are one file, and '//x' (the key with an empty segment after the location) another, so
+            deleting one never deletes the other's rows (#1977).
 
     Returns:
-        Number of records deleted
+        Number of records deleted. Rows not deleted (a failed delete, or the invocation's time limit
+        reached first) stay listed in the asset's versions and are logged as an error.
     """
     if not file_paths:
         return 0
@@ -2326,18 +2651,15 @@ def delete_file_version_records(databaseId: str, assetId: str, file_paths: list)
     deleted_count = 0
     db_asset_key = f"{databaseId}:{assetId}"
 
-    # A row's fileKey is the relativeKey its asset version was created with: without a leading
-    # slash for a version built from the current files (list_s3_files_with_versions), and as the
-    # caller wrote it for a version built from a file list. Paths are compared without the slash,
-    # and each row is deleted by the key it is stored under.
+    # A row's fileKey is the stored form ('x', '//x'); a version built from a file list before #1795 stored
+    # the path as the caller wrote it, often with the slash. Paths and rows are compared by
+    # version_entry_key, and each row is deleted by the key it is stored under.
     normalized_paths = set()
     for fp in file_paths:
         fp_clean = fp.strip()
-        if fp_clean.endswith('/'):
+        if fp_clean.endswith('/') or names_no_file(fp_clean):
             continue
-        fp_clean = fp_clean.lstrip('/')
-        if fp_clean:
-            normalized_paths.add(fp_clean)
+        normalized_paths.add(version_entry_key(fp_clean))
 
     if not normalized_paths:
         return 0
@@ -2352,7 +2674,7 @@ def delete_file_version_records(databaseId: str, assetId: str, file_paths: list)
         while True:
             response = asset_version_files_table.query(**query_kwargs)
             for item in response.get('Items', []):
-                if str(item.get('fileKey', '')).lstrip('/') in normalized_paths:
+                if version_entry_key(item.get('fileKey', '')) in normalized_paths:
                     records_to_delete.append(item)
 
             if 'LastEvaluatedKey' in response:
@@ -2360,17 +2682,49 @@ def delete_file_version_records(databaseId: str, assetId: str, file_paths: list)
             else:
                 break
 
-        # Batch delete the matching records; the count is the rows written once the batch flushed
-        with asset_version_files_table.batch_writer() as batch:
-            for item in records_to_delete:
-                batch.delete_item(Key={
-                    'databaseId:assetId:assetVersionId': item['databaseId:assetId:assetVersionId'],
-                    'fileKey': item['fileKey']
-                })
-        deleted_count = len(records_to_delete)
+        # One DeleteItem per row (one per asset version that lists the file), at most
+        # VERSION_ROWS_DELETE_WORKERS at a time: the role holds DeleteItem on this table and no batch
+        # write. The count is the rows deleted. A failed row stops new deletes; so does the time limit.
+        deadline = _version_rows_delete_deadline()
+        rows = iter(records_to_delete)
+        in_flight = {}
+        not_deleted = []
+        failure = None
+        out_of_time = False
+        with ThreadPoolExecutor(max_workers=VERSION_ROWS_DELETE_WORKERS) as executor:
+            while True:
+                while failure is None and not out_of_time and len(in_flight) < VERSION_ROWS_DELETE_WORKERS:
+                    if deadline is not None and time.monotonic() >= deadline:
+                        out_of_time = True
+                        break
+                    item = next(rows, None)
+                    if item is None:
+                        break
+                    in_flight[executor.submit(_delete_version_row, item)] = item
+                if not in_flight:
+                    break
+                done, _ = wait(in_flight, return_when=FIRST_COMPLETED)
+                for future in done:
+                    item = in_flight.pop(future)
+                    error = future.exception()
+                    if error is None:
+                        deleted_count += 1
+                    else:
+                        not_deleted.append(item)
+                        failure = failure or error
+        not_deleted.extend(rows)
 
         if deleted_count > 0:
             logger.info(f"Deleted {deleted_count} version snapshot records for {len(normalized_paths)} file(s) in {db_asset_key}")
+
+        if not_deleted:
+            left_files = sorted({item['fileKey'] for item in not_deleted})
+            reason = "a row delete failed" if failure is not None else "the invocation's time limit was near"
+            logger.error(f"Stopped deleting version snapshot records in {db_asset_key} because {reason}: "
+                         f"{deleted_count} deleted, {len(not_deleted)} left listed in its asset versions, of "
+                         f"{len(left_files)} file(s) such as {left_files[:VERSION_ROWS_LEFT_LOGGED_FILES]}")
+        if failure is not None:
+            raise failure
 
     except Exception as e:
         # The files are already gone from Amazon S3, so the delete stands; rows left here are listed
@@ -2387,8 +2741,9 @@ def delete_files_metadata(databaseId: str, assetId: str, relative_file_paths: Li
     ``DatabaseIdAssetIdFilePathIndex``, so only the rows of those files are read. Above that, the asset's
     rows are read from the ``DatabaseIdAssetIdIndex`` one page of at most ``FILE_RECORDS_DELETE_PAGE_SIZE``
     rows at a time, and each page's rows of the given files are deleted before the next page is read, so
-    memory stays flat however large the asset. Only the leading ``/`` of a path is normalized; a path is
-    otherwise matched as stored. Folder paths and an empty path (the asset's own metadata) are skipped.
+    memory stays flat however large the asset. A path is the file's listed path: a ``/`` is added when it has
+    none, and repeated leading slashes are kept, so ``//x`` (the key with an empty segment after the location)
+    is not ``/x`` (#1977). Folder paths and a path made only of ``/`` (the asset's own metadata) are skipped.
     Failures are logged, not raised.
 
     Args:
@@ -2401,9 +2756,10 @@ def delete_files_metadata(databaseId: str, assetId: str, relative_file_paths: Li
     """
     composite_keys = set()
     for path in relative_file_paths or []:
-        path = (path or '').lstrip('/')
-        if path and not path.endswith('/'):
-            composite_keys.add(f"{databaseId}:{assetId}:/{path}")
+        path = path or ''
+        path = path if path.startswith('/') else '/' + path
+        if path.strip('/') and not path.endswith('/'):
+            composite_keys.add(f"{databaseId}:{assetId}:{path}")
     if not composite_keys:
         return 0
 
@@ -2504,6 +2860,11 @@ def delete_file(databaseId: str, assetId: str, file_path: str, is_prefix: bool, 
     # Use smart path resolution to avoid duplication
     full_key = resolve_asset_file_path(base_key, file_path)
 
+    # The key listed at '/' is the top-level asset folder, named as a folder or as a single key: a folder
+    # location itself, or a single-file location's companion folder {key}/
+    if relative_path_in(base_key, full_key) == "/":
+        raise VAMSGeneralErrorResponse("Cannot delete the top-level asset folder")
+
     # In a single-file asset a folder is selected by asset-relative path (a folder named like the
     # file also holds the companion entry listed inside it)
     folder = None
@@ -2515,6 +2876,14 @@ def delete_file(databaseId: str, assetId: str, file_path: str, is_prefix: bool, 
     # asset's location also holds is left alone (destructive lookup)
     nested = nested_locations_for(asset, bucket, base_key, destructive=True)
     refuse_nested_key(nested, full_key, "No files found under prefix." if is_prefix else "File not found.")
+
+    # A file a v2.6 to v2.7 move put in the companion folder first loses the old versions the move left at its
+    # former key and previews, while its copies still name them (common.assetLocationConversion); a move the
+    # upgrade step has not finished keeps the file. Decided after authorization (above) and before the file's
+    # existence, which the move's first copy may not have written yet, so the caller gets the refusal that
+    # names the way forward rather than "File not found."
+    if not is_prefix and is_pending_move(asset) and full_key == moved_file_key(asset):
+        raise VAMSGeneralErrorResponse(MOVE_PENDING_REFUSAL)
 
     # Check if path exists (including archived files)
     try:
@@ -2547,6 +2916,8 @@ def delete_file(databaseId: str, assetId: str, file_path: str, is_prefix: bool, 
     
     # Delete file(s)
     affected_files = []
+    # The deleted files' listed paths, for their metadata and version records
+    deleted_paths = []
     incomplete = None
     kept_previews = []
     
@@ -2564,17 +2935,21 @@ def delete_file(databaseId: str, assetId: str, file_path: str, is_prefix: bool, 
         # files, keep theirs
         if incomplete is None:
             folder_aux = aux_bucket_asset_file_base(databaseId, full_key)
-            _call_with_keep(delete_assetAuxiliary_files, folder_aux,
-                            keep=_keep_aux(aux_owner_filter(databaseId, base_key, full_key, folder_aux), nested,
-                                           databaseId))
+            owner_keep = aux_owner_filter(databaseId, base_key, full_key, folder_aux)
+            folder_files_keep = folder_aux_keep(databaseId, full_key)
+            folder_keep = folder_files_keep if owner_keep is None else (
+                lambda k: owner_keep(k) and folder_files_keep(k))
+            _call_with_keep(delete_assetAuxiliary_files, folder_aux, keep=_keep_aux(folder_keep, nested, databaseId))
         else:
             delete_auxiliary_files_of_keys(databaseId, [key for key in deleted_keys if contains(base_key, key)])
         
-        # Convert full keys to relative paths and delete the metadata of non-folder files
+        # Convert full keys to relative paths and delete the metadata of non-folder files, by each file's
+        # listed path ('//x' for '{location}/x', #1977)
         for key in deleted_keys:
             if contains(base_key, key):
-                affected_files.append(_relative_to_location(base_key, key).lstrip('/'))
-        delete_files_metadata(databaseId, assetId, affected_files)
+                deleted_paths.append(_relative_to_location(base_key, key))
+                affected_files.append(deleted_paths[-1].lstrip('/'))
+        delete_files_metadata(databaseId, assetId, deleted_paths)
     else:
         # Check if this is a preview file - don't allow direct operations on preview files
         if is_preview_file(file_path):
@@ -2589,6 +2964,13 @@ def delete_file(databaseId: str, assetId: str, file_path: str, is_prefix: bool, 
             logger.exception(f"Error listing the preview files of {full_key}: {e}")
             raise VAMSGeneralErrorResponse(FILE_DELETE_INCOMPLETE_MESSAGE)
 
+        # The moved file loses the old versions the move left outside the location first (a pending move was
+        # refused above)
+        try:
+            delete_moved_source_versions(s3_client, bucket, asset, copy_key=full_key)
+        except MovedVersionsDeleteIncomplete:
+            raise VAMSGeneralErrorResponse(FILE_DELETE_INCOMPLETE_MESSAGE)
+
         # Delete the main file including all versions; when S3 keeps a version, its previews and
         # derived data stay with it
         if not delete_s3_object_all_versions(bucket, full_key):
@@ -2601,6 +2983,7 @@ def delete_file(databaseId: str, assetId: str, file_path: str, is_prefix: bool, 
                 rel_preview_path = _relative_to_location(base_key, preview_file)
                 
                 affected_files.append(rel_preview_path)
+                deleted_paths.append(rel_preview_path)
                 logger.info(f"Deleted preview file: {rel_preview_path}")
             else:
                 kept_previews.append(preview_file)
@@ -2610,14 +2993,15 @@ def delete_file(databaseId: str, assetId: str, file_path: str, is_prefix: bool, 
         delete_assetAuxiliary_files(aux_prefix, keep=aux_keep)
         
         affected_files.append(file_path)
+        deleted_paths.append(_relative_to_location(base_key, full_key))
         
-        # Delete metadata for the main file (not a folder since we checked earlier)
-        # Extract relative path from file_path (remove leading slash if present)
-        relative_path = file_path.lstrip('/')
-        delete_file_metadata(databaseId, assetId, relative_path)
+        # Delete metadata for the main file (not a folder since we checked earlier), keyed by the
+        # file's listed path whichever form the request named it by
+        delete_file_metadata(databaseId, assetId, _relative_to_location(base_key, full_key))
 
-    # Clean up version snapshot records in DynamoDB for deleted files
-    delete_file_version_records(databaseId, assetId, affected_files)
+    # Clean up version snapshot records in DynamoDB for deleted files, by their listed paths: the request
+    # may name a file by its full key, and '//x' is not '/x'
+    delete_file_version_records(databaseId, assetId, deleted_paths)
 
     if incomplete is not None:
         raise VAMSGeneralErrorResponse(PREFIX_DELETE_INCOMPLETE_MESSAGE)
@@ -2636,12 +3020,15 @@ def delete_file(databaseId: str, assetId: str, file_path: str, is_prefix: bool, 
         affectedFiles=affected_files
     )
 
-def build_archive_history_record(database_id, asset_id, relative_file_path, version_id, user_id):
-    """Build a fileArchive change-history record.
+def build_archive_history_record(database_id, asset_id, relative_file_path, version_id, user_id,
+                                 change_source=VAMS_CHANGE_SOURCE_FILE_ARCHIVE):
+    """Build the change-history record of a delete marker VAMS made (fileArchive by default).
 
     Archive soft-deletes via an S3 delete marker, which carries no metadata, so
-    sqsBucketSync cannot derive this provenance. archive_file writes it directly.
-    version_id is the delete-marker VersionId when known, else "null".
+    sqsBucketSync cannot derive this provenance. archive_file writes it directly, and a
+    move or rename writes the one of the marker it leaves at the source (fileMove,
+    fileRename). sqsBucketSync records a marker no row names as direct and never
+    replaces this row (#2151). version_id is the delete-marker VersionId when known, else "null".
     """
     relative_file_path = normalize_history_file_path(relative_file_path)
     return {
@@ -2651,23 +3038,31 @@ def build_archive_history_record(database_id, asset_id, relative_file_path, vers
         "databaseId": database_id,
         "assetId": asset_id,
         "filePath": relative_file_path,
-        "changeSource": VAMS_CHANGE_SOURCE_FILE_ARCHIVE,
+        "changeSource": change_source,
         "changeUserId": user_id or "SYSTEM_USER",
         "recordCreated": utc_now().isoformat() + "Z",
         "s3LastModified": "",
     }
 
 
-def write_archive_history(database_id, asset_id, relative_file_path, version_id, user_id):
-    """Best-effort direct write of a fileArchive history record."""
+def write_marker_history(database_id, asset_id, relative_file_path, version_id, user_id, change_source):
+    """Best-effort direct write of the history record of a delete marker VAMS made. It replaces any row
+    sqsBucketSync wrote for the marker first (a marker no row names reads as direct)."""
     if not asset_file_version_history_table:
         return
     try:
         asset_file_version_history_table.put_item(
-            Item=build_archive_history_record(database_id, asset_id, relative_file_path, version_id, user_id)
+            Item=build_archive_history_record(database_id, asset_id, relative_file_path, version_id, user_id,
+                                              change_source=change_source)
         )
     except Exception as e:
-        logger.exception(f"Failed writing archive history for {relative_file_path}: {e}")
+        logger.exception(f"Failed writing {change_source} history for {relative_file_path}: {e}")
+
+
+def write_archive_history(database_id, asset_id, relative_file_path, version_id, user_id):
+    """Best-effort direct write of a fileArchive history record."""
+    write_marker_history(database_id, asset_id, relative_file_path, version_id, user_id,
+                         VAMS_CHANGE_SOURCE_FILE_ARCHIVE)
 
 
 def archive_file(databaseId: str, assetId: str, file_path: str, is_prefix: bool, claims_and_roles: Dict) -> FileOperationResponseModel:
@@ -2699,6 +3094,11 @@ def archive_file(databaseId: str, assetId: str, file_path: str, is_prefix: bool,
 
     # Use smart path resolution to avoid duplication
     full_key = resolve_asset_file_path(base_key, file_path)
+
+    # The key listed at '/' is the top-level asset folder, named as a folder or as a single key: a folder
+    # location itself, or a single-file location's companion folder {key}/
+    if relative_path_in(base_key, full_key) == "/":
+        raise VAMSGeneralErrorResponse("Cannot archive the top-level asset folder")
 
     # In a single-file asset a folder is selected by asset-relative path (a folder named like the
     # file also holds the companion entry listed inside it)
@@ -2751,14 +3151,15 @@ def archive_file(databaseId: str, assetId: str, file_path: str, is_prefix: bool,
         # Convert full keys to relative paths
         for key, marker_version_id in archived_keys.items():
             if contains(base_key, key):
-                relative_path = _relative_to_location(base_key, key).lstrip('/')
-                affected_files.append(relative_path)
+                listed_path = _relative_to_location(base_key, key)
+                affected_files.append(listed_path.lstrip('/'))
                 # Archive uses a delete marker (no S3 metadata) so sqsBucketSync
                 # cannot derive provenance -- write the history record directly,
-                # keyed to the new delete-marker VersionId. Skip folder markers.
+                # keyed to the new delete-marker VersionId and the file's listed path
+                # ('//x' for '{location}/x', #1977). Skip folder markers.
                 if not key.endswith('/'):
                     write_archive_history(
-                        databaseId, assetId, relative_path, marker_version_id, acting_user
+                        databaseId, assetId, listed_path, marker_version_id, acting_user
                     )
     else:
         # Check if this is a preview file - allow direct archive operations on preview files
@@ -2767,12 +3168,17 @@ def archive_file(databaseId: str, assetId: str, file_path: str, is_prefix: bool,
             preview_files = [preview_file for preview_file in find_preview_files_for_base(bucket, full_key)
                              if contains(base_key, preview_file) and nested.keep(preview_file)]
             for preview_file in preview_files:
-                if delete_s3_object(bucket, preview_file):
+                preview_marker_version_id = archive_s3_object(bucket, preview_file)
+                if preview_marker_version_id is not None:
                     # Get relative path for reporting
                     rel_preview_path = _relative_to_location(base_key, preview_file)
                     
                     affected_files.append(rel_preview_path)
                     logger.info(f"Archived preview file: {rel_preview_path}")
+                    # The preview file's marker is a version of that file too: record it as this archive (#2151)
+                    write_archive_history(
+                        databaseId, assetId, rel_preview_path, preview_marker_version_id, acting_user
+                    )
         
         # Archive the main file
         delete_marker_version_id = archive_s3_object(bucket, full_key)
@@ -2784,10 +3190,11 @@ def archive_file(databaseId: str, assetId: str, file_path: str, is_prefix: bool,
 
         # Archive uses a delete marker (no S3 metadata) so sqsBucketSync cannot
         # derive provenance -- write the history record directly. Key it to the new
-        # delete-marker VersionId so it matches the version shown in file history.
-        # Use the relative path (no leading slash) to match sqsBucketSync's filePath key form.
+        # delete-marker VersionId so it matches the version shown in file history, and to
+        # the file's listed path, the key sqsBucketSync records it under, whichever form
+        # the request named it by ('//x' for '{location}/x', #1977)
         write_archive_history(
-            databaseId, assetId, file_path.lstrip('/'), delete_marker_version_id, acting_user
+            databaseId, assetId, _relative_to_location(base_key, full_key), delete_marker_version_id, acting_user
         )
 
     # Send email for asset file change
@@ -3045,6 +3452,16 @@ def copy_file(databaseId: str, assetId: str, source_path: str, dest_path: str, d
     # Use smart path resolution to avoid duplication for both source and destination
     source_key = resolve_asset_file_path(source_base_key, source_path)
     dest_key = resolve_asset_file_path(dest_base_key, dest_path)
+
+    # The key listed at '/' is the destination asset's top-level folder (see delete_file): no file is copied
+    # onto it
+    if relative_path_in(dest_base_key, dest_key) == "/":
+        raise VAMSGeneralErrorResponse("Cannot copy a file onto the top-level asset folder")
+    # A key ending in '/' is a folder entry: a file copied there would become one, and its viewer data would land
+    # in another file's viewer-data folder (viewer_data_prefix drops the slashes)
+    if dest_key.endswith('/') and not source_key.endswith('/'):
+        raise VAMSGeneralErrorResponse("Cannot copy a file onto a folder")
+
     refuse_nested_key(nested_locations_for(source_asset, source_bucket, source_base_key), source_key,
                       "Source file not found.")
     refuse_unwritable_key(dest_asset, dest_bucket, dest_base_key, dest_key, NESTED_PATH_REFUSAL)
@@ -3111,9 +3528,10 @@ def copy_file(databaseId: str, assetId: str, source_path: str, dest_path: str, d
     source_aux, source_keep = viewer_data_scope(databaseId, source_key)
     copy_auxiliary_files(source_aux, viewer_data_prefix(effective_dest_db, dest_key), keep=source_keep)
 
-    # Copy metadata and attributes to the destination (merge with existing)
-    source_rel = source_path.lstrip('/')
-    dest_rel = dest_path.lstrip('/')
+    # Copy metadata and attributes to the destination (merge with existing), keyed by the files'
+    # listed paths whichever form the request named them by
+    source_rel = _relative_to_location(source_base_key, source_key)
+    dest_rel = _relative_to_location(dest_base_key, dest_key)
     actual_dest_asset = dest_asset_id if is_cross_asset else assetId
     metadata_copied = _copy_file_metadata_to_destination(
         databaseId, assetId, source_rel,
@@ -3166,6 +3584,17 @@ def move_file(databaseId: str, assetId: str, source_path: str, dest_path: str, c
     # Use smart path resolution to avoid duplication
     source_key = resolve_asset_file_path(base_key, source_path)
     dest_key = resolve_asset_file_path(base_key, dest_path)
+
+    # The key listed at '/' is the top-level asset folder (see delete_file): it is not moved, and no file is
+    # moved onto it
+    if relative_path_in(base_key, source_key) == "/":
+        raise VAMSGeneralErrorResponse("Cannot move or rename the top-level asset folder")
+    if relative_path_in(base_key, dest_key) == "/":
+        raise VAMSGeneralErrorResponse("Cannot move or rename a file onto the top-level asset folder")
+    # A key ending in '/' is a folder entry (see copy_file)
+    if dest_key.endswith('/') and not source_key.endswith('/'):
+        raise VAMSGeneralErrorResponse("Cannot move or rename a file onto a folder")
+
     # Moving deletes the source, so a source key another live asset also holds is left alone
     nested = nested_locations_for(asset, bucket, base_key, destructive=True)
     refuse_nested_key(nested, source_key, "Source file not found.")
@@ -3254,7 +3683,10 @@ def move_file(databaseId: str, assetId: str, source_path: str, dest_path: str, c
         change_user_id=acting_user,
         from_db=databaseId,
         from_asset=assetId,
-        from_path=source_path
+        from_path=source_path,
+        marker_history={'databaseId': databaseId, 'assetId': assetId,
+                        'path': _relative_to_location(base_key, source_key),
+                        'changeSource': change_source, 'userId': acting_user},
     )
 
     if not success:
@@ -3267,16 +3699,20 @@ def move_file(databaseId: str, assetId: str, source_path: str, dest_path: str, c
         source_key=source_key,
         dest_key=dest_key,
         base_key=base_key,
-        source_location=base_key
+        source_asset_id=assetId,
+        source_database_id=databaseId,
+        source_location=base_key,
+        marker_change=(change_source, acting_user),
     )
     
     # Move the file's own viewer data, not another file's in a folder named like it
     source_aux, source_keep = viewer_data_scope(databaseId, source_key)
     move_auxiliary_files(source_aux, viewer_data_prefix(databaseId, dest_key), keep=source_keep)
 
-    # Move metadata and attributes: copy to new path (merge), then delete from old path
-    source_rel = source_path.lstrip('/')
-    dest_rel = dest_path.lstrip('/')
+    # Move metadata and attributes: copy to new path (merge), then delete from old path, keyed by the
+    # files' listed paths whichever form the request named them by
+    source_rel = _relative_to_location(base_key, source_key)
+    dest_rel = _relative_to_location(base_key, dest_key)
     metadata_moved = _copy_file_metadata_to_destination(
         databaseId, assetId, source_rel,
         databaseId, assetId, dest_rel
@@ -3318,6 +3754,11 @@ def revert_file_version(databaseId: str, assetId: str, file_path: str, version_i
     
     # Use smart path resolution to avoid duplication
     full_key = resolve_asset_file_path(base_key, file_path)
+
+    # The key listed at '/' is the top-level asset folder (see delete_file)
+    if relative_path_in(base_key, full_key) == "/":
+        raise VAMSGeneralErrorResponse("Cannot revert the top-level asset folder")
+
     refuse_unwritable_key(asset, bucket, base_key, full_key, "File not found.")
     
     # Check if file exists
@@ -3431,20 +3872,17 @@ def get_file_info(databaseId: str, assetId: str, file_path: str, include_version
     nested = nested_locations_for(asset, bucket, base_key)
     refuse_nested_key(nested, full_key, "File not found.")
 
-    # Get the relative path for comparison with fileKey in version records.
-    # fileKey is stored as the path relative to the asset prefix (e.g., "model.glb"
-    # or "subfolder/model.glb"), while file_path may include the assetId prefix and
-    # may or may not carry a leading slash. Strip the base_key prefix from the
-    # resolved key to get the same relative path format.
-    relative_path_for_lookup = full_key
-    if not is_folder_location(base_key):
-        relative_path_for_lookup = relative_path_in(base_key, full_key) or full_key
-    elif base_key and relative_path_for_lookup.startswith(base_key):
-        relative_path_for_lookup = relative_path_for_lookup[len(base_key):]
-    relative_path_for_lookup = relative_path_for_lookup.lstrip('/')
+    # The key version records are compared by (version_entry_key): the file's path in the asset with
+    # exactly one leading '/' dropped, 'x' for '{location}x' and '/x' for '{location}/x' (#1977).
+    listed_path = relative_path_in(base_key, full_key) if base_key else None
+    relative_path_for_lookup = version_entry_key(listed_path if listed_path is not None else full_key)
     
     # Get object metadata
     metadata = get_s3_object_metadata(bucket, full_key, include_versions)
+    current_s3_version_id = metadata.pop('currentVersionId', None)
+    # The history ledger keys a file by its listed path ('//x' for '{location}/x'); filled below when the
+    # versions are enriched, so the current version's row is then read from it
+    history_map = None
     
     # Check for Asset Version Mismatch
     # Get current asset version ID if available and versions are requested and not a folder
@@ -3474,18 +3912,17 @@ def get_file_info(databaseId: str, assetId: str, file_path: str, include_version
                     else:
                         version['currentAssetVersionFileVersionMismatch'] = True
 
+    # The history ledger keys a file by its listed path ('//x' for '{location}/x')
+    history_path_key = '/' + relative_path_for_lookup
+
     # Enrich versions with assetVersionIds — which asset versions reference each file version
     if include_versions and 'versions' in metadata and not metadata.get("isFolder", False):
+        # Change-history records for this asset, keyed by (filePath, versionId),
+        # for in-memory per-version lookup. filePath uses a leading slash.
+        history_map = query_asset_version_history_map(databaseId, assetId)
         try:
             # Build composite key for the databaseIdAssetIdIndex GSI
             db_asset_composite_key = f"{databaseId}:{assetId}"
-
-            #logger.info(f"Enriching file versions: file_path='{file_path}', full_key='{full_key}', base_key='{base_key}', relative_path_for_lookup='{relative_path_for_lookup}'")
-
-            # Change-history records for this asset, keyed by (filePath, versionId),
-            # for in-memory per-version lookup. filePath uses a leading slash.
-            history_map = query_asset_version_history_map(databaseId, assetId)
-            history_path_key = normalize_history_file_path(relative_path_for_lookup)
 
             # Query the GSI to get all version file records for this database+asset
             all_version_file_records = []
@@ -3525,15 +3962,17 @@ def get_file_info(databaseId: str, assetId: str, file_path: str, include_version
             version_id_to_asset_versions = {}
             pk_prefix = f"{databaseId}:{assetId}:"
 
+            # One record per asset version: a version created before #1795 can hold this file both
+            # with and without the leading slash (D1), and the row without it wins, as in the
+            # current-version check above.
+            record_by_asset_version = {}
             for record in all_version_file_records:
-                record_file_key = record.get('fileKey', '')
+                # Compared by version_entry_key: a legacy '/x' is this file's, '//x' another file's
+                stored_file_key = str(record.get('fileKey') or '')
+                record_file_key = version_entry_key(stored_file_key)
 
                 # Only include records that match this file's relative path
                 if record_file_key != relative_path_for_lookup:
-                    continue
-
-                s3_version_id = record.get('versionId')
-                if not s3_version_id:
                     continue
 
                 # Extract assetVersionId from the PK field: "databaseId:assetId:assetVersionId"
@@ -3545,6 +3984,15 @@ def get_file_info(databaseId: str, assetId: str, file_path: str, include_version
 
                 # Skip archived asset versions
                 if asset_version_id in archived_version_ids:
+                    continue
+
+                if (asset_version_id not in record_by_asset_version
+                        or stored_file_key == stored_version_entry_key(stored_file_key)):
+                    record_by_asset_version[asset_version_id] = record
+
+            for asset_version_id, record in record_by_asset_version.items():
+                s3_version_id = record.get('versionId')
+                if not s3_version_id:
                     continue
 
                 if s3_version_id not in version_id_to_asset_versions:
@@ -3566,19 +4014,24 @@ def get_file_info(databaseId: str, assetId: str, file_path: str, include_version
                     entries.append({'id': vid, 'label': label})
                 return entries
 
-            # Populate assetVersionIds and change provenance on each version entry
+            # Populate assetVersionIds on each version entry
             for version in metadata['versions']:
                 s3_vid = version.get('versionId')
                 if s3_vid and s3_vid in version_id_to_asset_versions:
                     version['assetVersionIds'] = build_version_entries(version_id_to_asset_versions[s3_vid])
                 else:
                     version['assetVersionIds'] = []
-                # Apply full change provenance for this (file, version) from the history map.
-                apply_change_fields_to_version(version, history_map.get((history_path_key, s3_vid)))
 
         except Exception as e:
             logger.warning(f"Failed to enrich file versions with assetVersionIds: {e}")
             # Non-fatal: continue without assetVersionIds enrichment
+
+        # Every version and delete marker gets a change source: its history row, else the version's own
+        # metadata, else direct; none when its row or object could not be read (#2151)
+        fill_version_change_fields(bucket, [
+            VersionEntry(version, full_key, history_path_key, version.get('versionId'),
+                         bool(version.get('isArchived')))
+            for version in metadata['versions']], history_map)
 
     # Add preview file information if this is not a preview file itself
     if not is_preview_file(file_path) and not metadata.get('isFolder', False):
@@ -3599,7 +4052,22 @@ def get_file_info(databaseId: str, assetId: str, file_path: str, include_version
         metadata['previewFile'] = ""
     
     # The path relative to the asset's base key, whatever that base key is
-    metadata['relativePath'] = '/' + relative_path_for_lookup
+    # The file's path in the asset (relative_path_in), which names this key again: a key with an empty
+    # segment right after the location ('{location}/x') is '//x', never the '/x' of another file (#1943)
+    metadata['relativePath'] = relative_path_in(base_key, full_key) or '/' + relative_path_for_lookup
+
+    # The current version's provenance as its version-list entry shows it: its history row when it has one,
+    # else what get_s3_object_metadata read from its metadata (direct when it has none, #2151). A row that could
+    # not be read leaves it unknown.
+    current_unknown = False
+    if not metadata.get('isFolder', False) and current_s3_version_id:
+        current_row = (history_map.get(history_key(history_path_key, current_s3_version_id))
+                       if history_map is not None
+                       else get_version_history_row(databaseId, assetId, history_path_key, current_s3_version_id))
+        apply_history_to_current_version(metadata, current_row)
+        current_unknown = current_row is HISTORY_ROW_UNREADABLE
+    if not metadata.get('isFolder', False) and not metadata.get('changeSource') and not current_unknown:
+        metadata['changeSource'] = VAMS_CHANGE_SOURCE_DIRECT
     
     # Return response model
     return FileInfoResponseModel(**metadata)
@@ -3821,7 +4289,8 @@ def list_asset_files_current(databaseId: str, assetId: str, asset: Dict,
         resolved_query_params,
         request_model.includeArchived,
         basic_mode=request_model.basic,
-        nested=nested_locations_for(asset, bucket, key)
+        nested=nested_locations_for(asset, bucket, key),
+        history_owner=(databaseId, assetId)
     )
 
     # Convert to response model
@@ -3982,7 +4451,7 @@ def list_asset_files_from_version(databaseId: str, assetId: str, asset: Dict,
     # A snapshot taken before nested assets were left out can name a nested asset's files; they are not listed
     nested = nested_locations_for(asset, bucket, key)
     versioned_files = [file_info for file_info in asset_file_versions.get('files', [])
-                       if not nested or nested.keep(object_key_for(key, file_info.get('relativeKey', '')) or '')]
+                       if not nested or nested.keep(object_key_for_path(key, file_info.get('relativeKey', '')) or '')]
     logger.info(f"Found {len(versioned_files)} files in version snapshot")
 
     if request_model.basic:
@@ -3993,7 +4462,7 @@ def list_asset_files_from_version(databaseId: str, assetId: str, asset: Dict,
 
         for file_info in versioned_files:
             relative_key = file_info.get('relativeKey', '')
-            full_file_key = object_key_for(key, relative_key)
+            full_file_key = object_key_for_path(key, relative_key)
 
             # Skip preview files — group them under their base file
             if is_preview_file(full_file_key):
@@ -4074,6 +4543,7 @@ def list_asset_files_from_version(databaseId: str, assetId: str, asset: Dict,
         file_items = []
         base_files = {}
         found_relative_keys = set()
+        listed_change_fields = {}  # file_items index -> the current version's change fields the listing read
 
         for s3_item in all_s3_items:
             # Extract relative key from full S3 key
@@ -4093,6 +4563,11 @@ def list_asset_files_from_version(databaseId: str, assetId: str, asset: Dict,
                     continue
 
                 version_info = versioned_file_lookup[relative_key]
+                # The change fields the listing already read for the current version, reused when the snapshot
+                # holds that version, so it is not read again (#2151)
+                listed_version_id = s3_item.get('versionId')
+                listed_fields = ({col: s3_item.get(col) for col in CURRENT_CHANGE_COLUMNS}
+                                 if s3_item.get('changeSource') and not s3_item.get('isArchived') else None)
                 # Overlay saved versionId and ETag from the version snapshot so they
                 # reflect the requested version rather than the current S3 object.
                 s3_item['versionId'] = version_info.get('versionId')
@@ -4104,6 +4579,8 @@ def list_asset_files_from_version(databaseId: str, assetId: str, asset: Dict,
                 file_items.append(AssetFileItemModel(**s3_item))
                 base_files[s3_item['key']] = len(file_items) - 1
                 found_relative_keys.add(relative_key)
+                if listed_fields and listed_version_id and listed_version_id == version_info.get('versionId'):
+                    listed_change_fields[len(file_items) - 1] = listed_fields
 
         # Check for permanently deleted files: versioned files not found in S3.
         # Since we used include_archived=True above, only truly missing files
@@ -4114,7 +4591,7 @@ def list_asset_files_from_version(databaseId: str, assetId: str, asset: Dict,
 
             def _check_permanently_deleted(relative_key_to_check: str) -> Tuple[str, bool]:
                 """Check if a single file has been permanently deleted from S3."""
-                full_key = object_key_for(key, relative_key_to_check)
+                full_key = object_key_for_path(key, relative_key_to_check)
                 try:
                     versions_response = s3_client.list_object_versions(
                         Bucket=bucket,
@@ -4145,7 +4622,7 @@ def list_asset_files_from_version(databaseId: str, assetId: str, asset: Dict,
                         version_info = versioned_file_lookup[relative_key]
                         file_name = relative_key.rsplit('/', 1)[-1] if '/' in relative_key else relative_key
                         relative_path = '/' + relative_key.lstrip('/')
-                        full_s3_key = object_key_for(key, relative_key)
+                        full_s3_key = object_key_for_path(key, relative_key)
 
                         item = {
                             'fileName': file_name,
@@ -4170,7 +4647,7 @@ def list_asset_files_from_version(databaseId: str, assetId: str, asset: Dict,
         # Only preview files that are part of this version snapshot are considered
         version_preview_candidates = {}  # base file index -> [(preview relative key, lastModified, False)]
         for relative_key, version_info in versioned_file_lookup.items():
-            full_file_key = object_key_for(key, relative_key)
+            full_file_key = object_key_for_path(key, relative_key)
             if is_preview_file(full_file_key):
                 base_key_for_preview = get_base_file_for_preview(full_file_key)
                 if base_key_for_preview in base_files:
@@ -4185,6 +4662,24 @@ def list_asset_files_from_version(databaseId: str, assetId: str, asset: Dict,
         for file_item in file_items:
             if not hasattr(file_item, 'previewFile'):
                 file_item.previewFile = ""
+
+        # Each file shows the change fields of the version the snapshot holds, not of its current version: that
+        # version's history row, else its own metadata (already read when it is the current version; not read for a
+        # permanently deleted file), else direct; none when it could not be read (#2151)
+        snapshot_fields = [{} for _ in file_items]
+        snapshot_paths = [('/' + version_entry_key(relative_path_in(key, file_item.key) or ''),
+                           file_item.versionId or 'null') for file_item in file_items]
+        snapshot_rows, snapshot_unread = get_version_history_rows(databaseId, assetId, snapshot_paths)
+        fill_version_change_fields(bucket, [
+            VersionEntry(fields, file_item.key, path, file_item.versionId, False,
+                         known_fields=listed_change_fields.get(index),
+                         readable=not file_item.isPermanentlyDeleted)
+            for index, (fields, file_item, (path, _version_id))
+            in enumerate(zip(snapshot_fields, file_items, snapshot_paths))],
+            snapshot_rows, unread=snapshot_unread)
+        for fields, file_item in zip(snapshot_fields, file_items):
+            for col in CURRENT_CHANGE_COLUMNS:
+                setattr(file_item, col, fields.get(col))
 
         logger.info(f"Returning {len(file_items)} files in detailed mode from version {asset_version_id}")
         return ListAssetFilesResponseModel(items=file_items, NextToken=None)
@@ -5001,8 +5496,10 @@ def delete_auxiliary_preview_asset_files(databaseId: str, assetId: str, file_pat
     nested = nested_locations_for(asset, bucket, base_key)
     refuse_nested_key(nested, full_key, "File not found.")
     if full_key.endswith('/'):
-        # A folder: the data of every file in it, except a nested asset's
-        aux_prefix, aux_keep = aux_scope(databaseId, base_key, full_key)
+        # A folder: the data of every file in it, except a nested asset's and the file named like the folder's
+        aux_prefix, owner_keep = aux_scope(databaseId, base_key, full_key)
+        folder_files_keep = folder_aux_keep(databaseId, full_key)
+        aux_keep = folder_files_keep if owner_keep is None else (lambda k: owner_keep(k) and folder_files_keep(k))
         aux_keep = _keep_aux(aux_keep, nested, databaseId)
     else:
         # A file: its own viewer data, not another file's in a folder named like it
@@ -5460,6 +5957,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     Returns:
         APIGatewayProxyResponseV2 with the response
     """
+    record_invocation_context(context)
     normalize_event(event)
     try:
         # Get API path and method

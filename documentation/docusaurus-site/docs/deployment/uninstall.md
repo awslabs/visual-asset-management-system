@@ -160,12 +160,15 @@ On a CloudFront deployment `--all` also destroys the `<name>-origin-verify-<base
 
 If the stack destroy fails, check for the following common causes:
 
-| Failure reason                     | Resolution                                                                                       |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------ |
-| S3 bucket not empty                | Empty the bucket first (see [Step 2](#step-2-delete-s3-buckets)).                                |
-| DynamoDB table deletion protection | Disable deletion protection in the DynamoDB console, then retry.                                 |
-| Resource in use by another stack   | Identify and remove the dependent stack first.                                                   |
-| Nested stack deletion failed       | Delete the failed nested stack manually in CloudFormation, then retry the parent stack deletion. |
+| Failure reason                                                  | Resolution                                                                                       |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| S3 bucket not empty                                             | Empty the bucket first (see [Step 2](#step-2-delete-s3-buckets)).                                |
+| DynamoDB table deletion protection                              | Disable deletion protection in the DynamoDB console, then retry.                                 |
+| Resource in use by another stack                                | Identify and remove the dependent stack first.                                                   |
+| Nested stack deletion failed                                    | Delete the failed nested stack manually in CloudFormation, then retry the parent stack deletion. |
+| Web app access-log bucket not empty (`WebAppAccessLogsBucket…`) | See [the web app access-log bucket](#the-web-app-access-log-bucket-is-kept).                     |
+
+If the deletion fails on the VPC's subnets, check for orphaned Lambda network interfaces first, as described in [Orphaned Lambda network interfaces](../troubleshooting/common-issues.md#orphaned-lambda-network-interfaces).
 
 If the stack is stuck in `DELETE_FAILED` state, you can force-delete it with specific resources excluded:
 
@@ -176,6 +179,46 @@ aws cloudformation delete-stack \
 ```
 
 Then manually delete the retained resources using the steps in Step 2 through Step 11.
+
+### The web app access-log bucket is kept
+
+The web app's access-log bucket (logical ID `WebAppAccessLogsBucket…` in the StaticWeb nested stack) holds the Application Load Balancer or Amazon CloudFront access logs and the web app bucket's server access logs. The destroy keeps it, with its logs, like the other retained buckets. It is not emptied during the destroy, because those writers can still deliver logs after the stack starts deleting.
+
+-   With the Application Load Balancer front end (`app.useAlb.enabled: true`) the bucket is named `<app.useAlb.domainHost>-webappaccesslogs`. A later deployment with the same `app.useAlb.domainHost` fails with `AlreadyExists` on that name until you delete the bucket.
+-   With Amazon CloudFront the bucket is auto-named, so it does not block a redeploy, but each uninstall leaves one more bucket in the account.
+
+Its lifecycle rule expires a log object 30 days after it is written and the noncurrent version 30 days after that, and Amazon S3 then removes the leftover delete markers, so once nothing writes to the bucket it is empty after about 60 days. The bucket itself stays until you delete it.
+
+If the StaticWeb nested stack still lists a resource whose logical ID starts with `WebAppAccessLogsBucketAutoDeleteObjectsCustomResource`, the stack empties and deletes this bucket on destroy, and the destroy can stop on it with `The bucket you tried to delete is not empty`. Deploying the current templates over the stack removes that resource and keeps the bucket. If such a destroy stops on the bucket, confirm the load balancer or distribution is already gone so nothing writes new logs, empty and delete the bucket with the commands below, and run the destroy again.
+
+To delete the bucket once you no longer need its logs (and before a redeploy with the same `app.useAlb.domainHost`), empty it including all versions and delete markers, then delete it:
+
+```bash
+BUCKET="<DOMAIN_HOST>-webappaccesslogs"   # or the auto-named bucket of a CloudFront deployment
+
+# Delete every object version and delete marker of a bucket, 1,000 per call (the
+# delete-objects limit), until the bucket is empty. --no-paginate makes one listing call,
+# which returns at most 1,000 versions and delete markers together.
+empty_bucket_versions() {
+    local bucket="$1" batch="$1-versions.json" errors
+    while true; do
+        aws s3api list-object-versions --bucket "${bucket}" --no-paginate --output json \
+            --query '{Objects: [Versions[].{Key:Key,VersionId:VersionId}, DeleteMarkers[].{Key:Key,VersionId:VersionId}][]}' \
+            > "${batch}" || break
+        grep -q '"Key"' "${batch}" || break
+        errors=$(aws s3api delete-objects --bucket "${bucket}" --delete "file://${batch}" \
+            --query 'length(Errors || `[]`)' --output text) || break
+        if [ "${errors}" != "0" ]; then
+            echo "${errors} versions of s3://${bucket} could not be deleted; stopping"
+            break
+        fi
+    done
+    rm -f "${batch}"
+}
+
+empty_bucket_versions "${BUCKET}"
+aws s3 rb "s3://${BUCKET}"
+```
 
 :::note[The SYSTEM GenAI guardrail is deleted with the stack, and an orphan blocks a redeploy]
 When `app.pipelines.useSystemGenAiMetadata.bedrockGuardrail.create.enabled` is `true`, the pipeline's nested stack owns an Amazon Bedrock guardrail named `VAMS-SystemGenAiMetadata-<deployment hash>` and its published version, both deleted with the stack. Amazon Bedrock rejects a second guardrail with the same name in an account and Region, so a guardrail left behind by a failed teardown fails the next deployment of the same configuration name and `app.baseStackName` at the guardrail resource. List and delete it before redeploying:
@@ -219,25 +262,31 @@ Amazon S3 buckets with objects cannot be deleted by CloudFormation. Empty and de
 # List VAMS buckets
 aws s3 ls | grep <STACK_NAME>
 
+# Delete every object version and delete marker of a bucket, 1,000 per call (the
+# delete-objects limit), until the bucket is empty. --no-paginate makes one listing call,
+# which returns at most 1,000 versions and delete markers together.
+empty_bucket_versions() {
+    local bucket="$1" batch="$1-versions.json" errors
+    while true; do
+        aws s3api list-object-versions --bucket "${bucket}" --no-paginate --output json \
+            --query '{Objects: [Versions[].{Key:Key,VersionId:VersionId}, DeleteMarkers[].{Key:Key,VersionId:VersionId}][]}' \
+            > "${batch}" || break
+        grep -q '"Key"' "${batch}" || break
+        errors=$(aws s3api delete-objects --bucket "${bucket}" --delete "file://${batch}" \
+            --query 'length(Errors || `[]`)' --output text) || break
+        if [ "${errors}" != "0" ]; then
+            echo "${errors} versions of s3://${bucket} could not be deleted; stopping"
+            break
+        fi
+    done
+    rm -f "${batch}"
+}
+
 # Empty and delete each bucket (including versioned objects)
 BUCKETS=$(aws s3 ls | grep <STACK_NAME> | awk '{print $3}')
 for BUCKET in $BUCKETS; do
-    echo "Emptying s3://${BUCKET}..."
-    aws s3 rm "s3://${BUCKET}" --recursive
-
-    # Delete versioned objects and delete markers
-    echo "Removing version history for s3://${BUCKET}..."
-    aws s3api list-object-versions \
-        --bucket "${BUCKET}" \
-        --query '{Objects: Versions[].{Key:Key,VersionId:VersionId}}' \
-        --output json | \
-    aws s3api delete-objects --bucket "${BUCKET}" --delete file:///dev/stdin 2>/dev/null
-
-    aws s3api list-object-versions \
-        --bucket "${BUCKET}" \
-        --query '{Objects: DeleteMarkers[].{Key:Key,VersionId:VersionId}}' \
-        --output json | \
-    aws s3api delete-objects --bucket "${BUCKET}" --delete file:///dev/stdin 2>/dev/null
+    echo "Emptying s3://${BUCKET}, all versions and delete markers..."
+    empty_bucket_versions "${BUCKET}"
 
     # Delete the bucket
     echo "Deleting s3://${BUCKET}..."
@@ -245,7 +294,7 @@ for BUCKET in $BUCKETS; do
 done
 ```
 
-VAMS creates the following S3 buckets. The asset, auxiliary, artefacts, access logs, and GPU model cache buckets use a `RETAIN` removal policy and require manual deletion. The web app bucket and its access logs bucket are emptied and deleted automatically during stack teardown, so they normally require manual deletion only if the stack deletion fails partway.
+VAMS creates the following S3 buckets. The asset, auxiliary, artefacts, access logs, web app access logs, and GPU model cache buckets use a `RETAIN` removal policy and require manual deletion. The web app bucket is emptied and deleted automatically during stack teardown, so it normally requires manual deletion only if the stack deletion fails partway.
 
 | Bucket                     | Removal on teardown     | Blocks redeploy if left behind?     | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | -------------------------- | ----------------------- | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -255,14 +304,14 @@ VAMS creates the following S3 buckets. The asset, auxiliary, artefacts, access l
 | Access logs bucket         | Retained (manual)       | No — auto-named                     | Stores S3 server access logs.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | Model cache bucket(s)      | Retained (manual)       | No — auto-named                     | Caches downloaded model weights for the NVIDIA Cosmos, NVIDIA GR00T and Image to 3D pipelines. Present only when `useNvidiaCosmos`, `useNvidiaCosmos3`, `useNvidiaGr00t`, or `useImageTo3d` was enabled.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | Web app bucket             | Deleted (emptied first) | ALB only — fixed name (domain host) | Stores the built frontend static files (for both CloudFront and ALB deployments).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| Web app access logs bucket | Deleted (emptied first) | ALB only — fixed name (domain host) | Stores access logs for the web app bucket and ALB.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Web app access logs bucket | Retained (manual)       | ALB only — fixed name (domain host) | Stores the ALB or CloudFront access logs and the web app bucket's server access logs. Kept on teardown with its logs; see [the web app access-log bucket](#the-web-app-access-log-bucket-is-kept).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
 :::note[Retained does not mean it blocks a redeploy]
-The retained asset, auxiliary, artefacts, access logs, and model cache buckets are **auto-named** by AWS CloudFormation, so they can be left in place when redeploying with the same configuration name — they will not cause a name collision. Delete them only when you intend to permanently remove the stored data. By contrast, under ALB deployments the web app bucket and its access logs bucket carry fixed names derived from the configured domain host; if a teardown fails and leaves either behind, delete it before redeploying with the same domain host to avoid a bucket-name collision.
+The retained asset, auxiliary, artefacts, access logs, and model cache buckets are **auto-named** by AWS CloudFormation, so they can be left in place when redeploying with the same configuration name — they will not cause a name collision. So is the web app access logs bucket of a CloudFront deployment. Delete them only when you intend to permanently remove the stored data. By contrast, under ALB deployments the web app bucket and its access logs bucket carry fixed names derived from the configured domain host. The access logs bucket is always kept, and the web app bucket is left behind only when a teardown fails; delete whichever remains before redeploying with the same domain host to avoid a bucket-name collision.
 :::
 
 :::warning[Check for orphaned ALB web buckets before redeploying into ALB mode]
-The two domain-host-named buckets, `{domainHost}` and `{domainHost}-webappaccesslogs`, are the only VAMS buckets whose names can collide, and a switch of the web distribution mode renames them as surely as a teardown deletes them. Whether the stack was torn down or reconfigured from ALB to Amazon CloudFront, list both names before deploying into ALB mode again and delete any that remain:
+The two domain-host-named buckets, `{domainHost}` and `{domainHost}-webappaccesslogs`, are the only VAMS buckets whose names can collide. A teardown and a switch of the web distribution mode from ALB to Amazon CloudFront both keep `{domainHost}-webappaccesslogs`, and either can leave `{domainHost}` behind when its delete does not complete. List both names before deploying into ALB mode again and delete any that remain, with the commands in [the web app access-log bucket](#the-web-app-access-log-bucket-is-kept):
 
 ```bash
 DOMAIN_HOST="vams.example.com"   # app.useAlb.domainHost
@@ -272,7 +321,7 @@ for BUCKET in "${DOMAIN_HOST}" "${DOMAIN_HOST}-webappaccesslogs"; do
 done
 ```
 
-Both hold only the built frontend files and its access logs, so removing them destroys no asset data. A deployment that hits the collision fails with `AlreadyExists` on the bucket name and rolls the nested stack back — see [Switching between CloudFront and ALB](deploy-the-solution.md#switching-between-cloudfront-and-alb).
+Both hold only the built frontend files and its access logs, so removing them destroys no asset data; keep a copy of the access logs first if you still need them. A deployment that hits the collision fails with `AlreadyExists` on the bucket name and rolls the nested stack back — see [Switching between CloudFront and ALB](deploy-the-solution.md#switching-between-cloudfront-and-alb).
 :::
 
 :::warning[Model cache buckets can hold hundreds of gigabytes]
@@ -281,7 +330,7 @@ A model cache bucket holds the model weights the GPU pipelines download on first
 
 ## Step 3: Delete DynamoDB tables
 
-VAMS DynamoDB tables use a `RETAIN` removal policy, so they and their contents survive stack teardown and require manual deletion. This protects against accidental data loss. Every table is auto-named by AWS CloudFormation, so a retained table never blocks a redeploy with the same configuration name — delete the tables only when you intend to permanently remove the stored data. This includes the five compliance tables (`Compliance{Schema,AssetState,Evaluation,Cascade,Audit}StorageTable`), which follow the same retained, auto-named pattern. The listing includes the vector embeddings table, which is created in every deployment and holds items only after vector search has been enabled (it is kept while the feature is off so that the embeddings survive an off-on cycle); its vector index is part of the table and is deleted with it. The listing also includes the workflow execution locks table (`WorkflowExecutionLocksStorageTable` in the generated name), which holds only short-lived concurrency locks of running executions: nothing in it needs a backup, and a redeploy creates a new, empty one. The large object copy jobs table (`LargeObjectCopyJobsStorageTable`) is the same: it holds the progress of copies into assets, which expire 30 days after they finish, and needs no backup. The zip download requests table (`ZipDownloadRequestsStorageTable`) holds only Download as Zip jobs, which expire after 7 days, and needs no backup either. This includes `AuditLogQueriesStorageTable` (audit search handles, auto-named, seven-day TTL); it holds no audit records and can be deleted by hand. It exists only while `app.auditLogging.search.enabled` is `true`; a deployment that never enabled it has no such table, and one that turned it off keeps the table until it is deleted.
+VAMS DynamoDB tables use a `RETAIN` removal policy, so they and their contents survive stack teardown and require manual deletion. This protects against accidental data loss. Every table is auto-named by AWS CloudFormation, so a retained table never blocks a redeploy with the same configuration name — delete the tables only when you intend to permanently remove the stored data. This includes the five compliance tables (`Compliance{Schema,AssetState,Evaluation,Cascade,Audit}StorageTable`), which follow the same retained, auto-named pattern. The listing includes the vector embeddings table, which is created in every deployment and holds items only after vector search has been enabled (it is kept while the feature is off so that the embeddings survive an off-on cycle); its vector index is part of the table and is deleted with it. The listing also includes the workflow execution locks table (`WorkflowExecutionLocksStorageTable` in the generated name), which holds only short-lived concurrency locks of running executions: nothing in it needs a backup, and a redeploy creates a new, empty one. The large object copy jobs table (`LargeObjectCopyJobsStorageTable`) is the same: it holds the progress of copies into assets, which expire 30 days after they finish, and needs no backup. The zip download requests table (`ZipDownloadRequestsStorageTable`) holds only Download as Zip jobs, which expire after 7 days, and needs no backup either. This includes `AuditLogQueriesStorageTable` (audit search handles, auto-named, seven-day TTL); it holds no audit records and can be deleted by hand. It is created whether or not `app.auditLogging.search.enabled` is `true`.
 
 ```bash
 # List remaining VAMS tables

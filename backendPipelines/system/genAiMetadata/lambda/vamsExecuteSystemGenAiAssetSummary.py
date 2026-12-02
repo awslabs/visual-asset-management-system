@@ -27,7 +27,7 @@ OPEN_PIPELINE_FUNCTION_NAME = os.environ["OPEN_PIPELINE_FUNCTION_NAME"]
 logger = safeLogger(service="VamsExecuteSystemGenAiAssetSummary")
 lambda_client = boto3.client('lambda', config=retry_config)
 s3_client = boto3.client('s3', config=retry_config)
-sfn_client = boto3.client('stepfunctions', region_name=os.environ.get('AWS_REGION', 'us-east-1'), config=retry_config)
+sfn_client = boto3.client('stepfunctions', region_name=os.environ['AWS_REGION'], config=retry_config)
 
 TASK_FAILURE_ERROR = "SystemGenAiAssetSummaryError"
 SELECTION_REFUSAL = ("This workflow summarises a whole asset or a folder of it: select the asset or a folder, "

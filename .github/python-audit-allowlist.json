@@ -4990,6 +4990,69 @@
             "projects": ["backendPipelines/genAi/imageTo3d/container/locks/sam3d"],
             "reason": "wheel 0.45.1 is the version the SAM 3D image's lock holds: the resolution of the image's inputs at the 2026-11-21 cutoff (#1726; the image had no shipped set to freeze), held there so a rebuild ships the same code, and the fix (newest listed: 0.46.2) is not taken here. wheel is a build tool: the source builds run with build isolation off, so they use the one the lock installs. #1909 tracks the version bumps for the SAM 3D image; this entry is removed with it.",
             "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "PYSEC-2026-2446",
+            "package": "diffusers",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/hunyuan3d"],
+            "reason": "diffusers is held at 0.36.0 in the Hunyuan3D-2 image because transformers 4.57.6 (held for the checkpoint's image-encoder key layout) needs huggingface_hub below 1.0, and diffusers 0.37 and later need huggingface_hub 1.32 or later. Hunyuan3D-2 is off by default. Tracked in #1129; the entry is removed with the transformers move.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "PYSEC-2026-40",
+            "package": "diffusers",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/hunyuan3d"],
+            "reason": "diffusers is held at 0.36.0 in the Hunyuan3D-2 image because transformers 4.57.6 (held for the checkpoint's image-encoder key layout) needs huggingface_hub below 1.0, and diffusers 0.37 and later need huggingface_hub 1.32 or later. Hunyuan3D-2 is off by default. Tracked in #1129; the entry is removed with the transformers move.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "PYSEC-2026-41",
+            "package": "diffusers",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/hunyuan3d"],
+            "reason": "diffusers is held at 0.36.0 in the Hunyuan3D-2 image because transformers 4.57.6 (held for the checkpoint's image-encoder key layout) needs huggingface_hub below 1.0, and diffusers 0.37 and later need huggingface_hub 1.32 or later. Hunyuan3D-2 is off by default. Tracked in #1129; the entry is removed with the transformers move.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "PYSEC-2025-217",
+            "package": "transformers",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/hunyuan3d"],
+            "reason": "transformers is held at 4.57.6 in the Hunyuan3D-2 image because the tencent/Hunyuan3D-2 checkpoint stores its Dinov2 image encoder under the transformers 4 key layout (attention.attention.query/key/value); transformers 5 renames those layers (attention.q_proj/k_proj/v_proj) and the checkpoint no longer loads. The fixed releases are 5.x only. Hunyuan3D-2 is off by default. Tracked in #1129; the entry is removed when the image can load the checkpoint on transformers 5.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "PYSEC-2026-2288",
+            "package": "transformers",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/hunyuan3d"],
+            "reason": "transformers is held at 4.57.6 in the Hunyuan3D-2 image because the tencent/Hunyuan3D-2 checkpoint stores its Dinov2 image encoder under the transformers 4 key layout (attention.attention.query/key/value); transformers 5 renames those layers (attention.q_proj/k_proj/v_proj) and the checkpoint no longer loads. The fixed releases are 5.x only. Hunyuan3D-2 is off by default. Tracked in #1129; the entry is removed when the image can load the checkpoint on transformers 5.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "PYSEC-2026-2289",
+            "package": "transformers",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/hunyuan3d"],
+            "reason": "transformers is held at 4.57.6 in the Hunyuan3D-2 image because the tencent/Hunyuan3D-2 checkpoint stores its Dinov2 image encoder under the transformers 4 key layout (attention.attention.query/key/value); transformers 5 renames those layers (attention.q_proj/k_proj/v_proj) and the checkpoint no longer loads. The fixed releases are 5.x only. Hunyuan3D-2 is off by default. Tracked in #1129; the entry is removed when the image can load the checkpoint on transformers 5.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "PYSEC-2026-2290",
+            "package": "transformers",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/hunyuan3d"],
+            "reason": "transformers is held at 4.57.6 in the Hunyuan3D-2 image because the tencent/Hunyuan3D-2 checkpoint stores its Dinov2 image encoder under the transformers 4 key layout (attention.attention.query/key/value); transformers 5 renames those layers (attention.q_proj/k_proj/v_proj) and the checkpoint no longer loads. The fixed releases are 5.x only. Hunyuan3D-2 is off by default. Tracked in #1129; the entry is removed when the image can load the checkpoint on transformers 5.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "PYSEC-2026-3929",
+            "package": "transformers",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/hunyuan3d"],
+            "reason": "transformers is held at 4.57.6 in the Hunyuan3D-2 image because the tencent/Hunyuan3D-2 checkpoint stores its Dinov2 image encoder under the transformers 4 key layout (attention.attention.query/key/value); transformers 5 renames those layers (attention.q_proj/k_proj/v_proj) and the checkpoint no longer loads. The fixed releases are 5.x only. Hunyuan3D-2 is off by default. Tracked in #1129; the entry is removed when the image can load the checkpoint on transformers 5.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "PYSEC-2026-4174",
+            "package": "transformers",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/hunyuan3d"],
+            "reason": "transformers is held at 4.57.6 in the Hunyuan3D-2 image because the tencent/Hunyuan3D-2 checkpoint stores its Dinov2 image encoder under the transformers 4 key layout (attention.attention.query/key/value); transformers 5 renames those layers (attention.q_proj/k_proj/v_proj) and the checkpoint no longer loads. The fixed releases are 5.x only. Hunyuan3D-2 is off by default. Tracked in #1129; the entry is removed when the image can load the checkpoint on transformers 5.",
+            "reviewBy": "2027-02-28"
         }
     ]
 }

@@ -28,6 +28,12 @@ email_pattern = r'^[\w\-\.\+]+@([\w-]+\.)+[\w-]{2,4}$'
 
 file_type_pattern = '^[\\.]([a-zA-Z0-9]){1,7}$'
 filename_pattern = r'^(?!.*[<>:"\/\\|?*])(?!.*[.\s]$)[\w\s.,\'-]{1,254}[^.\s]$'
+# A NEW asset id must use the same character set in every position: its last
+# character is not the broader [^.\s] the shared pattern keeps. The shared
+# pattern is still used by ASSET_ID on every read path, so an id an earlier
+# release stored (for example one ending in '#') stays addressable; this
+# pattern is used only where a caller or bucket sync names a new asset.
+new_asset_id_pattern = r'^(?!.*[<>:"\/\\|?*])(?!.*[.\s]$)[\w\s.,\'-]{1,254}[\w.,\'-]$'
 
 relative_file_path_pattern = r'^\/.*$'
 bucket_existing_key_pattern = r'^[a-zA-Z0-9._\-/]{1,1024}$'
@@ -121,6 +127,7 @@ email_regex = re.compile(email_pattern)
 file_type_regex = re.compile(file_type_pattern)
 filename_regex = re.compile(filename_pattern)
 asset_id_regex = re.compile(filename_pattern)
+new_asset_id_regex = re.compile(new_asset_id_pattern)
 
 relative_file_path_regex = re.compile(relative_file_path_pattern)
 asset_path_regex = re.compile(asset_path_pattern)
@@ -165,8 +172,11 @@ def validate_guid(name, value):
         return (False, name + " is invalid. Must follow the regexp "+execution_id_pattern)
     return (True, '')
 
-def exceeds_s3_object_key_limit(value):
-    """True when the UTF-8 encoding of value is longer than an S3 object key may be.
+
+def exceeds_s3_object_key_limit(value, limit=MAX_S3_OBJECT_KEY_BYTES):
+    """True when the UTF-8 encoding of value is longer than an S3 object key may be, or than
+    `limit` bytes when a caller holds a key to a lower bound derived from that limit (upload
+    initialize: common/s3PathPatterns.max_uploaded_file_key_bytes).
 
     The one predicate for the S3 object-key limit. The path validators below apply it to the
     asset-relative part a request carries; the asset handlers (stream, download, upload initialize,
@@ -174,7 +184,7 @@ def exceeds_s3_object_key_limit(value):
     added, before their first S3 call. Measured in bytes, not characters: a 350-character key of
     3-byte characters is over the limit.
     """
-    return len(value.encode('utf-8')) > MAX_S3_OBJECT_KEY_BYTES
+    return len(value.encode('utf-8')) > limit
 
 def _s3_object_key_limit_message(name):
     return name + " exceeds the maximum S3 object key length of " + str(MAX_S3_OBJECT_KEY_BYTES) + " bytes"
@@ -184,8 +194,8 @@ def validate_relative_file_path(name, value):
         return (False, name + " is invalid. Must follow the regexp "+relative_file_path_pattern)
     elif value.count('..') > 0:
         return (False, name + " is invalid. Cannot contain more than one '.' in sequence.")
-    elif len(value) < 3:
-        return (False, name + " is invalid. Must be at least 3 characters long.")
+    elif len(value) < 2:
+        return (False, name + " is invalid. Must be at least 2 characters long.")
     elif exceeds_s3_object_key_limit(value):
         return (False, _s3_object_key_limit_message(name))
     return (True, '')
@@ -235,12 +245,24 @@ def validate_asset_path(name, value, isFolder):
         return (False, _s3_object_key_limit_message(name))
     return (True, '')
 
+def _auxiliarypreview_empty_segments_allowed(value):
+    """Whether the '//' in an auxiliary preview path, if any, is the one shape a file path may have: a single
+    empty segment, at the start of a path in the asset ('//x/preview/...', the path of the key '{location}/x')
+    or inside a full key ('A1//x/preview/...'). The stream handler checks that a full key's empty segment sits
+    right after the asset's location; '///' and a second '//' are refused here."""
+    if '//' not in value:
+        return True
+    if '///' in value or value.count('//') > 1:
+        return False
+    # A path in the asset has its empty segment only right after the leading '/'
+    return not value.startswith('/') or value.startswith('//')
+
 def validate_asset_auxiliarypreview_path(name, value):
     if not asset_auxiliarypreview_path_regex.fullmatch(value):
         return (False, name + " is invalid. Must follow the regexp "+asset_auxiliarypreview_path_pattern)
     elif value.count('..') > 0:
         return (False, name + " is invalid. Cannot contain more than one '.' in sequence.")
-    elif '//' in value:
+    elif not _auxiliarypreview_empty_segments_allowed(value):
         return (False, name + " is invalid. Cannot contain consecutive forward slashes (//).")
     elif exceeds_s3_object_key_limit(value):
         return (False, _s3_object_key_limit_message(name))

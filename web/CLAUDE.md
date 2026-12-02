@@ -227,6 +227,10 @@ web/
 
       # Compliance pages — permission-filtered via webRoutes() like every other page (no feature
       # flag); each deploys unconditionally and the nav/routes filter hides them without access.
+      # DatabaseCompliance.tsx (`#/databases/<db>/compliance`) reads nothing and shows the no-access
+      # panel when the API's route listing (useAllowedRoutes) lacks GET /compliance/state/{databaseId}, so a
+      # role with /databases web routes and no compliance API routes opens no refused calls; when the
+      # listing itself cannot be fetched the page loads and the API answers each call.
       # A record action on them or on the asset Compliance tab (release, exception grant/revoke,
       # Evaluate, bind/change/remove, cascade approve/reject) re-reads what the page shows after
       # its outcome, success OR refusal (`finishAction`), and keeps the refusal in its own alert
@@ -279,7 +283,8 @@ web/
     constants/uploadLimits.ts
     hooks/                  # usePageTitle.ts, useThemeSettings.ts,
                             #   useAssetPageAccess.ts (may the caller open an assets/asset page),
-                            #   useWebRouteAllowed.ts (does the POST /auth/routes decision allow a path)
+                            #   useWebRouteAllowed.ts (does the POST /auth/routes decision allow a path),
+                            #   useToastFocusReturn.ts (focus back to the page as a focused toast leaves; see 6.5)
     layout/navigationRegistry.ts  # The one navigation registry: core + add-on + custom, side/profile placement
     layout/Navigation.tsx   # Left sidebar navigation (side entries)
     layout/useProfileMenuItems.ts # Top-bar profile menu items (profile entries, current page checked, then Sign out)
@@ -292,6 +297,8 @@ web/
       queryRetry.ts         # createAppQueryClient, shouldRetryQuery: a final 4xx is never retried
       fileExtensionValidation.ts
       fileHandleCompat.ts
+      localPathCollision.ts # fileFolderCollision: a file whose local path is another file's folder (the
+                            #   Keep-paths folder download refuses it, as Download as Zip and the CLI do)
 
     styles/                 # Global styles
       theme.css             # CSS custom properties for dark/light theming
@@ -390,7 +397,7 @@ When adding a new API endpoint, add the function to the appropriate service file
 
 ### Rule 4: npm Only
 
-**Package manager:** npm 11.10.0+. Node 22.x ships with npm 10.9.x, which does **not** honor `min-release-age` (introduced in npm 11.10.0). Always pin npm before installing:
+**Package manager:** npm `>=11.10.0 <12`. Node 22.x ships with npm 10.9.x, which does **not** honor `min-release-age` (introduced in npm 11.10.0). npm 12 is **not** supported: it blocks dependency install scripts, among them those of `esbuild` and `@parcel/watcher` (locked in `web/` and `infra/`), unless an `allowScripts` entry approves them, and VAMS has not approved or tested any, so builds are supported on npm 11 only until that is done. `engines.npm` in the root, `web/`, `infra/` and `documentation/docusaurus-site/` `package.json` files caps the range, and `engine-strict` in their `.npmrc` files makes npm 10 and npm 12 stop with `EBADENGINE`; do not add `allowScripts` entries to make npm 12 work. npm 11.21 and later print an `install scripts not yet covered by allowScripts` warning for `esbuild` and `@parcel/watcher`; the warning is expected, and npm 11 still runs those scripts. Always pin npm before installing:
 
 ```bash
 # Pin npm to the required version first
@@ -422,15 +429,15 @@ Error: Cannot find native binding.
 
 ```json
 "optionalDependencies": {
-    "@esbuild/darwin-arm64": "^0.28.1",
-    "@esbuild/darwin-x64": "^0.28.1",
-    "@esbuild/linux-x64": "^0.28.1",
-    "@rolldown/binding-darwin-arm64": "^1.1.5",
-    "@rolldown/binding-darwin-x64": "^1.1.5",
-    "@rolldown/binding-linux-x64-gnu": "^1.1.5",
-    "lightningcss-darwin-arm64": "^1.32.0",
-    "lightningcss-darwin-x64": "^1.32.0",
-    "lightningcss-linux-x64-gnu": "^1.32.0"
+    "@esbuild/darwin-arm64": "^0.28.2",
+    "@esbuild/darwin-x64": "^0.28.2",
+    "@esbuild/linux-x64": "^0.28.2",
+    "@rolldown/binding-darwin-arm64": "~1.2.18",
+    "@rolldown/binding-darwin-x64": "~1.2.18",
+    "@rolldown/binding-linux-x64-gnu": "~1.2.18",
+    "lightningcss-darwin-arm64": "^1.33.0",
+    "lightningcss-darwin-x64": "^1.33.0",
+    "lightningcss-linux-x64-gnu": "^1.33.0"
 }
 ```
 
@@ -812,6 +819,8 @@ const canDelete = can("DELETE", "/workflows/executions/{executionId}/permanent")
 
 The core pages use the same check: the database list (Create, Edit, Delete Selected), the asset page (Delete, Upload Files, the metadata editor) and the search page's Search and Asset list views (Create Asset, Delete Selected, and Unarchive Selected, gated on `PUT /database/{databaseId}/assets/{assetId}/unarchiveAsset` as the asset page's Unarchive is: `database-admin` reaches it through `starts_with /database`, `database-user` denies it and `database-readonly` has no `PUT`; `pages/search/SearchPage.tsx` computes the three reasons). The delete dialog both open (`modals/AssetDeleteModal.tsx`) offers its permanent-delete toggle only with `canPermanentlyDelete` (the `deleteAsset` route), and the search list disables Delete Selected for a selection with an archived row without that route, since such a selection can only be permanently deleted. The metadata editor (`metadataV2/MetadataContainer.tsx`) is editable with POST or PUT on the asset metadata route and offers row delete on a stored field only with `canDelete` (DELETE on that route); clearing a schema field and removing a field added in the same edit stay available. With `canDelete` false a bulk-edit CSV import also keeps every stored field the file leaves out, since a `replace_all` that removes stored keys needs the route's DELETE. The file metadata editor (`metadata/FileMetadata.tsx`, both file tabs) and the asset-link metadata editor pass `canDelete` from DELETE on their own routes (`.../metadata/file`, `/asset-links/{assetLinkId}/metadata`). The database metadata editor is not gated: the `database-user` template grants DELETE on `/database/{databaseId}/metadata` for its own database only, which the listing does not report (see below). A Cloudscape button there is disabled with `disabledReason` from `routeDisabledReason(loading, allowed, deniedReason)` (`permissions/routeDisabledReason.ts`), which also disables it, with "Checking your permissions.", while the check loads. `can()` sees only what the listing reports, and the listing evaluates each `{param}` segment as a placeholder: a grant written for a concrete value (`starts_with /database/<id>/`, as the `database-user` template grants `PUT`) is not listed. Do not gate an action on a route a shipped template grants only that way, or that role loses an action it may perform. `permissions/templateRoleRoutes.testdata.ts` holds the listing for the `database-readonly` and `database-user` templates, and `backend/tests/handlers/auth/test_permission_templates_web_action_routes.py` checks it against the templates.
 
+`useAllowedRoutes()` also returns `userId`, the user ID the API read the listing for (undefined while it loads and after a failed fetch). Every subscription route acts only for the signed-in user, so the asset page's Subscribe toggle (`components/asset/AssetDetailsPane.tsx`) sends that `userId` as its one subscriber and in its check, never a value from `localStorage`. It asks about the subscription only once the listing has named the user, and it is disabled with a reason when the listing named no user or does not grant the route the toggle would call (`POST /subscriptions` to subscribe, `DELETE /unsubscribe` to unsubscribe). A refused unsubscribe shows an error and the toggle stays **Subscribed**. `pages/Subscription/` has no route and no menu entry; its files and the APIService functions only it calls are unreferenced.
+
 A **navigational surface** is the exception: the execution detail page's Logs tab stays present whatever the permission, and its panel states that logs are not viewable rather than rendering an empty viewer. Removing a tab from a strip makes the capability undiscoverable and reads as though the deployment has no logs at all, whereas an unavailable menu entry simply narrows a list of actions. Gate the panel's contents, not the tab.
 
 **System records** (`isSystem: true` on a pipeline or workflow, `types.ts`) are graded the same way, from the record rather than the route: the Pipelines and Workflows pages show a **System** badge and open them in a **View** page (`PipelineForm`, `WorkflowBuilder`, `TemplateForm`, `TriggersEditor`), where locked fields and steps are disabled and greyed, the pipeline drag handle is locked, a template allows only its config body, web form and tag schema, the trigger editor allows only Enabled, and a save sends only `{enabled}`. View replaces Edit in the actions menu and is open to any role that may read the record, so on a pipeline or workflow View page **Enabled** and **Update**/**Save** follow the record's `PUT` route: a role without it sees them disabled with `routeDisabledReason` ("Your role does not allow changing this pipeline." / "… this workflow."). Every other action the API would refuse stays listed, disabled with its reason from `permissions/systemRecordReasons.ts`: **Archive** in the Pipelines and Workflows menus (`ContextMenu` `disabledReason`), **Create Template** and **Delete** on the Templates board, and **Add** and **Delete** in the trigger list (`DisabledReasonButton`). A run a system feature started (its server `triggerType` starts with `System-`) lists **Rerun** in the executions row menu disabled with `SYSTEM_RECORD_REASONS.rerunSystemRun`, since the rerun route refuses it. The route check runs first: an action the role may not call stays hidden whatever the record. A disabled control with a reason stays focusable (`aria-disabled`, not `disabled`), is announced with its reason (`aria-description`), and shows the reason on hover and focus (`DisabledReasonTooltip`, which opens above the control, stays inside the viewport at any width, and Escape dismisses); choosing it does nothing. This is presentation only; the backend guards in `common/workflows/systemRecords.py` are what enforce it.
@@ -865,11 +874,28 @@ Rules:
 -   Import Cloudscape from its **subpath** (`@cloudscape-design/components/flashbar`), never the barrel.
 
 What the provider adds over the search hook is lifecycle safety and mutation ergonomics: timers are
-cleared on unmount, identical repeats collapse instead of stacking, and the stack is capped at four (a
-group abort over many executions would otherwise fill the viewport). Its z-index is 4000 rather than
-the search manager's 1000, because the module's dialogs sit at 3001 — a failure raised from inside a
-modal would otherwise paint underneath it. `useToast()` outside a provider degrades to a logging no-op
-rather than throwing.
+cleared on unmount, identical repeats collapse instead of stacking (`notify()` then returns the id of
+the toast on screen and starts no second timer, so a caller that dismisses by id still dismisses it),
+and the stack is capped at four (a group abort over many executions would otherwise fill the viewport;
+the dropped toasts' timers are cleared). Both renderers use z-index 4000, because the module's dialogs
+sit at 3001 — a failure raised from inside a modal would otherwise paint underneath it. `useToast()`
+outside a provider degrades to a logging no-op rather than throwing.
+
+**Announcement and focus (both renderers).** `ToastViewport` and the search `ToastManager` set
+`ariaRole` by type (`alert` for an error, `status` otherwise) and a `dismissLabel`. Cloudscape moves
+focus to an `alert` added while other toasts show, so both wrap the `Flashbar` with
+`hooks/useToastFocusReturn(ids)`, passing the ids they render. The hook notes the control
+focused before focus entered the stack and the id of the focused toast (Cloudscape's `data-itemid`).
+In the render where that id leaves `ids` (its timer, a caller's `dismiss`/`dismissAll`, the cap), it
+returns focus to the control, also while other toasts stay and while Cloudscape's exit animation keeps
+the node on the page; focus the user moved off the stack is left alone. A toast's own close button is
+left to Cloudscape, which moves focus to the next toast (with none left, to the page's first `h1`,
+which takes focus only if it is focusable); the control is kept, so focus returns to it when that next
+toast leaves. A new toast renderer does the same.
+
+The asset page's `StatusMessage` is a Cloudscape `Alert`, which is not a live region, so it wraps the
+message in a `LiveRegion` (assertive for an error) and names its close button; a message that asks the
+user to act is shown without `autoDismiss`.
 
 ---
 

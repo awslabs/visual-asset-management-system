@@ -81,7 +81,7 @@ Stores metadata snapshots per asset version for point-in-time metadata recovery.
 
 ### Asset File Version History Storage Table
 
-Records per-version file change provenance (who created a version and how). Populated as new file versions are created; legacy versions created before this table existed have no record.
+Records per-version file change provenance (who created a version and how): one row per version and per delete marker of an asset file. Populated as new file versions are created; versions created before this table existed get their rows from the v2.6 to v2.7 upgrade step `fileVersionHistoryBackfill` (`resolvedBy: upgradeBackfill`). A version the API finds without a row shows the change source its own object metadata names, else `direct`.
 
 | Attribute                     | Type   | Key           |
 | ----------------------------- | ------ | ------------- |
@@ -97,7 +97,7 @@ Records per-version file change provenance (who created a version and how). Popu
 
 The `WorkflowExecutionIdIndex` is sparse: only versions produced by a workflow execution carry `changeWorkflowExecutionId`, so direct uploads and other change sources are absent from the index. It resolves which asset file versions a given workflow execution produced.
 
-Provenance reaches this table through Amazon S3 object metadata. An action that creates a new file version stamps the provenance onto the Amazon S3 object as `vams-change*` object metadata, and the `sqsBucketSync` function reads that metadata on ingest and writes the record. Archive operations create a delete marker, which carries no object metadata, so the archive handler writes that provenance directly.
+Provenance reaches this table through Amazon S3 object metadata. An action that creates a new file version stamps the provenance onto the Amazon S3 object as `vams-change*` object metadata, and the `sqsBucketSync` function reads that metadata on ingest and writes the record. A record the v2.6 to v2.7 upgrade step `assetLocationFileToFolder` moved onto a relocated copy (a `move`) keeps its provenance and also carries `relocatedBy: fileRelocate`; for a source version that had no record, the step writes one with `changeSource` `fileRelocate`. Archive operations create a delete marker, which carries no object metadata, so the archive handler writes that provenance directly, a move or rename writes it for the marker it leaves at the source (`fileMove`, `fileRename`), and a workflow output that replaces a file's preview companion of another extension writes it with the output's change source (`workflowExecution`, with the workflow and execution ids). An upload through the API does not replace a preview of another extension: both stay current. `sqsBucketSync` records a delete marker made straight in Amazon S3 as `direct`, with a write conditional on no row being there, so the row VAMS writes for its own marker is never replaced. A folder import records every version of each imported key (`resolvedBy: import`), not only the current one.
 
 ### Asset History Storage Table
 
@@ -408,9 +408,12 @@ existed has no attribute and is listed as a user run). Deliberately carries no o
 configuration fields — those live on the configuration rows below, so a status list never pays to read
 them.
 
-A `SKIPPED` main row records the `fileUpload` trigger launches a concurrency lock refused. Its id is a
-uuid5 of the lock key and the blocking execution's id, so every refusal by one blocking execution on one
-lock lands on the same record. Each refusal writes the record's configuration row first (the trigger's
+A `SKIPPED` main row records the `fileUpload` trigger launches a concurrency lock refused, or that were
+refused because the workflow's state machine could not be brought up to date. For a lock refusal its id
+is a uuid5 of the lock key and the blocking execution's id, so every refusal by one blocking execution on
+one lock lands on the same record. For a redeploy refusal (`skipScope` `deployment`, no blocking
+execution) it is a uuid5 of the workflow, the launch's input assets and a hash of the refusal's message,
+so the refusals of one workflow into one asset for one reason land on the same record. Each refusal writes the record's configuration row first (the trigger's
 output target and its `pipelineExecutionParameters`, which a re-run replays; kept from the first
 refusal), then its workflow-input rows (the refused launches' files, for the first 100 refusals), and
 last the main row, with one `UpdateItem` that sets the identity fields only if absent and adds one to
@@ -648,7 +651,7 @@ Comments and subscriptions are keyed by database and asset id, because the same 
 | AppFeatureEnabledStorageTable | `featureName` | --                                                   |
 | S3AssetBucketsStorageTable    | `bucketId`    | `bucketName:baseAssetsPrefix` (GSI: `bucketNameGSI`) |
 
-Each row of `S3AssetBucketsStorageTable` is a bucket registration: one entry of the asset bucket configuration, identified inside VAMS by its `bucketId`. Every deployment rewrites the table from the configuration. A registration is matched on its bucket name and its `baseAssetsPrefix` with one trailing `/`, so it keeps its `bucketId` when the prefix is written with or without the slash. A registration removed from the configuration keeps its row with `retired` set to `true` and `isDefault` set to `false`: assets and databases that name its `bucketId` still resolve, but it answers no lookup by bucket name, is never the default bucket and is not offered for a new database. Two rows that an earlier release wrote for one registration are both kept; the one the others name in `duplicateOfBucketId` answers lookups by bucket name and prefix.
+Each row of `S3AssetBucketsStorageTable` is a bucket registration: one entry of the asset bucket configuration, identified inside VAMS by its `bucketId`. Every deployment writes the configuration's rows, updating only the attributes it owns on each: `bucketName`, `baseAssetsPrefix`, `isVersioningEnabled`, `isDefault`, `bucketRegion`, `bucketAccountId`, `isAccelerated`, `tagSyncedObjects`, `syncCreatedQueueUrl`, `duplicateOfBucketId`, `source` (`static`), `defaultSyncDatabaseId` (bucket sync's fallback database), `bucketKmsKeyArn` (the declared key of an external bucket, or the deployment's key for the bucket it creates when `useKmsCmkEncryption` is on) and `retired`/`retiredAt`. Other attributes of a row stay, and a row whose `source` is `runtime` is never changed by a deployment. A registration is matched on its bucket name and its `baseAssetsPrefix` with one trailing `/`, so it keeps its `bucketId` when the prefix is written with or without the slash. A registration removed from the configuration keeps its row with `retired` set to `true` and `isDefault` set to `false`: assets and databases that name its `bucketId` still resolve, but it answers no lookup by bucket name, is never the default bucket and is not offered for a new database. Two rows that an earlier release wrote for one registration are both kept; the one the others name in `duplicateOfBucketId` answers lookups by bucket name and prefix.
 
 An enabled add-on can add tables of its own; the add-on's page describes their schemas (see [Add-ons Overview](../developer/addons-overview.md)).
 

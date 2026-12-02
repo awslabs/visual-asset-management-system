@@ -3,7 +3,18 @@
 
 import json
 from customLogging.logger import safeLogger
-from common.validators import validate, normalize_userid, trim_name, relative_file_path_pattern, id_pattern, object_name_pattern, filename_pattern, bucket_existing_key_pattern, show_archived_model_value
+from common.validators import (
+    bucket_existing_key_pattern,
+    filename_pattern,
+    id_pattern,
+    new_asset_id_regex,
+    normalize_userid,
+    object_name_pattern,
+    relative_file_path_pattern,
+    show_archived_model_value,
+    trim_name,
+    validate,
+)
 from typing import Dict, List, Optional, Literal, Union, Any
 from typing_extensions import Annotated
 from pydantic import Json, EmailStr, PositiveInt, Field
@@ -176,15 +187,21 @@ def validate_asset_identifiers(values: dict) -> dict:
 
 
 def validate_ascii_asset_id(value: str) -> str:
-    """Reject an asset id a caller chose that carries a non-ASCII or non-printable character.
+    """Reject an asset id a caller chose that the new-ID rule refuses: a non-ASCII
+    or non-printable character, or a last character the rest of the id does not
+    admit.
 
     Narrower than ASSET_ID on purpose, and applied only where a caller names a
-    NEW asset. ASSET_ID itself stays Unicode-tolerant because it is validated on
-    every read path — asset detail, file listing, download, workflow execute —
-    so an id an earlier release stored has to keep matching it to stay
-    addressable. The value is rejected rather than folded to an ASCII spelling:
-    the id is an S3 prefix component, so normalizing it would point the asset at
-    a different location than the caller asked for.
+    NEW asset. ASSET_ID itself stays Unicode-tolerant and keeps the broader last
+    character, because it is validated on every read path — asset detail, file
+    listing, download, workflow execute — so an id an earlier release stored has
+    to keep matching it to stay addressable. The value is rejected rather than
+    folded to an ASCII spelling: the id is an S3 prefix component, so normalizing
+    it would point the asset at a different location than the caller asked for.
+
+    The last-character check is the same rule the rest of the id follows: a new
+    id cannot end in '!', '#', '%', ')' or a symbol such as '™', while an id an
+    earlier release stored with one of those characters still matches ASSET_ID.
 
     The printable check is not covered by the ASCII one. The shared
     ``filename_pattern`` admits ``\\s``, so a tab or a newline inside an id
@@ -199,6 +216,11 @@ def validate_ascii_asset_id(value: str) -> str:
         raise ValueError(message)
     if not value.isprintable():
         message = "Asset identifier must contain only printable characters"
+        logger.error(message)
+        raise ValueError(message)
+    if not new_asset_id_regex.fullmatch(value):
+        message = ("Asset identifier must end with a letter, digit, underscore, "
+                   "comma, apostrophe or hyphen")
         logger.error(message)
         raise ValueError(message)
     return value
@@ -266,7 +288,8 @@ class CreateAssetRequestModel(BaseModel, extra='ignore'):
     description: str = Field(min_length=4, max_length=256)
     isDistributable: bool
     tags: Optional[list[str]] = []
-    # Optional existing key in the database default S3 bucket.
+    # Optional existing folder in the database default S3 bucket. Whether the key names a folder or a file is
+    # decided against S3 by createAsset, which refuses a file.
     bucketExistingKey: Optional[str] = Field(None, min_length=1, max_length=1024, regex=bucket_existing_key_pattern)
 
     _trim_names = validator('databaseId', 'assetId', 'assetName', pre=True, allow_reuse=True)(trim_name)
@@ -715,6 +738,7 @@ class AssetFileItemModel(BaseModel, extra='ignore'):
     changeUserId: Optional[str] = None  # Who created the current version
     changeWorkflowId: Optional[str] = None  # Source workflow id of the current version (workflowExecution only)
     changeWorkflowExecutionId: Optional[str] = None  # Source execution id of the current version (workflowExecution only)
+    relocatedBy: Optional[str] = None  # The current version's relocatedBy (FileVersionModel)
 
 class ListAssetFilesRequestModel(BaseModel, extra='ignore'):
     """Query parameters for listing asset files"""
@@ -759,6 +783,9 @@ class FileVersionModel(BaseModel, extra='ignore'):
     changeDatabaseIdFrom: Optional[str] = None  # Source database id (copy/move/rename)
     changeAssetFilePathFrom: Optional[str] = None  # Source file path (copy/move/rename)
     changeAssetFileVersionFrom: Optional[str] = None  # Source S3 version id (copy/move/rename/revert)
+    # The change source that relocated this version (fileRelocate: the v2.6 to v2.7 upgrade moved the file into
+    # its folder); the change fields above keep the provenance of the version it was copied from
+    relocatedBy: Optional[str] = None
 
 class FileInfoResponseModel(BaseModel, extra='ignore'):
     """Response model for detailed file information"""
@@ -778,6 +805,7 @@ class FileInfoResponseModel(BaseModel, extra='ignore'):
     changeUserId: Optional[str] = None  # Who created the current version
     changeWorkflowId: Optional[str] = None  # Source workflow id of the current version (workflowExecution only)
     changeWorkflowExecutionId: Optional[str] = None  # Source execution id of the current version (workflowExecution only)
+    relocatedBy: Optional[str] = None  # The current version's relocatedBy (FileVersionModel)
     versions: Optional[List[FileVersionModel]] = None
 
 class MoveFileRequestModel(BaseModel, extra='ignore'):
@@ -1190,7 +1218,17 @@ class AssetFileVersionItemModel(BaseModel, extra='ignore'):
 
     @validator('relativeKey')
     def validate_relative_key(cls, v):
-        return validate_asset_file_path('relativeKey', v)
+        v = validate_asset_file_path('relativeKey', v)
+        # The version stores the path without its leading slash (#1795), so a path made only of
+        # slashes names no file it could store.
+        if not v.lstrip('/'):
+            message = "relativeKey must name a file"
+            logger.error(message)
+            raise ValueError(message)
+        # Exactly one leading slash marks a path, so '//x' names the key with an empty segment after
+        # the asset's location ('{location}/x'), which the version handler resolves by the same rule
+        # (common.assetLocations.object_key_for_path) and stores as '//x' (#1977).
+        return v
 
 class CreateAssetVersionRequestModel(BaseModel, extra='ignore'):
     """Request model for creating a new asset version"""
@@ -1202,7 +1240,9 @@ class CreateAssetVersionRequestModel(BaseModel, extra='ignore'):
     # Free-form caller text trims its surrounding whitespace before the length check.
     _trim_text = validator('comment', pre=True, allow_reuse=True)(trim_name)
     
-    @root_validator
+    # Skipped when a field failed: the field's message is then the one answer, so a refused entry in
+    # `files` is not also reported as a missing file list.
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         # If not using latest files, ensure file list is provided
         if not values.get('useLatestFiles') and (not values.get('files') or len(values.get('files')) == 0):
@@ -1216,9 +1256,11 @@ class CreateAssetVersionRequestModel(BaseModel, extra='ignore'):
             logger.error(message)
             raise ValueError(message)
             
-        # Check for duplicate keys if files provided
+        # Check for duplicate keys if files provided. '/a.txt' and 'a.txt' name one file, which the
+        # version stores once (#1795); exactly one leading '/' marks a path, so '//a.txt' names another.
         if values.get('files'):
-            keys = [file.relativeKey for file in values.get('files')]
+            keys = [file.relativeKey[1:] if file.relativeKey.startswith('/') else file.relativeKey
+                    for file in values.get('files')]
             if len(keys) != len(set(keys)):
                 message = "Duplicate relative keys are not allowed"
                 logger.error(message)
@@ -1466,6 +1508,9 @@ class AssetUploadTableModel(BaseModel, extra='ignore'):
     # relativeKeys the upload was initialized with. Completion accepts only these; a record
     # without the attribute predates the binding and is completed without the membership check.
     files: Optional[List[str]] = None
+    # "perUpload" (UPLOAD_STAGING_LAYOUT_PER_UPLOAD) when the files stage per upload; a record without
+    # it was initialized before per-upload staging, and only such an upload uses the legacy staging key.
+    stagingLayout: Optional[str] = None
     
     def to_dict(self):
         """Convert model to dictionary for DynamoDB storage"""
@@ -1489,6 +1534,8 @@ class AssetUploadTableModel(BaseModel, extra='ignore'):
             result["UserId"] = self.UserId
         if self.files is not None:
             result["files"] = self.files
+        if self.stagingLayout:
+            result["stagingLayout"] = self.stagingLayout
             
         return result
 

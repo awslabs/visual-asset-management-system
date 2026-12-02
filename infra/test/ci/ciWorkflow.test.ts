@@ -313,6 +313,15 @@ describe("CI workflow", () => {
             );
         });
 
+        test("the job checks .grype.yaml against the allowlist before the audit", () => {
+            const commands = runCommands(auditJob);
+            const check = commands.indexOf("python .github/scripts/grype_ignore_check.py");
+            expect(check).toBeGreaterThanOrEqual(0);
+            expect(check).toBeLessThan(
+                commands.indexOf("python .github/scripts/python_dependency_audit.py")
+            );
+        });
+
         test("the script finds the projects with git ls-files, not a hand-kept list", () => {
             expect(script).toContain('["git", "ls-files", "-z"]');
             expect(script).toContain('os.path.basename(p) == "uv.lock"');
