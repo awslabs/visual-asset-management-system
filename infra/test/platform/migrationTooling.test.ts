@@ -588,7 +588,8 @@ describe("the v2.6 to v2.7 migration leaves Download as Zip and large outputs al
     });
 
     it("walks no Amazon S3 bucket itself; the backfills hand the walk to the reindexer", () => {
-        // Only the two location steps reach Amazon S3. assetLocationFolderKeys reads one HeadObject, the
+        // Only the two location steps and fileVersionHistoryBackfill, whose runner sits between them and
+        // orphanedTriggers and whose reads are in its own module (pinned below), reach Amazon S3. assetLocationFolderKeys reads one HeadObject, the
         // versions of one exact key at a time, the versions under the key's preview stem '{key}.previewFile.'
         // until one is a preview of the key (#2131), one single-key listing under '{key}/', and one
         // single-version listing under '{key}/'; assetLocationFileToFolder makes its calls from its own module
@@ -1526,6 +1527,128 @@ describe("the v2.6 to v2.7 assetLocationFileToFolder step", () => {
         const checklist = page.slice(page.indexOf("\n## Breaking changes checklist\n"));
         expect(checklist).toMatch(
             /\| Existing-key assets are folders only[^\n]*\| v2\.6 to v2\.7 /
+        );
+    });
+});
+
+describe("the v2.6 to v2.7 fileVersionHistoryBackfill step", () => {
+    // The step writes the file version history rows existing files and delete markers lack (#2151). It runs on
+    // an operator machine without the backend, so its copies of the backend's names are pinned to the backend.
+    const release = MIGRATIONS.find((m) => m.dir === "v2.6_to_v2.7");
+    if (!release) throw new Error("the v2.6_to_v2.7 migration is not listed");
+    const script = readMigrationFile(release, release.script);
+    const module = readMigrationFile(release, "file_version_history_backfill.py");
+    const readme = readMigrationFile(release, release.readme);
+    const backend = (relative: string) =>
+        fs.readFileSync(path.join(__dirname, "..", "../../backend/backend", relative), "utf8");
+    const steps = Array.from(
+        (/^STEP_CHOICES\s*=\s*\(([^)]*)\)/m.exec(script)?.[1] ?? "").matchAll(/'([A-Za-z]+)'/g)
+    ).map((m) => m[1]);
+
+    it("runs right after the location steps, is held after either one failed, and is gated", () => {
+        expect(steps.indexOf("fileVersionHistoryBackfill")).toBe(
+            steps.indexOf("assetLocationFileToFolder") + 1
+        );
+        expect(/^STEP = '([^']*)'$/m.exec(module)?.[1]).toBe("fileVersionHistoryBackfill");
+        const body = script.slice(script.indexOf("def main("));
+        const run = body.indexOf("run_file_version_history_backfill_step(");
+        expect(run).toBeGreaterThan(body.indexOf("run_asset_location_file_to_folder_step("));
+        expect(run).toBeLessThan(body.indexOf("run_orphaned_triggers_step("));
+        expect(body).toMatch(
+            /if run_history_backfill and not dry_run and \(location_keys_unfinished or file_to_folder_failed\):/
+        );
+        expect(body).toMatch(/or run_history_backfill,/);
+    });
+
+    it("puts the step's own outcome in the run summary, so a --limit stop is not 'completed'", () => {
+        const body = script.slice(script.indexOf("def main("));
+        expect(body).toContain("outcomes.append((FILE_VERSION_HISTORY_STEP, result.outcome))");
+        expect(body).not.toMatch(/_record\(FILE_VERSION_HISTORY_STEP, /);
+        expect(module).toMatch(/^def outcome\(counts/m);
+        expect(module).toContain("stopped at --limit");
+    });
+
+    it("is named in the README's --steps flag list with every other step", () => {
+        const flags = /^Flags: `--steps \{([^}]*)\}`/m.exec(readme);
+        expect(flags).not.toBeNull();
+        expect((flags?.[1] ?? "").split(",")).toEqual(steps);
+    });
+
+    it("writes conditional rows only and changes no Amazon S3 object", () => {
+        expect(module).toContain("ConditionExpression='attribute_not_exists(versionId)'");
+        expect(module).not.toMatch(
+            /put_object|copy_object|delete_object|\.copy\(|put_object_tagging|update_item|delete_item/
+        );
+        expect(module.match(/\.put_item\(/g) ?? []).toHaveLength(1);
+    });
+
+    it("copies the backend's change-source names, reserved folders and history index", () => {
+        const keys = backend("common/s3MetadataKeys.py");
+        expect(module).toMatch(/^CHANGE_SOURCE_DIRECT = 'direct'$/m);
+        expect(keys).toMatch(/^VAMS_CHANGE_SOURCE_DIRECT = "direct"$/m);
+        expect(keys).toMatch(/^VAMS_CHANGE_SOURCE_FILE_RELOCATE = "fileRelocate"$/m);
+        const pairs = (source: string, pattern: RegExp) =>
+            Array.from(source.matchAll(pattern)).map((m) => `${m[1]}=${m[2]}`);
+        const backendColumns = keys.slice(keys.indexOf("CHANGE_PROVENANCE_COLUMNS = ("));
+        const backendKeyValues = new Map(
+            Array.from(keys.matchAll(/^(VAMS_CHANGE_[A-Z_]+_METADATA_KEY) = "([^"]+)"$/gm)).map(
+                (m) => [m[1], m[2]] as [string, string]
+            )
+        );
+        const expected = pairs(
+            backendColumns.slice(0, backendColumns.indexOf("\n)\n")),
+            /\((VAMS_CHANGE_[A-Z_]+), "([A-Za-z]+)"\)/g
+        ).map((pair) => {
+            const [name, column] = pair.split("=");
+            return `${backendKeyValues.get(name)}=${column}`;
+        });
+        const moduleColumns = module.slice(module.indexOf("PROVENANCE_COLUMNS = ("));
+        expect(
+            pairs(
+                moduleColumns.slice(0, moduleColumns.indexOf("\n)\n")),
+                /\('([a-z-]+)', '([A-Za-z]+)'\)/g
+            )
+        ).toEqual(expected);
+        expect(expected.length).toBe(7);
+        const reserved = (source: string, start: string) => {
+            const block = source.slice(source.indexOf(start));
+            return Array.from(block.slice(0, block.indexOf(")")).matchAll(/['"]([a-z-]+)['"]/g))
+                .map((m) => m[1])
+                .sort();
+        };
+        expect(reserved(module, "RESERVED_S3_PREFIX_FOLDERS = frozenset(")).toEqual(
+            reserved(
+                backend("common/s3PathPatterns.py"),
+                "RESERVED_S3_PREFIX_FOLDERS: FrozenSet[str] = frozenset("
+            )
+        );
+        const storage = fs.readFileSync(
+            path.join(__dirname, "..", "../lib/nestedStacks/storage/storageBuilder-nestedStack.ts"),
+            "utf8"
+        );
+        expect(module).toMatch(/^HISTORY_BY_ASSET_INDEX = 'DatabaseIdAssetIdIndex'$/m);
+        expect(storage).toContain('indexName: "DatabaseIdAssetIdIndex"');
+    });
+
+    it("is documented in the README, the config and the upgrade guide", () => {
+        expect(readme).toContain(
+            "### Step 0c — File version history backfill (`fileVersionHistoryBackfill`)"
+        );
+        expect(readme).toContain(
+            "fileVersionHistoryBackfill-<dry-run|execute>-report-<UTC time>.jsonl"
+        );
+        // Every HeadObject the step makes names a version id, "null" included
+        expect(readme).toContain(
+            "authorizes a read of a version by its id with `s3:GetObjectVersion`"
+        );
+        const config = JSON.parse(readMigrationFile(release, release.configFile));
+        expect(config).toHaveProperty("file_version_history_output_dir", null);
+        const page = fs.readFileSync(
+            path.join(DOCS_ROOT, "deployment/update-the-solution.md"),
+            "utf8"
+        );
+        expect(page).toContain(
+            "| File version history backfill     | `fileVersionHistoryBackfill` |"
         );
     });
 });
