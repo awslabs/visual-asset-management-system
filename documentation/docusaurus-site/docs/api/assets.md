@@ -645,18 +645,20 @@ Generates presigned S3 URLs for downloading files from an asset. The URLs are ti
 }
 ```
 
-| Field                 | Type               | Required | Description                                                                                                                                                                                                               |
-| --------------------- | ------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `downloadType`        | string             | Yes      | `assetFile` for the asset's files or `assetPreview` for its preview image.                                                                                                                                                |
-| `key`                 | string             | No       | The file's path in the asset with its leading `/` ([file path](files.md#concepts)). If omitted, the asset's primary file is used. Mutually exclusive with `keys`.                                                         |
-| `keys`                | (string\|object)[] | No       | Files to generate URLs for in bulk (max 1,500 per request; `assetFile` only). Each entry is a path string (latest) or `{key, versionId}`, read by the [file path](files.md#concepts) rule. Mutually exclusive with `key`. |
-| `versionId`           | string             | No       | S3 version ID for a single `key`. Cannot be combined with `keys` (put versions on individual keys instead).                                                                                                               |
-| `assetVersionId`      | string             | No       | VAMS asset version ID. Resolves the S3 version from the version snapshot for all requested file(s).                                                                                                                       |
-| `assetVersionIdAlias` | string             | No       | Named version alias. Resolves to an asset version ID, then to the S3 version.                                                                                                                                             |
+| Field                 | Type               | Required | Description                                                                                                                                                                                                                             |
+| --------------------- | ------------------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `downloadType`        | string             | Yes      | `assetFile` for the asset's files or `assetPreview` for its preview image.                                                                                                                                                              |
+| `key`                 | string             | No       | The file's path in the asset with its leading `/` ([file path](files.md#concepts)). If omitted, the asset's primary file is used. Mutually exclusive with `keys`. Ignored for `assetPreview`, which signs the preview the asset stores. |
+| `keys`                | (string\|object)[] | No       | Files to generate URLs for in bulk (max 1,500 per request; `assetFile` only). Each entry is a path string (latest) or `{key, versionId}`, read by the [file path](files.md#concepts) rule. Mutually exclusive with `key`.               |
+| `versionId`           | string             | No       | S3 version ID for a single `key`. Cannot be combined with `keys` (put versions on individual keys instead).                                                                                                                             |
+| `assetVersionId`      | string             | No       | VAMS asset version ID. Resolves the S3 version from the version snapshot for all requested file(s).                                                                                                                                     |
+| `assetVersionIdAlias` | string             | No       | Named version alias. Resolves to an asset version ID, then to the S3 version.                                                                                                                                                           |
 
 :::warning[Version Resolution and Exclusivity]
 Version resolution is applied per file: `assetVersionId`/`assetVersionIdAlias` pins **all** files to that asset version snapshot; otherwise a per-file `versionId` (or the single `versionId` for a single `key`) selects that S3 version; with no version specified the **latest** file version is returned. Only one of `versionId`, `assetVersionId`, or `assetVersionIdAlias` can be specified at the request level. Per-file `versionId`s in `keys` cannot be combined with `assetVersionId`/`assetVersionIdAlias`. Version parameters are not allowed for asset preview downloads, and `key`/`keys` are mutually exclusive.
 :::
+
+A `key` or `keys` entry that contains two dots in a row (`..`) anywhere is refused with `400` (`key is invalid. Cannot contain '..'.`). Name a file of an asset whose ID contains `..` (an ID an earlier release accepted) by its path in the asset, with its leading `/`.
 
 **Response (single file):**
 
