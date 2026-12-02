@@ -17906,7 +17906,7 @@ components:
                     description: "ISO-8601 last-modified timestamp."
                 warnings:
                     type: array
-                    description: "Set and replace responses only, and only when present: one notice for each default template whose headless check was skipped because the default bucket could not be resolved. The trigger was saved."
+                    description: "Set and replace responses only, and only when present: one notice for each default template whose headless check was skipped because the default bucket could not be resolved, and one for each default template the stored trigger already named that no longer exists for its pipeline (a new or changed entry naming a missing template is refused with 400 instead). The trigger was saved."
                     items:
                         type: string
         setWorkflowTriggerRequest:
