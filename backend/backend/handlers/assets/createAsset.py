@@ -883,7 +883,7 @@ def create_asset(request_model: CreateAssetRequestModel, claims_and_roles, s3Ext
         }
     )
     if 'Item' not in db_response:
-        raise VAMSGeneralErrorResponse("VAMS General Error: Database does not exist")
+        raise VAMSGeneralErrorResponse("Database does not exist")
     
     # Validate tags exist in the system (only if we aren't generating from S3 external where we don't know tags)
     if not s3ExternalGenerated:
