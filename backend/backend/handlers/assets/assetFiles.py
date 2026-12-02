@@ -51,8 +51,8 @@ from common.assetLocations import (
     NESTED_PATH_REFUSAL, SHARED_LOCATION_WRITE_REFUSAL, SHARED_PATH_REFUSAL, NestedLocations,
     _is_preview_of, aux_owner_filter, aux_scope, contains, derive_location,
     fill_location_attributes, folder_aux_keep, folder_listing_prefix, held_objects, in_folder, is_folder_location,
-    layout_fields, names_own_object, normalize_base_prefix, object_key_for_path, object_key_for_request,
-    relative_path_in, viewer_data_prefix, viewer_data_scope,
+    layout_fields, names_own_object, normalize_base_prefix, normalize_location, object_key_for_path,
+    object_key_for_request, relative_path_in, viewer_data_prefix, viewer_data_scope,
 )
 from common.assetLocationConversion import (
     MOVE_PENDING_REFUSAL, MovedVersionsDeleteIncomplete, delete_moved_source_versions, is_pending_move,
@@ -1785,8 +1785,9 @@ def list_s3_objects_with_archive_status(bucket: str, prefix: str, query_params: 
 
     # A single-file location lists the keys it holds: its object, its own previews and its companion
     # folder {key}/. Each is listed by its own prefix, so keys that only share the location's characters
-    # ({key}.bak, {key}_tiles/...) are never read and cannot fill a page.
-    location = prefix
+    # ({key}.bak, {key}_tiles/...) are never read and cannot fill a page. The location is listed without a
+    # stored leading '/', the keys uploads write and the file routes act on (#2240)
+    location = prefix = normalize_location(prefix)
     single_object = not is_folder_location(location)
     # The prefix filter is a path in the asset: exactly one leading '/' is dropped, so '//' is the folder of the
     # keys with an empty segment after the location ('A1//'), not the whole asset (#1977)

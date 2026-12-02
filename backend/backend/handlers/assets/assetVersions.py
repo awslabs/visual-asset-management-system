@@ -32,7 +32,8 @@ from models.common import VAMSAuthorizationDeniedResponse, VAMSAssetNotFoundResp
 from common.dynamodb import to_update_expr, query_all_items, get_asset_record, asset_authorization_object
 from common.assetProvenance import ASSET_VERSION_STAMPED_FIELDS, stamp_asset_version_provenance
 from common.assetLocations import (
-    NestedLocations, contains, normalize_base_prefix, object_key_for_path, relative_path_in, viewer_data_scope,
+    NestedLocations, contains, normalize_base_prefix, normalize_location, object_key_for_path, relative_path_in,
+    viewer_data_scope,
 )
 from common.fileAttribution import nested_locations_of_asset
 from common.s3 import is_object_version_archived, list_all_object_versions, region_routing_s3_client, region_routing_s3_resource, bucket_region_fields
@@ -423,15 +424,16 @@ def list_s3_files_with_versions(bucket: str, prefix: str, include_archived: bool
     result = []
 
     try:
-        # The listing prefix is the location key itself; a single-file location also matches keys
-        # that only share its characters, so each listed key is kept only when the location holds it
-        location = prefix
+        # The listing prefix is the location key without a stored leading '/', the keys uploads write and the
+        # file routes act on (#2240); a single-file location also matches keys that only share its
+        # characters, so each listed key is kept only when the location holds it
+        location = normalize_location(prefix)
 
         # Use a single paginated list_object_versions walk rather than a
         # head_object per file. list_object_versions returns VersionId + IsLatest
         # inline, so each key's current state is derived without any per-file
         # calls — turning ~2 calls per file into ~one paginated listing.
-        versions_data = list_all_object_versions(bucket, prefix, client=s3_client)
+        versions_data = list_all_object_versions(bucket, location, client=s3_client)
         all_versions = versions_data.get('Versions', [])
         delete_markers = versions_data.get('DeleteMarkers', [])
 
@@ -2312,7 +2314,8 @@ def get_asset_version_details(databaseId: str, assetId: str, request_model: GetA
     archived_keys = set()
 
     if snapshot_files:
-        versions_data = list_all_object_versions(bucket, prefix, client=s3_client)
+        # Under the location without a stored leading '/', where the version's files are (#2240)
+        versions_data = list_all_object_versions(bucket, normalize_location(prefix), client=s3_client)
         for version in versions_data.get('Versions', []):
             existing_version_ids.add(version.get('VersionId'))
         for marker in versions_data.get('DeleteMarkers', []):

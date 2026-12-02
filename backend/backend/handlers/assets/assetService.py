@@ -39,7 +39,7 @@ from common.s3MetadataKeys import (
 from common.assetProvenance import asset_edit_provenance
 from common.assetLocations import (
     UNARCHIVE_LOCATION_IN_USE_REFUSAL, NestedLocations, contains, fill_location_attributes, held_objects,
-    is_folder_location, normalize_base_prefix, relative_path_in, unarchive_conflicts,
+    is_folder_location, normalize_base_prefix, normalize_location, relative_path_in, unarchive_conflicts,
 )
 from common.assetLocationConversion import (
     MOVE_PENDING_REFUSAL, MovedVersionsDeleteIncomplete, delete_moved_source_versions, is_pending_move,
@@ -768,7 +768,8 @@ def unarchive_multi_assetFiles(location, bucket, database_id=None, asset_id=None
         # List current delete markers and remove only those the asset archive created
         paginator = s3.get_paginator('list_object_versions')
         markers_to_remove = []
-        for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
+        # Listed without a stored leading '/', where the archive put its markers (held_objects) (#2240)
+        for page in paginator.paginate(Bucket=bucket, Prefix=normalize_location(prefix)):
             for delete_marker in page.get('DeleteMarkers', []):
                 if not delete_marker.get('IsLatest'):
                     continue
