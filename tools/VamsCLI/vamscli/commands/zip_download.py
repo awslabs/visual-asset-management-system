@@ -257,9 +257,13 @@ def create(ctx: click.Context, database_id: str, asset_id: str, files: Tuple[str
         if request_id:
             fields = getattr(e, 'json_fields', None)
             e.json_fields = {**(fields if isinstance(fields, dict) else {}), 'requestId': request_id}
-            output_info(f"The zip download '{request_id}' was created. Download it later with: "
-                        f"vamscli zip-download download -d {database_id} -a {asset_id} -r {request_id} "
-                        f"-o <path>", json_output)
+            # A job that ended FAILED or CANCELLED has no archive, so a command to download it
+            # cannot succeed. The hint stays for a wait that gave up while the job keeps running,
+            # and for a failed transfer of a finished archive.
+            if not isinstance(e, ZipDownloadFailedError):
+                output_info(f"The zip download '{request_id}' was created. Download it later with: "
+                            f"vamscli zip-download download -d {database_id} -a {asset_id} "
+                            f"-r {request_id} -o <path>", json_output)
         _report(e, json_output)
 
 
