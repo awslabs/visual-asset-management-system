@@ -664,8 +664,9 @@ NagSuppressions.addResourceSuppressions(myResource, [
 ]);
 
 // ❌ INCORRECT - applyToChildren copies an IAM suppression onto every resource under the scope
-// (the function, its security group, its permissions), which cdk-nag never reads there and which
-// counts against the 1,000,000-byte template limit (#1647)
+// (the function, its security group, its permissions; for a pipeline construct every function, job
+// definition and log group), which cdk-nag never reads there and which counts against the
+// 1,000,000-byte template limit (#1647, #2229)
 NagSuppressions.addResourceSuppressions(myFunction, [iamSuppression], true);
 
 // ✅ CORRECT - a role's default policy, by path, goes through addRoleDefaultPolicySuppressionsByPath,
