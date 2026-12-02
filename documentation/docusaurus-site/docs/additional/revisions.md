@@ -661,6 +661,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Failed run errors no longer repeat the prefix or name a container path** — The 3D Preview Thumbnail, Coordinate Transform and Gaussian Splat Toolbox pipelines report a failed run's error once with the `Pipeline Failure:` prefix and the container's own cause, and their error messages name the file, not a path inside the container. (issue #1779)
 -   **Isaac Lab heartbeat timeout message** — The Isaac Lab Training pipeline's heartbeat timeout failure says the job sent no heartbeat within 45 minutes and may have waited for GPU capacity or crashed, and its documentation gives the 45-minute window. (issue #1305)
 -   **PlayCanvas viewer bundle names no build path** — The PlayCanvas Gaussian Splat Viewer bundle no longer contains the file path of the machine that built it, and the viewer build fails if a bundle does. (issue #1165)
+-   **Potree viewer converts LAS files with unsupported Extra Bytes** — Fixed the Potree point cloud viewer failing with `std::bad_function_call` on LAS/LAZ files with an Extra Bytes field of data type 0 (undocumented extra bytes): the pipeline reads each field's data type from the file's header and converts these files with PDAL first. (issue #1222) These files lose their Extra Bytes attributes in the preview.
 
 **Documentation:**
 
