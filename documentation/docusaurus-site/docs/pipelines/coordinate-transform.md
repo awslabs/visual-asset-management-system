@@ -113,6 +113,8 @@ Transformed points are written to a spill file on the task's ephemeral volume as
 
 For an E57 or PLY **input** the bound is a whole scan, not a chunk, whatever `chunkSize` is set to: `pye57` and `open3d` both read a scan (or a whole cloud) in one call and expose no chunked read. The same applies to E57 and PLY **output** — both libraries take complete arrays — so one full copy is assembled from the spill before the file is written. LAS and LAZ are the formats that stream in both directions.
 
+A LAS or LAZ input's colour is read as 16-bit values, or as 8-bit values (0 to 255) kept as they are when no colour channel of any point in the file is above 255, which is how OpenDroneMap and several other tools write it. The check covers the whole file, so an 8-bit file is read once more before the transform, and a file with a 16-bit value stops the check at its first chunk. The output holds the colour as 16-bit values (an 8-bit value times 256).
+
 The spill is a full uncompressed copy of the point payload, so the task's ephemeral volume has to hold the downloaded input, the spill, and every requested output format at once. A run whose estimated need exceeds the free space is refused before the reprojection is paid for, with a message naming the figures.
 :::
 

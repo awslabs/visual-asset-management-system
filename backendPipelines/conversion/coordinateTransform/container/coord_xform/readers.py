@@ -191,6 +191,32 @@ class E57Reader(PointCloudReader):
             xyz = intensity = rgb = None
 
 
+# The largest value an 8-bit colour channel holds. The LAS specification stores colour as 16 bits, but
+# OpenDroneMap and several other tools write 8-bit values (0 to 255) in those fields.
+_EIGHT_BIT_COLOUR_MAX = 255
+
+
+def _las_colour_is_eight_bit(path: Path, chunk_size: int) -> bool:
+    """True when the file's colour is 8-bit values held in the 16-bit fields: it has colour and no
+    channel of any point is above 255. Decided over the whole file, never per chunk, since a dark chunk
+    of 16-bit data would read as 8-bit. A file with a value above 255 ends the pass at once, so 16-bit
+    colour costs one chunk; an 8-bit file is read once more before the transform (#1406)."""
+    import laspy
+
+    with laspy.open(str(path)) as f:
+        if not {"red", "green", "blue"} <= set(f.header.point_format.dimension_names):
+            return False
+        for points in f.chunk_iterator(chunk_size):
+            largest = max(
+                int(np.max(points.red, initial=0)),
+                int(np.max(points.green, initial=0)),
+                int(np.max(points.blue, initial=0)),
+            )
+            if largest > _EIGHT_BIT_COLOUR_MAX:
+                return False
+    return True
+
+
 class LasReader(PointCloudReader):
     """Reader for LAS/LAZ files."""
 
@@ -242,6 +268,7 @@ class LasReader(PointCloudReader):
         import laspy
         import numpy as np
 
+        eight_bit_colour = _las_colour_is_eight_bit(path, chunk_size)
         with laspy.open(str(path)) as f:
             for chunk_idx, points in enumerate(
                 f.chunk_iterator(chunk_size)
@@ -258,10 +285,13 @@ class LasReader(PointCloudReader):
 
                 rgb = None
                 if hasattr(points, "red"):
+                    # 16-bit colour keeps its high byte; 8-bit colour in the 16-bit fields is kept
+                    # as it is, where the shift made every value 0 (#1406).
+                    shift = 0 if eight_bit_colour else 8
                     rgb = np.column_stack([
-                        np.asarray(points.red) >> 8,
-                        np.asarray(points.green) >> 8,
-                        np.asarray(points.blue) >> 8,
+                        np.asarray(points.red) >> shift,
+                        np.asarray(points.green) >> shift,
+                        np.asarray(points.blue) >> shift,
                     ]).astype(np.uint8)
 
                 classification = None

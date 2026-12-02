@@ -831,6 +831,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Pipelines** Fixed the Potree point cloud viewer failing with `std::bad_function_call` on LAS/LAZ files with an Extra Bytes field of data type 0 (undocumented extra bytes): the pipeline reads each field's data type from the file's header and converts these files with PDAL first. ([#1222](https://github.com/awslabs/visual-asset-management-system/issues/1222))
     -   Note: these files lose their Extra Bytes attributes in the preview.
 -   **Pipelines** The 3D Preview Thumbnail pipeline leaves out the floor and walls of a room or environment box around a model (such as the OpenUSD StandardShaderBall environment), so the preview shows the model and not the outside of the box. ([#1427](https://github.com/awslabs/visual-asset-management-system/issues/1427))
+-   **Pipelines** Fixed the Coordinate Transform pipeline writing every colour as black for LAS/LAZ files that store 8-bit colour values in the 16-bit colour fields, as OpenDroneMap does: the pipeline decides the colour width over the whole file and keeps 8-bit values as they are. ([#1406](https://github.com/awslabs/visual-asset-management-system/issues/1406))
 
 ### Chores
 
