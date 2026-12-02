@@ -29,6 +29,7 @@ import {
     generateUniqueNameHash,
     grantExternalAssetBucketKmsKeys,
     kmsKeyPolicyStatementGenerator,
+    addRoleDefaultPolicySuppressionsByPath,
 } from "../../../../../helper/security";
 import {
     buildConstructPipelineFunction,
@@ -552,7 +553,7 @@ export class ZipArchiveConstruct extends Construct {
             true
         );
 
-        NagSuppressions.addResourceSuppressionsByPath(
+        addRoleDefaultPolicySuppressionsByPath(
             Stack.of(this),
             `/${this.toString()}/ZipArchiveProcessing-StateMachine/Role/DefaultPolicy/Resource`,
             [

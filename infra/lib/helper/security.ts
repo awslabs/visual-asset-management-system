@@ -735,7 +735,10 @@ export const NAG_REASON_LAMBDA_BASIC_EXECUTION =
  * `AWSLambdaVPCAccessExecutionRole` — acceptable because its content is ENI management only.
  *
  * Adds `ec2:CreateNetworkInterface`, `DescribeNetworkInterfaces` and `DeleteNetworkInterface`. A Lambda
- * attached to the VAMS VPC cannot start without them, and they act on the function's own ENIs.
+ * attached to the VAMS VPC cannot start without them, and they act on the function's own ENIs. While the
+ * VPC is enabled, the role of a function outside the VPC keeps the policy too, so Lambda can delete the
+ * function's ENIs after it leaves the VPC; that function's code is denied the ENI changes
+ * (`LambdaVpcEniPermissionsAspect`).
  */
 export const NAG_REASON_LAMBDA_VPC_ACCESS =
     "Grants only the ENI create/describe/delete a VPC-attached Lambda needs.";
@@ -842,6 +845,40 @@ function iam5IsReadOnDefaultPolicy(resource: CfnResource, targets: Set<CfnResour
     const defaultPolicy =
         resource.node.scope?.node.tryFindChild("DefaultPolicy")?.node.defaultChild;
     return defaultPolicy instanceof iam.CfnPolicy && targets.has(defaultPolicy);
+}
+
+/** The construct path suffix of a role's default policy resource. */
+const ROLE_DEFAULT_POLICY_PATH_SUFFIX = "/DefaultPolicy/Resource";
+
+/**
+ * `NagSuppressions.addResourceSuppressionsByPath` for a role's default policy
+ * (`<role path>/DefaultPolicy/Resource`), skipped when the role has no default policy.
+ *
+ * With VAMS stack role customization (`app.iamRoleConfig.useCustomVamsStackRoles`, which calls
+ * `iam.Role.customizeRoles`), AWS CDK records a role's statements in the IAM policy report and never
+ * creates its `DefaultPolicy`, in both `generateReportOnly` modes. A suppression by path on that policy
+ * then matches nothing and cdk-nag stops the synth. With no policy there is no finding to suppress, so
+ * the call is skipped. Any other path, including one whose role does not exist, goes to cdk-nag
+ * unchanged, so a mistyped path still fails the synth. Every suppression on a role's default policy
+ * path goes through here (`test/security/nagSuppressionScope.test.ts`).
+ */
+export function addRoleDefaultPolicySuppressionsByPath(
+    stack: Stack,
+    path: string,
+    suppressions: NagPackSuppression[],
+    applyToChildren?: boolean
+): void {
+    if (!path.endsWith(ROLE_DEFAULT_POLICY_PATH_SUFFIX)) {
+        throw new Error(
+            `addRoleDefaultPolicySuppressionsByPath: "${path}" does not end in ${ROLE_DEFAULT_POLICY_PATH_SUFFIX}`
+        );
+    }
+    const rolePath = path.slice(0, -ROLE_DEFAULT_POLICY_PATH_SUFFIX.length).replace(/^\//, "");
+    const role = stack.node.findAll().find((node) => node.node.path === rolePath);
+    if (role instanceof iam.Role && !role.node.tryFindChild("DefaultPolicy")) {
+        return;
+    }
+    NagSuppressions.addResourceSuppressionsByPath(stack, path, suppressions, applyToChildren);
 }
 
 /**

@@ -180,8 +180,9 @@ export function buildVectorReindexerFunction(
     grantReadPermissionsToAllAssetBuckets(fun);
     // The function DependsOn its role's default policy, so a statement there that names the function's own
     // ARN is a circular reference; the self-invoke grant is a standalone policy on the same role.
-    new iam.Policy(scope, `${name}SelfInvokePolicy`, {
-        roles: [fun.role as iam.IRole],
+    // Attached through the role, so a pre-created role (app.iamRoleConfig.useCustomVamsStackRoles) gets
+    // the statement in the IAM policy report instead of a policy naming it.
+    const selfInvokePolicy = new iam.Policy(scope, `${name}SelfInvokePolicy`, {
         statements: [
             new iam.PolicyStatement({
                 effect: iam.Effect.ALLOW,
@@ -190,6 +191,7 @@ export function buildVectorReindexerFunction(
             }),
         ],
     });
+    (fun.role as iam.IRole).attachInlinePolicy(selfInvokePolicy);
     applyVectorLambdaSecurity(fun, storageResources, config);
     suppressCdkNagErrorsByGrantReadWrite(fun);
     return fun;

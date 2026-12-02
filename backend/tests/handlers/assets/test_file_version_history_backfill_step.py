@@ -10,7 +10,7 @@ committed tests (infra Development Rule 6). The step module is loaded by path, w
 
 -   A dry run counts the rows it would write and writes none; a real run writes each missing row, a version's from
     its own metadata (``direct`` without a ``vams-changesource``) and a marker's as ``direct``, never over a row,
-    and changes no object; a second run writes none.
+    and changes no object; a second run writes none. A run creates its output folder when it does not exist.
 -   A move or rename made before 2.7.0 left a row-less marker at the source: the marker right after the version a
     ``fileMove`` / ``fileRename`` copy names gets that change source and the copying user; every other
     marker stays ``direct``; a source key whose history cannot be read keeps its markers unrecorded.
@@ -164,6 +164,16 @@ class TestDryRealAndSecondRun:
         assert {r["resolvedBy"] for r in rows.values()} <= {"upgradeBackfill", "fastPath"}
         assert not any("preview" in path or path.endswith("/") for path, _ in rows)
         assert _object_versions(s3) == before
+
+    @pytest.mark.parametrize("dry_run", [True, False])
+    def test_a_run_creates_its_output_folder(self, world, dry_run):
+        ddb, s3, _, cfg, tmp_path = world
+        output_dir = tmp_path / "not-created-yet" / "history"
+        counts = HB.run_backfill(ddb, s3, {**cfg, "output_dir": str(output_dir)}, dry_run=dry_run)
+        assert counts["errors"] == 0
+        reports = [name for name in os.listdir(output_dir) if name.endswith(".jsonl")]
+        assert len(reports) == 1  # the run's report, in the folder it created
+        assert len([json.loads(line) for line in open(output_dir / reports[0])]) == counts["assets-scanned"]
 
     def test_a_second_run_writes_nothing(self, world):
         ddb, s3, _, cfg, _ = world

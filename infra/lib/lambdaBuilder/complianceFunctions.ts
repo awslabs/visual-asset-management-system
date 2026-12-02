@@ -59,9 +59,10 @@ function grantAssetTopicNotifications(
     // An inline policy of its own rather than the role's default policy: the default policies of
     // these roles are already split by CDK into overflow policies, and these statements would push
     // the largest of them into a third. CDK sizes the default policy without this one, and IAM counts
-    // both against the role's inline limit; this one adds about 600 bytes.
-    new iam.Policy(fun, "AssetTopicNotificationsPolicy", {
-        roles: [fun.role!],
+    // both against the role's inline limit; this one adds about 600 bytes. Attached through the role,
+    // so a pre-created role (app.iamRoleConfig.useCustomVamsStackRoles) gets the statements in the IAM
+    // policy report instead of a policy naming it.
+    const policy = new iam.Policy(fun, "AssetTopicNotificationsPolicy", {
         statements: [
             new iam.PolicyStatement({
                 actions: ["sns:Publish", "sns:ListSubscriptionsByTopic", "sns:Unsubscribe"],
@@ -77,6 +78,7 @@ function grantAssetTopicNotifications(
             }),
         ],
     });
+    fun.role!.attachInlinePolicy(policy);
 }
 
 /**

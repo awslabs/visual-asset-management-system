@@ -40,6 +40,7 @@ import {
     grantExternalAssetBucketKmsKeys,
     kmsKeyPolicyStatementGenerator,
     suppressCdkNagEcrAuthTokenWildcard,
+    addRoleDefaultPolicySuppressionsByPath,
 } from "../../../../../../helper/security";
 import { VamsSchemaRegistration } from "../../../../constructs/vamsSchemaRegistration-construct";
 import {
@@ -1264,7 +1265,7 @@ chown -R 10000:10000 /mnt/efs/cosmos-models
             modelKeys.push("video2world14B_v2");
 
         for (const modelKey of modelKeys) {
-            NagSuppressions.addResourceSuppressionsByPath(
+            addRoleDefaultPolicySuppressionsByPath(
                 Stack.of(this),
                 `/${this.toString()}/CosmosPredict-${modelKey}-StateMachine/Role/DefaultPolicy/Resource`,
                 [

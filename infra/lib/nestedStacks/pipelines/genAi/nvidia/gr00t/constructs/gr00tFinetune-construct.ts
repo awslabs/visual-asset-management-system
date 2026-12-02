@@ -38,6 +38,7 @@ import {
     grantExternalAssetBucketKmsKeys,
     kmsKeyPolicyStatementGenerator,
     suppressCdkNagEcrAuthTokenWildcard,
+    addRoleDefaultPolicySuppressionsByPath,
 } from "../../../../../../helper/security";
 import { VamsSchemaRegistration } from "../../../../constructs/vamsSchemaRegistration-construct";
 import {
@@ -854,7 +855,7 @@ chown -R 10000:10000 /mnt/efs/gr00t-models
         );
 
         // State machine role suppression
-        NagSuppressions.addResourceSuppressionsByPath(
+        addRoleDefaultPolicySuppressionsByPath(
             Stack.of(this),
             `/${this.toString()}/Gr00tFinetune-StateMachine/Role/DefaultPolicy/Resource`,
             [
