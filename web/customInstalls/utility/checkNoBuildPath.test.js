@@ -37,6 +37,23 @@ describe("checkNoBuildPath", () => {
         expect(findBuildPaths(directory)).toEqual([]);
     });
 
+    it("allows the virtual node_modules paths of the Monaco editor", () => {
+        const directory = withFiles({
+            "robotics/1525.js": "let p=`file:///node_modules/@types/${n}/index.d.ts`;",
+        });
+        expect(findBuildPaths(directory)).toEqual([]);
+    });
+
+    it("still finds a home path in a file that also holds the Monaco paths", () => {
+        const directory = withFiles({
+            "robotics/1525.js":
+                'a="file:///node_modules/@types/x/index.d.ts";b="file:///home/builder/app/x.js";',
+        });
+        const found = findBuildPaths(directory);
+        expect(found).toHaveLength(1);
+        expect(found[0].url).toBe("file:///home/builder/app/x.js");
+    });
+
     it("ignores files of other types and a missing directory", () => {
         const directory = withFiles({ "notes.txt": "file:///home/builder/x" });
         expect(findBuildPaths(directory)).toEqual([]);
