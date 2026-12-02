@@ -37,8 +37,9 @@ logger = safeLogger()
 # (bumped together, see there). 2 adds the wait for large outputs after the process-output state
 # (AwaitOutputIngestion + FinalizeOutputs); 3 the process-output retry of Sandbox.Timedout and
 # EarlierIngestionInProgress (#1290, #1271); 4 the retry of a refused resource-name lookup on the
-# scaffolding states (RESOURCE_NAME_UNAVAILABLE_RETRIER, #1187); 5 that retrier's 15 s first interval.
-ASL_SCHEMA_VERSION = 5
+# scaffolding states (RESOURCE_NAME_UNAVAILABLE_RETRIER, #1187); 5 that retrier's 15 s first interval;
+# 6 THROTTLE_RETRIER also retries CrossCallThrottled (#1857).
+ASL_SCHEMA_VERSION = 6
 
 # Default maximum wait for large outputs. Mirrors common.largeObjectCopy MAX_OUTPUT_INGESTION_WAIT_HOURS
 # (this module keeps its import-free contract; a unit test pins the two equal).
@@ -59,8 +60,11 @@ INGESTION_TIMEOUT_ERROR = "OutputIngestionTimeout"
 # engine's tasks use the same values (infra assetFunctions.ts THROTTLE_RETRY). With full
 # jitter each delay is uniform between 0 and its computed value (10 s doubling to a 300 s cap), so 99
 # attempts wait about 4 hours on average and at most about 7.9 hours.
+# CrossCallThrottled is the output step's own error for a synchronous call (file ingestion, metadata
+# service) that Lambda throttled on every in-invocation attempt: the callee never ran, so the retried
+# step repeats nothing (#1857).
 THROTTLE_RETRIER = {
-    "ErrorEquals": ["Lambda.TooManyRequestsException"],
+    "ErrorEquals": ["Lambda.TooManyRequestsException", "CrossCallThrottled"],
     "IntervalSeconds": 10,
     "BackoffRate": 2.0,
     "MaxAttempts": 99,

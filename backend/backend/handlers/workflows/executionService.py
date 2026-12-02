@@ -3122,6 +3122,10 @@ def _scrub_output_file(row):
         out["contentType"] = row.get('contentType')
     if row.get('s3VersionId'):
         out["s3VersionId"] = row.get('s3VersionId')
+    # The version of the asset file the output became (#1929); s3VersionId is the staging copy's.
+    # Absent when unknown (rows written before it existed, an unversioned bucket).
+    if row.get('assetVersionId'):
+        out["assetVersionId"] = row.get('assetVersionId')
     # Set only for a file a large object copy job ingested: its outcome and the asset file version
     # the copy created.
     if row.get('ingestionStatus'):

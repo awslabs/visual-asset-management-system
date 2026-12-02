@@ -1764,7 +1764,7 @@ Which pipeline a row belongs to follows from what that pipeline reads:
 
 The metadata sources of the run are reported alongside its inputs. `metadataSourceDatabases` lists every database whose metadata the run captured, matching the rows in `inputDatabaseMetadata`, and `metadataSourceAssets` lists the assets named purely as metadata sources. `metadataSourceDatabaseId` is the single database a run with no input files named; it is empty for a run whose databases came from its input files. Viewing an execution requires `GET` permission on every database in `metadataSourceDatabases`, so the databases reported are exactly those access to this view required. See [Metadata inputs](#metadata-inputs).
 
-For executions whose output target is an asset, each output file carries the target asset identity — `assetId` and `databaseId` — derived from the execution's output target. When a matching file version-history record exists, `assetFileVersionId` is also added, identifying the specific S3 file version the execution wrote in the output asset. It is absent for an output with no history record. A `s3VersionId` may also be present, which is the version of the object as the execution staged it rather than as the asset holds it.
+For executions whose output target is an asset, each output file carries the target asset identity — `assetId` and `databaseId` — derived from the execution's output target. When a matching file version-history record exists, `assetFileVersionId` is also added, identifying the specific S3 file version the execution wrote in the output asset. It is absent for an output with no history record. `s3VersionId` is the version of the object as the execution staged it, not the version the asset holds. `assetVersionId` is the S3 version of the asset file the output became. The write-back records it when the file lands, so it is present without a version-history record (`assetFileVersionId` is read from history when that exists). It is absent on rows recorded before the field existed and on a bucket without versioning.
 
 An output file's `relativeFilePath` is relative to the output asset with no leading slash, and it reflects where the file landed — the run's output path prefix is already applied, so it always matches the write location. A file whose key has an empty segment right after the asset's folder keeps its slashes: an output written to `//x.glb` is recorded as `//x.glb`, and one written to `/x.glb` as `x.glb`. Add a leading slash to a value that has none to get the file's path in the asset.
 
@@ -2049,6 +2049,7 @@ Two collections are addressable (there is no `inputDatabase` — that split is m
                 "fileSize": 184320,
                 "contentType": "model/gltf-binary",
                 "s3VersionId": "AbC123…",
+                "assetVersionId": "XyZ789…",
                 "pipelineId": "3d-conversion-pipeline"
             }
         ],

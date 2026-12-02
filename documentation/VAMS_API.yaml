@@ -16428,7 +16428,10 @@ components:
                     description: "Output rows only, when known."
                 s3VersionId:
                     type: string
-                    description: "Output rows only, when known."
+                    description: "Output rows only, when known: the version of the pipeline's staging copy of the file, not of the asset file."
+                assetVersionId:
+                    type: string
+                    description: "Output rows only: the S3 version of the asset file the output became, recorded when the write-back landed it. Absent when it was not known (rows recorded before this field existed, an unversioned bucket)."
                 ingestionStatus:
                     type: string
                     description: "Output rows only: 'SUCCEEDED' for a file over 1 GiB the large object copy engine copied into the asset. Absent on every other row."
@@ -18693,6 +18696,9 @@ components:
                     type: boolean
                     description: "Indicates if this file is being processed asynchronously due to large file size"
                     default: false
+                versionId:
+                    type: string
+                    description: "Set only by the internal workflow-output completion: the S3 version of the asset file this completion wrote. Absent when unknown (unversioned bucket, a file handed to a copy job)."
             required:
                 - key
                 - uploadIdS3
