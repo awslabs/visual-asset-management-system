@@ -53,8 +53,9 @@ from common import uploadStatus
 from common.dynamodb import to_update_expr
 from common.validators import validate, exceeds_s3_object_key_limit
 from common.assetLocations import (
-    NESTED_PATH_REFUSAL, OWN_FILE_OUTPUT_REFUSAL, SHARED_LOCATION_WRITE_REFUSAL, _is_preview_of, contains, held_objects,
-    names_own_object, normalize_base_prefix, object_key_for_request, relative_path_in,
+    NESTED_PATH_REFUSAL, OWN_FILE_OUTPUT_REFUSAL, SHARED_LOCATION_WRITE_REFUSAL, _is_preview_of, contains,
+    derive_asset_preview_prefix, derive_location, held_objects, layout_fields, names_own_object,
+    normalize_base_prefix, object_key_for_request, relative_path_in,
 )
 from common.fileAttribution import nested_locations_for_asset_type, nested_locations_of_asset
 from common.workflows.defaultBucket import (
@@ -302,6 +303,7 @@ def get_default_bucket_details(bucketId):
             'bucketId': bucket_id,
             'bucketName': bucket_name,
             'baseAssetsPrefix': base_assets_prefix,
+            **layout_fields(bucket),
             **bucket_region_fields(bucket)
         }
     except Exception as e:
@@ -1632,7 +1634,7 @@ def initialize_upload(request_model: InitializeUploadRequestModel, claims_and_ro
         # Determine final S3 key based on upload type
         if uploadType == "assetFile":
             # Get the asset's base key from assetLocation
-            asset_base_key = asset.get('assetLocation', {}).get('Key', f"{baseAssetsPrefix}{assetId}/")
+            asset_base_key = asset.get('assetLocation', {}).get('Key', derive_location(bucketDetails, databaseId, assetId))
             final_s3_key = normalize_s3_path(asset_base_key, file.relativeKey)
             refusal = upload_path_refusal(asset, bucket_name, asset_base_key, final_s3_key)
             if refusal:
@@ -1640,7 +1642,7 @@ def initialize_upload(request_model: InitializeUploadRequestModel, claims_and_ro
         else:  # assetPreview
             #We only want the filename and none of the path if there is a path
             filename = os.path.basename(file.relativeKey)
-            final_s3_key = f"{baseAssetsPrefix}{PREVIEW_PREFIX}{assetId}/{filename}"
+            final_s3_key = derive_asset_preview_prefix(bucketDetails, databaseId, assetId) + filename
 
         # The file is staged in this upload's own folder under the temp-uploads prefix, so a concurrent
         # upload of the same path stages elsewhere and neither completion touches the other's file.
@@ -1938,7 +1940,7 @@ def _complete_claimed_external_upload(uploadId: str, request_model: CompleteExte
             # Determine final S3 key based on upload type
             if uploadType == "assetFile":
                 # Get the asset's base key from assetLocation
-                asset_base_key = asset.get('assetLocation', {}).get('Key', f"{baseAssetsPrefix}{assetId}/")
+                asset_base_key = asset.get('assetLocation', {}).get('Key', derive_location(bucketDetails, databaseId, assetId))
                 if names_own_object(asset_base_key, file.relativeKey):
                     file_results.append(FileCompletionResult(
                         relativeKey=file.relativeKey,
@@ -1962,7 +1964,7 @@ def _complete_claimed_external_upload(uploadId: str, request_model: CompleteExte
             else:  # assetPreview
                 #We only want the filename and none of the path if there is a path
                 filename = os.path.basename(file.relativeKey)
-                final_s3_key = f"{baseAssetsPrefix}{PREVIEW_PREFIX}{assetId}/{filename}"
+                final_s3_key = derive_asset_preview_prefix(bucketDetails, databaseId, assetId) + filename
             
             # Verify the file exists in S3 (in the SOURCE bucket, which may be the run bucket).
             try:
@@ -2211,7 +2213,7 @@ def _complete_claimed_external_upload(uploadId: str, request_model: CompleteExte
     
     # Only for assetFile uploads, validate that .previewFile. files have corresponding base files
     if uploadType == "assetFile" and successful_files:
-        asset_base_key = asset.get('assetLocation', {}).get('Key', f"{baseAssetsPrefix}{assetId}/")
+        asset_base_key = asset.get('assetLocation', {}).get('Key', derive_location(bucketDetails, databaseId, assetId))
         
         # Check if there are any .previewFile. files in the successful files
         preview_files = [file_detail for file_detail in successful_files if is_preview_file(file_detail['relativeKey'])]
@@ -2541,7 +2543,7 @@ def complete_upload(uploadId: str, request_model: CompleteUploadRequestModel, ev
                         if file.uploadIdS3 != "zero-byte":
                             try:
                                 # Construct temp key to abort the upload
-                                asset_base_key = asset.get('assetLocation', {}).get('Key', f"{baseAssetsPrefix}{assetId}/")
+                                asset_base_key = asset.get('assetLocation', {}).get('Key', derive_location(bucketDetails, databaseId, assetId))
                                 final_s3_key = normalize_s3_path(asset_base_key, file.relativeKey)
                                 temp_s3_key = staged_upload_key(baseAssetsPrefix, uploadId, final_s3_key)
                                 
@@ -2555,7 +2557,7 @@ def complete_upload(uploadId: str, request_model: CompleteUploadRequestModel, ev
             # Construct the temporary S3 key directly (same logic as initialization)
             if uploadType == "assetFile":
                 # Get the asset's base key from assetLocation
-                asset_base_key = asset.get('assetLocation', {}).get('Key', f"{baseAssetsPrefix}{assetId}/")
+                asset_base_key = asset.get('assetLocation', {}).get('Key', derive_location(bucketDetails, databaseId, assetId))
                 final_s3_key = normalize_s3_path(asset_base_key, file.relativeKey)
                 refusal = upload_path_refusal(asset, bucket_name, asset_base_key, final_s3_key)
                 if refusal:
@@ -2577,7 +2579,7 @@ def complete_upload(uploadId: str, request_model: CompleteUploadRequestModel, ev
             else:  # assetPreview
                 #We only want the filename and none of the path if there is a path
                 filename = os.path.basename(file.relativeKey)
-                final_s3_key = f"{baseAssetsPrefix}{PREVIEW_PREFIX}{assetId}/{filename}"
+                final_s3_key = derive_asset_preview_prefix(bucketDetails, databaseId, assetId) + filename
                 
             # The file's staging key in this upload's own folder (as initialization built it), and, for
             # an upload initialized before per-upload staging, the per-path key it used (LEGACY STAGING
@@ -3050,7 +3052,7 @@ def complete_upload(uploadId: str, request_model: CompleteUploadRequestModel, ev
         )
     
     # Get the asset's specified bucket and key location
-    asset_base_key = asset.get('assetLocation', {}).get('Key', f"{baseAssetsPrefix}{assetId}/")
+    asset_base_key = asset.get('assetLocation', {}).get('Key', derive_location(bucketDetails, databaseId, assetId))
     
     # Only for assetFile uploads, validate that .previewFile. files have corresponding base files
     if uploadType == "assetFile":

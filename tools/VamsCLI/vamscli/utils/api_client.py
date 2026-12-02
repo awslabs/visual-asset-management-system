@@ -106,6 +106,20 @@ def _validated_bearer_token(token: Any) -> str:
     return token
 
 
+# The prefix of a VAMS API key; the API's authorizer tells an API key from a JWT by it.
+_API_KEY_PREFIX = 'vams_'
+
+
+def _login_profile_email(response: Any) -> Optional[str]:
+    """The non-blank email of a login profile response, else None."""
+    try:
+        profile = response.json()
+    except Exception:
+        return None
+    email = profile.get('email') if isinstance(profile, dict) else None
+    return email if isinstance(email, str) and email.strip() else None
+
+
 _REDIRECT_TARGET_REFUSED_MESSAGE = (
     "The request was redirected to {host}, which refused it (HTTP 403). That host is not the VAMS API, so "
     "signing in again does not change the result: a presigned URL may have expired, or the network path "
@@ -1148,17 +1162,16 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             raise APIUnavailableError(_VERSION_CHECK_UNREADABLE_MESSAGE.format(error=type(e).__name__))
     
     def call_login_profile(self, user_id: str) -> Dict[str, Any]:
-        """Call login profile API to refresh user profile and validate authentication."""
+        """Validate the sign-in with the login profile API, and record the profile when it has no email.
+
+        The GET validates the credential and returns the stored profile. When that profile has no
+        email, the sign-in POST the web application makes follows (``_record_login_profile``).
+        ``email_recorded`` is True or False once a response showed the profile, and None when no
+        profile was written (an API key) or the write failed, ``profile_record_error`` then saying why.
+        """
         try:
             endpoint = f"{API_LOGIN_PROFILE}/{_path_segment(user_id)}"
             response = self.get(endpoint, include_auth=True)
-            
-            # If we get here, the authentication was successful
-            return {
-                'success': True,
-                'user_id': user_id,
-                'profile_refreshed': True
-            }
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code in [401, 403]:
@@ -1184,6 +1197,47 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             raise
         except Exception as e:
             raise APIError(f"Failed to call login profile API: {e}")
+
+        # The authentication was successful.
+        result = {
+            'success': True,
+            'user_id': user_id,
+            'profile_refreshed': True
+        }
+        # shortcut: a profile that already has an email is not rewritten, so a changed email reaches it
+        # through the web application's sign-in only; rewrite it here too once the CLI can tell that the
+        # sign-in token carries an email, so a token without one never blanks a stored address.
+        if _login_profile_email(response):
+            result['email_recorded'] = True
+        else:
+            result.update(self._record_login_profile(endpoint))
+        return result
+
+    def _record_login_profile(self, endpoint: str) -> Dict[str, Any]:
+        """Send the web application's sign-in POST, so the API writes the user's login profile.
+
+        The request has no body: the API takes the email from the verified token's claims, and the CLI
+        never supplies one. An Amazon Cognito sign-in sends its ID token, as the web application does;
+        it is the Cognito token that carries the email claim in every partition. Any other sign-in
+        sends the credential the GET used. A VAMS API key writes nothing. A failure is returned rather
+        than raised, since the GET has already validated the sign-in.
+        """
+        if self._bearer_token is not None:
+            credential, id_token = self._bearer_token, None
+        else:
+            auth_profile = (self.profile_manager.load_auth_profile() if self.profile_manager else None) or {}
+            credential, id_token = auth_profile.get('access_token'), auth_profile.get('id_token')
+        if not isinstance(credential, str) or credential.startswith(_API_KEY_PREFIX):
+            return {'email_recorded': None}
+
+        try:
+            writer = self
+            if isinstance(id_token, str) and id_token:
+                writer = APIClient(self.base_url, self.profile_manager, bearer_token=id_token)
+            response = writer.post(endpoint, include_auth=True)
+        except Exception as e:
+            return {'email_recorded': None, 'profile_record_error': str(e)}
+        return {'email_recorded': _login_profile_email(response) is not None}
     
     def get_secure_config(self) -> Dict[str, Any]:
         """

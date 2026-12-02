@@ -479,6 +479,13 @@ export interface ConfigPublic {
         // useS3TransferAcceleration rules: validateS3TransferAcceleration() (booleans only; the VPC-endpoint rule applies only when
         // the created or auxiliary bucket is accelerated); ACCELERATE_ALLOWS_IP_RANGE_RESTRICTION in config.ts and ConfigBuilder
         // validation.ts decides IP ranges together; docs deployment/s3-transfer-acceleration.md
+        // assetLayout / autoCreateAssets / autoCreateDatabases on the created bucket and each external entry (#1979):
+        // validateAssetLayouts() (ConfigBuilder rules assetbucket-layout-value, assetbucket-auto-create-databases-layout);
+        // an unset assetLayout stays unset and assetLayoutOf() resolves it per registration to {databaseId}/{assetId}
+        // (layoutExplicit false), so derived.ts mirrors nothing; the populator writes it only on a row it creates,
+        // refuses a new default-layout row on a prefix that holds objects (ListObjectVersions MaxKeys 1) and holds
+        // s3:ListBucketVersions on the registered bucket ARNs only (listBucketVersionsStatements(), s3:prefix conditions
+        // except for a root registration); output AssetBucketLayoutWarnings
         // externalAssetBuckets (bucketArn, baseAssetsPrefix, defaultSyncDatabaseId,
         // optional bucketAccountId/bucketRegion/bucketKmsKeyArn; bucketArn must be exactly
         // arn:<partition>:s3:::<name> with no * or ?, key prefix or path, and a 3-63 character legacy-charset name the CDK

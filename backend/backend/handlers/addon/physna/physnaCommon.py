@@ -924,7 +924,7 @@ def delete_folder_if_empty(
 from boto3.dynamodb.conditions import Key
 from common.resourceNames import get_table_name, ResourceKeys
 from common.s3 import region_routing_s3_client, bucket_region_fields
-from common.assetLocations import normalize_base_prefix
+from common.assetLocations import layout_fields, normalize_base_prefix
 
 _dynamodb = boto3.resource("dynamodb", config=_retry_config)
 _s3_client = region_routing_s3_client()
@@ -1063,5 +1063,6 @@ def get_bucket_details(bucket_id: str) -> Optional[Dict[str, Any]]:
         "bucketId": bucket_id,
         "bucketName": bucket.get("bucketName"),
         "baseAssetsPrefix": base_prefix,
+        **layout_fields(bucket),
         **bucket_region_fields(bucket),
     }

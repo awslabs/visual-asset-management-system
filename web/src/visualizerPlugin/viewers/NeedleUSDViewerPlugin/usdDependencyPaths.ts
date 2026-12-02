@@ -10,6 +10,11 @@
  * A .usdz file is a zip package: the layers, textures and other files it references are stored inside
  * it, and the USD runtime reads them from the package. A reference whose path names a package entry
  * is therefore never a separate file of the asset.
+ *
+ * The runtime resolves every other reference in its in-memory file system, where the viewer stores the
+ * asset's files at their paths in the asset (`assetTreeDirectory`), and the viewer resolves a reference
+ * the same way (`runtimeReferencePath`). A reference that lands outside the asset's tree leaves the
+ * asset and is not requested (`pathInAssetTree`).
  */
 
 const EOCD_SIGNATURE = 0x06054b50;
@@ -80,6 +85,38 @@ export const listZipEntryNames = (content: ArrayBuffer): Set<string> | null => {
     }
     return names;
 };
+
+/**
+ * The viewer's file system holds the asset of primary file `index` under its own directory, each file at
+ * its path in the asset: `/file_0/scene/main.usda` for the asset's `/scene/main.usda` (#2141).
+ */
+export const assetTreeDirectory = (index: number): string => `/file_${index}`;
+
+/**
+ * The file-system path the USD runtime opens for `reference`, written in the layer at `layerPath` (a
+ * path in the viewer's file system): resolved against the layer's folder as a POSIX path is, where a
+ * ".." at "/" stays at "/". An absolute reference is resolved on its own.
+ */
+export const runtimeReferencePath = (layerPath: string, reference: string): string => {
+    const cleaned = reference.replace(/@/g, "").trim();
+    const base = cleaned.startsWith("/") ? [] : layerPath.split("/").slice(0, -1);
+    const parts: string[] = [];
+    for (const segment of [...base, ...cleaned.split("/")]) {
+        if (!segment || segment === ".") continue;
+        if (segment === "..") parts.pop();
+        else parts.push(segment);
+    }
+    return `/${parts.join("/")}`;
+};
+
+/**
+ * The path in the asset of `fsPath`, a file-system path, when it lies inside the asset's tree at
+ * `treeDirectory`; null when it lies outside the tree, that is outside the asset.
+ */
+export const pathInAssetTree = (fsPath: string, treeDirectory: string): string | null =>
+    fsPath.startsWith(`${treeDirectory}/`) && fsPath.length > treeDirectory.length + 1
+        ? fsPath.slice(treeDirectory.length + 1)
+        : null;
 
 /**
  * Whether a dependency path, resolved against the asset root, can name a file of the asset.
