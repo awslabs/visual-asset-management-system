@@ -258,6 +258,20 @@ export class VideoSopBomCodeBuildConstruct extends Construct {
             true
         );
 
+        // Neither function runs in the VPC, but while the deployment has one, LambdaVpcEniPermissionsAspect
+        // attaches AWSLambdaVPCAccessExecutionRole to the role of every Lambda function, so each IAM4 entry
+        // below names that policy beside the basic execution policy.
+        const vpcAccessSuppression = {
+            id: "AwsSolutions-IAM4",
+            reason:
+                "While the deployment has a VPC, every Lambda role carries AWSLambdaVPCAccessExecutionRole " +
+                "so Lambda can manage the function's network interfaces; an inline Deny keeps those calls " +
+                "from the function's code.",
+            appliesTo: [
+                "Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole",
+            ],
+        };
+
         NagSuppressions.addResourceSuppressions(
             triggerProvider,
             [
@@ -268,6 +282,7 @@ export class VideoSopBomCodeBuildConstruct extends Construct {
                         "Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
                     ],
                 },
+                vpcAccessSuppression,
                 {
                     id: "AwsSolutions-IAM5",
                     reason: "Custom resource provider framework invokes the trigger function through its version qualifiers, which reaches no other function. This is CDK-managed infrastructure.",
@@ -291,6 +306,7 @@ export class VideoSopBomCodeBuildConstruct extends Construct {
                         "Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
                     ],
                 },
+                vpcAccessSuppression,
                 {
                     id: "AwsSolutions-IAM5",
                     reason: "Build trigger Lambda role grants are scoped to the project ARN and to this function's own version qualifiers.",
