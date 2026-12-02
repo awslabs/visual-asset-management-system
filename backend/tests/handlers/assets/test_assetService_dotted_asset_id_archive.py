@@ -150,6 +150,32 @@ class TestArchiveAndUnarchiveOfATwoDotAsset:
             m.unarchive_asset("db1", "..vp2089", MagicMock(reason=None, unarchiveFiles=True), {"tokens": ["u1"]})
             assert _latest_delete_markers(client, "previews/") == []
 
+    @pytest.mark.parametrize("asset_id,location", TWO_DOT_ASSETS, ids=["leading-dots", "inner-dots"])
+    def test_permanent_delete_removes_the_files_records_and_auxiliary_data(self, asset_id, location, monkeypatch):
+        m = _load()
+        real_delete_auxiliary_files = m.delete_assetAuxiliary_files
+        with mock_aws():
+            client = _versioned_bucket()
+            aux_key = f"db1/{location.strip('/')}/model.glb/thumb.png"
+            client.put_object(Bucket=BUCKET, Key=aux_key, Body=b"x")
+            client.put_object(Bucket=BUCKET, Key="db1/neighbour/keep.png", Body=b"x")
+            _, asset_table = _wire_routes(m, monkeypatch, _asset(aid=asset_id, assetLocation={"Key": location}), client)
+            _wire_permanent_delete(m, monkeypatch)
+            monkeypatch.setattr(m, "delete_assetAuxiliary_files", real_delete_auxiliary_files)
+            monkeypatch.setattr(m, "s3_assetAuxiliary_bucket", BUCKET)
+
+            deleted = m.delete_asset_permanent("db1", asset_id, MagicMock(confirmPermanentDelete=True),
+                                               {"tokens": ["u1"]})
+
+            assert deleted.success and deleted.operation == "delete"
+            assert [call.args[1] for call in m.delete_s3_prefix_all_versions.call_args_list] == [location]
+            assert {call.kwargs["Key"]["databaseId"] for call in asset_table.delete_item.call_args_list} == {
+                "db1", "db1#deleted"}
+            assert {call.kwargs["Key"]["assetId"] for call in asset_table.delete_item.call_args_list} == {asset_id}
+            remaining = client.list_object_versions(Bucket=BUCKET, Prefix="db1/")
+            assert [v["Key"] for v in remaining.get("Versions", [])] == ["db1/neighbour/keep.png"]
+            assert remaining.get("DeleteMarkers", []) == []
+
     def test_the_auxiliary_files_are_deleted(self, monkeypatch):
         m = _load()
         with mock_aws():
