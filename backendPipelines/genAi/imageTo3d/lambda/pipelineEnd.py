@@ -42,6 +42,31 @@ BATCH_JOB_QUEUES = [queue for queue in os.environ.get("BATCH_JOB_QUEUES", "").sp
 LIVE_BATCH_JOB_STATUSES = frozenset({"SUBMITTED", "PENDING", "RUNNABLE", "STARTING", "RUNNING"})
 
 
+# Step Functions caps a task failure's cause at 256 characters.
+CAUSE_MAX_CHARS = 256
+DEFAULT_CAUSE = "See AWS cloudwatch logs for error cause."
+
+
+def failure_cause(error):
+    """The cause reported on the outer token for the error the state machine recorded.
+
+    A task token failure carries the reporter's own sentence and is passed through; a Lambda function
+    error carries a JSON document (the message and a stack trace), whose ``errorMessage`` is the sentence
+    worth showing. Bounded to the Step Functions limit. The same helper is in the CAD STEP agent's
+    pipelineEnd.py (a Lambda asset cannot import across pipelines; a test pins the copies together).
+    """
+    cause = error.get("Cause") if isinstance(error, dict) else None
+    if isinstance(cause, str) and cause.strip():
+        try:
+            parsed = json.loads(cause)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict) and parsed.get("errorMessage"):
+            cause = str(parsed["errorMessage"])
+        return cause.strip()[:CAUSE_MAX_CHARS]
+    return DEFAULT_CAUSE
+
+
 def end_batch_job_after_state_timeout(error, job_name):
     """Terminate the run's Batch job when ``error`` is the Batch state's own timeout.
 
@@ -88,13 +113,13 @@ def lambda_handler(event, context):
         error_info = error if isinstance(error, dict) else {"Error": "PipelineFailure", "Cause": str(error)}
         logger.error("Pipeline Failure")
         logger.error(error)
-        cause = error_info.get("Cause", "See AWS CloudWatch logs for error cause.")
+        cause = failure_cause(error_info)
         if error_info.get("Error") == STATE_TIMEOUT_ERROR:
             cause = STATE_TIMEOUT_CAUSE
         sfn.send_task_failure(
             taskToken=externalSfnTaskToken,
             error=str(error_info.get("Error", "PipelineFailure"))[:256],
-            cause=str(cause)[:32000],
+            cause=cause,
         )
     else:
         logger.info("Pipeline Success")

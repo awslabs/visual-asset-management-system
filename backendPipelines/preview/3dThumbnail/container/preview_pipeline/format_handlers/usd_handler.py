@@ -127,7 +127,7 @@ def load(file_path: str, asset_root: str = None, report: dict = None) -> pv.Poly
 
     stage = Usd.Stage.Open(file_path)
     if stage is None:
-        raise ValueError(f"Failed to open USD stage: {file_path}")
+        raise ValueError(f"Failed to open USD stage: {os.path.basename(str(file_path))}")
 
     time = _read_time(stage)
     xform_cache = UsdGeom.XformCache(time)

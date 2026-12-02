@@ -475,6 +475,37 @@ def test_a_crs_mismatch_raises_a_catchable_exception(monkeypatch, tmp_path):
     )
 
 
+def test_the_rejection_message_names_the_file_not_its_container_path(monkeypatch, tmp_path):
+    """#1779: the rejection reaches the user, and the path is a scratch location inside the container."""
+    scratch = tmp_path / "coord_xform_abc123" / "input" / "cloud.laz"
+    mismatch = _mismatch()
+    mismatch.file_path = scratch
+    harness = _Harness(scan_layout=[1])
+    harness.install(monkeypatch, validation_results=[mismatch])
+
+    with pytest.raises(Exception) as rejected:
+        pipeline.run_pipeline(_config(tmp_path, on_mismatch=OnMismatch.ERROR), [scratch])
+
+    message = str(rejected.value)
+    assert "cloud.laz" in message
+    assert str(tmp_path) not in message and "coord_xform_abc123" not in message
+
+
+def test_a_file_that_fails_is_reported_by_name_not_by_container_path(monkeypatch, tmp_path):
+    harness = _Harness(scan_layout=[1])
+    harness.install(monkeypatch)
+
+    def boom(path):
+        raise ValueError("unreadable header")
+
+    monkeypatch.setattr(pipeline, "discover_scan_dataset", boom)
+    scratch = tmp_path / "coord_xform_abc123" / "input" / "cloud.laz"
+
+    report = pipeline.run_pipeline(_config(tmp_path), [scratch])
+
+    assert report.errors == ["cloud.laz: ValueError: unreadable header"]
+
+
 def test_the_rejection_happens_before_any_point_is_read(monkeypatch, tmp_path):
     """The rejection is worth nothing if the container has already paid for the transform."""
     harness = _Harness(scan_layout=[5])
