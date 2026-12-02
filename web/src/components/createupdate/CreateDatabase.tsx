@@ -351,7 +351,6 @@ export default function CreateDatabase({
                     const items: BucketOption[] = bucketsData.Items;
                     setBuckets(items);
                     setBucketsLoaded(true);
-                    console.log("Loaded buckets:", items);
 
                     // Show the bucket the database already uses as selected.
                     const current = items.find(
@@ -374,7 +373,6 @@ export default function CreateDatabase({
                             ...prevState,
                             defaultBucketId: bucket.bucketId,
                         }));
-                        console.log("Auto-selected the only available bucket:", bucket.bucketId);
                     }
                 } else {
                     console.error("Failed to fetch buckets or no buckets found:", bucketsData);
