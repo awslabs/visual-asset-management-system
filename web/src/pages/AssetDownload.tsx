@@ -168,7 +168,7 @@ const downloadSingleFile = async (
                 const response = await downloadAsset({
                     databaseId,
                     assetId,
-                    key: file.keyPrefix,
+                    key: file.relativePath,
                     versionId: file.versionId || "",
                     assetVersionId: assetVersionId as any,
                     downloadType: "assetFile",
@@ -336,7 +336,7 @@ const downloadFilesInParallel = async (
         urlByKey = await generateBulkDownloadUrlMap(
             databaseId,
             assetId,
-            toWrite.map((f) => f.keyPrefix),
+            toWrite.map((f) => f.relativePath),
             assetVersionId
         );
     }
@@ -353,7 +353,7 @@ const downloadFilesInParallel = async (
                 flattenHierarchy,
                 assetVersionId,
                 3,
-                urlByKey.get(file.keyPrefix)
+                urlByKey.get(file.relativePath)
             )
         )
     );

@@ -269,7 +269,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                 const [success, fileInfo] = await fetchFileInfo({
                     databaseId,
                     assetId,
-                    fileKey: selectedItem.keyPrefix,
+                    fileKey: selectedItem.relativePath,
                     includeVersions: false,
                     showArchived: assetArchived,
                 });
@@ -425,7 +425,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                 .map(
                     (item): FileInfo => ({
                         filename: item.name,
-                        key: item.keyPrefix,
+                        key: item.relativePath,
                         isDirectory: false,
                         versionId: item.versionId,
                         size: item.size,
@@ -443,7 +443,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                 const files = [
                     {
                         filename: selectedItem.name,
-                        key: selectedItem.keyPrefix,
+                        key: selectedItem.relativePath,
                         isDirectory: false,
                         versionId: selectedItem.versionId,
                         size: selectedItem.size,
@@ -517,7 +517,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                 assetVersionId: state.assetVersionId,
                 files: viewableFiles.map((file) => ({
                     filename: file.name,
-                    key: file.keyPrefix,
+                    key: file.relativePath,
                     isDirectory: false,
                     versionId: state.assetVersionId ? undefined : file.versionId,
                     assetVersionId: state.assetVersionId,
@@ -844,7 +844,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                 const canCompare = areFilesComparableTogether(
                                     selectedItems.map((i: any) => ({
                                         filename: i.name,
-                                        key: i.keyPrefix,
+                                        key: i.relativePath,
                                         assetId: assetId || undefined,
                                         databaseId: databaseId || undefined,
                                     }))
@@ -912,7 +912,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
         const result = await downloadFile(
             state.assetId,
             state.databaseId,
-            selectedItem.keyPrefix,
+            selectedItem.relativePath,
             selectedItem.versionId || "",
             state.assetVersionId
         );
@@ -957,7 +957,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
         navigate(url, {
             state: {
                 filename: selectedItem.name,
-                key: selectedItem.keyPrefix,
+                key: selectedItem.relativePath,
                 isDirectory: isFolder,
                 size: selectedItem.size,
                 dateCreatedCurrentVersion: selectedItem.dateCreatedCurrentVersion,
@@ -1195,7 +1195,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                     onDismiss={() => setShowFilePreviewModal(false)}
                     assetId={assetId || ""}
                     databaseId={databaseId || ""}
-                    previewKey={selectedItem?.previewFile || selectedItem?.keyPrefix}
+                    previewKey={selectedItem?.previewFile || selectedItem?.relativePath}
                     isFilePreview={true}
                     preloadedUrl={preloadedFileUrl}
                 />
@@ -1207,7 +1207,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                         onDismiss={() => setShowFileVersionsModal(false)}
                         databaseId={databaseId!}
                         assetId={assetId!}
-                        filePath={selectedItem.keyPrefix}
+                        filePath={selectedItem.relativePath}
                         linkFilePath={selectedItem.relativePath}
                         fileName={selectedItem.name}
                         currentVersionId={selectedItem.versionId}
@@ -1809,7 +1809,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                                     <FilePreviewThumbnail
                                                         assetId={assetId || ""}
                                                         databaseId={databaseId || ""}
-                                                        fileKey={selectedItem.keyPrefix}
+                                                        fileKey={selectedItem.relativePath}
                                                         assetVersionId={state.assetVersionId}
                                                         onOpenFullPreview={(url) => {
                                                             setPreloadedFileUrl(url);
@@ -1845,7 +1845,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                 }`}
                                 databaseId={databaseId!}
                                 assetId={assetId!}
-                                prefix={selectedItem.keyPrefix}
+                                prefix={selectedItem.relativePath}
                                 showHeader={false}
                                 className="file-details-metadata"
                                 assetVersionId={state.assetVersionId}

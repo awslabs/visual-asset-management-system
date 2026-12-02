@@ -699,10 +699,14 @@ function ViewFileForAsset() {
                         ? fileInfo.versions[0].lastModified
                         : undefined);
 
+                // The page names the file by its path in the asset, as the File Manager does: the
+                // API reads it inside the asset whatever the asset's location key holds
+                const filePathInAsset: string = fileInfo.relativePath || fileInfo.key;
+
                 // Create file info object with correct field mappings
                 const loadedFile: FileInfo = {
                     filename: filename,
-                    key: fileInfo.key,
+                    key: filePathInAsset,
                     isDirectory: fileInfo.isFolder || false,
                     versionId: versionToUse,
                     size: fileInfo.size,
@@ -717,7 +721,7 @@ function ViewFileForAsset() {
                     : undefined;
                 setLoadedLatest(
                     latestEntry?.versionId
-                        ? { key: fileInfo.key, versionId: latestEntry.versionId }
+                        ? { key: filePathInAsset, versionId: latestEntry.versionId }
                         : null
                 );
 
