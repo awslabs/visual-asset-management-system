@@ -538,7 +538,7 @@ cannot see and a suite importing everything never reaches.
 -   **Each family has its own reindexer when its rows are not derivable from metadata.**
     `crReindexer` re-writes DynamoDB rows so stream consumers re-process them, which is
     enough for OpenSearch documents; a vector row is the output of a Bedrock run, so
-    `vectorReindexer` enqueues one system-workflow launch per latest live file version.
+    `vectorReindexer` enqueues one system-workflow launch per latest live file version. With `skipIndexed` (`enqueue` only, vector search on) it leaves out a file whose current S3 version already has a whole-file vector item written by the deployment's embedding model (`DynamoDbVectorStore.item_exists_for_model`; one HEAD and one keys-only read per file, a failed check enqueues the file), and reports `skipped` (#2165).
     Both are invoked directly or as a CDK custom resource on deploy
     (`app.openSearch.reindexOnCdkDeploy` / `app.vectorSearch.reindexOnCdkDeploy`).
     `vectorReindexer` and `systemWorkflowLauncher` are also deployed with vector search off

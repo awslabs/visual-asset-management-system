@@ -196,6 +196,7 @@ class VectorStore(Protocol):
     def set_latest_for_file_version(self, pk: str, key_path: str, version_id: str) -> int: ...
     def file_has_items(self, pk: str, key_path: str) -> bool: ...
     def item_exists(self, pk: str, sort_key: str) -> bool: ...
+    def item_exists_for_model(self, pk: str, sort_key: str, model_id: str) -> bool: ...
     def delete_file(
         self, pk: str, key_path: str, *, start_key: Optional[dict] = None,
         time_remaining_fn: Optional[Callable[[], int]] = None, min_remaining_ms: int = 60_000,
@@ -511,6 +512,17 @@ class DynamoDbVectorStore:
         full key (the same Query permission the per-file rules use), so a write that just landed is seen."""
         kwargs = self._query_kwargs(
             "#pk = :pk AND #sk = :sk", {":pk": {"S": pk}, ":sk": {"S": sort_key}}, _KEY_PROJECTION)
+        kwargs["ConsistentRead"] = True
+        return bool(self._client.query(**kwargs).get("Items"))
+
+    def item_exists_for_model(self, pk: str, sort_key: str, model_id: str) -> bool:
+        """Whether the one item at ``(pk, sort_key)`` exists AND was embedded by ``model_id``: a strongly
+        consistent keys-only Query on the full key with an equality filter on ``embeddingModelId``. A
+        vector written by another model is not a match, so a deployment whose embedding model changed
+        still re-analyzes its files (#2165)."""
+        kwargs = self._query_kwargs(
+            "#pk = :pk AND #sk = :sk", {":pk": {"S": pk}, ":sk": {"S": sort_key}, ":m": {"S": model_id}},
+            _KEY_PROJECTION, filter_expression="embeddingModelId = :m")
         kwargs["ConsistentRead"] = True
         return bool(self._client.query(**kwargs).get("Items"))
 
