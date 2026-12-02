@@ -148,6 +148,8 @@ infra/
     pipelines/batchLogRegistrationEnvGpu.test.ts  # Same for splatToolbox, cosmos x4 (the COSMOS_BATCH_STATE_NAME
                                  # env value is the joined name), gr00t, isaacLabTraining,
                                  # imageTo3d (one job definition per enabled model)
+    pipelines/gpuBatchWorkFolderPerJob.test.ts  # GPU Batch construct: /tmp is a volume of the job's own
+                                 # (no host path), no start-up script prepares a shared folder
     pipelines/containerLogRegistrationEnvEcs.test.ts  # Same for rapidPipeline, modelOps
                                  # (/aws/vendedlogs/Pipelines/* container group)
     pipelines/ecsTimeoutHeadroom.test.ts  # RapidPipeline (ECS) timeout chain: Lambda steps + Fargate task

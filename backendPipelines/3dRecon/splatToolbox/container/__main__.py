@@ -109,6 +109,37 @@ def stage_baked_models(model_path: str, baked_dir: str = BAKED_MODEL_DIR) -> lis
     return staged
 
 
+# Where this launch sequence and `main.py` put the job's input, models and outputs. The job definition
+# mounts a volume of the job's own here (`enableWorkspaceVolume` in `batch-gpu-pipeline.ts`), so a
+# job never starts with another job's files.
+WORK_FOLDER = '/tmp'
+
+
+def remove_job_files(work_folder: str, entries_at_start) -> list:
+    """Delete what the job added to its work folder, by top-level name; the names removed.
+
+    The ECS agent deletes the job's volume only once it cleans up the stopped job, by default three
+    hours later, so a job that leaves its inputs and outputs behind takes that disk from the next job
+    on the instance. Only entries absent when the job started are removed, so nothing the job did not
+    create is touched.
+    """
+    # shortcut: a job stopped by a timeout, a cancel or the out-of-memory killer never gets here, so
+    # its folder waits for the ECS agent's cleanup; shorten ECS_ENGINE_TASK_CLEANUP_WAIT_DURATION on
+    # the instances if back-to-back large captures ever run out of disk after such a stop.
+    removed = []
+    for name in sorted(set(os.listdir(work_folder)) - set(entries_at_start)):
+        path = os.path.join(work_folder, name)
+        try:
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path)
+            else:
+                os.remove(path)
+            removed.append(name)
+        except OSError as error:
+            print(f"Could not remove {path} from the work folder: {error}")
+    return removed
+
+
 METADATA_SCHEMA_VERSION_GROUPED = 2
 
 
@@ -145,8 +176,8 @@ def resolve_asset_metadata(metadata_obj: dict) -> dict:
 
 # Ceilings on what a single input archive may extract to. The Batch instance this container runs on has
 # one 200 GiB gp3 root volume, and the container's `/tmp` — where `main.py` unpacks every archive — is a
-# bind mount of a directory on that volume, shared with the operating system, the container image, the
-# models and the run's own outputs. The byte ceiling is therefore the volume itself: an archive that
+# volume of the job's own on that root volume, which it shares with the operating system, the container
+# image and the run's own outputs. The byte ceiling is therefore the volume itself: an archive that
 # expands past it cannot fit whatever this code does, so the ceiling refuses no input that could have
 # finished, while a ceiling above the volume would bound nothing. Splat and photogrammetry inputs are
 # image sets and videos in the tens to hundreds of gigabytes and are admitted up to what the volume
@@ -787,5 +818,17 @@ def main():
         sys.exit(1)
 
 
+def run(work_folder: str = WORK_FOLDER):
+    """Run the job, then delete what it added to its work folder, whether it succeeded or not."""
+    entries_at_start = os.listdir(work_folder)
+    print(f"Work folder {work_folder} at job start: {len(entries_at_start)} entries "
+          f"{sorted(entries_at_start)[:20]}")
+    try:
+        main()
+    finally:
+        removed = remove_job_files(work_folder, entries_at_start)
+        print(f"Removed {len(removed)} entries this job added to {work_folder}")
+
+
 if __name__ == "__main__":
-    main()
+    run()
