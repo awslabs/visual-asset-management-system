@@ -16429,9 +16429,9 @@ components:
                 s3VersionId:
                     type: string
                     description: "Output rows only, when known: the version of the pipeline's staging copy of the file, not of the asset file."
-                assetVersionId:
+                assetFileVersionId:
                     type: string
-                    description: "Output rows only: the S3 version of the asset file the output became, recorded when the write-back landed it. Absent when it was not known (rows recorded before this field existed, an unversioned bucket)."
+                    description: "Output rows only: the S3 version of the asset file the output became. The write-back records it when the file lands; for a row that has none (recorded before 2.7.0, or when the write-back did not learn it) it is read from the file version history when a matching record exists. Absent otherwise."
                 ingestionStatus:
                     type: string
                     description: "Output rows only: 'SUCCEEDED' for a file over 1 GiB the large object copy engine copied into the asset. Absent on every other row."
