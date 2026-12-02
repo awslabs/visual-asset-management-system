@@ -235,7 +235,7 @@ describe("FileDetailsPanel names a file by its path in the asset", () => {
 
         await userEvent.click(await screen.findByRole("button", { name: "View File" }));
 
-        const state = JSON.parse((await screen.findByTestId("file-page-state")).textContent!);
+        const state = JSON.parse((await screen.findByTestId("file-page-state")).textContent ?? "");
         expect(state.key).toBe(PATH);
         expect(JSON.stringify(state)).not.toContain(FULL_KEY);
     });

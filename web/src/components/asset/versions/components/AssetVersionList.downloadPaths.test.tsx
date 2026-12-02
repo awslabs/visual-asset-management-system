@@ -119,7 +119,7 @@ describe("downloading an asset version", () => {
         await waitFor(() => expect(confirm[confirm.length - 1]).toBeEnabled());
         fireEvent.click(confirm[confirm.length - 1]);
 
-        const state = JSON.parse((await screen.findByTestId("download-state")).textContent!);
+        const state = JSON.parse((await screen.findByTestId("download-state")).textContent ?? "");
         const files = state.fileTree.subTree;
         expect(files.map((f: any) => f.relativePath)).toEqual(["/sub/a.glb", "/b.glb", "//c.glb"]);
         expect(files.map((f: any) => f.keyPrefix)).toEqual(["/sub/a.glb", "/b.glb", "//c.glb"]);
