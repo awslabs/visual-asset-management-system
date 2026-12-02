@@ -40,6 +40,23 @@ export interface S3AssetBucketRecord {
     // name (a literal, for ARNs in other stacks) and its URL (written onto the registration row).
     syncCreatedQueueName?: string;
     syncCreatedQueueUrl?: string;
+    // The folder layout a new registration row gets (#1979), and whether the entry set it. The table
+    // populator writes it only on a row it creates; a stored row keeps its own layout.
+    assetLayout: string;
+    layoutExplicit: boolean;
+    // Bucket sync's direct-write settings, written on every deployment.
+    autoCreateAssets: boolean;
+    autoCreateDatabases: boolean;
+    // The bucket this deployment creates (app.assetBuckets), not an app.assetBuckets.externalAssetBuckets
+    // entry. The table populator names the setting to change from it in a refusal.
+    createdBucket?: boolean;
+}
+
+/** The layout settings of one asset bucket entry (the created bucket's or an external entry's). */
+export interface S3AssetBucketLayoutSettings {
+    assetLayout?: string | null;
+    autoCreateAssets?: boolean;
+    autoCreateDatabases?: boolean;
 }
 
 // Global array to store bucket records
@@ -55,8 +72,10 @@ export function addS3AssetBucket(
     isDefault?: boolean,
     region?: string,
     isAccelerated?: boolean,
-    tagSyncedObjects?: boolean
+    tagSyncedObjects?: boolean,
+    layoutSettings?: S3AssetBucketLayoutSettings
 ): S3AssetBucketRecord {
+    const layout = Config.assetLayoutOf(layoutSettings);
     const record: S3AssetBucketRecord = {
         bucket,
         prefix,
@@ -70,6 +89,11 @@ export function addS3AssetBucket(
         isAccelerated: !!isAccelerated,
         // Missing means true.
         tagSyncedObjects: tagSyncedObjects !== false,
+        assetLayout: layout.layout,
+        layoutExplicit: layout.explicit,
+        // Missing means true and false.
+        autoCreateAssets: layoutSettings?.autoCreateAssets !== false,
+        autoCreateDatabases: layoutSettings?.autoCreateDatabases === true,
     };
     s3AssetBucketRecords.push(record);
     return record;

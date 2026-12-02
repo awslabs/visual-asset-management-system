@@ -40,7 +40,10 @@ changes, update the corresponding files here:
    `getConfig()` → add/adjust the corresponding `Rule` in `validation.ts`. Each
    rule section names the `getConfig()` block it mirrors by quoting that block's
    leading comment or error-message text; search `config.ts` for the quoted
-   string when diffing the two.
+   string when diffing the two. Where the `getConfig()` message names the
+   entry it refuses (`app.assetBuckets.externalAssetBuckets[1]`), give the rule
+   a `describe(config)` that builds the same text; `evaluateRules()` puts it in
+   `message`, and the static `message` stays the fallback.
 4. **New/changed/removed auto-mutation** in `getConfig()` — an assignment that
    rewrites the operator's config rather than rejecting it → mirror it in
    `derived.ts`, or in the add-on's module under `addon/` for an add-on block.

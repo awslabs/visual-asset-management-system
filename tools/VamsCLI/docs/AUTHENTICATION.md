@@ -23,7 +23,7 @@ VamsCLI uses AWS Cognito User Pools for secure authentication with the following
 2. **SRP Authentication**: Secure Remote Password protocol for secure login
 3. **Challenge Handling**: Automatic handling of MFA and password challenges
 4. **Token Management**: Secure storage and automatic refresh of tokens
-5. **Profile Integration**: Calls `/auth/loginProfile/{userId}` to refresh user profile
+5. **Profile Integration**: Calls `GET /auth/loginProfile/{userId}` to validate the sign-in; when the stored profile has no email, sends the web application's `POST` (no body, with the ID token) so the API records the email the token carries
 
 ### Supported Features
 
@@ -242,7 +242,7 @@ There is no global `--token-override` option: the root `vamscli` group accepts o
 
 -   **Direct Usage**: Tokens are used directly in API requests without modification
 -   **Expiration Tracking**: Optional expiration time tracking with warnings
--   **Profile Integration**: Calls `/auth/loginProfile/{userId}` to validate token and refresh profile
+-   **Profile Integration**: Calls `GET /auth/loginProfile/{userId}` to validate the token; when the stored profile has no email, sends `POST /auth/loginProfile/{userId}` (no body) with the token so the API records the email it carries. A VAMS API key only reads the profile
 -   **No Refresh**: Override tokens cannot be automatically refreshed
 -   **Secure Storage**: Tokens stored securely when using persistent mode
 
