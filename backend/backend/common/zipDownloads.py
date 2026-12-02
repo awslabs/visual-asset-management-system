@@ -52,7 +52,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Callable, Optional, Tuple
 
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 
 from common.s3MetadataKeys import VAMS_COPY_UPLOAD_TOKEN_METADATA_KEY, is_own_upload_object
 from common.s3PathPatterns import AUXILIARY_PREPARED_DOWNLOADS_PREFIX
@@ -818,9 +818,14 @@ def _require_asset_prefix(prefix: str) -> None:
         raise ValueError("cleanup is limited to one asset's zip downloads")
 
 
-def _missing_bucket(error: ClientError) -> bool:
+# What an AWS call of the permanent delete's cleanup can raise: an answer (ClientError), or no answer
+# after the SDK's own retries (BotoCoreError: an endpoint connection error, a read timeout).
+_AWS_CALL_ERRORS = (ClientError, BotoCoreError)
+
+
+def _missing_bucket(error: Exception) -> bool:
     """A bucket that does not exist holds nothing to delete."""
-    return error.response.get("Error", {}).get("Code") == "NoSuchBucket"
+    return isinstance(error, ClientError) and error.response.get("Error", {}).get("Code") == "NoSuchBucket"
 
 
 def _asset_job_rows(table, database_id: str, asset_id: str) -> list:
@@ -855,11 +860,11 @@ def _abort_asset_uploads(s3_client, bucket: str, prefix: str, logger=None) -> Tu
                         logger.warning("A multipart upload of a deleted asset's zip download is still listed "
                                        f"after {ABORT_SWEEP_ATTEMPTS} aborts; its delayed sweep aborts it again")
                     aborted += 1
-                except ClientError as e:
+                except _AWS_CALL_ERRORS as e:
                     complete = False
                     if logger:
                         logger.warning(f"Could not abort a multipart upload of a deleted asset's zip download: {e}")
-    except ClientError as e:
+    except _AWS_CALL_ERRORS as e:
         if not _missing_bucket(e):
             complete = False
             if logger:
@@ -886,7 +891,7 @@ def _delete_asset_versions(s3_client, bucket: str, prefix: str, logger=None) -> 
                     if logger:
                         logger.warning(f"Amazon S3 kept {len(errors)} object version(s) of a deleted asset's "
                                        f"zip downloads ({errors[0].get('Code')})")
-    except ClientError as e:
+    except _AWS_CALL_ERRORS as e:
         if not _missing_bucket(e):
             complete = False
             if logger:
@@ -906,7 +911,8 @@ def delete_asset_downloads(table, s3_client, bucket: str, database_id: str, asse
     so it records nothing and deletes an archive whose Complete it had in flight. An archive that lands
     before the listing below is deleted by it. Every object under the prefix goes, whether or not a row
     names it. Each job that had not SUCCEEDED gets its delayed sweep from a consistent read taken before
-    its row went (its archive key and recorded upload ids), as every stopper of a job does.
+    its row went (its archive key and recorded upload ids), as every stopper of a job does. The sweeps of
+    the rows removed start whatever the steps after them raise: a retry finds no row to start them from.
 
     Raises AssetDownloadsDeleteIncomplete when the index cannot be read (nothing is removed then), or
     when a row, an upload or an object could not be removed (the rest is removed): a retry finishes it.
@@ -915,30 +921,32 @@ def delete_asset_downloads(table, s3_client, bucket: str, database_id: str, asse
     _require_asset_prefix(prefix)
     try:
         rows = _asset_job_rows(table, database_id, asset_id)
-    except ClientError as e:
+    except _AWS_CALL_ERRORS as e:
         raise AssetDownloadsDeleteIncomplete("the zip download jobs of the asset could not be read") from e
 
     removed, rows_complete, unfinished = 0, True, []
-    for row in rows:
-        key = row_key(row["userId"], row["requestId"])
-        try:
-            snapshot = row
-            if row.get("status") != STATUS_SUCCEEDED:
-                snapshot = table.get_item(Key=key, ConsistentRead=True).get("Item") or row
-            table.delete_item(Key=key)
-        except ClientError as e:
-            rows_complete = False
-            if logger:
-                logger.warning(f"Could not delete a zip download job of a deleted asset: {e}")
-            continue
-        removed += 1
-        if snapshot.get("status") != STATUS_SUCCEEDED:
-            unfinished.append(snapshot)
+    try:
+        for row in rows:
+            key = row_key(row["userId"], row["requestId"])
+            try:
+                snapshot = row
+                if row.get("status") != STATUS_SUCCEEDED:
+                    snapshot = table.get_item(Key=key, ConsistentRead=True).get("Item") or row
+                table.delete_item(Key=key)
+            except _AWS_CALL_ERRORS as e:
+                rows_complete = False
+                if logger:
+                    logger.warning(f"Could not delete a zip download job of a deleted asset: {e}")
+                continue
+            removed += 1
+            if snapshot.get("status") != STATUS_SUCCEEDED:
+                unfinished.append(snapshot)
 
-    aborted, uploads_complete = _abort_asset_uploads(s3_client, bucket, prefix, logger)
-    deleted, objects_complete = _delete_asset_versions(s3_client, bucket, prefix, logger)
-    for snapshot in unfinished:
-        schedule_delayed_sweep(snapshot, logger)
+        aborted, uploads_complete = _abort_asset_uploads(s3_client, bucket, prefix, logger)
+        deleted, objects_complete = _delete_asset_versions(s3_client, bucket, prefix, logger)
+    finally:
+        for snapshot in unfinished:
+            schedule_delayed_sweep(snapshot, logger)
 
     if not (rows_complete and uploads_complete and objects_complete):
         raise AssetDownloadsDeleteIncomplete("the zip downloads of the asset could not all be removed")

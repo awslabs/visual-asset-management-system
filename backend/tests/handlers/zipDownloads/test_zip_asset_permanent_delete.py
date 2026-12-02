@@ -26,7 +26,7 @@ from unittest.mock import MagicMock
 import boto3
 import pytest
 from boto3.dynamodb.conditions import Key
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, EndpointConnectionError
 from moto import mock_aws
 
 from backend.tests.pagingStub import Pager
@@ -67,13 +67,20 @@ class RecordingSfn:
         return {"executionArn": stateMachineArn + ":" + name}
 
 
+def _transport_error(service):
+    """What botocore raises when a request never gets an answer (after its own retries)."""
+    return EndpointConnectionError(endpoint_url="https://" + service + ".us-east-1.amazonaws.com")
+
+
 class FaultyTable:
-    """The moto job table with chosen faults: a refused index query, or refused row deletes."""
+    """The moto job table with chosen faults: a refused index query, refused row deletes, or row deletes
+    whose request gets no answer."""
 
     def __init__(self, table):
         self._table = table
         self.deny_query = False
         self.deny_delete_keys = set()
+        self.unanswered_delete_keys = set()
 
     def query(self, **kwargs):
         if self.deny_query:
@@ -85,21 +92,37 @@ class FaultyTable:
         if key in self.deny_delete_keys:
             raise ClientError({"Error": {"Code": "ProvisionedThroughputExceededException",
                                          "Message": "throttled"}}, "DeleteItem")
+        if key in self.unanswered_delete_keys:
+            raise _transport_error("dynamodb")
         return self._table.delete_item(**kwargs)
 
     def __getattr__(self, name):
         return getattr(self._table, name)
 
 
+class _UnansweredPaginator:
+    def paginate(self, **kwargs):
+        raise _transport_error("s3")
+
+
 class FaultyS3:
     """The moto client, with DeleteObjects answering an error for chosen keys (as for a version an
-    object lock or bucket policy protects)."""
+    object lock or bucket policy protects), and chosen operations (``unanswered``: a listing paginator's
+    name, or ``delete_objects``) whose request gets no answer."""
 
     def __init__(self, client):
         self._client = client
         self.refuse_keys = set()
+        self.unanswered = set()
+
+    def get_paginator(self, name):
+        if name in self.unanswered:
+            return _UnansweredPaginator()
+        return self._client.get_paginator(name)
 
     def delete_objects(self, Bucket, Delete):
+        if "delete_objects" in self.unanswered:
+            raise _transport_error("s3")
         refused = [o for o in Delete["Objects"] if o["Key"] in self.refuse_keys]
         allowed = [o for o in Delete["Objects"] if o["Key"] not in self.refuse_keys]
         response = {}
@@ -367,6 +390,71 @@ class TestPermanentDeleteRemovesTheAssetsZipDownloads:
 
         assert _versions(world.s3, ASSET_PREFIX) == []
         world.asset_table.delete_item.assert_called()
+
+    @pytest.mark.parametrize("step", ["list_multipart_uploads", "list_object_versions", "delete_objects"])
+    def test_an_unanswered_s3_request_keeps_the_asset_and_still_starts_the_sweeps(self, world, step):
+        """The rows are gone before the S3 steps run, and a retry finds none, so the sweeps of the jobs
+        whose rows went must start whatever the S3 steps raise."""
+        jobs = _seed(world)
+        world.faulty_s3.unanswered = {step}
+
+        with pytest.raises(world.m.VAMSGeneralErrorResponse) as refused:
+            _delete(world)
+
+        world.asset_table.delete_item.assert_not_called()
+        assert _asset_rows(world.table) == []
+        assert {s["name"] for s in world.sfn.started} == {
+            zd.sweep_execution_name_for("bob", jobs.running["requestId"]),
+            zd.sweep_execution_name_for("carol", jobs.failed["requestId"])}
+        assert "zip downloads could not all be removed" in str(refused.value)
+
+        world.faulty_s3.unanswered = set()
+        _delete(world)
+
+        assert _versions(world.s3, ASSET_PREFIX) == []
+        assert _uploads(world.s3, ASSET_PREFIX) == []
+        world.asset_table.delete_item.assert_called()
+
+    def test_an_unanswered_row_delete_keeps_the_asset_and_sweeps_the_rows_that_went(self, world):
+        jobs = _seed(world)
+        world.faulty_table.unanswered_delete_keys = {("bob", jobs.running["requestId"])}
+
+        with pytest.raises(world.m.VAMSGeneralErrorResponse) as refused:
+            _delete(world)
+
+        world.asset_table.delete_item.assert_not_called()
+        assert [r["userId"] for r in _asset_rows(world.table)] == ["bob"]
+        assert {s["name"] for s in world.sfn.started} == {
+            zd.sweep_execution_name_for("carol", jobs.failed["requestId"])}
+        assert "zip downloads could not all be removed" in str(refused.value)
+
+        world.faulty_table.unanswered_delete_keys = set()
+        _delete(world)
+
+        assert _asset_rows(world.table) == []
+        assert zd.sweep_execution_name_for("bob", jobs.running["requestId"]) in {
+            s["name"] for s in world.sfn.started}
+        world.asset_table.delete_item.assert_called()
+
+    def test_with_zip_downloads_off_jobs_left_from_before_go_and_no_sweep_starts(self, world, monkeypatch):
+        """A deployment that turned Download as Zip off has no sweep state machine, and its jobs from when
+        the feature was on still go with their asset."""
+        monkeypatch.delenv(zd.SWEEP_STATE_MACHINE_ARN_ENV)
+        running = _put_job(world, "alice", zd.STATUS_RUNNING, upload=True)
+        queued = _put_job(world, "bob", zd.STATUS_QUEUED)
+        ready = _put_job(world, "carol", zd.STATUS_SUCCEEDED, archive=True)
+        assert len(_asset_rows(world.table)) == 3 and _uploads(world.s3, ASSET_PREFIX)
+
+        result = _delete(world)
+
+        assert result.success is True
+        world.asset_table.delete_item.assert_called()
+        assert _asset_rows(world.table) == []
+        for row in (running, queued, ready):
+            assert _row(world, row) is None
+        assert _versions(world.s3, ASSET_PREFIX) == []
+        assert _uploads(world.s3, ASSET_PREFIX) == []
+        assert world.sfn.started == []
 
     def test_an_unreadable_job_index_removes_nothing_and_keeps_the_asset(self, world):
         _seed(world)
