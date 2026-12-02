@@ -20,6 +20,7 @@ laspy = pytest.importorskip("laspy")
 _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(_HERE))
 
+from coord_xform.config import ColorDepth, TransformConfig  # noqa: E402
 from coord_xform.readers import LasReader  # noqa: E402
 
 pytestmark = pytest.mark.unit
@@ -40,8 +41,11 @@ def _write(path, red, green, blue):
     return path
 
 
-def _colours(path, chunk_size=1000):
-    chunks = list(LasReader().read_chunks(path, chunk_size))
+def _colours(path, chunk_size=1000, depth=None):
+    reader = LasReader()
+    if depth is not None:
+        reader.colour_depth = ColorDepth.parse(depth)
+    chunks = list(reader.read_chunks(path, chunk_size))
     return np.vstack([chunk.rgb for chunk in chunks])
 
 
@@ -75,3 +79,59 @@ def test_the_written_colours_read_back_the_same(tmp_path):
     again = _write(tmp_path / "out.las", first[:, 0].astype(np.uint16) * 256, first[:, 1].astype(np.uint16) * 256,
                    first[:, 2].astype(np.uint16) * 256)
     assert _colours(again).tolist() == first.tolist()
+
+
+# --- colorDepth (#1406, review D2): the setting that tells a dark 16-bit file from an 8-bit one ---
+
+DARK_16_BIT = [0, 40, 127, 255]  # a very dark 16-bit scan: every value is 255 or below
+
+
+def test_auto_reads_a_very_dark_16_bit_file_as_8_bit(tmp_path):
+    """The documented limit of `auto`: values alone cannot tell the two apart."""
+    path = _write(tmp_path / "dark.las", DARK_16_BIT, DARK_16_BIT, DARK_16_BIT)
+    assert _colours(path)[:, 0].tolist() == DARK_16_BIT
+    assert _colours(path, depth="auto")[:, 0].tolist() == DARK_16_BIT
+
+
+def test_16_keeps_a_very_dark_16_bit_file_dark(tmp_path):
+    """`16` never rescales: the high byte of each value is kept, which is 0 for all of these."""
+    path = _write(tmp_path / "dark.las", DARK_16_BIT, DARK_16_BIT, DARK_16_BIT)
+    assert _colours(path, depth="16")[:, 0].tolist() == [0, 0, 0, 0]
+
+
+def test_8_always_treats_the_values_as_8_bit(tmp_path):
+    """`8` on a file with values above 255 clips each value to 255 (it never wraps to the low byte)."""
+    path = _write(tmp_path / "wide.las", [0, 256, 65280, 65535], [0, 0, 0, 0], [0, 0, 0, 0])
+    assert _colours(path, depth="8")[:, 0].tolist() == [0, 255, 255, 255]
+    assert _colours(path, depth="auto")[:, 0].tolist() == [0, 1, 255, 255]
+
+
+def test_an_explicit_depth_skips_the_detection_pass(tmp_path, monkeypatch):
+    import coord_xform.readers as readers
+
+    def _never(*args, **kwargs):
+        raise AssertionError("an explicit colorDepth must not read the file to decide")
+
+    monkeypatch.setattr(readers, "_las_colour_is_eight_bit", _never)
+    path = _write(tmp_path / "dark.las", DARK_16_BIT, DARK_16_BIT, DARK_16_BIT)
+    assert _colours(path, depth="8")[:, 0].tolist() == DARK_16_BIT
+    assert _colours(path, depth="16")[:, 0].tolist() == [0, 0, 0, 0]
+
+
+@pytest.mark.parametrize("value, expected", [
+    (None, ColorDepth.AUTO), ("", ColorDepth.AUTO), ("auto", ColorDepth.AUTO), (" AUTO ", ColorDepth.AUTO),
+    (8, ColorDepth.EIGHT), ("8", ColorDepth.EIGHT), (16, ColorDepth.SIXTEEN), ("16", ColorDepth.SIXTEEN),
+])
+def test_color_depth_values(value, expected):
+    assert ColorDepth.parse(value) is expected
+
+
+@pytest.mark.parametrize("value", ["12", "8bit", 32, True, "sixteen", 0])
+def test_an_unknown_color_depth_is_refused(value):
+    with pytest.raises(ValueError, match="colorDepth must be auto, 8 or 16"):
+        ColorDepth.parse(value)
+
+
+def test_the_default_is_auto():
+    assert TransformConfig().color_depth is ColorDepth.AUTO
+    assert LasReader().colour_depth is ColorDepth.AUTO

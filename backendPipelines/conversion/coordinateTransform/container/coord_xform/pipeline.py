@@ -101,6 +101,8 @@ def run_pipeline(config: PipelineConfig, inputs: list[Path]) -> PipelineReport:
 
                 fmt = detect_format(pc_path)
                 reader = get_reader(fmt)
+                # Only the LAS/LAZ reader reads it; the others ignore it (#1406).
+                reader.colour_depth = config.transform.color_depth
 
                 base_stem = _output_base_stem(config, pc_path)
 

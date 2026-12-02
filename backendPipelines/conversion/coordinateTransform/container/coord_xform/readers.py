@@ -12,6 +12,7 @@ import numpy as np
 if TYPE_CHECKING:
     import pye57
 
+from coord_xform.config import ColorDepth
 from coord_xform.models import (
     Bounds,
     DatasetMetadata,
@@ -54,7 +55,12 @@ def detect_format(path: Path) -> InputFormat:
 
 
 class PointCloudReader(ABC):
-    """Base class for point cloud file readers."""
+    """Base class for point cloud file readers.
+
+    ``colour_depth`` is the run's ``colorDepth`` setting; only the LAS/LAZ reader reads it.
+    """
+
+    colour_depth: ColorDepth = ColorDepth.AUTO
 
     @abstractmethod
     def read_metadata(self, path: Path) -> DatasetMetadata:
@@ -268,7 +274,14 @@ class LasReader(PointCloudReader):
         import laspy
         import numpy as np
 
-        eight_bit_colour = _las_colour_is_eight_bit(path, chunk_size)
+        # An explicit depth skips the detection pass: 8 reads the values as 8-bit (kept as they are,
+        # written at full brightness), 16 never does (high byte kept). auto reads the whole file.
+        if self.colour_depth == ColorDepth.EIGHT:
+            eight_bit_colour = True
+        elif self.colour_depth == ColorDepth.SIXTEEN:
+            eight_bit_colour = False
+        else:
+            eight_bit_colour = _las_colour_is_eight_bit(path, chunk_size)
         with laspy.open(str(path)) as f:
             for chunk_idx, points in enumerate(
                 f.chunk_iterator(chunk_size)
@@ -287,12 +300,14 @@ class LasReader(PointCloudReader):
                 if hasattr(points, "red"):
                     # 16-bit colour keeps its high byte; 8-bit colour in the 16-bit fields is kept
                     # as it is, where the shift made every value 0 (#1406).
+                    # A value above 255 under an explicit colorDepth of 8 is clipped to 255, never
+                    # wrapped to its low byte.
                     shift = 0 if eight_bit_colour else 8
-                    rgb = np.column_stack([
+                    rgb = np.minimum(np.column_stack([
                         np.asarray(points.red) >> shift,
                         np.asarray(points.green) >> shift,
                         np.asarray(points.blue) >> shift,
-                    ]).astype(np.uint8)
+                    ]), _EIGHT_BIT_COLOUR_MAX).astype(np.uint8)
 
                 classification = None
                 if hasattr(points, "classification"):

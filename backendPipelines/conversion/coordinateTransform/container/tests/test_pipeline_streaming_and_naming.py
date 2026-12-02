@@ -104,6 +104,7 @@ def _load_pipeline_module():
 pipeline = _load_pipeline_module()
 
 from coord_xform.config import (  # noqa: E402
+    ColorDepth,
     OnMismatch,
     OutputConfig,
     OutputFormat,
@@ -655,3 +656,21 @@ def test_a_laz_free_format_list_is_accepted_with_the_default_true(monkeypatch, t
     )
 
     assert [path.name for path in report.output_files] == ["cloud_EPSG_27700.las"]
+
+
+def test_the_run_hands_the_colour_depth_setting_to_the_reader(monkeypatch, tmp_path):
+    """#1406 review D2: `colorDepth` is read by the LAS/LAZ reader, which is told through its
+    `colour_depth` attribute so the other readers and their callers keep the same signature."""
+    harness = _Harness(scan_layout=[1])
+    harness.install(monkeypatch)
+    readers = []
+    make_reader = harness._reader
+    monkeypatch.setattr(
+        pipeline, "get_reader", lambda fmt: readers.append(make_reader()) or readers[-1]
+    )
+    config = _config(tmp_path)
+    config.transform.color_depth = ColorDepth.SIXTEEN
+
+    pipeline.run_pipeline(config, [tmp_path / "cloud.laz"])
+
+    assert [reader.colour_depth for reader in readers] == [ColorDepth.SIXTEEN]
