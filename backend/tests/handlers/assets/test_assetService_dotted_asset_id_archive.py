@@ -175,30 +175,43 @@ class TestAnInvalidStoredLocationIsAnError:
         ("unarchive_file_preview", ({"Key": "previews/../p.png"}, BUCKET)),
         ("delete_assetAuxiliary_files", ("db1", {"Key": "a/../b/"})),
     ])
-    @pytest.mark.parametrize("bad", ["traversal", "empty-key", "not-a-location"])
+    @pytest.mark.parametrize("bad", ["traversal", "not-a-location"])
     def test_the_helper_raises(self, helper, args, bad, monkeypatch):
         m = _load()
         s3 = MagicMock()
         monkeypatch.setattr(m, "s3", s3)
         location_index = 1 if helper == "delete_assetAuxiliary_files" else 0
         args = list(args)
-        if bad == "empty-key":
-            args[location_index] = {"Key": ""}
-        elif bad == "not-a-location":
+        if bad == "not-a-location":
             args[location_index] = "a1/"
         with pytest.raises(m.VAMSGeneralErrorResponse) as excinfo:
             getattr(m, helper)(*args)
         assert excinfo.value.user_message == INVALID_LOCATION_MESSAGE
         assert s3.method_calls == []
 
-    @pytest.mark.parametrize("helper", ["archive_multi_assetFiles", "unarchive_multi_assetFiles",
-                                        "archive_file_preview", "unarchive_file_preview"])
-    def test_control_no_location_is_nothing_to_do(self, helper, monkeypatch):
+    @pytest.mark.parametrize("helper,location_index", [
+        ("archive_multi_assetFiles", 0), ("unarchive_multi_assetFiles", 0),
+        ("archive_file_preview", 0), ("unarchive_file_preview", 0), ("delete_assetAuxiliary_files", 1),
+    ])
+    @pytest.mark.parametrize("location", [None, {"Key": ""}, {"Key": None}, {}],
+                             ids=["none", "empty-key", "null-key", "no-key"])
+    def test_control_no_location_is_nothing_to_do(self, helper, location_index, location, monkeypatch):
+        """Earlier releases stored `{"Key": ""}` for an asset without a preview: no location, not an error."""
         m = _load()
         s3 = MagicMock()
         monkeypatch.setattr(m, "s3", s3)
-        getattr(m, helper)(None, BUCKET)
+        args = ["db1", BUCKET] if location_index == 1 else [None, BUCKET]
+        args[location_index] = location
+        getattr(m, helper)(*args)
         assert s3.method_calls == []
+
+    def test_the_refusal_log_names_the_asset(self, monkeypatch):
+        m = _load()
+        logger = MagicMock()
+        monkeypatch.setattr(m, "logger", logger)
+        with pytest.raises(m.VAMSGeneralErrorResponse):
+            m.stored_location_model({"Key": "a/../b/"}, m.AssetLocationModel, "db1", "a1")
+        assert "asset db1:a1" in logger.error.call_args.args[0]
 
     @pytest.mark.parametrize("field,value", [
         ("assetLocation", {"Key": "a/../b/"}),
@@ -266,3 +279,102 @@ class TestAnInvalidStoredLocationIsAnError:
         m.delete_asset_metadata_for_permanent_deletion.assert_not_called()
         asset_table.delete_item.assert_not_called()
         assert m.s3.method_calls == []
+
+
+def _wire_permanent_delete(m, monkeypatch):
+    """The permanent delete's other stores, recorded or switched off (as in test_assetService_history)."""
+    for name, value in {
+        "delete_s3_prefix_all_versions": MagicMock(return_value=[]),
+        "delete_moved_source_versions": MagicMock(return_value=[]),
+        "delete_assetAuxiliary_files": MagicMock(),
+        "delete_asset_metadata_for_permanent_deletion": MagicMock(),
+        "sns_client": MagicMock(), "subscription_table": MagicMock(), "asset_links_table": None,
+        "asset_upload_table": None, "comment_table": None, "versions_table": None,
+        "asset_versions_files_table": None, "asset_file_metadata_versions_table": None,
+    }.items():
+        monkeypatch.setattr(m, name, value)
+
+
+@pytest.mark.unit
+class TestAnEmptyStoredKeyIsNoLocation:
+    """[in-dev D1] Earlier releases stored `{"Key": ""}` (workflow output wrote it for an asset without a
+    preview). An empty key is no location, so the archive, the unarchive with files and the permanent delete
+    proceed as for an asset without that attribute."""
+
+    def test_archive_with_an_empty_preview_key_archives_the_files(self, monkeypatch):
+        m = _load()
+        with mock_aws():
+            client = _versioned_bucket()
+            client.put_object(Bucket=BUCKET, Key="a1/model.glb", Body=b"x")
+            stored, _ = _wire_routes(m, monkeypatch, _asset(previewLocation={"Key": ""}), client)
+
+            archived = m.archive_asset("db1", "a1", MagicMock(reason=None), {"tokens": ["u1"]})
+
+            assert archived.success
+            assert _latest_delete_markers(client, "a1/") == ["a1/model.glb"]
+            assert stored["row"]["databaseId"] == "db1#deleted"
+
+    def test_archive_with_an_empty_location_key_archives_the_preview(self, monkeypatch):
+        m = _load()
+        with mock_aws():
+            client = _versioned_bucket()
+            client.put_object(Bucket=BUCKET, Key="previews/a1/p.png", Body=b"x")
+            row = _asset(assetLocation={"Key": ""}, previewLocation={"Key": "previews/a1/p.png"})
+            stored, _ = _wire_routes(m, monkeypatch, row, client)
+
+            archived = m.archive_asset("db1", "a1", MagicMock(reason=None), {"tokens": ["u1"]})
+
+            assert archived.success
+            assert _latest_delete_markers(client, "previews/") == ["previews/a1/p.png"]
+            assert stored["row"]["databaseId"] == "db1#deleted"
+
+    def test_unarchive_with_files_and_an_empty_preview_key_restores_the_files(self, monkeypatch):
+        m = _load()
+        with mock_aws():
+            client = _versioned_bucket()
+            client.put_object(Bucket=BUCKET, Key="a1/model.glb", Body=b"x")
+            stored, _ = _wire_routes(m, monkeypatch, _asset(previewLocation={"Key": ""}), client)
+            m.archive_asset("db1", "a1", MagicMock(reason=None), {"tokens": ["u1"]})
+
+            unarchived = m.unarchive_asset("db1", "a1", MagicMock(reason=None, unarchiveFiles=True),
+                                           {"tokens": ["u1"]})
+
+            assert unarchived.success and "1 file(s)" in unarchived.message
+            assert _latest_delete_markers(client, "a1/") == []
+            assert stored["row"]["databaseId"] == "db1"
+
+    def test_unarchive_with_files_and_an_empty_location_key_restores_the_record(self, monkeypatch):
+        m = _load()
+        with mock_aws():
+            client = _versioned_bucket()
+            row = _asset(db="db1#deleted", status="archived", assetLocation={"Key": ""},
+                         previewLocation={"Key": ""})
+            stored, _ = _wire_routes(m, monkeypatch, row, client)
+
+            unarchived = m.unarchive_asset("db1", "a1", MagicMock(reason=None, unarchiveFiles=True),
+                                           {"tokens": ["u1"]})
+
+            assert unarchived.success and "0 file(s)" in unarchived.message
+            assert stored["row"]["databaseId"] == "db1"
+
+    @pytest.mark.parametrize("field", ["assetLocation", "previewLocation"])
+    def test_permanent_delete_with_an_empty_key_deletes_the_asset(self, field, monkeypatch):
+        m = _load()
+        row = _asset(previewLocation={"Key": "previews/a1/p.png"})
+        row[field] = {"Key": ""}
+        _, asset_table = _wire_routes(m, monkeypatch, row)
+        _wire_permanent_delete(m, monkeypatch)
+
+        deleted = m.delete_asset_permanent("db1", "a1", MagicMock(confirmPermanentDelete=True), {"tokens": ["u1"]})
+
+        assert deleted.success and deleted.operation == "delete"
+        assert {call.kwargs["Key"]["databaseId"] for call in asset_table.delete_item.call_args_list} == {
+            "db1", "db1#deleted"}
+        deleted_prefixes = [call.args[1] for call in m.delete_s3_prefix_all_versions.call_args_list]
+        if field == "assetLocation":
+            assert deleted_prefixes == ["previews/a1/p.png"]
+            m.delete_assetAuxiliary_files.assert_not_called()
+        else:
+            assert deleted_prefixes == ["a1/"]
+            location = m.delete_assetAuxiliary_files.call_args.args[1]
+            assert isinstance(location, m.AssetLocationModel) and location.Key == "a1/"

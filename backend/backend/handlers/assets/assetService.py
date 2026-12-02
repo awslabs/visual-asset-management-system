@@ -479,22 +479,27 @@ INVALID_ASSET_LOCATION_MESSAGE = ("The asset's storage location is not valid, so
                                   "Nothing was changed.")
 
 
-def stored_location_model(location, model_cls):
+def stored_location_model(location, model_cls, database_id=None, asset_id=None):
     """The validated `model_cls` (AssetLocationModel or AssetPreviewLocationModel) of a stored location.
 
-    None when the asset has no such location (the attribute is absent or null). A value the model refuses,
-    or a value that is not a location at all, raises VAMSGeneralErrorResponse, so the route answers an
-    error with nothing changed instead of reporting success with the files left as they were.
+    None when the asset has no such location: the attribute is absent or null, or its `Key` is absent, null
+    or empty (earlier releases stored `{"Key": ""}` for an asset without a preview). A non-empty key the model
+    refuses, or a value that is not a location at all, raises VAMSGeneralErrorResponse, so the route answers
+    an error with nothing changed instead of reporting success with the files left as they were.
+    `database_id` and `asset_id` name the asset in the refusal's log line.
     """
     if location is None or isinstance(location, model_cls):
         return location
+    owner = f"asset {database_id}:{asset_id}" if (database_id or asset_id) else "asset"
     if isinstance(location, dict):
+        if not location.get('Key'):
+            return None
         try:
             return model_cls(**location)
         except ValidationError as e:
-            logger.error(f"Stored {model_cls.__name__} is not valid: {e}")
+            logger.error(f"Stored {model_cls.__name__} of {owner} is not valid: {e}")
             raise VAMSGeneralErrorResponse(INVALID_ASSET_LOCATION_MESSAGE)
-    logger.error(f"Stored {model_cls.__name__} is a {type(location).__name__}, not a location")
+    logger.error(f"Stored {model_cls.__name__} of {owner} is a {type(location).__name__}, not a location")
     raise VAMSGeneralErrorResponse(INVALID_ASSET_LOCATION_MESSAGE)
 
 
@@ -1506,8 +1511,9 @@ def archive_asset(databaseId, assetId, request_model, claims_and_roles):
 
     # Both stored locations are checked before any file is archived, so an invalid one refuses the archive
     # with nothing changed
-    asset_location = stored_location_model(asset.get('assetLocation'), AssetLocationModel)
-    preview_location = stored_location_model(asset.get('previewLocation'), AssetPreviewLocationModel)
+    asset_location = stored_location_model(asset.get('assetLocation'), AssetLocationModel, databaseId, assetId)
+    preview_location = stored_location_model(asset.get('previewLocation'), AssetPreviewLocationModel,
+                                             databaseId, assetId)
 
     #Get bucket details for asset
     bucketDetails = get_asset_bucket_details(asset)
@@ -1652,8 +1658,10 @@ def unarchive_asset(databaseId, assetId, request_model, claims_and_roles):
     # invalid one refuses the unarchive with nothing changed
     asset_location = preview_location = None
     if request_model.unarchiveFiles:
-        asset_location = stored_location_model(asset.get('assetLocation'), AssetLocationModel)
-        preview_location = stored_location_model(asset.get('previewLocation'), AssetPreviewLocationModel)
+        asset_location = stored_location_model(asset.get('assetLocation'), AssetLocationModel,
+                                               original_db_id, assetId)
+        preview_location = stored_location_model(asset.get('previewLocation'), AssetPreviewLocationModel,
+                                                 original_db_id, assetId)
 
     # Unarchive the asset record; file restoration is opt-in
     logger.info(f"Unarchiving asset {assetId} from database {archived_db_id}")
@@ -1814,7 +1822,7 @@ def _delete_asset_objects_for_permanent_deletion(asset, bucket_name, database_id
     # one refuses the delete with the asset and its files kept, instead of failing after the files are gone
     asset_location = None
     if "assetLocation" in asset and "Key" in asset["assetLocation"]:
-        asset_location = stored_location_model(asset["assetLocation"], AssetLocationModel)
+        asset_location = stored_location_model(asset["assetLocation"], AssetLocationModel, database_id, asset_id)
 
     try:
         deleted_items["s3_objects"].extend(delete_moved_source_versions(s3, bucket_name, asset))
