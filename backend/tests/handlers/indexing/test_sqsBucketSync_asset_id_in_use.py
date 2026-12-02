@@ -435,7 +435,8 @@ class TestANewAssetIdWithTwoDotsInARow:
     created, the folder is skipped at INFO and the record still reaches the indexers. An asset an earlier
     release created with such an id keeps its files."""
 
-    @pytest.mark.parametrize("asset_id", ["..vp2089", "a..b"])
+    @pytest.mark.parametrize("asset_id", ["..vp2089", "a..b", "a\n..b"],
+                             ids=["leading-dots", "inner-dots", "line-break-before-dots"])
     def test_no_asset_is_created(self, asset_id, monkeypatch):
         m = _load()
         monkeypatch.setattr(m, "database_asset_id_rows", MagicMock(side_effect=AssertionError("must not read")))
@@ -444,7 +445,8 @@ class TestANewAssetIdWithTwoDotsInARow:
         assert m.create_new_asset("bucket-1", "db1", asset_id) is None
         m.create_asset.assert_not_called()
 
-    @pytest.mark.parametrize("asset_id", ["..vp2089", "a..b"])
+    @pytest.mark.parametrize("asset_id", ["..vp2089", "a..b", "a\n..b"],
+                             ids=["leading-dots", "inner-dots", "line-break-before-dots"])
     def test_its_folder_is_skipped_at_info_like_an_invalid_name(self, asset_id, monkeypatch):
         m = _load()
         _wire_rows(m, [OUTER])

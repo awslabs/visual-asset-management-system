@@ -51,8 +51,9 @@ def test_the_read_path_validator_still_accepts_a_stored_id_ending_in_hash():
 
 
 # Two dots in a row anywhere in the id: the shared rule admits them, so an earlier
-# release could create these assets; a new id refuses them.
-CONSECUTIVE_DOT_IDS = ["..vp2089", "a..b", "...x", "part..2.glb"]
+# release could create these assets; a new id refuses them, also after a line break,
+# which bucket sync can receive in a folder name.
+CONSECUTIVE_DOT_IDS = ["..vp2089", "a..b", "...x", "part..2.glb", "a\n..b"]
 
 
 @pytest.mark.parametrize("value", CONSECUTIVE_DOT_IDS)

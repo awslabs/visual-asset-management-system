@@ -35,7 +35,9 @@ filename_pattern = r'^(?!.*[<>:"\/\\|?*])(?!.*[.\s]$)[\w\s.,\'-]{1,254}[^.\s]$'
 # pattern is still used by ASSET_ID on every read path, so an id an earlier
 # release stored (for example one ending in '#', or '..x') stays addressable;
 # this pattern is used only where a caller or bucket sync names a new asset.
-new_asset_id_pattern = r'^(?!.*\.\.)(?!.*[<>:"\/\\|?*])(?!.*[.\s]$)[\w\s.,\'-]{1,254}[\w.,\'-]$'
+# The two-dot lookahead uses [\s\S], not '.', so a line break before the dots
+# does not hide them.
+new_asset_id_pattern = r'^(?![\s\S]*\.\.)(?!.*[<>:"\/\\|?*])(?!.*[.\s]$)[\w\s.,\'-]{1,254}[\w.,\'-]$'
 
 relative_file_path_pattern = r'^\/.*$'
 bucket_existing_key_pattern = r'^[a-zA-Z0-9._\-/]{1,1024}$'
