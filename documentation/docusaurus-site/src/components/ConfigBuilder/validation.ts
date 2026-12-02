@@ -691,6 +691,21 @@ function crossRegionExternalBuckets(cfg: ConfigShape): any[] {
     );
 }
 
+/**
+ * Mirrors `searchLambdasInVpc` in infra/lib/helper/searchPlacement.ts: the search, indexer and
+ * vector Lambdas run in the VPC for a provisioned OpenSearch domain, for every Lambda under
+ * `useForAllLambdas`, and for a private OpenSearch Serverless collection.
+ */
+function searchLambdasInVpc(cfg: ConfigShape): boolean {
+    return (
+        g(cfg, "app.openSearch.useProvisioned.enabled") === true ||
+        (!!g(cfg, "app.useGlobalVpc.enabled") &&
+            g(cfg, "app.useGlobalVpc.useForAllLambdas") === true) ||
+        (g(cfg, "app.openSearch.useServerless.enabled") === true &&
+            g(cfg, "app.openSearch.useServerless.allowPublic") !== true)
+    );
+}
+
 /** The configured `app.pipelines.externalPipelineBridges` entries, with null entries dropped. */
 function externalBridges(cfg: ConfigShape): any[] {
     const value = g(cfg, "app.pipelines.externalPipelineBridges");
@@ -2241,23 +2256,28 @@ const CORE_RULES: Rule[] = [
         message:
             "app.useGlobalVpc.addCrossRegionS3Endpoints is true, but cross-Region AWS PrivateLink to Amazon S3 is available in the commercial partition only, and an external asset bucket is configured outside the deployment Region. Set app.useGlobalVpc.addCrossRegionS3Endpoints to false and provide your own network path from the VPC to Amazon S3 in the bucket's Region.",
     },
-    // config.ts: "app.useGlobalVpc.useForAllLambdas is true and app.useGlobalVpc.addCrossRegionS3Endpoints
-    // is false, but external asset buckets are configured in ..." (console.warn).
+    // config.ts: "... app.useGlobalVpc.addCrossRegionS3Endpoints is false, but external asset
+    // buckets are configured in ..." (console.warn). Fires for useForAllLambdas and for the search
+    // and indexer Lambdas that searchPlacement.ts places in the VPC (provisioned OpenSearch, or a
+    // private Serverless collection).
     {
         id: "cross-region-bucket-isolated-lambdas-no-endpoint",
         severity: "warning",
         fieldPaths: [
             "app.useGlobalVpc.useForAllLambdas",
             "app.useGlobalVpc.addCrossRegionS3Endpoints",
+            "app.openSearch.useProvisioned.enabled",
+            "app.openSearch.useServerless.enabled",
+            "app.openSearch.useServerless.allowPublic",
             "app.assetBuckets.externalAssetBuckets",
         ],
         appliesWhen: (c) =>
             !!g(c, "app.useGlobalVpc.enabled") &&
-            !!g(c, "app.useGlobalVpc.useForAllLambdas") &&
+            searchLambdasInVpc(c) &&
             g(c, "app.useGlobalVpc.addCrossRegionS3Endpoints") === false &&
             crossRegionExternalBuckets(c).length > 0,
         message:
-            "app.useGlobalVpc.useForAllLambdas is true and app.useGlobalVpc.addCrossRegionS3Endpoints is false, but an external asset bucket is configured outside the deployment Region. Lambdas in the VPC's isolated subnets have no route to Amazon S3 in another Region, so uploads, downloads and indexing of that bucket fail unless the VPC provides its own path (interface endpoint, NAT gateway or proxy) to Amazon S3 in that Region.",
+            "Lambdas that read asset buckets run in the VPC and app.useGlobalVpc.addCrossRegionS3Endpoints is false, but an external asset bucket is configured outside the deployment Region. Lambdas in the VPC's isolated subnets have no route to Amazon S3 in another Region, so indexing and search of that bucket fail (and with app.useGlobalVpc.useForAllLambdas, its uploads and downloads too) unless the VPC provides its own path (interface endpoint, NAT gateway or proxy) to Amazon S3 in that Region. To fix it, give the VPC its own path to Amazon S3 in that Region; in the commercial partition, app.useGlobalVpc.addCrossRegionS3Endpoints can instead be turned on, which creates that path. If records from that bucket have already failed, redrive the file indexer and vector indexer dead-letter queues to their source queues after the path exists; records that used all their retries do not recover on their own.",
     },
     {
         id: "externalbucket-account-id-format",
