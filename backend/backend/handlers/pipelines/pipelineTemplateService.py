@@ -65,11 +65,13 @@ from common.workflows import templateTagSchema as tts
 from common.workflows.defaultBucket import (
     resolve_default_bucket,
     default_bucket_key,
+    DEFAULT_BUCKET_UNRESOLVED_MESSAGE,
     DefaultBucketNotFoundError,
 )
 from common.s3 import region_routing_s3_client
 from common.workflows.triggerTemplateValidation import (
     triggers_referencing_template,
+    workflows_referencing_template,
     validate_template_not_breaking_triggers,
 )
 from common.workflows.systemRecords import (
@@ -752,6 +754,28 @@ def _delete_reference_warnings(database_id, pipeline_id, template_id):
     ]
 
 
+def _delete_workflow_reference_warnings(database_id, pipeline_id, template_id):
+    """Non-blocking warnings for a template being deleted that workflow steps still name as their
+    `defaultTemplateId` (empty list when none). A run of such a workflow resolves that template for the
+    step and is refused when it is gone, so the caller is told which workflows to repoint (N1 of the
+    #1411 fix, which refuses a save that names an unknown template)."""
+    refs, complete = workflows_referencing_template(_workflow_table(), database_id, pipeline_id, template_id)
+    if not refs:
+        return []
+    logger.info(f"Template {database_id}:{pipeline_id}:{template_id} being deleted is the default template "
+                f"of a step in {len(refs)}{'' if complete else '+'} workflow(s)")
+    labels = [f"'{db}:{wf}'" for (db, wf) in refs[:MAX_REFERENCING_TRIGGER_LABELS]]
+    if len(refs) > MAX_REFERENCING_TRIGGER_LABELS:
+        labels.append(f"and {len(refs) - MAX_REFERENCING_TRIGGER_LABELS} more")
+    if not complete:
+        labels.append("and possibly more")
+    return [
+        f"this template is the default template of a step in workflow(s) {', '.join(labels)}. Runs of "
+        f"those workflows that use that step's default template will fail until the workflow names a "
+        f"different default template for this pipeline."
+    ]
+
+
 def delete_template(database_id, pipeline_id, template_id, event=None):
     composite = pr.pipeline_composite_key(database_id, pipeline_id)
     row = _get_template_row(database_id, pipeline_id, template_id)
@@ -759,7 +783,8 @@ def delete_template(database_id, pipeline_id, template_id, event=None):
         return validation_error(status_code=404, body={"message": "Template not found"})
     # Read the trigger references BEFORE the row goes, so the warnings describe the state the caller
     # acted on.
-    warnings = _delete_reference_warnings(database_id, pipeline_id, template_id)
+    warnings = (_delete_reference_warnings(database_id, pipeline_id, template_id)
+                + _delete_workflow_reference_warnings(database_id, pipeline_id, template_id))
     _templates_table().delete_item(
         Key={"pipelineDatabaseId:pipelineId": composite, "templateId": template_id}
     )
@@ -946,7 +971,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         return internal_error(event=event)
     except DefaultBucketNotFoundError as de:
         logger.exception(f"Default bucket not resolved: {de}")
-        return internal_error(event=event)
+        return validation_error(body={"message": DEFAULT_BUCKET_UNRESOLVED_MESSAGE}, event=event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={"message": str(v)}, event=event)

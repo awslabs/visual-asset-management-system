@@ -207,8 +207,9 @@ class _FakeCopyEngine:
                 continue
             body = self.s3.get_object(Bucket=row["sourceBucket"], Key=row["sourceKey"],
                                       VersionId=row["sourceVersionId"])["Body"].read()
-            self.s3.put_object(Bucket=row["destBucket"], Key=row["destKey"], Body=body,
-                               Metadata={VAMS_CHANGE_WORKFLOW_EXECUTION_ID_METADATA_KEY: EXEC})
+            landed = self.s3.put_object(Bucket=row["destBucket"], Key=row["destKey"], Body=body,
+                                        Metadata={VAMS_CHANGE_WORKFLOW_EXECUTION_ID_METADATA_KEY: EXEC})
+            row["destVersionId"] = landed.get("VersionId") or ""
             self.s3.delete_object(Bucket=row["sourceBucket"], Key=row["sourceKey"],
                                   VersionId=row["sourceVersionId"])
             row["status"] = loc.STATUS_SUCCEEDED

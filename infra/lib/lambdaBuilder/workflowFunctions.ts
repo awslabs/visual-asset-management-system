@@ -2022,6 +2022,8 @@ export function buildWorkflowServiceV2Function(
     // DeleteItem per row and nothing else. Trigger rows are written by the trigger service only.
     storageResources.dynamo.workflowTriggersStorageTable.grant(fun, "dynamodb:DeleteItem");
     storageResources.dynamo.pipelineStorageTableV2.grantReadData(fun);
+    // A save checks each step's defaultTemplateId against the pipeline's templates (one GetItem each).
+    storageResources.dynamo.pipelineTemplatesStorageTable.grantReadData(fun);
     storageResources.dynamo.workflowExecutionsStorageTableV2.grantReadData(fun);
     fun.addToRolePolicy(
         new iam.PolicyStatement({
