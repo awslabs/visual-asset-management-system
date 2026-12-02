@@ -12,6 +12,9 @@ of the parts in merge order. The bounds travel with the data: an up-axis rotatio
 (``carry_parts``). A loader that does not record parts, a scene of one part and a scene of more
 parts than ``part_limit`` frame exactly as before.
 
+A light card (``light_card_keep``), the flat sheet a light rig draws behind its emitter, is left out in
+the same way.
+
 A part that is a backdrop (``backdrop_parts``) -- a near-flat sheet, such as a ground or environment
 plane, far larger than the rest of the scene and centred on it, or one of the sheets of a room or
 environment box around it -- is left out of the render: the
@@ -349,6 +352,35 @@ def _near_flat(bounds):
     extents = np.sort(bounds[:, 3:] - bounds[:, :3], axis=1)
     largest = extents[:, 2]
     return (largest > 0) & (extents[:, 0] <= FLAT_RATIO * largest) & (extents[:, 1] >= SHEET_RATIO * largest)
+
+
+def light_card_keep(part_points, beside_light):
+    """Which parts of a scene to draw, given each part's points in merge order and whether the part sits
+    beside a light (the loader's own test): a boolean mask over the parts, False for a light card, or
+    None to draw every part.
+
+    A light card is the near-flat sheet (``FLAT_RATIO``, ``SHEET_RATIO``) a light rig draws behind its
+    emitter, such as the ``backplane`` of the USD Working Group's StandardShaderBall under
+    ``lights/emitterLeft``: a card a few times the size of the model that the camera would otherwise
+    frame (#1427). It follows the rule of a backdrop sheet: it is neither drawn nor framed. Only a flat
+    sheet beside a light is a card, so a part of a lamp that is not a flat sheet stays, and nothing is
+    left out when no other part would be drawn. A part without points is kept."""
+    counts = [len(points) for points in part_points]
+    flags = np.asarray(list(beside_light), dtype=bool)
+    if len(counts) != len(flags) or not flags.any():
+        return None
+    present = np.array([count > 0 for count in counts], dtype=bool)
+    bounds = np.zeros((len(counts), 6), dtype=np.float64)
+    for index in np.flatnonzero(present & flags):
+        points = np.asarray(part_points[index])
+        bounds[index, :3] = points.min(axis=0)[:3]
+        bounds[index, 3:] = points.max(axis=0)[:3]
+    cards = flags & present & _near_flat(bounds)
+    if not cards.any() or not (present & ~cards).any():
+        return None
+    logger.info(f"Preview leaves out {int(cards.sum())} of {int(present.sum())} parts as a light card, "
+                f"from the render and the framing (a flat sheet beside a light); {_describe(bounds[cards])}")
+    return ~cards
 
 
 def stray_parts(bounds, counts):

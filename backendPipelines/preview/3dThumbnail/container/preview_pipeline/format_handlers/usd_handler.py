@@ -157,6 +157,8 @@ def load(file_path: str, asset_root: str = None, report: dict = None) -> pv.Poly
     if default_prim is not None and parts:
         rigs = _find_rigs(stage, default_prim, parts, part_roots)
         if rigs:
+            context.light_card_flags = [flag for flag, root in zip(context.light_card_flags, part_roots)
+                                        if root not in rigs]
             parts = [part for part, root in zip(parts, part_roots) if root not in rigs]
             left_out = set(rigs)
             if report is not None:
@@ -193,8 +195,12 @@ def load(file_path: str, asset_root: str = None, report: dict = None) -> pv.Poly
         logger.warning(f"Textures not read, past the {context.texture_budget / 1024 ** 2:.1f} MiB of decoded "
                        f"textures the stage may hold: {context.textures_over_budget}")
 
-    # A backdrop (a ground or environment plane) is dropped before the parts are merged, so the
-    # prims kept take their colours as a stage holding them alone would.
+    # The card a light rig draws behind its light (a flat sheet beside a UsdLux light) is dropped first,
+    # then a backdrop (a ground or environment plane), before the parts are merged, so the prims kept
+    # take their colours as a stage holding them alone would.
+    cards = scene_parts.light_card_keep([points for points, _, _ in parts], context.light_card_flags)
+    if cards is not None:
+        parts = [part for part, kept in zip(parts, cards) if kept]
     keep = scene_parts.backdrop_keep([points for points, _, _ in parts])
     if keep is not None:
         parts = [part for part, kept in zip(parts, keep) if kept]
@@ -271,6 +277,8 @@ def _collect_parts(root, xform_cache, context, plan=None):
     time = context.time
     parts = []
     roots = []
+    # Whether each part's gprim is a candidate light card (``_holds_light``), in step with ``parts``.
+    context.light_card_flags = cards = []
     gprim_index = -1
     iterator = iter(Usd.PrimRange(root, Usd.TraverseInstanceProxies()))
     for prim in iterator:
@@ -284,6 +292,7 @@ def _collect_parts(root, xform_cache, context, plan=None):
             expanded = _expand_point_instancer(prim, xform_cache, context, plan)
             parts.extend(expanded)
             roots.extend([_root_name(prim)] * len(expanded))
+            cards.extend([False] * len(expanded))
             iterator.PruneChildren()
             if plan is None and context.capped:
                 break
@@ -302,6 +311,7 @@ def _collect_parts(root, xform_cache, context, plan=None):
         if part is not None:
             parts.append(part)
             roots.append(_root_name(prim))
+            cards.append(_holds_light(prim.GetParent()))
         if context.points_total > MAX_POINTS:
             context.capped = True
             if plan is not None:
@@ -309,6 +319,19 @@ def _collect_parts(root, xform_cache, context, plan=None):
                                f"remaining prims are skipped")
             break
     return parts, roots
+
+
+def _holds_light(prim):
+    """True when ``prim`` has a child that is a UsdLux light: the parent of a light rig's emitter card
+    (``lights/emitterLeft`` holds a RectLight and the sheet drawn behind it)."""
+    from pxr import UsdLux
+
+    if not prim or prim.IsPseudoRoot():
+        return False
+    for child in prim.GetChildren():
+        if child.IsA(UsdLux.BoundableLightBase) or child.IsA(UsdLux.NonboundableLightBase):
+            return True
+    return False
 
 
 def _collect_scene(root, xform_cache, context):
@@ -692,6 +715,8 @@ class _LoadContext:
         # instanceable prims composes cheaply but expands to 2^depth proxies, which hold no vertices,
         # so the MAX_POINTS vertex cap never stops the walk; this does.
         self.scene_limit = SceneLimit("USD stage", max_nodes=MAX_SCENE_NODES)
+        # Per part of the last walk: its gprim sits beside a light (``_holds_light``).
+        self.light_card_flags = []
 
     def reset_counts(self):
         """Forget what a discarded walk counted, so a second walk of the stage starts clean."""
