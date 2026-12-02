@@ -37,7 +37,8 @@ class TestValidateNumGpus:
     def test_anything_else_is_refused_naming_the_limit(self, value):
         with pytest.raises(Exception) as refused:
             lam.validate_num_gpus(value)
-        assert "numGpus" in str(refused.value) and "1" in str(refused.value)
+        assert "numGpus must be 1" in str(refused.value)
+        assert "from 1 to 1" not in str(refused.value)
 
     def test_the_limit_is_what_the_job_definition_reserves(self):
         source = open(CONSTRUCT, encoding="utf-8").read()

@@ -72,8 +72,8 @@ def validate_num_gpus(num_gpus):
     text = str(num_gpus).strip()
     if isinstance(num_gpus, bool) or not text.isdigit() or not 1 <= int(text) <= GPUS_PER_JOB:
         raise Exception(
-            f"Gr00t numGpus '{num_gpus}' is not usable: it must be a whole number from 1 to "
-            f"{GPUS_PER_JOB}. Each job reserves {GPUS_PER_JOB} GPU, so a larger value cannot be used.")
+            f"Gr00t numGpus '{num_gpus}' is not usable: numGpus must be {GPUS_PER_JOB}, because each "
+            f"fine-tune job uses {GPUS_PER_JOB} GPU.")
     return int(text)
 
 
