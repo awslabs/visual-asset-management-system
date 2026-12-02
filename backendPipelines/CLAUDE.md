@@ -458,6 +458,7 @@ and does all Amazon S3 traffic; the parsing runs elsewhere:
     exporters write normals only when cached. `tests/test_3dbasic_no_scipy.py` converts a 163,842-vertex mesh
     to every output in a child with SciPy blocked, under a time bound; this suite's CI environment is built
     from `requirements.txt` and has no SciPy either.
+-   A glTF, OBJ or MTL output names its companions with the placed names too (#1722): after the export and before the upload, `placed_references.place_companion_references` rewrites `.gltf` `buffers[].uri` / `images[].uri`, `.obj` `mtllib` and the `.mtl` `map_*`, `bump`, `disp`, `decal` and `refl` file arguments, for a reference that names a file of the export, using `usd_io.apply_output_path_extension`. Without an extension nothing is read; a folder-style extension changes no relative reference; `.glb` and the other embedded formats are not opened. `tests/test_3dbasic_placed_references.py` exports real models with trimesh, places the files as the write-back does and checks that every reference resolves.
 -   A loose USD output's companions are written beside the layer, and every reference a loose layer holds is
     written with the path the file will have once the write-back inserts the run's output path extension
     (the manifest's `outputTarget.fileBaseExecutionPathExtension`) before each file's own name

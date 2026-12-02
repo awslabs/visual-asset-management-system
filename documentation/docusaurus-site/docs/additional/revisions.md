@@ -664,6 +664,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Potree viewer converts LAS files with unsupported Extra Bytes** — Fixed the Potree point cloud viewer failing with `std::bad_function_call` on LAS/LAZ files with an Extra Bytes field of data type 0 (undocumented extra bytes): the pipeline reads each field's data type from the file's header and converts these files with PDAL first. (issue #1222) These files lose their Extra Bytes attributes in the preview.
 -   **3D thumbnails leave out a room or environment box** — The 3D Preview Thumbnail pipeline leaves out the floor and walls of a room or environment box around a model (such as the OpenUSD StandardShaderBall environment), so the preview shows the model and not the outside of the box. (issue #1427)
 -   **Coordinate Transform keeps 8-bit LAS colours** — Fixed the Coordinate Transform pipeline writing every colour as black for LAS/LAZ files that store 8-bit colour values in the 16-bit colour fields, as OpenDroneMap does: the pipeline decides the colour width over the whole file and keeps 8-bit values as they are. (issue #1406)
+-   **3D conversion keeps companion references under a file-name prefix** — 3D Basic Conversion writes the buffer and image references of a glTF output, and the material library and texture references of an OBJ output, with the names the workflow's output path prefix gives the files (for example `/E_`), so a prefixed output loads with its buffers, materials and textures. (issue #1722)
 
 **Documentation:**
 
