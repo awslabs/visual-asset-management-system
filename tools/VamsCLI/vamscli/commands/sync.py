@@ -17,24 +17,26 @@ from ..utils.decorators import (
 )
 from ..utils.api_client import APIClient
 from ..utils.json_output import output_status, output_result, output_error, output_warning
+from ..utils.confirmation import confirm_destructive_action
 from ..utils.logging import log_debug
 from ..utils.exceptions import (
     SyncError, SyncPlanError, SyncPushError, SyncPullError,
     SyncConfirmationRequiredError, InvalidSyncIgnoreFileError,
     InvalidFileError, FileTooLargeError, UploadSequenceError, FileUploadError,
-    AssetNotFoundError, DatabaseNotFoundError, AssetVersionError, APIError
+    AssetNotFoundError, DatabaseNotFoundError, AssetVersionError, APIError, InvalidAssetDataError,
+    FileDownloadError
 )
 from ..utils.file_processor import (
     FileInfo, create_upload_sequences, validate_file_for_upload,
     validate_file_extensions, format_file_size
 )
-from ..utils.upload_manager import UploadManager, format_duration
+from ..utils.upload_manager import UploadManager, failed_file_reasons, format_duration
 from ..utils.download_manager import (
     DownloadManager, DownloadFileInfo, StreamingDownloadProgress, parse_remote_timestamp,
-    generate_presigned_urls
+    generate_presigned_urls, check_no_file_folder_collision, hint_lines, shell_quote, path_argument
 )
 from ..utils.sync_engine import (
-    apply_conflict_checks, build_sync_plan, collect_local_files, map_remote_files,
+    apply_conflict_checks, build_sync_plan, collect_local_files, is_syncable_key, map_remote_files,
     normalize_asset_location, SyncPlan
 )
 from ..utils.vamsignore import VamsIgnoreMatcher
@@ -364,7 +366,7 @@ def push(ctx: click.Context, local_directory, database_id, asset_id, asset_locat
         if plan.deletes and permanent_delete and not json_output:
             output_warning(f"⚠️  {len(plan.deletes)} VAMS file(s) will be PERMANENTLY deleted. "
                            "This cannot be undone!", json_output)
-            if not click.confirm("Are you sure you want to proceed?"):
+            if not confirm_destructive_action():
                 raise click.ClickException("Sync push aborted")
 
         if not json_output and not hide_progress:
@@ -434,7 +436,9 @@ def push(ctx: click.Context, local_directory, database_id, asset_id, asset_locat
                             'isPrefix': False
                         })
                     delete_results['succeeded'].append(entry['relativeKey'])
-                except (APIError, AssetNotFoundError) as e:
+                # InvalidAssetDataError: the API's 400 for a delete it refused (Amazon S3 kept a
+                # version) or for a file that is already gone. One file's refusal must not stop the rest.
+                except (APIError, AssetNotFoundError, InvalidAssetDataError) as e:
                     delete_results['failed'].append({
                         'relativeKey': entry['relativeKey'],
                         'error': str(e)
@@ -469,6 +473,9 @@ def push(ctx: click.Context, local_directory, database_id, asset_id, asset_locat
                 lines.append(f"  Successful files: {uploads['successful_files']}/{uploads['total_files']}")
                 lines.append(f"  Total size: {uploads['total_size_formatted']}")
                 lines.append(f"  Duration: {format_duration(uploads['upload_duration'])}")
+                # Each file that was not uploaded, with the reason (#1072), as the deletes below list theirs.
+                for failure in failed_file_reasons(uploads):
+                    lines.append(f"  ✗ {failure['relative_key']}: {failure['error']}")
             deletes = data['execution'].get('deletes')
             if deletes:
                 verb = 'Deleted' if deletes['action'] == 'delete' else 'Archived'
@@ -616,6 +623,23 @@ def pull(ctx: click.Context, local_directory, database_id, asset_id, asset_locat
                                allow_modify=allow_modify,
                                allow_delete=allow_delete,
                                size_only=size_only)
+
+        # Before any file is written or deleted: the files the pull mirrors may not hold a file and a folder
+        # of one name, such as '/model.glb' and '/model.glb/notes.txt', which no local folder can hold both
+        # (#2070). Ignored and unsupported remote files are not written, so they take no part.
+        target = (f"{path_argument(directory)} -d {shell_quote(database_id)} "
+                  f"-a {shell_quote(asset_id)}")
+        try:
+            check_no_file_folder_collision(
+                [state.relative_key for state in remote_states
+                 if not ignore_matcher.is_ignored(state.sync_path) and is_syncable_key(state.sync_path)],
+                hint=lambda file_path, folder: hint_lines(
+                    f"Pull the folder on its own (the first command), leave one of them out with "
+                    f"{DEFAULT_IGNORE_FILE_NAME}, or download the file on its own (the second):",
+                    f"vamscli sync file pull {target} --asset-location {shell_quote(folder)}",
+                    f"vamscli assets download {target} --file-key {shell_quote(file_path)}"))
+        except FileDownloadError as e:
+            raise SyncPullError(str(e)) from e
         if conflict_check:
             _apply_conflict_checks(api_client, database_id, asset_id, plan,
                                    local_states, remote_states, json_output)
@@ -642,7 +666,7 @@ def pull(ctx: click.Context, local_directory, database_id, asset_id, asset_locat
         if plan.deletes and not json_output:
             output_warning(f"⚠️  {len(plan.deletes)} local file(s) will be deleted. "
                            "This cannot be undone!", json_output)
-            if not click.confirm("Are you sure you want to proceed?"):
+            if not confirm_destructive_action():
                 raise click.ClickException("Sync pull aborted")
 
         if not json_output and not hide_progress:

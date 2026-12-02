@@ -24,10 +24,15 @@ body {
     padding: 0;
 }
 
-/* Reserve the vertical scrollbar's space at all times so opening a modal/drawer (which locks body
-   scroll) does not remove the scrollbar and shift the fixed header, leaving a gap on the right. */
-html {
-    scrollbar-gutter: stable;
+/* Dialogs built on Radix (the orchestration pages) lock scrolling with react-remove-scroll, which
+   compensates for a scrollbar it expects to hide by adding its width to body as `margin-right`. Here
+   `html` is the scroll container and keeps its scrollbar, so that margin only moves the page and its
+   header left while a dialog is open. The library still blocks wheel and touch scrolling outside the
+   dialog, so the page behind stays put, as it does under a Cloudscape modal. The library injects its
+   rule after this stylesheet with the same `!important`, so this selector carries `html` to win on
+   specificity rather than on source order. */
+html body[data-scroll-locked] {
+    margin-right: 0 !important;
 }
 
 /* The 3D, point-cloud and splat viewers interpret drag and pinch inside their own canvas, so the
@@ -63,16 +68,15 @@ code {
 //}
 
 #headerWrapper {
-    z-index: 1002;
-}
-
-#headerWrapper {
     display: block;
     position: sticky;
     top: 0;
     left: 0;
     right: 0;
-    z-index: 1000;
+    /* Above the Cloudscape AppLayout mobile toolbar (1000) and mobile drawers (1001). A menu opened
+       from the header paints inside this stacking context, so at an equal z-index the toolbar, later
+       in the document, covers the menu's first item. Cloudscape's demos use 1002 for this container. */
+    z-index: 1002;
     margin: 0;
     background: #232f3e;
     font-family: "Amazon Ember", "Helvetica Neue", Roboto, Arial, sans-serif;
@@ -190,21 +194,33 @@ code {
     width: auto;
 }
 
-.visualizer-footer a {
+.visualizer-footer button {
     margin-left: 10px;
+    background: none;
+    border: 0;
+    padding: 0;
+    color: inherit;
+    font: inherit;
+    line-height: 0;
     cursor: pointer;
 }
 
-.visualizer-footer a:first-child {
+.visualizer-footer button:focus-visible {
+    outline: 2px solid white;
+    outline-offset: 2px;
+    border-radius: 2px;
+}
+
+.visualizer-footer button:first-child {
     margin-left: 0;
 }
 
-.visualizer-footer a.selected svg {
+.visualizer-footer button.selected svg {
     transform: scale(1);
     fill: yellow;
 }
 
-.visualizer-footer a.selected svg path {
+.visualizer-footer button.selected svg path {
     color: yellow;
 }
 
@@ -276,7 +292,7 @@ code {
     width: 100%;
 }
 
-.carousel ul.slides {
+.carousel .slides {
     display: block;
     position: relative;
     margin: 0;
@@ -294,8 +310,23 @@ code {
     -webkit-touch-callout: none;
 }
 
-.carousel ul.slides input {
-    display: none;
+/* Hidden visually, not with display: none, so the radios stay in the tab order and keep their
+   accessible names: they are the carousel's keyboard controls. They sit at the bottom edge, by
+   the dots, because focusing one scrolls it into view, and the dots must be in view. No negative
+   margin: it would put the radio outside .slides, and focusing it would scroll that
+   overflow-hidden box and shift the slide image. */
+.carousel .slides input {
+    position: absolute;
+    bottom: 0;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
 }
 
 .carousel .slide-container {
@@ -353,6 +384,16 @@ code {
 .carousel input#img-3:checked ~ .carousel-dots label#img-dot-3,
 .carousel input#img-4:checked ~ .carousel-dots label#img-dot-4 {
     opacity: 1;
+}
+
+/* The focused radio is invisible, so its dot carries the focus indicator. */
+.carousel input#img-1:focus-visible ~ .carousel-dots label#img-dot-1,
+.carousel input#img-2:focus-visible ~ .carousel-dots label#img-dot-2,
+.carousel input#img-3:focus-visible ~ .carousel-dots label#img-dot-3,
+.carousel input#img-4:focus-visible ~ .carousel-dots label#img-dot-4 {
+    opacity: 1;
+    outline: 2px solid var(--vams-border-selected);
+    outline-offset: 2px;
 }
 
 .carousel input:checked + .slide-container .nav label {

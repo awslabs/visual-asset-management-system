@@ -185,3 +185,93 @@ describe("CreateConstraint", () => {
         });
     });
 });
+
+describe("CreateConstraint default-constraint notice", () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        const { fetchConstraintPermissionObjects } = require("../../services/APIService");
+        fetchConstraintPermissionObjects.mockResolvedValue([true, _PERMISSION_OBJECTS]);
+    });
+
+    const renderEditor = (initState: any) =>
+        render(
+            <MemoryRouter>
+                <CreateConstraint
+                    open={true}
+                    setOpen={jest.fn()}
+                    setReload={jest.fn()}
+                    initState={initState}
+                />
+            </MemoryRouter>
+        );
+
+    const constraint = (constraintId: string) => ({
+        constraintId,
+        name: "c",
+        description: "d",
+        objectType: "asset",
+        criteriaAnd: [{ field: "assetName", operator: "equals", value: "x" }],
+        criteriaOr: [],
+        groupPermissions: [],
+        userPermissions: [],
+    });
+
+    it.each(["initial_admin_allow_all_assets", "initial_basicro_allow_get_apis"])(
+        "shows the notice when editing %s",
+        async (constraintId) => {
+            renderEditor(constraint(constraintId));
+
+            expect(await screen.findByText("Default constraint")).toBeInTheDocument();
+        }
+    );
+
+    it("shows no notice when editing a custom constraint", async () => {
+        const { fetchConstraintPermissionObjects } = require("../../services/APIService");
+        renderEditor(constraint("my-constraint"));
+
+        await waitFor(() => expect(fetchConstraintPermissionObjects).toHaveBeenCalled());
+        expect(screen.queryByText("Default constraint")).not.toBeInTheDocument();
+    });
+});
+
+describe("CreateConstraint object type the deployment no longer offers", () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        const { fetchConstraintPermissionObjects } = require("../../services/APIService");
+        fetchConstraintPermissionObjects.mockResolvedValue([true, _PERMISSION_OBJECTS]);
+    });
+
+    it("disables Update and says why while the stored object type is not offered", async () => {
+        const initState = {
+            constraintId: "addon-constraint",
+            name: "addon-constraint",
+            description: "a valid description",
+            objectType: "addonThing",
+            criteriaAnd: [{ field: "thingName", operator: "equals", value: "x" }],
+            criteriaOr: [],
+            groupPermissions: [
+                { id: "g1", groupId: "admin", permission: "GET", permissionType: "allow" },
+            ],
+            userPermissions: [],
+        };
+        render(
+            <MemoryRouter>
+                <CreateConstraint
+                    open={true}
+                    setOpen={jest.fn()}
+                    setReload={jest.fn()}
+                    initState={initState}
+                />
+            </MemoryRouter>
+        );
+
+        expect(
+            await screen.findByText("This object type is not offered on this deployment")
+        ).toBeInTheDocument();
+        const submit = screen.getByTestId("Update-authcriteria-button");
+        expect(submit).toHaveAttribute("aria-disabled", "true");
+        expect(submit).toHaveAccessibleDescription(
+            "This object type is not offered on this deployment, so saving changes is refused."
+        );
+    });
+});

@@ -214,6 +214,14 @@ class TestConstraintCriteriaValue:
         ]), model=CreateConstraintRequestModel)
         assert model.criteriaOr[0].value == value
 
+    def test_accepts_list_values_rejected_by_str_list_repr(self):
+        """Elements that are valid alone must not fail because str(list) is validated (#838)."""
+        from models.roleConstraints import CreateConstraintRequestModel
+        model = parse(_constraint(criteriaOr=[
+            {"field": "databaseId", "operator": "is_one_of", "value": ["x-r.1", "p2.x"]}
+        ]), model=CreateConstraintRequestModel)
+        assert model.criteriaOr[0].value == ["x-r.1", "p2.x"]
+
 
 @pytest.mark.unit
 class TestConstraintCollectionBounds:
@@ -320,27 +328,45 @@ class TestTemplateImportValidation:
                       model=ImportConstraintsTemplateRequestModel)
         assert model.variableValues["DATABASE_ID"] == value
 
-    def test_shipped_permission_templates_still_import(self):
-        """The templates in documentation/permissionsTemplates/ are the reference input."""
-        from models.roleConstraints import ImportConstraintsTemplateRequestModel
-        templates_dir = _templates_dir()
-        paths = sorted(glob.glob(os.path.join(templates_dir, "*.json")))
-        assert paths, f"no permission templates found under {templates_dir}"
+    @pytest.mark.parametrize("path", sorted(glob.glob(os.path.join(_templates_dir(), "*.json"))),
+                             ids=os.path.basename)
+    def test_shipped_permission_template_imports_unmodified(self, path):
+        """A shipped template file is posted as-is plus ``variableValues``.
 
-        variable_values = {
+        The file carries its header under ``metadata``; the parsed model must still know the
+        template's name, otherwise the import message and audit record report 'unknown'.
+        """
+        from models.roleConstraints import ImportConstraintsTemplateRequestModel
+        with open(path, encoding="utf-8") as handle:
+            body = json.load(handle)
+        body["variableValues"] = {
             "ROLE_NAME": "my-role", "DATABASE_ID": "my-db",
             "TAG_VALUE": "locked", "TAG_NAME": "restricted",
         }
-        for path in paths:
-            with open(path, encoding="utf-8") as handle:
-                template = json.load(handle)
-            model = parse({
-                "template": template.get("metadata"),
-                "variables": template.get("variables", []),
-                "variableValues": variable_values,
-                "constraints": template["constraints"],
-            }, model=ImportConstraintsTemplateRequestModel)
-            assert model.constraints, os.path.basename(path)
+        model = parse(body, model=ImportConstraintsTemplateRequestModel)
+        assert model.constraints
+        assert model.resolved_metadata is not None
+        assert model.resolved_metadata.name == body["metadata"]["name"]
+        # The handler forwards ``dict(exclude_unset=True)``; the header must survive it.
+        assert model.dict(exclude_unset=True)["metadata"]["name"] == body["metadata"]["name"]
+
+    def test_template_header_key_is_still_accepted(self):
+        from models.roleConstraints import ImportConstraintsTemplateRequestModel
+        model = parse(_template(template={"name": "Legacy Header"}),
+                      model=ImportConstraintsTemplateRequestModel)
+        assert model.resolved_metadata.name == "Legacy Header"
+        assert model.dict(exclude_unset=True)["template"]["name"] == "Legacy Header"
+
+    def test_metadata_wins_when_both_header_keys_are_present(self):
+        from models.roleConstraints import ImportConstraintsTemplateRequestModel
+        model = parse(_template(metadata={"name": "From Metadata"}, template={"name": "From Template"}),
+                      model=ImportConstraintsTemplateRequestModel)
+        assert model.resolved_metadata.name == "From Metadata"
+
+    def test_no_header_resolves_to_none(self):
+        from models.roleConstraints import ImportConstraintsTemplateRequestModel
+        model = parse(_template(), model=ImportConstraintsTemplateRequestModel)
+        assert model.resolved_metadata is None
 
 
 @pytest.mark.unit
@@ -386,6 +412,26 @@ class TestShippedTemplateApiGrants:
         get_grants = _api_route_grants(_shipped_templates()["database-readonly.json"], "GET")
         assert "/logs" not in get_grants
         assert "/workflows/executions/" not in get_grants
+
+    @pytest.mark.parametrize("name", ["database-readonly.json", "global-readonly.json"])
+    def test_read_only_templates_grant_get_only_on_self_service_api_keys(self, name):
+        """A read-only role may view its own API keys but not mint, extend or delete them.
+
+        `POST /auth/user/api-keys` lets an API-key-authenticated caller issue itself a fresh
+        key with a new maximum expiry, so a write grant here turns a view-only role into one
+        that can renew its own credential indefinitely.
+        """
+        template = _shipped_templates()[name]
+        assert "/auth/user/api-keys" in _api_route_grants(template, "GET")
+        for action in ("POST", "PUT", "DELETE"):
+            assert "/auth/user/api-keys" not in _api_route_grants(template, action), (name, action)
+
+    @pytest.mark.parametrize("name", ["database-admin.json", "database-user.json"])
+    def test_write_templates_still_grant_self_service_api_key_management(self, name):
+        """POSITIVE CONTROL: the GET-only rule is specific to the read-only templates."""
+        template = _shipped_templates()[name]
+        for action in ("GET", "POST", "PUT", "DELETE"):
+            assert "/auth/user/api-keys" in _api_route_grants(template, action), (name, action)
 
 
 @pytest.mark.unit
@@ -559,7 +605,7 @@ class TestApiKeyValidation:
         from models.apiKeys import CreateApiKeyRequestModel
         marker = "<img src=x onerror=alert(1)>"
         with pytest.raises(ValidationError) as excinfo:
-            parse({"apiKeyName": "my-key", "userId": "user@example.com",
+            parse({"apiKeyName": "my-key", "userId": "user@example.com",  # pragma: allowlist secret
                    "description": "d", "expiresAt": marker},
                   model=CreateApiKeyRequestModel)
         assert marker not in str(excinfo.value)
@@ -567,7 +613,7 @@ class TestApiKeyValidation:
     @pytest.mark.parametrize("expires_at", ["2027-12-31", "2027-12-31T23:59:59Z"])
     def test_accepts_iso8601_expirations(self, expires_at):
         from models.apiKeys import CreateApiKeyRequestModel
-        model = parse({"apiKeyName": "my-key", "userId": "user@example.com",
+        model = parse({"apiKeyName": "my-key", "userId": "user@example.com",  # pragma: allowlist secret
                        "description": "d", "expiresAt": expires_at},
                       model=CreateApiKeyRequestModel)
         assert model.expiresAt == expires_at

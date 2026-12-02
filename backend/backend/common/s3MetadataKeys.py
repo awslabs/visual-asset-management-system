@@ -60,12 +60,38 @@ VAMS_STATUS_METADATA_KEY = "vams-status"
 VAMS_STATUS_ARCHIVED = "archived"
 VAMS_STATUS_DELETED = "deleted"
 
+# VAMS_COPY_UPLOAD_TOKEN: the per-write token a VAMS writer stamps on the object it creates, so it can
+#   tell the object its own write created from any earlier object at the same key
+#   (is_own_upload_object below; never presence or size). Three writers use it: the large object copy
+#   engine (handlers/assets/largeObjectCopy.py prepare, destUploadToken, on its multipart upload;
+#   common/largeObjectCopy.landed_object_version), the zipArchive container of Download as Zip
+#   (archiveUploadToken, common/zipDownloads.landed_archive; mirrored in
+#   backendPipelines/utility/zipArchive/container/zip_archive_pipeline/runner.py), and the final copy
+#   of an upload or workflow output (handlers/assets/uploadFile.copy_s3_object, a fresh token per copy;
+#   common/s3.copy_s3_object_repeat_safe looks for it after a failed attempt, so a copy that landed is
+#   never written again). Each writer compares only its own value. Other copies of a file can carry
+#   an earlier token forward, which never equals a new one. System-owned (``vams-`` prefix): not indexed.
+VAMS_COPY_UPLOAD_TOKEN_METADATA_KEY = "vams-copyuploadtoken"
+
+
+def is_own_upload_object(head, token) -> bool:
+    """Whether a HeadObject response describes the object a job's own multipart upload created: the
+    object carries the job's upload token under VAMS_COPY_UPLOAD_TOKEN_METADATA_KEY. False for no
+    object or no token. Never decided by presence or size: an earlier object of the same size (and
+    part count) can sit at the key, for example a re-run of the same output or archive."""
+    return (
+        bool(head)
+        and bool(token)
+        and (head.get("Metadata") or {}).get(VAMS_COPY_UPLOAD_TOKEN_METADATA_KEY) == token
+    )
+
 # ---------------------------------------------------------------------------
 # Change-provenance keys (``vams-`` hyphen prefix).
 #
 # Stamped onto each new S3 object version by the creating action (upload, workflow,
-# copy, move, rename, unarchive). sqsBucketSync reads them back and writes a single
-# change-history record. Naming: ``vams-changesource`` / ``vams-changeuserid`` / etc.
+# copy, move, rename, unarchive, file revert, primary type change).
+# sqsBucketSync reads them back and writes a single change-history record. Naming:
+# ``vams-changesource`` / ``vams-changeuserid`` / etc.
 # ---------------------------------------------------------------------------
 VAMS_CHANGE_SOURCE_METADATA_KEY = "vams-changesource"
 VAMS_CHANGE_USER_ID_METADATA_KEY = "vams-changeuserid"
@@ -88,6 +114,10 @@ VAMS_CHANGE_SOURCE_FILE_UNARCHIVE = "fileUnarchive"
 VAMS_CHANGE_SOURCE_ASSET_ARCHIVE = "assetArchive"
 VAMS_CHANGE_SOURCE_ASSET_UNARCHIVE = "assetUnarchive"
 VAMS_CHANGE_SOURCE_FILE_REVERT = "fileRevert"
+VAMS_CHANGE_SOURCE_FILE_METADATA_UPDATE = "fileMetadataUpdate"
+# Written only by the v2.6 to v2.7 upgrade step assetLocationFileToFolder (its `move`): see
+# VAMS_CHANGE_SOURCE_RELOCATION_VALUES.
+VAMS_CHANGE_SOURCE_FILE_RELOCATE = "fileRelocate"
 
 VAMS_CHANGE_SOURCE_VALUES: FrozenSet[str] = frozenset(
     {
@@ -102,6 +132,39 @@ VAMS_CHANGE_SOURCE_VALUES: FrozenSet[str] = frozenset(
         VAMS_CHANGE_SOURCE_ASSET_ARCHIVE,
         VAMS_CHANGE_SOURCE_ASSET_UNARCHIVE,
         VAMS_CHANGE_SOURCE_FILE_REVERT,
+        VAMS_CHANGE_SOURCE_FILE_METADATA_UPDATE,
+        VAMS_CHANGE_SOURCE_FILE_RELOCATE,
+    }
+)
+
+# Change sources whose new S3 version RESTORES content the file already held: an unarchive copies the
+# newest content version forward under a new version id, so the bytes, the metadata and every vector
+# item derived from them already exist. Consumers that react to a new version (workflow triggers, the
+# vector indexer's latest-version rule) treat such a version as the same content, not as a new one.
+# ``fileRevert`` is deliberately absent: the version it copies forward may predate the triggers or a
+# run of it may have failed, so a revert stays an ordinary new version.
+VAMS_CHANGE_SOURCE_RESTORE_VALUES: FrozenSet[str] = frozenset(
+    {
+        VAMS_CHANGE_SOURCE_FILE_UNARCHIVE,
+        VAMS_CHANGE_SOURCE_ASSET_UNARCHIVE,
+    }
+)
+
+# Change sources whose new S3 version RELOCATES a version the file already held: the same bytes, metadata
+# and tags under a new key, at the same asset path. The upgrade step assetLocationFileToFolder writes them
+# when it moves a single-file asset's file into its own folder (`K` to `K/{name}`, every version, oldest
+# first, each copy naming its source in VAMS_CHANGE_ASSET_FILE_VERSION_FROM_METADATA_KEY), and it moves the
+# file's version records, its file version history rows and its vector items to the copies itself, and
+# re-indexes the path for search. Consumers derive nothing new from such a version: no workflow trigger
+# fires (workflows already ran on that content), the vector indexer leaves the file's items as the writer
+# left them and queues no embedding, bucket sync writes no change-history row (the writer moved the row of
+# the source version, with its provenance and a `relocatedBy` mark, to the copy, or wrote one naming the
+# relocation when the source had none), compliance does not re-evaluate, the Physna add-on
+# keeps its copy, and the Garnet Framework add-on sends no entity for it (both are keyed by the asset path,
+# which does not change; the writer's search re-index of the path sends Garnet the entity once).
+VAMS_CHANGE_SOURCE_RELOCATION_VALUES: FrozenSet[str] = frozenset(
+    {
+        VAMS_CHANGE_SOURCE_FILE_RELOCATE,
     }
 )
 
@@ -120,9 +183,122 @@ CHANGE_PROVENANCE_METADATA_KEYS: FrozenSet[str] = frozenset(
 )
 
 
+# The change-history column each provenance key fills, beside `changeSource` (the column of
+# VAMS_CHANGE_SOURCE_METADATA_KEY).
+CHANGE_PROVENANCE_COLUMNS = (
+    (VAMS_CHANGE_USER_ID_METADATA_KEY, "changeUserId"),
+    (VAMS_CHANGE_WORKFLOW_ID_METADATA_KEY, "changeWorkflowId"),
+    (VAMS_CHANGE_WORKFLOW_EXECUTION_ID_METADATA_KEY, "changeWorkflowExecutionId"),
+    (VAMS_CHANGE_ASSET_ID_FROM_METADATA_KEY, "changeAssetIdFrom"),
+    (VAMS_CHANGE_DATABASE_ID_FROM_METADATA_KEY, "changeDatabaseIdFrom"),
+    (VAMS_CHANGE_ASSET_FILE_PATH_FROM_METADATA_KEY, "changeAssetFilePathFrom"),
+    (VAMS_CHANGE_ASSET_FILE_VERSION_FROM_METADATA_KEY, "changeAssetFileVersionFrom"),
+)
+
+
+def change_fields_from_metadata(metadata) -> dict:
+    """The change fields one object version's own user metadata names: ``changeSource`` and the
+    provenance columns it carries (blank values left out). A version without a ``vams-changesource``
+    was written outside VAMS (straight to Amazon S3) or by VAMS before v2.6.0, which stamped no change
+    source; its data does not say which, so its source is ``direct`` and it has no provenance. A
+    relocated version (VAMS_CHANGE_SOURCE_RELOCATION_VALUES) also gets ``relocatedBy``, its change
+    source, as the row assetLocationFileToFolder and fileVersionHistoryBackfill write for it. Bucket
+    sync builds a version's change-history row from this, and the file routes use it for a version
+    that has no row (#2151)."""
+    metadata = metadata or {}
+    change_source = metadata.get(VAMS_CHANGE_SOURCE_METADATA_KEY) or VAMS_CHANGE_SOURCE_DIRECT
+    fields = {"changeSource": change_source}
+    if change_source != VAMS_CHANGE_SOURCE_DIRECT:
+        for meta_key, column in CHANGE_PROVENANCE_COLUMNS:
+            value = metadata.get(meta_key)
+            if value:
+                fields[column] = value
+    if change_source in VAMS_CHANGE_SOURCE_RELOCATION_VALUES:
+        fields["relocatedBy"] = change_source
+    return fields
+
+
+def folder_marker_metadata(database_id: str, asset_id: str) -> dict:
+    """Return the user metadata for a folder marker that VAMS writes under an asset's prefix.
+
+    These are the three keys the bucket-sync handler checks before it stamps an object. A folder
+    marker written without them is stamped by copying it onto itself, and that copy is one more
+    ObjectCreated event through the bucket-sync queue. ``direct`` is the change source the stamp has
+    always given a folder marker, so the stored metadata is the same as before; no version-history
+    row is written for a folder marker, so the value is never shown.
+    """
+    return {
+        DATABASE_ID_METADATA_KEY: database_id,
+        ASSET_ID_METADATA_KEY: asset_id,
+        VAMS_CHANGE_SOURCE_METADATA_KEY: VAMS_CHANGE_SOURCE_DIRECT,
+    }
+
+
 def normalize_history_file_path(file_path: str) -> str:
-    """Return the asset-relative file path with exactly one leading slash."""
-    return "/" + (file_path or "").lstrip("/")
+    """Return the asset-relative file path with a leading slash, adding one only when it has none.
+
+    One leading ``/`` marks a path in the asset, so ``//x`` is the listed path of the key with an empty segment
+    after the asset's location (``A1//x``), another file than ``/x``; its history rows are keyed apart (#1977).
+    Rows written before 2.7.0 for such a key are under ``/x`` and stay there."""
+    file_path = file_path or ""
+    return file_path if file_path.startswith("/") else "/" + file_path
+
+
+# ---------------------------------------------------------------------------
+# Copies that replace user metadata.
+#
+# A MetadataDirective=REPLACE copy resets the system-defined headers the request
+# does not restate. COPY_PRESERVED_HEADER_FIELDS are the headers s3transfer
+# carries from the source on a multipart copy made without REPLACE.
+# ---------------------------------------------------------------------------
+COPY_PRESERVED_HEADER_FIELDS = (
+    "CacheControl",
+    "ContentDisposition",
+    "ContentEncoding",
+    "ContentLanguage",
+    "ContentType",
+    "Expires",
+)
+
+# Amazon S3 limits user-defined metadata to 2 KB: the sum of the UTF-8 bytes of every key and value.
+S3_USER_METADATA_LIMIT_BYTES = 2048
+
+
+class UserMetadataTooLargeError(ValueError):
+    """The replacement user metadata of a copy is over the Amazon S3 user-metadata limit."""
+
+
+def user_metadata_size(metadata: dict) -> int:
+    """Return the size Amazon S3 counts against its user-metadata limit, in bytes."""
+    return sum(len(str(key).encode("utf-8")) + len(str(value).encode("utf-8"))
+               for key, value in (metadata or {}).items())
+
+
+def replace_metadata_copy_args(source_head: dict, metadata: dict) -> dict:
+    """Return managed-copy ExtraArgs that replace the user metadata with ``metadata``.
+
+    The source object's system-defined headers are restated from its ``head_object``
+    response, so the new version keeps them. Change-provenance entries with a blank
+    value are left out: a REPLACE copy carries nothing over from the source, and readers
+    treat a missing provenance key as blank.
+
+    Raises:
+        UserMetadataTooLargeError: The remaining user metadata is over the Amazon S3
+            2 KB limit, so Amazon S3 would refuse the copy.
+    """
+    metadata = {key: value for key, value in (metadata or {}).items()
+                if not (key in CHANGE_PROVENANCE_METADATA_KEYS and value in ("", None))}
+    if user_metadata_size(metadata) > S3_USER_METADATA_LIMIT_BYTES:
+        raise UserMetadataTooLargeError(
+            f"User metadata is {user_metadata_size(metadata)} bytes, over the "
+            f"{S3_USER_METADATA_LIMIT_BYTES}-byte Amazon S3 limit")
+    extra_args = {"Metadata": metadata, "MetadataDirective": "REPLACE"}
+    for field in COPY_PRESERVED_HEADER_FIELDS:
+        value = (source_head or {}).get(field)
+        if value:
+            extra_args[field] = value
+    return extra_args
+
 
 # ---------------------------------------------------------------------------
 # Indexing classification sets.

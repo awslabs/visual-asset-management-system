@@ -16,6 +16,9 @@ export interface FileKey {
     previewFile?: string;
     changeSource?: string;
     changeUserId?: string;
+    changeWorkflowId?: string;
+    changeWorkflowExecutionId?: string;
+    relocatedBy?: string;
 }
 
 export interface FileTree {
@@ -37,6 +40,9 @@ export interface FileTree {
     previewFile?: string;
     changeSource?: string;
     changeUserId?: string;
+    changeWorkflowId?: string;
+    changeWorkflowExecutionId?: string;
+    relocatedBy?: string;
 }
 
 export type LoadingPhase =
@@ -85,6 +91,9 @@ export interface FileManagerAction {
 export type FileManagerContextType = {
     state: FileManagerState;
     dispatch: React.Dispatch<FileManagerAction>;
+    // Opens the execution quick view for the workflow execution that wrote a file version.
+    // Provided by EnhancedFileManager, which hosts the panel; absent in hosts that do not.
+    onViewExecution?: (executionId: string) => void;
 };
 
 // Props interfaces for components
@@ -110,6 +119,8 @@ export interface CreateFolderModalProps {
     onSubmit: (folderName: string) => void;
     parentFolder: string;
     isLoading: boolean;
+    // Error from the last create request, shown until the name is edited.
+    submitError?: string;
 }
 
 export interface EnhancedFileManagerProps {

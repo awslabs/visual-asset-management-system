@@ -8,6 +8,9 @@ def get_version():
     version_file = os.path.join(os.path.dirname(__file__), 'vamscli', 'version.py')
     version_dict = {}
     with open(version_file, 'r') as f:
+        # Standard setuptools idiom: executes only the package's own vamscli/version.py to read
+        # __version__ at build time; no external input reaches it.
+        # nosemgrep: python.lang.security.audit.exec-detected.exec-detected
         exec(f.read(), version_dict)
     return version_dict['__version__']
 
@@ -37,7 +40,7 @@ setup(
         'pycognito>=2024.5.1',
         'aiohttp>=3.8.0',
         'aiofiles>=23.0.0',
-        'pathspec>=0.12.0',
+        'pathspec>=0.12.0,<2',
         'botocore>=1.29.0',
         'geojson>=3.2.0',
         'rich>=14.2.0',

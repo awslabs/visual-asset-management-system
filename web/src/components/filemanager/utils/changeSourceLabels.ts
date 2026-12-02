@@ -21,6 +21,13 @@ const CHANGE_SOURCE_LABELS: Record<string, string> = {
     assetArchive: `${Synonyms.Asset} Archive`,
     assetUnarchive: `${Synonyms.Asset} Unarchive`,
     fileRevert: "File Revert",
+    fileMetadataUpdate: "File Metadata Update",
+    fileRelocate: "File Relocate (upgrade)",
+};
+
+// The note added to a version's own change source when the version was relocated (its relocatedBy).
+const RELOCATED_BY_LABELS: Record<string, string> = {
+    fileRelocate: "relocated (upgrade)",
 };
 
 /**
@@ -32,4 +39,23 @@ export function getChangeSourceLabel(changeSource?: string | null): string {
         return "";
     }
     return CHANGE_SOURCE_LABELS[changeSource] || changeSource;
+}
+
+/**
+ * The label of a version's provenance: its change source and, for a version the v2.6 to v2.7 upgrade
+ * relocated (relocatedBy), that it was relocated, for example "Direct S3 · relocated (upgrade)". A
+ * version whose change source is the relocation itself reads as that source alone.
+ */
+export function getProvenanceLabel(
+    changeSource?: string | null,
+    relocatedBy?: string | null
+): string {
+    const source = getChangeSourceLabel(changeSource);
+    if (!relocatedBy || relocatedBy === changeSource) {
+        return source;
+    }
+    if (!source) {
+        return getChangeSourceLabel(relocatedBy);
+    }
+    return `${source} · ${RELOCATED_BY_LABELS[relocatedBy] || `relocated (${relocatedBy})`}`;
 }

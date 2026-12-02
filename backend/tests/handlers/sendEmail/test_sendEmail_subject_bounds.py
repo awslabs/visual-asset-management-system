@@ -93,6 +93,9 @@ def _invoke(monkeypatch, items, event=None, sns_error=None, dynamo_error=None):
     dynamo = RecordingDynamo(items, error=dynamo_error)
     monkeypatch.setattr(sendEmail, "sns_client", sns)
     monkeypatch.setattr(sendEmail, "dynamodb_client", dynamo)
+    # One subscriber who may view the asset; the check itself is covered by
+    # test_sendEmail_send_time_check.py.
+    monkeypatch.setattr(sendEmail, "clear_recipients", lambda *args: 1)
     response = sendEmail.lambda_handler(event if event is not None else _event(), None)
     return response, sns, dynamo
 
@@ -235,3 +238,14 @@ class TestResponseShapeOnEveryPath:
         assert json.loads(response["body"])["message"] == "Internal Server Error"
         assert sns.calls, 'no publish was attempted'
         assert len(sns.calls) <= 1, 'the failing path published more than once'
+
+
+@pytest.mark.unit
+class TestMessageBodyText:
+    def test_message_body_spells_occurred(self, monkeypatch):
+        response, sns, _dynamo = _invoke(monkeypatch, [_asset_row("Turbine Blade")])
+
+        assert response["statusCode"] == 200
+        message = sns.calls[0]["Message"]
+        assert "version of Turbine Blade has occurred." in message
+        assert "occured" not in message

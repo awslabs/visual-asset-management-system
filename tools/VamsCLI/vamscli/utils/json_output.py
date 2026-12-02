@@ -5,13 +5,35 @@ All commands with --json-output parameter should use these utilities to prevent
 status messages and CLI formatting from polluting JSON output.
 """
 
+import contextlib
+import io
 import json
+import re
 import sys
 from typing import Any, Dict, Optional, Callable
 import click
 
 # Import logging for file-only logging (not console)
 from .logging import log_debug, log_info, log_warning, log_error, redact_to_text
+
+# How many characters of a masked query value stay visible: enough to tell two keys apart.
+_MASKED_KEY_VISIBLE_CHARS = 8
+
+
+def mask_url_key(url: str, visible: int = _MASKED_KEY_VISIBLE_CHARS) -> str:
+    """Return ``url`` with the value of its ``key`` query parameter shortened to a prefix.
+
+    For human-readable output of URLs that carry an API key in the query string (the Amazon
+    Location Service style URL). ``--json-output`` prints the stored value unchanged.
+    """
+    if not isinstance(url, str) or not url:
+        return url
+    return re.sub(
+        r'([?&]key=)([^&#]*)',
+        lambda match: match.group(1) + (
+            match.group(2)[:visible] + '…' if len(match.group(2)) > visible else match.group(2)),
+        url,
+    )
 
 
 def output_result(result: Any, json_output: bool, success_message: Optional[str] = None,
@@ -134,6 +156,11 @@ def output_error(error: Exception, json_output: bool,
             "error": str(error),
             "error_type": error.__class__.__name__
         }
+        # Machine-readable fields an exception names of its own; they never replace the two above.
+        fields = getattr(error, "json_fields", None)
+        if isinstance(fields, dict):
+            for key, value in fields.items():
+                error_data.setdefault(key, value)
         click.echo(json.dumps(error_data, indent=2))
         
         # Exit immediately in JSON mode to prevent Click from adding duplicate text
@@ -144,6 +171,47 @@ def output_error(error: Exception, json_output: bool,
         click.secho(f"✗ {error_type}: {error}", fg='red', bold=True, err=True)
         if helpful_message:
             click.echo(helpful_message, err=True)
+
+
+def invoke_nested_command(ctx: click.Context, json_output: bool, command: click.Command,
+                          *, error_fields: Optional[Dict[str, Any]] = None, **params) -> Any:
+    """
+    Run another command from inside a command and return its result.
+
+    The nested command runs with json_output=True and its stdout captured, so nothing it prints
+    reaches this command's output, and stdout is restored on every path. When it fails through
+    output_error() (its error document, then sys.exit(1)), that failure is passed on: the error
+    document is written to stdout in JSON mode, or its message to stderr in CLI mode, and the exit
+    is re-raised, so the command ends with the nested command's error and exit code. Any other
+    exception propagates unchanged.
+
+    Args:
+        ctx: Click context of the running command
+        json_output: Whether the running command is in JSON mode
+        command: The Click command to run
+        error_fields: Fields added to a passed-on error document (existing keys are kept)
+        **params: The nested command's parameters, without json_output
+    """
+    captured = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(captured):
+            return ctx.invoke(command, **params, json_output=True)
+    except SystemExit as exit_signal:
+        if exit_signal.code:
+            try:
+                error_data = json.loads(captured.getvalue())
+            except ValueError:
+                error_data = None
+            if not isinstance(error_data, dict) or 'error' not in error_data:
+                error_data = {"error": f"'{command.name}' failed", "error_type": "CommandError"}
+            for key, value in (error_fields or {}).items():
+                error_data.setdefault(key, value)
+            if json_output:
+                click.echo(json.dumps(error_data, indent=2))
+            else:
+                click.secho(f"✗ {error_data.get('error_type', 'Error')}: {error_data['error']}",
+                            fg='red', bold=True, err=True)
+        raise
 
 
 def output_status(message: str, json_output: bool) -> None:

@@ -29,6 +29,7 @@ import { CfnOutput } from "aws-cdk-lib";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
 import * as ServiceHelper from "../../../../../../helper/service-helper";
 import { Service } from "../../../../../../helper/service-helper";
+import { jobDefinitionNameFromRef } from "../../../../../../helper/batchJobLogGroup";
 import * as s3AssetBuckets from "../../../../../../helper/s3AssetBuckets";
 import * as Config from "../../../../../../../config/config";
 import {
@@ -36,9 +37,17 @@ import {
     generateUniqueNameHash,
     grantExternalAssetBucketKmsKeys,
     kmsKeyPolicyStatementGenerator,
+    suppressCdkNagEcrAuthTokenWildcard,
+    addRoleDefaultPolicySuppressionsByPath,
 } from "../../../../../../helper/security";
 import { VamsSchemaRegistration } from "../../../../constructs/vamsSchemaRegistration-construct";
-import { populateHuggingFaceTokenSecret } from "../../customResources/populateHuggingFaceTokenSecret";
+import {
+    pipelineJobTags,
+    suppressBatchJobTaggingNag,
+    TaggedBatchSubmitJob,
+    VAMS_PIPELINE_TAG_VALUES,
+} from "../../../../constructs/pipelineJobTags";
+import { requireHuggingFaceTokenSecret } from "../../customResources/huggingFaceTokenSecret";
 import { DockerImageAsset, Platform } from "aws-cdk-lib/aws-ecr-assets";
 
 export interface Gr00tFinetuneConstructProps extends cdk.StackProps {
@@ -71,7 +80,6 @@ export class Gr00tFinetuneConstruct extends Construct {
         props = { ...defaultProps, ...props };
 
         const region = Stack.of(this).region;
-        const account = Stack.of(this).account;
         const gr00tConfig = props.config.app.pipelines.useNvidiaGr00t;
 
         /**
@@ -81,38 +89,15 @@ export class Gr00tFinetuneConstruct extends Construct {
          * resource that carries the token in its code asset, so the token never lands in the
          * synthesized CloudFormation template.
          */
-        const hfTokenSecret = new secretsmanager.Secret(this, "Gr00tHfTokenSecret", {
+        const hfToken = requireHuggingFaceTokenSecret(this, "useNvidiaGr00t", {
+            secretId: "Gr00tHfTokenSecret",
+            populateId: "Gr00tHfTokenSecretPopulate",
             description: "HuggingFace API token for downloading NVIDIA Gr00t models",
-            // Imported by ARN, not passed as the key object: the grants CDK derives from
-            // grantRead/grantWrite then land only on each grantee's own policy. Passing the object
-            // writes those grantees into the key's resource policy, which makes the storage stack
-            // that owns the key reference this pipeline stack and forms a circular dependency.
-            encryptionKey: props.storageResources.encryption.kmsKey
-                ? kms.Key.fromKeyArn(
-                      this,
-                      "HfTokenSecretKmsKeyRef",
-                      props.storageResources.encryption.kmsKey.keyArn
-                  )
-                : undefined,
+            literalToken: gr00tConfig.huggingFaceToken,
+            secretArn: gr00tConfig.huggingFaceTokenSecretArn,
+            kmsKeyArn: props.storageResources.encryption.kmsKey?.keyArn,
         });
-
-        populateHuggingFaceTokenSecret(
-            this,
-            "Gr00tHfTokenSecretPopulate",
-            hfTokenSecret,
-            gr00tConfig.huggingFaceToken
-        );
-
-        NagSuppressions.addResourceSuppressions(
-            hfTokenSecret,
-            [
-                {
-                    id: "AwsSolutions-SMG4",
-                    reason: "HuggingFace API token is externally managed by the user. Automatic rotation is not applicable as the token lifecycle is controlled by the HuggingFace account holder, not AWS.",
-                },
-            ],
-            true
-        );
+        const hfTokenSecret = hfToken.secret;
 
         /**
          * Shared Gr00t resources (provided by Gr00tCommonConstruct)
@@ -214,7 +199,7 @@ export class Gr00tFinetuneConstruct extends Construct {
         });
 
         // Grant execution role access to read the HF token secret (required for Batch secrets injection)
-        hfTokenSecret.grantRead(containerExecutionRole);
+        hfToken.grantRead(containerExecutionRole);
 
         const efsClientPolicy = new iam.PolicyDocument({
             statements: [
@@ -305,6 +290,7 @@ yum install -y amazon-efs-utils
 mkdir -p /mnt/efs/gr00t-models
 mount -t efs -o tls ${gr00tEfs.fileSystemId}:/ /mnt/efs/gr00t-models
 echo "${gr00tEfs.fileSystemId}:/ /mnt/efs/gr00t-models efs _netdev,tls 0 0" >> /etc/fstab
+chown -R 10000:10000 /mnt/efs/gr00t-models
 
 --==MYBOUNDARY==--
 `;
@@ -429,6 +415,7 @@ echo "${gr00tEfs.fileSystemId}:/ /mnt/efs/gr00t-models efs _netdev,tls 0 0" >> /
                     streamPrefix: "batch-temp",
                 }),
             });
+            suppressCdkNagEcrAuthTokenWildcard(tempTaskDef);
             containerImageName = container.imageName;
         }
 
@@ -620,7 +607,8 @@ echo "${gr00tEfs.fileSystemId}:/ /mnt/efs/gr00t-models efs _netdev,tls 0 0" >> /
             resultPath: "$.error",
         });
 
-        const batchJob = new tasks.BatchSubmitJob(this, "Gr00tBatchJob", {
+        const batchJob = new TaggedBatchSubmitJob(this, "Gr00tBatchJob", {
+            jobTags: pipelineJobTags(props.config, VAMS_PIPELINE_TAG_VALUES.nvidiaGr00tFinetune),
             jobName: sfn.JsonPath.stringAt("$.jobName"),
             jobDefinitionArn: batchJobDefinition.attrJobDefinitionArn,
             jobQueueArn: batchJobQueue.ref,
@@ -669,6 +657,7 @@ echo "${gr00tEfs.fileSystemId}:/ /mnt/efs/gr00t-models efs _netdev,tls 0 0" >> /
             tracingEnabled: true,
         });
 
+        suppressBatchJobTaggingNag(pipelineStateMachine);
         // The Batch `.sync` integration polls the submitted job and cancels it when the
         // execution stops. Batch job ids are runtime-generated with no name pattern to
         // scope on, so both actions take a wildcard resource.
@@ -695,6 +684,7 @@ echo "${gr00tEfs.fileSystemId}:/ /mnt/efs/gr00t-models efs _netdev,tls 0 0" >> /
             props.config,
             props.vpc,
             props.pipelineSubnets,
+            { jobDefinitionName: jobDefinitionNameFromRef(batchJobDefinition.ref) },
             props.storageResources.encryption.kmsKey
         );
 
@@ -756,17 +746,6 @@ echo "${gr00tEfs.fileSystemId}:/ /mnt/efs/gr00t-models efs _netdev,tls 0 0" >> /
         /**
          * CDK Nag Suppressions
          */
-        NagSuppressions.addResourceSuppressions(
-            this,
-            [
-                {
-                    id: "AwsSolutions-SQS3",
-                    reason: "Intended not to use DLQs for these types of SQS events. Re-drives should come from re-executing workflows.",
-                },
-            ],
-            true
-        );
-
         const reason =
             "Intended Solution. The Gr00t Finetune pipeline lambda functions need appropriate access to S3 for reading asset files and model data.";
 
@@ -876,7 +855,7 @@ echo "${gr00tEfs.fileSystemId}:/ /mnt/efs/gr00t-models efs _netdev,tls 0 0" >> /
         );
 
         // State machine role suppression
-        NagSuppressions.addResourceSuppressionsByPath(
+        addRoleDefaultPolicySuppressionsByPath(
             Stack.of(this),
             `/${this.toString()}/Gr00tFinetune-StateMachine/Role/DefaultPolicy/Resource`,
             [
@@ -886,7 +865,9 @@ echo "${gr00tEfs.fileSystemId}:/ /mnt/efs/gr00t-models efs _netdev,tls 0 0" >> /
                     appliesTo: [
                         "Resource::*",
                         "Action::kms:GenerateDataKey*",
-                        `Resource::arn:<AWS::Partition>:batch:${region}:${account}:job-definition/*`,
+                        {
+                            regex: "/^Resource::arn:<AWS::Partition>:batch:(?:[a-z0-9-]+|<AWS::Region>):(?:\\d{12}|<AWS::AccountId>):job-definition\\/\\*$/g",
+                        },
                         {
                             regex: "/^Resource::<.*Function.*.Arn>:.*$/g",
                         },

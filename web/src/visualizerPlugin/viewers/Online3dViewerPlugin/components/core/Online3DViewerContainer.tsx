@@ -5,6 +5,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { downloadAsset } from "../../../../../services/APIService";
+import { downloadFailureMessage } from "../../../../core/streamFailure";
 import { Online3DViewerProps } from "../../types/viewer.types";
 import { ViewerProvider, useViewerContext } from "../../context/ViewerContext";
 import { ViewerCanvas } from "./ViewerCanvas";
@@ -49,6 +50,8 @@ const Online3DViewerInner: React.FC<Online3DViewerProps> = ({
             try {
                 updateState({ error: null, isLoading: true });
                 const urls: string[] = [];
+                // Why the first refused file of a multi-file selection was refused, for the error state.
+                let firstRefusal: string | null = null;
                 let fileName = "";
 
                 if (multiFileKeys && multiFileKeys.length > 0) {
@@ -78,10 +81,24 @@ const Online3DViewerInner: React.FC<Online3DViewerProps> = ({
                                     if (!fileName) fileName = key; // Use first file as main name
                                     console.log(`Successfully loaded file: ${key}`);
                                 } else {
+                                    // Console logging only: a % specifier in the interpolated value
+                                    // can at most garble this one log line; nothing is executed,
+                                    // stored or returned from it.
+                                    // nosemgrep: javascript.lang.security.audit.unsafe-formatstring.unsafe-formatstring
                                     console.error(`Failed to load file: ${key}`, response[1]);
+                                    if (!firstRefusal) {
+                                        firstRefusal = downloadFailureMessage(
+                                            response,
+                                            "No files could be loaded successfully"
+                                        );
+                                    }
                                 }
                             }
                         } catch (fileError) {
+                            // Console logging only: a % specifier in the interpolated value can at
+                            // most garble this one log line; nothing is executed, stored or
+                            // returned from it.
+                            // nosemgrep: javascript.lang.security.audit.unsafe-formatstring.unsafe-formatstring
                             console.error(`Error loading file ${key}:`, fileError);
                         }
                     }
@@ -104,7 +121,9 @@ const Online3DViewerInner: React.FC<Online3DViewerProps> = ({
                             fileName = assetKey;
                         } else {
                             console.error("Error loading single asset:", response[1]);
-                            throw new Error("Failed to download 3D model file");
+                            throw new Error(
+                                downloadFailureMessage(response, "Failed to download 3D model file")
+                            );
                         }
                     } else {
                         throw new Error("Invalid response format");
@@ -120,7 +139,7 @@ const Online3DViewerInner: React.FC<Online3DViewerProps> = ({
                     // Don't set model as loaded here - let the viewer's onModelLoaded callback handle it
                     // Just store the URLs for loading
                 } else {
-                    throw new Error("No files could be loaded successfully");
+                    throw new Error(firstRefusal || "No files could be loaded successfully");
                 }
             } catch (error) {
                 console.error("Error loading assets:", error);
@@ -146,6 +165,9 @@ const Online3DViewerInner: React.FC<Online3DViewerProps> = ({
     // Load model URLs into viewer when both viewer and URLs are ready
     useEffect(() => {
         if (state.viewerInitialized && state.viewer && modelUrls.length > 0) {
+            // Console logging only: a % specifier in the interpolated value can at most garble this
+            // one log line; nothing is executed, stored or returned from it.
+            // nosemgrep: javascript.lang.security.audit.unsafe-formatstring.unsafe-formatstring
             console.log(`Loading ${modelUrls.length} files into Online3DViewer:`, modelUrls);
 
             try {

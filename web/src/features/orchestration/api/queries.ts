@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import {
     useQuery,
     useInfiniteQuery,
@@ -18,6 +18,7 @@ import * as workflowService from "./workflows";
 import * as executionService from "./executions";
 import * as databaseService from "./databases";
 import * as assetService from "./assets";
+import { ServiceCallError, failureStatus } from "./client";
 import type {
     Pipeline,
     PipelineCreateRequest,
@@ -29,8 +30,19 @@ import type {
     ExecutionDetail,
 } from "../types";
 import type { DatabaseSummary } from "./databases";
-import type { DetailMetadataCollection, DetailMetadataPage } from "./executions";
-import type { AssetFileVersionSummary, AssetSearchPage, AssetFilePage } from "./assets";
+import type {
+    DetailMetadataCollection,
+    DetailMetadataPage,
+    DetailFileCollection,
+    DetailFilePage,
+    ExecutionResults,
+} from "./executions";
+import type {
+    AssetFileVersionSummary,
+    AssetSearchPage,
+    AssetFilePage,
+    AssetFileListPage,
+} from "./assets";
 
 // Query key factory for stable, structured keys
 export const qk = {
@@ -51,14 +63,23 @@ export const qk = {
     executions: (scope: ExecutionScope, filters?: any) =>
         ["executions", scope, filters ?? null] as const,
     execution: (executionId: string) => ["execution", executionId] as const,
+    // The details read keyed by its request shape, under the `execution` prefix so an invalidation
+    // of qk.execution(id) reaches both variants.
+    executionDetails: (executionId: string, includeSubExecutions: boolean) =>
+        ["execution", executionId, { includeSubExecutions }] as const,
     executionDetailMetadata: (executionId: string, collection: DetailMetadataCollection) =>
         ["executionDetailMetadata", executionId, collection] as const,
+    executionDetailFiles: (executionId: string, collection: DetailFileCollection) =>
+        ["executionDetailFiles", executionId, collection] as const,
+    executionResults: (executionId: string) => ["executionResults", executionId] as const,
     allowedRoutes: () => ["allowedRoutes"] as const,
     databases: () => ["databases"] as const,
     assetSearch: (databaseId: string | undefined, query: string) =>
         ["assetSearch", databaseId ?? null, query] as const,
     assetFileSearch: (databaseId: string, assetId: string, query: string) =>
         ["assetFileSearch", databaseId, assetId, query] as const,
+    assetFilePages: (databaseId: string, assetId: string, prefix: string) =>
+        ["assetFilePages", databaseId, assetId, prefix] as const,
     fileVersions: (databaseId: string, assetId: string, relativeFileKey: string) =>
         ["fileVersions", databaseId, assetId, relativeFileKey] as const,
 };
@@ -104,6 +125,30 @@ export function useAssetFileSearch(query: string, databaseId?: string, assetId?:
             ),
         enabled: !!databaseId && !!assetId,
         placeholderData: (previous: any) => previous,
+    });
+}
+
+/**
+ * An asset's file LISTING, page by page, for the bulk input picker.
+ *
+ * An infinite query rather than a search: the picker offers "select every file under this folder",
+ * which needs the asset's complete, ordered file set walked to the execution cap — a search page is
+ * capped and unordered. `prefix` scopes the walk to one folder on the server, so a large asset's
+ * other folders are never fetched.
+ */
+export function useAssetFilePages(databaseId?: string, assetId?: string, prefix = "") {
+    return useInfiniteQuery({
+        queryKey: qk.assetFilePages(databaseId || "", assetId || "", prefix),
+        queryFn: ({ pageParam }: { pageParam?: string }) =>
+            callService<AssetFileListPage>(() =>
+                assetService.listAssetFilesPage(databaseId as string, assetId as string, {
+                    startingToken: pageParam,
+                    prefix,
+                })
+            ),
+        getNextPageParam: (lastPage: AssetFileListPage) => lastPage.nextToken,
+        initialPageParam: undefined as string | undefined,
+        enabled: !!databaseId && !!assetId,
     });
 }
 
@@ -156,11 +201,28 @@ export function computeListRefetchInterval(rows: any[], pageCount: number): numb
     return base * Math.max(1, pageCount);
 }
 
-// Helper to throw on service [false, msg] tuple for query error state
+// Helper to throw on service [false, msg] tuple for query error state. The thrown error carries the call's HTTP status, so the query client's retry rule
+// (utils/queryRetry.ts) gives up at once on a final answer such as a 403 or 404.
 async function callService<T>(serviceFn: () => Promise<[boolean, T | string]>): Promise<T> {
-    const [ok, data] = await serviceFn();
-    if (!ok) throw new Error(typeof data === "string" ? data : "Service call failed");
+    const result = await serviceFn();
+    const [ok, data] = result;
+    if (!ok) {
+        throw new ServiceCallError(
+            typeof data === "string" ? data : "Service call failed",
+            failureStatus(result)
+        );
+    }
     return data as T;
+}
+
+/**
+ * A server list page as the paged hooks hand it on: `Items` is always an array. A response without
+ * an `Items` array (an empty body, a message-only body, `Items: null`) is a page with no rows, so the
+ * poll cadence and every list view can read the rows without guarding each page.
+ */
+function withItems<T extends { Items: unknown[] }>(page: unknown): T {
+    const body = page && typeof page === "object" ? (page as Record<string, unknown>) : {};
+    return { ...body, Items: Array.isArray(body.Items) ? body.Items : [] } as unknown as T;
 }
 
 // ============================================================================
@@ -181,8 +243,10 @@ export function usePipelines(databaseId?: string, includeArchived?: boolean, pag
             const params: Record<string, string> = { pageSize: String(pageSize) };
             if (includeArchived) params.includeArchived = "true";
             if (pageParam) params.startingToken = pageParam;
-            return callService<PipelineListPage>(() =>
-                pipelineService.listPipelines(databaseId, params)
+            return withItems<PipelineListPage>(
+                await callService<PipelineListPage>(() =>
+                    pipelineService.listPipelines(databaseId, params)
+                )
             );
         },
         getNextPageParam: (lastPage: PipelineListPage) => lastPage.NextToken,
@@ -479,8 +543,10 @@ export function useWorkflows(databaseId?: string, includeArchived?: boolean, pag
             const params: Record<string, string> = { pageSize: String(pageSize) };
             if (includeArchived) params.includeArchived = "true";
             if (pageParam) params.startingToken = pageParam;
-            return callService<WorkflowListPage>(() =>
-                workflowService.listWorkflows(databaseId, params)
+            return withItems<WorkflowListPage>(
+                await callService<WorkflowListPage>(() =>
+                    workflowService.listWorkflows(databaseId, params)
+                )
             );
         },
         getNextPageParam: (lastPage: WorkflowListPage) => lastPage.NextToken,
@@ -570,7 +636,9 @@ export function useTriggers(databaseId: string, workflowId: string) {
 // EXECUTION HOOKS
 // ============================================================================
 
-type ExecutionListResponse = { Items: Execution[]; NextToken?: string };
+// includeSystem: whether the page includes system workflow runs (the server's echo of the applied
+// value, so a board left on the default can show it).
+type ExecutionListResponse = { Items: Execution[]; NextToken?: string; includeSystem?: boolean };
 
 export function useExecutions(scope: ExecutionScope, filters?: Record<string, string>, opts?: any) {
     return useInfiniteQuery({
@@ -582,9 +650,8 @@ export function useExecutions(scope: ExecutionScope, filters?: Record<string, st
             }
 
             if (scope.kind === "global") {
-                const [ok, data] = await executionService.listExecutionsGlobal(params);
-                if (!ok) throw new Error(typeof data === "string" ? data : "Service call failed");
-                return data as ExecutionListResponse;
+                const data = await callService(() => executionService.listExecutionsGlobal(params));
+                return withItems<ExecutionListResponse>(data);
             } else if (scope.kind === "workflow") {
                 // The global-list endpoint matches workflowId and workflowDatabaseId independently.
                 // A workflow id is unique across every database including GLOBAL, so the id alone
@@ -596,18 +663,16 @@ export function useExecutions(scope: ExecutionScope, filters?: Record<string, st
                     workflowId: scope.workflowId,
                     workflowDatabaseId: scope.databaseId,
                 };
-                const [ok, data] = await executionService.listExecutionsGlobal(workflowParams);
-                if (!ok) throw new Error(typeof data === "string" ? data : "Service call failed");
-                return data as ExecutionListResponse;
+                const data = await callService(() =>
+                    executionService.listExecutionsGlobal(workflowParams)
+                );
+                return withItems<ExecutionListResponse>(data);
             } else {
                 // Asset scope
-                const [ok, data] = await executionService.listExecutionsForAsset(
-                    scope.databaseId,
-                    scope.assetId,
-                    params
+                const data = await callService(() =>
+                    executionService.listExecutionsForAsset(scope.databaseId, scope.assetId, params)
                 );
-                if (!ok) throw new Error(typeof data === "string" ? data : "Service call failed");
-                return data as ExecutionListResponse;
+                return withItems<ExecutionListResponse>(data);
             }
         },
         getNextPageParam: (lastPage: ExecutionListResponse) => lastPage.NextToken,
@@ -626,11 +691,25 @@ export function useExecutions(scope: ExecutionScope, filters?: Record<string, st
     });
 }
 
-export function useExecutionDetails(executionId: string) {
+export interface ExecutionDetailsOptions {
+    /** Resolve each step's registered sub-processes and their stage statuses (a costlier read). */
+    includeSubExecutions?: boolean;
+}
+
+export function useExecutionDetails(executionId: string, options: ExecutionDetailsOptions = {}) {
+    const includeSubExecutions = !!options.includeSubExecutions;
     return useQuery({
-        queryKey: qk.execution(executionId),
+        // The flag is part of the key: the two payload shapes must not answer each other's read. The
+        // parameter is sent only when the flag is set; an unflagged caller issues the plain details
+        // request.
+        queryKey: qk.executionDetails(executionId, includeSubExecutions),
         queryFn: () =>
-            callService<ExecutionDetail>(() => executionService.getExecutionDetails(executionId)),
+            callService<ExecutionDetail>(() =>
+                executionService.getExecutionDetails(
+                    executionId,
+                    includeSubExecutions ? { includeSubExecutions: "true" } : undefined
+                )
+            ),
         enabled: !!executionId,
         // Poll while the run is still going, on the same 5s cadence as the lists. The list views
         // auto-advanced but this page did not, so opening a RUNNING execution to watch it finish
@@ -670,14 +749,135 @@ export function useExecutionDetailMetadata(
                 pageSize: String(DETAIL_METADATA_PAGE_SIZE),
             };
             if (pageParam) params.startingToken = pageParam;
-            return callService<DetailMetadataPage>(() =>
-                executionService.getExecutionDetailsMetadata(executionId, params)
+            return withItems<DetailMetadataPage>(
+                await callService<DetailMetadataPage>(() =>
+                    executionService.getExecutionDetailsMetadata(executionId, params)
+                )
             );
         },
         getNextPageParam: (lastPage: DetailMetadataPage) => lastPage.NextToken,
         initialPageParam: undefined as string | undefined,
         enabled: enabled && !!executionId,
     });
+}
+
+/**
+ * One of an execution's FILE collections, paged lazily. Like useExecutionDetailMetadata, it is
+ * disabled until a caller opts in (enabled) — the details page re-reads a file collection only when
+ * the inline details response reported it truncated, so an execution whose files fit inline costs no
+ * extra request.
+ */
+export function useExecutionDetailFiles(
+    executionId: string,
+    collection: DetailFileCollection,
+    enabled: boolean
+) {
+    return useInfiniteQuery({
+        queryKey: qk.executionDetailFiles(executionId, collection),
+        queryFn: async ({ pageParam }: { pageParam?: string }) => {
+            const params: Record<string, string> = {
+                collection,
+                pageSize: String(DETAIL_METADATA_PAGE_SIZE),
+            };
+            if (pageParam) params.startingToken = pageParam;
+            return withItems<DetailFilePage>(
+                await callService<DetailFilePage>(() =>
+                    executionService.getExecutionDetailsFiles(executionId, params)
+                )
+            );
+        },
+        getNextPageParam: (lastPage: DetailFilePage) => lastPage.NextToken,
+        initialPageParam: undefined as string | undefined,
+        enabled: enabled && !!executionId,
+    });
+}
+
+/** Most remaining result pages `readFullText` requests before rejecting (matches the CLI bound). */
+export const RESULT_READ_MAX_PAGES = 200;
+
+/**
+ * An execution's concatenated result text, fetched lazily and a page at a time. Disabled until a
+ * caller opens a result view (enabled), so the read is paid only on demand — not for every row that
+ * carries a Result badge. `data` is the loaded pages combined (content concatenated, counts summed,
+ * truncated if any page was); `pageContents` is each loaded page's text in order, for views that
+ * append a page instead of re-rendering the whole text. `fetchNextPage` loads the next page while
+ * `hasNextPage` is true. Pages are loaded on request rather than automatically: each can carry up to
+ * 5 MiB of text. `readFullText` returns the whole result — the loaded pages plus every remaining page,
+ * fetched without adding them to the view — for a download that never has to be painted.
+ */
+export function useExecutionResults(executionId: string, enabled: boolean) {
+    const query = useInfiniteQuery({
+        queryKey: qk.executionResults(executionId),
+        queryFn: async ({ pageParam }: { pageParam?: string }) =>
+            callService<ExecutionResults>(() =>
+                executionService.getExecutionResults(
+                    executionId,
+                    pageParam ? { startingToken: pageParam } : undefined
+                )
+            ),
+        getNextPageParam: (lastPage: ExecutionResults) => lastPage.NextToken,
+        initialPageParam: undefined as string | undefined,
+        enabled: enabled && !!executionId,
+    });
+    const pages = query.data?.pages;
+    const data = useMemo<ExecutionResults | undefined>(() => {
+        if (!pages) return undefined;
+        return {
+            resultContent: pages.map((page) => page.resultContent ?? "").join(""),
+            resultContentTruncated: pages.some((page) => Boolean(page.resultContentTruncated)),
+            resultRowCount: pages.reduce((sum, page) => sum + (page.resultRowCount ?? 0), 0),
+            resultContentBytes: pages.reduce(
+                (sum, page) => sum + (page.resultContentBytes ?? 0),
+                0
+            ),
+        };
+    }, [pages]);
+    const pageContents = useMemo<string[]>(
+        () => (pages ?? []).map((page) => page.resultContent ?? ""),
+        [pages]
+    );
+    const readFullText = useCallback(async (): Promise<string> => {
+        const parts = (pages ?? []).map((page) => page.resultContent ?? "");
+        let token = pages && pages.length ? pages[pages.length - 1].NextToken : undefined;
+        if (!pages) {
+            const first = await callService<ExecutionResults>(() =>
+                executionService.getExecutionResults(executionId)
+            );
+            parts.push(first.resultContent ?? "");
+            token = first.NextToken;
+        }
+        const requested = new Set<string>();
+        let fetched = 0;
+        while (token) {
+            const startingToken: string = token;
+            if (requested.has(startingToken)) {
+                throw new Error("Result read returned a page token it had already returned");
+            }
+            requested.add(startingToken);
+            if (fetched >= RESULT_READ_MAX_PAGES) {
+                throw new Error(`Result read exceeded ${RESULT_READ_MAX_PAGES} pages`);
+            }
+            const page = await callService<ExecutionResults>(() =>
+                executionService.getExecutionResults(executionId, { startingToken })
+            );
+            fetched += 1;
+            parts.push(page.resultContent ?? "");
+            token = page.NextToken;
+        }
+        return parts.join("");
+    }, [executionId, pages]);
+    return {
+        data,
+        pageContents,
+        readFullText,
+        isLoading: query.isLoading,
+        isError: query.isError,
+        error: query.error,
+        hasNextPage: Boolean(query.hasNextPage),
+        isFetchingNextPage: query.isFetchingNextPage,
+        fetchNextPage: query.fetchNextPage,
+        refetch: query.refetch,
+    };
 }
 
 export function useExecuteWorkflow() {

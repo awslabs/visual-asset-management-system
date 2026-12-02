@@ -8,6 +8,7 @@ from ..constants import API_ROLES, API_ROLE_BY_ID, API_CONSTRAINTS, API_CONSTRAI
 from ..utils.decorators import requires_setup_and_auth, get_profile_manager_from_context
 from ..utils.api_client import APIClient
 from ..utils.json_output import output_status, output_result, output_error
+from ..utils.confirmation import confirm_destructive_action
 from ..utils.exceptions import (
     RoleNotFoundError, RoleAlreadyExistsError, RoleDeletionError, InvalidRoleDataError,
     ConstraintNotFoundError, ConstraintAlreadyExistsError, ConstraintDeletionError, InvalidConstraintDataError,
@@ -149,6 +150,10 @@ def list(ctx: click.Context, page_size: Optional[int], max_items: Optional[int],
             # Extract items from message wrapper (backend wraps response in message field)
             message_data = page_result.get('message', page_result)
             items = message_data.get('Items', [])
+            remaining_slots = max_total_items - total_fetched
+            page_had_more = len(items) > remaining_slots
+            if page_had_more:
+                items = items[:remaining_slots]
             all_items.extend(items)
             total_fetched += len(items)
             
@@ -158,6 +163,7 @@ def list(ctx: click.Context, page_size: Optional[int], max_items: Optional[int],
             
             # Check if we should continue
             next_token = message_data.get('NextToken')
+            has_more_items = page_had_more or bool(next_token)
             if not next_token or total_fetched >= max_total_items:
                 break
         
@@ -169,7 +175,7 @@ def list(ctx: click.Context, page_size: Optional[int], max_items: Optional[int],
             'pageCount': page_count
         }
         
-        if total_fetched >= max_total_items and next_token:
+        if total_fetched >= max_total_items and has_more_items:
             result['note'] = f"Reached maximum of {max_total_items} items. More items may be available."
         
     else:
@@ -498,7 +504,7 @@ def delete(ctx: click.Context, role_name: str, confirm: bool, json_output: bool)
             click.secho(f"⚠️  You are about to delete role '{role_name}'", fg='red', bold=True)
             click.echo("This action cannot be undone!")
             
-            if not click.confirm("Are you sure you want to proceed?"):
+            if not confirm_destructive_action():
                 click.echo("Deletion cancelled.")
                 return None
         
@@ -698,6 +704,10 @@ def list_constraints(ctx: click.Context, page_size: Optional[int], max_items: Op
             
             # Get items
             items = page_result.get('Items', [])
+            remaining_slots = max_total_items - total_fetched
+            page_had_more = len(items) > remaining_slots
+            if page_had_more:
+                items = items[:remaining_slots]
             all_items.extend(items)
             total_fetched += len(items)
             
@@ -707,6 +717,7 @@ def list_constraints(ctx: click.Context, page_size: Optional[int], max_items: Op
             
             # Check if we should continue
             next_token = page_result.get('NextToken')
+            has_more_items = page_had_more or bool(next_token)
             if not next_token or total_fetched >= max_total_items:
                 break
         
@@ -718,7 +729,7 @@ def list_constraints(ctx: click.Context, page_size: Optional[int], max_items: Op
             'pageCount': page_count
         }
         
-        if total_fetched >= max_total_items and next_token:
+        if total_fetched >= max_total_items and has_more_items:
             result['note'] = f"Reached maximum of {max_total_items} items. More items may be available."
         
     else:
@@ -1103,7 +1114,7 @@ def delete_constraint(ctx: click.Context, constraint_id: str, confirm: bool, jso
             click.secho(f"⚠️  You are about to delete constraint '{constraint_id}'", fg='red', bold=True)
             click.echo("This action cannot be undone!")
             
-            if not click.confirm("Are you sure you want to proceed?"):
+            if not confirm_destructive_action():
                 click.echo("Deletion cancelled.")
                 return None
         
@@ -1328,6 +1339,10 @@ def list_user_roles(ctx: click.Context, page_size: Optional[int], max_items: Opt
             
             # Get items
             items = page_result.get('Items', [])
+            remaining_slots = max_total_items - total_fetched
+            page_had_more = len(items) > remaining_slots
+            if page_had_more:
+                items = items[:remaining_slots]
             all_items.extend(items)
             total_fetched += len(items)
             
@@ -1337,6 +1352,7 @@ def list_user_roles(ctx: click.Context, page_size: Optional[int], max_items: Opt
             
             # Check if we should continue
             next_token = page_result.get('NextToken')
+            has_more_items = page_had_more or bool(next_token)
             if not next_token or total_fetched >= max_total_items:
                 break
         
@@ -1348,7 +1364,7 @@ def list_user_roles(ctx: click.Context, page_size: Optional[int], max_items: Opt
             'pageCount': page_count
         }
         
-        if total_fetched >= max_total_items and next_token:
+        if total_fetched >= max_total_items and has_more_items:
             result['note'] = f"Reached maximum of {max_total_items} items. More items may be available."
         
     else:
@@ -1645,7 +1661,7 @@ def delete_user_roles(ctx: click.Context, user_id: str, confirm: bool, json_outp
             click.secho(f"⚠️  You are about to delete ALL roles for user '{user_id}'", fg='red', bold=True)
             click.echo("This action cannot be undone!")
             
-            if not click.confirm("Are you sure you want to proceed?"):
+            if not confirm_destructive_action():
                 click.echo("Deletion cancelled.")
                 return None
         

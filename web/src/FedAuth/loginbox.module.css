@@ -1,4 +1,22 @@
 /* CenteredBox.module.css */
+/* Login screen root. Its own stacking context keeps the negative z-index background image
+   above the page background (#root / body) and below the header, form and footer. */
+.loginPage {
+    isolation: isolate;
+}
+/* Decorative login background. The artwork turns into a solid band at 69% of its height; the mask
+   fades the mesh out before that point so the image blends into the page background in either
+   theme instead of ending on a hard edge. */
+.loginBackground {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    z-index: -100;
+    pointer-events: none;
+    -webkit-mask-image: linear-gradient(to bottom, #000 45%, transparent 68%);
+    mask-image: linear-gradient(to bottom, #000 45%, transparent 68%);
+}
 .container {
     display: flex;
     justify-content: center;
@@ -61,7 +79,7 @@
     /* Buttons */
     --amplify-components-button-color: var(--vams-text-heading);
     --amplify-components-button-primary-background-color: var(--vams-color-info);
-    --amplify-components-button-primary-color: #ffffff;
+    --amplify-components-button-primary-color: #0f141a;
     --amplify-components-button-link-color: var(--vams-color-info);
 
     /* Tabs */
@@ -89,7 +107,7 @@
 }
 
 :global(.awsui-dark-mode) :global([data-amplify-authenticator]) :global(input::placeholder) {
-    color: var(--vams-text-disabled) !important;
+    color: var(--vams-text-secondary) !important;
 }
 
 /* Password visibility toggle icon */
@@ -102,7 +120,7 @@
 :global(.awsui-dark-mode) :global([data-amplify-authenticator]) :global(.amplify-button--primary),
 :global(.awsui-dark-mode) :global([data-amplify-authenticator]) :global(button[type="submit"]) {
     background-color: var(--vams-color-info) !important;
-    color: #ffffff !important;
+    color: #0f141a !important;
 }
 
 :global(.awsui-dark-mode)
@@ -113,7 +131,7 @@
     :global(button[type="submit"]):global([data-loading="true"]) {
     background-color: var(--vams-color-info) !important;
     opacity: 0.7;
-    color: #ffffff !important;
+    color: #0f141a !important;
 }
 
 /* Amplify form container and footer backgrounds */

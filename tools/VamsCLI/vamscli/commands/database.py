@@ -8,6 +8,7 @@ from ..constants import API_DATABASE, API_DATABASE_BY_ID, API_BUCKETS
 from ..utils.decorators import requires_setup_and_auth, get_profile_manager_from_context
 from ..utils.api_client import APIClient
 from ..utils.json_output import output_status, output_result, output_error
+from ..utils.confirmation import confirm_destructive_action
 from ..utils.exceptions import (
     DatabaseNotFoundError, DatabaseAlreadyExistsError, DatabaseDeletionError,
     BucketNotFoundError, InvalidDatabaseDataError
@@ -69,7 +70,13 @@ def format_database_output(database_data: Dict[str, Any], json_output: bool = Fa
         output_lines.append(f"  Restrict File Uploads To Extensions: {file_extensions}")
     else:
         output_lines.append(f"  Restrict File Uploads To Extensions: (none)")
-    
+
+    # Compliance schema binding: both fields are absent (null) on a database with no binding.
+    if database_data.get('complianceSchemaName'):
+        output_lines.append(f"  Compliance Schema: {database_data['complianceSchemaName']}")
+    if database_data.get('complianceAutoEval') is not None:
+        output_lines.append(f"  Compliance Auto-Eval: {database_data['complianceAutoEval']}")
+
     return '\n'.join(output_lines)
 
 
@@ -215,6 +222,10 @@ def list(ctx: click.Context, show_deleted: bool, page_size: Optional[int], max_i
             
             # Aggregate items
             items = page_result.get('Items', [])
+            remaining_slots = max_total_items - total_fetched
+            page_had_more = len(items) > remaining_slots
+            if page_had_more:
+                items = items[:remaining_slots]
             all_items.extend(items)
             total_fetched += len(items)
             
@@ -224,6 +235,7 @@ def list(ctx: click.Context, show_deleted: bool, page_size: Optional[int], max_i
             
             # Check if we should continue
             next_token = page_result.get('NextToken')
+            has_more_items = page_had_more or bool(next_token)
             if not next_token or total_fetched >= max_total_items:
                 break
         
@@ -235,7 +247,7 @@ def list(ctx: click.Context, show_deleted: bool, page_size: Optional[int], max_i
             'pageCount': page_count
         }
         
-        if total_fetched >= max_total_items and next_token:
+        if total_fetched >= max_total_items and has_more_items:
             result['note'] = f"Reached maximum of {max_total_items} items. More items may be available."
         
     else:
@@ -659,7 +671,7 @@ def delete(ctx: click.Context, database_id: str, confirm: bool, json_output: boo
             click.secho(f"⚠️  You are about to delete database '{database_id}'", fg='red', bold=True)
             click.echo("This action cannot be undone!")
             
-            if not click.confirm("Are you sure you want to proceed?"):
+            if not confirm_destructive_action():
                 click.echo("Deletion cancelled.")
                 return None
         
@@ -715,8 +727,9 @@ def list_buckets(ctx: click.Context, page_size: Optional[int], max_items: Option
     """
     List available S3 bucket configurations.
     
-    This command lists all S3 bucket configurations available for use with
-    databases in VAMS.
+    This command lists the S3 bucket configurations available for use with
+    databases in VAMS that your role may read (a `bucket` permission
+    constraint). A role without one gets an empty list.
     
     Examples:
         # Basic listing (uses API defaults)
@@ -779,6 +792,10 @@ def list_buckets(ctx: click.Context, page_size: Optional[int], max_items: Option
             
             # Aggregate items
             items = page_result.get('Items', [])
+            remaining_slots = max_total_items - total_fetched
+            page_had_more = len(items) > remaining_slots
+            if page_had_more:
+                items = items[:remaining_slots]
             all_items.extend(items)
             total_fetched += len(items)
             
@@ -788,6 +805,7 @@ def list_buckets(ctx: click.Context, page_size: Optional[int], max_items: Option
             
             # Check if we should continue
             next_token = page_result.get('NextToken')
+            has_more_items = page_had_more or bool(next_token)
             if not next_token or total_fetched >= max_total_items:
                 break
         
@@ -799,7 +817,7 @@ def list_buckets(ctx: click.Context, page_size: Optional[int], max_items: Option
             'pageCount': page_count
         }
         
-        if total_fetched >= max_total_items and next_token:
+        if total_fetched >= max_total_items and has_more_items:
             result['note'] = f"Reached maximum of {max_total_items} items. More items may be available."
         
     else:
@@ -840,9 +858,20 @@ def list_buckets(ctx: click.Context, page_size: Optional[int], max_items: Option
             lines.append(f"ID: {bucket.get('bucketId', 'N/A')}")
             lines.append(f"Name: {bucket.get('bucketName', 'N/A')}")
             lines.append(f"Base Assets Prefix: {bucket.get('baseAssetsPrefix', 'N/A')}")
+            # A bucket may be in another Region (or account) than the deployment; a row that carries
+            # neither is in the deployment Region and account.
+            lines.append(f"Region: {bucket.get('bucketRegion') or 'deployment Region'}")
+            if bucket.get('bucketAccountId'):
+                lines.append(f"Account: {bucket.get('bucketAccountId')}")
+            # S3 Transfer Acceleration status; only a real true counts, so a row without the field is not accelerated.
+            lines.append(f"Accelerated: {'Yes' if bucket.get('isAccelerated') is True else 'No'}")
             # The default bucket houses pipeline template data and execution run I/O, so call it out
             # rather than leaving the operator to infer it.
             lines.append(f"VAMS Default Bucket: {'Yes' if bucket.get('isDefault') else 'No'}")
+            # Where the registration comes from (static: the deployment's configuration) and its state;
+            # a response from an earlier release carries neither.
+            lines.append(f"Source: {bucket.get('source') or 'static'}")
+            lines.append(f"Status: {bucket.get('status') or 'active'}")
             lines.append("-" * 80)
         
         # Show nextToken for manual pagination

@@ -15,12 +15,12 @@ This page covers issues encountered when using the VamsCLI `search` commands aga
 
 **Symptoms:**
 
--   `vamscli search assets`, `search files`, `search simple`, or `search mapping` fails with "Search functionality is disabled for this environment"
--   The error suggests using `vamscli assets list` instead
+-   `vamscli search assets`, `search files`, `search simple`, or `search mapping` fails with "Search functionality is disabled for this environment", or with "Keyword search is disabled for this environment (no OpenSearch)" when the deployment offers natural-language search
+-   The error suggests using `vamscli assets list` instead, or `vamscli search nlp` where vector search is enabled
 
 **Cause:**
 
-The `NOOPENSEARCH` feature switch is enabled in the deployment, so Amazon OpenSearch Service is not provisioned. All `search` subcommands check this feature switch before issuing a request and stop early when it is set.
+The `NOOPENSEARCH` feature switch is enabled in the deployment, so Amazon OpenSearch Service is not provisioned. The keyword `search` subcommands check this feature switch before issuing a request and stop early when it is set. `vamscli search nlp` is gated by the `VECTORSEARCH` switch instead and keeps working without OpenSearch.
 
 **Resolution:**
 
@@ -30,13 +30,13 @@ The `NOOPENSEARCH` feature switch is enabled in the deployment, so Amazon OpenSe
     vamscli features list
     ```
 
-    A `NOOPENSEARCH` entry in the enabled features confirms search is unavailable.
+    A `NOOPENSEARCH` entry in the enabled features confirms keyword search is unavailable; a `VECTORSEARCH` entry means `vamscli search nlp` is available.
 
 2. Use the non-search listing commands, which do not depend on Amazon OpenSearch Service:
 
     ```bash
     vamscli assets list
-    vamscli database list-assets -d my-database
+    vamscli assets list -d my-database
     ```
 
 3. To enable full-text and metadata search, ask your VAMS administrator to provision Amazon OpenSearch Service for the deployment.
@@ -56,7 +56,37 @@ The Amazon OpenSearch Service domain is temporarily unreachable, or the deployme
 
 -   Retry after a short delay, or confirm domain health with your administrator.
 -   Verify the deployment version with `vamscli version`. The dual-index search system requires VAMS 2.2 or later.
--   Fall back to `vamscli assets list` or `vamscli database list-assets -d <database-id>` while the service is recovering.
+-   Fall back to `vamscli assets list` or `vamscli assets list -d <database-id>` while the service is recovering.
+
+### Natural-Language Search Is Not Enabled
+
+**Symptoms:**
+
+-   `vamscli search nlp` exits with "Natural-language search is not enabled for this environment (the VECTORSEARCH feature switch is off)"
+
+**Cause:**
+
+The deployment was built without `app.vectorSearch.enabled`. The `/search/nlp` route does not exist on such a deployment, so the CLI checks the feature switch before calling it.
+
+**Resolution:**
+
+-   Confirm the deployment's feature switches with `vamscli features list`. A `VECTORSEARCH` entry means the command is available.
+-   The `NOOPENSEARCH` switch does not affect this command; use the keyword commands (`search assets`, `search files`) when only OpenSearch is available.
+
+### Vector Index Is Being Built
+
+**Symptoms:**
+
+-   `vamscli search nlp` exits with "Search Unavailable: Vector index is being built"
+
+**Cause:**
+
+The vector index was just created or re-created and is still being backfilled from DynamoDB; the API answers 503 until the index is ready.
+
+**Resolution:**
+
+-   Retry in a few minutes.
+-   Keyword search (`search assets`, `search files`) is unaffected while the index is being built.
 
 ---
 
@@ -78,8 +108,8 @@ The active profile has not been initialized with `setup`, or the stored token is
 1. Configure and authenticate the profile:
 
     ```bash
-    vamscli setup <api-gateway-url> --profile <profile-name>
-    vamscli auth login -u <username> --profile <profile-name>
+    vamscli --profile <profile-name> setup <api-gateway-url>
+    vamscli --profile <profile-name> auth login -u <username>
     ```
 
 2. Check the current session:
@@ -125,7 +155,7 @@ The `search assets` and `search files` commands set the entity type automaticall
 
 **Cause:**
 
-Metadata queries use `field:value` syntax with uppercase `AND`/`OR` operators, and `--metadata-mode` accepts only `key`, `value`, or `both` (default `both`).
+Metadata queries use `field:value` syntax with uppercase `AND`/`OR` operators, and `--metadata-mode` accepts only `key`, `value`, or `both` (default `both`). `field:value` terms are read only in `both` mode; in `key` mode every term is a field name and in `value` mode every term is a value.
 
 **Resolution:**
 
@@ -185,16 +215,16 @@ python -m json.tool search_params.json
 
 **Cause:**
 
-The `--filters` option accepts two formats: a JSON **array** of OpenSearch clauses, or a query-string expression. A JSON object (not wrapped in an array) and malformed JSON are both rejected.
+The `--filters` option accepts two formats: a JSON **array** of `query_string` clauses, or a query-string expression. A JSON object (not wrapped in an array) and malformed JSON are both rejected.
 
 **Resolution:**
 
 ```bash
 # Query-string format (simplest)
-vamscli search assets --filters 'str_databaseid:"my-db"'
+vamscli search assets --filters 'str_databaseid.keyword:"my-db"'
 
 # JSON array format — note the surrounding brackets
-vamscli search assets --filters '[{"query_string": {"query": "str_databaseid:\"my-db\""}}]'
+vamscli search assets --filters '[{"query_string": {"query": "str_databaseid.keyword:\"my-db\""}}]'
 ```
 
 A bare JSON object such as `'{"query_string": {"query": "test"}}'` is invalid; wrap it in `[ ... ]` or use the query-string form.
@@ -207,21 +237,21 @@ A bare JSON object such as `'{"query_string": {"query": "test"}}'` is invalid; w
 
 **Cause:**
 
-Query-string values must be quoted, field names must exist in the target index, and exact-match comparisons can be case-sensitive.
+Query-string values must be quoted, field names must exist in the target index, and exact-match comparisons can be case-sensitive. Identifier fields such as `str_databaseid` are analyzed text: a quoted id on the field itself matches the id's hyphen-separated words in any letter case, so `smoke-db` also matches `smoke-db-2`, `old-smoke-db` and `Smoke-DB`. The `.keyword` subfield matches the exact, case-sensitive id.
 
 **Resolution:**
 
-1. Quote values and combine clauses with uppercase `AND`/`OR`:
+1. Quote values, filter identifiers on their `.keyword` subfield, and combine clauses with uppercase `AND`/`OR`:
 
     ```bash
-    vamscli search assets --filters 'str_databaseid:"my-db" AND str_assettype:"3d-model"'
+    vamscli search assets --filters 'str_databaseid.keyword:"my-db" AND str_assettype:"3d-model"'
     ```
 
 2. Confirm field names against the mapping, and test clauses individually before combining them:
 
     ```bash
     vamscli search mapping
-    vamscli search assets --filters 'str_databaseid:"my-db"'
+    vamscli search assets --filters 'str_databaseid.keyword:"my-db"'
     ```
 
 3. For case-insensitive matching, use wildcards in the value:
@@ -349,20 +379,20 @@ Run `vamscli search mapping --output-format json` to see which fields belong to 
 
 **Cause:**
 
-Overly broad queries (for example, `-q "*"`), broad metadata-mode searches, wide wildcards, and large page sizes all increase load. The `--size` maximum is 2000 for `search assets`/`search files` and 1000 for `search simple`.
+Overly broad queries (for example, `-q "*"`), broad metadata-mode searches, wide wildcards, and large page sizes all increase load. The `--size` maximum is 2000 for `search assets`, `search files`, and `search simple`.
 
 **Resolution:**
 
 1. Narrow the query with filters and a specific database:
 
     ```bash
-    vamscli search assets -q "model" --filters 'str_databaseid:"my-db" AND str_assettype:"3d-model"'
+    vamscli search assets -q "model" --filters 'str_databaseid.keyword:"my-db" AND str_assettype:"3d-model"'
     ```
 
-2. Prefer specific metadata modes and exact matches over `both` with broad wildcards:
+2. Prefer exact `field:value` matches over broad wildcards:
 
     ```bash
-    vamscli search assets --metadata-query "MD_str_product:Training" --metadata-mode value
+    vamscli search assets --metadata-query "MD_str_product:Training"
     ```
 
 3. Page through large result sets and export with CSV, which is more memory-efficient than table formatting:

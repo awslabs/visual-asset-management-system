@@ -104,9 +104,13 @@ def _log_peak_memory(chunk_size: int, total_points: int) -> None:
     )
 
 
-def run(params: dict) -> PipelineExecutionParams:
-    """Run the coordinate transform pipeline."""
+def run(params: dict, input_asset: dict = None) -> PipelineExecutionParams:
+    """Run the coordinate transform pipeline. ``input_asset`` is where the input sits in its asset,
+    from its manifest entry (``{"relativePath", "assetRootS3Key", "assetRootBucket"}``); None when the
+    launching Lambda named none, and the output subfolder is then derived from the input key."""
     definition = PipelineDefinition(**params)
+    # Sign each asset bucket's requests for its own Region before any S3 call (see utils s3 helper).
+    s3.register_bucket_regions(definition.bucketRegions)
     logger.info(f"Pipeline Definition: {definition.jobName}")
 
     if definition.currentStage is None:
@@ -139,6 +143,7 @@ def run(params: dict) -> PipelineExecutionParams:
         definition.inputParameters,
         definition.localTest == "True",
         definition.assetId,
+        (input_asset or {}).get("relativePath") or "",
     )
 
     if definition.completedStages is None:
@@ -180,6 +185,7 @@ def _run_transform_stage(
     input_parameters: str,
     local_test: bool,
     asset_id: str = "",
+    relative_path: str = "",
 ) -> PipelineStage:
     """Execute the coordinate transformation stage."""
     from coord_xform.config import (
@@ -230,10 +236,13 @@ def _run_transform_stage(
         local_input_path = os.path.join(input_dir, input_filename)
 
         if not local_test:
+            # The run's launch version; no argument reads the current object.
+            version = {"version_id": stage_input.versionId} if stage_input.versionId else {}
             downloaded = s3.download(
                 stage_input.bucketName,
                 stage_input.objectKey,
                 local_input_path,
+                **version,
             )
             if downloaded is None:
                 raise RuntimeError(
@@ -324,7 +333,7 @@ def _run_transform_stage(
         # Upload output files to S3
         if not local_test:
             relative_subdir = _relative_subdir_from_object_key(
-                stage_input.objectKey, asset_id
+                stage_input.objectKey, asset_id, relative_path
             )
             metadata_configured = bool(
                 stage_output_meta.bucketName and stage_output_meta.objectDir
@@ -532,14 +541,23 @@ def _is_metadata_sidecar(filename: str) -> bool:
     return filename.endswith(METADATA_SIDECAR_SUFFIXES)
 
 
-def _relative_subdir_from_object_key(object_key: str, asset_id: str) -> str:
-    """The input file's subdirectory within the asset, sliced at the threaded assetId segment.
+def _relative_subdir_from_object_key(object_key: str, asset_id: str, relative_path: str = "") -> str:
+    """The input file's folder within the asset as a key prefix (``""`` at the root, else ending in ``/``).
 
-    `xd130a6d6/scans/room1/cloud.laz` with assetId `xd130a6d6` gives `scans/room1`; an input at the
-    asset root gives `""`. The assetId is threaded through the pipeline definition rather than inferred
-    from the key, so a key that does not contain it — a direct invoke carrying no asset — yields no
-    subdirectory and the outputs land at the output prefix root, as they did before.
+    The input's manifest ``relativePath`` names it for every input: `/scans/room1/cloud.laz` gives
+    `scans/room1/`, whether the key is under the asset ID, under an existing bucket folder the asset was
+    created on, or under the run's output folder (an earlier workflow step's output). Only its first `/`
+    is removed and empty segments are kept: `//cloud.laz` is its own file in the empty-named folder
+    (`/`), not `/cloud.laz`. Without one (a launch that named none) the key is sliced at the threaded
+    assetId segment: `xd130a6d6/scans/room1/cloud.laz` with assetId `xd130a6d6` gives `scans/room1/`; an
+    input at the asset root gives `""`. A key that does not contain the asset ID — a direct invoke
+    carrying no asset — yields no subdirectory and the outputs land at the output prefix root, as they
+    did before.
     """
+    relative = relative_path or ""
+    relative = (relative[1:] if relative.startswith("/") else relative).rstrip("/")
+    if relative:
+        return relative.rsplit("/", 1)[0] + "/" if "/" in relative else ""
     if not asset_id:
         return ""
     parts = object_key.split("/")
@@ -549,13 +567,21 @@ def _relative_subdir_from_object_key(object_key: str, asset_id: str) -> str:
             "output will be written at the output prefix root"
         )
         return ""
-    return "/".join(parts[parts.index(asset_id) + 1:-1])
+    return "".join(part + "/" for part in parts[parts.index(asset_id) + 1:-1])
 
 
-def _join_key(*segments: str) -> str:
-    """Join S3 key segments with single separators, dropping the empty ones."""
-    parts = [segment.strip("/") for segment in segments if segment]
-    return "/".join(part for part in parts if part)
+def _key_under(prefix: str, relative_subdir: str, relative_path: str) -> str:
+    """The key of ``relative_path`` (a path below the local output directory) in the input's folder
+    prefix ``relative_subdir`` below ``prefix``. The folder prefix is kept as it is, so an empty-named
+    folder stays: ``files/`` + ``/`` + ``cloud.laz`` is ``files//cloud.laz``, which the workflow's
+    output step writes to ``//cloud.laz``."""
+    base = prefix or ""
+    if base and not base.endswith("/"):
+        base += "/"
+    subdir = relative_subdir or ""
+    if subdir and not subdir.endswith("/"):
+        subdir += "/"
+    return f"{base}{subdir}{relative_path.lstrip('/')}"
 
 
 def _upload_outputs(
@@ -588,7 +614,7 @@ def _upload_outputs(
             relative_path = os.path.relpath(local_path, output_dir).replace(
                 "\\", "/"
             )
-            object_key = _join_key(output_prefix, relative_subdir, relative_path)
+            object_key = _key_under(output_prefix, relative_subdir, relative_path)
 
             if s3.upload(bucket, object_key, local_path) is None:
                 failed.append(object_key)
@@ -625,9 +651,7 @@ def _upload_metadata(
             relative_path = os.path.relpath(local_path, output_dir).replace(
                 "\\", "/"
             )
-            object_key = _join_key(
-                metadata_prefix, relative_subdir, relative_path
-            )
+            object_key = _key_under(metadata_prefix, relative_subdir, relative_path)
 
             if s3.upload(bucket, object_key, local_path) is None:
                 failed.append(object_key)

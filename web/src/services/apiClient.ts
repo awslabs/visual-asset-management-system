@@ -17,10 +17,22 @@ export class ApiError extends Error {
     }
 }
 
+/**
+ * Whether an error is a request the deployment's AWS WAF web ACL blocked, rather than a permission
+ * denial.
+ */
+export function isRequestBlocked(error: unknown): boolean {
+    return error instanceof ApiError && error.status === 403 && error.body?.blockedBy === "waf";
+}
+
+export { NETWORK_FAILURE_MESSAGE, isNetworkFailure } from "./networkFailure";
+
 interface ApiClientOptions {
     queryStringParameters?: Record<string, string>;
     body?: any;
     headers?: Record<string, string>;
+    /** Aborts the request in flight. */
+    signal?: AbortSignal;
 }
 
 type HttpMethod = "GET" | "POST" | "PUT" | "DELETE";
@@ -54,7 +66,9 @@ function flattenErrorMessage(message: any): string {
 
 /**
  * Parse error response body and extract the most useful error message.
- * API errors typically return {"message": "..."} in the response body.
+ * API errors typically return {"message": "..."} in the response body. A request the AWS WAF web
+ * ACL blocked returns {"message", "blockedBy": "waf", "requestId"}, and its message names the
+ * request ID the administrator looks up.
  */
 async function parseErrorResponse(response: Response): Promise<ApiError> {
     let body: any = null;
@@ -62,7 +76,14 @@ async function parseErrorResponse(response: Response): Promise<ApiError> {
 
     try {
         body = await response.json();
-        if (body?.message) {
+        if (
+            response.status === 403 &&
+            body?.blockedBy === "waf" &&
+            typeof body.message === "string"
+        ) {
+            const requestId = typeof body.requestId === "string" ? body.requestId : "";
+            errorMessage = requestId ? `${body.message} (request ID ${requestId})` : body.message;
+        } else if (body?.message) {
             errorMessage = flattenErrorMessage(body.message);
         } else if (typeof body === "string") {
             errorMessage = body;
@@ -85,11 +106,12 @@ const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * Parse a Retry-After header (delta-seconds or HTTP-date) into milliseconds, clamped to a
- * sane range. Defaults to 2s when absent/unparseable so a single 429 retries promptly.
+ * sane range. Defaults to 2s when absent/unparseable so a single 429 retries promptly. The
+ * 60s ceiling covers the upload limiter's 60s window.
  */
 function parseRetryAfterMs(headerValue: string | null): number {
     const DEFAULT_MS = 2000;
-    const MAX_MS = 30000;
+    const MAX_MS = 60000;
     if (!headerValue) return DEFAULT_MS;
     const seconds = Number(headerValue);
     if (Number.isFinite(seconds)) {
@@ -118,7 +140,19 @@ class ApiClient {
         // Resolve every path relative to the stage-inclusive base (e.g. ".../api/").
         // A leading "/" would make new URL() treat the path as origin-absolute and drop
         // the base's stage segment, so strip it and always resolve relative to fullBase.
-        const relativePath = path.replace(/^\/+/, "");
+        // A '#' or '?' in the path can only come from a value placed in it (an asset id may end
+        // in '#'): new URL() would read it as the start of a fragment or a query and the request
+        // would address another resource. No API path carries either delimiter, because query
+        // parameters go in queryParams, so both are percent-encoded here. So is a '%' that does
+        // not start an escape (an asset id may also end in '%'). A '%' followed by two hex digits
+        // is kept: callers pass segments they already encoded (EDH ids, workflow trigger types).
+        // shortcut: a raw value holding '%' and two hex digits is sent as that escape; no id the
+        // backend accepts has one ('%' only as an asset id's last character). If one ever can,
+        // encode that value in its service instead.
+        const relativePath = path
+            .replace(/^\/+/, "")
+            .replace(/[#?]/g, (c) => encodeURIComponent(c))
+            .replace(/%(?![0-9A-Fa-f]{2})/g, "%25");
         const url = new URL(relativePath, fullBase.endsWith("/") ? fullBase : fullBase + "/");
         if (queryParams) {
             Object.entries(queryParams).forEach(([key, value]) => {
@@ -133,9 +167,12 @@ class ApiClient {
     /**
      * Single request path for all verbs. On an auth-looking failure (a 401/403, or a
      * pre-request token fetch that threw) it asks the auth layer whether a valid token
-     * can still be produced: dead session -> forced logout; alive session -> the failure
-     * was a genuine permission denial (surface it) or a transient token issue (retry once
-     * after a successful refresh). `retried` guards against loops / double-sends.
+     * can still be produced: dead session -> forced logout; alive session -> a token fetch
+     * that threw is retried once, a 401 (the API's authorizer did not accept the token:
+     * expired, invalid or missing) forces one refresh and one re-send, and a 403 (an
+     * authorizer deny such as an IP restriction, a Casbin decision, or a request the AWS WAF
+     * web ACL blocked) is surfaced without a refresh. `retried` guards against loops /
+     * double-sends.
      */
     private async request(
         method: HttpMethod,
@@ -149,7 +186,7 @@ class ApiClient {
         } catch (tokenError) {
             const alive = await ensureValidSession();
             if (!alive) {
-                logoutExpired();
+                void logoutExpired();
                 throw tokenError;
             }
             if (!retried) {
@@ -160,6 +197,9 @@ class ApiClient {
 
         const url = this.buildUrl(path, options?.queryStringParameters);
         const init: RequestInit = { method, headers };
+        if (options?.signal) {
+            init.signal = options.signal;
+        }
         if (method !== "GET" && options?.body !== undefined) {
             init.body = JSON.stringify(options.body);
         }
@@ -178,22 +218,24 @@ class ApiClient {
                 throw await parseErrorResponse(response);
             }
             if (response.status === 401 || response.status === 403) {
-                // A 401 is the authorizer rejecting the token, so force a refresh before
-                // judging the session: the token can be valid when the header is built and
-                // expired by the time the authorizer validates it (clock skew, slow request),
-                // in which case the locally stored expiry still reads as valid. A 403 is a
-                // Casbin decision on an accepted token, so never refresh for it.
+                // The REST authorizer answers a token it does not accept (expired, invalid or
+                // missing) with a 401, so force a refresh before judging the session and
+                // re-send once. A 403 (an authorizer deny such as an IP restriction, a Casbin
+                // decision, or a request the AWS WAF web ACL blocked) is never refreshed: a
+                // new token does not change it. Deployments older than 2.7.0 answered a
+                // rejected token with a 403 too; ensureValidSession still logs a dead session
+                // out on either status.
                 const forceRefresh = response.status === 401 && !retried;
                 const alive = await ensureValidSession(forceRefresh);
                 if (!alive) {
-                    logoutExpired();
+                    void logoutExpired();
                 } else if (forceRefresh) {
                     // Re-issue once through request() so the Authorization header is rebuilt
                     // from the refreshed token rather than replaying the rejected one. Safe to
                     // repeat any verb: a 401 means the handler never ran.
                     return this.request(method, path, options, true);
                 }
-                // Alive: a real Casbin permission denial — fall through and surface it.
+                // Alive: a denial or a block, not an expired session — surface it.
             }
             throw await parseErrorResponse(response);
         }

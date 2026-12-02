@@ -48,6 +48,7 @@ class TestKeyBasedRedaction:
             "cookie",
             "privateKey",
             "signature",
+            "connectionUrl",
         ],
     )
     def test_sensitive_keys_are_redacted(self, key):
@@ -71,6 +72,7 @@ class TestKeyBasedRedaction:
             "assetName",
             "description",
             "filePath",
+            "connectionAvailable",
             # Keys that NAME or DESCRIBE a credential without carrying one. Redacting these costs
             # diagnostic value for no security gain.
             "apiKeyId",
@@ -97,6 +99,7 @@ class TestKeyBasedRedaction:
     def test_nested_structures_are_walked(self):
         payload = {
             "Items": [
+                # pragma: allowlist nextline secret
                 {"assetId": "a1", "apiKey": "vams_AAAAAAAAAAAAAAAAAAAA"},
                 {"assetId": "a2", "nested": {"refresh_token": "rt-value"}},
             ],
@@ -131,6 +134,7 @@ class TestValueBasedScrubbing:
         assert "vams_" not in scrub_text("key is vams_ABCDEFGHIJKLMNOPQRSTUVWX now")
 
     def test_jwt_shape_is_scrubbed(self):
+        # pragma: allowlist nextline secret
         jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r"
         assert jwt not in scrub_text(f"token={jwt}")
 
@@ -145,7 +149,7 @@ class TestValueBasedScrubbing:
             "&X-Amz-Signature=deadbeefcafe1234&X-Amz-Security-Token=tokvalue123"
         )
         out = scrub_text(url)
-        assert "deadbeefcafe1234" not in out
+        assert "deadbeefcafe1234" not in out  # pragma: allowlist secret
         assert "tokvalue123" not in out
         # The object path stays readable — that is the part worth logging.
         assert "b.s3.amazonaws.com" in out
@@ -168,19 +172,19 @@ class TestPerKeyLogFiltersShareOnePredicate:
     """
 
     SECRETS = {
-        "password": "Hunter2!",
-        "new_password": "NewHunter3!",
-        "old_password": "OldHunter1!",
+        "password": "Hunter2!",  # pragma: allowlist secret
+        "new_password": "NewHunter3!",  # pragma: allowlist secret
+        "old_password": "OldHunter1!",  # pragma: allowlist secret
         "token_override": "eyJhbGciOiJIUzI1NiJ9.payload.sig",
         "access_token": "at-live-value",
         "refresh_token": "rt-live-value",
-        "apiKey": "vams_LIVEKEYVALUE0123456789",
+        "apiKey": "vams_LIVEKEYVALUE0123456789",  # pragma: allowlist secret
     }
     # Negative control: these must survive, or the filter is just masking everything.
     SURVIVORS = {
         "starting_token": "cursor-abc",
         "tokenType": "Bearer",
-        "apiKeyId": "key-1",
+        "apiKeyId": "key-1",  # pragma: allowlist secret
         "profile_name": "prod5",
         "api_gateway_url": "https://api.example.com/api",
     }
@@ -264,7 +268,7 @@ class TestSinkIntegration:
 
         monkeypatch.setattr(jo, "log_info", lambda msg, *a, **k: captured.append(msg))
         jo.output_result(
-            {"apiKeyId": "k1", "apiKey": "vams_SUPERSECRETVALUE1234"},
+            {"apiKeyId": "k1", "apiKey": "vams_SUPERSECRETVALUE1234"},  # pragma: allowlist secret
             json_output=True,
         )
         joined = " ".join(captured)
@@ -299,9 +303,10 @@ class TestSinkIntegration:
         # The whole design depends on redaction producing a COPY. If it ever redacted in place, the
         # console output below would print ***REDACTED*** and a user could never retrieve a newly
         # created API key — which is the one moment the value is ever shown.
+        # pragma: allowlist nextline secret
         original = {"apiKeyId": "k1", "apiKey": "vams_SUPERSECRETVALUE1234"}
         redact_to_text(original)
-        assert original["apiKey"] == "vams_SUPERSECRETVALUE1234"
+        assert original["apiKey"] == "vams_SUPERSECRETVALUE1234"  # pragma: allowlist secret
 
     def test_log_api_request_does_not_log_the_password(self, monkeypatch):
         from vamscli.utils import logging as vlog
@@ -320,6 +325,7 @@ class TestSinkIntegration:
             "POST",
             "https://example/api/auth/login",
             headers={"Authorization": "Bearer x"},
+            # pragma: allowlist nextline secret
             body={"username": "me@example.com", "password": "Hunter2!", "new_password": "Hunter3!"},
         )
         joined = " ".join(str(r) for r in records)
@@ -342,7 +348,7 @@ class TestApiKeyRemainsVisibleToTheUser:
 
         monkeypatch.setattr(jo, "log_info", lambda *a, **k: None)
         jo.output_result(
-            {"apiKeyId": "k1", "apiKey": "vams_SUPERSECRETVALUE1234"},
+            {"apiKeyId": "k1", "apiKey": "vams_SUPERSECRETVALUE1234"},  # pragma: allowlist secret
             json_output=True,
         )
         out = capsys.readouterr().out
@@ -354,7 +360,7 @@ class TestApiKeyRemainsVisibleToTheUser:
 
         monkeypatch.setattr(jo, "log_info", lambda *a, **k: None)
         jo.output_result(
-            {"apiKeyId": "k1", "apiKey": "vams_SUPERSECRETVALUE1234"},
+            {"apiKeyId": "k1", "apiKey": "vams_SUPERSECRETVALUE1234"},  # pragma: allowlist secret
             json_output=False,
             success_message="API key created",
             cli_formatter=lambda r: f"  {r.get('apiKey', 'N/A')}",
@@ -369,10 +375,170 @@ class TestApiKeyRemainsVisibleToTheUser:
 
         monkeypatch.setattr(jo, "log_info", lambda *a, **k: None)
         jo.output_result(
-            {"apiKeyId": "k1", "apiKey": "vams_SUPERSECRETVALUE1234"},
+            {"apiKeyId": "k1", "apiKey": "vams_SUPERSECRETVALUE1234"},  # pragma: allowlist secret
             json_output=True,
         )
         parsed = _json.loads(capsys.readouterr().out)
         # The machine contract the external connectors parse must be unchanged.
-        assert parsed["apiKey"] == "vams_SUPERSECRETVALUE1234"
-        assert parsed["apiKeyId"] == "k1"
+        assert parsed["apiKey"] == "vams_SUPERSECRETVALUE1234"  # pragma: allowlist secret
+        assert parsed["apiKeyId"] == "k1"  # pragma: allowlist secret
+
+
+# A presigned GET URL as the API Lambdas issue it: signed with role credentials, so it carries a
+# session token as well as the signature. Neither value is real.
+_SIG = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"  # pragma: allowlist secret
+_TOK = "IQoJb3JpZ2luX2VjEXAMPLESESSIONTOKEN%2Fpart%2Bmore%3D"  # pragma: allowlist secret
+_RAW_TOK = "IQoJb3JpZ2luX2VjEXAMPLESESSIONTOKEN/part+more="  # pragma: allowlist secret
+_PRESIGNED_URL = (
+    "https://bucket.s3.us-east-1.amazonaws.com/assets/model.glb"
+    "?X-Amz-Algorithm=AWS4-HMAC-SHA256"
+    "&X-Amz-Credential=ASIAEXAMPLE%2F20261118%2Fus-east-1%2Fs3%2Faws4_request"
+    "&X-Amz-Date=20261118T120000Z&X-Amz-Expires=900"
+    f"&X-Amz-Security-Token={_TOK}&X-Amz-SignedHeaders=host&X-Amz-Signature={_SIG}"
+)
+
+
+class TestVerboseEchoMasksPresignedUrlSecrets:
+    """The `--verbose` echo masks the values of `X-Amz-Signature` and `X-Amz-Security-Token`.
+
+    Every line `utils/logging.py` writes to the console goes through `_echo`, which replaces the two
+    values and keeps the parameter names; the rest of each URL stays readable. Command output and
+    `--json-output` are not touched. Credential fields and shapes: `test_verbose_echo_credentials.py`.
+    """
+
+    @staticmethod
+    def _verbose(monkeypatch):
+        from vamscli.utils import logging as vlog
+
+        file_records = []
+
+        class FakeLogger:
+            def _record(self, msg, *a, **k):
+                file_records.append(str(msg))
+
+            debug = info = warning = error = _record
+
+        monkeypatch.setattr(vlog, "get_logger", lambda: FakeLogger())
+        monkeypatch.setattr(vlog, "_verbose_mode", True)
+        return vlog, file_records
+
+    @staticmethod
+    def _assert_masked(err):
+        # Control first: an echo that printed nothing would satisfy every "not in" below.
+        assert "X-Amz-Signature=" + REDACTED in err
+        assert "X-Amz-Security-Token=" + REDACTED in err
+        assert _SIG not in err and _TOK not in err
+        # The rest of the URL stays readable: it is what the echo is for.
+        assert "bucket.s3.us-east-1.amazonaws.com/assets/model.glb" in err
+        assert "X-Amz-Credential=ASIAEXAMPLE" in err and "X-Amz-Expires=900" in err
+
+    def test_request_url_line(self, monkeypatch, capsys):
+        vlog, _ = self._verbose(monkeypatch)
+        vlog.log_api_request("GET", _PRESIGNED_URL)
+        self._assert_masked(capsys.readouterr().err)
+
+    def test_json_response_body(self, monkeypatch, capsys):
+        vlog, _ = self._verbose(monkeypatch)
+        vlog.log_api_response(200, {"url": _PRESIGNED_URL, "expiresIn": 900,
+                                    "archiveFileName": "Asset.zip"}, 0.2)
+        err = capsys.readouterr().err
+        self._assert_masked(err)
+        assert "Asset.zip" in err
+
+    def test_a_truncated_response(self, monkeypatch, capsys):
+        vlog, _ = self._verbose(monkeypatch)
+        parts = [{"PartNumber": n, "UploadUrl": _PRESIGNED_URL} for n in range(1, 9)]
+        vlog.log_api_response(200, {"uploadId": "u1", "files": [{"partUploadUrls": parts}]}, 0.2)
+        err = capsys.readouterr().err
+        assert "truncated for display" in err
+        self._assert_masked(err)
+
+    def test_text_response_and_request_bodies(self, monkeypatch, capsys):
+        vlog, _ = self._verbose(monkeypatch)
+        vlog.log_api_request("POST", "https://api.example.com/x", body=f"link={_PRESIGNED_URL}")
+        vlog.log_api_response(502, f"<Error><Url>{_PRESIGNED_URL}</Url></Error>", 0.2)
+        err = capsys.readouterr().err
+        self._assert_masked(err)
+        assert err.count("X-Amz-Signature=" + REDACTED) == 2
+
+    def test_header_and_mapping_forms(self, monkeypatch, capsys):
+        vlog, _ = self._verbose(monkeypatch)
+        vlog.log_api_request("GET", "https://api.example.com/x",
+                             headers={"X-Amz-Security-Token": _RAW_TOK, "Accept": "application/json"})
+        vlog.log_api_response(200, {"X-Amz-Security-Token": _RAW_TOK, "X-Amz-Signature": _SIG}, 0.2)
+        vlog.log_debug(f"X-Amz-Security-Token: {_RAW_TOK}")
+        err = capsys.readouterr().err
+        assert err.count("X-Amz-Security-Token") == 3
+        assert _RAW_TOK not in err and _SIG not in err
+        assert "application/json" in err
+
+    def test_debug_info_and_warning_lines(self, monkeypatch, capsys):
+        vlog, _ = self._verbose(monkeypatch)
+        vlog.log_debug(f"Fetching {_PRESIGNED_URL}")
+        vlog.log_info(f"Fetching {_PRESIGNED_URL}")
+        vlog.log_warning(f"Retrying {_PRESIGNED_URL}")
+        err = capsys.readouterr().err
+        self._assert_masked(err)
+        assert err.count("X-Amz-Signature=" + REDACTED) == 3
+
+    def test_a_shown_warning_is_masked_without_verbose(self, monkeypatch, capsys):
+        vlog, _ = self._verbose(monkeypatch)
+        monkeypatch.setattr(vlog, "_verbose_mode", False)
+        vlog.log_warning(f"Retrying {_PRESIGNED_URL}", show_console=True)
+        self._assert_masked(capsys.readouterr().err)
+
+    def test_a_percent_encoded_url(self):
+        from urllib.parse import quote
+
+        from vamscli.utils.logging import mask_presigned_url_secrets
+
+        out = mask_presigned_url_secrets("load=" + quote(_PRESIGNED_URL, safe=""))
+        assert "X-Amz-Signature%3D" + REDACTED in out
+        assert "X-Amz-Security-Token%3D" + REDACTED + "%26X-Amz-SignedHeaders%3Dhost" in out
+        assert _SIG not in out and quote(_TOK, safe="") not in out
+
+    def test_ordinary_text_is_untouched(self):
+        from vamscli.utils.logging import mask_presigned_url_secrets
+
+        text = "X-Amz-SignedHeaders=host&X-Amz-Algorithm=AWS4-HMAC-SHA256 assets/model.glb"
+        assert mask_presigned_url_secrets(text) == text
+
+    def test_the_log_file_is_still_fully_redacted(self, monkeypatch, capsys):
+        vlog, file_records = self._verbose(monkeypatch)
+        vlog.log_api_request("GET", "https://api.example.com/x", body={"link": _PRESIGNED_URL})
+        vlog.log_api_response(200, {"url": _PRESIGNED_URL}, 0.2)
+        capsys.readouterr()
+        joined = " ".join(file_records)
+        assert "Response body" in joined
+        assert _SIG not in joined and _TOK not in joined
+
+    def test_json_output_is_unchanged_under_verbose(self, monkeypatch, capsys):
+        import json as _json
+        import vamscli.utils.json_output as jo
+
+        self._verbose(monkeypatch)
+        result = {"apiKeyId": "k1", "apiKey": "vams_SUPERSECRETVALUE1234"}  # pragma: allowlist secret
+        jo.output_result(result, json_output=True)
+        captured = capsys.readouterr()
+        # stdout is the command's own output: pure JSON, the one-time key intact.
+        assert _json.loads(captured.out) == result
+        assert REDACTED not in captured.out
+
+    def test_every_console_write_goes_through_the_masking_writer(self):
+        """A new `click.echo` in `utils/logging.py` would print unmasked text; route it via `_echo`."""
+        import ast
+        import inspect
+
+        from vamscli.utils import logging as vlog
+
+        def console_writes(tree):
+            return [node for node in ast.walk(tree)
+                    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and isinstance(node.func.value, ast.Name) and node.func.value.id == "click"
+                    and node.func.attr in ("echo", "secho")]
+
+        module = ast.parse(inspect.getsource(vlog))
+        writer = next(node for node in module.body
+                      if isinstance(node, ast.FunctionDef) and node.name == "_echo")
+        assert len(console_writes(writer)) == 1
+        assert len(console_writes(module)) == 1, "a console write in utils/logging.py bypasses _echo"

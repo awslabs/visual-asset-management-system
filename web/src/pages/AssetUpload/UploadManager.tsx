@@ -18,6 +18,7 @@ import {
 } from "@cloudscape-design/components";
 import { FileUploadTableItem, FileUploadTable } from "./FileUploadTable";
 import { CompleteUploadResponse } from "../../services/AssetUploadService";
+import AsyncUploadOutcome from "./AsyncUploadOutcome";
 import { Metadata } from "../../components/single/Metadata";
 import { AssetDetail } from "./AssetUpload";
 import {
@@ -26,18 +27,40 @@ import {
     needsMultiSequenceUpload,
     getUploadSummary,
 } from "./uploadSequencer";
-import { useMultiSequenceUpload } from "./hooks/useMultiSequenceUpload";
+import {
+    getRefusedFileResults,
+    IncompleteFileParts,
+    useMultiSequenceUpload,
+} from "./hooks/useMultiSequenceUpload";
 import { useFilePartsUpload } from "./hooks/useFilePartsUpload";
 import { useAssetOperations } from "./hooks/useAssetOperations";
-import { formatRetryMessage } from "./uploadRetry";
+import {
+    MANUAL_PART_RETRY_LIMIT,
+    formatRetryMessage,
+    partsEligibleForManualRetry,
+    partsExhaustedManualRetries,
+} from "./uploadRetry";
+import { storedNoFile, UploadOutcome } from "./uploadOutcome";
 import { PREVIEW_FILE_PATTERN } from "../../common/constants/fileFormats";
 import Synonyms from "../../synonyms";
+
+/**
+ * The sequences with no part to upload: every file in them is zero bytes. The part upload reports a
+ * sequence finished only when its last part lands, so these must be completed directly (#787).
+ */
+function sequenceIdsWithoutParts(
+    sequences: { sequenceId: number }[],
+    parts: { sequenceId: number }[]
+): number[] {
+    const withParts = new Set(parts.map((p) => p.sequenceId));
+    return sequences.map((s) => s.sequenceId).filter((id) => !withParts.has(id));
+}
 
 interface UploadManagerProps {
     assetDetail: AssetDetail;
     metadata: Metadata;
     fileItems: FileUploadTableItem[];
-    onUploadComplete: (response: CompleteUploadResponse) => void;
+    onUploadComplete: (response: UploadOutcome) => void;
     onError: (error: Error) => void;
     isExistingAsset?: boolean;
     onCancel?: () => void;
@@ -50,13 +73,22 @@ interface UploadState {
     metadataStatus: "pending" | "in-progress" | "completed" | "failed" | "skipped";
     uploadInitStatus: "pending" | "in-progress" | "completed" | "failed" | "skipped";
     uploadStatus: "pending" | "in-progress" | "completed" | "failed" | "skipped";
-    completionStatus: "pending" | "in-progress" | "completed" | "failed" | "partial" | "skipped";
+    // "nothing-stored": every sequence finished but no file was stored. Not "failed", which offers
+    // the completion retry for failed sequences; there are none to retry here.
+    completionStatus:
+        | "pending"
+        | "in-progress"
+        | "completed"
+        | "failed"
+        | "partial"
+        | "nothing-stored"
+        | "skipped";
     createdAssetId?: string;
     errors: { step: string; message: string }[];
     overallProgress: number;
     finalCompletionTriggered: boolean;
     largeFileAsynchronousHandling: boolean;
-    has503Warnings: boolean;
+    hasUnverifiedCompletions: boolean;
     // Sequence IDs that failed initialization and are awaiting user retry/skip
     failedInitSequenceIds: number[];
     // Sequence IDs that failed completion and are awaiting user retry/skip
@@ -92,12 +124,16 @@ export default function UploadManager({
         overallProgress: 0,
         finalCompletionTriggered: false,
         largeFileAsynchronousHandling: false,
-        has503Warnings: false,
+        hasUnverifiedCompletions: false,
         failedInitSequenceIds: [],
         failedCompletionSequenceIds: [],
     });
 
     const [fileUploadItems, setFileUploadItems] = useState<FileUploadTableItem[]>(fileItems);
+    // Uploads whose completion accepted files over 1 GiB for asynchronous processing.
+    const [asyncUploadIds, setAsyncUploadIds] = useState<string[]>([]);
+    // Set once every large file processed after the upload is in the asset.
+    const [asyncFilesLanded, setAsyncFilesLanded] = useState(false);
     const [isMultiSequence, setIsMultiSequence] = useState(false);
     const [totalSequences, setTotalSequences] = useState(0);
     const [completedInitSequences, setCompletedInitSequences] = useState(0);
@@ -131,6 +167,7 @@ export default function UploadManager({
         completedParts,
         totalParts,
         setFileParts,
+        getFileParts,
         setTotalParts,
         uploadFileParts,
         retryFailedParts,
@@ -207,12 +244,15 @@ export default function UploadManager({
                 const assetId = uploadState.createdAssetId || assetDetail.assetId || "";
                 console.log(`Completing sequence ${sequenceId} with uploadId ${uploadId}`);
 
+                // The parts are read at the moment of completion, not from this render's
+                // `fileParts`: this handler runs as soon as the last part records its ETag, before
+                // React has rendered that update.
                 const result = await completeSequence(
                     sequence,
                     uploadId,
                     assetId,
                     assetDetail.databaseId || "",
-                    fileParts,
+                    getFileParts(),
                     fileUploadItems,
                     initResult.response,
                     (retryCount, error, backoffMs) => {
@@ -229,24 +269,111 @@ export default function UploadManager({
                 );
 
                 if (result && typeof result === "object") {
-                    if ("is503" in result) {
-                        setUploadState((prev) => ({ ...prev, has503Warnings: true }));
+                    if ("outcomeUnverified" in result) {
+                        setUploadState((prev) => ({ ...prev, hasUnverifiedCompletions: true }));
                     } else if ("largeFileAsynchronousHandling" in result) {
                         if (result.largeFileAsynchronousHandling === true) {
                             setUploadState((prev) => ({
                                 ...prev,
                                 largeFileAsynchronousHandling: true,
                             }));
+                            const asyncUploadId = (result as any).uploadId || uploadId;
+                            setAsyncUploadIds((prev) =>
+                                prev.includes(asyncUploadId) ? prev : [...prev, asyncUploadId]
+                            );
+                            // A new large-file upload has files still to land.
+                            setAsyncFilesLanded(false);
                         }
                     }
                 }
+
+                // Show the server's verdict on each file of this sequence in the file table. A file
+                // whose parts uploaded already reads "Completed" from its upload progress, but the
+                // server validates at completion and deletes what it refuses, so a refused file is
+                // Failed with the server's reason. Every other file of a completed sequence is
+                // stored, so one failed on an earlier attempt for missing parts reads Completed.
+                const refusedReasons = new Map<number, string>();
+                const refused = getRefusedFileResults(result);
+                if (refused.length > 0) {
+                    const fileIndexByKey = new Map<string, number>();
+                    initResult.response.files.forEach(
+                        (fileResponse: any, responseIndex: number) => {
+                            const fileInfo = sequence.files[responseIndex];
+                            if (fileInfo) {
+                                fileIndexByKey.set(fileResponse.relativeKey, fileInfo.index);
+                            }
+                        }
+                    );
+                    refused.forEach((fileResult) => {
+                        const fileIndex = fileIndexByKey.get(fileResult.relativeKey);
+                        if (fileIndex !== undefined) {
+                            refusedReasons.set(
+                                fileIndex,
+                                fileResult.error || "Rejected by the server at completion"
+                            );
+                        }
+                    });
+                }
+                const sequenceFileIndices = new Set<number>(
+                    sequence.files.map((f: any) => f.index)
+                );
+                setFileUploadItems((prev) =>
+                    prev.map((item) => {
+                        if (
+                            !sequenceFileIndices.has(item.index) ||
+                            cancelledFiles.has(item.index)
+                        ) {
+                            return item;
+                        }
+                        const reason = refusedReasons.get(item.index);
+                        if (reason !== undefined) {
+                            return { ...item, status: "Failed", error: reason };
+                        }
+                        if (item.status === "Failed") {
+                            return {
+                                ...item,
+                                status: "Completed",
+                                progress: 100,
+                                loaded: item.total,
+                                error: undefined,
+                            };
+                        }
+                        return item;
+                    })
+                );
 
                 setCompletedCompleteSequences((prev) => prev + 1);
                 setRetryMessage(null);
                 console.log(`Sequence ${sequenceId} completed successfully`);
             } catch (error: any) {
+                // Console logging only: a % specifier in the interpolated value can at most garble
+                // this one log line; nothing is executed, stored or returned from it.
+                // nosemgrep: javascript.lang.security.audit.unsafe-formatstring.unsafe-formatstring
                 console.error(`Failed to complete sequence ${sequenceId}:`, error);
                 setRetryMessage(null);
+                // A completion stopped because a file's uploaded parts are not all recorded names
+                // those files: show them as Failed, with the reason, instead of Completed.
+                const incompleteFiles: IncompleteFileParts[] | undefined = error?.incompleteFiles;
+                if (incompleteFiles && incompleteFiles.length > 0) {
+                    const incompleteReasons = new Map<number, string>();
+                    incompleteFiles.forEach((f) =>
+                        incompleteReasons.set(
+                            f.fileIndex,
+                            `Not completed: ${f.recordedParts} of ${f.expectedParts} uploaded parts recorded`
+                        )
+                    );
+                    setFileUploadItems((prev) =>
+                        prev.map((item) =>
+                            incompleteReasons.has(item.index)
+                                ? {
+                                      ...item,
+                                      status: "Failed",
+                                      error: incompleteReasons.get(item.index),
+                                  }
+                                : item
+                        )
+                    );
+                }
                 // Remove from in-flight set so the user can retry this sequence
                 setCompletingSequences((prev) => {
                     const next = new Set(prev);
@@ -279,7 +406,7 @@ export default function UploadManager({
             uploadState.createdAssetId,
             assetDetail.assetId,
             assetDetail.databaseId,
-            fileParts,
+            getFileParts,
             fileUploadItems,
             completeSequence,
             cancelledFiles,
@@ -439,6 +566,10 @@ export default function UploadManager({
                             setRetryMessage(null); // Clear retry message on success
                         } catch (error: any) {
                             console.error(
+                                // Console logging only: a % specifier in the interpolated value can
+                                // at most garble this one log line; nothing is executed, stored or
+                                // returned from it.
+                                // nosemgrep: javascript.lang.security.audit.unsafe-formatstring.unsafe-formatstring
                                 `Failed to initialize sequence ${sequence.sequenceId}:`,
                                 error
                             );
@@ -506,6 +637,15 @@ export default function UploadManager({
                     // Wait a tick to ensure state is updated
                     await new Promise((resolve) => setTimeout(resolve, 100));
 
+                    // Complete the sequences of zero-byte files, which the part upload below never
+                    // reports. Read from this run's `sequences`: the `uploadSequences` state this
+                    // effect closed over on mount is still the empty initial list (#787).
+                    if (handleSequenceCompletionRef.current) {
+                        sequenceIdsWithoutParts(sequences, allParts).forEach((sequenceId) =>
+                            handleSequenceCompletionRef.current!(sequenceId)
+                        );
+                    }
+
                     // Step 4: Upload File Parts with sequence completion callback
                     if (allParts.length > 0) {
                         console.log(`Starting upload of ${allParts.length} parts`);
@@ -525,25 +665,10 @@ export default function UploadManager({
                                 );
                                 setUploadState((prev) => ({ ...prev, overallProgress: progress }));
                             },
-                            (fileIndex, progress) => {
+                            (fileIndex, progress, failedReason) =>
                                 setFileUploadItems((prev) =>
-                                    prev.map((item) =>
-                                        item.index === fileIndex
-                                            ? {
-                                                  ...item,
-                                                  progress,
-                                                  loaded: Math.round((progress * item.total) / 100),
-                                                  status:
-                                                      progress === 100
-                                                          ? "Completed"
-                                                          : progress > 0
-                                                          ? "In Progress"
-                                                          : "Queued",
-                                              }
-                                            : item
-                                    )
-                                );
-                            },
+                                    withFileProgress(prev, fileIndex, progress, failedReason)
+                                ),
                             // Sequence completion callback - triggers parallel completion
                             (sequenceId) => {
                                 console.log(
@@ -580,17 +705,12 @@ export default function UploadManager({
                     } else {
                         // No parts to upload (all zero-byte files)
                         console.log(`No parts to upload (all zero-byte files)`);
+                        // Every sequence was completed above.
                         setUploadState((prev) => ({
                             ...prev,
                             uploadStatus: "completed",
                             completionStatus: "in-progress",
                         }));
-                        // Trigger completion for all sequences
-                        if (handleSequenceCompletionRef.current) {
-                            uploadSequences.forEach((seq) =>
-                                handleSequenceCompletionRef.current!(seq.sequenceId)
-                            );
-                        }
                     }
                 } else if (fileItems.length === 0) {
                     // No files to upload
@@ -677,29 +797,46 @@ export default function UploadManager({
             // an upload that stored nothing for it. Fold those in, skipping any file already listed as
             // a client-side failure so one file cannot appear twice.
             const clientFailedKeys = new Set(clientFailedFileResults.map((r) => r.relativeKey));
-            const failedFileResults = [
-                ...clientFailedFileResults,
-                ...Array.from(serverRejectedFiles.values()).filter(
-                    (r) => !clientFailedKeys.has(r.relativeKey)
-                ),
-            ];
+            const serverOnlyRejections = Array.from(serverRejectedFiles.values()).filter(
+                (r) => !clientFailedKeys.has(r.relativeKey)
+            );
+            const failedFileResults = [...clientFailedFileResults, ...serverOnlyRejections];
+            // A file that failed — refused by the server, or stopped before completion — was not
+            // stored, so the upload is not "Completed". Cancelled files are the user's choice and
+            // keep the plain completed state with its cancellation notice.
+            const hasFailedFiles =
+                serverOnlyRejections.length > 0 ||
+                fileUploadItems.some((item) => item.status === "Failed");
+            // An upload that stored none of its files failed as a whole and says so; one that
+            // stored some of them is completed with errors.
+            const noFilesStored = storedNoFile(
+                fileUploadItems,
+                cancelledFiles,
+                new Set(serverRejectedFiles.keys())
+            );
 
             setUploadState((prev) => ({
                 ...prev,
-                completionStatus: hasSkipped ? "partial" : "completed",
+                completionStatus: noFilesStored
+                    ? "nothing-stored"
+                    : hasSkipped || hasFailedFiles
+                    ? "partial"
+                    : "completed",
                 finalCompletionTriggered: true,
             }));
 
             const firstUploadId = sequenceUploadIds.values().next().value;
-            const finalResponse: CompleteUploadResponse = {
+            const finalResponse: UploadOutcome = {
                 assetId: uploadState.createdAssetId || assetDetail.assetId || "",
-                message:
-                    hasSkipped || cancelledFiles.size > 0
-                        ? `Upload completed with ${failedFileResults.length} file(s) failed/cancelled`
-                        : "Upload completed successfully",
+                message: noFilesStored
+                    ? `Upload failed: none of the ${fileUploadItems.length} file(s) were stored`
+                    : hasSkipped || hasFailedFiles || cancelledFiles.size > 0
+                    ? `Upload completed with ${failedFileResults.length} file(s) failed/cancelled`
+                    : "Upload completed successfully",
                 uploadId: firstUploadId || "no-upload-required",
                 fileResults: failedFileResults,
                 overallSuccess: !hasSkipped && failedFileResults.length === 0,
+                noFilesStored,
                 largeFileAsynchronousHandling: uploadState.largeFileAsynchronousHandling,
             };
             onUploadComplete(finalResponse);
@@ -713,7 +850,7 @@ export default function UploadManager({
         uploadState.largeFileAsynchronousHandling,
         assetDetail.assetId,
         sequenceUploadIds,
-        cancelledFiles.size,
+        cancelledFiles,
         fileUploadItems,
         serverRejectedFiles,
         onUploadComplete,
@@ -757,9 +894,13 @@ export default function UploadManager({
     const handleRetry = useCallback(async () => {
         // Get the updated parts synchronously by using functional state update
         let updatedParts: any[] = [];
+        let eligibleCount = 0;
+        let exhaustedCount = 0;
         setFileParts((prev) => {
+            eligibleCount = partsEligibleForManualRetry(prev).length;
+            exhaustedCount = partsExhaustedManualRetries(prev).length;
             updatedParts = prev.map((part) => {
-                if (part.status === "failed" && part.retryCount < 5) {
+                if (part.status === "failed" && part.retryCount < MANUAL_PART_RETRY_LIMIT) {
                     return {
                         ...part,
                         status: "pending",
@@ -770,6 +911,24 @@ export default function UploadManager({
             });
             return updatedParts;
         });
+
+        // No parts left to re-queue: empty uploadFileParts queues report success and leave the
+        // page stuck on In Progress with no Retry/Skip path (see #812).
+        if (eligibleCount === 0) {
+            const message =
+                exhaustedCount > 0
+                    ? `${exhaustedCount} file part(s) failed after ${MANUAL_PART_RETRY_LIMIT} retries. Skip the failed parts or go back to review.`
+                    : "No failed file parts are available to retry.";
+            setUploadState((prev) => ({
+                ...prev,
+                uploadStatus: "failed",
+                errors: [
+                    ...prev.errors.filter((e) => e.step !== "File Upload"),
+                    { step: "File Upload", message },
+                ],
+            }));
+            return;
+        }
 
         // Calculate current progress based on completed parts only
         const completedPartsCount = updatedParts.filter((p) => p.status === "completed").length;
@@ -794,7 +953,7 @@ export default function UploadManager({
         setFileUploadItems((prev) =>
             prev.map((item) =>
                 fileIndicesWithFailedParts.has(item.index)
-                    ? { ...item, status: "Queued", progress: 0 }
+                    ? { ...item, status: "In Progress", error: undefined }
                     : item
             )
         );
@@ -807,25 +966,10 @@ export default function UploadManager({
                 const progress = Math.round((completed / total) * 100);
                 setUploadState((prev) => ({ ...prev, overallProgress: progress }));
             },
-            (fileIndex, progress) => {
+            (fileIndex, progress, failedReason) =>
                 setFileUploadItems((prev) =>
-                    prev.map((item) =>
-                        item.index === fileIndex
-                            ? {
-                                  ...item,
-                                  progress,
-                                  loaded: Math.round((progress * item.total) / 100),
-                                  status:
-                                      progress === 100
-                                          ? "Completed"
-                                          : progress > 0
-                                          ? "In Progress"
-                                          : "Queued",
-                              }
-                            : item
-                    )
-                );
-            },
+                    withFileProgress(prev, fileIndex, progress, failedReason)
+                ),
             (sequenceId) => {
                 if (handleSequenceCompletionRef.current) {
                     handleSequenceCompletionRef.current(sequenceId);
@@ -856,14 +1000,26 @@ export default function UploadManager({
         async (fileIndex: number) => {
             console.log(`Retrying file at index ${fileIndex}`);
 
+            // A file can be Failed with every part uploaded: refused by the server at completion,
+            // or stopped before completion. Re-uploading has nothing to send for it and would
+            // leave its row Queued; the completion step's own Retry is the action for that case.
+            if (!hasFailedParts(getFileParts(), fileIndex)) {
+                console.log(`File at index ${fileIndex} has no failed parts to re-upload`);
+                return;
+            }
+
             // Get the updated parts synchronously for this specific file
             let updatedParts: any[] = [];
+            let eligibleCount = 0;
+            let exhaustedCount = 0;
             setFileParts((prev) => {
+                eligibleCount = partsEligibleForManualRetry(prev, fileIndex).length;
+                exhaustedCount = partsExhaustedManualRetries(prev, fileIndex).length;
                 updatedParts = prev.map((part) => {
                     if (
                         part.status === "failed" &&
                         part.fileIndex === fileIndex &&
-                        part.retryCount < 5
+                        part.retryCount < MANUAL_PART_RETRY_LIMIT
                     ) {
                         return {
                             ...part,
@@ -875,6 +1031,22 @@ export default function UploadManager({
                 });
                 return updatedParts;
             });
+
+            if (eligibleCount === 0) {
+                const message =
+                    exhaustedCount > 0
+                        ? `File part(s) for this file failed after ${MANUAL_PART_RETRY_LIMIT} retries. Skip the failed parts or go back to review.`
+                        : "No failed file parts are available to retry for this file.";
+                setUploadState((prev) => ({
+                    ...prev,
+                    uploadStatus: "failed",
+                    errors: [
+                        ...prev.errors.filter((e) => e.step !== "File Upload"),
+                        { step: "File Upload", message },
+                    ],
+                }));
+                return;
+            }
 
             // Calculate current progress based on completed parts only
             const completedPartsCount = updatedParts.filter((p) => p.status === "completed").length;
@@ -892,7 +1064,9 @@ export default function UploadManager({
             // Update file status
             setFileUploadItems((prev) =>
                 prev.map((item) =>
-                    item.index === fileIndex ? { ...item, status: "Queued", progress: 0 } : item
+                    item.index === fileIndex
+                        ? { ...item, status: "In Progress", error: undefined }
+                        : item
                 )
             );
 
@@ -904,25 +1078,10 @@ export default function UploadManager({
                     const progress = Math.round((completed / total) * 100);
                     setUploadState((prev) => ({ ...prev, overallProgress: progress }));
                 },
-                (fileIdx, progress) => {
+                (fileIdx, progress, failedReason) =>
                     setFileUploadItems((prev) =>
-                        prev.map((item) =>
-                            item.index === fileIdx
-                                ? {
-                                      ...item,
-                                      progress,
-                                      loaded: Math.round((progress * item.total) / 100),
-                                      status:
-                                          progress === 100
-                                              ? "Completed"
-                                              : progress > 0
-                                              ? "In Progress"
-                                              : "Queued",
-                                  }
-                                : item
-                        )
-                    );
-                },
+                        withFileProgress(prev, fileIdx, progress, failedReason)
+                    ),
                 (sequenceId) => {
                     if (handleSequenceCompletionRef.current) {
                         handleSequenceCompletionRef.current(sequenceId);
@@ -947,7 +1106,7 @@ export default function UploadManager({
                 }));
             }
         },
-        [uploadFileParts, fileUploadItems, setFileParts, setFileUploadItems]
+        [uploadFileParts, fileUploadItems, getFileParts, setFileParts, setFileUploadItems]
     );
 
     // Function to continue workflow after metadata step
@@ -1042,6 +1201,9 @@ export default function UploadManager({
                     setCompletedInitSequences((prev) => prev + 1);
                     setRetryMessage(null);
                 } catch (error: any) {
+                    // Console logging only: a % specifier in the interpolated value can at most
+                    // garble this one log line; nothing is executed, stored or returned from it.
+                    // nosemgrep: javascript.lang.security.audit.unsafe-formatstring.unsafe-formatstring
                     console.error(`Failed to initialize sequence ${sequence.sequenceId}:`, error);
                     setRetryMessage(null);
                     setUploadState((prev) => ({
@@ -1086,6 +1248,14 @@ export default function UploadManager({
 
             await new Promise((resolve) => setTimeout(resolve, 100));
 
+            // As in the main upload: complete the sequences of zero-byte files from this run's
+            // `sequences`; the `uploadSequences` this callback closed over is not this run's (#787).
+            if (handleSequenceCompletionRef.current) {
+                sequenceIdsWithoutParts(sequences, allParts).forEach((sequenceId) =>
+                    handleSequenceCompletionRef.current!(sequenceId)
+                );
+            }
+
             if (allParts.length > 0) {
                 console.log(`Starting upload of ${allParts.length} parts`);
                 setUploadState((prev) => ({
@@ -1101,25 +1271,10 @@ export default function UploadManager({
                         const progress = Math.round((completed / total) * 100);
                         setUploadState((prev) => ({ ...prev, overallProgress: progress }));
                     },
-                    (fileIndex, progress) => {
+                    (fileIndex, progress, failedReason) =>
                         setFileUploadItems((prev) =>
-                            prev.map((item) =>
-                                item.index === fileIndex
-                                    ? {
-                                          ...item,
-                                          progress,
-                                          loaded: Math.round((progress * item.total) / 100),
-                                          status:
-                                              progress === 100
-                                                  ? "Completed"
-                                                  : progress > 0
-                                                  ? "In Progress"
-                                                  : "Queued",
-                                      }
-                                    : item
-                            )
-                        );
-                    },
+                            withFileProgress(prev, fileIndex, progress, failedReason)
+                        ),
                     (sequenceId) => {
                         if (handleSequenceCompletionRef.current) {
                             handleSequenceCompletionRef.current(sequenceId);
@@ -1143,16 +1298,12 @@ export default function UploadManager({
                     }));
                 }
             } else {
+                // Every sequence was completed above.
                 setUploadState((prev) => ({
                     ...prev,
                     uploadStatus: "completed",
                     completionStatus: "in-progress",
                 }));
-                if (handleSequenceCompletionRef.current) {
-                    uploadSequences.forEach((seq) =>
-                        handleSequenceCompletionRef.current!(seq.sequenceId)
-                    );
-                }
             }
         } else if (fileItems.length === 0) {
             const mockResponse: CompleteUploadResponse = {
@@ -1286,7 +1437,7 @@ export default function UploadManager({
 
         // First, identify all files that have any failed parts
         const filesWithFailedParts = new Set<number>();
-        fileParts.forEach((part) => {
+        getFileParts().forEach((part) => {
             if (part.status === "failed") {
                 filesWithFailedParts.add(part.fileIndex);
             }
@@ -1329,34 +1480,30 @@ export default function UploadManager({
         // A sequence can be completed if all its parts are either completed or cancelled
         const sequencesToComplete = new Set<number>();
 
-        setFileParts((currentParts) => {
-            uploadSequences.forEach((sequence) => {
-                const sequenceParts = currentParts.filter(
-                    (p) => p.sequenceId === sequence.sequenceId
-                );
+        const currentParts = getFileParts();
+        uploadSequences.forEach((sequence) => {
+            const sequenceParts = currentParts.filter((p) => p.sequenceId === sequence.sequenceId);
 
-                if (sequenceParts.length === 0) {
-                    console.log(`Sequence ${sequence.sequenceId} has no parts, skipping`);
-                    return;
-                }
+            if (sequenceParts.length === 0) {
+                console.log(`Sequence ${sequence.sequenceId} has no parts, skipping`);
+                return;
+            }
 
-                const allPartsHandled = sequenceParts.every(
-                    (p) => p.status === "completed" || p.status === "cancelled"
-                );
+            const allPartsHandled = sequenceParts.every(
+                (p) => p.status === "completed" || p.status === "cancelled"
+            );
 
-                // Check if this sequence has already been completed
-                const alreadyCompleted =
-                    sequenceCompleteStatuses.get(sequence.sequenceId) === "completed";
+            // Check if this sequence has already been completed
+            const alreadyCompleted =
+                sequenceCompleteStatuses.get(sequence.sequenceId) === "completed";
 
-                console.log(
-                    `Sequence ${sequence.sequenceId}: allPartsHandled=${allPartsHandled}, alreadyCompleted=${alreadyCompleted}`
-                );
+            console.log(
+                `Sequence ${sequence.sequenceId}: allPartsHandled=${allPartsHandled}, alreadyCompleted=${alreadyCompleted}`
+            );
 
-                if (allPartsHandled && !alreadyCompleted) {
-                    sequencesToComplete.add(sequence.sequenceId);
-                }
-            });
-            return currentParts;
+            if (allPartsHandled && !alreadyCompleted) {
+                sequencesToComplete.add(sequence.sequenceId);
+            }
         });
 
         // Trigger completion for sequences that are ready
@@ -1371,7 +1518,7 @@ export default function UploadManager({
             }
         });
     }, [
-        fileParts,
+        getFileParts,
         setFileParts,
         setFileUploadItems,
         setCancelledFiles,
@@ -1439,6 +1586,8 @@ export default function UploadManager({
             uploadId: "no-upload-required",
             fileResults: failedFileResults,
             overallSuccess: false,
+            // No file is uploaded until every sequence has initialized, so none was stored.
+            noFilesStored: fileItems.length > 0,
         });
     }, [fileItems, uploadState.createdAssetId, assetDetail.assetId, onUploadComplete]);
 
@@ -1504,6 +1653,10 @@ export default function UploadManager({
 
     // Count failed files
     const failedFilesCount = fileUploadItems.filter((item) => item.status === "Failed").length;
+    // A part re-upload is offered once the part upload has finished. A file is Failed as soon as
+    // one of its parts fails every automatic retry, while other parts may still be uploading; a
+    // re-upload started then would run a second queue over the parts not yet sent.
+    const partUploadSettled = uploadState.uploadStatus !== "in-progress";
 
     return (
         <Container header={<Header variant="h2">Upload Progress</Header>}>
@@ -1527,13 +1680,24 @@ export default function UploadManager({
                     </Alert>
                 )}
 
-                {(uploadState.largeFileAsynchronousHandling || uploadState.has503Warnings) && (
+                {((uploadState.largeFileAsynchronousHandling && !asyncFilesLanded) ||
+                    uploadState.hasUnverifiedCompletions) && (
                     <Alert type="warning" header="Extended Processing Time">
                         The service returned some responses indicating longer processing times. Your
                         files may not be immediately available yet and may take a few minutes to
                         process. Please check the asset's file manager shortly to verify your files.
                     </Alert>
                 )}
+
+                {asyncUploadIds.length > 0 &&
+                    (uploadState.createdAssetId || assetDetail.assetId) && (
+                        <AsyncUploadOutcome
+                            uploadIds={asyncUploadIds}
+                            assetId={(uploadState.createdAssetId || assetDetail.assetId) as string}
+                            databaseId={assetDetail.databaseId || ""}
+                            onAllLanded={() => setAsyncFilesLanded(true)}
+                        />
+                    )}
 
                 {isMultiSequence && totalSequences > 1 && (
                     <Alert type="info" header="Multi-Sequence Upload">
@@ -1567,7 +1731,11 @@ export default function UploadManager({
                                     {uploadState.assetCreationStatus === "completed" &&
                                         uploadState.createdAssetId && (
                                             <Link
-                                                href={`#/databases/${assetDetail.databaseId}/assets/${uploadState.createdAssetId}`}
+                                                href={`#/databases/${
+                                                    assetDetail.databaseId
+                                                }/assets/${encodeURIComponent(
+                                                    uploadState.createdAssetId
+                                                )}`}
                                             >
                                                 {uploadState.createdAssetId}
                                             </Link>
@@ -1710,8 +1878,17 @@ export default function UploadManager({
                     allItems={fileUploadItems}
                     resume={false}
                     showCount={true}
-                    onRetry={failedFilesCount > 0 ? handleRetry : undefined}
+                    // Offer a re-upload only when there is a failed part to send: a file the
+                    // server refused at completion is Failed with every part uploaded.
+                    onRetry={
+                        failedFilesCount > 0 && partUploadSettled && hasFailedParts(fileParts)
+                            ? handleRetry
+                            : undefined
+                    }
                     onRetryItem={handleRetryFile}
+                    canRetryItem={(fileIndex) =>
+                        partUploadSettled && hasFailedParts(fileParts, fileIndex)
+                    }
                     onCancelItem={handleCancelFile}
                     cancelConfirmFileIndex={cancelConfirmFileIndex}
                     onConfirmCancel={confirmCancelFile}
@@ -1723,6 +1900,53 @@ export default function UploadManager({
 }
 
 // Helper functions
+
+/**
+ * The file rows after a part of one file finished: the file's progress is the share of its parts
+ * uploaded, and while one of its parts has failed every automatic retry (`failedReason` is that
+ * part's error) the file is Failed, so its row says why and offers the retry. This is the one place
+ * a row's status is taken from its parts.
+ */
+function withFileProgress(
+    items: FileUploadTableItem[],
+    fileIndex: number,
+    progress: number,
+    failedReason?: string
+): FileUploadTableItem[] {
+    return items.map((item) =>
+        item.index === fileIndex
+            ? {
+                  ...item,
+                  progress,
+                  loaded: Math.round((progress * item.total) / 100),
+                  status:
+                      failedReason !== undefined
+                          ? "Failed"
+                          : progress === 100
+                          ? "Completed"
+                          : progress > 0
+                          ? "In Progress"
+                          : "Queued",
+                  error: failedReason,
+              }
+            : item
+    );
+}
+
+/**
+ * Whether a part re-upload has anything to send: some part, of the given file or of any file, is
+ * "failed". The re-upload handlers re-queue only failed parts, so without one they do nothing.
+ */
+function hasFailedParts(
+    parts: { fileIndex: number; status: string }[],
+    fileIndex?: number
+): boolean {
+    return parts.some(
+        (part) =>
+            part.status === "failed" && (fileIndex === undefined || part.fileIndex === fileIndex)
+    );
+}
+
 function getStatusIndicatorType(
     status: string
 ): "pending" | "loading" | "success" | "error" | "info" | "warning" | "stopped" {
@@ -1736,6 +1960,7 @@ function getStatusIndicatorType(
         case "partial":
             return "warning";
         case "failed":
+        case "nothing-stored":
             return "error";
         default:
             return "info";
@@ -1752,6 +1977,8 @@ function getStatusText(status: string): string {
             return "Completed";
         case "partial":
             return "Completed with Errors";
+        case "nothing-stored":
+            return "Upload failed";
         case "failed":
             return "Failed";
         case "skipped":

@@ -30,6 +30,11 @@ from .commands.industry import industry
 from .commands.user import user
 from .commands.roleUserConstraints import role
 from .commands.apiKey import api_key
+from .commands.zip_download import zip_download
+from .commands.compliance import compliance
+from .commands.audit import audit
+from .commands.addon import ADDON_COMMANDS
+from .commands.custom import CUSTOM_COMMANDS
 from .utils.profile import ProfileManager
 from .utils.exceptions import SetupRequiredError
 from .utils.global_exceptions import handle_global_exceptions
@@ -38,14 +43,41 @@ from .version import get_version
 from .utils.logging import initialize_logging, set_context
 
 
+# Root-group options that take a value; the value is skipped when reading the command from argv.
+_ROOT_OPTIONS_WITH_VALUE = ('--profile',)
+
+# Top-level commands that run without a configured profile: configuring one, inspecting the
+# version, and listing or switching profiles (the commands needed to recover from a missing setup).
+_SETUP_EXEMPT_COMMANDS = ('setup', 'version', 'profile')
+
+
+def invoked_command(argv) -> Optional[str]:
+    """The top-level command named on the command line, or None for a bare invocation.
+
+    Root options come before the command, so every leading token that starts with '-' is
+    skipped, together with the value of an option that takes one (``--profile <name>``).
+    """
+    tokens = iter(argv[1:])
+    for token in tokens:
+        if token in _ROOT_OPTIONS_WITH_VALUE:
+            next(tokens, None)
+            continue
+        if token.startswith('-'):
+            continue
+        return token
+    return None
+
+
 def check_setup_required(ctx: click.Context, param: click.Parameter, value: Optional[str]) -> Optional[str]:
     """Check if setup is required before running commands."""
     # Skip setup check if we're in a test environment
     if 'pytest' in sys.modules:
         return value
-    
-    # Skip setup check for setup command itself
-    if 'setup' in sys.argv:
+
+    # Skip setup check for the commands that work without a configured profile (`setup` itself,
+    # `version`, and the `profile` group). The command is read off argv, so a profile NAMED
+    # `setup` does not exempt the command that follows it.
+    if invoked_command(sys.argv) in _SETUP_EXEMPT_COMMANDS:
         return value
     
     # Allow help commands and version commands without setup check
@@ -75,7 +107,7 @@ def check_setup_required(ctx: click.Context, param: click.Parameter, value: Opti
     profile_manager = ProfileManager(profile_name)
     if not profile_manager.has_config():
         raise SetupRequiredError(
-            f"Setup required for profile '{profile_name}'. Please run 'vamscli setup <api-gateway-url> --profile {profile_name}' first."
+            f"Setup required for profile '{profile_name}'. Please run 'vamscli --profile {profile_name} setup <api-gateway-url>' first."
         )
     
     return value
@@ -192,12 +224,40 @@ cli.add_command(industry)
 cli.add_command(user)
 cli.add_command(role)
 cli.add_command(api_key)
+cli.add_command(zip_download)
+cli.add_command(compliance)
+cli.add_command(audit)
 
 
 @cli.command()
 def version():
     """Show version information."""
     click.echo(f"VamsCLI version {get_version()}")
+
+
+# Commands the optional add-ons add (commands/addon/__init__.py). Registered after every core
+# command and before the custom commands, so a name that is already taken is refused rather than
+# replacing the command that holds it.
+for addon_command in ADDON_COMMANDS:
+    if addon_command.name in cli.commands:
+        raise RuntimeError(
+            f"vamscli: add-on command '{addon_command.name}' (vamscli/commands/addon) has the "
+            "name of a command that is already registered; core commands take precedence, so "
+            "rename the add-on command"
+        )
+    cli.add_command(addon_command)
+
+
+# Commands a fork adds (commands/custom/__init__.py, shipped empty). Registered after every core
+# command so a name that is already taken is refused rather than replacing the core command.
+for custom_command in CUSTOM_COMMANDS:
+    if custom_command.name in cli.commands:
+        raise RuntimeError(
+            f"vamscli: custom command '{custom_command.name}' (vamscli/commands/custom) has the "
+            "name of a command that is already registered; core commands take precedence, so "
+            "rename the custom command"
+        )
+    cli.add_command(custom_command)
 
 
 def _use_utf8_output():

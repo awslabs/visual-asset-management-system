@@ -7,8 +7,15 @@ import sys
 from ..auth.cognito import CognitoAuthenticator
 from ..utils.decorators import requires_api_access, requires_setup_and_auth, get_profile_manager_from_context
 from ..utils.api_client import APIClient
-from ..utils.json_output import output_status, output_result, output_error, output_warning, output_info
-from ..utils.exceptions import AuthenticationError, ConfigurationError, OverrideTokenError, AuthRoutesError
+from ..utils.logging import log_warning
+from ..utils.json_output import output_status, output_result, output_error, output_warning, output_info, mask_url_key
+from ..utils.exceptions import (
+    AuthenticationError, ConfigurationError, OverrideTokenError, AuthRoutesError,
+    PermissionDeniedError, TokenExpiredError,
+)
+
+# The errors call_login_profile lets through when the API refuses the token (#817).
+LOGIN_REFUSED_ERRORS = (AuthenticationError, OverrideTokenError, TokenExpiredError, PermissionDeniedError)
 
 
 def get_authenticator(config: dict) -> CognitoAuthenticator:
@@ -104,7 +111,10 @@ def auth():
               help='Read the new password from stdin instead of the command line. Combined with '
                    '--password-stdin, stdin carries two lines: current password, then new.')
 @click.option('--save-credentials', is_flag=True, help='Save credentials for automatic re-authentication')
-@click.option('--user-id', help='User ID for token override authentication')
+@click.option('--user-id',
+              help='User ID for token override authentication. With an external IDP it must be the user '
+                   'ID the API resolves from the token: the claim set as lambdaAuthorizorJWTUserIdClaim, '
+                   'else the first of cognito:username, username and sub.')
 @click.option('--token-override',
               help='Pre-generated token to use directly, for external IDP or SAML/OIDC-federated '
                    'logins (requires --user-id). Not recommended: the token is readable from the OS '
@@ -185,7 +195,7 @@ def login(ctx: click.Context, username: str, password: str, password_stdin: bool
         profile_name = profile_manager.profile_name
         error_msg = (
             f"Configuration not found for profile '{profile_name}'. "
-            f"Please run 'vamscli setup <api-gateway-url> --profile {profile_name}' first."
+            f"Please run 'vamscli --profile {profile_name} setup <api-gateway-url>' first."
         )
         output_error(ConfigurationError(error_msg), json_output, error_type="Configuration Error")
         raise click.ClickException(error_msg)
@@ -202,6 +212,13 @@ def login(ctx: click.Context, username: str, password: str, password_stdin: bool
         api_client = APIClient(config['api_gateway_url'], profile_manager)
         output_status("Checking API version...", json_output)
         version_info = api_client.check_version()
+        try:
+            profile_manager.record_api_version(version_info['api_version'])
+        except Exception as e:
+            # The stored version only feeds the minimum-version check, so login goes on; the failed
+            # profile write is logged rather than dropped.
+            log_warning(f"Could not store the API version in profile '{profile_manager.profile_name}': {e}",
+                        show_console=False)
         
         if not version_info['match']:
             warning_msg = (
@@ -212,13 +229,21 @@ def login(ctx: click.Context, username: str, password: str, password_stdin: bool
             )
             output_warning(warning_msg, json_output)
             
-            if not skip_version_check and not json_output and not click.confirm("Continue with authentication?"):
+            # A stdin credential flag means a secret is piped; the prompt would consume it as input.
+            stdin_credentials = password_stdin or new_password_stdin or token_override_stdin
+            if not skip_version_check and not json_output and not stdin_credentials \
+                    and not click.confirm("Continue with authentication?"):
                 output_info("Authentication cancelled.", json_output)
                 return
             elif skip_version_check:
                 output_info("Skipping version check confirmation (--skip-version-check enabled)", json_output)
         else:
             output_status(f"✓ Version match: {version_info['cli_version']}", json_output)
+    except click.Abort:
+        # Ctrl+C or end of input at the prompt is a "no". click.Abort is a RuntimeError, so the
+        # handler below would otherwise report it as a failed version check and sign the user in.
+        output_info("Authentication cancelled.", json_output)
+        return
     except Exception as e:
         # Version check failure shouldn't block authentication
         output_warning(f"Could not check API version: {e}", json_output)
@@ -279,8 +304,9 @@ def login(ctx: click.Context, username: str, password: str, password_stdin: bool
             try:
                 login_profile_result = api_client.call_login_profile(user_id)
                 output_status("User profile refreshed successfully.", json_output)
-            except AuthenticationError as e:
-                # If login profile fails with 401/403, credentials are already cleared
+            except LOGIN_REFUSED_ERRORS as e:
+                # The API refused the token: clear it and fail the login (#817)
+                profile_manager.delete_auth_profile()
                 output_error(e, json_output, error_type="Authentication Error")
                 raise click.ClickException(str(e))
             except Exception as e:
@@ -390,8 +416,9 @@ def login(ctx: click.Context, username: str, password: str, password_stdin: bool
             try:
                 login_profile_result = api_client.call_login_profile(username)
                 output_status("User profile refreshed successfully.", json_output)
-            except AuthenticationError as e:
-                # If login profile fails with 401/403, credentials are already cleared
+            except LOGIN_REFUSED_ERRORS as e:
+                # The API refused the token: clear it and fail the login (#817)
+                profile_manager.delete_auth_profile()
                 output_error(e, json_output, error_type="Authentication Error")
                 raise click.ClickException(str(e))
             except Exception as e:
@@ -513,7 +540,7 @@ def change_password(ctx: click.Context, username: str, old_password: str, old_pa
         profile_name = profile_manager.profile_name
         error_msg = (
             f"Configuration not found for profile '{profile_name}'. "
-            f"Please run 'vamscli setup <api-gateway-url> --profile {profile_name}' first."
+            f"Please run 'vamscli --profile {profile_name} setup <api-gateway-url>' first."
         )
         output_error(ConfigurationError(error_msg), json_output, error_type="Configuration Error")
         raise click.ClickException(error_msg)
@@ -685,7 +712,7 @@ def forgot_password(ctx: click.Context, username: str, code: str, new_password: 
         profile_name = profile_manager.profile_name
         error_msg = (
             f"Configuration not found for profile '{profile_name}'. "
-            f"Please run 'vamscli setup <api-gateway-url> --profile {profile_name}' first."
+            f"Please run 'vamscli --profile {profile_name} setup <api-gateway-url>' first."
         )
         output_error(ConfigurationError(error_msg), json_output, error_type="Configuration Error")
         raise click.ClickException(error_msg)
@@ -981,7 +1008,7 @@ def status(ctx: click.Context, json_output: bool):
             
             # Show locationServiceApiUrl (backward compatible - only if present)
             if data.get('location_service_api_url'):
-                lines.append(f"  Location Service URL: {data['location_service_api_url']}")
+                lines.append(f"  Location Service URL: {mask_url_key(data['location_service_api_url'])}")
             
             # Feature switches
             if data.get('feature_switches'):
@@ -1174,8 +1201,9 @@ def set_override(ctx: click.Context, user_id: str, token: str, token_stdin: bool
             login_profile_result = api_client.call_login_profile(user_id)
             output_status("User profile refreshed successfully.", json_output)
             validation_successful = True
-        except AuthenticationError as e:
-            # If login profile fails with 401/403, credentials are already cleared
+        except LOGIN_REFUSED_ERRORS as e:
+            # The API refused the token: clear it and fail the login (#817)
+            profile_manager.delete_auth_profile()
             output_error(e, json_output, error_type="Authentication Error")
             raise click.ClickException(str(e))
         except Exception as e:

@@ -1,26 +1,15 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""`sqsBucketSync` must not treat its OWN metadata stamp as a new file event.
+"""`sqsBucketSync` must not treat the echo of a metadata stamp copy as a new file event.
 
-`update_s3_metadata` stamps `databaseid` / `assetid` / `vams-changesource` onto an object by copying
-it onto itself. That copy is an object write, so Amazon S3 raises a second `ObjectCreated:Copy`
-notification for a file that only ever changed once, and every consumer downstream of this handler
-acted on it: the indexers re-indexed, and `asset.file.uploaded` was published a second time so a
-`fileUpload` workflow trigger fired TWICE for one written file.
-
-Two things this suite deliberately does NOT claim, both because they were measured and turned out
-false:
-
-*   **The history row does not duplicate.** The second pass makes no further copy, so it reads the
-    same `VersionId` and `put_item` overwrites the same PK+SK. The waste is a redundant `head_object`
-    and write, not a phantom file version.
-*   **A VAMS upload never produced an echo at all.** `uploadFile` stamps the same three keys itself,
-    so `update_s3_metadata` takes its "metadata already matches" branch and never copies. The echo
-    belongs to objects arriving UNSTAMPED — a direct S3 write, a folder marker, a pipeline output
-    landing on an asset path. Confirmed live on the deployment: a CLI upload of one file produced one
-    notification and one indexer publish; an `s3 cp` of the same content produced two notifications,
-    the second of which this guard withholds.
+Earlier releases stamped `databaseid` / `assetid` / `vams-changesource` onto a directly written object
+by copying it onto itself. That copy was an object write, so Amazon S3 raised a second
+`ObjectCreated:Copy` notification (`ObjectCreated:CompleteMultipartUpload` at or above boto3's 8 MiB
+multipart threshold) for a file that only ever changed once: the indexers re-indexed, and
+`asset.file.uploaded` was published a second time so a `fileUpload` workflow trigger fired TWICE for
+one written file. The handler no longer copies anything (it writes the VAMS object tags instead), but
+echoes of copies made before an upgrade may still be queued, so the guard stays and this suite pins it.
 
 The doubling is also what makes a burst dangerous. Measured on a live deployment: 27,729 notifications
 in one hour, after which 15 messages sat permanently in flight on `bucketSyncCreated--0` — received
@@ -33,7 +22,8 @@ which is what rules out a workflow-trigger loop and attributes the recursion to 
 write.
 
 The discriminator has to be exact in BOTH directions, and the negative arms below are the reason it is
-written as "an ObjectCreated:Copy performed by this function" rather than anything cheaper:
+written as "an ObjectCreated:Copy or ObjectCreated:CompleteMultipartUpload performed by this function"
+rather than anything cheaper:
 
 *   Keying on "the object's metadata already matches" would discard every VAMS upload — `uploadFile`
     stamps the same three keys at upload time, so a real upload arrives already matching.
@@ -52,11 +42,11 @@ from tests.handlers.indexing.test_sqsBucketSync_recreation_guard import _load
 _PATCHED_ATTRS = (
     "self_function_name", "asset_bucket_name", "asset_bucket_prefix",
     "get_bucket_id", "validate_asset_id", "lookup_asset", "update_asset_type",
-    "update_s3_metadata", "write_file_version_history", "s3_client",
+    "tag_version", "write_file_version_history", "s3_client",
     "publish_to_file_indexer_sns", "publish_to_orchestration_bus", "parse_event",
 )
 
-SELF_FN = "vams-core-prod5-us-west-2-sqsBucketSynccreated0846-SVn5oBrMvPby"
+SELF_FN = "vams-core-prod5-us-west-2-sqsBucketSynccreated0846-SVn5oBrMvPby"  # pragma: allowlist secret
 OTHER_FN = "vams-core-prod5-us-west-2-Api-assetFiles-QyGcpvWpt5On"
 ASSET_KEY = "myprefix/x-asset-1/model.glb"
 
@@ -97,7 +87,7 @@ def _wire(m):
     m.validate_asset_id = MagicMock(return_value=True)
     m.lookup_asset = MagicMock(return_value={"databaseId": "db1", "assetId": "x-asset-1"})
     m.update_asset_type = MagicMock(return_value=True)
-    m.update_s3_metadata = MagicMock(return_value=True)
+    m.tag_version = MagicMock(return_value=None)
     m.write_file_version_history = MagicMock()
     # head_object is called only on the history path; a MagicMock return is enough because the
     # history writer itself is mocked.
@@ -175,7 +165,7 @@ class TestEchoDoesNoWork:
         assert success is True
         assert should_index is False
         assert "metadata stamp echo" in message
-        m.update_s3_metadata.assert_not_called()
+        m.tag_version.assert_not_called()
         m.update_asset_type.assert_not_called()
         m.write_file_version_history.assert_not_called()
         # Exits before the asset lookup too, so an echo costs no DynamoDB read.
@@ -191,7 +181,7 @@ class TestEchoDoesNoWork:
 
         assert success is True
         assert should_index is True
-        m.update_s3_metadata.assert_called_once()
+        m.tag_version.assert_called_once()
         m.update_asset_type.assert_called_once()
         m.lookup_asset.assert_called_once()
 
@@ -204,7 +194,7 @@ class TestEchoDoesNoWork:
 
         assert success is True
         assert should_index is True
-        m.update_s3_metadata.assert_called_once()
+        m.tag_version.assert_called_once()
 
 
 @pytest.mark.unit
@@ -245,3 +235,68 @@ class TestOneUploadFiresEachSinkOnce:
 
         (published_records,) = m.publish_to_orchestration_bus.call_args[0]
         assert len(published_records) == 2
+
+
+LARGE_KEY = "myprefix/x-asset-1/scan.e57"
+
+
+@pytest.mark.unit
+class TestMultipartStampEcho:
+    """boto3's managed `copy()` switches to a multipart copy at 8 MiB (`TransferConfig`
+    `multipart_threshold`), so the stamp of a large object completes as `CompleteMultipartUpload` and
+    its echo arrives as `ObjectCreated:CompleteMultipartUpload`, not `ObjectCreated:Copy`. The echo must
+    be recognized under that name too, while a large write by anyone else stays real work."""
+
+    @pytest.mark.parametrize("event_name", [
+        "ObjectCreated:CompleteMultipartUpload",
+        # The same event routed through EventBridge or hand-built may carry the "s3:" prefix.
+        "s3:ObjectCreated:CompleteMultipartUpload",
+    ])
+    def test_recognizes_this_functions_own_multipart_copy(self, event_name):
+        m = _load()
+        m.self_function_name = SELF_FN
+        assert m.is_vams_metadata_stamp_echo(_record(event_name, SELF_FN, key=LARGE_KEY)) is True
+
+    @pytest.mark.parametrize("principal,why", [
+        # A direct `aws s3 cp` of a large file is itself a multipart upload by the writer's principal.
+        ("some-external-role", "a large direct write is real work"),
+        ("operator-cli-session", "a large direct write by a user session is real work"),
+        # A large file copy or move by the file-operations handlers is a genuine change at the key.
+        (OTHER_FN, "a large copy by another VAMS handler is real work"),
+        (None, "unattributable events are treated as real"),
+    ])
+    def test_does_not_recognize_a_multipart_upload_by_anyone_else(self, principal, why):
+        m = _load()
+        m.self_function_name = SELF_FN
+        record = _record("ObjectCreated:CompleteMultipartUpload", principal, key=LARGE_KEY)
+        assert m.is_vams_metadata_stamp_echo(record) is False, why
+
+    def test_multipart_echo_touches_nothing(self):
+        m = _load()
+        _wire(m)
+        success, should_index, message = m.process_s3_record(
+            _record("ObjectCreated:CompleteMultipartUpload", SELF_FN, key=LARGE_KEY))
+
+        assert success is True
+        assert should_index is False
+        assert "metadata stamp echo" in message
+        m.tag_version.assert_not_called()
+        m.update_asset_type.assert_not_called()
+        m.write_file_version_history.assert_not_called()
+        m.lookup_asset.assert_not_called()
+
+    def test_large_direct_write_then_multipart_echo_forwards_one_record(self):
+        # The large-file half of "one write fires each sink once": the writer's own multipart upload
+        # and this handler's multipart stamp arrive as two CompleteMultipartUpload records.
+        m = _load()
+        _wire(m)
+        event = {"Records": [
+            _record("ObjectCreated:CompleteMultipartUpload", "some-external-role", key=LARGE_KEY),
+            _record("ObjectCreated:CompleteMultipartUpload", SELF_FN, key=LARGE_KEY),
+        ]}
+        m.lambda_handler_created(event, MagicMock())
+
+        m.publish_to_file_indexer_sns.assert_called_once()
+        (published_records,) = m.publish_to_orchestration_bus.call_args[0]
+        assert len(published_records) == 1
+        assert published_records[0]["userIdentity"]["principalId"].endswith(":some-external-role")

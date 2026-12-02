@@ -4,9 +4,10 @@
  */
 
 import React from "react";
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import ExecuteWizard, { validateInputSelection } from "./ExecuteWizard";
+import { LAUNCH_OUTCOME_UNKNOWN_MESSAGE } from "../api/executions";
 import type { Workflow, Pipeline, Template } from "../types";
 
 // Mock the API queries
@@ -685,6 +686,61 @@ describe("ExecuteWizard", () => {
         expect(Array.from(items).map((li) => li.textContent)).toEqual(reasons);
     });
 
+    // A launch that got no reply may have started a run: the wizard says so instead of "failed".
+    it("reports a launch that got no reply as not confirmed rather than failed", async () => {
+        const onClose = jest.fn();
+        const templateWithDefault: Template = {
+            ...mockTemplate,
+            tagSchema: [
+                {
+                    tagKey: "requiredTag",
+                    type: "string",
+                    required: true,
+                    default: "defaultValue",
+                    label: "Required Tag",
+                },
+            ],
+        };
+        const { useTemplates, useTemplate } = require("../api/queries");
+        const { tagSchema: _omitUnknown, ...listRowUnknown } = templateWithDefault as any;
+        useTemplates.mockReturnValue({ data: [listRowUnknown], isLoading: false, isSuccess: true });
+        useTemplate.mockReturnValue({
+            data: templateWithDefault,
+            isLoading: false,
+            isSuccess: true,
+        });
+        mockExecuteWorkflow.mutateAsync.mockRejectedValue(
+            new Error(LAUNCH_OUTCOME_UNKNOWN_MESSAGE)
+        );
+
+        render(
+            <QueryClientProvider client={queryClient}>
+                <ExecuteWizard
+                    open={true}
+                    onClose={onClose}
+                    workflow={mockWorkflow}
+                    databaseId="db1"
+                />
+            </QueryClientProvider>
+        );
+
+        fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+        await waitFor(() => {
+            const headers = screen.getAllByRole("heading", { level: 3 });
+            expect(headers.find((h) => h.textContent?.includes("Test Pipeline"))).toBeDefined();
+        });
+        fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+        await waitFor(() => expect(screen.getByText(/Review & Launch/i)).toBeInTheDocument());
+
+        fireEvent.click(screen.getByRole("button", { name: /Launch/i }));
+
+        const alert = await screen.findByRole("alert");
+        expect(alert).toHaveTextContent("Launch not confirmed:");
+        expect(alert).toHaveTextContent(LAUNCH_OUTCOME_UNKNOWN_MESSAGE);
+        expect(alert).not.toHaveTextContent("Execution failed");
+        expect(onClose).not.toHaveBeenCalled();
+    });
+
     it("shows backend warnings on the success path instead of closing silently", async () => {
         const onClose = jest.fn();
 
@@ -786,10 +842,23 @@ describe("ExecuteWizard", () => {
             </QueryClientProvider>
         );
 
-        // The Input step already flags the unmet requirement.
+        // Nothing is flagged before the user has acted or tried to move on — the requirement is on the
+        // rail chip, not in a banner over an untouched form.
         expect(
-            screen.getByText(/requires at least one input file but none were provided/i)
+            screen.queryByText(/requires at least one input file but none were provided/i)
+        ).not.toBeInTheDocument();
+
+        // Trying to move on with the requirement unmet is what surfaces the list.
+        fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+        await waitFor(() => {
+            const headers = screen.getAllByRole("heading", { level: 3 });
+            expect(headers.find((h) => h.textContent?.includes("Test Pipeline"))).toBeDefined();
+        });
+        fireEvent.click(screen.getByRole("button", { name: /Back/i }));
+        expect(
+            await screen.findByText(/requires at least one input file but none were provided/i)
         ).toBeInTheDocument();
+        expect(screen.getByText("To continue")).toBeInTheDocument();
 
         fireEvent.click(screen.getByRole("button", { name: /Next/i }));
         await waitFor(() => {
@@ -856,6 +925,189 @@ describe("ExecuteWizard", () => {
                 expect.objectContaining({ body: expect.objectContaining({ inputFiles: [] }) })
             );
         });
+    });
+
+    // --- Readiness gating on the Inputs step -----------------------------------------------------
+
+    it("keeps the Inputs step clean on first paint and marks the rail chip instead", () => {
+        const multiWorkflow: Workflow = {
+            ...mockWorkflow,
+            systemConfig: { inputFileArity: "multi" },
+        };
+        const { useWorkflow } = require("../api/queries");
+        useWorkflow.mockReturnValue({ data: multiWorkflow, isLoading: false });
+        withSatisfiedTags();
+
+        render(
+            <QueryClientProvider client={queryClient}>
+                <ExecuteWizard open onClose={jest.fn()} workflow={multiWorkflow} databaseId="db1" />
+            </QueryClientProvider>
+        );
+
+        expect(screen.queryByText("To continue")).not.toBeInTheDocument();
+        expect(screen.queryByText(/none were provided/i)).not.toBeInTheDocument();
+        const rail = screen.getByRole("navigation", { name: "Execution steps" });
+        expect(rail).toHaveTextContent("Incomplete");
+        // No alert on the step: the only alert the wizard ever renders is the launch failure.
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it("lists what is still needed once the user changes something on the Inputs step", async () => {
+        const multiWorkflow: Workflow = {
+            ...mockWorkflow,
+            systemConfig: { inputFileArity: "multi" },
+        };
+        const { useWorkflow } = require("../api/queries");
+        useWorkflow.mockReturnValue({ data: multiWorkflow, isLoading: false });
+        withSatisfiedTags();
+
+        render(
+            <QueryClientProvider client={queryClient}>
+                <ExecuteWizard open onClose={jest.fn()} workflow={multiWorkflow} databaseId="db1" />
+            </QueryClientProvider>
+        );
+
+        // A DOM interaction on the step (adding a row) is what opens the list.
+        fireEvent.click(screen.getByRole("button", { name: "Add Input File" }));
+        const list = await screen.findByText("To continue");
+        expect(list.closest("[aria-live]")).toHaveAttribute("aria-live", "polite");
+        expect(screen.getByText("Every input row needs an asset.")).toBeInTheDocument();
+    });
+
+    it("leaves the readiness list closed when only the seeding effects have written input state", () => {
+        // The prefix seed (an effect on workflowData) and the presetAsset row (initial state) write
+        // input state without a DOM event, so neither counts as the user having touched the step —
+        // even though the seeded row is incomplete and the rail chip already says Incomplete.
+        const seeded = prefixWorkflow("/{{jobName}}/");
+        const wf: Workflow = {
+            ...seeded,
+            systemConfig: { ...seeded.systemConfig, inputFileArity: "multi" },
+        };
+        const { useWorkflow } = require("../api/queries");
+        useWorkflow.mockReturnValue({ data: wf, isLoading: false });
+
+        render(
+            <QueryClientProvider client={queryClient}>
+                <ExecuteWizard
+                    open
+                    onClose={jest.fn()}
+                    workflow={wf}
+                    databaseId="db1"
+                    presetAsset={{ databaseId: "db1", assetId: "a1" }}
+                />
+            </QueryClientProvider>
+        );
+
+        // Both seeds ran: the prefix is filled and the preset row is on the step (its Remove button).
+        expect(screen.getByLabelText("Output path prefix")).toHaveValue("/{{jobName}}/");
+        expect(screen.getByRole("button", { name: "Remove" })).toBeInTheDocument();
+        // The requirement is unmet (the row has no file) and shows on the rail chip only.
+        expect(screen.getByRole("navigation", { name: "Execution steps" })).toHaveTextContent(
+            "Incomplete"
+        );
+        expect(screen.queryByText("To continue")).not.toBeInTheDocument();
+    });
+
+    // --- Requirements strip -----------------------------------------------------------------------
+
+    it("says the requirements may narrow while a required template is unchosen", () => {
+        const { useAllPipelines, useTemplates } = require("../api/queries");
+        useAllPipelines.mockReturnValue({
+            data: [
+                {
+                    ...mockPipeline,
+                    systemConfig: { inputFileArity: "none", requireTemplate: true },
+                },
+            ],
+            isLoading: false,
+            isSuccess: true,
+        });
+        useTemplates.mockReturnValue({ data: [], isLoading: false, isSuccess: true });
+
+        render(
+            <QueryClientProvider client={queryClient}>
+                <ExecuteWizard open onClose={jest.fn()} workflow={mockWorkflow} databaseId="db1" />
+            </QueryClientProvider>
+        );
+
+        // `templateKnown` is carried into the resolution: a required template still to be chosen can
+        // narrow it, so the strip says so — exactly once.
+        expect(screen.getAllByText(/may narrow once a template is chosen/)).toHaveLength(1);
+        expect(screen.getByTestId("requirements-strip")).toHaveTextContent("No input files");
+        expect(screen.getByTestId("requirements-strip")).toHaveTextContent("Writes to an asset");
+    });
+
+    it("drops the caveat when no step requires a template", () => {
+        // Control: the default fixture's pipeline does not require one.
+        render(
+            <QueryClientProvider client={queryClient}>
+                <ExecuteWizard open onClose={jest.fn()} workflow={mockWorkflow} databaseId="db1" />
+            </QueryClientProvider>
+        );
+        expect(screen.queryByText(/may narrow once a template is chosen/)).not.toBeInTheDocument();
+        expect(screen.getByTestId("requirements-strip")).toBeInTheDocument();
+    });
+
+    // --- Rail navigation --------------------------------------------------------------------------
+
+    it("jumps back to a visited step from the rail", async () => {
+        withSatisfiedTags();
+        render(
+            <QueryClientProvider client={queryClient}>
+                <ExecuteWizard open onClose={jest.fn()} workflow={mockWorkflow} databaseId="db1" />
+            </QueryClientProvider>
+        );
+        fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+        await waitFor(() => {
+            const headers = screen.getAllByRole("heading", { level: 3 });
+            expect(headers.find((h) => h.textContent?.includes("Test Pipeline"))).toBeDefined();
+        });
+
+        const rail = screen.getByRole("navigation", { name: "Execution steps" });
+        fireEvent.click(within(rail).getByRole("button", { name: /Inputs/ }));
+        expect(await screen.findByText("Input Files")).toBeInTheDocument();
+        // The current and future rows are not buttons.
+        expect(
+            within(rail).queryByRole("button", { name: /Test Pipeline/ })
+        ).not.toBeInTheDocument();
+        expect(within(rail).queryByRole("button", { name: /Review/ })).not.toBeInTheDocument();
+    });
+
+    // --- Review blockers --------------------------------------------------------------------------
+
+    it("lists every blocker once on Review and its Edit link jumps to the step", async () => {
+        const multiWorkflow: Workflow = {
+            ...mockWorkflow,
+            systemConfig: { inputFileArity: "multi" },
+        };
+        const { useWorkflow } = require("../api/queries");
+        useWorkflow.mockReturnValue({ data: multiWorkflow, isLoading: false });
+        withSatisfiedTags();
+
+        render(
+            <QueryClientProvider client={queryClient}>
+                <ExecuteWizard open onClose={jest.fn()} workflow={multiWorkflow} databaseId="db1" />
+            </QueryClientProvider>
+        );
+        fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+        await waitFor(() => {
+            const headers = screen.getAllByRole("heading", { level: 3 });
+            expect(headers.find((h) => h.textContent?.includes("Test Pipeline"))).toBeDefined();
+        });
+        fireEvent.click(screen.getByRole("button", { name: /Next/i }));
+        await waitFor(() => expect(screen.getByText(/Review & Launch/i)).toBeInTheDocument());
+
+        const blockers = screen.getByText("Blockers").closest("[aria-live]") as HTMLElement;
+        expect(
+            within(blockers).getAllByText(/requires at least one input file but none were provided/)
+        ).toHaveLength(1);
+        expect(screen.getByRole("button", { name: /Launch/i })).toBeDisabled();
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+        fireEvent.click(within(blockers).getByRole("button", { name: "Edit Inputs" }));
+        expect(await screen.findByText("Input Files")).toBeInTheDocument();
+        // Having tried to launch, the readiness list is now open on Inputs too.
+        expect(screen.getByText("To continue")).toBeInTheDocument();
     });
 });
 
@@ -1040,6 +1292,234 @@ describe("validateInputSelection", () => {
                 oneFile
             )
         ).toEqual([]);
+    });
+
+    // #715: only the FIRST step's filters and arity are judged against the selection, mirroring
+    // executionValidation._evaluate. From the second step on, a step receives the selection plus every
+    // earlier step's output and is checked when the run reaches it.
+    describe("later steps (judged when the run reaches them)", () => {
+        const objFile = [{ databaseId: "db1", assetId: "a1", relativeFileKey: "/model.obj" }];
+        const convert = {
+            label: 'Pipeline "convert"',
+            systemConfig: { inputFileFilters: { allow: ["*.obj"] } },
+        };
+        const glbOnly = {
+            label: 'Pipeline "consume"',
+            systemConfig: { inputFileFilters: { allow: ["*.glb"] } },
+        };
+
+        it("accepts a later step that reads only an earlier step's output type", () => {
+            expect(
+                validateInputSelection({ inputFileArity: "one" }, [convert, glbOnly], objFile)
+            ).toEqual([]);
+        });
+
+        it("accepts a later step whose exclude list removes the selected type", () => {
+            const excludesObj = {
+                label: 'Pipeline "consume"',
+                systemConfig: { inputFileFilters: { exclude: ["*.obj"] } },
+            };
+            expect(
+                validateInputSelection({ inputFileArity: "one" }, [convert, excludesObj], objFile)
+            ).toEqual([]);
+        });
+
+        // The one later-step failure the selection proves: two or more selected files passing a
+        // single-file step's filters always reach it, since earlier outputs only add entries or
+        // replace one at the same path.
+        describe("a single-file later step", () => {
+            const multiConvert = {
+                label: 'Pipeline "convert"',
+                systemConfig: {
+                    inputFileArity: "multi" as const,
+                    inputFileFilters: { allow: ["*.obj"] },
+                },
+            };
+            const singleConsume = {
+                label: 'Pipeline "consume"',
+                systemConfig: {
+                    inputFileArity: "one" as const,
+                    inputFileFilters: { allow: ["*.obj", "*.glb"] },
+                },
+            };
+            const twoObjs = [
+                { databaseId: "db1", assetId: "a1", relativeFileKey: "/a.obj" },
+                { databaseId: "db1", assetId: "a1", relativeFileKey: "/b.obj" },
+            ];
+
+            it("refuses two selected files that pass its filters", () => {
+                expect(
+                    validateInputSelection(
+                        { inputFileArity: "multi" },
+                        [multiConvert, singleConsume],
+                        twoObjs
+                    )
+                ).toEqual([
+                    'Pipeline "consume" accepts a single input file, but 2 selected input files ' +
+                        "pass its input-file filters, so the selection alone already gives it " +
+                        "more files than it takes.",
+                ]);
+            });
+
+            it("refuses them after an arity-'none' first step too", () => {
+                const errors = validateInputSelection(
+                    { inputFileArity: "multi" },
+                    [
+                        { label: 'Pipeline "generate"', systemConfig: { inputFileArity: "none" } },
+                        singleConsume,
+                    ],
+                    twoObjs
+                );
+                expect(errors).toHaveLength(1);
+                expect(errors[0]).toContain('Pipeline "consume" accepts a single input file');
+            });
+
+            it("launches one selected file that passes its filters", () => {
+                // Whether the first step writes a second match is known only when the run reaches
+                // the later step, which fails the run there if it does.
+                expect(
+                    validateInputSelection(
+                        { inputFileArity: "one" },
+                        [convert, singleConsume],
+                        objFile
+                    )
+                ).toEqual([]);
+            });
+
+            it("does not count selected files its filters exclude", () => {
+                expect(
+                    validateInputSelection(
+                        { inputFileArity: "multi" },
+                        [
+                            { ...multiConvert, systemConfig: { inputFileArity: "multi" as const } },
+                            {
+                                ...singleConsume,
+                                systemConfig: { inputFileFilters: { allow: ["*.glb"] } },
+                            },
+                        ],
+                        [
+                            { databaseId: "db1", assetId: "a1", relativeFileKey: "/a.obj" },
+                            { databaseId: "db1", assetId: "a1", relativeFileKey: "/b.glb" },
+                        ]
+                    )
+                ).toEqual([]);
+            });
+
+            it("leaves a multi-file later step alone", () => {
+                expect(
+                    validateInputSelection(
+                        { inputFileArity: "multi" },
+                        [
+                            multiConvert,
+                            {
+                                ...singleConsume,
+                                systemConfig: {
+                                    ...singleConsume.systemConfig,
+                                    inputFileArity: "multi" as const,
+                                },
+                            },
+                        ],
+                        twoObjs
+                    )
+                ).toEqual([]);
+            });
+
+            it.each([
+                [
+                    "another version",
+                    {
+                        databaseId: "db1",
+                        assetId: "a1",
+                        relativeFileKey: "/a.obj",
+                        versionId: "v2",
+                    },
+                ],
+                [
+                    "the same selection twice",
+                    { databaseId: "db1", assetId: "a1", relativeFileKey: "/a.obj" },
+                ],
+            ])("counts one file selected twice once (%s)", (_spelling, second) => {
+                // The run stores one input row per database, asset and normalized key.
+                expect(
+                    validateInputSelection(
+                        { inputFileArity: "multi" },
+                        [multiConvert, singleConsume],
+                        [
+                            {
+                                databaseId: "db1",
+                                assetId: "a1",
+                                relativeFileKey: "/a.obj",
+                                versionId: "v1",
+                            },
+                            second,
+                        ]
+                    )
+                ).toEqual([]);
+            });
+
+            it("counts //a.obj and /a.obj as two files (#1977)", () => {
+                // "//a.obj" is the key with an empty segment after the asset's folder (A1//a.obj), so
+                // the run stores a row for each and the single-file step would get both.
+                expect(
+                    validateInputSelection(
+                        { inputFileArity: "multi" },
+                        [multiConvert, singleConsume],
+                        [
+                            { databaseId: "db1", assetId: "a1", relativeFileKey: "/a.obj" },
+                            { databaseId: "db1", assetId: "a1", relativeFileKey: "//a.obj" },
+                        ]
+                    )
+                ).toEqual([
+                    expect.stringContaining(
+                        "but 2 selected input files pass its input-file filters"
+                    ),
+                ]);
+            });
+        });
+
+        it("treats an arity-'none' first step as the first step", () => {
+            expect(
+                validateInputSelection(
+                    { inputFileArity: "one" },
+                    [
+                        { label: 'Pipeline "generate"', systemConfig: { inputFileArity: "none" } },
+                        glbOnly,
+                    ],
+                    objFile
+                )
+            ).toEqual([]);
+        });
+
+        it("still refuses a selection the first step's filters exclude", () => {
+            const errors = validateInputSelection(
+                { inputFileArity: "one" },
+                [glbOnly, convert],
+                objFile
+            );
+            expect(errors).toEqual([
+                'Pipeline "consume" requires input files but its input-file filters exclude all selected inputs.',
+            ]);
+        });
+
+        it("still refuses a whole-asset selection a later step's assetScope declines", () => {
+            const errors = validateInputSelection(
+                { inputFileArity: "one", assetScope: { wholeAssetAllowed: true } },
+                [
+                    convert,
+                    {
+                        label: 'Pipeline "consume"',
+                        systemConfig: {
+                            inputFileFilters: { allow: ["*.glb"] },
+                            assetScope: { wholeAssetAllowed: false },
+                        },
+                    },
+                ],
+                [{ databaseId: "db1", assetId: "a1", relativeFileKey: "/" }]
+            );
+            expect(errors).toEqual([
+                "Pipeline \"consume\" does not allow whole-asset ('/') selection.",
+            ]);
+        });
     });
 });
 

@@ -124,8 +124,9 @@ export const RevertVersionModal: React.FC<RevertVersionModalProps> = ({
                     {revertMetadata && (
                         <div style={{ marginTop: "8px" }}>
                             <strong>Note:</strong> Metadata and attributes will also be reverted to
-                            match version v{version.Version}, replacing all current metadata and
-                            {`attributes for the ${Synonyms.asset} and its files.`}
+                            match version v{version.Version} for the {Synonyms.asset} and the files
+                            this revert restores. Files that version does not hold keep their own
+                            metadata and attributes.
                         </div>
                     )}
                 </Alert>
@@ -160,7 +161,7 @@ export const RevertVersionModal: React.FC<RevertVersionModalProps> = ({
                         <Box variant="span">
                             <strong>Revert Metadata and Attributes</strong>
                             <Box variant="p" color="text-body-secondary" margin={{ top: "xxs" }}>
-                                Also restore the metadata and attributes from this version to the
+                                Also restore the metadata and attributes from this version to the{" "}
                                 {`${Synonyms.asset} and files (default: off)`}
                             </Box>
                         </Box>

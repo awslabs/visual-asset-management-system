@@ -44,10 +44,10 @@ vamscli user cognito list
 vamscli user cognito list --auto-paginate
 vamscli user cognito list --auto-paginate --max-items 5000
 vamscli user cognito list --page-size 50 --starting-token "token123"
-vamscli user cognito list --json-output | jq '.Items[] | select(.userStatus == "CONFIRMED")'
+vamscli user cognito list --json-output | jq '.users[] | select(.userStatus == "CONFIRMED")'
 ```
 
-Each entry reports `userId`, `email`, `phone` (if set), `userStatus`, `enabled`, `mfaEnabled`, and creation/modification timestamps.
+Each entry reports `userId`, `email`, `phone` (if set), `userStatus`, `enabled`, `mfaEnabled`, and creation/modification timestamps. With `--json-output` the users are listed under `users`, as the API returns them, with `NextToken` when another page exists; `--auto-paginate` adds `totalItems`, `pageCount` and `autoPaginated`.
 
 ---
 
@@ -121,14 +121,14 @@ vamscli user cognito delete -u user@example.com --confirm --json-output
 ```
 
 :::danger[Permanent Deletion]
-This action is permanent and cannot be undone. All user data and sessions are removed. The `--confirm` flag is required, and in interactive (non-JSON) mode an additional confirmation prompt appears before deletion proceeds.
+This action is permanent and cannot be undone. All user data and sessions are removed. The `--confirm` flag is required. When the command runs in an interactive terminal without `--json-output`, an additional confirmation prompt appears before deletion proceeds; in a script, pipe or CI job, or with `--json-output`, `--confirm` alone proceeds.
 :::
 
 ---
 
 ## user cognito reset-password
 
-Reset a user's password. Amazon Cognito emails the user a reset code, or — for an account that has never completed a first sign-in — a new invitation carrying a fresh temporary password. Nothing is returned in the response, so the new credential cannot be read from the command output. The user must change their password on their next login.
+Reset a user's password. Amazon Cognito emails the user a new temporary password in the registration (invitation) message, whether or not the account has completed a first sign-in. Nothing is returned in the response, so the new credential cannot be read from the command output. The user must change their password on their next login.
 
 ```bash
 vamscli user cognito reset-password -u <USER_ID> --confirm [OPTIONS]
@@ -157,8 +157,12 @@ API keys provide an alternative authentication method for VAMS, enabling program
 
 The `api-key` commands manage keys for any user and require API-level access to the key management endpoints. The [`api-key user` sub-commands](#api-key-user-list) let any user manage their own keys without administrative access.
 
+:::note[Keys cannot create or extend keys]
+A profile signed in with an API key cannot run `api-key create`, `api-key user create`, or `api-key update` / `api-key user update` with `--expires-at`. The API answers `403` and the CLI reports `Permission Denied: Access forbidden. API keys cannot be created with an API key. ...` or `Permission Denied: Access forbidden. An API key's expiration cannot be changed with an API key. ...`. Run those commands from a profile signed in through your identity provider: `vamscli auth login -u <user>` on an Amazon Cognito deployment, or `vamscli auth login --user-id <user> --token-override-stdin` with a token from the external OAuth identity provider. `list`, `get`, `delete`, and `update` with only `--description` or `--is-active` work with a key.
+:::
+
 :::warning[API Key Security]
-The plaintext API key value is displayed only once, at creation time, and cannot be retrieved afterwards. Store it securely immediately. Only a SHA-256 hash of the key is retained in Amazon DynamoDB (encrypted at rest with AWS KMS). Expired keys are rejected at the authorizer level, and deleting a key revokes its access immediately.
+The plaintext API key value is displayed only once, at creation time, and cannot be retrieved afterwards. Store it securely immediately. Only a SHA-256 hash of the key is retained in Amazon DynamoDB (encrypted at rest with AWS KMS). Expired keys are rejected at the authorizer level. A deleted or deactivated key loses access shortly afterward: VAMS briefly caches API key authorization, so the key can keep working for up to about 45 seconds (see [Deleting an API key](../../user-guide/api-keys.md#deleting-an-api-key)).
 :::
 
 ---
@@ -264,7 +268,7 @@ vamscli api-key update --api-key-id UUID --expires-at ""
 
 ## api-key delete
 
-Permanently delete an API key. This immediately revokes access for anyone using the key.
+Permanently delete an API key. Anyone using the key loses access shortly afterward: VAMS briefly caches API key authorization, so a deleted key can keep working for up to about 45 seconds.
 
 ```bash
 vamscli api-key delete --api-key-id <UUID> [OPTIONS]
@@ -388,7 +392,7 @@ vamscli api-key user update --api-key-id UUID --is-active false
 
 ## api-key user delete
 
-Delete one of your own API keys. This immediately revokes access.
+Delete one of your own API keys. The key loses access shortly afterward: VAMS briefly caches API key authorization, so a deleted key can keep working for up to about 45 seconds.
 
 ```bash
 vamscli api-key user delete --api-key-id <UUID> [OPTIONS]
@@ -438,6 +442,8 @@ vamscli api-key create --name "GitHub Actions" --user-id ci-bot@example.com --de
 ```
 
 ### API key rotation
+
+Run rotation from a profile signed in through your identity provider, not with the key being rotated: a key cannot create its successor (see [Keys cannot create or extend keys](#api-key-management)).
 
 ```bash
 # Create a new key with the same user ID

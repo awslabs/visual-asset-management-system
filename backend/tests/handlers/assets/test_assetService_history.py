@@ -55,6 +55,11 @@ def _load():
 
     files_stub = types.ModuleType("handlers.assets.assetFiles")
     files_stub.delete_s3_prefix_all_versions = MagicMock()
+    files_stub.S3PrefixDeleteIncomplete = type("S3PrefixDeleteIncomplete", (Exception,), {})
+    files_stub.delete_files_metadata = MagicMock()
+    files_stub.delete_auxiliary_files_of_keys = MagicMock()
+    files_stub.delete_file_version_records = MagicMock()
+    files_stub.record_invocation_context = MagicMock()
     files_stub.aux_bucket_asset_file_base = (
         lambda db, key: f"{(db or '').strip('/')}/{(key or '').strip('/')}/"
     )
@@ -113,6 +118,8 @@ class TestAssetServiceHistoryHooks:
     def _prepare(self, m, asset):
         m.asset_table = MagicMock()
         m.asset_table.get_item.return_value = {"Item": dict(asset)}
+        m.db_table = MagicMock()
+        m.db_table.get_item.return_value = {"Item": {"databaseId": "db1"}}
         m.write_asset_history_record = MagicMock()
         m.send_subscription_email = MagicMock()
         m.get_asset_bucket_details = MagicMock(return_value={"bucketName": "bucket"})

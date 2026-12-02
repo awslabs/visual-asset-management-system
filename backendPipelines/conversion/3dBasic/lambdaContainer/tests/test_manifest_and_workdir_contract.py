@@ -27,6 +27,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from inprocess_worker import in_process_worker  # noqa: E402
+
 _LAMBDA_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _LAMBDA_DIR not in sys.path:
     sys.path.insert(0, _LAMBDA_DIR)
@@ -132,11 +135,11 @@ class TestManifestReadFailsLoudly:
         # normal path.
         mod = _load()
         with patch.object(mod, "s3_client", _s3_returning(_MANIFEST_PAYLOAD)):
-            input_path, output_path, relative_subdir = mod.resolve_inputs_from_manifest(
+            input_path, output_path, relative_subdir, _ = mod.resolve_inputs_from_manifest(
                 {"inputManifestS3Location": _MANIFEST_LOCATION})
         assert input_path == "s3://abkt/xd130a6d6/parts/housing/model.obj"
         assert output_path == _OUTPUT_PATH
-        assert relative_subdir == "parts/housing"
+        assert relative_subdir == "parts/housing/"
 
 
 class _Conversion:
@@ -161,7 +164,7 @@ class _Conversion:
 def _run_conversion(mod, conversion, input_key="xd130a6d6/parts/housing/model.obj",
                     output_filetype=".glb", relative_subdir="parts/housing", load_error=None,
                     companion_names=(), export_writes_nothing=False):
-    def _download(bucket, key, path):
+    def _download(bucket, key, path, **kwargs):
         # In-band: the working directory has to EXIST while the run is using it. Against a
         # hardcoded '/tmp' this is whatever the platform happens to have, not a directory the run
         # created for itself.
@@ -194,18 +197,27 @@ def _run_conversion(mod, conversion, input_key="xd130a6d6/parts/housing/model.ob
                     handle.write("companion")
 
         trimesh_stub.load.return_value.export = MagicMock(side_effect=_export)
+        # One triangle: the handler refuses to export a model with no geometry (check_exportable).
+        trimesh_stub.load.return_value.vertices = [[0, 0, 0], [1, 0, 0], [0, 1, 0]]
+        trimesh_stub.load.return_value.faces = [[0, 1, 2]]
 
     with patch.object(mod, "download", MagicMock(side_effect=_download)), \
             patch.object(mod, "uploadV2", MagicMock(side_effect=_upload)), \
-            patch.object(mod, "trimesh", trimesh_stub):
+            patch.object(mod, "run_worker", in_process_worker(trimesh_stub)):
         return mod.convert_input_output(
             f"s3://{_ASSET_BUCKET}/{input_key}", _OUTPUT_PATH, output_filetype, relative_subdir)
 
 
 def _work_root(input_file_path):
     """The per-invocation working directory, given the path the input was downloaded to. The input
-    and the export live in sibling subdirectories of it."""
-    return os.path.dirname(os.path.dirname(input_file_path))
+    is staged at its asset-relative path under the working directory's ``input`` folder, which is a
+    sibling of the export folder."""
+    path = os.path.dirname(input_file_path)
+    while os.path.basename(path) != "input":
+        parent = os.path.dirname(path)
+        assert parent != path, input_file_path
+        path = parent
+    return os.path.dirname(path)
 
 
 @pytest.mark.unit
@@ -241,10 +253,10 @@ class TestWorkingDirectoryIsRemoved:
 
 @pytest.mark.unit
 class TestFormatsWithoutALoaderAreRejected:
-    """`.dae` needs pycollada and `.xaml` / `.3dxml` need lxml and networkx, none of which
-    poetry.lock resolves for this container; trimesh has no `.xaml` / `.3dxml` exporter at all."""
+    """`.xaml` and `.3dxml` have no loader here (trimesh has no exporter for them at all); `.dae` and
+    `.3mf` are accepted since pycollada, lxml and networkx are installed."""
 
-    UNAVAILABLE = [".dae", ".xaml", ".3dxml"]
+    UNAVAILABLE = [".xaml", ".3dxml"]
 
     @pytest.mark.parametrize("extension", UNAVAILABLE)
     def test_it_is_rejected_as_an_input_before_anything_is_downloaded(self, extension):
@@ -270,8 +282,9 @@ class TestFormatsWithoutALoaderAreRejected:
         # A positive control for the rejections above: the narrowed sets have not closed the pipeline
         # to the formats it can actually convert.
         mod = _load()
-        assert len(mod.SUPPORTED_INPUT_FORMATS) == 6, mod.SUPPORTED_INPUT_FORMATS
-        for extension in sorted(mod.SUPPORTED_INPUT_FORMATS):
+        assert len(mod.SUPPORTED_INPUT_FORMATS) == 16, mod.SUPPORTED_INPUT_FORMATS
+        # STEP is refused unless the image was built with it (test_3dbasic_step_input.py).
+        for extension in sorted(mod.SUPPORTED_INPUT_FORMATS - mod.STEP_INPUT_FORMATS):
             conversion = _Conversion()
             _run_conversion(mod, conversion, input_key=f"xid/model{extension}",
                             output_filetype=".glb", relative_subdir="")
@@ -284,10 +297,11 @@ class TestAFormatItLoadsButCannotWriteIsInputOnly:
     a PointCloud only and raises even for one -- so nothing this pipeline loads can be written as
     `.xyz`, while `.xyz` itself remains a working input. The two sets are what keep those apart."""
 
-    def test_the_output_set_is_the_input_set_minus_xyz(self):
+    def test_the_output_set_is_the_input_set_minus_xyz_and_the_generic_usd_extension(self):
         mod = _load()
-        assert len(mod.SUPPORTED_OUTPUT_FORMATS) == 5, mod.SUPPORTED_OUTPUT_FORMATS
-        assert mod.SUPPORTED_INPUT_FORMATS - mod.SUPPORTED_OUTPUT_FORMATS == {".xyz"}
+        assert len(mod.SUPPORTED_OUTPUT_FORMATS) == 11, mod.SUPPORTED_OUTPUT_FORMATS
+        # `.usd` is an input only: the USD outputs name their encoding (.usdc, .usda, .usdz).
+        assert mod.SUPPORTED_INPUT_FORMATS - mod.SUPPORTED_OUTPUT_FORMATS == {".xyz", ".usd", ".fbx", ".step", ".stp"}
 
     def test_xyz_is_rejected_as_an_output_before_anything_is_downloaded(self):
         mod = _load()
@@ -396,7 +410,10 @@ class TestEveryFileTheExportProducedIsUploaded:
                         companion_names=_GLTF_COMPANIONS)
         assert conversion.input_paths, "the run never downloaded an input file"
         input_name = os.path.basename(conversion.input_paths[-1])
-        assert input_name == "input.obj", input_name
+        # The input keeps its own name and its subdirectory within the asset, so the files it
+        # references resolve beside it (#507).
+        assert conversion.input_paths[-1].endswith("/input/parts/housing/model.obj"), \
+            conversion.input_paths[-1]
         assert not any(key.endswith(f"/{input_name}") for key in conversion.uploaded_keys), \
             conversion.uploaded_keys
         assert len(conversion.uploaded_keys) == 3, conversion.uploaded_keys

@@ -5,7 +5,6 @@
 
 import * as cloudfront from "aws-cdk-lib/aws-cloudfront";
 import * as cloudfrontOrigins from "aws-cdk-lib/aws-cloudfront-origins";
-import * as s3deployment from "aws-cdk-lib/aws-s3-deployment";
 import * as cdk from "aws-cdk-lib";
 import { Duration } from "aws-cdk-lib";
 import { Construct } from "constructs";
@@ -18,37 +17,7 @@ import { generateUniqueNameHash } from "../../../helper/security";
 import * as route53 from "aws-cdk-lib/aws-route53";
 import * as route53targets from "aws-cdk-lib/aws-route53-targets";
 import * as acm from "aws-cdk-lib/aws-certificatemanager";
-
-// The /tmp budget of the CDK BucketDeployment Lambda that uploads the built web bundle. That
-// function downloads the bundle archive into /tmp and expands it there, holding the archive and the
-// extracted tree at once — roughly twice the size of web/dist, which is ~255 MB (about half of it
-// viewer plugins) and so already near the 512 MiB Lambda default. 4 GiB carries several times the
-// current bundle and needs raising only once web/dist grows past ~2 GB (10 GiB is the Lambda
-// maximum); ephemeral storage is billed per GB-second of the function's own runtime, so one upload
-// per deployment costs a fraction of a cent. The ALB path deploys the same bundle — keep this equal
-// to the constant in alb-s3-website-albDeploy-construct.ts.
-const WEB_DEPLOYMENT_EPHEMERAL_STORAGE = cdk.Size.gibibytes(4);
-
-// Content-Type for the bundle's `.mjs` files, which the main deployment cannot set.
-//
-// `BucketDeployment` applies `contentType` to EVERY object in that deployment, so the extension can
-// only be handled by a deployment of its own. Left to the default, the uploader derives the type
-// from the extension using Python's `mimetypes`, which has no `.mjs` entry and falls back to
-// `text/plain`. Browsers enforce strict MIME checking on module scripts and the bucket also sends
-// `X-Content-Type-Options: nosniff`, so such a file is refused with "Failed to load module script"
-// however valid its contents. That took out the PDF viewer, whose pdf.js worker is emitted as
-// `pdf.worker.min-<hash>.mjs`: it fell back to a fake worker and then failed the document load.
-//
-// The mis-typed object is only visible when the key is NEW. `aws s3 sync` compares size and time, so
-// the viewer plugins' stable `.mjs` paths kept the correct type from an earlier upload while the
-// content-hashed worker — a fresh key on every build — got the wrong one. A bucket can therefore hold
-// both, which makes this look viewer-specific when it is not.
-//
-// `text/javascript` matches the objects already stored correctly and is the type the HTML spec now
-// prescribes for JavaScript. This applies to the ALB path too: there the ALB forwards to an S3 VPC
-// endpoint, so the object's stored Content-Type is what reaches the browser either way — keep this
-// equal to the constant in alb-s3-website-albDeploy-construct.ts.
-const ES_MODULE_CONTENT_TYPE = "text/javascript";
+import { deployWebAppBundle } from "../../../helper/webAppDeployment";
 
 export interface CloudFrontS3WebSiteConstructProps extends cdk.StackProps {
     /**
@@ -189,6 +158,9 @@ export class CloudFrontS3WebSiteConstruct extends Construct {
         // Configure custom domain if enabled
         let certificate: acm.ICertificate | undefined;
         let domainNames: string[] | undefined;
+        // The viewer TLS floor applies only with a custom certificate. The default *.cloudfront.net
+        // certificate uses the policy CloudFront sets for it, so the property is left unset there.
+        let minimumProtocolVersion: cloudfront.SecurityPolicyProtocol | undefined;
 
         if (props.config.app.useCloudFront.customDomain.enabled) {
             // Import ACM certificate (must be in us-east-1 for CloudFront)
@@ -200,6 +172,7 @@ export class CloudFrontS3WebSiteConstruct extends Construct {
 
             // Set custom domain name
             domainNames = [props.config.app.useCloudFront.customDomain.domainHost];
+            minimumProtocolVersion = cloudfront.SecurityPolicyProtocol.TLS_V1_2_2021; // Required by security
         }
 
         const cloudFrontDistribution = new cloudfront.Distribution(this, "WebAppDistribution", {
@@ -216,24 +189,21 @@ export class CloudFrontS3WebSiteConstruct extends Construct {
                             props.webAppBucket
                         ),
                 }),
+                // Gzip and Brotli add the normalized Accept-Encoding to the cache key, which `compress`
+                // needs before CloudFront compresses anything. The web bundle is static public content
+                // and reflects no request input, so compressing it exposes nothing.
                 cachePolicy: new cloudfront.CachePolicy(this, "CachePolicy", {
                     defaultTtl: cdk.Duration.hours(1),
+                    enableAcceptEncodingGzip: true,
+                    enableAcceptEncodingBrotli: true,
                 }),
                 allowedMethods: cloudfront.AllowedMethods.ALLOW_GET_HEAD_OPTIONS,
                 viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
             },
 
-            errorResponses: [
-                {
-                    httpStatus: 404,
-                    ttl: cdk.Duration.hours(0),
-                    responseHttpStatus: 200,
-                    responsePagePath: "/index.html",
-                },
-            ],
             defaultRootObject: "index.html",
             webAclId: props.webAcl != "" ? props.webAcl : undefined,
-            minimumProtocolVersion: cloudfront.SecurityPolicyProtocol.TLS_V1_2_2021, // Required by security
+            minimumProtocolVersion: minimumProtocolVersion,
             enableLogging: true,
             logBucket: props.webAppAccessLogsBucket,
             logFilePrefix: "cloudfront-access-logs/",
@@ -254,33 +224,12 @@ export class CloudFrontS3WebSiteConstruct extends Construct {
             ""
         );
 
-        // ES module workers, uploaded on their own so their Content-Type can be declared. See
-        // ES_MODULE_CONTENT_TYPE for why this cannot be folded into the main deployment.
-        const esModuleDeployment = new s3deployment.BucketDeployment(this, "DeployEsModules", {
-            sources: [s3deployment.Source.asset(props.webSiteBuildPath)],
-            destinationBucket: props.webAppBucket,
-            contentType: ES_MODULE_CONTENT_TYPE,
-            exclude: ["*"],
-            include: ["*.mjs"],
-            prune: false,
-            memoryLimit: Config.LAMBDA_MEMORY_SIZE,
-            ephemeralStorageSize: WEB_DEPLOYMENT_EPHEMERAL_STORAGE,
+        // Uploads the bundle and, once every object is in place, invalidates `/*` on this distribution.
+        deployWebAppBundle(this, {
+            webSiteBuildPath: props.webSiteBuildPath,
+            webAppBucket: props.webAppBucket,
+            distribution: cloudFrontDistribution,
         });
-
-        const mainDeployment = new s3deployment.BucketDeployment(this, "DeployWithInvalidation", {
-            sources: [s3deployment.Source.asset(props.webSiteBuildPath)],
-            destinationBucket: props.webAppBucket,
-            distribution: cloudFrontDistribution, // this assignment, on redeploy, will automatically invalidate the cloudfront cache
-            distributionPaths: ["/*"],
-            memoryLimit: Config.LAMBDA_MEMORY_SIZE,
-            ephemeralStorageSize: WEB_DEPLOYMENT_EPHEMERAL_STORAGE,
-            exclude: ["*.mjs"],
-        });
-
-        // Ordered so the ES modules are in place before this deployment invalidates `/*`; otherwise a
-        // stable `.mjs` path (the viewer plugins ship several) could be uploaded after the
-        // invalidation and stay cached at its previous version.
-        mainDeployment.node.addDependency(esModuleDeployment);
 
         // Optional: Add Route53 alias if custom domain is enabled and hosted zone ID is provided
         if (
@@ -314,7 +263,7 @@ export class CloudFrontS3WebSiteConstruct extends Construct {
             [
                 {
                     id: "AwsSolutions-CFR4",
-                    reason: "Custom domain support is now available through configuration. When custom domain is disabled, CloudFront uses the default certificate. When enabled, customers must provide their own ACM certificate in us-east-1.",
+                    reason: "With the default *.cloudfront.net certificate, CloudFront fixes the viewer security policy at TLSv1 (TLS 1.0 and later) for every path, /api/* included, and no distribution setting can raise it. A custom domain (app.useCloudFront.customDomain, with an ACM certificate in us-east-1) gets TLSv1.2_2021. See documentation/docusaurus-site/docs/architecture/security.md#amazon-cloudfront-viewer-tls.",
                 },
             ],
             true
@@ -353,43 +302,75 @@ export class CloudFrontS3WebSiteConstruct extends Construct {
 }
 
 /**
- * Adds a proxy route from CloudFront /api to the api gateway url
+ * Adds the proxy routes from CloudFront `/api/*` to the API Gateway REST API.
  *
- * Deploys Api gateway (proxied through a CloudFront distribution at route `/api` if deploying through cloudfront)
+ * The anonymous bootstrap routes are registered under the stage's own `/api/` prefix, so each of
+ * those exact paths is forwarded with the stage as the origin path (`<cf>/api/version` reaches stage
+ * route `/api/version`). Every other `/api/*` path is forwarded without an origin path, so
+ * `<cf>/api/{route}` reaches stage `api`, route `/{route}` — the same URL shape as the execute-api
+ * invoke URL. The exact behaviors come first because CloudFront matches behaviors in order.
  *
- * Any Api's attached to the gateway should be located at `/api/*` so that requests are correctly proxied.
- * Make sure Api's return the header `"Cache-Control" = "no-cache, no-store"` or CloudFront will cache responses
+ * The catch-all uses the managed CachingDisabled and AllViewerExceptHostHeader policies: every
+ * header, cookie and query string except Host reaches the API, and nothing is cached. Managed policies
+ * do not count against the account's custom cache policy quota.
  *
+ * Make sure APIs return the header `"Cache-Control" = "no-cache, no-store"` or CloudFront will cache
+ * the bootstrap responses.
+ *
+ * `originCustomHeaders` (CloudFront deployments with an origin verification secret) is added to both
+ * origins. CloudFront sets an origin custom header on every request it forwards, replacing a viewer
+ * header of the same name; origin custom headers are not a CloudFront policy and use no policy quota.
  */
 export function addBehaviorToCloudFrontDistribution(
     scope: Construct,
     cloudFrontDistribution: cloudfront.Distribution,
     apiUrl: string,
-    apiStageName: string
+    apiStageName: string,
+    apiGatewayTimeoutSeconds: number,
+    originCustomHeaders?: Record<string, string>
 ) {
-    // Add general behavior for all other /api/* routes (excluding /api/amplify-config)
+    const stagePrefixedOrigin = new cloudfrontOrigins.HttpOrigin(apiUrl, {
+        originSslProtocols: [cloudfront.OriginSslPolicy.TLS_V1_2],
+        protocolPolicy: cloudfront.OriginProtocolPolicy.HTTPS_ONLY,
+        originPath: `/${apiStageName}`,
+        customHeaders: originCustomHeaders,
+    });
+    const stagePrefixedCachePolicy = new cloudfront.CachePolicy(scope, "ApiCachePolicy", {
+        // required or CloudFront will strip the Authorization token from the request.
+        // must be in the cache policy
+        headerBehavior: cloudfront.CacheHeaderBehavior.allowList("Authorization"),
+        enableAcceptEncodingGzip: true,
+    });
+    const stagePrefixedOriginRequestPolicy = new cloudfront.OriginRequestPolicy(
+        scope,
+        "ApiOriginRequestPolicy",
+        {
+            // required or CloudFront will strip all query strings off the request
+            queryStringBehavior: cloudfront.OriginRequestQueryStringBehavior.all(),
+        }
+    );
+    for (const routePath of Config.API_STAGE_PREFIXED_ROUTE_PATHS) {
+        cloudFrontDistribution.addBehavior(routePath, stagePrefixedOrigin, {
+            cachePolicy: stagePrefixedCachePolicy,
+            originRequestPolicy: stagePrefixedOriginRequestPolicy,
+            allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
+            viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+        });
+    }
+
+    // The origin response timeout is one second above the integration timeout, so the REST API answers a
+    // timed-out integration before CloudFront does, capped at 60 seconds (CloudFront's default quota).
     cloudFrontDistribution.addBehavior(
         "/api/*",
         new cloudfrontOrigins.HttpOrigin(apiUrl, {
             originSslProtocols: [cloudfront.OriginSslPolicy.TLS_V1_2],
             protocolPolicy: cloudfront.OriginProtocolPolicy.HTTPS_ONLY,
-            originPath: `/${apiStageName}`,
+            readTimeout: Duration.seconds(Math.min(apiGatewayTimeoutSeconds + 1, 60)),
+            customHeaders: originCustomHeaders,
         }),
         {
-            cachePolicy: new cloudfront.CachePolicy(scope, "ApiCachePolicy", {
-                // required or CloudFront will strip the Authorization token from the request.
-                // must be in the cache policy
-                headerBehavior: cloudfront.CacheHeaderBehavior.allowList("Authorization"),
-                enableAcceptEncodingGzip: true,
-            }),
-            originRequestPolicy: new cloudfront.OriginRequestPolicy(
-                scope,
-                "ApiOriginRequestPolicy",
-                {
-                    // required or CloudFront will strip all query strings off the request
-                    queryStringBehavior: cloudfront.OriginRequestQueryStringBehavior.all(),
-                }
-            ),
+            cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
+            originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
             allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
             viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
         }

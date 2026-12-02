@@ -1,6 +1,7 @@
 # Copyright 2023 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+import collections
 import json
 import os
 import shutil
@@ -8,6 +9,7 @@ import sys
 import subprocess
 import boto3
 from vams_utils import manifest_io
+from vams_utils.aws import s3 as vams_s3
 from botocore.config import Config
 
 # Adaptive retry with client-side rate limiting, per backendPipelines/CLAUDE.md. A pipeline lambda
@@ -107,6 +109,37 @@ def stage_baked_models(model_path: str, baked_dir: str = BAKED_MODEL_DIR) -> lis
     return staged
 
 
+# Where this launch sequence and `main.py` put the job's input, models and outputs. The job definition
+# mounts a volume of the job's own here (`enableWorkspaceVolume` in `batch-gpu-pipeline.ts`), so a
+# job never starts with another job's files.
+WORK_FOLDER = '/tmp'
+
+
+def remove_job_files(work_folder: str, entries_at_start) -> list:
+    """Delete what the job added to its work folder, by top-level name; the names removed.
+
+    The ECS agent deletes the job's volume only once it cleans up the stopped job, by default three
+    hours later, so a job that leaves its inputs and outputs behind takes that disk from the next job
+    on the instance. Only entries absent when the job started are removed, so nothing the job did not
+    create is touched.
+    """
+    # shortcut: a job stopped by a timeout, a cancel or the out-of-memory killer never gets here, so
+    # its folder waits for the ECS agent's cleanup; shorten ECS_ENGINE_TASK_CLEANUP_WAIT_DURATION on
+    # the instances if back-to-back large captures ever run out of disk after such a stop.
+    removed = []
+    for name in sorted(set(os.listdir(work_folder)) - set(entries_at_start)):
+        path = os.path.join(work_folder, name)
+        try:
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path)
+            else:
+                os.remove(path)
+            removed.append(name)
+        except OSError as error:
+            print(f"Could not remove {path} from the work folder: {error}")
+    return removed
+
+
 METADATA_SCHEMA_VERSION_GROUPED = 2
 
 
@@ -143,8 +176,8 @@ def resolve_asset_metadata(metadata_obj: dict) -> dict:
 
 # Ceilings on what a single input archive may extract to. The Batch instance this container runs on has
 # one 200 GiB gp3 root volume, and the container's `/tmp` — where `main.py` unpacks every archive — is a
-# bind mount of a directory on that volume, shared with the operating system, the container image, the
-# models and the run's own outputs. The byte ceiling is therefore the volume itself: an archive that
+# volume of the job's own on that root volume, which it shares with the operating system, the container
+# image and the run's own outputs. The byte ceiling is therefore the volume itself: an archive that
 # expands past it cannot fit whatever this code does, so the ceiling refuses no input that could have
 # finished, while a ceiling above the volume would bound nothing. Splat and photogrammetry inputs are
 # image sets and videos in the tens to hundreds of gigabytes and are admitted up to what the volume
@@ -297,15 +330,89 @@ def extract_within_limits(archive, extractall, *args, **kwargs):
 FAILURE_CAUSE_MAX_LENGTH = 256
 
 
-def failure_cause(error) -> str:
+def failure_cause(error, gpu_out_of_memory=False) -> str:
     """The `SendTaskFailure` cause for a failed `main.py` run, within the length the peer pipelines use.
 
     Carries the exit status rather than the launched command: the command is the launcher source, which
-    would fill the whole cause and leave the status out of it.
+    would fill the whole cause and leave the status out of it. A run whose output reported a GPU
+    out-of-memory error says so, with the model and Gaussian cap it ran with. It names no stage:
+    reconstruction, background removal and object erasure also run on the GPU before training does.
     """
-    cause = ("Pipeline execution failed with exit status "
-             f"{getattr(error, 'returncode', 'unknown')}")
+    status = getattr(error, 'returncode', 'unknown')
+    if gpu_out_of_memory:
+        cause = (f"The GPU ran out of memory (exit status {status}, model "
+                 f"{os.environ.get('MODEL', 'splatfacto')}, NUM_GAUSSIANS "
+                 f"{os.environ.get('NUM_GAUSSIANS', 'unset')}). Lower NUM_GAUSSIANS (splatfacto-mcmc), "
+                 f"use fewer or smaller images, or a GPU with more memory.")
+    else:
+        cause = f"Pipeline execution failed with exit status {status}"
     return cause[:FAILURE_CAUSE_MAX_LENGTH]
+
+
+# What PyTorch and CUDA print when a GPU allocation fails. Every GPU stage runs under `main.py`, so its
+# output reaches this process through `_run_streaming`.
+GPU_OUT_OF_MEMORY_MARKERS = ("CUDA out of memory", "torch.OutOfMemoryError", "CUDA error: out of memory")
+
+# Enough lines to carry a Python traceback plus the output that preceded it. Bounded because a job that
+# prints a progress line per step would otherwise grow this process's memory for the whole run, and the
+# failure message needs the END of the output, not all of it.
+_TAIL_LINES = 80
+# A single line can be arbitrarily long (a full command echo, a serialized tensor shape), so the line
+# bound above is only a real memory bound with a per-line one beside it.
+_TAIL_LINE_CHARS = 2000
+
+
+def _run_streaming(cmd, env=None, cwd=None, tail_lines=_TAIL_LINES):
+    """Run `cmd`, streaming its output onward while keeping a bounded copy of the tail.
+
+    Returns `(returncode, tail_text, gpu_out_of_memory)`.
+
+    The helper the NVIDIA inference containers carry (`backendPipelines/CLAUDE.md`, "Capturing a Child
+    Process's Output"), with one addition: `gpu_out_of_memory` is True when any line of the output
+    carried one of GPU_OUT_OF_MEMORY_MARKERS. Every line is checked, because the error can be followed
+    by more output than the tail holds.
+
+    One pipe, drained incrementally as the child writes, which keeps the live log and still leaves this
+    process holding the tail. Reading before waiting is what keeps a full pipe buffer from blocking the
+    child. stderr is merged into stdout because with two pipes and a single reader the unread pipe is
+    exactly the one that fills.
+    """
+    tail = collections.deque(maxlen=tail_lines)
+    gpu_out_of_memory = False
+    proc = subprocess.Popen(  # nosemgrep: dangerous-subprocess-use-audit
+        cmd, env=env, cwd=cwd,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    )  # nosemgrep: dangerous-subprocess-use-audit
+    try:
+        for raw in iter(lambda: proc.stdout.readline(), b""):
+            # errors="replace": container output can carry non-UTF-8 bytes, and a decode error must not
+            # abort a run whose real work already succeeded.
+            line = raw.decode("utf-8", "replace").rstrip("\r\n")
+            # Forwarded to this process's stdout so CloudWatch still receives the child's output.
+            print(line, flush=True)
+            if line.strip():
+                tail.append(line[:_TAIL_LINE_CHARS])
+            if not gpu_out_of_memory and any(marker in line for marker in GPU_OUT_OF_MEMORY_MARKERS):
+                gpu_out_of_memory = True
+    finally:
+        if proc.stdout:
+            proc.stdout.close()
+        proc.wait()
+    return proc.returncode, "\n".join(tail), gpu_out_of_memory
+
+
+def gaussian_cap_cause(value):
+    """Why a NUM_GAUSSIANS setting cannot cap training, or None when it can or is not set.
+
+    `main.py` reads the value with `int()` only when training starts, after camera reconstruction, so a
+    value it cannot read is refused before the run starts instead.
+    """
+    if value is None:
+        return None
+    text = str(value).strip()
+    if text.isascii() and text.isdigit() and int(text) > 0:
+        return None
+    return f"NUM_GAUSSIANS must be a positive whole number of Gaussians, not {text[:40]!r}"
 
 
 # `main.py` extracts the input archive through `zipfile.ZipFile.extractall`, at more than one site and
@@ -316,8 +423,50 @@ def failure_cause(error) -> str:
 # `python main.py` — it sets `sys.argv[0]` and `__file__` to the script and puts its directory first on
 # `sys.path`, which is what `main.py` resolves `config.json` and its sibling modules against. The entry
 # module loads under its own name, so `main()` does not re-run.
+# The definition's bucket name -> Region map, handed to main.py's process through its environment
+# (the launcher runs it in a fresh interpreter, so the registration here does not carry over).
+BUCKET_REGIONS_ENV = 'VAMS_BUCKET_REGIONS'
+# The input object and the version the run reads it at ({"bucket", "key", "versionId"}), handed to
+# main.py's process the same way.
+INPUT_VERSION_ENV = 'VAMS_INPUT_VERSION'
+
+
+def install_region_routing_s3_clients(bucket_regions_json: str, input_version_json: str = '') -> dict:
+    """Route the upstream `main.py`'s bare `boto3.client('s3')` through vams_utils' per-bucket clients.
+
+    `main.py` downloads S3_INPUT and uploads to S3_OUTPUT with `boto3.client('s3')` -- a client for
+    the job's own Region. Either bucket may be in another Region (the pipeline definition's
+    bucketRegions names which); a request for such a bucket signed for this Region succeeds only
+    through botocore's redirect-on-error, one failed round trip per bucket per process. `main.py` is
+    upstream-synced, so the fix lives here: the launcher calls this in main.py's process before it
+    runs, and from then on a `boto3.client('s3')` call that pins neither a Region nor an endpoint
+    returns a client whose every call runs on the client for the Region of the bucket it names. The
+    same client reads the input at the version the run was launched on (``input_version_json``), so
+    main.py's `download_file` of S3_INPUT reads that version. Any other client (another service, an
+    explicit Region) is built exactly as asked. Returns the registered map."""
+    bucket_regions = json.loads(bucket_regions_json) if bucket_regions_json else {}
+    vams_s3.register_bucket_regions(bucket_regions)
+    input_version = json.loads(input_version_json) if input_version_json else {}
+    vams_s3.register_input_version(input_version.get('bucket'), input_version.get('key'),
+                                   input_version.get('versionId'))
+    if bucket_regions or input_version.get('versionId'):
+        original_client = boto3.client
+
+        def routing_client(service_name, *args, **kwargs):
+            if (service_name == 's3' and not args
+                    and not kwargs.get('region_name') and not kwargs.get('endpoint_url')):
+                return vams_s3.region_routing_client()
+            return original_client(service_name, *args, **kwargs)
+
+        boto3.client = routing_client
+        print(f"S3 requests signed per bucket Region: {bucket_regions}; "
+              f"input version: {input_version.get('versionId') or 'current'}")
+    return bucket_regions
+
+
 _GUARDED_MAIN_LAUNCHER = """
 import importlib.util
+import os
 import runpy
 import zipfile
 
@@ -333,6 +482,8 @@ def _limited_extractall(self, *args, **kwargs):
 
 
 zipfile.ZipFile.extractall = _limited_extractall
+_entry.install_region_routing_s3_clients(os.environ.get(_entry.BUCKET_REGIONS_ENV, ''),
+                                         os.environ.get(_entry.INPUT_VERSION_ENV, ''))
 print('Archive extraction limits active: %d extracted bytes / %d entries'
       % (_entry.MAX_ARCHIVE_EXTRACTED_BYTES, _entry.MAX_ARCHIVE_ENTRY_COUNT))
 runpy.run_path({script_path!r}, run_name='__main__')
@@ -404,14 +555,55 @@ def set_config_parameters(params: dict, metadata: dict):
         else:
             print(f"Skipping {key}={value} (not in config.json)")
 
+
+# Environment variable prefixes the launch summary lists, and the variables under them whose values it
+# prints. Every other listed variable is printed by name alone.
+LAUNCH_ENV_PREFIXES = ('INPUT_', 'VAMS_', 'AWS_', 'TASK_')
+LAUNCH_ENV_VALUES_PRINTED = frozenset({
+    'AWS_REGION',
+    'AWS_DEFAULT_REGION',
+    'AWS_BATCH_JOB_ID',
+    'AWS_BATCH_JOB_ATTEMPT',
+})
+
+
+def definition_argument_summary(argument: str) -> str:
+    """How the pipeline definition argument was passed: a file path, or inline JSON and its top-level keys."""
+    argument = argument.strip()
+    if argument.startswith('/') and argument.endswith('.json'):
+        return f"file path {argument}"
+    try:
+        parsed = json.loads(argument)
+    except ValueError:
+        return f"inline text of {len(argument)} characters that is not valid JSON"
+    if isinstance(parsed, dict):
+        return f"inline JSON with keys {list(parsed)}"
+    return f"inline JSON {type(parsed).__name__}"
+
+
+def print_launch_inputs(argv, environ):
+    """Print the shape of the launch inputs rather than their contents.
+
+    The argument count, how the pipeline definition argument was passed (an inline definition by its
+    top-level keys), and the names of the environment variables under LAUNCH_ENV_PREFIXES, with a value
+    only for the variables LAUNCH_ENV_VALUES_PRINTED names.
+    """
+    print(f"Command line arguments: {len(argv)}")
+    if len(argv) >= 2 and argv[1].strip():
+        print(f"Pipeline definition argument: {definition_argument_summary(argv[1])}")
+    print("Environment variables:")
+    for key in sorted(environ):
+        if not key.startswith(LAUNCH_ENV_PREFIXES):
+            continue
+        if key in LAUNCH_ENV_VALUES_PRINTED:
+            print(f"  {key}={environ[key]}")
+        else:
+            print(f"  {key}")
+
+
 def main():
-    # Debug: Print all available inputs
-    print(f"Command line arguments: {sys.argv}")
-    print(f"Environment variables:")
-    for key, value in os.environ.items():
-        if key.startswith(('INPUT_', 'VAMS_', 'AWS_', 'TASK_')):
-            print(f"  {key}={value}")
-    
+    print_launch_inputs(sys.argv, os.environ)
+
     # Try to get pipeline definition from command line or environment
     pipeline_json = None
     if len(sys.argv) >= 2 and sys.argv[1].strip():
@@ -443,7 +635,7 @@ def main():
         print(f"Successfully parsed pipeline definition")
     except json.JSONDecodeError as e:
         print(f"Failed to parse pipeline definition as JSON: {e}")
-        print(f"Raw content (first 200 chars): '{pipeline_json[:200]}'")
+        print(f"Pipeline definition length: {len(pipeline_json)} characters")
         sys.exit(1)
     
     # The pipeline definition carries the metadata + input-configuration S3 locations; read each from S3
@@ -467,6 +659,18 @@ def main():
 
     # Set config parameters from metadata and parameters (metadata takes priority)
     set_config_parameters(input_parameters_obj, metadata_config)
+
+    # A Gaussian cap main.py cannot read would otherwise fail the run only after camera reconstruction.
+    gaussian_cap_failure = gaussian_cap_cause(os.environ.get('NUM_GAUSSIANS'))
+    if gaussian_cap_failure:
+        print(gaussian_cap_failure)
+        if pipeline_def.get('externalSfnTaskToken'):
+            sfn_client = boto3.client('stepfunctions', region_name=os.environ['AWS_REGION'],
+                                      config=retry_config)
+            sfn_client.send_task_failure(taskToken=pipeline_def['externalSfnTaskToken'],
+                                         error='Pipeline Failure',
+                                         cause=gaussian_cap_failure[:FAILURE_CAUSE_MAX_LENGTH])
+        sys.exit(1)
     
     # Extract the input file information from the first stage
     if not pipeline_def.get('stages') or len(pipeline_def['stages']) == 0:
@@ -476,11 +680,34 @@ def main():
     stage = pipeline_def['stages'][0]
     input_file = stage.get('inputFile', {})
     output_files = stage.get('outputFiles', {})
+
+    # Regions of the asset buckets this job reads and writes (empty for the deployment Region): this
+    # process signs its own S3 calls per bucket, and main.py's process installs the same map.
+    bucket_regions = pipeline_def.get('bucketRegions') or {}
+    vams_s3.register_bucket_regions(bucket_regions)
+    os.environ[BUCKET_REGIONS_ENV] = json.dumps(bucket_regions)
     
     if not input_file or not output_files:
         print("Error: Missing inputFile or outputFiles in stage")
         sys.exit(1)
     
+    # The input is read at the version the run was launched on. A version deleted since fails the run
+    # here, naming it, rather than inside main.py with a generic startup error.
+    input_version_id = input_file.get('versionId') or ''
+    os.environ[INPUT_VERSION_ENV] = json.dumps({'bucket': input_file['bucketName'], 'key': input_file['objectKey'],
+                                                'versionId': input_version_id})
+    missing_version_cause = vams_s3.input_version_missing_cause(
+        input_file['bucketName'], input_file['objectKey'], input_version_id)
+    if missing_version_cause:
+        print(missing_version_cause)
+        if pipeline_def.get('externalSfnTaskToken'):
+            sfn_client = boto3.client('stepfunctions', region_name=os.environ['AWS_REGION'],
+                                      config=retry_config)
+            sfn_client.send_task_failure(taskToken=pipeline_def['externalSfnTaskToken'],
+                                         error='Pipeline Failure',
+                                         cause=missing_version_cause[:FAILURE_CAUSE_MAX_LENGTH])
+        sys.exit(1)
+
     # Set environment variables that main.py expects
     os.environ['S3_INPUT'] = f"s3://{input_file['bucketName']}/{input_file['objectKey']}"
     os.environ['FILENAME'] = input_file['objectKey'].split('/')[-1]
@@ -532,22 +759,23 @@ def main():
     env['PYTHONPATH'] = '/opt/ml/code'
     
     # Call the existing main.py from the directory, under the archive extraction limits
+    gpu_out_of_memory = False
     try:
         print("Starting main.py with real-time output...")
         launcher = _GUARDED_MAIN_LAUNCHER.format(
             entry_path=os.path.abspath(__file__), script_path='main.py')
-        result = subprocess.run([sys.executable, '-c', launcher], # nosemgrep: dangerous-subprocess-use-audit
-                              cwd='/opt/ml/code',
-                              env=env,
-                              check=True)
+        returncode, _, gpu_out_of_memory = _run_streaming([sys.executable, '-c', launcher],
+                                                          env=env, cwd='/opt/ml/code')
+        if returncode != 0:
+            raise subprocess.CalledProcessError(returncode, 'main.py')
         print("Pipeline completed successfully")
 
         # A zero exit status does not mean the run uploaded anything (see missing_output_cause)
-        region = os.environ.get('AWS_REGION', 'us-east-1')
+        region = os.environ['AWS_REGION']
         output_bucket, output_prefix = output_listing_prefix(
             os.environ['S3_OUTPUT'], os.environ['UUID'])
         no_output_cause = missing_output_cause(
-            output_bucket, output_prefix, boto3.client('s3', region_name=region, config=retry_config))
+            output_bucket, output_prefix, vams_s3.client_for_bucket(output_bucket))
         if no_output_cause:
             print(no_output_cause)
             if task_token:
@@ -578,17 +806,29 @@ def main():
         # Send failure callback if task token exists
         if task_token:
             print(f"Sending failure callback with task token")
-            region = os.environ.get('AWS_REGION', 'us-east-1')
+            region = os.environ['AWS_REGION']
             sfn_client = boto3.client('stepfunctions', region_name=region, config=retry_config)
             sfn_client.send_task_failure(
                 taskToken=task_token,
                 error='Pipeline Failure',
-                cause=failure_cause(e)
+                cause=failure_cause(e, gpu_out_of_memory)
             )
             print("Failure callback sent")
         
         sys.exit(1)
 
 
+def run(work_folder: str = WORK_FOLDER):
+    """Run the job, then delete what it added to its work folder, whether it succeeded or not."""
+    entries_at_start = os.listdir(work_folder)
+    print(f"Work folder {work_folder} at job start: {len(entries_at_start)} entries "
+          f"{sorted(entries_at_start)[:20]}")
+    try:
+        main()
+    finally:
+        removed = remove_job_files(work_folder, entries_at_start)
+        print(f"Removed {len(removed)} entries this job added to {work_folder}")
+
+
 if __name__ == "__main__":
-    main()
+    run()

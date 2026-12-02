@@ -13,14 +13,14 @@ module.exports = {
             "./node_modules/@cloudscape-design/jest-preset/js-transformer",
         "node_modules/@cloudscape-design/.+\\.css":
             "./node_modules/@cloudscape-design/jest-preset/css-transformer",
-        "node_modules/(d3-.*|internmap)/.+\\.js$":
+        "node_modules/(d3-.*|internmap|geotiff|quick-lru)/.+\\.js$":
             "./node_modules/@cloudscape-design/jest-preset/js-transformer",
         "^.+\\.(js|jsx|ts|tsx)$": "babel-jest",
     },
     // A file matching ANY ignore pattern is excluded from transformation, so a
     // single pattern must exempt every ESM package that needs transforming.
     transformIgnorePatterns: [
-        "/node_modules/(?!(@cloudscape-design|d3-[^/]+|internmap|react-leaflet|@react-leaflet|axios)/)",
+        "/node_modules/(?!(@cloudscape-design|d3-[^/]+|internmap|react-leaflet|@react-leaflet|axios|geotiff|quick-lru)/)",
     ],
     moduleNameMapper: {
         // axios ships ESM by default, which jest cannot load, so it is mapped to a CommonJS build.
@@ -33,17 +33,23 @@ module.exports = {
         // environment. Re-check this mapping when axios is upgraded; the exports map is what governs it.
         "^axios$": "axios/dist/browser/axios.cjs",
         "\\.(css|scss)$": "<rootDir>/src/__mocks__/styleMock.js",
-        "\\.(png|jpg|jpeg|gif|svg)$": "<rootDir>/src/__mocks__/fileMock.js",
+        "\\.(png|jpg|jpeg|gif|svg|webp)$": "<rootDir>/src/__mocks__/fileMock.js",
         // Monaco: the real `monaco-editor` package is a UMD/AMD bundle (calls `define`) and its
         // `?worker` imports are Vite-only — both break under jest. Stub them; component tests mock
         // @monaco-editor/react separately, so the editor never actually renders in unit tests.
         "\\?worker$": "<rootDir>/src/__mocks__/emptyModule.js",
         "^monaco-editor$": "<rootDir>/src/__mocks__/emptyModule.js",
+        // maplibre-gl 6 is ESM-only (its `exports` map carries no `require` condition, so jest cannot
+        // resolve it) and the worker setup module's `?worker&url` import is Vite-only. Stub both; the
+        // component tests that reach a map component never mount a real map.
+        "\\?worker&url$": "<rootDir>/src/__mocks__/emptyModule.js",
+        "^maplibre-gl$": "<rootDir>/src/__mocks__/emptyModule.js",
     },
-    // Thresholds reflect the current sparse test coverage (~2% of a large
-    // codebase). Raise them as coverage grows.
+    // Thresholds are the suite's measured global coverage rounded down to a whole percent. CI runs
+    // `npx jest --ci --coverage`, so a change that drops coverage below them fails the build.
+    // Raise them as coverage grows.
     coverageThreshold: {
-        global: { branches: 0.5, functions: 1, lines: 1, statements: 1 },
+        global: { branches: 28, functions: 30, lines: 28, statements: 28 },
     },
     coverageReporters: ["text"],
 };

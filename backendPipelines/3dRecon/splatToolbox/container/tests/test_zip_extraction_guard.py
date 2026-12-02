@@ -43,7 +43,7 @@ def main_module():
     """
     container_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     stubbed = {}
-    for name in ("boto3", "vams_utils", "vams_utils.manifest_io"):
+    for name in ("boto3", "vams_utils", "vams_utils.manifest_io", "vams_utils.aws", "vams_utils.aws.s3"):
         if name not in sys.modules:
             stubbed[name] = MagicMock()
     sys.modules.update(stubbed)
@@ -196,6 +196,16 @@ def _write_child_workspace(tmp_path, stand_in_main):
     (stub_package / "manifest_io.py").write_text(
         "def fetch_metadata(location):\n    return {}\n\n\n"
         "def fetch_input_configuration(location):\n    return {}\n",
+        encoding="utf-8")
+    # The launcher installs the per-bucket-Region S3 routing from vams_utils.aws.s3 before main.py
+    stub_aws = stub_package / "aws"
+    stub_aws.mkdir(exist_ok=True)
+    (stub_aws / "__init__.py").write_text("", encoding="utf-8")
+    (stub_aws / "s3.py").write_text(
+        "def register_bucket_regions(bucket_regions):\n    pass\n\n\n"
+        "def register_input_version(bucket_name, object_key, version_id):\n    pass\n\n\n"
+        "def client_for_bucket(bucket_name):\n    return None\n\n\n"
+        "def region_routing_client():\n    return None\n",
         encoding="utf-8")
     (tmp_path / "main.py").write_text("\n".join(stand_in_main) + "\n", encoding="utf-8")
 
@@ -516,7 +526,7 @@ class TestRejectionReportsTheTaskToken:
         source = _entry_point_source()
         failure_branch = source[source.index("except subprocess.CalledProcessError"):]
         assert failure_branch.index("send_task_failure(") < failure_branch.index("sys.exit(1)")
-        assert "cause=failure_cause(e)" in failure_branch
+        assert "cause=failure_cause(e, gpu_out_of_memory)" in failure_branch
 
 
 @pytest.mark.unit
@@ -528,8 +538,8 @@ class TestGuardedLauncherIsWhatRunsMainPy:
     def test_the_entry_point_launches_main_py_through_the_guarded_launcher(self, main_module):
         source = _entry_point_source()
         assert "_GUARDED_MAIN_LAUNCHER.format(" in source
-        assert "subprocess.run([sys.executable, '-c', launcher]" in source
-        assert "subprocess.run([sys.executable, 'main.py']" not in source
+        assert "_run_streaming([sys.executable, '-c', launcher]" in source
+        assert "[sys.executable, 'main.py']" not in source
 
     def test_the_launcher_routes_extraction_through_the_limits(self, main_module):
         launcher = main_module._GUARDED_MAIN_LAUNCHER.format(
