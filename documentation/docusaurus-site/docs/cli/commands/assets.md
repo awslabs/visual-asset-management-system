@@ -368,11 +368,14 @@ vamscli asset-version create [OPTIONS]
 | -------------------- | ---- | -------- | ------------------------------------------------------- |
 | `-d`, `--database`   | TEXT | Yes      | Database ID                                             |
 | `-a`, `--asset`      | TEXT | Yes      | Asset ID                                                |
-| `--comment`          | TEXT | Yes      | Comment for the new version                             |
+| `--comment`          | TEXT | Yes\*    | Comment for the new version                             |
 | `--alias`            | TEXT | No       | Version alias (e.g., RC1, GA, Beta; max 64 characters)  |
 | `--use-latest-files` | Flag | No       | Use latest files in Amazon S3 (default: true)           |
 | `--files`            | TEXT | No       | JSON string or file path with specific files to version |
+| `--json-input`       | TEXT | No       | JSON string or file path with the complete request body |
 | `--json-output`      | Flag | No       | Output raw JSON response                                |
+
+\*Not needed with `--json-input`, whose body carries `comment` instead.
 
 ```bash
 vamscli asset-version create -d my-db -a my-asset --comment "Release candidate" --alias "RC1"
@@ -446,13 +449,16 @@ vamscli asset-version revert [OPTIONS]
 | `-d`, `--database`                           | TEXT | Yes      | Database ID                                     |
 | `-a`, `--asset`                              | TEXT | Yes      | Asset ID                                        |
 | `-v`, `--version`                            | TEXT | Yes      | Version ID to revert to                         |
-| `--comment`                                  | TEXT | No       | Comment for the new version created by revert   |
+| `--comment`                                  | TEXT | Yes\*    | Comment for the new version created by revert   |
 | `--revert-metadata` / `--no-revert-metadata` | Flag | No       | Revert metadata and attributes (default: false) |
+| `--json-input`                               | TEXT | No       | JSON string or file path with the request body  |
 | `--json-output`                              | Flag | No       | Output raw JSON response                        |
+
+\*Not needed with `--json-input`, whose body carries `comment` instead. The API refuses a revert without a comment.
 
 ```bash
 vamscli asset-version revert -d my-db -a my-asset -v 1 --comment "Reverting to stable"
-vamscli asset-version revert -d my-db -a my-asset -v 1 --revert-metadata
+vamscli asset-version revert -d my-db -a my-asset -v 1 --comment "Restore metadata" --revert-metadata
 ```
 
 ---
