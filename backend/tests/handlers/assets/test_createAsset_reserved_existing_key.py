@@ -162,6 +162,7 @@ class TestReservedAssetId:
             assert error is not None and "Database does not exist" in error, (accepted, error)
             m.database_table.get_item.assert_called_once()
 
+
 @pytest.mark.unit
 class TestMissingDatabaseMessage:
     def test_a_missing_database_is_reported_with_the_prefix_once(self):
