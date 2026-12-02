@@ -667,7 +667,6 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Import markers on versioned buckets** — Removing an asset folder's `init` import marker on a bucket with versioning enabled deletes every version of the marker; when the cached versioning status had expired, the bucket registration read failed and only a plain delete was made, leaving a noncurrent version of the marker in the asset folder. (issue #1994)
 -   **Description of a database bucket sync creates** — A database that bucket sync creates on its own is described as `Created by bucket sync`, not by the ID of its bucket registration. (issue #2116)
 -   **Uninstall keeps the web access-log bucket** — Uninstalling a deployment completes and keeps the web app's access-log bucket, with its logs, instead of stopping on it with `The bucket you tried to delete is not empty`. With the Application Load Balancer front end the bucket is named `<domainHost>-webappaccesslogs`, so a later deployment with the same `app.useAlb.domainHost` fails with `AlreadyExists` until it is deleted; with CloudFront each uninstall leaves one auto-named bucket. The uninstall page gives the steps to empty and delete it. (issue #2109)
--   **Backend test subsets with the metadata tests** — A test run that collects the metadata tests before another test imports the audit logging module, such as `tests/handlers/metadata` with `tests/common/test_logMasking.py`, no longer fails at collection. (issue #2169)
 
 **Documentation:**
 
@@ -741,6 +740,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Docs match the code** — The permission model lists the Download as Zip, audit log search, execution detail and EDH Workstations routes; the pipeline, CLI command group and viewer counts are corrected; the configuration reference gives the order in which CDK context, `config.json` and environment variables apply; and the notices add CuMesh, FlexGEMM, opencv-python-headless, xformers and the conda-forge base images. (PR #1776)
 -   **Web e2e file tree helpers** — The core Playwright helpers select a file, not a folder of the same name, in the File Manager tree, and find a file whose label carries its primary type. Only the test harness changes. (issue #2075)
 -   **Load-independent regex timing test** — The backend test that bounds the cost of the most expensive accepted constraint regex measures CPU time instead of wall-clock time, so it no longer fails intermittently on a busy machine. Only the test harness changes. (issue #1322)
+-   **Backend test subsets with the metadata tests** — A test run that collects the metadata tests before another test imports the audit logging module, such as `tests/handlers/metadata` with `tests/common/test_logMasking.py`, no longer fails at collection. Only the test harness changes. (issue #2169)
 
 **Known issues:**
 
