@@ -50,6 +50,7 @@ REASON_NO_SMALLER_PREVIEW = "noSmallerPreview"
 REASON_ANIMATED_LEFT_ALONE = "animatedImageLeftAlone"
 REASON_NO_VIDEO_STREAM = "noVideoStream"
 REASON_EMPTY_FILE = "emptyFile"
+REASON_GAUSSIAN_SPLAT_IN_USD = "gaussianSplatInUsd"
 
 
 @dataclass

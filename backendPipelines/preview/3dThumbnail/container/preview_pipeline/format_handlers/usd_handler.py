@@ -74,6 +74,21 @@ _UNDRAWN_TYPES = ("Points", "BasisCurves", "NurbsCurves", "HermiteCurves", "Nurb
 # Prim paths named per type in the log and the result.
 MAX_SKIPPED_PATHS = 5
 
+# A Gaussian splat stored in USD (the Splat Toolbox's .usdz, written with the 3DGRUT exporter) is one or
+# more ParticleField prims (ParticleField3DGaussianSplat, or ParticleField with a surfel kernel) under
+# /World/Gaussians: positions, orientations, scales, opacities and spherical-harmonics coefficients, in
+# half or full precision, split into partitions for a large scene. They are not meshes, and the loader has
+# no renderer for them: a stage holding only such prims completes with GAUSSIAN_SPLAT_IN_USD_MESSAGE
+# (the splat's .ply, .spz or .sog files are the ones a thumbnail is made from) instead of failing (#1445).
+PARTICLE_FIELD_TYPE_PREFIX = "ParticleField"
+GAUSSIAN_SPLAT_IN_USD_MESSAGE = (
+    "No thumbnail was written: the file is a Gaussian splat stored in USD, which the 3D Preview Thumbnail "
+    "does not draw.")
+
+
+class GaussianSplatInUsd(ValueError):
+    """The stage holds Gaussian splat (ParticleField) prims and no geometry the loader draws."""
+
 # A root prim beside the default prim is left out of the preview only when it looks like a thumbnail rig
 # by both tests: it is at least RIG_SCALE times larger than the default prim, and it holds both a camera
 # and a light (a rig is a huge environment with its own lights and camera). A root that fails either test
@@ -155,6 +170,8 @@ def load(file_path: str, asset_root: str = None, report: dict = None) -> pv.Poly
     if report is not None and skipped:
         report["skippedPrims"] = skipped
     if not parts:
+        if context.particle_fields and not skipped:
+            raise GaussianSplatInUsd(GAUSSIAN_SPLAT_IN_USD_MESSAGE)
         if skipped:
             raise ValueError("No valid mesh geometry found in USD stage: the stage holds only "
                              + describe_skipped(skipped)
@@ -271,6 +288,8 @@ def _collect_parts(root, xform_cache, context, plan=None):
             if plan is None and context.capped:
                 break
             continue
+        if prim.GetTypeName().startswith(PARTICLE_FIELD_TYPE_PREFIX):
+            context.particle_fields += 1
         if prim.IsA(UsdGeom.Gprim):
             _note_undrawn(prim, context)
         if plan is not None:
@@ -667,6 +686,8 @@ class _LoadContext:
         self.capped = False
         # (type name, path, root prim name) of each rendered prim of an undrawn type met by the walk.
         self.skipped_prims = []
+        # ParticleField (Gaussian splat) prims met by the walk.
+        self.particle_fields = 0
         # Bounds the number of prims one walk visits (instance proxies included). A file of nested
         # instanceable prims composes cheaply but expands to 2^depth proxies, which hold no vertices,
         # so the MAX_POINTS vertex cap never stops the walk; this does.
@@ -677,6 +698,7 @@ class _LoadContext:
         self.points_total = 0
         self.capped = False
         self.skipped_prims = []
+        self.particle_fields = 0
         self.mdl_unread.clear()
         self.mdl_approximated.clear()
         self.scene_limit = SceneLimit("USD stage", max_nodes=MAX_SCENE_NODES)
