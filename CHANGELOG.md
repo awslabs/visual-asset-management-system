@@ -849,6 +849,13 @@ All notable changes to this project will be documented in this file. See [standa
     -   Note: set the new `colorDepth` input (`auto` by default, `8` or `16`) for a very dark 16-bit scan whose values are all 255 or below, which `auto` reads as 8-bit and writes brighter; `16` keeps it dark.
 -   **Pipelines** 3D Basic Conversion writes the buffer and image references of a glTF output, and the material library and texture references of an OBJ output, with the names the workflow's output path prefix gives the files (for example `/E_`), so a prefixed output loads with its buffers, materials and textures. ([#1722](https://github.com/awslabs/visual-asset-management-system/issues/1722))
 -   **Pipelines** The Gaussian Splat Toolbox pipeline no longer sets a fixed CloudFormation export name on its function-name output, so two VAMS stacks in one account and Region can both enable it. ([#2225](https://github.com/awslabs/visual-asset-management-system/issues/2225))
+-   **Workflows** A pipeline output write-back that Lambda throttled is retried until the throttle clears instead of failing the run. ([#1857](https://github.com/awslabs/visual-asset-management-system/issues/1857))
+    -   Note: every workflow is redeployed at its next launch to pick up the new retry rule.
+-   **Workflows** Execution details list the asset version of each output file in `assetFileVersionId` as soon as the write-back lands it; `s3VersionId` is documented as the version of the pipeline's staging copy. ([#1929](https://github.com/awslabs/visual-asset-management-system/issues/1929))
+-   **Workflows** Running a workflow or creating or updating a pipeline template when the default asset bucket cannot be resolved answers `400` with the reason instead of `500`, and a trigger save says when it skipped the template check. ([#1926](https://github.com/awslabs/visual-asset-management-system/issues/1926))
+-   **Workflows** The execute response warns when `templateTags` were sent for a pipeline that ran without a template. ([#1151](https://github.com/awslabs/visual-asset-management-system/issues/1151))
+-   **Workflows** Creating or updating a workflow, and saving a trigger, refuse a default template ID its pipeline does not have, and deleting a template warns about the workflow steps that name it. ([#1411](https://github.com/awslabs/visual-asset-management-system/issues/1411))
+    -   Note: a saved workflow or trigger whose default template was deleted earlier still saves, with a warning.
 
 ### Chores
 

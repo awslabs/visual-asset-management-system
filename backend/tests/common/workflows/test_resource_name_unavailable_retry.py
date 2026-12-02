@@ -267,8 +267,8 @@ class TestTheDefinitionStaysValid:
 @pytest.mark.unit
 class TestDeployedWorkflowsPickItUp:
     def test_the_schema_version_moved(self):
-        assert asl.ASL_SCHEMA_VERSION == wa.ASL_SCHEMA_VERSION == 5
-        assert "aslSchemaVersion=5" in _definition()["Comment"]
+        assert asl.ASL_SCHEMA_VERSION == wa.ASL_SCHEMA_VERSION == 6
+        assert "aslSchemaVersion=6" in _definition()["Comment"]
 
     @pytest.mark.parametrize("deployed_under", ["3", "4"])
     def test_a_workflow_deployed_before_the_retrier_is_redeployed_at_launch(self, deployed_under):
