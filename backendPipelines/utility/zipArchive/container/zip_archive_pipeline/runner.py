@@ -237,7 +237,7 @@ class Heartbeat:
         self._stop.set()
 
 
-def input_asset_root(entry, asset_id):
+def input_asset_root(entry, asset_id, database_id=""):
     """The asset root (ending in ``/``) a run manifest input entry's key lies under, or None.
 
     The entry's ``assetRootS3Key`` names it when the entry is read from that root's bucket
@@ -246,7 +246,9 @@ def input_asset_root(entry, asset_id):
     single-file asset's root is the object's own key (no trailing ``/``): its root is the folder that
     holds the file, so the entry reads as that one file in it and never lists its siblings (#1854). An
     entry without a root takes the key up to its asset ID segment. Any other entry (another asset's
-    file, or an earlier step's output read from the run bucket) is None."""
+    file, or an earlier step's output read from the run bucket) is None. On a bucket whose layout is
+    ``{databaseId}/{assetId}`` the root is that pair of folders: the database's own folder is never the
+    root, even when the database and the asset share an ID."""
     key = entry.get("key") or ""
     root = (entry.get("assetRootS3Key") or "").lstrip("/")
     if root:
@@ -260,7 +262,13 @@ def input_asset_root(entry, asset_id):
     parts = key.split("/")
     if not asset_id or asset_id not in parts:
         return None
-    return "/".join(parts[:parts.index(asset_id) + 1]) + "/"
+    index = parts.index(asset_id)
+    if database_id:
+        for i in range(len(parts) - 1):
+            if parts[i] == database_id and parts[i + 1] == asset_id:
+                index = i + 1
+                break
+    return "/".join(parts[:index + 1]) + "/"
 
 
 def shadowed_original(entry):
@@ -541,7 +549,7 @@ class Job:
             # Locations of other assets nested in a folder input: their keys are those assets' files
             exclude.update(loc for loc in entry.get("excludeLocations") or [] if isinstance(loc, str) and loc)
             key = entry.get("key", "")
-            entry_bucket, entry_base = entry.get("bucket", ""), input_asset_root(entry, asset_id)
+            entry_bucket, entry_base = entry.get("bucket", ""), input_asset_root(entry, asset_id, database_id)
             version = entry.get("versionId") if isinstance(entry.get("versionId"), str) else ""
             if entry_base is None:
                 shadowed = shadowed_original(entry)

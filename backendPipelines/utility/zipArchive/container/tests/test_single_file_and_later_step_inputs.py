@@ -205,3 +205,67 @@ def test_an_entry_without_asset_or_database_names_keeps_its_path_checks(s3):
     entry.pop("databaseId")
     job, _ = _job(s3, [entry])
     assert _members(s3, job.run()) == {"model.glb": b"ORIGINAL"}
+
+
+# ---- #2089: a bucket whose layout is {databaseId}/{assetId} --------------------------------------
+@pytest.fixture
+def layout_s3():
+    """Two assets of one database and one asset of another, all under the prefix `assets/`."""
+    s = FakeS3()
+    s.add("assets/db1/xasset1/model.glb", b"ORIGINAL", content_type="model/gltf-binary")
+    s.add("assets/db1/xasset1/sub/part.obj", b"PART", content_type="text/plain")
+    s.add("assets/db1/yasset2/secret.glb", b"SIBLING-ASSET", content_type="model/gltf-binary")
+    s.add("assets/db2/xasset1/other-db.glb", b"OTHER-DB", content_type="model/gltf-binary")
+    return s
+
+
+def test_a_layout_asset_with_its_root_archives_its_own_files_only(layout_s3):
+    entry = _entry("/", ASSETS, "assets/db1/xasset1/", root="assets/db1/xasset1/")
+    job, _ = _job(layout_s3, [entry])
+    assert _members(layout_s3, job.run()) == {"model.glb": b"ORIGINAL", "sub/part.obj": b"PART"}
+
+
+def test_a_layout_single_file_asset_archives_its_file_and_not_the_siblings(layout_s3):
+    key = "assets/db1/xasset1/model.glb"
+    job, _ = _job(layout_s3, [_entry("/model.glb", ASSETS, key, root=key)])
+    assert _members(layout_s3, job.run()) == {"model.glb": b"ORIGINAL"}
+
+
+def test_a_layout_shadowed_input_archives_the_original(layout_s3):
+    layout_s3.add(OUT_KEY + "model.glb", b"STEP-OUTPUT", bucket=ASSETS)
+    entry = _entry("/model.glb", ASSETS, OUT_KEY + "model.glb", version="v-out", root="assets/db1/xasset1/")
+    job, _ = _job(layout_s3, [entry])
+    assert _members(layout_s3, job.run()) == {"model.glb": b"ORIGINAL"}
+
+
+def test_a_sibling_assets_key_in_the_same_database_is_never_read(layout_s3):
+    """A key of another asset under the run's root reads as a shadowed entry: the run's own root plus the
+    relative path is read, which holds no such file, and the sibling's bytes are not archived."""
+    entry = _entry("/secret.glb", ASSETS, "assets/db1/yasset2/secret.glb", root="assets/db1/xasset1/")
+    job, _ = _job(layout_s3, [entry])
+    with pytest.raises(runner.ArchiveFailure) as e:
+        job.run()
+    assert e.value.refusal and "secret.glb was not found" in e.value.reason
+    assert b"SIBLING-ASSET" not in b"".join(layout_s3.completed.values())
+
+
+def test_the_same_asset_id_in_another_database_is_refused(layout_s3):
+    entry = _entry("/other-db.glb", ASSETS, "assets/db2/xasset1/other-db.glb", root="assets/db2/xasset1/")
+    entry["databaseId"] = "db2"
+    job, _ = _job(layout_s3, [entry])
+    with pytest.raises(runner.ArchiveFailure) as e:
+        job.run()
+    assert e.value.refusal and "outside the run's asset" in e.value.reason
+
+
+@pytest.mark.parametrize("key,root", [
+    ("assets/db1/xasset1/model.glb", "assets/db1/xasset1/"),
+    ("assets/db1/xasset1/sub/part.obj", "assets/db1/xasset1/"),
+    # The database and the asset share an ID: the database's folder is not the asset's root
+    ("assets/same/same/model.glb", "assets/same/same/"),
+    ("assets/same/same/same/model.glb", "assets/same/same/"),
+])
+def test_an_entry_without_a_root_takes_the_database_and_asset_folders(key, root):
+    asset = key.split("/")[2]
+    database = key.split("/")[1]
+    assert runner.input_asset_root(_entry("/x", "b", key, asset_id=asset), asset, database) == root
