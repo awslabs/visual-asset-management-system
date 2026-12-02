@@ -31,6 +31,7 @@ import {
     grantExternalAssetBucketKmsKeys,
     kmsKeyPolicyStatementGenerator,
     suppressCdkNagEcrAuthTokenWildcard,
+    addRoleDefaultPolicySuppressionsByPath,
 } from "../../../../../helper/security";
 import {
     buildConstructPipelineFunction,
@@ -687,7 +688,7 @@ export class VideoSopBomConstruct extends Construct {
             true
         );
 
-        NagSuppressions.addResourceSuppressionsByPath(
+        addRoleDefaultPolicySuppressionsByPath(
             Stack.of(this),
             `/${this.toString()}/VideoSopBomProcessing-StateMachine/Role/DefaultPolicy/Resource`,
             [

@@ -23,6 +23,7 @@ import {
     generateUniqueNameHash,
     kmsKeyPolicyStatementGenerator,
     grantExternalAssetBucketKmsKeys,
+    addRoleDefaultPolicySuppressionsByPath,
 } from "../../../../../helper/security";
 import {
     BatchFargatePipelineConstruct,
@@ -744,7 +745,7 @@ export class SystemGenAiMetadataConstruct extends NestedStack {
          * per-function Bedrock justification in the lambda builder; only the state machine role's own
          * policies need entries here.
          */
-        NagSuppressions.addResourceSuppressionsByPath(
+        addRoleDefaultPolicySuppressionsByPath(
             Stack.of(this),
             `/${this.toString()}/SystemGenAiMetadataProcessing-StateMachine/Role/DefaultPolicy/Resource`,
             [

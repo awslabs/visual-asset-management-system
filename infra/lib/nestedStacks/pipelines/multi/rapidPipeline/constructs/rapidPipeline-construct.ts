@@ -30,6 +30,7 @@ import * as Config from "../../../../../../config/config";
 import {
     NAG_REASON_ECS_TASK_EXECUTION_MANAGED,
     generateUniqueNameHash,
+    addRoleDefaultPolicySuppressionsByPath,
 } from "../../../../../helper/security";
 import { kmsKeyPolicyStatementGenerator } from "../../../../../helper/security";
 import { grantExternalAssetBucketKmsKeys } from "../../../../../helper/security";
@@ -882,7 +883,7 @@ export class RapidPipelineConstruct extends NestedStack {
             true
         );
 
-        NagSuppressions.addResourceSuppressionsByPath(
+        addRoleDefaultPolicySuppressionsByPath(
             Stack.of(this),
             `/${this.toString()}/RapidPipelineProcessing-StateMachine/Role/DefaultPolicy/Resource`,
             [
@@ -965,7 +966,7 @@ export class RapidPipelineConstruct extends NestedStack {
             true
         );
 
-        NagSuppressions.addResourceSuppressionsByPath(
+        addRoleDefaultPolicySuppressionsByPath(
             Stack.of(this),
             `/${this.toString()}/vamsExecuteRapidPipeline/ServiceRole/DefaultPolicy/Resource`,
             [

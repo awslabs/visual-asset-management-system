@@ -660,6 +660,23 @@ NagSuppressions.addResourceSuppressions(myResource, [
 // (the function, its security group, its permissions), which cdk-nag never reads there and which
 // counts against the 1,000,000-byte template limit (#1647)
 NagSuppressions.addResourceSuppressions(myFunction, [iamSuppression], true);
+
+// ✅ CORRECT - a role's default policy, by path, goes through addRoleDefaultPolicySuppressionsByPath,
+// which skips a pre-created role (app.iamRoleConfig.useCustomVamsStackRoles): it has no default policy
+addRoleDefaultPolicySuppressionsByPath(
+    Stack.of(this),
+    `/${this.toString()}/MyProcessing-StateMachine/Role/DefaultPolicy/Resource`,
+    [iamSuppression],
+    true
+);
+
+// ❌ INCORRECT - with pre-created roles the path matches nothing and cdk-nag stops the synth (#2170)
+NagSuppressions.addResourceSuppressionsByPath(
+    Stack.of(this),
+    defaultPolicyPath,
+    [iamSuppression],
+    true
+);
 ```
 
 #### **Standard 7: Encryption Standards**
