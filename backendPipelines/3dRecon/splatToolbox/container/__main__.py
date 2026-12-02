@@ -176,8 +176,8 @@ def resolve_asset_metadata(metadata_obj: dict) -> dict:
 
 # Ceilings on what a single input archive may extract to. The Batch instance this container runs on has
 # one 200 GiB gp3 root volume, and the container's `/tmp` — where `main.py` unpacks every archive — is a
-# bind mount of a directory on that volume, shared with the operating system, the container image, the
-# models and the run's own outputs. The byte ceiling is therefore the volume itself: an archive that
+# volume of the job's own on that root volume, which it shares with the operating system, the container
+# image and the run's own outputs. The byte ceiling is therefore the volume itself: an archive that
 # expands past it cannot fit whatever this code does, so the ceiling refuses no input that could have
 # finished, while a ceiling above the volume would bound nothing. Splat and photogrammetry inputs are
 # image sets and videos in the tens to hundreds of gigabytes and are admitted up to what the volume
