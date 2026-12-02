@@ -2,7 +2,7 @@
 Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 SPDX-License-Identifier: Apache-2.0
 
-A sign-in records the user's login profile the way the web application does (#1354).
+A sign-in records the user's login profile the way the web application does.
 
 call_login_profile validates the sign-in with GET /auth/loginProfile/{userId}. When the stored profile
 has no email, it sends the web application's sign-in POST to the same route, with no body, so the API
