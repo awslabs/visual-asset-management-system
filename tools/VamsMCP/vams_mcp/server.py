@@ -2027,7 +2027,7 @@ def page_execution_detail_files(
     """Use when get_execution_details' `truncatedCollections` names "inputFiles" or "outputs.files":
     reads that file collection in full. `collection`: "input" (workflow input files, default) or
     "output" (per-step output files; pipeline_id narrows it to one step). Output rows carry
-    relativeFilePath, fileType, fileSize and s3VersionId; no S3 bucket/key. `truncated`: pass
+    relativeFilePath, fileType, fileSize, s3VersionId, assetFileVersionId; no bucket/key. `truncated`: pass
     `NextToken` as `starting_token` with the SAME collection and pipeline_id (a mismatch is a 400)."""
     if collection not in EXECUTION_DETAIL_FILE_COLLECTIONS:
         return {

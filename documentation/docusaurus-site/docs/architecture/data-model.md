@@ -493,7 +493,7 @@ only one of them pins a version:
     already pinned once per run on the workflow-inputs row.
 
 `PipelineExecutionOutputFilesStorageTable` records each produced file with its `fileType` (`file` or
-`preview`), `relativeFilePath`, `s3Bucket`, `s3Key`, `s3VersionId`, size and content type; `Output*Metadata`
+`preview`), `relativeFilePath`, `s3Bucket`, `s3Key`, `s3VersionId` (the staging copy's version), `assetFileVersionId` (the asset file's version, when known), size and content type; `Output*Metadata`
 and `Output*Results` records carry metadata written back to the asset and results text from a results-only
 run. `PipelineExecutionLogsStorageTable` holds the per-step result and error logs.
 
