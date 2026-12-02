@@ -8,25 +8,33 @@ CI check that `.grype.yaml` stays in step with `.github/python-audit-allowlist.j
 The release scan reads `.grype.yaml` at the repository root; the CI dependency audit reads the
 allowlist. Every ignore rule must mirror an allowlist decision, so this check fails when:
 
-1. the file has any top-level key other than `ignore`, or a line that is not a comment, a blank line,
+1. a tracked path other than `.grype.yaml` is `.grype` or starts with `.grype.` or `.grype/`: grype
+   reads `.grype.yml`, `.grype.json`, `.grype/config.yaml` and the like as well, and merges them with
+   `.grype.yaml`;
+2. `.grype.yaml` holds a character other than printable ASCII and LF line ends (CRLF counts as one
+   line end; any other CR fails);
+3. the file has any top-level key other than `ignore`, or a line that is not a comment, a blank line,
    `ignore:` or a rule;
-2. a rule is not one flow mapping on one line with exactly `vulnerability`, `package` (exactly `name`,
+4. a rule is not one flow mapping on one line with exactly `vulnerability`, `package` (exactly `name`,
    `version` and `location`) and `reason`, or any of them is empty, not a string, or holds a wildcard;
-3. a rule's `vulnerability` is not a full GHSA, CVE or PYSEC id;
-4. a rule's `location` is not `/<project>/uv.lock` for a project directory with a tracked `uv.lock`;
-5. a rule's `reason` does not start with `python-audit-allowlist <id>[/<id>...]`, or an id it cites has no
+5. a rule's `vulnerability` is not a full GHSA, CVE or PYSEC id;
+6. a rule's `location` is not `/<project>/uv.lock` for a project directory with a tracked `uv.lock`;
+7. a rule's `reason` does not start with `python-audit-allowlist <id>[/<id>...]`, or an id it cites has no
    allowlist entry for the rule's package (PEP 503 name) that lists the rule's project;
-6. two rules have the same advisory, package, version and location.
+8. two rules have the same advisory, package, version and location.
 
 The file is read line by line, not with a YAML library: only the one-line rule form `.grype.yaml` uses
-is accepted, so nothing in the file can widen a rule without this check seeing it. A plain (unquoted)
-value must read as a string in YAML; quote anything else. No grype and no network.
+is accepted. YAML also ends a line at a lone CR, U+0085, U+2028 and U+2029, which this reader would
+not; with every character outside printable ASCII refused, both read the same lines. So every rule the
+release scan loads from the repository is one this check has read and scoped to one package version in
+one project lock. A plain (unquoted) value must read as a string in YAML; quote anything else. No grype
+and no network.
 
 shortcut: a rule's grype advisory id and the pip-audit id its entry names are not compared, because
 they differ (GHSA or CVE against mostly PYSEC) and joining them needs advisory alias data; the release
 scan review checks that join. Upgrade when the allowlist records each entry's aliases.
 
-Standard library only. Needs git (for the tracked `uv.lock` files).
+Standard library only. Needs git (for the tracked files).
 """
 
 import argparse
@@ -55,6 +63,9 @@ PLAIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
 PLAIN_LETTER = re.compile(r"^[A-Za-z][A-Za-z0-9._+-]*$")
 PLAIN_LOCAL_VERSION = re.compile(r"^\d+(\.\d+)*\+[A-Za-z0-9.]+$")
 NOT_STRINGS = {"true", "false", "yes", "no", "on", "off", "y", "n", "null"}
+# Anything a line may not hold: YAML ends a line at CR, U+0085, U+2028 and U+2029, and Python's
+# `strip()` drops blanks YAML keeps, so only printable ASCII is read the same by both.
+NOT_PRINTABLE_ASCII = re.compile(r"[^\x20-\x7e]")
 
 
 class RuleSyntaxError(Exception):
@@ -114,13 +125,15 @@ def parse_rules(text):
     rules = []
     problems = []
     seen_ignore = False
-    if text.startswith("\ufeff"):
-        problems.append(f"{GRYPE_PATH} starts with a byte order mark")
-        text = text[1:]
-    for number, line in enumerate(text.split("\n"), start=1):
+    # CRLF is one line end to YAML as well (a Windows checkout under `text=auto` writes it).
+    for number, line in enumerate(text.replace("\r\n", "\n").split("\n"), start=1):
         where = f"{GRYPE_PATH} line {number}"
-        if "\t" in line or "\r" in line:
-            problems.append(f"{where}: tab or carriage return")
+        bad = NOT_PRINTABLE_ASCII.search(line)
+        if bad:
+            problems.append(
+                f"{where} column {bad.start() + 1}: character U+{ord(bad.group()):04X} is not allowed; "
+                f"{GRYPE_PATH} may hold only printable ASCII, with LF or CRLF line ends"
+            )
             continue
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
@@ -252,32 +265,57 @@ def check(text, entries, lock_dirs):
     return len(rules), problems + check_rules(rules, entries, set(lock_dirs))
 
 
+def other_config_files(tracked):
+    """Tracked paths besides `.grype.yaml` that grype may read as configuration from the repository root.
+
+    grype 0.118.0 merges `.grype.yml`, `.grype.json`, `.grype.toml` and `.grype/config.{yaml,yml,json}`
+    with `.grype.yaml`. Matching the `.grype` name and the `.grype.` and `.grype/` prefixes also covers a
+    name a later grype reads; case is ignored, for a file system that folds it.
+    """
+    return sorted(
+        path
+        for path in tracked
+        if path != GRYPE_PATH and (path.lower() == ".grype" or path.lower().startswith((".grype.", ".grype/")))
+    )
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.strip().split("\n\n")[0])
     parser.add_argument("--root", default=".", help="repository root (default: current directory)")
     args = parser.parse_args(argv)
     root = os.path.abspath(args.root)
     grype_path = os.path.join(root, GRYPE_PATH)
-    if not os.path.exists(grype_path):
-        print(f"No {GRYPE_PATH}; nothing to check.")
-        return 0
+    text = None
     try:
-        with open(grype_path, encoding="utf-8") as handle:
-            text = handle.read()
-        with open(os.path.join(root, audit.ALLOWLIST_PATH), encoding="utf-8") as handle:
-            data = json.load(handle)
-        entries = data.get("entries") if isinstance(data, dict) else None
-        if not isinstance(entries, list):
-            raise audit.AuditError(f'{audit.ALLOWLIST_PATH} must be an object with an "entries" list')
         tracked = audit.tracked_files(root)
+        if os.path.exists(grype_path):
+            # newline="" keeps every CR as written, so a CR that is not part of CRLF is refused.
+            with open(grype_path, encoding="utf-8", newline="") as handle:
+                text = handle.read()
+            with open(os.path.join(root, audit.ALLOWLIST_PATH), encoding="utf-8") as handle:
+                data = json.load(handle)
+            entries = data.get("entries") if isinstance(data, dict) else None
+            if not isinstance(entries, list):
+                raise audit.AuditError(f'{audit.ALLOWLIST_PATH} must be an object with an "entries" list')
     except (OSError, ValueError, audit.AuditError) as exc:
         audit.error("grype ignore rules", audit.last_line(exc))
         return 1
-    lock_dirs = {os.path.dirname(p) or "." for p in tracked if os.path.basename(p) == "uv.lock"}
-    count, problems = check(text, entries, lock_dirs)
+    problems = [
+        f"{path}: grype reads this file as configuration together with {GRYPE_PATH}; "
+        f"keep every grype setting and ignore rule in {GRYPE_PATH}"
+        for path in other_config_files(tracked)
+    ]
+    count = 0
+    if text is not None:
+        lock_dirs = {os.path.dirname(p) or "." for p in tracked if os.path.basename(p) == "uv.lock"}
+        count, rule_problems = check(text, entries, lock_dirs)
+        problems += rule_problems
     for problem in problems:
         audit.error("grype ignore rules", problem)
-    print(f"{GRYPE_PATH}: {count} rule(s) checked against {audit.ALLOWLIST_PATH}, {len(problems)} problem(s).")
+    if text is None:
+        print(f"No {GRYPE_PATH}; {len(problems)} problem(s).")
+    else:
+        print(f"{GRYPE_PATH}: {count} rule(s) checked against {audit.ALLOWLIST_PATH}, {len(problems)} problem(s).")
     return 1 if problems else 0
 
 

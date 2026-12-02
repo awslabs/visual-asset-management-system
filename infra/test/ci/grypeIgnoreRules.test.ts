@@ -8,11 +8,17 @@
  * every ignore rule must mirror an allowlist decision. The `python-dependency-audit` job runs
  * `.github/scripts/grype_ignore_check.py`, which fails a rule that is not exact-scoped (vulnerability,
  * package name, version and the uv.lock of a project) or whose reason cites an id with no allowlist
- * entry for the rule's package and project. These tests run the script's own check on the committed
- * files, on the committed files with a rule or an entry changed, and on small fixtures.
+ * entry for the rule's package and project. It also fails any character in `.grype.yaml` outside
+ * printable ASCII and LF or CRLF line ends, because grype's YAML reader ends a line at a lone CR, U+0085,
+ * U+2028 and U+2029, and any other tracked `.grype*` config file, because grype merges those with
+ * `.grype.yaml`. These tests run the script's own check on the committed files, on the committed files
+ * with a rule or an entry changed and on small fixtures, and run the CI command on temporary git
+ * repositories.
  */
 
-import { execFileSync } from "child_process";
+import { execFileSync, spawnSync } from "child_process";
+import * as fs from "fs";
+import * as os from "os";
 import * as path from "path";
 import { REPO_ROOT, read } from "../docs/support/docsText";
 
@@ -458,5 +464,204 @@ const fixture = (lines: string[], entries = FIXTURE_ENTRIES) =>
         expect(result.problems).toEqual([
             ".grype.yaml line 1: write `ignore:` alone on its line, with the rules below it",
         ]);
+    });
+
+    test("a rule before ignore: fails", () => {
+        expect(check([good, "ignore:", ""].join("\n"), FIXTURE_ENTRIES, FIXTURE_DIRS)).toEqual({
+            rules: 0,
+            problems: [".grype.yaml line 1: rule before `ignore:`"],
+        });
+    });
+
+    test.each([['"pillow|torch"'], ['"(pillow)"'], ['"pillow$"'], ['"pil+low"']])(
+        "a name with a regex character fails even when it cites a real entry for that name: %s",
+        (quoted) => {
+            const name = quoted.slice(1, -1);
+            const result = fixture(
+                [good.replace("name: pillow", `name: ${quoted}`)],
+                [...FIXTURE_ENTRIES, entry("CVE-2026-112390", name, [TRIPOSR])]
+            );
+            expect(result.problems).toEqual([
+                `.grype.yaml line 8 (GHSA-xvh5-g6gv-559v ${name} 10.1.0): name must be one package name`,
+            ]);
+        }
+    );
+});
+
+/** The problem the check reports for a character it does not read. */
+const notAllowed = (line: number, column: number, codePoint: string) =>
+    `.grype.yaml line ${line} column ${column}: character U+${codePoint} is not allowed; ` +
+    ".grype.yaml may hold only printable ASCII, with LF or CRLF line ends";
+
+(hasPython ? describe : describe.skip)("grype ignore rule check (characters)", () => {
+    const vulnerabilityOnly = '    - { vulnerability: CVE-2099-0001, reason: "x" }';
+    const packageWide = '    - { package: { name: "pillow" }, reason: "x" }';
+    // grype's YAML reader ends a line at each of these; a line reader splitting on LF does not, so the
+    // text after one would sit inside the comment.
+    const separators: Array<[string, string, string]> = [
+        ["U+0085 (next line)", "\u0085", "0085"],
+        ["U+2028 (line separator)", "\u2028", "2028"],
+        ["U+2029 (paragraph separator)", "\u2029", "2029"],
+    ];
+    const hiding: Array<[string, string, string, string, number]> = separators.flatMap(
+        ([label, char, code]): Array<[string, string, string, string, number]> => [
+            [label, "a vulnerability-only rule", `    # note${char}${vulnerabilityOnly}`, code, 11],
+            [label, "a package-wide rule", `    # note${char}${packageWide}`, code, 11],
+            [
+                label,
+                "a top-level exclude key",
+                `# end${char}exclude: ["./backendPipelines/**"]`,
+                code,
+                6,
+            ],
+            [label, "a top-level only-fixed key", `# end${char}only-fixed: true`, code, 6],
+        ]
+    );
+    test.each(hiding)(
+        "%s inside a comment line, followed by %s, fails",
+        (_, __, line, code, column) => {
+            expect(fixture([line])).toEqual({ rules: 2, problems: [notAllowed(8, column, code)] });
+        }
+    );
+
+    test.each([
+        ["a tab", "\t", "0009"],
+        ["a vertical tab", "\u000b", "000B"],
+        ["a no-break space", "\u00a0", "00A0"],
+        ["an ideographic space", "\u3000", "3000"],
+        ["a letter outside ASCII", "\u00e9", "00E9"],
+        ["a CR that is not part of CRLF", "\r", "000D"],
+    ])("a comment line holding %s fails", (_, char, code) => {
+        expect(fixture([`    # x${char}${vulnerabilityOnly}`])).toEqual({
+            rules: 2,
+            problems: [notAllowed(8, 8, code)],
+        });
+    });
+
+    test("a byte order mark fails", () => {
+        expect(check("\ufeff" + FIXTURE, FIXTURE_ENTRIES, FIXTURE_DIRS)).toEqual({
+            rules: 2,
+            problems: [notAllowed(1, 1, "FEFF")],
+        });
+    });
+
+    test("CRLF line ends pass and read the same rules as LF", () => {
+        expect(check(FIXTURE.replace(/\n/g, "\r\n"), FIXTURE_ENTRIES, FIXTURE_DIRS)).toEqual({
+            rules: 2,
+            problems: [],
+        });
+    });
+});
+
+const hasGit = (() => {
+    try {
+        execFileSync("git", ["--version"], { stdio: "ignore" });
+        return true;
+    } catch {
+        return false;
+    }
+})();
+
+/** Runs the command the CI step runs on a temporary git repository holding `files`, all tracked. */
+function runCli(files: Record<string, string>): { status: number | null; stdout: string } {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "grype-ignore-check-"));
+    try {
+        for (const [name, content] of Object.entries(files)) {
+            fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+            fs.writeFileSync(path.join(root, name), content);
+        }
+        execFileSync("git", ["init", "-q"], { cwd: root, stdio: "ignore" });
+        // Line ends are tracked as written, whatever the user's git settings.
+        execFileSync(
+            "git",
+            ["-c", "core.autocrlf=false", "-c", "core.safecrlf=false", "add", "-A"],
+            {
+                cwd: root,
+                stdio: "ignore",
+            }
+        );
+        const result = spawnSync(
+            "python3",
+            [path.join(SCRIPTS, "grype_ignore_check.py"), "--root", root],
+            { encoding: "utf8" }
+        );
+        return { status: result.status, stdout: result.stdout };
+    } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+    }
+}
+
+(hasPython && hasGit ? describe : describe.skip)("grype ignore rule check (CI command)", () => {
+    const repository = (grype?: string, extra: Record<string, string> = {}) => ({
+        ".github/python-audit-allowlist.json": JSON.stringify({ entries: FIXTURE_ENTRIES }),
+        [`${TRIPOSR}/uv.lock`]: "version = 1\n",
+        ...(grype === undefined ? {} : { ".grype.yaml": grype }),
+        ...extra,
+    });
+    const unbacked = rule(
+        "GHSA-588r-cr5c-w6hf",
+        "pillow",
+        "10.1.0",
+        lock(TRIPOSR),
+        "python-audit-allowlist PYSEC-0000-0"
+    );
+
+    test("a clean repository passes", () => {
+        expect(runCli(repository(FIXTURE))).toEqual({
+            status: 0,
+            stdout: ".grype.yaml: 2 rule(s) checked against .github/python-audit-allowlist.json, 0 problem(s).\n",
+        });
+    });
+
+    test("an unbacked rule exits 1 with an error annotation, so the CI step fails", () => {
+        const result = runCli(repository(appended(FIXTURE, [unbacked])));
+        expect(result.status).toBe(1);
+        expect(result.stdout).toMatch(
+            /^::error title=grype ignore rules::\.grype\.yaml line 8 \(GHSA-588r-cr5c-w6hf pillow 10\.1\.0\): cites allowlist id PYSEC-0000-0,/m
+        );
+        expect(result.stdout).toContain(
+            "3 rule(s) checked against .github/python-audit-allowlist.json, 1 problem(s)."
+        );
+    });
+
+    test.each([
+        [".grype.yml"],
+        [".grype.json"],
+        [".grype.toml"],
+        [".grype/config.yaml"],
+        [".grype/config.yml"],
+        [".grype/config.json"],
+        [".grype"],
+        [".GRYPE.YML"],
+    ])("a tracked %s beside .grype.yaml fails", (name) => {
+        const result = runCli(
+            repository(FIXTURE, { [name]: '{"ignore":[{"package":{"name":"pillow"}}]}\n' })
+        );
+        expect(result.status).toBe(1);
+        expect(result.stdout).toContain(
+            `::error title=grype ignore rules::${name}: grype reads this file as configuration together with .grype.yaml`
+        );
+    });
+
+    test("another grype config file fails with no .grype.yaml; with neither the check passes", () => {
+        const alone = runCli(repository(undefined, { ".grype.yml": "ignore:\n" }));
+        expect(alone.status).toBe(1);
+        expect(alone.stdout).toContain(
+            "::error title=grype ignore rules::.grype.yml: grype reads this file"
+        );
+        expect(runCli(repository())).toEqual({
+            status: 0,
+            stdout: "No .grype.yaml; 0 problem(s).\n",
+        });
+    });
+
+    test("the file is read as written: CRLF line ends pass, a CR that is not part of CRLF fails", () => {
+        expect(runCli(repository(FIXTURE.replace(/\n/g, "\r\n"))).status).toBe(0);
+        const vulnerabilityOnly = '    - { vulnerability: CVE-2099-0001, reason: "x" }';
+        const result = runCli(repository(appended(FIXTURE, [`    # note\r${vulnerabilityOnly}`])));
+        expect(result.status).toBe(1);
+        expect(result.stdout).toContain(
+            `::error title=grype ignore rules::${notAllowed(8, 11, "000D")}`
+        );
     });
 });

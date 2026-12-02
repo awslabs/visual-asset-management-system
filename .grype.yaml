@@ -15,7 +15,10 @@
 # nothing and are removed. A rule is added only for a Critical or High match that an allowlist entry
 # covers for the same package and project, in the form of the rules below. The CI job
 # python-dependency-audit runs .github/scripts/grype_ignore_check.py, which fails a rule that is not in
-# that form or whose reason cites an id with no allowlist entry for its package and project.
+# that form or whose reason cites an id with no allowlist entry for its package and project. It also
+# fails a character in this file other than printable ASCII and LF or CRLF line ends, and any other
+# tracked grype config file (.grype.yml, .grype/config.yaml and the like), which grype merges with
+# this one.
 #
 # Not suppressed: Medium and Low matches, every match in any other file, and any match the CI allowlist
 # does not cover. These rules are a maintainer-approved exception (owner decision, 2026-12-01) to the
