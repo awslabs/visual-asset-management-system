@@ -56,6 +56,7 @@ interface FileVersion {
 interface FileVersionsTableProps {
     databaseId: string;
     assetId: string;
+    // The file's path in the asset with its leading "/", as every request of the table names it
     filePath: string;
     // How a file page link names the file: its path in the asset with its leading "/", or the form the
     // hosting page's own link uses. Defaults to filePath. The API decides what either form names.

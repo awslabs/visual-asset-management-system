@@ -156,6 +156,35 @@ class TestALastCharacterTheNewRuleRefusesIsRefusedAtCreate:
 
 
 @pytest.mark.unit
+class TestTwoDotsInARowAreRefusedAtCreate:
+    """A new id with '..' would give the asset a location the file-path validators refuse."""
+
+    @pytest.mark.parametrize("asset_id", ["..vp2089", "a..b", "...x"])
+    def test_it_raises_a_value_error_stating_the_rule(self, asset_id):
+        m = _load(fresh=True)
+        _wire_create(m)
+        with pytest.raises(ValueError) as excinfo:
+            m.create_asset(_request_model(m, asset_id), {"tokens": ["user1"]})
+        assert str(excinfo.value) == "Asset identifier cannot contain two dots in a row ('..')"
+
+    def test_nothing_is_read_or_written(self):
+        m = _load(fresh=True)
+        _wire_create(m)
+        with pytest.raises(ValueError):
+            m.create_asset(_request_model(m, "..vp2089"), {"tokens": ["user1"]})
+        assert m.saved == []
+        assert m.asset_table.get_item_calls == []
+        assert m.asset_table.put_item_calls == []
+
+    def test_a_single_leading_dot_still_creates(self):
+        m = _load(fresh=True)
+        _wire_create(m)
+        response = m.create_asset(_request_model(m, ".vp2089"), {"tokens": ["user1"]})
+        assert response.assetId == ".vp2089"
+        assert [item["assetId"] for item in m.saved] == [".vp2089"]
+
+
+@pytest.mark.unit
 class TestLegitimateAssetIdsStillCreate:
     """POSITIVE CONTROLS. Without these the refusal above passes equally on a gate
     that rejects everything, or on an assetId narrowed toward the ID rule."""

@@ -499,11 +499,16 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                     {"downloadType": request_model.downloadType}
                 )
             else:
+                # An asset preview is the stored preview the URL was signed for; the request names none
+                if request_model.downloadType == "assetPreview":
+                    audited_path = (asset.get('previewLocation') or {}).get('Key') or "asset_preview"
+                else:
+                    audited_path = request_model.key if request_model.key else "asset_root"
                 log_file_download(
                     event,
                     database_id,
                     asset_id,
-                    request_model.key if request_model.key else "asset_root",
+                    audited_path,
                     {
                         "downloadType": request_model.downloadType,
                         "versionId": request_model.versionId
