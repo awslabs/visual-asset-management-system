@@ -743,6 +743,33 @@ export const NAG_REASON_LAMBDA_BASIC_EXECUTION =
 export const NAG_REASON_LAMBDA_VPC_ACCESS =
     "Grants only the ENI create/describe/delete a VPC-attached Lambda needs.";
 
+/** `AWSLambdaBasicExecutionRole` as an AwsSolutions-IAM4 finding names it, for an exact `appliesTo`. */
+export const NAG_IAM4_LAMBDA_BASIC_EXECUTION_POLICY =
+    "Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole";
+
+/** `AWSLambdaVPCAccessExecutionRole` as an AwsSolutions-IAM4 finding names it, for an exact `appliesTo`. */
+export const NAG_IAM4_LAMBDA_VPC_ACCESS_POLICY =
+    "Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole";
+
+/**
+ * The AwsSolutions-IAM4 suppression of `AWSLambdaVPCAccessExecutionRole` on the role of a function that
+ * runs outside the VPC (a custom resource provider, a CodeBuild build trigger).
+ *
+ * While the deployment has a VPC, `LambdaVpcEniPermissionsAspect` attaches the policy to the role of every
+ * Lambda function, so Lambda can delete a function's network interfaces after the function leaves the VPC,
+ * and denies the network interface changes to the function's code. A construct that scopes its IAM4
+ * suppressions with `appliesTo` instead of calling `suppressCdkNagLambda` adds this entry beside its
+ * `NAG_IAM4_LAMBDA_BASIC_EXECUTION_POLICY` entry; without a VPC it suppresses nothing.
+ */
+export const NAG_SUPPRESSION_LAMBDA_VPC_ACCESS_OUTSIDE_VPC: NagPackSuppression = {
+    id: "AwsSolutions-IAM4",
+    reason:
+        "While the deployment has a VPC, every Lambda role carries AWSLambdaVPCAccessExecutionRole " +
+        "so Lambda can manage the function's network interfaces; an inline Deny keeps those calls " +
+        "from the function's code.",
+    appliesTo: [NAG_IAM4_LAMBDA_VPC_ACCESS_POLICY],
+};
+
 /**
  * `AmazonECSTaskExecutionRolePolicy` + `AWSXrayWriteOnlyAccess` on a container role.
  *

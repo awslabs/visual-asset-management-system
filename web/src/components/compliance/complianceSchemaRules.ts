@@ -215,7 +215,7 @@ export function validateInputFiles(draft: InputFilesDraft): InputFilesErrors {
             errors.keys = "List at least one file path";
         } else if (keys.length > INPUT_FILES_MAX_KEYS) {
             errors.keys = `Use at most ${INPUT_FILES_MAX_KEYS} file paths`;
-        } else if (keys.some((key) => !key.startsWith("/") || key.length < 2)) {
+        } else if (keys.some((key) => !key.startsWith("/") || /^\/+$/.test(key))) {
             errors.keys = "Each path must begin with / and name a file, e.g. /models/part.stl";
         }
     }
