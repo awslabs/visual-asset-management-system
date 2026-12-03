@@ -2650,7 +2650,7 @@ paths:
                                                     type: boolean
                                                     description: "Whether the asset's files can be downloaded. When false, no file of this asset carries a presignedFileDownloadUrl regardless of generatePresignedUrls."
                                                 tags:
-                                                    type: array
+                                                    type: array # ash-ignore: CKV_OPENAPI_21 an asset holds any number of tags (the API checks each tag's length, not their count), so this response array has no bound to state
                                                     items:
                                                         type: string
                                                 asset_version_id:
