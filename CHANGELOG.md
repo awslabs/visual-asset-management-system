@@ -860,6 +860,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Backend** Creating an asset in a database that does not exist answers `VAMS General Error: Database does not exist`, with the prefix once; the handler passed a message that already carried it. ([#2202](https://github.com/awslabs/visual-asset-management-system/issues/2202))
 -   **Web** After a permanent delete from the asset page, the file manager stops loading the deleted asset's file list as the page navigates away and requests no further page of its files. ([#2218](https://github.com/awslabs/visual-asset-management-system/issues/2218))
 -   **Permissions** The `database-user` permission template no longer says the role can create workflows: its scoped workflow constraint grants `GET` only, so the description now lists workflow creation among what the role cannot do. ([#2200](https://github.com/awslabs/visual-asset-management-system/issues/2200))
+-   **Web** With several files selected, the file manager offers View Asset Files only when an enabled viewer can show every selected file together, as the File Viewer icon does, and only once the viewer list has loaded. It no longer opens a page that answers `No compatible multi-file viewers found`, for example for two `.glb` files on a deployment with no add-on viewer for them. ([#2232](https://github.com/awslabs/visual-asset-management-system/issues/2232))
 
 ### Chores
 
