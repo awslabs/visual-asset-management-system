@@ -1393,8 +1393,22 @@ def _fallback_database(bucket_id: str, bucket_name: str, prefix: str, cache_key:
     # Cache the result if creation was successful
     if created_db_id:
         database_cache.set(cache_key, created_db_id)
-    
-    return created_db_id
+        return created_db_id
+
+    # The create did not land. When a concurrent sync worker created the database a moment earlier, read it
+    # again (by key, consistent) and use it, as the look before the create would have: the record is not
+    # dropped (#2211). A read that fails raises RecordRedrive (lookup_database_row).
+    live_db, archived = lookup_database_row(unique_db_id)
+    if live_db:
+        logger.info(f"Using database {unique_db_id}, created by a concurrent write, for bucket {bucket_name} "
+                    f"prefix {prefix}")
+        database_cache.set(db_cache_key, live_db)
+        database_cache.set(cache_key, unique_db_id)
+        return unique_db_id
+    if archived:
+        logger.info(f"Database {unique_db_id} is archived, skipping creation")
+        database_cache.set(cache_key, ARCHIVED_DATABASE_CACHE_VALUE)
+    return None
 
 # restore_archived_asset's outcome when the asset has neither an archived nor a live record any more
 # (it was permanently deleted after the caller looked it up). The caller handles the key like any other
