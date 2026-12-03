@@ -961,6 +961,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Web tests** The core Playwright helpers select a file, not a folder of the same name, in the File Manager tree, and find a file whose label carries its primary type. Test harness only; nothing deployed changes. ([#2075](https://github.com/awslabs/visual-asset-management-system/issues/2075))
 -   **Backend tests** The constraint-regex quantifier-budget timing test measures the CPU time of the match instead of wall-clock time, so it no longer fails on a busy machine. Test harness only; nothing deployed changes. ([#1322](https://github.com/awslabs/visual-asset-management-system/issues/1322))
 -   **Backend tests** The metadata tests' `handlers.auth` stub carries `AUTH_METHOD_JWT` and `AUTH_METHOD_API_KEY`, so a backend test run that collects the metadata tests before another test imports `customLogging.auditLogging` (for example `tests/handlers/metadata tests/common/test_logMasking.py`) no longer fails at collection. Test harness only; nothing deployed changes. ([#2169](https://github.com/awslabs/visual-asset-management-system/issues/2169))
+-   **Backend tests** The process-output retry test of an attempt killed mid-move starts the second output's move before it kills the attempt, so the upload's pool cannot cancel that move and the retry no longer ingests the output a second time on a busy machine. Test harness only; nothing deployed changes. ([#1969](https://github.com/awslabs/visual-asset-management-system/issues/1969))
 
 ### Known Outstanding Issues
 
