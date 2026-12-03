@@ -872,6 +872,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **CLI** `vamscli asset-version create` and `asset-version revert` take the version comment from `--comment` or from the `--json-input` body, and refuse a call with neither. `create` refused a `--json-input` call without `--comment` as a missing option, and `revert` sent a request without a comment, which the API refuses. ([#2209](https://github.com/awslabs/visual-asset-management-system/issues/2209), [#2153](https://github.com/awslabs/visual-asset-management-system/issues/2153))
 -   **Web** The page of an asset whose ID contains two dots in a row (`..model`, `a..b`), which earlier releases accepted, shows its preview and files again instead of a raw validation error. ([#2210](https://github.com/awslabs/visual-asset-management-system/issues/2210))
     -   Note: the download route ignores a `key` sent with an asset preview download, and its refusal of `..` in a file key now reads `Cannot contain '..'.`
+-   **Backend** An asset archive that cannot archive its files in S3 fails and leaves the asset active: the delete markers it already created are removed again and no assetArchive history is written. It answered success and moved the record to the archived state while the objects were untouched. ([#2204](https://github.com/awslabs/visual-asset-management-system/issues/2204))
 
 ### Chores
 
@@ -962,6 +963,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Web tests** The core Playwright helpers select a file, not a folder of the same name, in the File Manager tree, and find a file whose label carries its primary type. Test harness only; nothing deployed changes. ([#2075](https://github.com/awslabs/visual-asset-management-system/issues/2075))
 -   **Backend tests** The constraint-regex quantifier-budget timing test measures the CPU time of the match instead of wall-clock time, so it no longer fails on a busy machine. Test harness only; nothing deployed changes. ([#1322](https://github.com/awslabs/visual-asset-management-system/issues/1322))
 -   **Backend tests** The metadata tests' `handlers.auth` stub carries `AUTH_METHOD_JWT` and `AUTH_METHOD_API_KEY`, so a backend test run that collects the metadata tests before another test imports `customLogging.auditLogging` (for example `tests/handlers/metadata tests/common/test_logMasking.py`) no longer fails at collection. Test harness only; nothing deployed changes. ([#2169](https://github.com/awslabs/visual-asset-management-system/issues/2169))
+-   **Web tests** The Cesium presigned-read test compares the URL the image element receives with the URL the mocked download returned, instead of building a second presigned URL from the clock, so it no longer fails when the two clock readings fall in different seconds. Test harness only; nothing deployed changes. ([#2241](https://github.com/awslabs/visual-asset-management-system/issues/2241))
 
 ### Known Outstanding Issues
 

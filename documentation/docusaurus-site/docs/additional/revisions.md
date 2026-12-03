@@ -697,6 +697,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Listings of an asset stored at a location starting with `/`** — For an asset whose stored location key starts with `/` (such as `/scans/`), the file list, asset version create and read, asset export and asset unarchive read the files that uploads write and the file routes act on. Before, the file list showed none of them, a version held none, the export left them out and an unarchive left every file archived. (issue #2240)
 -   **Workflow inputs of an asset stored at a location starting with `/`** — For such an asset (such as `/scans/`), a workflow run on the whole asset reads the asset's files, the keys the file list shows, and with `metadataInputs.assetFileMetadata` on, a whole-asset or folder selection adds one metadata record per file. Before, the whole-asset input named `/scans/`, where a pipeline found none of the files, and the run carried no per-file record for either selection. (issue #2255)
 -   **Pages of assets with `..` in their ID** — The page of an asset whose ID contains two dots in a row, which earlier releases accepted, shows its preview and files again instead of a raw validation error. The download route ignores a `key` sent with an asset preview download, and its refusal of `..` in a file key now reads `Cannot contain '..'.` (issue #2210)
+-   **Archive fails when S3 does** — Archiving an asset whose files cannot be archived in S3 answers an error and leaves the asset active with its files unchanged, instead of moving the record to the archived state. (issue #2204)
 
 **Documentation:**
 
@@ -774,6 +775,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Web e2e file tree helpers** — The core Playwright helpers select a file, not a folder of the same name, in the File Manager tree, and find a file whose label carries its primary type. Only the test harness changes. (issue #2075)
 -   **Load-independent regex timing test** — The backend test that bounds the cost of the most expensive accepted constraint regex measures CPU time instead of wall-clock time, so it no longer fails intermittently on a busy machine. Only the test harness changes. (issue #1322)
 -   **Backend test subsets with the metadata tests** — A test run that collects the metadata tests before another test imports the audit logging module, such as `tests/handlers/metadata` with `tests/common/test_logMasking.py`, no longer fails at collection. Only the test harness changes. (issue #2169)
+-   **Clock-independent Cesium presigned-read test** — The web test of image reads through presigned URLs compares the URL the image element receives with the one the mocked download returned, so it no longer fails when the clock crosses a second between two readings. Only the test harness changes. (issue #2241)
 
 **Known issues:**
 
