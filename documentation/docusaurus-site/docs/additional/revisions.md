@@ -298,6 +298,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 
 **Key fixes:**
 
+-   **File unarchive restores only the preview it was archived with** — Unarchiving a file restores only the previews archived with it; a preview that was replaced earlier, or archived by itself, stays archived. (issue #1774)
 -   **Asset unarchive restores empty folders** — Unarchiving an asset with its files also restores its empty folders. Assets archived before this release keep their folders archived. (issue #1775)
 -   **Bucket sync and a recently deleted asset** — Bucket sync no longer attributes a new file to an asset permanently deleted within the last minute. (issue #1999)
 -   **Bucket sync and a folder name with control characters** — Bucket sync refuses a folder name with control characters for an auto-created asset, as asset create does. (issue #2152)

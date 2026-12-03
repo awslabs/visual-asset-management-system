@@ -3214,6 +3214,22 @@ def archive_file(databaseId: str, assetId: str, file_path: str, is_prefix: bool,
         affectedFiles=affected_files
     )
 
+# A preview archived by the same file archive has its delete marker made within this many seconds of the file's
+# (the archive marks the file, then each preview in turn)
+PREVIEW_ARCHIVED_WITH_FILE_SECONDS = 60
+
+
+def _archived_with_file(file_marker: Dict, preview_marker: Optional[Dict]) -> bool:
+    """Whether the preview's current delete marker was made by the same archive as the file's: both exist and
+    their times differ by at most PREVIEW_ARCHIVED_WITH_FILE_SECONDS."""
+    if not file_marker or not preview_marker:
+        return False
+    file_time, preview_time = file_marker.get('LastModified'), preview_marker.get('LastModified')
+    if not file_time or not preview_time:
+        return False
+    return abs((preview_time - file_time).total_seconds()) <= PREVIEW_ARCHIVED_WITH_FILE_SECONDS
+
+
 def unarchive_file(databaseId: str, assetId: str, file_path: str, claims_and_roles: Dict) -> FileOperationResponseModel:
     """Unarchive a file by creating a new version prior to the delete marker
     
@@ -3340,6 +3356,16 @@ def unarchive_file(databaseId: str, assetId: str, file_path: str, claims_and_rol
                     # If no versions, skip this preview file
                     if not preview_versions:
                         logger.info(f"Preview file {preview_file} has no versions - skipping")
+                        continue
+
+                    # Only a preview archived with this file comes back (#1774): a preview the file's own
+                    # archive archived has its current delete marker made within seconds of the file's. One
+                    # that was replaced and archived earlier (or later, by itself) is left archived.
+                    preview_marker = next(
+                        (m for m in preview_versions_response.get('DeleteMarkers', [])
+                         if m['Key'] == preview_file and m.get('IsLatest', False)), None)
+                    if not _archived_with_file(delete_marker, preview_marker):
+                        logger.info(f"Preview file {preview_file} was not archived with {full_key} - skipping")
                         continue
 
                     # Find the latest version
