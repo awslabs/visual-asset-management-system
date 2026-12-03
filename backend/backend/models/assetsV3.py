@@ -52,6 +52,11 @@ MAX_PAGINATION_TOKEN_LENGTH = 4096
 MAX_PARTS_PER_FILE = 10000
 # Maximum number of files accepted in a single upload-initialize request.
 MAX_FILES_PER_UPLOAD_REQUEST = 1000
+# Most tags one asset write (create, update, ingest) accepts, sized well above real use. Reads and exports
+# of an asset that already holds more still work, and an update that leaves `tags` out never checks it.
+MAX_TAGS_PER_ASSET_REQUEST = 50
+# Most files one asset version request may list (`files`); `useLatestFiles` takes the whole asset.
+MAX_FILES_PER_ASSET_VERSION_REQUEST = 10000
 # Maximum total parts across all files in a single upload-initialize request.
 # This bounds the init Lambda's time/memory AND the presigned-URL response payload,
 # which must stay under the AWS Lambda synchronous response limit (6 MB) and the API
@@ -287,7 +292,7 @@ class CreateAssetRequestModel(BaseModel, extra='ignore'):
     assetName: str = Field(min_length=1, max_length=256)
     description: str = Field(min_length=4, max_length=256)
     isDistributable: bool
-    tags: Optional[list[str]] = []
+    tags: Optional[list[str]] = Field([], max_items=MAX_TAGS_PER_ASSET_REQUEST)
     # Optional existing folder in the database default S3 bucket. Whether the key names a folder or a file is
     # decided against S3 by createAsset, which refuses a file.
     bucketExistingKey: Optional[str] = Field(None, min_length=1, max_length=1024, regex=bucket_existing_key_pattern)
@@ -973,7 +978,7 @@ class IngestAssetInitializeRequestModel(BaseModel, extra='ignore'):
     assetName: str = Field(min_length=1, max_length=256)
     description: str = Field(min_length=4, max_length=256)
     isDistributable: bool = True
-    tags: Optional[list[str]] = []
+    tags: Optional[list[str]] = Field([], max_items=MAX_TAGS_PER_ASSET_REQUEST)
     files: List[UploadFileModel]
 
     _trim_names = validator('databaseId', 'assetId', 'assetName', pre=True, allow_reuse=True)(trim_name)
@@ -1034,7 +1039,7 @@ class IngestAssetCompleteRequestModel(BaseModel, extra='ignore'):
     assetName: str = Field(min_length=1, max_length=256)
     description: str = Field(min_length=4, max_length=256)
     isDistributable: bool = True
-    tags: Optional[list[str]] = []
+    tags: Optional[list[str]] = Field([], max_items=MAX_TAGS_PER_ASSET_REQUEST)
     uploadId: str
     files: List[UploadFileCompletionModel]
 
@@ -1108,7 +1113,7 @@ class UpdateAssetRequestModel(BaseModel, extra='ignore'):
     assetName: Optional[str] = Field(None, min_length=1, max_length=256)
     description: Optional[str] = Field(None, min_length=4, max_length=256)
     isDistributable: Optional[bool] = None
-    tags: Optional[List[str]] = None
+    tags: Optional[List[str]] = Field(None, max_items=MAX_TAGS_PER_ASSET_REQUEST)
 
     # assetName trims on the same terms as the create and ingest models. Without it an asset created
     # as `Landing Gear` could be RENAMED to `  Landing Gear  ` and stored padded — a near-duplicate
@@ -1237,7 +1242,8 @@ class AssetFileVersionItemModel(BaseModel, extra='ignore'):
 class CreateAssetVersionRequestModel(BaseModel, extra='ignore'):
     """Request model for creating a new asset version"""
     useLatestFiles: bool = False  # If true, use latest files in S3 bucket
-    files: Optional[List[AssetFileVersionItemModel]] = None  # List of files and their S3 versions
+    files: Optional[List[AssetFileVersionItemModel]] = Field(
+        None, max_items=MAX_FILES_PER_ASSET_VERSION_REQUEST)  # List of files and their S3 versions
     comment: str = Field(min_length=1, max_length=256)  # Required comment for the version
     versionAlias: Optional[str] = Field(None, max_length=64)  # Optional alias for the version
 

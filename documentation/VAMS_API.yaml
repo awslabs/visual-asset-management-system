@@ -13360,6 +13360,7 @@ components:
                     description: "Explicit asset identifier (2-255 characters). ASCII characters only, and cannot contain forward slashes. Auto-generated when omitted. The ASCII rule, and the rule that the last character is a letter, digit, underscore, comma, apostrophe or hyphen, apply where a caller names a new asset; an identifier already stored stays valid on every other operation. An identifier equal to a folder name VAMS reserves for system use (pipeline, pipelines, preview, previews, temp-upload, temp-uploads, workspace, workspaces, vams.preparedDownloads) is refused with 400."
                 tags:
                     type: array
+                    maxItems: 50
                     items:
                         type: string
                     description: "Tags for categorization. Each name must resolve in the asset's database or GLOBAL, and every required tag type that has tags must be represented."
@@ -16542,6 +16543,7 @@ components:
                     default: true
                 tags:
                     type: array
+                    maxItems: 50
                     description: "Tags applied when the asset is created"
                     items:
                         type: string
@@ -16586,6 +16588,7 @@ components:
                     default: true
                 tags:
                     type: array
+                    maxItems: 50
                     items:
                         type: string
                 uploadId:
@@ -18533,6 +18536,7 @@ components:
                     type: boolean
                 tags:
                     type: array
+                    maxItems: 50
                     items:
                         $ref: "#/components/schemas/object_name_pattern_regex"
         
@@ -19362,6 +19366,7 @@ components:
                     default: true
                 files:
                     type: array
+                    maxItems: 10000
                     items:
                         $ref: "#/components/schemas/assetFileVersionItemModel"
                     description: "Specific files to include in this version"
