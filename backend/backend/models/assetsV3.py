@@ -84,9 +84,18 @@ UPLOAD_RESPONSE_BASE_OVERHEAD_BYTES = 2048
 
 # Maximum file keys accepted in a single bulk download request. Each key
 # produces one presigned URL in the response, so this cap keeps the response
-# payload under the AWS Lambda synchronous response limit (6 MB). Do not raise
-# it without re-checking the worst-case response-size math (keys x URL length).
+# payload under the AWS Lambda synchronous response limit (6 MB) for ordinary
+# keys. The cap alone does not bound the response, because each URL carries the
+# file's S3 key percent-encoded, so download_asset_files_bulk also measures the
+# response it built and refuses one over MAX_DOWNLOAD_RESPONSE_BYTES. Do not
+# raise it without re-checking the worst-case response-size math (keys x URL length).
 MAX_KEYS_PER_DOWNLOAD_REQUEST = 1500
+
+# Budget for the serialized bulk download response, counted as sent: the JSON body
+# escaped once more inside the Lambda proxy envelope. It leaves about 1 MB of
+# headroom under the 6 MB Lambda response limit for the envelope and its headers,
+# the same budget as MAX_UPLOAD_INITIALIZE_RESPONSE_BYTES.
+MAX_DOWNLOAD_RESPONSE_BYTES = 5 * 1024 * 1024
 
 # S3 caps an object key at 1024 UTF-8 bytes. An asset-relative path is combined
 # with the asset base prefix to build that key, so it is bounded by the same
