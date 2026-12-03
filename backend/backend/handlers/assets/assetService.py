@@ -1831,6 +1831,10 @@ def _delete_asset_objects_for_permanent_deletion(asset, bucket_name, database_id
     if "assetLocation" in asset and "Key" in asset["assetLocation"]:
         location = asset["assetLocation"]["Key"]
         if location:
+            # The listing prefix is the location key without a stored leading '/', the keys uploads write and
+            # the file routes act on (#2240). S3 lists the prefix as given, so the stored key with its slash
+            # lists nothing: the delete removed the asset's records and kept its files (#2254)
+            location = normalize_location(location)
             logger.info(f"Deleting S3 asset objects and all versions with prefix {location} from bucket {bucket_name}")
             # The files of an asset nested in the location are that asset's and stay
             nested = nested_locations_for(asset, bucket_name)
@@ -1849,6 +1853,8 @@ def _delete_asset_objects_for_permanent_deletion(asset, bucket_name, database_id
     if complete and "previewLocation" in asset and "Key" in asset["previewLocation"]:
         prefix = asset["previewLocation"]["Key"]
         if prefix:
+            # The preview location is spelled the way the asset location is, and is listed the same way
+            prefix = normalize_location(prefix)
             logger.info(f"Deleting S3 preview objects and all versions with prefix {prefix} from bucket {bucket_name}")
             try:
                 deleted_items["s3_objects"].extend(delete_s3_prefix_all_versions(bucket_name, prefix, location=prefix))
