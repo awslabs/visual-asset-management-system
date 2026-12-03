@@ -298,6 +298,9 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 
 **Key fixes:**
 
+-   **Subscribing a user with no profile** — With Amazon Cognito and Lambda functions outside the VPC, a user who has no VAMS user profile is subscribed with the email of their Cognito user instead of being refused with "does not have a valid email to use". (issue #1354)
+-   **Subscription row after the email subscriptions** — A subscription is saved after its email subscriptions exist, so a failed subscribe no longer leaves a row that blocks the retry, and a topic created for an asset that was archived or deleted meanwhile is removed. (issue #2205, #2203)
+-   **Asset notification topic on first subscription** — An asset gets its email-notification topic on its first subscription instead of at creation, so asset creation no longer counts against the Amazon SNS topic quota; topics that exist stay. (issue #1557)
 -   **Report of disconnected buckets after the upgrade** — The v2.6 to v2.7 migration gains the report-only step `bucketsAndAssetLifecycleReport`, which lists disconnected bucket registrations with their databases and asset counts. (issue #1769)
 -   **Assets on a removed external bucket** — An asset whose external bucket was removed from the configuration now answers 409 with a clear message for file, workflow, archive and delete actions, and its bucket shows as disconnected; adding the bucket back with the same bucket and prefix reconnects it. (issue #1769, #1907)
 -   **Stack delete with an unreadable external bucket** — Deleting the stack no longer fails when the versioning setting of an external asset bucket cannot be read. (issue #1927)
