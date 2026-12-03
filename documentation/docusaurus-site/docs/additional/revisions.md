@@ -774,6 +774,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Web e2e file tree helpers** — The core Playwright helpers select a file, not a folder of the same name, in the File Manager tree, and find a file whose label carries its primary type. Only the test harness changes. (issue #2075)
 -   **Load-independent regex timing test** — The backend test that bounds the cost of the most expensive accepted constraint regex measures CPU time instead of wall-clock time, so it no longer fails intermittently on a busy machine. Only the test harness changes. (issue #1322)
 -   **Backend test subsets with the metadata tests** — A test run that collects the metadata tests before another test imports the audit logging module, such as `tests/handlers/metadata` with `tests/common/test_logMasking.py`, no longer fails at collection. Only the test harness changes. (issue #2169)
+-   **Clock-independent Cesium presigned-read test** — The web test of image reads through presigned URLs compares the URL the image element receives with the one the mocked download returned, so it no longer fails when the clock crosses a second between two readings. Only the test harness changes. (issue #2241)
 
 **Known issues:**
 
