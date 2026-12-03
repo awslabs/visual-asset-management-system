@@ -189,6 +189,7 @@ def _run_transform_stage(
 ) -> PipelineStage:
     """Execute the coordinate transformation stage."""
     from coord_xform.config import (
+        ColorDepth,
         OnMismatch,
         OutputConfig,
         OutputFormat,
@@ -278,6 +279,7 @@ def _run_transform_stage(
                     "combinedScaleFactor"
                 ),
                 chunk_size=transform_params.get("chunkSize", 1_000_000),
+                color_depth=ColorDepth.parse(transform_params.get("colorDepth")),
             ),
             validation=ValidationConfig(
                 enforce_source_crs=transform_params.get(

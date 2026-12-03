@@ -101,6 +101,8 @@ def run_pipeline(config: PipelineConfig, inputs: list[Path]) -> PipelineReport:
 
                 fmt = detect_format(pc_path)
                 reader = get_reader(fmt)
+                # Only the LAS/LAZ reader reads it; the others ignore it (#1406).
+                reader.colour_depth = config.transform.color_depth
 
                 base_stem = _output_base_stem(config, pc_path)
 
@@ -191,7 +193,7 @@ def run_pipeline(config: PipelineConfig, inputs: list[Path]) -> PipelineReport:
                     )
 
             except Exception as exc:
-                error_msg = f"{input_path}: {type(exc).__name__}: {exc}"
+                error_msg = f"{input_path.name}: {type(exc).__name__}: {exc}"
                 errors.append(error_msg)
                 log.error(
                     "pipeline.file_failed",
@@ -238,7 +240,9 @@ def _handle_validation(
 
     match config.validation.on_mismatch:
         case OnMismatch.ERROR:
-            messages = [f"  {r.file_path}: {r.message}" for r in failures]
+            # The file's name, not its path: the failure reaches the user, and the path is a scratch
+            # location in the container (#1779).
+            messages = [f"  {Path(r.file_path).name}: {r.message}" for r in failures]
             raise CrsValidationError(
                 "CRS validation failed:\n" + "\n".join(messages)
             )

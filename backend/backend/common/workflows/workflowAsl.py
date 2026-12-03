@@ -44,8 +44,8 @@ logger = safeLogger()
 # whenever the builders change every definition. 2 adds the wait for large outputs (#1123); 3 adds the
 # process-output retry of Sandbox.Timedout and EarlierIngestionInProgress (#1290, #1271); 4 the retry
 # of a refused resource-name lookup on the scaffolding states (#1187); 5 that retry's 15 s first
-# interval (#1187).
-ASL_SCHEMA_VERSION = 5
+# interval (#1187); 6 the retry of CrossCallThrottled by the throttle retrier (#1857).
+ASL_SCHEMA_VERSION = 6
 
 # Published versions kept per workflow state machine. Step Functions caps a state machine at 1000
 # versions; older ones are deleted after each deploy. A launch reads the newest from the workflow

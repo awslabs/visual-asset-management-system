@@ -34,6 +34,11 @@ const PipelineTemplateSelect: React.FC<{
             <option value="">
                 {isLoading ? "Loading templates…" : "None (choose at run time)"}
             </option>
+            {/* A stored default the pipeline no longer has stays visible and selected, so an
+                unchanged save keeps it and the user can see it and pick another. */}
+            {!isLoading && value && !templates.some((t) => t.templateId === value) && (
+                <option value={value}>Missing template {value}</option>
+            )}
             {templates.map((t) => (
                 <option key={t.templateId} value={t.templateId}>
                     {t.templateName}
