@@ -298,6 +298,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 
 **Key fixes:**
 
+-   **Pipeline Lambda functions are tagged** — Lambda functions VAMS creates for pipelines are tagged with their pipeline, database and stack, and the upgrade report lists every such function for cleanup; archiving a pipeline still keeps its function. (issue #1685)
 -   **File unarchive restores only the preview it was archived with** — Unarchiving a file restores only the previews archived with it; a preview that was replaced earlier, or archived by itself, stays archived. (issue #1774)
 -   **Asset unarchive restores empty folders** — Unarchiving an asset with its files also restores its empty folders. Assets archived before this release keep their folders archived. (issue #1775)
 -   **Bucket sync and a recently deleted asset** — Bucket sync no longer attributes a new file to an asset permanently deleted within the last minute. (issue #1999)

@@ -135,6 +135,8 @@ while read -r FN; do
 done < vams-pipeline-functions.txt
 ```
 
+Functions VAMS creates from v2.7.0 also carry the tags `VAMS:pipelineId`, `VAMS:databaseId`, `VAMS:createdBy` (`VAMS pipeline`) and `VAMS:stack` (the core stack name), so they can be found by tag after the stack is gone, for example with `aws resourcegroupstaggingapi get-resources --resource-type-filters lambda:function --tag-filters Key=VAMS:createdBy,Values="VAMS pipeline"`. Functions created before v2.7.0 have no tags; the `bucketsAndAssetLifecycleReport` step of the v2.6 to v2.7 migration lists every function VAMS created for a pipeline, archived pipelines included, and whether it still exists. VAMS never deletes such a function itself: archiving a pipeline keeps it, so a pipeline created again with the same ID reuses it.
+
 ## Step 1: Destroy the CDK stack
 
 Run the CDK destroy command from the `infra` directory. This removes all CloudFormation-managed resources.
