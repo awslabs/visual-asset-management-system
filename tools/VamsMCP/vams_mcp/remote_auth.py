@@ -16,12 +16,12 @@ The rules follow the VAMS API authorizer (``backend/backend/common/auth/authoriz
   default, or ``client_id`` or both; the first claim of the list the token carries decides, and a later
   claim cannot rescue a mismatch), is a configured audience; and the token names a user: the configured
   user id claim when one is set (that claim only), else the first of ``cognito:username``, ``username``
-  and ``sub``. That identity must not be the token's own client identifier (``client_id``, ``azp``,
-  ``cid``), and the token must carry no app-only marker (``gty`` = ``client-credentials``, ``idtyp`` =
-  ``app``, ``preferred_username`` starting ``service-account-``). The two claim settings are the
-  deployment's ``lambdaAuthorizorJWTAudienceClaims`` and ``lambdaAuthorizorJWTUserIdClaim``;
-  ``tests/test_remote_auth_parity.py`` runs one set of token fixtures through this verifier and the
-  authorizer and requires the same outcome.
+  and ``sub`` that is a non-empty string. That identity must not be the token's own client identifier
+  (``client_id``, ``azp``, ``cid``), and the token must carry no app-only marker (``gty`` =
+  ``client-credentials``, ``idtyp`` = ``app``, ``preferred_username`` starting ``service-account-``).
+  The two claim settings are the deployment's ``lambdaAuthorizorJWTAudienceClaims`` and
+  ``lambdaAuthorizorJWTUserIdClaim``; ``tests/test_remote_auth_parity.py`` runs one set of token
+  fixtures through this verifier and the authorizer and requires the same outcome.
 
 The configured audiences are this server's own clients only (the ones the operator registered for
 remote MCP clients), not the web application's client, so a web-app token is not accepted here.
@@ -467,7 +467,12 @@ class TokenVerifier:
         if self.settings.user_id_claim:
             identity = claims.get(self.settings.user_id_claim)
         else:
-            identity = claims.get("cognito:username") or claims.get("username") or claims.get("sub")
+            identity = None
+            for name in ("cognito:username", "username", "sub"):
+                value = claims.get(name)
+                if isinstance(value, str) and value != "":
+                    identity = value
+                    break
         if not _non_blank(identity) or _is_machine_token(claims):
             raise _Rejected("no_user")
         client_ids = {claims.get(c) for c in _CLIENT_IDENTIFIER_CLAIMS if _non_blank(claims.get(c))}
