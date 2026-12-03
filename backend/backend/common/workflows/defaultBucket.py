@@ -23,6 +23,11 @@ from customLogging.logger import safeLogger
 logger = safeLogger()
 
 
+# The answer every caller gives, as a 400, when the default bucket cannot be resolved (#1926): the
+# caller can do nothing about it, but a 500 with no reason hides what an administrator must fix.
+DEFAULT_BUCKET_UNRESOLVED_MESSAGE = "The workflow run bucket could not be resolved."
+
+
 class DefaultBucketNotFoundError(Exception):
     """Raised when the VAMS default asset bucket cannot be resolved to one bucket."""
 

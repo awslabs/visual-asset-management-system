@@ -70,7 +70,7 @@ class TestPayloadContract:
 
     def test_the_public_keys_are_exactly_the_five_of_the_spec_plus_the_continuation(self, reindexer):
         assert reindexer.ALLOWED_KEYS == frozenset(
-            {"operation", "dryRun", "limit", "databaseId", "startAfter", "continuation"})
+            {"operation", "dryRun", "limit", "databaseId", "startAfter", "continuation", "skipIndexed"})
 
 
 @pytest.mark.unit

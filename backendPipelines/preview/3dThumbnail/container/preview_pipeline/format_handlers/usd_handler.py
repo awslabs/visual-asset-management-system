@@ -74,6 +74,21 @@ _UNDRAWN_TYPES = ("Points", "BasisCurves", "NurbsCurves", "HermiteCurves", "Nurb
 # Prim paths named per type in the log and the result.
 MAX_SKIPPED_PATHS = 5
 
+# A Gaussian splat stored in USD (the Splat Toolbox's .usdz, written with the 3DGRUT exporter) is one or
+# more ParticleField prims (ParticleField3DGaussianSplat, or ParticleField with a surfel kernel) under
+# /World/Gaussians: positions, orientations, scales, opacities and spherical-harmonics coefficients, in
+# half or full precision, split into partitions for a large scene. They are not meshes, and the loader has
+# no renderer for them: a stage holding only such prims completes with GAUSSIAN_SPLAT_IN_USD_MESSAGE
+# (the splat's .ply, .spz or .sog files are the ones a thumbnail is made from) instead of failing (#1445).
+PARTICLE_FIELD_TYPE_PREFIX = "ParticleField"
+GAUSSIAN_SPLAT_IN_USD_MESSAGE = (
+    "No thumbnail was written: the file is a Gaussian splat stored in USD, which the 3D Preview Thumbnail "
+    "does not draw.")
+
+
+class GaussianSplatInUsd(ValueError):
+    """The stage holds Gaussian splat (ParticleField) prims and no geometry the loader draws."""
+
 # A root prim beside the default prim is left out of the preview only when it looks like a thumbnail rig
 # by both tests: it is at least RIG_SCALE times larger than the default prim, and it holds both a camera
 # and a light (a rig is a huge environment with its own lights and camera). A root that fails either test
@@ -127,7 +142,7 @@ def load(file_path: str, asset_root: str = None, report: dict = None) -> pv.Poly
 
     stage = Usd.Stage.Open(file_path)
     if stage is None:
-        raise ValueError(f"Failed to open USD stage: {file_path}")
+        raise ValueError(f"Failed to open USD stage: {os.path.basename(str(file_path))}")
 
     time = _read_time(stage)
     xform_cache = UsdGeom.XformCache(time)
@@ -142,6 +157,8 @@ def load(file_path: str, asset_root: str = None, report: dict = None) -> pv.Poly
     if default_prim is not None and parts:
         rigs = _find_rigs(stage, default_prim, parts, part_roots)
         if rigs:
+            context.light_card_flags = [flag for flag, root in zip(context.light_card_flags, part_roots)
+                                        if root not in rigs]
             parts = [part for part, root in zip(parts, part_roots) if root not in rigs]
             left_out = set(rigs)
             if report is not None:
@@ -155,6 +172,8 @@ def load(file_path: str, asset_root: str = None, report: dict = None) -> pv.Poly
     if report is not None and skipped:
         report["skippedPrims"] = skipped
     if not parts:
+        if context.particle_fields and not skipped:
+            raise GaussianSplatInUsd(GAUSSIAN_SPLAT_IN_USD_MESSAGE)
         if skipped:
             raise ValueError("No valid mesh geometry found in USD stage: the stage holds only "
                              + describe_skipped(skipped)
@@ -176,8 +195,12 @@ def load(file_path: str, asset_root: str = None, report: dict = None) -> pv.Poly
         logger.warning(f"Textures not read, past the {context.texture_budget / 1024 ** 2:.1f} MiB of decoded "
                        f"textures the stage may hold: {context.textures_over_budget}")
 
-    # A backdrop (a ground or environment plane) is dropped before the parts are merged, so the
-    # prims kept take their colours as a stage holding them alone would.
+    # The card a light rig draws behind its light (a flat sheet beside a UsdLux light) is dropped first,
+    # then a backdrop (a ground or environment plane), before the parts are merged, so the prims kept
+    # take their colours as a stage holding them alone would.
+    cards = scene_parts.light_card_keep([points for points, _, _ in parts], context.light_card_flags)
+    if cards is not None:
+        parts = [part for part, kept in zip(parts, cards) if kept]
     keep = scene_parts.backdrop_keep([points for points, _, _ in parts])
     if keep is not None:
         parts = [part for part, kept in zip(parts, keep) if kept]
@@ -254,6 +277,8 @@ def _collect_parts(root, xform_cache, context, plan=None):
     time = context.time
     parts = []
     roots = []
+    # Whether each part's gprim is a candidate light card (``_holds_light``), in step with ``parts``.
+    context.light_card_flags = cards = []
     gprim_index = -1
     iterator = iter(Usd.PrimRange(root, Usd.TraverseInstanceProxies()))
     for prim in iterator:
@@ -267,10 +292,13 @@ def _collect_parts(root, xform_cache, context, plan=None):
             expanded = _expand_point_instancer(prim, xform_cache, context, plan)
             parts.extend(expanded)
             roots.extend([_root_name(prim)] * len(expanded))
+            cards.extend([False] * len(expanded))
             iterator.PruneChildren()
             if plan is None and context.capped:
                 break
             continue
+        if prim.GetTypeName().startswith(PARTICLE_FIELD_TYPE_PREFIX):
+            context.particle_fields += 1
         if prim.IsA(UsdGeom.Gprim):
             _note_undrawn(prim, context)
         if plan is not None:
@@ -283,6 +311,7 @@ def _collect_parts(root, xform_cache, context, plan=None):
         if part is not None:
             parts.append(part)
             roots.append(_root_name(prim))
+            cards.append(_holds_light(prim.GetParent()))
         if context.points_total > MAX_POINTS:
             context.capped = True
             if plan is not None:
@@ -290,6 +319,19 @@ def _collect_parts(root, xform_cache, context, plan=None):
                                f"remaining prims are skipped")
             break
     return parts, roots
+
+
+def _holds_light(prim):
+    """True when ``prim`` has a child that is a UsdLux light: the parent of a light rig's emitter card
+    (``lights/emitterLeft`` holds a RectLight and the sheet drawn behind it)."""
+    from pxr import UsdLux
+
+    if not prim or prim.IsPseudoRoot():
+        return False
+    for child in prim.GetChildren():
+        if child.IsA(UsdLux.BoundableLightBase) or child.IsA(UsdLux.NonboundableLightBase):
+            return True
+    return False
 
 
 def _collect_scene(root, xform_cache, context):
@@ -667,16 +709,21 @@ class _LoadContext:
         self.capped = False
         # (type name, path, root prim name) of each rendered prim of an undrawn type met by the walk.
         self.skipped_prims = []
+        # ParticleField (Gaussian splat) prims met by the walk.
+        self.particle_fields = 0
         # Bounds the number of prims one walk visits (instance proxies included). A file of nested
         # instanceable prims composes cheaply but expands to 2^depth proxies, which hold no vertices,
         # so the MAX_POINTS vertex cap never stops the walk; this does.
         self.scene_limit = SceneLimit("USD stage", max_nodes=MAX_SCENE_NODES)
+        # Per part of the last walk: its gprim sits beside a light (``_holds_light``).
+        self.light_card_flags = []
 
     def reset_counts(self):
         """Forget what a discarded walk counted, so a second walk of the stage starts clean."""
         self.points_total = 0
         self.capped = False
         self.skipped_prims = []
+        self.particle_fields = 0
         self.mdl_unread.clear()
         self.mdl_approximated.clear()
         self.scene_limit = SceneLimit("USD stage", max_nodes=MAX_SCENE_NODES)
