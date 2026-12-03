@@ -502,9 +502,10 @@ jobs:
               uses: actions/checkout@v4
 
             - name: Download web build
-              # GitHub-maintained actions/* use major-version tags; third-party actions are SHA-pinned.
-              # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
-              uses: actions/download-artifact@v4
+              # Pinned to the commit of v4.3.0 (the release the v4 tag points to) rather than the major tag:
+              # dependency scanners read `@v4` as version 4.0.0, inside the range of an advisory fixed in
+              # 4.1.3, and report it.
+              uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
               with:
                   name: web-dist
                   path: web/dist
@@ -556,9 +557,10 @@ jobs:
               uses: actions/checkout@v4
 
             - name: Download web build
-              # GitHub-maintained actions/* use major-version tags; third-party actions are SHA-pinned.
-              # nosemgrep: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
-              uses: actions/download-artifact@v4
+              # Pinned to the commit of v4.3.0 (the release the v4 tag points to) rather than the major tag:
+              # dependency scanners read `@v4` as version 4.0.0, inside the range of an advisory fixed in
+              # 4.1.3, and report it.
+              uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
               with:
                   name: web-dist
                   path: web/dist

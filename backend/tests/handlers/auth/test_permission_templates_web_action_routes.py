@@ -59,6 +59,8 @@ EXPECTED_LISTING = {
         "/database/{databaseId}/assets/{assetId}": {"GET"},
         "/database/{databaseId}/assets/{assetId}/archiveAsset": {"DELETE"},
         "/database/{databaseId}/assets/{assetId}/archiveFile": {"DELETE"},
+        "/database/{databaseId}/assets/{assetId}/moveFile": {"POST"},
+        "/database/{databaseId}/assets/{assetId}/copyFile": {"POST"},
         "/database/{databaseId}/assets/{assetId}/metadata": {"GET", "POST"},
         "/database/{databaseId}/assets/{assetId}/metadata/file": {"GET", "POST"},
         "/asset-links/{assetLinkId}/metadata": {"GET", "POST", "PUT", "DELETE"},
