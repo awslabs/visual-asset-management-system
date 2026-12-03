@@ -1626,14 +1626,10 @@ def process_asset_batch(
                 if not file['isFolder']:
                     base_file_key = file['key']
                     top_preview = select_newest_preview_file(preview_lookup.get(base_file_key, []))
-                    if top_preview and not is_folder_location(asset_location_key):
+                    # The path the file list gives the preview key, so '{location}//x.glb.previewFile.png'
+                    # is '//x.glb.previewFile.png', not the preview path of the other file '/x.glb' (#2257)
+                    if top_preview:
                         preview_file_path = relative_path_in(asset_location_key, top_preview) or ''
-                    elif top_preview:
-                        if top_preview.startswith(asset_location_key):
-                            preview_relative = top_preview[len(asset_location_key):]
-                            if not preview_relative.startswith('/'):
-                                preview_relative = '/' + preview_relative
-                            preview_file_path = preview_relative
 
                 export_file = {
                     'fileName': file['fileName'],

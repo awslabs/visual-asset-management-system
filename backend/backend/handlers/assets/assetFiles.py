@@ -1499,14 +1499,10 @@ def process_preview_files(
     logger.info(f"Found {len(preview_files)} preview files: {preview_files}")
     
     for preview_file in preview_files:
-        # Calculate the destination preview file path
-        source_dir = os.path.dirname(source_key)
-        dest_dir = os.path.dirname(dest_key)
-        preview_filename = os.path.basename(preview_file)
-        source_filename = os.path.basename(source_key)
-        dest_filename = os.path.basename(dest_key)
-        new_preview_filename = preview_filename.replace(source_filename, dest_filename, 1)
-        preview_dest = os.path.join(dest_dir, new_preview_filename).replace('\\', '/')
+        # The destination key followed by the preview's own suffix ('.previewFile.{ext}'; every key listed
+        # above starts with source_key). Joining onto os.path.dirname(dest_key) dropped an empty segment, so a
+        # destination '{location}//q.glb' wrote its preview to the preview key of the other file '/q.glb' (#2258)
+        preview_dest = dest_key + preview_file[len(source_key):]
         
         logger.info(f"{operation.capitalize()}ing preview file from {preview_file} to {preview_dest}")
         

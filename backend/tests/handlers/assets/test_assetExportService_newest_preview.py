@@ -88,3 +88,62 @@ class TestTheExportAttachesTheNewestPreview:
             f"{_PREFIX}model.glb.previewFile.jpg": _OLD,
         })
         assert previews == {'/model.glb': '/model.glb.previewFile.jpg'}, previews
+
+
+@pytest.mark.unit
+class TestADoubleSlashFileExportsItsOwnPreviewPath:
+    """``{location}//x.glb`` is its own file at ``//x.glb`` (#1977), beside ``/x.glb``. The folder branch of the
+    preview mapping cut the location off ``{location}//x.glb.previewFile.png`` and kept
+    ``/x.glb.previewFile.png``, the other file's preview path (#2257)."""
+
+    def test_x_and_double_slash_x_each_export_their_own_preview(self):
+        m = _load_asset_export_service()
+        previews = _exported_previews(m, {
+            f"{_PREFIX}x.glb": _OLD,
+            f"{_PREFIX}x.glb.previewFile.png": _OLD,
+            f"{_PREFIX}/x.glb": _OLD,
+            f"{_PREFIX}/x.glb.previewFile.gif": _OLD,
+        })
+        assert previews == {
+            '/x.glb': '/x.glb.previewFile.png',
+            '//x.glb': '//x.glb.previewFile.gif',
+        }, previews
+
+    def test_control_a_double_slash_file_without_a_preview_does_not_take_the_other_files(self):
+        m = _load_asset_export_service()
+        previews = _exported_previews(m, {
+            f"{_PREFIX}x.glb": _OLD,
+            f"{_PREFIX}x.glb.previewFile.png": _OLD,
+            f"{_PREFIX}/x.glb": _OLD,
+        })
+        assert previews == {'/x.glb': '/x.glb.previewFile.png', '//x.glb': ''}, previews
+
+    def test_control_an_empty_segment_further_down_keeps_its_path(self):
+        m = _load_asset_export_service()
+        previews = _exported_previews(m, {
+            f"{_PREFIX}a/x.glb": _OLD,
+            f"{_PREFIX}a/x.glb.previewFile.png": _OLD,
+            f"{_PREFIX}a//x.glb": _OLD,
+            f"{_PREFIX}a//x.glb.previewFile.jpg": _OLD,
+        })
+        assert previews == {
+            '/a/x.glb': '/a/x.glb.previewFile.png',
+            '/a//x.glb': '/a//x.glb.previewFile.jpg',
+        }, previews
+
+    def test_a_stored_leading_slash_location_maps_the_same_way(self):
+        """A location stored as '/db/asset/' (#2240) lists and maps the keys without that '/'."""
+        m = _load_asset_export_service()
+        s3 = _DatedS3({
+            f"{_PREFIX}x.glb": _OLD,
+            f"{_PREFIX}x.glb.previewFile.png": _OLD,
+            f"{_PREFIX}/x.glb": _OLD,
+            f"{_PREFIX}/x.glb.previewFile.gif": _OLD,
+        })
+        response = _run_export(m, s3, _CountingQueryClient(), [_asset_item(prefix='/' + _PREFIX)])
+        previews = {file['relativePath']: file['previewFile']
+                    for asset in response['assets'] for file in asset['files']}
+        assert previews == {
+            '/x.glb': '/x.glb.previewFile.png',
+            '//x.glb': '//x.glb.previewFile.gif',
+        }, previews
