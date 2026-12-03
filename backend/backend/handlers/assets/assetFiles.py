@@ -2237,14 +2237,14 @@ def find_newest_preview_file_for_base(bucket: str, base_key: str) -> Optional[st
     """The key of the newest allowed preview object for ``base_key`` (see select_newest_preview_file).
 
     Only the file's own previews count (``_is_preview_of``): the listed prefix also matches keys inside a
-    folder whose name starts with it, such as ``p/model.glb.previewFile.png/model.glb.previewFile.jpg``."""
-    directory = os.path.dirname(base_key)
-    prefix = f"{directory}/" if directory else ""
-    pattern = f"{os.path.basename(base_key)}{PREVIEW_FILE_PATTERN}"
+    folder whose name starts with it, such as ``p/model.glb.previewFile.png/model.glb.previewFile.jpg``.
+    The prefix is the base file's own key, so ``A1//x.glb`` lists its own previews and not those of
+    ``A1/x.glb`` (#2239)."""
+    prefix = f"{base_key}{PREVIEW_FILE_PATTERN}"
     candidates = []
     try:
         paginator = s3_client.get_paginator('list_objects_v2')
-        for page in paginator.paginate(Bucket=bucket, Prefix=prefix + pattern):
+        for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
             for obj in page.get('Contents', []):
                 if _is_preview_of(base_key, obj['Key']):
                     candidates.append((obj['Key'], obj.get('LastModified'), False))
