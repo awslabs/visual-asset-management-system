@@ -293,10 +293,20 @@ export function EnhancedFileManager({
         }
     }, [assetVersionId]);
 
+    // Set while the file manager is unmounted (the asset page navigated away, for example after a
+    // permanent delete): a running load then requests no further page and starts no later phase
+    const unmountedRef = useRef(false);
+    useEffect(() => {
+        unmountedRef.current = false;
+        return () => {
+            unmountedRef.current = true;
+        };
+    }, []);
+
     // Function to load files with streaming pagination
     const loadFilesStreaming = useCallback(
         async (basic: boolean, showArchived: boolean) => {
-            if (!databaseId || !assetId) return;
+            if (!databaseId || !assetId || unmountedRef.current) return;
 
             const phase = basic ? "basic-loading" : "detailed-loading";
 
@@ -311,6 +321,9 @@ export function EnhancedFileManager({
                 });
 
                 for await (const page of stream) {
+                    if (unmountedRef.current) {
+                        break;
+                    }
                     if (!page.success) {
                         // Console logging only: a % specifier in the interpolated value can at most
                         // garble this one log line; nothing is executed, stored or returned from
@@ -356,6 +369,9 @@ export function EnhancedFileManager({
                     },
                 });
             } catch (error) {
+                if (unmountedRef.current) {
+                    return;
+                }
                 // Console logging only: a % specifier in the interpolated value can at most garble
                 // this one log line; nothing is executed, stored or returned from it.
                 // nosemgrep: javascript.lang.security.audit.unsafe-formatstring.unsafe-formatstring
@@ -468,6 +484,10 @@ export function EnhancedFileManager({
 
             // Phase 1: Load basic data
             await loadFilesStreaming(true, state.showArchived);
+            if (unmountedRef.current) {
+                loadingRef.current = false;
+                return;
+            }
 
             // Phase 2: Load detailed data
             await loadFilesStreaming(false, state.showArchived);

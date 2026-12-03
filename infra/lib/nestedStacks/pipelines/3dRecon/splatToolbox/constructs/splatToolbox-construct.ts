@@ -478,7 +478,6 @@ export class SplatToolboxConstruct extends Construct {
             value: SplatToolboxPipelineVamsExecuteFunction.functionName,
             description:
                 "The Splat Toolbox Pipeline Lambda Function Name to use in a VAMS Pipeline",
-            exportName: "SplatToolboxLambdaExecutionFunctionName",
         });
         this.pipelineVamsLambdaFunctionName = SplatToolboxPipelineVamsExecuteFunction.functionName;
 
