@@ -442,7 +442,7 @@ A role sees an archived asset only when its permission constraints match the arc
 ## Permanent Asset Deletion
 
 :::warning
-Permanent deletion is irreversible. The asset, all its files in Amazon S3, all version history, metadata, and relationships are permanently destroyed.
+Permanent deletion is irreversible. The asset, all its files in Amazon S3, all version history, metadata, and relationships are permanently destroyed, as are every user's [zip downloads](zip-downloads.md) of the asset.
 :::
 
 To permanently delete an asset:
@@ -456,6 +456,8 @@ To permanently delete an asset:
 An archived asset's page offers **Delete permanently** instead, which opens the same dialog already set to permanent deletion.
 
 The asset's files are deleted from Amazon S3 before any of its records. If Amazon S3 does not delete every file version, for example because VAMS is not allowed to delete objects in the asset's storage bucket or the objects are locked, the deletion modal shows an error and the asset stays, with the files that could not be deleted. Ask an administrator to check the bucket's permissions and object lock settings, then delete the asset again.
+
+The deletion also removes every user's zip downloads of the asset and stops one that is still being built. If they cannot all be removed, the deletion modal shows an error saying so and the asset stays. Delete the asset again.
 
 ---
 
