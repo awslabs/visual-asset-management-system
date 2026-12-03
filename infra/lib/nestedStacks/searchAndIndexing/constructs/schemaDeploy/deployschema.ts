@@ -7,7 +7,12 @@ import { Client } from "@opensearch-project/opensearch";
 import { AwsSigv4Signer } from "@opensearch-project/opensearch/aws";
 import { defaultProvider } from "@aws-sdk/credential-provider-node";
 
-import { SSMClient, PutParameterCommand } from "@aws-sdk/client-ssm"; // ES Modules import
+import {
+    SSMClient,
+    PutParameterCommand,
+    GetParameterCommand,
+    DeleteParameterCommand,
+} from "@aws-sdk/client-ssm"; // ES Modules import
 
 const setIndexNameSSM = async (paramName: string, indexName: string) => {
     const client = new SSMClient({});
@@ -215,17 +220,70 @@ const waitForEndpointReady = async (client: Client): Promise<void> => {
     );
 };
 
+/**
+ * Delete the endpoint and index-name parameters this resource wrote, when OpenSearch is turned off (#1485).
+ *
+ * The parameters are deleted only while the endpoint parameter still holds THIS resource's endpoint. A
+ * switch between serverless and provisioned search creates the new resource first, which writes its own
+ * endpoint, and CloudFormation then deletes the old one: its endpoint no longer matches, so the new
+ * deployment's parameters stay. A parameter that is already gone is not an error, and no failure here
+ * fails the delete (a stack delete must not stop on a parameter).
+ */
+export const removeSsmParametersIfOwned = async (
+    properties: any,
+    client: Pick<SSMClient, "send"> = new SSMClient({})
+): Promise<"deleted" | "kept" | "absent" | "skipped" | "error"> => {
+    const endpointParam: string | undefined = properties?.endpointSSMParam;
+    const ownEndpoint: string | undefined =
+        properties?.collectionEndpoint ?? properties?.domainEndpoint;
+    if (!endpointParam || !ownEndpoint) {
+        return "skipped";
+    }
+    try {
+        const current = await client.send(new GetParameterCommand({ Name: endpointParam }));
+        if (current.Parameter?.Value !== ownEndpoint) {
+            console.log("The endpoint parameter names another deployment's endpoint; keeping it");
+            return "kept";
+        }
+    } catch (error: any) {
+        if (error?.name === "ParameterNotFound") {
+            return "absent";
+        }
+        console.warn(`Could not read ${endpointParam}; leaving the parameters in place: ${error}`);
+        return "error";
+    }
+    let result: "deleted" | "error" = "deleted";
+    const names = [
+        endpointParam,
+        properties?.assetIndexNameSSMParam,
+        properties?.fileIndexNameSSMParam,
+    ].filter((name): name is string => !!name);
+    for (const name of names) {
+        try {
+            await client.send(new DeleteParameterCommand({ Name: name }));
+        } catch (error: any) {
+            if (error?.name !== "ParameterNotFound") {
+                console.warn(`Could not delete ${name}: ${error}`);
+                result = "error";
+            }
+        }
+    }
+    return result;
+};
+
 export const handler: Handler = async function (event: any) {
     console.log("the event ", event);
 
     if (event.RequestType === "Delete") {
+        const outcome = await removeSsmParametersIfOwned(event?.ResourceProperties);
+        console.log("SSM parameter cleanup:", outcome);
         return {
             StackId: event.StackId,
             RequestId: event.RequestId,
             LogicalResourceId: event.LogicalResourceId,
             PhysicalResourceId: event.PhysicalResourceId,
             Status: "SUCCESS",
-            Reason: "Delete request not supported",
+            Reason: "Delete: the OpenSearch endpoint and index name parameters were removed when this deployment still owned them",
         };
     }
 

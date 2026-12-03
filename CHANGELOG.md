@@ -366,6 +366,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
+-   **Search** Turning Amazon OpenSearch off removes its endpoint and index-name parameters from Parameter Store. ([#1485](https://github.com/awslabs/visual-asset-management-system/issues/1485))
 -   **Infrastructure** The seeds of the default roles, constraints and system users no longer carry the synth time, so cdk diff shows no change for them and a deploy no longer overwrites them unless the shipped defaults change. ([#915](https://github.com/awslabs/visual-asset-management-system/issues/915))
 -   **Infrastructure** Configuration validation refuses an ALB certificate ARN that still holds template placeholders or is not an ACM certificate in the deployment's partition and Region. ([#1932](https://github.com/awslabs/visual-asset-management-system/issues/1932))
 -   **Infrastructure** With pre-created VAMS stack roles, deploy-time custom resources no longer attach IAM policies to a role; their permissions appear in the IAM policy report. ([#2180](https://github.com/awslabs/visual-asset-management-system/issues/2180))
