@@ -3,14 +3,19 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, lazy, Suspense } from "react";
+import React, { useState, Suspense } from "react";
 import ButtonDropdown from "@cloudscape-design/components/button-dropdown";
+import ErrorBoundary from "../../common/ErrorBoundary";
+import { lazyWithRetry } from "../../../utils/chunkLoadRecovery";
 import type { ExecuteInputFile } from "../../../features/orchestration/types";
 
 // The execute modal belongs to the orchestration module (Tailwind + Radix). It is lazy-loaded so the
 // Cloudscape file-manager bundle does not pull in that module — and its React tree, which mounts under
 // `.orchestration-root`, keeps Tailwind's utilities scoped away from the surrounding Cloudscape page.
-const ExecuteWorkflowModal = lazy(
+// It loads the way a route page does (lazyWithRetry): a chunk that fails to download is retried once,
+// then the page reloads once; a failure that survives both is caught by the boundary below, so the
+// file manager around this group stays on screen (#2207).
+const ExecuteWorkflowModal = lazyWithRetry(
     () => import("../../../features/orchestration/executions/ExecuteWorkflowModal")
 );
 
@@ -63,15 +68,17 @@ const AutomationActions: React.FC<AutomationActionsProps> = ({
 
             {/* Mounted only once opened: until then the orchestration chunk is never fetched. */}
             {modalOpen && (
-                <Suspense fallback={null}>
-                    <ExecuteWorkflowModal
-                        open={modalOpen}
-                        onClose={() => setModalOpen(false)}
-                        databaseId={databaseId}
-                        assetId={assetId}
-                        presetInputFiles={inputFiles}
-                    />
-                </Suspense>
+                <ErrorBoundary componentName="Execute Workflow">
+                    <Suspense fallback={null}>
+                        <ExecuteWorkflowModal
+                            open={modalOpen}
+                            onClose={() => setModalOpen(false)}
+                            databaseId={databaseId}
+                            assetId={assetId}
+                            presetInputFiles={inputFiles}
+                        />
+                    </Suspense>
+                </ErrorBoundary>
             )}
         </>
     );
