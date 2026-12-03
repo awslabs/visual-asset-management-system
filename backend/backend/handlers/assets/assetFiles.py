@@ -1499,14 +1499,10 @@ def process_preview_files(
     logger.info(f"Found {len(preview_files)} preview files: {preview_files}")
     
     for preview_file in preview_files:
-        # Calculate the destination preview file path
-        source_dir = os.path.dirname(source_key)
-        dest_dir = os.path.dirname(dest_key)
-        preview_filename = os.path.basename(preview_file)
-        source_filename = os.path.basename(source_key)
-        dest_filename = os.path.basename(dest_key)
-        new_preview_filename = preview_filename.replace(source_filename, dest_filename, 1)
-        preview_dest = os.path.join(dest_dir, new_preview_filename).replace('\\', '/')
+        # The destination key followed by the preview's own suffix ('.previewFile.{ext}'; every key listed
+        # above starts with source_key), so the empty segments of '{location}//q.glb' are kept and its preview
+        # is not the preview of the other file '/q.glb'
+        preview_dest = dest_key + preview_file[len(source_key):]
         
         logger.info(f"{operation.capitalize()}ing preview file from {preview_file} to {preview_dest}")
         
@@ -4412,8 +4408,8 @@ def list_asset_files_current(databaseId: str, assetId: str, asset: Dict,
                     file_item.currentAssetVersionFileVersionMismatch = True
                     continue
 
-                # Get the relative path without leading slash for comparison
-                relative_path = file_item.relativePath.lstrip('/')
+                # The entry's stored form of the listed path ('x' for '/x', '//x' for '//x')
+                relative_path = stored_version_entry_key(file_item.relativePath)
 
                 # Find matching record in asset file versions
                 matching_version = file_version_lookup.get(relative_path)
@@ -4466,16 +4462,17 @@ def list_asset_files_from_version(databaseId: str, assetId: str, asset: Dict,
             relative_key = file_info.get('relativeKey', '')
             full_file_key = object_key_for_path(key, relative_key)
 
-            # Skip preview files — group them under their base file
+            # Skip preview files — group them under their base file. Paths and entries are keyed by
+            # version_entry_key, so '//x' and '/x' keep their own files and previews
             if is_preview_file(full_file_key):
                 base_file_key = get_base_file_for_preview(full_file_key)
-                base_relative = _relative_to_location(key, base_file_key).lstrip('/')
+                base_relative = version_entry_key(_relative_to_location(key, base_file_key))
                 preview_candidates.setdefault(base_relative, []).append(
-                    (relative_key.lstrip('/'), file_info.get('lastModified'), False))
+                    (version_entry_key(relative_key), file_info.get('lastModified'), False))
                 continue
 
             file_name = relative_key.rsplit('/', 1)[-1] if '/' in relative_key else relative_key
-            relative_path = '/' + relative_key.lstrip('/')
+            relative_path = '/' + version_entry_key(relative_key)
 
             item = {
                 'fileName': file_name,
@@ -4496,7 +4493,7 @@ def list_asset_files_from_version(databaseId: str, assetId: str, asset: Dict,
 
         # Second pass: attach each base file's newest preview file
         for file_item in base_file_items:
-            item_relative_key = _relative_to_location(key, file_item.key).lstrip('/')
+            item_relative_key = version_entry_key(_relative_to_location(key, file_item.key))
             newest_preview = select_newest_preview_file(preview_candidates.get(item_relative_key, []))
             if newest_preview:
                 file_item.previewFile = '/' + newest_preview
@@ -4506,7 +4503,7 @@ def list_asset_files_from_version(databaseId: str, assetId: str, asset: Dict,
     else:
         # DETAILED MODE: List S3, filter to versioned files, overlay saved versionId
 
-        # Build lookup of versioned files by relative key
+        # Build lookup of versioned files by the entry's stored form (stored_version_entry_key)
         versioned_file_lookup = {}
         for file_info in versioned_files:
             relative_key = file_info.get('relativeKey', '')
@@ -4548,8 +4545,9 @@ def list_asset_files_from_version(databaseId: str, assetId: str, asset: Dict,
         listed_change_fields = {}  # file_items index -> the current version's change fields the listing read
 
         for s3_item in all_s3_items:
-            # Extract relative key from full S3 key
-            relative_key = _relative_to_location(key, s3_item['key']).lstrip('/')
+            # The S3 key's entry in its stored form, the form the snapshot lookup is keyed by ('x' for
+            # '{location}x', '//x' for '{location}/x')
+            relative_key = stored_version_entry_key(_relative_to_location(key, s3_item['key']))
 
             # Skip all preview files — they'll be grouped from the version snapshot below
             if is_preview_file(s3_item['key']):
@@ -4623,7 +4621,7 @@ def list_asset_files_from_version(databaseId: str, assetId: str, asset: Dict,
                     if is_permanently_deleted:
                         version_info = versioned_file_lookup[relative_key]
                         file_name = relative_key.rsplit('/', 1)[-1] if '/' in relative_key else relative_key
-                        relative_path = '/' + relative_key.lstrip('/')
+                        relative_path = '/' + version_entry_key(relative_key)
                         full_s3_key = object_key_for_path(key, relative_key)
 
                         item = {
@@ -4654,7 +4652,7 @@ def list_asset_files_from_version(databaseId: str, assetId: str, asset: Dict,
                 base_key_for_preview = get_base_file_for_preview(full_file_key)
                 if base_key_for_preview in base_files:
                     version_preview_candidates.setdefault(base_files[base_key_for_preview], []).append(
-                        (relative_key.lstrip('/'), version_info.get('lastModified'), False))
+                        (version_entry_key(relative_key), version_info.get('lastModified'), False))
         for base_file_index, candidates in version_preview_candidates.items():
             newest_preview = select_newest_preview_file(candidates)
             if newest_preview:

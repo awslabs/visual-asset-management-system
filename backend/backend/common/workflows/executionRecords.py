@@ -389,6 +389,8 @@ def build_manifest_entry(relative_path: str, bucket: str, key: str, version_id: 
     `assetRootBucket`, the asset's own bucket. That is `bucket` for a file read from its asset
     (the default when `asset_root_bucket` is not given) and the asset bucket, not the run bucket,
     for an entry an earlier step's output shadows; both are empty for an entry no asset owns.
+    The prefix is the asset's location without a stored leading '/', the form its keys take, so
+    a location stored as '/scans/' is 'scans/' and a path joined to it names the file's key.
     `auxPreviewPrefix` is this file's unique auxiliary-bucket preview prefix. Downstream
     consumers reconstruct s3:// as needed from `bucket` + the relevant relative key.
     `bucketId` is the asset bucket's registration id (the asset-buckets table key), carried
@@ -401,12 +403,14 @@ def build_manifest_entry(relative_path: str, bucket: str, key: str, version_id: 
     the input asset's location under a folder input: the keys they hold are those assets' files, so a
     pipeline that lists the folder leaves them out. Every step's entry carries it (the interim step
     recomputes it for steps 2+, `fileAttribution.folder_input_exclude_locations`)."""
+    from common.assetLocations import normalize_location
+    asset_root = normalize_location(asset_root_s3_key)
     entry = {
         "relativePath": normalize_file_key(relative_path),
         "databaseId": database_id or "",
         "assetId": asset_id or "",
-        "assetRootS3Key": asset_root_s3_key or "",
-        "assetRootBucket": (asset_root_bucket or bucket or "") if asset_root_s3_key else "",
+        "assetRootS3Key": asset_root,
+        "assetRootBucket": (asset_root_bucket or bucket or "") if asset_root else "",
         "auxPreviewPrefix": aux_preview_prefix or "",
         "bucket": bucket,
         "bucketId": bucket_id or "",

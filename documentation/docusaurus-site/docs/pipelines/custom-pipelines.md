@@ -407,7 +407,11 @@ else:
 
 To read another file of the same asset, join its asset-relative path to the entry's `assetRootS3Key` in
 the bucket `assetRootBucket`, never in the entry's `bucket`: an input an earlier step rewrote is read
-from the run bucket while its asset root stays in the asset bucket.
+from the run bucket while its asset root stays in the asset bucket. `assetRootS3Key` is the asset's
+location as its keys start, with no leading `/`. For a folder asset it ends in `/`, and the path joins
+without its first `/` (`scans/` and `/sub/b.glb` name `scans/sub/b.glb`). For a single-file asset it is
+the object's own key, and the asset's other files are in its companion folder (`scans/model.glb` and
+`/extras/a.txt` name `scans/model.glb/extras/a.txt`).
 
 ## Threading assetId through the pipeline
 
@@ -520,7 +524,7 @@ Four behaviors are worth knowing:
 -   **Each `inputFiles` entry is self-locating.** It carries the file's asset-relative `relativePath`;
     its S3 location by bucket name (`bucket`, `key`, and `versionId` -- empty on an unversioned
     bucket); its asset identity (`databaseId`, `assetId`, and the asset's root folder,
-    `assetRootS3Key` in the bucket `assetRootBucket`); its auxiliary-bucket
+    `assetRootS3Key` in the bucket `assetRootBucket`, with no leading `/`); its auxiliary-bucket
     preview prefix (`auxPreviewPrefix`); `bucketId`, the asset bucket's registration id; and the
     bucket's placement -- `bucketRegion`, the Region the bucket is in (`""` for the deployment
     Region), and `bucketAccountId`, its owning account when that is not the deployment account

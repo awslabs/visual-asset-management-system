@@ -119,7 +119,7 @@ def _top_level_imports(path):
 
 def _digest(path):
     with open(path, "rb") as handle:
-        return hashlib.md5(handle.read()).hexdigest()
+        return hashlib.md5(handle.read(), usedforsecurity=False).hexdigest()
 
 
 @pytest.mark.unit
@@ -266,7 +266,7 @@ class TestContextHygiene:
     def test_vendored_logger_is_byte_identical_to_its_source(self):
         def digest(path):
             with open(path, "rb") as handle:
-                return hashlib.md5(handle.read()).hexdigest()
+                return hashlib.md5(handle.read(), usedforsecurity=False).hexdigest()
 
         assert digest(_LOGGER_COPY) == digest(_LOGGER_SOURCE)
 

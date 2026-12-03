@@ -223,6 +223,15 @@ def setup_mock_imports():
     )
     sys.modules['common.s3PathPatterns'] = s3_path_patterns_module
 
+    # zipDownloads holds the Download as Zip rules: stdlib, botocore errors and the two modules above,
+    # and no client at import. The asset service's permanent delete calls it, so load the real module.
+    zip_downloads_module = import_module_from_path(
+        'common.zipDownloads',
+        os.path.join(os.path.dirname(__file__), 'backend', 'common', 'zipDownloads.py')
+    )
+    sys.modules['common.zipDownloads'] = zip_downloads_module
+    common_module.zipDownloads = zip_downloads_module
+
     # dynamoDbMetadataKeys is pure constants with no AWS dependencies, so load the
     # real module (single source of truth) rather than a duplicate mock copy.
     dynamodb_metadata_keys_module = import_module_from_path(

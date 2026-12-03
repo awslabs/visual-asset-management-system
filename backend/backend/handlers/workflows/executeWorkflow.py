@@ -813,15 +813,16 @@ def _expand_asset_selections(order, grouped, asset_records):
     truncated = []
     for key in order:
         items = grouped[key]
-        selections = _collapse_selections(
-            [item["relativeFileKey"] for item in items if _is_expansion_selection(item["relativeFileKey"])])
-        if not selections:
+        requested = [item["relativeFileKey"] for item in items if _is_expansion_selection(item["relativeFileKey"])]
+        if not requested:
             continue
         database_id, asset_id = key
         explicit = {er.normalize_file_key(item["relativeFileKey"]) for item in items
                     if not _is_expansion_selection(item["relativeFileKey"])}
         asset = asset_records.get(key, {}) or {}
-        root = _asset_root_key(asset)
+        # The location without a stored leading '/': the keys uploads write and the file routes and the file
+        # list use, so a location stored as '/scans/' lists 'scans/...'
+        root = normalize_location(_asset_root_key(asset))
         try:
             bucket = _asset_bucket_details(asset.get("bucketId"))["bucketName"]
         except VAMSGeneralErrorResponse:
@@ -833,10 +834,12 @@ def _expand_asset_selections(order, grouped, asset_records):
             continue
         root_prefix = root.rstrip("/") + "/"
         if not is_folder_location(root):
-            # A single-file asset's whole-asset selection is its object, not a folder to expand
-            selections = [selection for selection in selections if selection not in ("", "/")]
-            if not selections:
-                continue
+            # A single-file asset's whole-asset selection is its object, not a folder to expand, so it covers
+            # none of its companion folder's selections
+            requested = [selection for selection in requested if selection not in ("", "/")]
+        selections = _collapse_selections(requested)
+        if not selections:
+            continue
         expansion = {"selections": selections, "files": [], "omitted": 0, "exact": True}
         for selection in selections:
             # {database}:{asset}:{selection}, so the asset id and the selection read apart.
@@ -1846,10 +1849,12 @@ def _resolve_full_key(asset_root_key, relative_file_key):
 
 def _input_key(asset_root_key, relative_file_key):
     """The S3 key an input selection names: the asset's folder for a whole-asset selection ('' or
-    '/'), else the file's key. A single-file asset's whole-asset selection is its object."""
+    '/'), else the file's key. A single-file asset's whole-asset selection is its object. The folder is the
+    location without a stored leading '/', as every file key is (`object_key_for_request`), so a location
+    stored as '/scans/' names 'scans/'."""
     root = asset_root_key or ""
     if relative_file_key in ("", "/") and (not root or is_folder_location(root)):
-        return root.rstrip("/") + "/"
+        return normalize_location(root).rstrip("/") + "/"
     return _resolve_full_key(root, relative_file_key)
 
 

@@ -97,7 +97,7 @@ GET /database/{databaseId}/assets/{assetId}/getVersion/{assetVersionId}
 
 ### Response
 
-Returns a single version object with full details including file listings. Each file's `relativeKey` is its path in the asset without its leading `/` (`models/a.glb`), whichever form the version was created with.
+Returns a single version object with full details including file listings. Each file's `relativeKey` is its path in the stored form, whichever form the version was created with: the path without its leading `/` for a plain path (`models/a.glb` for `/models/a.glb`), and the path as it is for a path that starts with `//` (`//x.glb`).
 
 ### Error responses
 
