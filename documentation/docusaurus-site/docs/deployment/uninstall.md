@@ -570,7 +570,7 @@ done
 ```
 
 :::note[Turning OpenSearch off removes its parameters]
-When you turn Amazon OpenSearch Service off (`app.openSearch.useServerless.enabled` and `app.openSearch.useProvisioned.enabled` both `false`) and redeploy, VAMS deletes the OpenSearch endpoint and index-name parameters (`.../aos/endPoint`, `.../aos/assetIndexName` and `.../aos/fileIndexName`) as part of removing the schema-deploy resource. Parameters left by an earlier version that did not delete them stay until you delete them with the commands above.
+When you turn Amazon OpenSearch Service off (`app.openSearch.useServerless.enabled` and `app.openSearch.useProvisioned.enabled` both `false`) and redeploy, VAMS deletes the OpenSearch endpoint and index-name parameters (`.../aos/endPoint`, `.../aos/assetIndexName` and `.../aos/fileIndexName`) as part of removing the schema-deploy resource. Parameters left by an earlier version that did not delete them stay until you delete them with the commands above, and so do the three parameters when you go from a pre-2.7.0 build straight to OpenSearch off in one deploy: deploy 2.7.0 first, then turn OpenSearch off in a later deploy.
 :::
 
 :::note[A leftover Amazon Location Service API key]
