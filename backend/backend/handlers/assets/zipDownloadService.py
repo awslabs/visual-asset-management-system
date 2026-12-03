@@ -1414,6 +1414,9 @@ def _recheck_members(asset, row) -> bool:
     try:
         location = require_distributable_asset(asset)
         bucket = _bucket_details(asset.get("bucketId"))["bucketName"]
+    except BucketNotConnectedError:
+        # The caller answers the 409 of a disconnected bucket registration, not "a file is unavailable"
+        raise
     except VAMSGeneralErrorResponse:
         return False
     base_key = location.get("Key")
@@ -1473,6 +1476,11 @@ def job_url(event, database_id, asset_id, request_id):
         return general_error(status_code=409, body={"message": zd.MSG_NOT_READY}, event=event)
     try:
         members_ok = _recheck_members(asset, row)
+    except BucketNotConnectedError as e:
+        # AUDIT LOG: the asset's bucket registration is not connected; nothing is signed.
+        log_action(event, "zipDownloadUrl", outcome="failed", reason="validation",
+                   database_id=database_id, asset_id=asset_id, entity_id=request_id, details=users)
+        return bucket_not_connected_error(e, event)
     except MemberCheckIncomplete:
         logger.warning(f"Zip download {request_id}: member check did not finish within "
                        f"{SHARED_RECHECK_MAX_SECONDS} s; nothing signed")

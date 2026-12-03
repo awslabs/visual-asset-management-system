@@ -1391,6 +1391,10 @@ def process_asset_batch(
                 position = futures[future]
                 try:
                     listings[position] = future.result()
+                except BucketNotConnectedError:
+                    # The asset's bucket registration is not connected: the export answers the 409 (D3),
+                    # never an empty page
+                    raise
                 except Exception as e:
                     logger.exception(
                         f"Error listing files for asset "
