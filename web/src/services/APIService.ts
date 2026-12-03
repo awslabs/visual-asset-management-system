@@ -1777,7 +1777,6 @@ export const deleteAssetPermanent = async ({
 export const fetchBuckets = async () => {
     try {
         const response = await apiClient.get("buckets", {});
-        console.log("Raw buckets response:", response);
 
         // Direct return of the response which should contain Items array
         return response;
