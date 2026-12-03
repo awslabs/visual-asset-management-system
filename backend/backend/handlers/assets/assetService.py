@@ -45,6 +45,7 @@ from common.assetLocationConversion import (
     MOVE_PENDING_REFUSAL, MovedVersionsDeleteIncomplete, delete_moved_source_versions, is_pending_move,
 )
 from common.fileAttribution import nested_locations_of_asset
+from common import zipDownloads as zd
 from common.assetHistory import (
     CHANGE_SOURCE_EDIT,
     CHANGE_SOURCE_ARCHIVE,
@@ -134,6 +135,7 @@ try:
     except Exception:
         asset_file_version_history_table_name = None
     subscription_table_name = get_table_name(ResourceKeys.SUBSCRIPTIONS_STORAGE_TABLE)
+    zip_download_requests_table_name = get_table_name(ResourceKeys.ZIP_DOWNLOAD_REQUESTS_STORAGE_TABLE)
     send_email_function_name = os.environ["SEND_EMAIL_FUNCTION_NAME"]
     
 except Exception as e:
@@ -155,6 +157,7 @@ asset_versions_files_table = dynamodb.Table(asset_versions_files_table_name) if 
 asset_file_metadata_versions_table = dynamodb.Table(asset_file_metadata_versions_table_name) if asset_file_metadata_versions_table_name else None
 subscription_table = dynamodb.Table(subscription_table_name) if subscription_table_name else None
 asset_file_version_history_table = dynamodb.Table(asset_file_version_history_table_name) if asset_file_version_history_table_name else None
+zip_download_requests_table = dynamodb.Table(zip_download_requests_table_name)
 
 
 class AuthorizationDenied(Exception):
@@ -587,6 +590,10 @@ def get_asset_archive_marker_versions(database_id, asset_id):
     return markers
 
 
+class AssetFilesNotArchivedError(Exception):
+    """An asset archive could not archive every file in S3; the markers it created were removed."""
+
+
 def archive_multi_assetFiles(location, bucket, database_id=None, asset_id=None, user_id=None,
                              nested: NestedLocations = None):
     """Archive all files in a multi-file asset
@@ -635,39 +642,66 @@ def archive_multi_assetFiles(location, bucket, database_id=None, asset_id=None, 
     files = [obj['Key'] for obj in held_objects(prefix, _list) if not nested or nested.keep(obj['Key'])]
 
     def _archive_one(key):
+        """(key, VersionId, is a delete marker, failed) for one key; an object already archived is not a failure."""
         try:
             response = mark_file_as_archived(key, bucket)
             logger.info(f"S3 archive response for {key}: {response}")
-
-            # Record provenance for the created delete marker (best-effort).
-            # Folder markers get no history record.
-            if (asset_file_version_history_table and database_id and asset_id
-                    and not key.endswith('/')):
-                marker_version_id = response.get('VersionId')
-                relative_path = relative_path_in(prefix, key)
-                try:
-                    asset_file_version_history_table.put_item(
-                        Item=build_asset_archive_history_record(
-                            database_id, asset_id, relative_path,
-                            marker_version_id, user_id
-                        )
-                    )
-                except Exception as he:
-                    logger.exception(f"Failed writing assetArchive history for {key}: {he}")
+            return key, response.get('VersionId'), bool(response.get('DeleteMarker')), False
 
         except s3.exceptions.InvalidObjectState as ios:
             logger.exception(f"S3 object already archived: {key}")
             logger.exception(ios)
+            return key, None, False, False
 
         except Exception as e:
             logger.exception(f"Error archiving file {key}: {e}")
+            return key, None, False, True
 
-    if files:
-        max_workers = min(MAX_PARALLEL_S3_WORKERS, len(files))
-        with ThreadPoolExecutor(max_workers=max_workers) as executor:
-            list(executor.map(_archive_one, files))
+    def _remove_marker(entry):
+        key, marker_version_id = entry
+        try:
+            s3.delete_object(Bucket=bucket, Key=key, VersionId=marker_version_id)
+        except Exception as e:
+            logger.exception(f"Failed removing the delete marker of {key} after a failed archive: {e}")
 
-    return
+    def _record_marker(entry):
+        # Provenance for the created delete marker (best-effort); folder markers get no history record
+        key, marker_version_id = entry
+        try:
+            asset_file_version_history_table.put_item(
+                Item=build_asset_archive_history_record(
+                    database_id, asset_id, relative_path_in(prefix, key),
+                    marker_version_id, user_id
+                )
+            )
+        except Exception as he:
+            logger.exception(f"Failed writing assetArchive history for {key}: {he}")
+
+    if not files:
+        return
+
+    max_workers = min(MAX_PARALLEL_S3_WORKERS, len(files))
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        results = list(executor.map(_archive_one, files))
+
+    created = [(key, marker) for key, marker, _is_marker, failed in results if not failed and marker]
+    failed_keys = [key for key, _marker, _is_marker, failed in results if failed]
+    if failed_keys:
+        # A file that could not be archived leaves the asset active, so the delete markers this archive
+        # already created are removed again and the asset's files stay as they were. Only a version S3
+        # reported as a delete marker is removed, so no object version is ever deleted here
+        markers = [(key, marker) for key, marker, is_marker, failed in results if not failed and marker and is_marker]
+        logger.error(f"Archive of {len(failed_keys)} of {len(files)} file(s) failed; "
+                     f"removing {len(markers)} delete marker(s) this archive created")
+        if markers:
+            with ThreadPoolExecutor(max_workers=min(MAX_PARALLEL_S3_WORKERS, len(markers))) as executor:
+                list(executor.map(_remove_marker, markers))
+        raise AssetFilesNotArchivedError(f"{len(failed_keys)} of {len(files)} file(s) could not be archived")
+
+    to_record = [(key, marker) for key, marker in created if not key.endswith('/')]
+    if asset_file_version_history_table and database_id and asset_id and to_record:
+        with ThreadPoolExecutor(max_workers=min(MAX_PARALLEL_S3_WORKERS, len(to_record))) as executor:
+            list(executor.map(_record_marker, to_record))
 
 def archive_file_preview(location, bucket):
     """Archive a single file
@@ -1870,6 +1904,29 @@ def _delete_asset_objects_for_permanent_deletion(asset, bucket_name, database_id
     raise VAMSGeneralErrorResponse(ASSET_DELETE_INCOMPLETE_MESSAGE)
 
 
+# The answer to a permanent delete that could not remove every zip download of the asset. Generic.
+ASSET_ZIP_DOWNLOADS_DELETE_INCOMPLETE_MESSAGE = (
+    "Error permanently deleting asset: the asset's zip downloads could not all be removed. The asset was "
+    "kept; try again.")
+
+
+def _delete_zip_downloads_for_permanent_deletion(database_id, asset_id, deleted_items):
+    """Remove every user's zip download jobs of the asset: their rows, open archive uploads and every
+    object version under the asset's prepared-downloads prefix (common.zipDownloads.delete_asset_downloads,
+    which also stops a job still running and starts its delayed sweep).
+
+    Runs after the asset's own objects and before any record of the asset is removed, so a cleanup that
+    leaves something behind keeps the asset and a retry of the delete finishes it."""
+    try:
+        removed = zd.delete_asset_downloads(zip_download_requests_table, s3, s3_assetAuxiliary_bucket,
+                                            database_id, asset_id, logger)
+    except zd.AssetDownloadsDeleteIncomplete as incomplete:
+        logger.error(f"Permanent delete of asset {asset_id} stopped with the asset kept: {incomplete}")
+        raise VAMSGeneralErrorResponse(ASSET_ZIP_DOWNLOADS_DELETE_INCOMPLETE_MESSAGE)
+    deleted_items["dynamodb_tables"].append(f"{zip_download_requests_table_name} (zip download jobs)")
+    logger.info(f"Removed the zip downloads of asset {asset_id}: {removed}")
+
+
 def delete_asset_permanent(databaseId, assetId, request_model, claims_and_roles):
     """Permanently delete an asset from all systems
     
@@ -1930,6 +1987,9 @@ def delete_asset_permanent(databaseId, assetId, request_model, claims_and_roles)
         # 1. Delete all S3 objects (assets files and preview) before any record, so a delete S3
         #    refuses keeps the asset for a retry
         _delete_asset_objects_for_permanent_deletion(asset, bucket_name, original_db_id, assetId, deleted_items)
+
+        # Every user's zip download jobs of the asset, also before any record
+        _delete_zip_downloads_for_permanent_deletion(original_db_id, assetId, deleted_items)
 
         # Delete SNS topic if it exists
         if 'snsTopic' in asset and asset['snsTopic']:

@@ -4398,7 +4398,7 @@ paths:
                             schema:
                                 $ref: "#/components/schemas/assetOperationResponse"
                 "400":
-                    description: Invalid parameters, or Amazon S3 did not delete every object version of the asset. The asset keeps its records and remaining files, so the delete can be retried; the files that were deleted lose their records. Also returned, with nothing deleted, while the asset's v2.6 to v2.7 upgrade move (assetLocationFileToFolder) is still pending.
+                    description: Invalid parameters, or Amazon S3 did not delete every object version of the asset, or the asset's zip downloads could not all be removed. The asset keeps its records and remaining files, so the delete can be retried; the files that were deleted lose their records. Also returned, with nothing deleted, while the asset's v2.6 to v2.7 upgrade move (assetLocationFileToFolder) is still pending.
                     content:
                         application/json:
                             schema:
@@ -22000,7 +22000,7 @@ components:
                 includePaths:
                     type: array
                     maxItems: 25
-                    description: "`files` / `fileAttributes` only. When given, a file is in scope only if one of these Python regular expressions is found in its asset-relative path without the leading `/`. Validated like the file-structure path patterns."
+                    description: "`files` / `fileAttributes` only. When given, a file is in scope only if one of these Python regular expressions is found in its asset-relative path without the leading `/` (only one `/` is removed: `//x.glb` is matched as `/x.glb`). Validated like the file-structure path patterns."
                     items:
                         type: string
                         minLength: 1
@@ -22095,7 +22095,7 @@ components:
 
         complianceFileStructureRule:
             type: object
-            description: "Checks the paths and the number of the asset's current, non-archived files. Path patterns are Python regular expressions searched (`re.search`) in each file's asset-relative path without its leading `/`, so `^models/` anchors at the asset root and `\\.glb$` matches a GLB anywhere. Every pattern is checked when the schema is saved: it must compile, may not repeat a group that itself repeats or alternates or use a backreference, and must stay within the backtracking budget computed for keys of up to 1024 characters (at most two unbounded quantifiers in a pattern that begins with `^`, one in a pattern that does not)."
+            description: "Checks the paths and the number of the asset's current, non-archived files. Path patterns are Python regular expressions searched (`re.search`) in each file's asset-relative path without its leading `/`, so `^models/` anchors at the asset root and `\\.glb$` matches a GLB anywhere (only one `/` is removed: `//x.glb` is matched as `/x.glb`). Every pattern is checked when the schema is saved: it must compile, may not repeat a group that itself repeats or alternates or use a backreference, and must stay within the backtracking budget computed for keys of up to 1024 characters (at most two unbounded quantifiers in a pattern that begins with `^`, one in a pattern that does not)."
             properties:
                 ruleType:
                     type: string
