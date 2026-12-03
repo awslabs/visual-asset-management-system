@@ -163,3 +163,26 @@ class TestShowDisconnected:
         items = self._list({"showDisconnected": "true"},
                            allowed=lambda obj, action: obj.get("bucketName") != "gone").Items
         assert [i.bucketName for i in items] == ["current"]
+
+
+@pytest.mark.unit
+class TestCreateDatabaseNamesTheBucketRefusal:
+    """#1906: bucket sync calls create_database directly, and its catch-all turned the bucket refusal into
+    "Error creating database". The refusal now keeps its own message."""
+
+    @pytest.mark.parametrize("rows", [[], [{"bucketId": REQUEST.defaultBucketId, "retired": True}]],
+                             ids=["unknown", "disconnected"])
+    def test_the_bucket_refusal_keeps_its_message(self, monkeypatch, rows):
+        database_table = _create_with(monkeypatch, rows)
+        with pytest.raises(handler.VAMSGeneralErrorResponse) as raised:
+            handler.create_database(REQUEST)
+        assert "Bucket ID not found or not available" in str(raised.value)
+        database_table.put_item.assert_not_called()
+
+    def test_another_failure_keeps_the_generic_answer(self, monkeypatch):
+        database_table = _create_with(monkeypatch, [{"bucketId": REQUEST.defaultBucketId, "bucketName": "b",
+                                                     "baseAssetsPrefix": "/"}])
+        database_table.put_item.side_effect = RuntimeError("throttled")
+        with pytest.raises(handler.VAMSGeneralErrorResponse) as raised:
+            handler.create_database(REQUEST)
+        assert "Error creating database" in str(raised.value)
