@@ -687,6 +687,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Missing database message on asset create** — Creating an asset in a database that does not exist answers `VAMS General Error: Database does not exist`, with the prefix once instead of twice. (issue #2202)
 -   **File list requests after a permanent delete** — After a permanent delete from the asset page, the file manager stops loading the deleted asset's file list as the page navigates away and requests no further page of its files. (issue #2218)
 -   **Database User template description** — The `database-user` permission template lists creating workflows among what the role cannot do, matching its scoped workflow constraint, which grants `GET` only. (issue #2200)
+-   **Execute Workflow download failure** — A failed download of the Execute Workflow window no longer replaces the whole file manager with an error. The download is retried, and a download that keeps failing shows its error with a Reload button in the Automation group. (issue #2207)
 
 **Documentation:**
 
