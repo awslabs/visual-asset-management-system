@@ -649,37 +649,66 @@ def archive_multi_assetFiles(location, bucket, database_id=None, asset_id=None, 
     files = [obj['Key'] for obj in held_objects(prefix, _list) if not nested or nested.keep(obj['Key'])]
 
     def _archive_one(key):
+        """Archive one key. Returns (key, marker VersionId) when a delete marker was made, None when the object
+        was already archived, and raises on any other failure."""
         try:
             response = mark_file_as_archived(key, bucket)
             logger.info(f"S3 archive response for {key}: {response}")
-
-            # Record provenance for the created delete marker (best-effort).
-            # Folder markers get no history record.
-            if (asset_file_version_history_table and database_id and asset_id
-                    and not key.endswith('/')):
-                marker_version_id = response.get('VersionId')
-                relative_path = relative_path_in(prefix, key)
-                try:
-                    asset_file_version_history_table.put_item(
-                        Item=build_asset_archive_history_record(
-                            database_id, asset_id, relative_path,
-                            marker_version_id, user_id
-                        )
-                    )
-                except Exception as he:
-                    logger.exception(f"Failed writing assetArchive history for {key}: {he}")
-
+            return key, response.get('VersionId')
         except s3.exceptions.InvalidObjectState as ios:
             logger.exception(f"S3 object already archived: {key}")
             logger.exception(ios)
+            return None
 
+    def _try_archive(key):
+        try:
+            return _archive_one(key), None
         except Exception as e:
             logger.exception(f"Error archiving file {key}: {e}")
+            return None, key
 
+    markers = []
+    failed = []
     if files:
         max_workers = min(MAX_PARALLEL_S3_WORKERS, len(files))
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
-            list(executor.map(_archive_one, files))
+            for marker, failed_key in executor.map(_try_archive, files):
+                if failed_key is not None:
+                    failed.append(failed_key)
+                elif marker is not None:
+                    markers.append(marker)
+
+    if failed:
+        # The asset is not archived (#2204): the caller keeps the asset live, so the markers this call made are
+        # removed (best effort, by their version ids) and no history record is written; a retry archives afresh.
+        for key, marker_version_id in markers:
+            if not marker_version_id:
+                continue
+            try:
+                s3.delete_object(Bucket=bucket, Key=key, VersionId=marker_version_id)
+            except Exception as undo_error:
+                logger.exception(f"Could not remove the delete marker of {key} after a failed archive: {undo_error}")
+        raise VAMSGeneralErrorResponse(
+            f"{len(failed)} of {len(files)} files could not be archived, so the asset was not archived.")
+
+    # Record provenance for each created delete marker (best-effort) so a later unarchive restores only what
+    # this archive archived. Folder markers get no history record.
+    def _record_one(marker):
+        key, marker_version_id = marker
+        if (asset_file_version_history_table and database_id and asset_id and not key.endswith('/')):
+            relative_path = relative_path_in(prefix, key)
+            try:
+                asset_file_version_history_table.put_item(
+                    Item=build_asset_archive_history_record(
+                        database_id, asset_id, relative_path, marker_version_id, user_id
+                    )
+                )
+            except Exception as he:
+                logger.exception(f"Failed writing assetArchive history for {key}: {he}")
+
+    if markers:
+        with ThreadPoolExecutor(max_workers=min(MAX_PARALLEL_S3_WORKERS, len(markers))) as executor:
+            list(executor.map(_record_one, markers))
 
     return
 
@@ -1601,6 +1630,11 @@ def archive_asset(databaseId, assetId, request_model, claims_and_roles):
             operation="archive",
             timestamp=now
         )
+    except BucketNotConnectedError:
+        raise
+    except VAMSGeneralErrorResponse:
+        # The files could not be archived (archive_multi_assetFiles): its message names how many
+        raise
     except Exception as e:
         logger.exception(f"Error archiving asset: {e}")
         raise VAMSGeneralErrorResponse(f"Error archiving asset.")
