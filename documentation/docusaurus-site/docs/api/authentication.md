@@ -281,7 +281,7 @@ Updates the login profile for a user. This is the primary endpoint for refreshin
 
 **Request Body:**
 
-Optional. Body contents may be overridden by internal organizational profile logic.
+Optional. Body contents may be overridden by internal organizational profile logic. When the request has no `email`, the profile keeps the email it already stores, unless the caller's token carries an `email` claim, which replaces it.
 
 ```json
 {

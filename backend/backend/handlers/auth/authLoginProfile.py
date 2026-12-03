@@ -105,13 +105,19 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         # written for the authenticated caller.
         if pathUserId and method in ("POST", "GET") and authorizerUserId == pathUserId:
             if method == "POST":
-                email = ""
+                email = None
                 body = event.get('body')
                 if body:
                     if isinstance(body, str):
                         body = json.loads(body)
                     request = parse(body, model=UpdateLoginProfileRequestModel)
-                    email = request.email or ""
+                    email = request.email
+                if email is None:
+                    # No email in the request (the web sign-in sends no body): start from the
+                    # stored email, so a sign-in whose token has no email claim does not clear
+                    # an email the user recorded earlier. A token email still replaces it in
+                    # the override below.
+                    email = get_user(pathUserId).get('email') or ""
                 profile = create_update_user(pathUserId, email, event)
 
                 # AUDIT LOG: User profile created/updated
