@@ -290,3 +290,149 @@ describe("FileDetailsPanel — File Operations by role", () => {
         expectEnabled("Set Primary Type");
     });
 });
+
+const MOVE_ROUTE = "/database/{databaseId}/assets/{assetId}/moveFile";
+const COPY_ROUTE = "/database/{databaseId}/assets/{assetId}/copyFile";
+const ARCHIVE_ROUTE = "/database/{databaseId}/assets/{assetId}/archiveFile";
+const READ_ROUTE = {
+    path: "/database/{databaseId}/assets/{assetId}",
+    methods: ["GET"],
+    category: "test",
+};
+/** Only this route on top of reading the asset. */
+const only = (path: string, method: string) => [
+    READ_ROUTE,
+    { path, methods: [method], category: "test" },
+];
+/** The administrator listing without this one route. */
+const allBut = (path: string) => ADMIN_ROUTES.filter((route) => route.path !== path);
+
+describe("FileDetailsPanel — each File Operations action on its own route", () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        __resetCache();
+        jest.spyOn(console, "log").mockImplementation(() => undefined);
+        jest.spyOn(console, "error").mockImplementation(() => undefined);
+        (APIService.fetchAsset as jest.Mock).mockResolvedValue({
+            assetId: "a1",
+            isDistributable: true,
+        });
+        (APIService.fetchFileInfo as jest.Mock).mockResolvedValue([false, null]);
+    });
+
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+
+    it("Rename File: allowed with POST moveFile alone, and its dialog opens", async () => {
+        renderAs(only(MOVE_ROUTE, "POST"), [fileA]);
+        await openFileOperations();
+
+        expectEnabled("Rename File");
+        await userEvent.click(item("Rename File"));
+        expect(screen.getByTestId("rename-modal")).toBeInTheDocument();
+    });
+
+    it("Rename File: refused without POST moveFile, whatever else the role may do", async () => {
+        renderAs(allBut(MOVE_ROUTE), [fileA]);
+        await openFileOperations();
+
+        expectGreyed("Rename File", /does not allow renaming files/);
+        await userEvent.click(item("Rename File"));
+        expect(screen.queryByTestId("rename-modal")).toBeNull();
+    });
+
+    it("Move: allowed with POST moveFile alone; the item opens a dialog that offers move only", async () => {
+        renderAs(only(MOVE_ROUTE, "POST"), [fileA]);
+        await openFileOperations();
+
+        expectEnabled("Move/Copy File");
+        await userEvent.click(item("Move/Copy File"));
+        expect(screen.getByTestId("move-modal")).toHaveTextContent("move:true copy:false");
+    });
+
+    it("Move: refused without POST moveFile; the item still opens for copy", async () => {
+        renderAs(allBut(MOVE_ROUTE), [fileA]);
+        await openFileOperations();
+
+        expectEnabled("Move/Copy File");
+        await userEvent.click(item("Move/Copy File"));
+        expect(screen.getByTestId("move-modal")).toHaveTextContent("move:false copy:true");
+    });
+
+    it("Copy: allowed with POST copyFile alone; the item opens a dialog that offers copy only", async () => {
+        renderAs(only(COPY_ROUTE, "POST"), [fileA]);
+        await openFileOperations();
+
+        expectEnabled("Move/Copy File");
+        expectGreyed("Rename File", /does not allow renaming files/);
+        await userEvent.click(item("Move/Copy File"));
+        expect(screen.getByTestId("move-modal")).toHaveTextContent("move:false copy:true");
+    });
+
+    it("Copy: refused without POST copyFile; the item still opens for move", async () => {
+        renderAs(allBut(COPY_ROUTE), [fileA]);
+        await openFileOperations();
+
+        expectEnabled("Move/Copy File");
+        await userEvent.click(item("Move/Copy File"));
+        expect(screen.getByTestId("move-modal")).toHaveTextContent("move:true copy:false");
+    });
+
+    it("Move/Copy File: greyed only when both move and copy are refused", async () => {
+        renderAs(
+            allBut(MOVE_ROUTE).filter((route) => route.path !== COPY_ROUTE),
+            [fileA]
+        );
+        await openFileOperations();
+
+        expectGreyed("Move/Copy File", /does not allow moving or copying files/);
+        expectEnabled("Delete File");
+    });
+
+    it("Delete File: allowed with DELETE archiveFile alone, and its dialog opens", async () => {
+        renderAs(only(ARCHIVE_ROUTE, "DELETE"), [fileA]);
+        await openFileOperations();
+
+        expectEnabled("Delete File");
+        await userEvent.click(item("Delete File"));
+        expect(screen.getByTestId("delete-modal")).toBeInTheDocument();
+    });
+
+    it("Delete File: refused without DELETE archiveFile, whatever else the role may do", async () => {
+        renderAs(allBut(ARCHIVE_ROUTE), [fileA]);
+        await openFileOperations();
+
+        expectGreyed("Delete File", /does not allow deleting files/);
+        expectEnabled("Rename File");
+        expectEnabled("Move/Copy File");
+    });
+
+    it("Delete Files and Move/Copy Files of a multi-file selection follow their own routes", async () => {
+        renderAs(only(ARCHIVE_ROUTE, "DELETE"), [fileA, fileB]);
+        await openFileOperations();
+
+        expectEnabled("Delete Files");
+        expectGreyed("Move/Copy Files", /does not allow moving or copying files/);
+    });
+
+    it("Move/Copy Files of a multi-file selection opens for copy alone; Delete Files is refused without archiveFile", async () => {
+        renderAs(only(COPY_ROUTE, "POST"), [fileA, fileB]);
+        await openFileOperations();
+
+        expectGreyed("Delete Files", /does not allow deleting files/);
+        expectEnabled("Move/Copy Files");
+        await userEvent.click(item("Move/Copy Files"));
+        expect(screen.getByTestId("move-modal")).toHaveTextContent("move:false copy:true");
+    });
+
+    it("Set Primary Type: not gated, offered with no file route at all", async () => {
+        renderAs([READ_ROUTE], [fileA]);
+        await openFileOperations();
+
+        expectEnabled("Set Primary Type");
+        expectGreyed("Rename File", /does not allow renaming files/);
+        expectGreyed("Move/Copy File", /does not allow moving or copying files/);
+        expectGreyed("Delete File", /does not allow deleting files/);
+    });
+});
