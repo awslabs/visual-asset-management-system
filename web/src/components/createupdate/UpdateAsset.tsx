@@ -76,7 +76,7 @@ const assetFieldsChanged = (a: any, b: any): boolean =>
 const update = async (
     updatedAsset: any,
     setError: (error: { isError: boolean; message: string }) => void,
-    sendTags: boolean = true
+    sendTags = true
 ): Promise<boolean> => {
     setError({ isError: false, message: "" });
     try {
