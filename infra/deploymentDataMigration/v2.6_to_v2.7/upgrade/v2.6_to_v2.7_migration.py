@@ -3621,8 +3621,8 @@ def run_comment_subscription_keys_step(config: dict, args, base_param_prefix, pr
 
 STEP_CHOICES = ('commentSubscriptionKeys', 'assetLocationFolderKeys', 'assetLocationFileToFolder',
                 'fileVersionHistoryBackfill', 'orphanedTriggers', 'bucketRegistrationLayouts', 'bucketReadConstraints',
-                'vectorBackfill', 'metadataBackfill', 'systemPipelineRetirement', 'assetLocationIndex',
-                'workflowStateMachineLogging', 'all')
+                'vectorBackfill', 'metadataBackfill', 'systemPipelineRetirement', 'workflowStateMachineLogging',
+                'assetLocationIndex', 'all')
 
 
 def _gated_summary(deletes_triggers: bool, backfills_vectors: bool, clears_vectors: bool,
@@ -4038,7 +4038,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         args_dry_run=args.dry_run,
         gated=run_location_keys or run_file_to_folder or run_orphaned_triggers or backfills_vectors or backfills_metadata
         or run_asset_location_index or run_comment_subscription_keys or run_bucket_read_constraints
-        or run_bucket_registration_layouts or run_history_backfill or run_workflow_logging,
+        or run_bucket_registration_layouts or run_workflow_logging or run_history_backfill,
         gated_summary=_gated_summary(run_orphaned_triggers, backfills_vectors, clears_vectors,
                                      backfills_metadata, fixes_locations=run_location_keys,
                                      indexes_locations=run_asset_location_index,

@@ -298,6 +298,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 
 **Key fixes:**
 
+-   **ALB certificate ARN validation** — Configuration validation refuses an ALB certificate ARN that still holds template placeholders or is not an ACM certificate in the deployment's partition and Region. (issue #1932)
 -   **Pre-created roles need no policy writes from custom resources** — With pre-created VAMS stack roles, deploy-time custom resources no longer attach IAM policies to a role; their permissions appear in the IAM policy report. (issue #2180)
 -   **No execution data in state machine logs** — Step Functions state machine logs no longer include execution data (state input and output), so workflow task tokens are not written to CloudWatch Logs; the v2.6 to v2.7 migration's `workflowStateMachineLogging` step updates workflows saved by 2.6. (issue #345)
 -   **Pre-created VAMS stack roles synthesize** — With `app.iamRoleConfig.useCustomVamsStackRoles`, the IAM policy report step and the deploy step (role synthesis prevented) complete in every template and with any pipeline on. The deployment no longer writes the compliance notification and vector search self-invoke grants onto pre-created roles; the IAM policy report lists them instead. (issue #2170)
