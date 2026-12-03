@@ -6,6 +6,7 @@
 import {
     dependencyDownloadKey,
     pathInAsset,
+    previewPathInAsset,
     readAssetLocationKey,
     storedKeyPathInAsset,
 } from "./assetPaths";
@@ -30,6 +31,11 @@ describe("pathInAsset", () => {
     it("reads a single-file asset's file and its companion files", () => {
         expect(pathInAsset("team1/a1/scene.usd", "team1/a1/scene.usd")).toBe("scene.usd");
         expect(pathInAsset("team1/a1/scene.usd/tex/a.png", "team1/a1/scene.usd")).toBe("tex/a.png");
+        // The companion entry named exactly like the file is listed one level down (#2212); the
+        // single-file rule in full is in assetPaths.singleFile.test.ts.
+        expect(pathInAsset("team1/a1/scene.usd/scene.usd", "team1/a1/scene.usd")).toBe(
+            "scene.usd/scene.usd"
+        );
     });
 
     it("keeps a full key whole when the location is unknown", () => {
@@ -91,6 +97,37 @@ describe("dependencyDownloadKey", () => {
 
     it("[control] sends the name as it is when the location is unknown", () => {
         expect(dependencyDownloadKey("team1/a1/models/a.usd", null)).toBe("team1/a1/models/a.usd");
+    });
+});
+
+describe("previewPathInAsset", () => {
+    it("names a file's preview by its path in the asset, whatever the location key holds", () => {
+        expect(previewPathInAsset("/sub/x.glb", "db1/..model/sub/x.glb.previewFile.png")).toBe(
+            "/sub/x.glb.previewFile.png"
+        );
+        expect(previewPathInAsset("/x.glb", "a..b/x.glb.previewFile.jpg")).toBe(
+            "/x.glb.previewFile.jpg"
+        );
+        // A key with an empty segment right after the location ("A1//x") keeps it
+        expect(previewPathInAsset("//x", "A1//x.previewFile.png")).toBe("//x.previewFile.png");
+        // The last marker is the preview's: a file named like a preview has one of its own
+        expect(
+            previewPathInAsset("/a.previewFile.b.glb", "A1/a.previewFile.b.glb.previewFile.png")
+        ).toBe("/a.previewFile.b.glb.previewFile.png");
+    });
+
+    it("keeps a preview path that is already one", () => {
+        expect(previewPathInAsset("/x.glb", "/x.glb.previewFile.png")).toBe(
+            "/x.glb.previewFile.png"
+        );
+    });
+
+    it("[control] answers null for a key that is not the preview of the file at that path", () => {
+        expect(previewPathInAsset("/x.glb", "A1/y.glb.previewFile.png")).toBeNull();
+        expect(previewPathInAsset("/x.glb", "A1/ax.glb.previewFile.png")).toBeNull();
+        expect(previewPathInAsset("/x.glb", "A1/x.glb")).toBeNull();
+        expect(previewPathInAsset("x.glb", "A1/x.glb.previewFile.png")).toBeNull();
+        expect(previewPathInAsset("/sub/", "A1/sub/.previewFile.png")).toBeNull();
     });
 });
 

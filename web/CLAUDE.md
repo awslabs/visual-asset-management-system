@@ -279,7 +279,8 @@ web/
     common/                 # Shared utilities and helpers
       GlobalHeader.tsx common-components.tsx
       assetPaths.ts           # A file's path in its asset, read against the asset's stored location (the
-                              #   viewers and the workflow execution views; see visualizerPlugin/CLAUDE.md)
+                              #   viewers and the workflow execution views; see visualizerPlugin/CLAUDE.md);
+                              #   previewPathInAsset: a file preview's path from the full key the search index stores
       cogRaster/              # Shared GeoTIFF/COG raster code of the GeoTIFF Map Viewer and the Search map's Show raster
                               #   (rasterResolver.ts, cogProtocol.ts, placedImage.ts, RasterLayerManager.ts)
       constants/              # apiKeys.ts authRoutes.ts featuresEnabled.ts fileFormats.ts
@@ -320,6 +321,8 @@ web/
 ```
 
 ---
+
+Every request the web makes for a file of an asset names the file by its path in the asset with its leading `/` (the file list's `relativePath`, a version snapshot's path through `versionFilePath`, the file page's `relativePath` from `fileInfo`), never by its full key (`keyPrefix` in the file manager tree, which stays the tree's identity only): the file details panel (file info, download, metadata, versions, thumbnail, preview, viewer, file page), the download page (single and bulk), shared links (presigned and stream) and the search file thumbnails (`previewPathInAsset`). The API reads such a path inside the asset whatever its location key holds; a full key that contains `..` (an asset ID an earlier release accepted, such as `..model`) is refused (#2210). An asset preview download (`downloadType: "assetPreview"`) sends no `key`: the API serves the preview the asset record stores, and `downloadAsset` drops a `key` passed with it.
 
 `common/constants/fileFormats.ts` is the one definition of the formats and size the web shows as a file's own preview: `previewFileFormats` (mirrors the backend's `ALLOWED_PREVIEW_FILE_EXTENSIONS`; `.tga`, `.tif` and `.tiff` are never in it because browsers cannot display them), `PREVIEW_FILE_SIZE_LIMIT_BYTES` (5 MiB) and `isSelfPreviewable(fileName, size)` (extension in the list and size known and STRICTLY under the limit). The search thumbnail (`FilePreviewThumbnailCell.tsx`) and the file details panel call the helper instead of repeating the check, and the 3D thumbnail pipeline writes no preview for such a file. Drift tests pin the lists and the limit to the backend and the container.
 
