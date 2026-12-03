@@ -9,11 +9,15 @@ assets reached the account's SNS topic quota. The topic is now created on the as
 reader (send email, compliance notifications, permanent delete) already treats as "no subscribers".
 """
 
+import os
 from unittest.mock import MagicMock
 
 import pytest
 
 from tests.handlers.assets.test_createAsset_history import _load
+
+_CREATE_ASSET_PATH = os.path.join(os.path.dirname(__file__), "..", "..", "..", "backend", "handlers", "assets",
+                                  "createAsset.py")
 
 
 def _create(m):
@@ -45,9 +49,12 @@ class TestCreateAssetMakesNoTopic:
         assert saved["assetId"]
 
     def test_the_module_has_no_sns_client_and_no_topic_helper(self):
-        m = _load()
-        assert not hasattr(m, "create_sns_topic_for_asset")
-        assert not hasattr(m, "sns_client")
+        """Read from the source: the loaded module copy is shared, and an attribute another suite sets on it
+        would make an attribute check depend on test order."""
+        source = open(_CREATE_ASSET_PATH).read()
+        assert "def create_sns_topic_for_asset" not in source
+        assert "create_topic(" not in source
+        assert "boto3.client('sns'" not in source and 'boto3.client("sns"' not in source
 
     def test_a_bucket_sync_create_makes_no_topic_either(self):
         m = _load()

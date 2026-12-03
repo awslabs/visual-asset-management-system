@@ -58,7 +58,6 @@ def _wire_create(m):
     m.check_s3_prefix_exists = lambda *a, **k: False
     m.create_prefix_folder = lambda *a, **k: None
     m.create_initial_version_record = lambda *a, **k: "v0"
-    m.create_sns_topic_for_asset = lambda *a, **k: "arn:sns"
     m.save_asset_details = lambda item, *a, **k: m.saved.append(item)
     m.update_asset_count = lambda *a, **k: None
     m.validate_tags_exist = lambda *a, **k: True

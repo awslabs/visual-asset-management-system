@@ -177,7 +177,6 @@ class TestRecountIsBestEffortAfterCommit:
         })
         m.check_s3_prefix_exists = MagicMock(return_value=False)
         m.create_prefix_folder = MagicMock()
-        m.create_sns_topic_for_asset = MagicMock(return_value="arn:sns:topic")
         m.create_initial_version_record = MagicMock(return_value="0")
         m.save_asset_details = MagicMock()
         m.update_asset_count = MagicMock(side_effect=RuntimeError("throttled"))
