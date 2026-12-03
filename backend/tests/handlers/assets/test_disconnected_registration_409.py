@@ -58,8 +58,21 @@ def _module_cases():
     stub neighbours in sys.modules for the load, which the collection phase does not allow."""
     from tests.handlers.assets.test_assetExportService_authz_fail_closed import _load_asset_export_service
     from tests.handlers.assets.test_createAsset_tag_scope import _load as _load_create_asset
-    from tests.handlers.assets.test_downloadAsset_bulk import _load as _load_download
-    from tests.handlers.assets.test_streamAsset_range_header_casing import _load as _load_stream
+    from tests.handlers.assets import test_downloadAsset_bulk, test_streamAsset_range_header_casing
+
+    def _fresh(loader_module):
+        """A private copy of the handler. The sibling loaders cache one module and their tests replace its
+        `get_default_bucket_details` with a mock for good, so under a shared worker (xdist `--dist loadfile`
+        in CI) the cached copy no longer holds the real lookup this test exercises."""
+        cached = loader_module._cached_module
+        loader_module._cached_module = None
+        try:
+            return loader_module._load()
+        finally:
+            loader_module._cached_module = cached
+
+    _load_download = lambda: _fresh(test_downloadAsset_bulk)  # noqa: E731
+    _load_stream = lambda: _fresh(test_streamAsset_range_header_casing)  # noqa: E731
 
     cases = [
         ("assetService", _load_asset_service(), "get_default_bucket_details", "buckets_table"),
