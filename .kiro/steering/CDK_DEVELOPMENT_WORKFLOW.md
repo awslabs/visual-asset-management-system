@@ -1836,6 +1836,10 @@ Mirrors the rest of the "Two modes" rule in `backendPipelines/CLAUDE.md` (the zi
 
 Every state machine VAMS creates takes `logs: stateMachineLogs(logGroup)` from `lib/helper/stateMachineLogging.ts`: level ALL with `includeExecutionData: false` (mirrors `infra/lib/nestedStacks/pipelines/CLAUDE.md` "State Machine Logging"). The state input carries the workflow's task token and the Batch states' payloads, which must not persist in a log group. Never write a `logs:` literal or set `includeExecutionData: true`; `infra/test/security/stateMachineLogging.test.ts` fails a machine that logs data or skips the helper. There is no switch that turns the data back on.
 
+### Deploy-Time SDK Calls (`vamsAwsCustomResource`)
+
+Every deploy-time AWS SDK call goes through `vamsAwsCustomResource()` (`lib/helper/customResourceRole.ts`; mirrors `infra/CLAUDE.md` anti-pattern 16). It runs as the stack's one `VamsAwsCustomResourceRole` and adds its statements to that role, so with pre-created VAMS stack roles they land in the IAM policy report instead of an `AWS::IAM::Policy` written onto a pre-created role at deploy time. Never create an `AwsCustomResource` with a `policy`; `infra/test/security/precreatedRolesNoIamWrites.test.ts` fails a synth that attaches a policy to a pre-created role. Seeds that already run as their own `role` with no `policy` (auth defaults, metadata schema defaults) are unchanged. The two custom resources the CDK provisioned-OpenSearch domain creates for itself are the one known exception (#1287).
+
 ### **Registering Sub-Processes and Logs (Abort, Stage Status, Log Sources)**
 
 A pipeline reports the resources it starts by putting one event on the orchestration bus.

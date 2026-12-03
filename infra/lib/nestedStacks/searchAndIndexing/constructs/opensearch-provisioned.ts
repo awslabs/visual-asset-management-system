@@ -9,6 +9,7 @@ import { IAMArn, Service, Partition } from "../../../helper/service-helper";
 import { NagSuppressions } from "cdk-nag";
 import { CfnOutput, CustomResource } from "aws-cdk-lib";
 import * as cr from "aws-cdk-lib/custom-resources";
+import { vamsAwsCustomResource } from "../../../helper/customResourceRole";
 import * as path from "path";
 import { LAMBDA_NODE_RUNTIME } from "../../../../config/config";
 import { Port, SecurityGroup, Vpc } from "aws-cdk-lib/aws-ec2";
@@ -106,7 +107,7 @@ export class OpensearchProvisionedConstruct extends Construct {
         // we ignore InvalidInput to make the call a safe check-or-create. The partition-aware OpenSearch
         // service principal is resolved via the service helper.
         const openSearchServicePrincipal = Service("ES").PrincipalString;
-        const serviceLinkedRole = new cr.AwsCustomResource(this, "OpensearchServiceLinkedRole", {
+        const serviceLinkedRole = vamsAwsCustomResource(this, "OpensearchServiceLinkedRole", {
             onCreate: {
                 service: "IAM",
                 action: "createServiceLinkedRole",
@@ -126,13 +127,13 @@ export class OpensearchProvisionedConstruct extends Construct {
             },
             //No onUpdate/onDelete: the shared, account-wide service-linked role must not be deleted when
             //this stack is torn down (other resources may depend on it).
-            policy: cr.AwsCustomResourcePolicy.fromStatements([
+            statements: [
                 new cdk.aws_iam.PolicyStatement({
                     effect: cdk.aws_iam.Effect.ALLOW,
                     actions: ["iam:CreateServiceLinkedRole"],
                     resources: ["*"],
                 }),
-            ]),
+            ],
             installLatestAwsSdk: false,
         });
 

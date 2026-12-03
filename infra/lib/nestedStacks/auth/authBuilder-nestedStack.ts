@@ -28,7 +28,6 @@ import { Service } from "../../../lib/helper/service-helper";
 import {
     AwsCustomResource,
     AwsSdkCall,
-    AwsCustomResourcePolicy,
     PhysicalResourceId,
     PhysicalResourceIdReference,
 } from "aws-cdk-lib/custom-resources";

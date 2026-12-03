@@ -1891,6 +1891,14 @@ When `useCustomVamsStackRoles` is `true`, VAMS calls `iam.Role.customizeRoles` a
 With `generateReportOnly` set to `false`, synthesis fails if any role the constructs need is not present in `precreatedRoles`. Re-run the report whenever you enable a new VAMS feature or pipeline, since new features introduce new roles.
 :::
 
+:::note[Deploy-time custom resources and instance profiles]
+The deploy-time AWS SDK calls of a stack (the feature switch rows, Isaac Lab's cluster settings, the Cognito app client update and, with provisioned search, the OpenSearch service-linked role) run as one VAMS role per stack, `VamsAwsCustomResourceRole`. It is in the report like every other role, with the statements those calls need, and VAMS attaches no policy to it at deploy time.
+
+With provisioned Amazon OpenSearch Service, the AWS CDK domain construct adds two custom resources of its own (the CloudWatch Logs resource policy and the access policy). They take no role, so each attaches a policy to that stack's `VamsAwsCustomResourceRole` at deploy time. Their statements are in the report; the deploy role needs `iam:PutRolePolicy` and `iam:DeleteRolePolicy` on that one role, or the domain must be created with serverless search.
+
+The GPU Batch pipelines (Cosmos Predict, Reason, Transfer and 3, GR00T fine-tuning, Image to 3D, Splat Toolbox and the shared GPU compute environment) create an EC2 instance profile for the mapped instance role. An instance profile is not a policy on your role, but creating it needs `iam:CreateInstanceProfile`, `iam:AddRoleToInstanceProfile` and `iam:PassRole` on the mapped instance role for the deploy role (and the matching delete actions on teardown).
+:::
+
 :::danger[Never deploy the discovery synth]
 The cloud assembly produced with `generateReportOnly` set to `true` is for the report only and must never be deployed. In that mode, roles that are referenced by name resolve to `arn:<partition>:iam::<account>:role` with no role name, so the templates point at roles that do not exist. Deploy only after step 4, with `generateReportOnly` set to `false`.
 :::

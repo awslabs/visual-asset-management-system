@@ -957,6 +957,7 @@ export function suppressCdkNagLambdaFrameworkResources(scope: Construct) {
         "CDKBucketDeployment",
         "AWS679f53fac002430cb0da5b7982bd2287", // CDK AwsCustomResource provider singleton
         "CustomResourcePolicy",
+        "VamsAwsCustomResourceRole",
         "lambdaPipelineRole",
         "MetadataSchemaDefaultCustomResourceRole",
         "AuthDefaultCustomResourceRole",

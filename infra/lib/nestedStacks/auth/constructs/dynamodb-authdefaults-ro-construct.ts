@@ -10,7 +10,6 @@ import { storageResources } from "../../storage/storageBuilder-nestedStack";
 import {
     AwsCustomResource,
     AwsSdkCall,
-    AwsCustomResourcePolicy,
     PhysicalResourceId,
     PhysicalResourceIdReference,
 } from "aws-cdk-lib/custom-resources";

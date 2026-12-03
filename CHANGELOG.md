@@ -366,6 +366,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
+-   **Infrastructure** With pre-created VAMS stack roles, deploy-time custom resources no longer attach IAM policies to a role; their permissions appear in the IAM policy report. ([#2180](https://github.com/awslabs/visual-asset-management-system/issues/2180))
 -   **Pipelines** Step Functions state machine logs no longer include execution data (state input and output), so workflow task tokens are not written to CloudWatch Logs; the v2.6 to v2.7 migration's `workflowStateMachineLogging` step updates workflows saved by 2.6. ([#345](https://github.com/awslabs/visual-asset-management-system/issues/345))
 -   **CDK** Deployments with pre-created VAMS stack roles (`app.iamRoleConfig.useCustomVamsStackRoles`) synthesize in every template and with any pipeline on: the IAM policy report step no longer stops on a pipeline's CDK Nag suppression (including the SYSTEM GenAI metadata pipeline, on by default in the commercial template), and the deploy step, with role synthesis prevented, no longer fails in the API Gateway CloudWatch role reuse. ([#2170](https://github.com/awslabs/visual-asset-management-system/issues/2170))
     -   Note: with pre-created roles, the compliance notification and vector search self-invoke grants are listed in the IAM policy report for whoever creates the roles, instead of being written onto those roles by the deployment.
