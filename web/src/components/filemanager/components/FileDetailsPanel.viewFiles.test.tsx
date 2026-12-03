@@ -34,11 +34,18 @@ jest.mock("../../../features/orchestration/permissions/useAllowedRoutes", () => 
     useAllowedRoutes: () => ({ loading: false, failed: false, can: () => true }),
 }));
 
-// Driven per test: whether the registry has finished initializing, and whether one visualize
-// viewer renders every selected file together.
+// Driven per test: whether the registry has finished initializing, and which selection a visualize
+// viewer renders together.
 let mockRegistryReady = true;
-let mockViewableTogether = false;
-const mockAreFilenamesViewableTogether = jest.fn((_names: string[]) => mockViewableTogether);
+let mockViewableSelection: string[] | null = null;
+// The answer depends on the whole list, as the real one does: it is true only for exactly the
+// selection a viewer covers. A mock that answered the same for any input could not tell the button's
+// question from the eye icon's, which asks about the same names, or catch a button that asked about
+// the first file only.
+const mockAreFilenamesViewableTogether = jest.fn(
+    (names: string[]) =>
+        mockViewableSelection !== null && names.join() === mockViewableSelection.join()
+);
 jest.mock("../../../visualizerPlugin/core/useViewerRegistryReady", () => ({
     useViewerRegistryReady: () => mockRegistryReady,
 }));
@@ -98,6 +105,14 @@ const b = node({
     keyPrefix: "a1/b.glb",
     isFolder: false,
 });
+// For a mixed selection: the test has a viewer render a.glb alone, but not a.glb with c.laz.
+const laz = node({
+    name: "c.laz",
+    displayName: "c.laz",
+    relativePath: "/c.laz",
+    keyPrefix: "a1/c.laz",
+    isFolder: false,
+});
 const root = node({
     name: "Asset",
     displayName: "Asset",
@@ -105,7 +120,7 @@ const root = node({
     keyPrefix: "/",
     level: 0,
     isFolder: true,
-    subTree: [a, b],
+    subTree: [a, b, laz],
 });
 
 function stateFor(selected: FileTree[]): FileManagerState {
@@ -181,7 +196,7 @@ describe("FileDetailsPanel — View Asset Files for a selection no viewer can sh
         jest.clearAllMocks();
         jest.spyOn(console, "log").mockImplementation(() => undefined);
         mockRegistryReady = true;
-        mockViewableTogether = false;
+        mockViewableSelection = null;
         mockFetchAsset.mockResolvedValue({ assetId: "a1", assetName: "A", isDistributable: true });
     });
 
@@ -196,10 +211,12 @@ describe("FileDetailsPanel — View Asset Files for a selection no viewer can sh
     });
 
     it("offers it, and opens the multi-file page, when a viewer renders the selection", async () => {
-        mockViewableTogether = true;
+        mockViewableSelection = ["a.glb", "b.glb"];
         renderPanel([a, b]);
         await screen.findByText("2 files selected");
 
+        expect(viewFilesButton()).toBeInTheDocument();
+        // The button asked about every selected file, not the first alone.
         expect(mockAreFilenamesViewableTogether).toHaveBeenCalledWith(["a.glb", "b.glb"]);
         await userEvent.click(viewFilesButton()!);
         expect((await screen.findByTestId("location")).textContent).toBe(
@@ -207,11 +224,23 @@ describe("FileDetailsPanel — View Asset Files for a selection no viewer can sh
         );
     });
 
+    it("does not offer it for a mixed selection that no viewer renders together", async () => {
+        // The first file alone is viewable, the two together are not. A button that asked about the
+        // first file only would be offered here and open the page the fix closes.
+        mockViewableSelection = ["a.glb"];
+        renderPanel([a, laz]);
+        await screen.findByText("2 files selected");
+
+        expect(viewFilesButton()).not.toBeInTheDocument();
+        // It was the whole selection that was asked about, and refused.
+        expect(mockAreFilenamesViewableTogether).toHaveBeenLastCalledWith(["a.glb", "c.laz"]);
+    });
+
     it("waits for the viewer registry before offering it", async () => {
         // Until the registry has initialized it reports nothing as viewable; offering the action
         // and then hiding it would flicker, and offering it for the whole first render would
         // let the user through to the error page.
-        mockViewableTogether = true;
+        mockViewableSelection = ["a.glb", "b.glb"];
         mockRegistryReady = false;
         renderPanel([a, b]);
         await screen.findByText("2 files selected");
