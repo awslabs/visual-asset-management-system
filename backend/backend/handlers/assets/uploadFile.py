@@ -7,6 +7,7 @@ import json
 import uuid
 import time
 import re
+import threading
 import zlib
 from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, List, Optional
@@ -52,11 +53,13 @@ from common import uploadStatus
 from common.dynamodb import to_update_expr
 from common.validators import validate, exceeds_s3_object_key_limit
 from common.assetLocations import (
-    NESTED_PATH_REFUSAL, OWN_FILE_OUTPUT_REFUSAL, SHARED_LOCATION_WRITE_REFUSAL, _is_preview_of, contains, held_objects,
-    names_own_object, normalize_base_prefix, object_key_for_request, relative_path_in,
+    NESTED_PATH_REFUSAL, OWN_FILE_OUTPUT_REFUSAL, SHARED_LOCATION_WRITE_REFUSAL, _is_preview_of, contains,
+    derive_asset_preview_prefix, derive_location, held_objects, layout_fields, names_own_object,
+    normalize_base_prefix, object_key_for_request, relative_path_in,
 )
 from common.fileAttribution import nested_locations_for_asset_type, nested_locations_of_asset
-from common.workflows.defaultBucket import DefaultBucketNotFoundError, resolve_default_bucket
+from common.workflows.defaultBucket import (
+    DEFAULT_BUCKET_UNRESOLVED_MESSAGE, DefaultBucketNotFoundError, resolve_default_bucket)
 from handlers.authz import CasbinEnforcer
 from handlers.auth import request_to_claims
 from customLogging.logger import safeLogger
@@ -268,7 +271,7 @@ def external_upload_source(workflow_execution_id, asset_bucket, named_source_buc
             run_bucket = resolve_default_bucket(buckets_table)
         except DefaultBucketNotFoundError as e:
             logger.exception(f"The workflow run bucket could not be resolved: {e}")
-            raise VAMSGeneralErrorResponse("The workflow run bucket could not be resolved.")
+            raise VAMSGeneralErrorResponse(DEFAULT_BUCKET_UNRESOLVED_MESSAGE)
         source = asset_bucket if run_bucket.get('bucketId') == asset_bucket.get('bucketId') else run_bucket
     if named_source_bucket and named_source_bucket != source.get('bucketName'):
         logger.warning(f"An external completion named source bucket {named_source_bucket}; reading from "
@@ -300,6 +303,7 @@ def get_default_bucket_details(bucketId):
             'bucketId': bucket_id,
             'bucketName': bucket_name,
             'baseAssetsPrefix': base_assets_prefix,
+            **layout_fields(bucket),
             **bucket_region_fields(bucket)
         }
     except Exception as e:
@@ -741,6 +745,22 @@ def send_subscription_email(database_id, asset_id):
     except Exception as e:
         logger.exception(f"Error invoking send_email Lambda function: {e}")
 
+# The version the last copy_s3_object() call of THIS thread wrote (None: unknown, an unversioned
+# bucket or the multipart path). copy_s3_object keeps its bool answer, so callers and test doubles
+# that patch it are unchanged; a caller that records the asset version resets this with
+# reset_landed_copy_version() before the call and reads landed_copy_version() after it (#1929).
+_landed_copy = threading.local()
+
+
+def reset_landed_copy_version():
+    _landed_copy.version_id = None
+
+
+def landed_copy_version():
+    """The VersionId of the object the last successful copy_s3_object() of this thread wrote, or None."""
+    return getattr(_landed_copy, 'version_id', None)
+
+
 def copy_s3_object(source_bucket, source_key, dest_bucket, dest_key, database_id, asset_id, extra_metadata=None, source_head=None):
     """Copy an object from one S3 location to another with replaced metadata
 
@@ -784,12 +804,13 @@ def copy_s3_object(source_bucket, source_key, dest_bucket, dest_key, database_id
             'ACL': 'bucket-owner-full-control'
         }
 
-        copy_s3_object_repeat_safe(
+        landed_version = copy_s3_object_repeat_safe(
             source_bucket, source_key, dest_bucket, dest_key,
             extra_args=extra_args,
             write_token=write_token,
             source_size=source_head.get('ContentLength'),
         )
+        _landed_copy.version_id = landed_version if isinstance(landed_version, str) and landed_version else None
         return True
     except Exception as e:
         logger.exception(f"Error copying S3 object from {source_key} to {dest_key}: {e}")
@@ -844,6 +865,15 @@ def destination_written_by_execution(bucket, key, workflow_execution_id):
         return False
     metadata = head.get('Metadata') or {}
     return metadata.get(VAMS_CHANGE_WORKFLOW_EXECUTION_ID_METADATA_KEY) == workflow_execution_id
+
+
+def current_version_id(bucket, key):
+    """The VersionId of the current object at ``key`` (None when unversioned, missing or unreadable)."""
+    try:
+        return s3.head_object(Bucket=bucket, Key=key).get('VersionId') or None
+    except Exception as e:
+        logger.warning(f"Could not read the version of {key} (non-critical): {e}")
+        return None
 
 
 def build_upload_change_metadata(user_id):
@@ -1604,7 +1634,7 @@ def initialize_upload(request_model: InitializeUploadRequestModel, claims_and_ro
         # Determine final S3 key based on upload type
         if uploadType == "assetFile":
             # Get the asset's base key from assetLocation
-            asset_base_key = asset.get('assetLocation', {}).get('Key', f"{baseAssetsPrefix}{assetId}/")
+            asset_base_key = asset.get('assetLocation', {}).get('Key', derive_location(bucketDetails, databaseId, assetId))
             final_s3_key = normalize_s3_path(asset_base_key, file.relativeKey)
             refusal = upload_path_refusal(asset, bucket_name, asset_base_key, final_s3_key)
             if refusal:
@@ -1612,7 +1642,7 @@ def initialize_upload(request_model: InitializeUploadRequestModel, claims_and_ro
         else:  # assetPreview
             #We only want the filename and none of the path if there is a path
             filename = os.path.basename(file.relativeKey)
-            final_s3_key = f"{baseAssetsPrefix}{PREVIEW_PREFIX}{assetId}/{filename}"
+            final_s3_key = derive_asset_preview_prefix(bucketDetails, databaseId, assetId) + filename
 
         # The file is staged in this upload's own folder under the temp-uploads prefix, so a concurrent
         # upload of the same path stages elsewhere and neither completion touches the other's file.
@@ -1910,7 +1940,7 @@ def _complete_claimed_external_upload(uploadId: str, request_model: CompleteExte
             # Determine final S3 key based on upload type
             if uploadType == "assetFile":
                 # Get the asset's base key from assetLocation
-                asset_base_key = asset.get('assetLocation', {}).get('Key', f"{baseAssetsPrefix}{assetId}/")
+                asset_base_key = asset.get('assetLocation', {}).get('Key', derive_location(bucketDetails, databaseId, assetId))
                 if names_own_object(asset_base_key, file.relativeKey):
                     file_results.append(FileCompletionResult(
                         relativeKey=file.relativeKey,
@@ -1934,7 +1964,7 @@ def _complete_claimed_external_upload(uploadId: str, request_model: CompleteExte
             else:  # assetPreview
                 #We only want the filename and none of the path if there is a path
                 filename = os.path.basename(file.relativeKey)
-                final_s3_key = f"{baseAssetsPrefix}{PREVIEW_PREFIX}{assetId}/{filename}"
+                final_s3_key = derive_asset_preview_prefix(bucketDetails, databaseId, assetId) + filename
             
             # Verify the file exists in S3 (in the SOURCE bucket, which may be the run bucket).
             try:
@@ -2183,7 +2213,7 @@ def _complete_claimed_external_upload(uploadId: str, request_model: CompleteExte
     
     # Only for assetFile uploads, validate that .previewFile. files have corresponding base files
     if uploadType == "assetFile" and successful_files:
-        asset_base_key = asset.get('assetLocation', {}).get('Key', f"{baseAssetsPrefix}{assetId}/")
+        asset_base_key = asset.get('assetLocation', {}).get('Key', derive_location(bucketDetails, databaseId, assetId))
         
         # Check if there are any .previewFile. files in the successful files
         preview_files = [file_detail for file_detail in successful_files if is_preview_file(file_detail['relativeKey'])]
@@ -2245,7 +2275,7 @@ def _complete_claimed_external_upload(uploadId: str, request_model: CompleteExte
                 logger.info(f"{file_detail['final_s3_key']} already written by this workflow execution; "
                             "removing the staged source only")
                 delete_s3_object(source_bucket, file_detail['temp_s3_key'])
-                return file_detail['relativeKey'], True
+                return file_detail['relativeKey'], True, current_version_id(bucket_name, file_detail['final_s3_key'])
 
             logger.info(f"Copying file from {file_detail['temp_s3_key']} to {file_detail['final_s3_key']}")
 
@@ -2261,6 +2291,7 @@ def _complete_claimed_external_upload(uploadId: str, request_model: CompleteExte
                 if deleted_files:
                     logger.info(f"Deleted {len(deleted_files)} existing preview files for {base_file_path}")
 
+            reset_landed_copy_version()
             copy_success = copy_s3_object(
                 source_bucket,
                 file_detail['temp_s3_key'],
@@ -2274,14 +2305,15 @@ def _complete_claimed_external_upload(uploadId: str, request_model: CompleteExte
 
             if not copy_success:
                 logger.error(f"Failed to copy file from {file_detail['temp_s3_key']} to {file_detail['final_s3_key']}")
-                return file_detail['relativeKey'], False
+                return file_detail['relativeKey'], False, None
+            landed_version = landed_copy_version()
 
             # Delete the temporary source file after a successful copy (in the source bucket).
             delete_s3_object(source_bucket, file_detail['temp_s3_key'])
-            return file_detail['relativeKey'], True
+            return file_detail['relativeKey'], True, landed_version
         except Exception as e:
             logger.exception(f"Error moving file {file_detail['relativeKey']} to final location: {e}")
-            return file_detail['relativeKey'], False
+            return file_detail['relativeKey'], False, None
 
     if successful_files:
         max_workers = min(MAX_PARALLEL_S3_WORKERS, len(successful_files))
@@ -2289,7 +2321,12 @@ def _complete_claimed_external_upload(uploadId: str, request_model: CompleteExte
             move_results = list(executor.map(_move_one_file, successful_files))
 
         # Apply copy failures to the result list single-threaded (no shared-state races).
-        failed_keys = {rel_key for rel_key, ok in move_results if not ok}
+        failed_keys = {rel_key for rel_key, ok, _version in move_results if not ok}
+        # The asset-file version each file landed as (absent = unknown), for the workflow output record.
+        landed_versions = {rel_key: version for rel_key, ok, version in move_results if ok and version}
+        for result in file_results:
+            if result.success and landed_versions.get(result.relativeKey):
+                result.versionId = landed_versions[result.relativeKey]
         if failed_keys:
             for result in file_results:
                 if result.relativeKey in failed_keys and result.success:
@@ -2506,7 +2543,7 @@ def complete_upload(uploadId: str, request_model: CompleteUploadRequestModel, ev
                         if file.uploadIdS3 != "zero-byte":
                             try:
                                 # Construct temp key to abort the upload
-                                asset_base_key = asset.get('assetLocation', {}).get('Key', f"{baseAssetsPrefix}{assetId}/")
+                                asset_base_key = asset.get('assetLocation', {}).get('Key', derive_location(bucketDetails, databaseId, assetId))
                                 final_s3_key = normalize_s3_path(asset_base_key, file.relativeKey)
                                 temp_s3_key = staged_upload_key(baseAssetsPrefix, uploadId, final_s3_key)
                                 
@@ -2520,7 +2557,7 @@ def complete_upload(uploadId: str, request_model: CompleteUploadRequestModel, ev
             # Construct the temporary S3 key directly (same logic as initialization)
             if uploadType == "assetFile":
                 # Get the asset's base key from assetLocation
-                asset_base_key = asset.get('assetLocation', {}).get('Key', f"{baseAssetsPrefix}{assetId}/")
+                asset_base_key = asset.get('assetLocation', {}).get('Key', derive_location(bucketDetails, databaseId, assetId))
                 final_s3_key = normalize_s3_path(asset_base_key, file.relativeKey)
                 refusal = upload_path_refusal(asset, bucket_name, asset_base_key, final_s3_key)
                 if refusal:
@@ -2542,7 +2579,7 @@ def complete_upload(uploadId: str, request_model: CompleteUploadRequestModel, ev
             else:  # assetPreview
                 #We only want the filename and none of the path if there is a path
                 filename = os.path.basename(file.relativeKey)
-                final_s3_key = f"{baseAssetsPrefix}{PREVIEW_PREFIX}{assetId}/{filename}"
+                final_s3_key = derive_asset_preview_prefix(bucketDetails, databaseId, assetId) + filename
                 
             # The file's staging key in this upload's own folder (as initialization built it), and, for
             # an upload initialized before per-upload staging, the per-path key it used (LEGACY STAGING
@@ -3015,7 +3052,7 @@ def complete_upload(uploadId: str, request_model: CompleteUploadRequestModel, ev
         )
     
     # Get the asset's specified bucket and key location
-    asset_base_key = asset.get('assetLocation', {}).get('Key', f"{baseAssetsPrefix}{assetId}/")
+    asset_base_key = asset.get('assetLocation', {}).get('Key', derive_location(bucketDetails, databaseId, assetId))
     
     # Only for assetFile uploads, validate that .previewFile. files have corresponding base files
     if uploadType == "assetFile":

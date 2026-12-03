@@ -8,6 +8,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import AssetIngestion from "./AssetIngestion";
 import { ingestAsset as ingestAssetService } from "../../services/APIService";
 import AssetUploadServiceDefault from "../../services/AssetUploadService";
+import storedKeys from "./ingestionRelativeKey.testdata.json";
 
 jest.mock("../../services/APIService", () => ({
     ingestAsset: jest.fn(),
@@ -30,14 +31,18 @@ const JSON_BODY = JSON.stringify({
     description: "A model to ingest",
 });
 
-/** The initialize response for one file of `numParts` parts. */
-function initializeResponse(fileName: string, numParts: number) {
+/** The initialize response for one file of `numParts` parts; the route gives back the relativeKey sent. */
+function initializeResponse(
+    fileName: string,
+    numParts: number,
+    relativeKey = `${ASSET_ID}/${fileName}`
+) {
     return {
         message: "Upload initialized successfully",
         uploadId: "y-upload-1",
         files: [
             {
-                relativeKey: `${ASSET_ID}/${fileName}`,
+                relativeKey,
                 uploadIdS3: "s3-upload-1",
                 numParts,
                 partUploadUrls: Array.from({ length: numParts }, (_, i) => ({
@@ -123,6 +128,37 @@ describe("AssetIngestion", () => {
             "aria-disabled",
             "true"
         );
+    });
+
+    // What /ingest-asset does with the relativeKey the page sends: the server's own answer
+    // (ingestionRelativeKey.testdata.json, which a backend test runs through the route's request model,
+    // its mapping to the path in the asset and the upload step). The route must accept the key, and the
+    // file must land in the asset's folder, which is `{assetId}/` only at the root of an `{assetId}`
+    // registration (#2087).
+    it.each([
+        ["under a base prefix", "team1/iasset-1/"],
+        ["on the {databaseId}/{assetId} layout", "db-1/iasset-1/"],
+        ["[control] at the root of an {assetId} registration", "iasset-1/"],
+    ])("stores the file in the asset's folder %s", async (_label, location) => {
+        expect(storedKeys.assetId).toBe(ASSET_ID);
+        ingestAsset
+            .mockImplementationOnce(async (request: any) => [
+                true,
+                initializeResponse(storedKeys.fileName, 1, request.files[0].relativeKey),
+            ])
+            .mockResolvedValueOnce([true, completeResponse(storedKeys.fileName)]);
+        AssetUploadService.uploadPart.mockResolvedValueOnce("etag-1");
+
+        submit(new File(["x"], storedKeys.fileName));
+        expect(await screen.findByText("Asset uploaded successfully")).toBeInTheDocument();
+
+        const sent = ingestAsset.mock.calls[0][0].files[0].relativeKey;
+        const stored = storedKeys.cases.find(
+            (row) => row.location === location && row.relativeKey === sent
+        );
+        expect(stored?.accepted).toBe(true);
+        expect(stored?.key).toBe(`${location}${storedKeys.fileName}`);
+        expect(ingestAsset.mock.calls[1][0].files[0].relativeKey).toBe(sent);
     });
 
     it("reports a refused initialize with the server's message", async () => {

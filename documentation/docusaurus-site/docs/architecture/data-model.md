@@ -493,7 +493,7 @@ only one of them pins a version:
     already pinned once per run on the workflow-inputs row.
 
 `PipelineExecutionOutputFilesStorageTable` records each produced file with its `fileType` (`file` or
-`preview`), `relativeFilePath`, `s3Bucket`, `s3Key`, `s3VersionId`, size and content type; `Output*Metadata`
+`preview`), `relativeFilePath`, `s3Bucket`, `s3Key`, `s3VersionId` (the staging copy's version), `assetFileVersionId` (the asset file's version, when known), size and content type; `Output*Metadata`
 and `Output*Results` records carry metadata written back to the asset and results text from a results-only
 run. `PipelineExecutionLogsStorageTable` holds the per-step result and error logs.
 
@@ -662,8 +662,11 @@ An enabled add-on can add tables of its own; the add-on's page describes their s
 Asset buckets store all user-uploaded files and pipeline-generated outputs. Each bucket supports versioning and uses the following key structure:
 
 ```
-{baseAssetsPrefix}{assetId}/{relative_path}/{filename}
+{baseAssetsPrefix}{assetId}/{relative_path}/{filename}                 # registration layout {assetId}
+{baseAssetsPrefix}{databaseId}/{assetId}/{relative_path}/{filename}    # registration layout {databaseId}/{assetId}
 ```
+
+The layout is stored on the S3 asset buckets table row (`assetLayout`; a row without it is `{assetId}`), with `autoCreateAssets` and `autoCreateDatabases` for direct writes.
 
 Where:
 

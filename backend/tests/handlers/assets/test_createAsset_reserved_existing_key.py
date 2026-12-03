@@ -161,3 +161,13 @@ class TestReservedAssetId:
             m, error = _create_with_id(accepted)
             assert error is not None and "Database does not exist" in error, (accepted, error)
             m.database_table.get_item.assert_called_once()
+
+
+@pytest.mark.unit
+class TestMissingDatabaseMessage:
+    def test_a_missing_database_is_reported_with_the_prefix_once(self):
+        # VAMSGeneralErrorResponse adds "VAMS General Error: " itself; the raise passed a message
+        # that already carried it, so the answer read "VAMS General Error: VAMS General Error: ..."
+        # (#2202).
+        m, error = _create_with_id(None)
+        assert error == "VAMS General Error: Database does not exist", error

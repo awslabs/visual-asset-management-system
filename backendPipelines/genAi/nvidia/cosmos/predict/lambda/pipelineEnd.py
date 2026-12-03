@@ -2,6 +2,7 @@
 #  SPDX-License-Identifier: Apache-2.0
 
 import os
+import re
 import boto3
 import json
 from customLogging.logger import safeLogger
@@ -20,6 +21,81 @@ sfn = boto3.client(
     region_name=os.environ["AWS_REGION"],
     config=retry_config
 )
+
+
+# Step Functions caps a task failure's cause at 256 characters.
+CAUSE_MAX_CHARS = 256
+DEFAULT_CAUSE = "See AWS cloudwatch logs for error cause."
+
+
+def failure_cause(error):
+    """The cause reported on the outer token for the error the state machine recorded.
+
+    A task token failure carries the reporter's own sentence and is passed through; a Lambda function
+    error carries a JSON document (the message and a stack trace), whose ``errorMessage`` is the sentence
+    worth showing. Bounded to the Step Functions limit. The same helper is in the CAD STEP agent's
+    pipelineEnd.py (a Lambda asset cannot import across pipelines; a test pins the copies together).
+    """
+    cause = error.get("Cause") if isinstance(error, dict) else None
+    if isinstance(cause, str) and cause.strip():
+        try:
+            parsed = json.loads(cause)
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, dict) and parsed.get("errorMessage"):
+            cause = str(parsed["errorMessage"])
+        return cause.strip()[:CAUSE_MAX_CHARS]
+    return DEFAULT_CAUSE
+
+
+_ARN = re.compile(r"arn:[A-Za-z0-9-]+:[^\s\"',}]*")
+
+
+def _clean(text):
+    """One line of ``text`` without resource ARNs, for a message shown to a user."""
+    return " ".join(_ARN.sub("", str(text)).split())
+
+
+def container_failure_cause(error, label):
+    """The cause for a failed run, never the raw AWS Batch job document (#1155).
+
+    A Batch job that fails reaches this function as ``States.TaskFailed`` whose cause is the Batch
+    job description (``Attempts``, container instance and task ARNs, the command). The cause shown to
+    the user is the job's own status reason and exit code, with the job id, and no ARN. A Lambda error
+    document and a plain cause go through ``failure_cause``. A Batch document that holds no reason
+    gets a fixed sentence with the job id. Copied to each pipeline that runs a Batch job (a Lambda
+    asset cannot import across pipelines); a test pins the copies together.
+    """
+    cause = error.get("Cause") if isinstance(error, dict) else None
+    parsed = None
+    if isinstance(cause, str):
+        try:
+            parsed = json.loads(cause)
+        except ValueError:
+            parsed = None
+    is_batch_job = isinstance(parsed, dict) and ("Attempts" in parsed or "JobId" in parsed)
+    if not is_batch_job:
+        return failure_cause(error)
+    container = parsed.get("Container") if isinstance(parsed.get("Container"), dict) else {}
+    attempts = [a for a in (parsed.get("Attempts") or []) if isinstance(a, dict)]
+    last = attempts[-1] if attempts else {}
+    last_container = last.get("Container") if isinstance(last.get("Container"), dict) else {}
+    reason = next((
+        _clean(value) for value in (
+            container.get("Reason"), last_container.get("Reason"),
+            last.get("StatusReason"), parsed.get("StatusReason"))
+        if isinstance(value, str) and _clean(value)), "")
+    exit_code = container.get("ExitCode", last_container.get("ExitCode"))
+    sentence = f"The {label} job failed"
+    if reason:
+        sentence += f": {reason.rstrip('.')}"
+    if isinstance(exit_code, int) and not isinstance(exit_code, bool):
+        sentence += f" (exit code {exit_code})"
+    job_id = parsed.get("JobId")
+    sentence += ". See the execution logs"
+    if isinstance(job_id, str) and job_id.strip():
+        sentence += f" for job {_clean(job_id)}"
+    return (sentence + ".")[:CAUSE_MAX_CHARS]
 
 
 def lambda_handler(event, context):
@@ -57,12 +133,10 @@ def lambda_handler(event, context):
         else:
             error_info = event.get("error", {})
             error_msg = error_info.get("Error", "Unknown error")
-            error_cause = error_info.get("Cause", "See AWS CloudWatch logs for error cause.")
-            # Truncate cause to SFN limit (256 chars)
             sfn.send_task_failure(
                 taskToken=externalSfnTaskToken,
                 error='Pipeline Failure: ' + str(error_msg),
-                cause=str(error_cause)[:256]
+                cause=container_failure_cause(error_info, "Cosmos Predict")
             )
 
     return event

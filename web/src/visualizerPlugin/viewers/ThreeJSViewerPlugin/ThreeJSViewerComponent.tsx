@@ -22,6 +22,7 @@ import { loadWithDependencies, USD_NO_GEOMETRY_MESSAGE } from "./utils/dependenc
 import { applySceneEnvironment, applySceneLighting, SceneEnvironment } from "./utils/sceneLighting";
 import { ApiRefusalError, isApiRefusalError } from "../../core/streamFailure";
 import { fetchPresignedFile } from "../../core/presignedFetch";
+import { readAssetLocationKey } from "../../../common/assetPaths";
 import {
     applySelectionHighlight,
     createHighlightMaterial,
@@ -377,6 +378,18 @@ const ThreeJSViewerComponent: React.FC<ViewerPluginProps> = ({
                 const errors: Array<{ file: string; error: string; refusal?: boolean }> = [];
                 const allAnimations: any[] = [];
                 const unloaded: string[] = [];
+                // Each asset's stored location, read once per asset in this run: referenced files
+                // resolve within the asset's own folder (#2087).
+                const assetLocations = new Map<string, Promise<string | null>>();
+                const assetLocationOf = (fileDatabaseId: string, fileAssetId: string) => {
+                    const id = `${fileDatabaseId}/${fileAssetId}`;
+                    let location = assetLocations.get(id);
+                    if (!location) {
+                        location = readAssetLocationKey(fileDatabaseId, fileAssetId);
+                        assetLocations.set(id, location);
+                    }
+                    return location;
+                };
 
                 for (let i = 0; i < filesToLoad.length; i++) {
                     if (cancelled) {
@@ -436,6 +449,7 @@ const ThreeJSViewerComponent: React.FC<ViewerPluginProps> = ({
                         const resolver = new AssetDependencyResolver({
                             assetId: fileAssetId,
                             databaseId: fileDatabaseId,
+                            assetLocationKey: await assetLocationOf(fileDatabaseId, fileAssetId),
                             assetVersionId: assetVersionId,
                             signal: runAbort.signal,
                         });

@@ -44,7 +44,7 @@ def _condition_values(condition):
 
 
 class _BucketsTable:
-    """bucketNameGSI by bucket name, one row per page."""
+    """bucketNameGSI by bucket name, one row per page; the table itself by bucketId."""
 
     def __init__(self, rows):
         self.rows = rows
@@ -53,6 +53,8 @@ class _BucketsTable:
     def query(self, **kwargs):
         values = _condition_values(kwargs['KeyConditionExpression'])
         self.queried.append(values)
+        if 'bucketId' in values:
+            return {'Items': [r for r in self.rows if r['bucketId'] == values['bucketId']]}
         matches = [r for r in self.rows if r['bucketName'] == values['bucketName']
                    and ('baseAssetsPrefix' not in values or r['baseAssetsPrefix'] == values['baseAssetsPrefix'])]
         start = int((kwargs.get('ExclusiveStartKey') or {}).get('offset', 0))
@@ -193,7 +195,10 @@ class TestRegistrationOfAnEvent:
         monkeypatch.setattr(m, 'get_bucket_id', get_bucket_id)
 
         m.process_s3_record(_record('team1/a/f.glb'))
+        m.process_s3_record(_record('team1/a/g.glb'))
 
-        get_bucket_id.assert_called_once_with('customer-bucket', 'team1/')
-        extract.assert_called_once_with('team1/a/f.glb', 'team1/')
-        assert table.queried == []
+        assert get_bucket_id.call_args_list[0].args == ('customer-bucket', 'team1/')
+        assert extract.call_args_list[0].args == ('team1/a/f.glb', 'team1/')
+        # The row itself is read once by its bucketId and cached: it carries the registration's layout and
+        # direct-write settings (#1979).
+        assert table.queried == [{'bucketId': 'team'}]

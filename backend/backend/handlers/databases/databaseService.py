@@ -16,8 +16,12 @@ from common.validators import validate
 from common.dynamodb import validate_pagination_info, to_update_expr, database_authorization_object
 from common.bucketRegistrations import (
     BUCKET_NOT_AVAILABLE_MESSAGE,
+    RESERVED_DATABASE_ID_MESSAGE,
     bucket_authorization_object,
     choosable_registration,
+    database_id_reserved_on,
+    layout_of,
+    names_database,
     STATE_ACTIVE,
     registration_source,
     registration_state,
@@ -312,6 +316,11 @@ class BucketNotAvailableError(VAMSGeneralErrorResponse):
     Answered as database create answers it: 400 {"message": BUCKET_NOT_AVAILABLE_MESSAGE}."""
 
 
+class ReservedDatabaseIdError(VAMSGeneralErrorResponse):
+    """The database id is a reserved folder name and the bucket it moves to stores assets under
+    {databaseId}/{assetId}. Answered 400 {"message": RESERVED_DATABASE_ID_MESSAGE}, as database create does."""
+
+
 def update_database(database_id, update_data, claims_and_roles=None, event=None):
     """Update an existing database with new data
     
@@ -363,6 +372,10 @@ def update_database(database_id, update_data, claims_and_roles=None, event=None)
                 if registration is None or not casbin_enforcer.enforce(
                         bucket_authorization_object(registration), "GET"):
                     raise BucketNotAvailableError(BUCKET_NOT_AVAILABLE_MESSAGE)
+                # A reserved folder name cannot be a database's folder on a {databaseId}/{assetId}
+                # registration, so such a database cannot move onto one.
+                if database_id_reserved_on(registration, database_id):
+                    raise ReservedDatabaseIdError(RESERVED_DATABASE_ID_MESSAGE)
         
         updates = {
             field: update_data[field]
@@ -603,6 +616,8 @@ def update_database_handler(event, path_parameters, body, claims_and_roles):
         return authorization_error(event=event)
     except BucketNotAvailableError:
         return validation_error(body={'message': BUCKET_NOT_AVAILABLE_MESSAGE}, event=event)
+    except ReservedDatabaseIdError:
+        return validation_error(body={'message': RESERVED_DATABASE_ID_MESSAGE}, event=event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -711,7 +726,13 @@ def get_buckets(query_params, claims_and_roles=None):
                 bucketAccountId=deserialized_document.get('bucketAccountId') or None,
                 isAccelerated=deserialized_document.get('isAccelerated') is True,
                 source=registration_source(deserialized_document),
-                status=registration_state(deserialized_document)
+                status=registration_state(deserialized_document),
+                assetLayout=layout_of(deserialized_document),
+                autoCreateAssets=deserialized_document.get('autoCreateAssets') is not False,
+                # Bucket sync creates databases only on a `{databaseId}/{assetId}` registration; on a row whose
+                # stored layout is `{assetId}` the stored flag has no effect and is reported false (#1979).
+                autoCreateDatabases=(names_database(deserialized_document)
+                                     and deserialized_document.get('autoCreateDatabases') is True)
             )
             items.append(bucket_model)
 

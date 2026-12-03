@@ -954,9 +954,9 @@ def get_database(database_id: str, include_deleted: bool = False) -> results.Dat
 def list_buckets(
     max_items: Optional[int] = None, starting_token: Optional[str] = None
 ) -> Dict[str, Any]:
-    """Use before create_database to pick a default_bucket_id; lists only buckets the user may read.
-    Rows: bucket id, name, `bucketRegion`, `isAccelerated` (S3 Transfer Acceleration on), `source`,
-    `status` and, for another account's bucket, `bucketAccountId`.
+    """Use before create_database to pick a default_bucket_id; lists only readable buckets.
+    Rows: id, name, `bucketRegion`, `isAccelerated`, `source`, `status`, `assetLayout`,
+    `autoCreateAssets`, `autoCreateDatabases`, cross-account `bucketAccountId`.
     BOUNDED: `truncated`: pass `NextToken` as `starting_token`."""
     return CLIENT.paginate(
         lambda params: CLIENT.api.list_buckets(params=params),
@@ -2027,7 +2027,7 @@ def page_execution_detail_files(
     """Use when get_execution_details' `truncatedCollections` names "inputFiles" or "outputs.files":
     reads that file collection in full. `collection`: "input" (workflow input files, default) or
     "output" (per-step output files; pipeline_id narrows it to one step). Output rows carry
-    relativeFilePath, fileType, fileSize and s3VersionId; no S3 bucket/key. `truncated`: pass
+    relativeFilePath, fileType, fileSize, s3VersionId, assetFileVersionId; no bucket/key. `truncated`: pass
     `NextToken` as `starting_token` with the SAME collection and pipeline_id (a mismatch is a 400)."""
     if collection not in EXECUTION_DETAIL_FILE_COLLECTIONS:
         return {

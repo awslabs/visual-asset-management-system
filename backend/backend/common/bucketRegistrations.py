@@ -26,12 +26,29 @@ attributes say what a row still stands for:
 Each row also carries what serves it: `bucketRegion`, `bucketAccountId`, `defaultSyncDatabaseId` (bucket
 sync's fallback database) and `bucketKmsKeyArn` when the bucket uses a customer managed key.
 
+- `assetLayout`: where a new asset's folder goes under the prefix, `{assetId}` or `{databaseId}/{assetId}`
+  (`layout_of`; a row without it is `{assetId}`). The custom resource writes it only on a row it creates, so
+  the stored layout wins. `layoutExplicit` records whether it came from the configuration.
+  `autoCreateAssets` (missing means true) and `autoCreateDatabases` (missing means false) are bucket sync's
+  settings for a direct write into a folder no asset owns.
+
 The helpers are pure: callers read the rows (bucketNameGSI, a scan, a get by `bucketId`) and pass them in.
 """
 
 from typing import Any, Dict, Iterable, List, Optional
 
 from common.assetLocations import normalize_base_prefix
+from common.s3PathPatterns import RESERVED_S3_PREFIX_FOLDERS
+# The layout of a registration's new assets (`assetLayout`, written by the custom resource; missing on a row
+# from an earlier version, which is `{assetId}`). Defined beside the key composition that follows it.
+from common.assetLocations import (  # noqa: F401 (re-exported for the registration readers)
+    ASSET_LAYOUT_ASSET_ID,
+    ASSET_LAYOUT_DATABASE_ASSET_ID,
+    ASSET_LAYOUT_FIELD,
+    ASSET_LAYOUTS,
+    layout_of,
+    names_database,
+)
 
 REGISTRATION_RETIRED_FIELD = "retired"
 REGISTRATION_DUPLICATE_OF_FIELD = "duplicateOfBucketId"
@@ -55,6 +72,20 @@ BUCKET_OBJECT_TYPE = "bucket"
 # or the caller may not read, so the answer does not tell them apart. Both answer it as the same 400
 # body ({"message": BUCKET_NOT_AVAILABLE_MESSAGE}).
 BUCKET_NOT_AVAILABLE_MESSAGE = "Bucket ID not found or not available"
+
+# The answer (400) database update gives when a database whose id is a folder name VAMS reserves
+# (`s3PathPatterns.RESERVED_S3_PREFIX_FOLDERS`, compared without case as the create model compares it) moves to
+# a registration whose layout is `{databaseId}/{assetId}`: its folder there would be read as system data, so
+# bucket sync would skip its files. Checked after authorization, on a registration the caller may read. A new
+# database cannot take such an id on any registration (`models.databases`), so only a database from before
+# that rule can reach the check.
+RESERVED_DATABASE_ID_MESSAGE = ("This database ID is a folder name VAMS reserves, so the database cannot be on "
+                                "a bucket that stores assets under {databaseId}/{assetId}")
+
+
+def database_id_reserved_on(registration: Optional[Dict[str, Any]], database_id: Optional[str]) -> bool:
+    """Whether `database_id` is a reserved folder name and the registration's layout puts it in the key."""
+    return names_database(registration) and str(database_id or "").strip().lower() in RESERVED_S3_PREFIX_FOLDERS
 
 
 def is_retired(row: Optional[Dict[str, Any]]) -> bool:
