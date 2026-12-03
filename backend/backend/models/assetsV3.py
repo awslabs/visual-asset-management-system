@@ -1406,6 +1406,10 @@ class DownloadAssetRequestModel(BaseModel, extra='ignore'):
       - A key with no version (plain string, or object without versionId, or a
         single `key` with no `versionId`) resolves to the latest file version.
     An asset-version pin and per-file versionIds are mutually exclusive.
+
+    An `assetPreview` download serves the preview the asset record stores, so a
+    `key` sent with it names nothing: it is dropped unread, and an older client
+    that still sends the stored preview key is answered as one that does not.
     """
     downloadType: Literal["assetFile", "assetPreview"]
     key: Optional[str] = Field(None, min_length=1, max_length=MAX_S3_KEY_LENGTH)
@@ -1415,6 +1419,13 @@ class DownloadAssetRequestModel(BaseModel, extra='ignore'):
     versionId: Optional[str] = None  # For assetFile only, get specific S3 version
     assetVersionId: Optional[str] = None  # Resolve S3 versionId from asset version snapshot
     assetVersionIdAlias: Optional[str] = None  # Resolve via version alias
+
+    @validator('key', pre=True)
+    def drop_key_for_asset_preview(cls, v, values):
+        # Runs before the field's own checks, so the dropped key is neither parsed nor validated
+        if values.get('downloadType') == "assetPreview":
+            return None
+        return v
 
     @validator('key')
     def validate_key(cls, v):

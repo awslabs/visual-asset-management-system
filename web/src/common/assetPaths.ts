@@ -119,6 +119,24 @@ export const storedKeyPathInAsset = (
 };
 
 /**
+ * The path in the asset of a file's preview `{file key}.previewFile.{ext}`, from the file's path in the
+ * asset ("/sub/x.glb") and the preview's full key as the search index stores it
+ * ("db1/a1/sub/x.glb.previewFile.png" gives "/sub/x.glb.previewFile.png"). The download route then names
+ * the preview inside the asset whatever its location holds, such as an asset id with two dots in a row,
+ * which the route refuses in a full key. Null when the key is not the preview of the file at that path:
+ * the caller then sends the key as stored.
+ */
+export const previewPathInAsset = (filePath: string, previewKey: string): string | null => {
+    if (!filePath.startsWith("/") || filePath.endsWith("/")) return null;
+    const marker = previewKey.lastIndexOf(".previewFile.");
+    if (marker <= 0) return null;
+    const fileKey = previewKey.slice(0, marker);
+    const path = filePath.slice(1);
+    if (!path || (fileKey !== path && !fileKey.endsWith(`/${path}`))) return null;
+    return `${filePath}${previewKey.slice(marker)}`;
+};
+
+/**
  * The key a viewer sends to the download route for a referenced file resolved by `pathInAsset`. With
  * the location known it is the path in the asset with its leading "/", which the route always reads as
  * a path in the asset; without a "/" a path that starts like the asset's own location (a folder

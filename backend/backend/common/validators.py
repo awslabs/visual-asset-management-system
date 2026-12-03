@@ -219,7 +219,8 @@ def validate_download_key_array(name, values):
     Accepts both asset-relative keys (leading '/', e.g. '/dir/file.txt') and
     full asset-prefixed keys (e.g. 'assetId/dir/file.txt'), matching the forms
     the single-file download key accepts. Rejects empty keys, non-strings,
-    '..' path traversal, and a key over the S3 object key byte limit.
+    any '..' (two dots in a row anywhere, not only a '..' path segment), and a
+    key over the S3 object key byte limit.
     """
     if not isinstance(values, list):
         return (False, name + " must be an array of file keys")
@@ -227,7 +228,7 @@ def validate_download_key_array(name, values):
         if not isinstance(value, str) or not value.strip():
             return (False, name + " entries must be non-empty strings")
         if '..' in value:
-            return (False, name + " is invalid. Cannot contain '..' path segments.")
+            return (False, name + " is invalid. Cannot contain '..'.")
         if exceeds_s3_object_key_limit(value):
             return (False, _s3_object_key_limit_message(name))
     return (True, '')

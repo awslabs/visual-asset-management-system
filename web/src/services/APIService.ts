@@ -201,7 +201,8 @@ export const fetchAllowedApiRoutes = async () => {
  * @param {Object} params - Parameters object
  * @param {string} params.databaseId - Database ID
  * @param {string} params.assetId - Asset ID
- * @param {string} [params.key] - Optional key path for the file
+ * @param {string} [params.key] - The file's path in the asset with its leading "/" (an `assetFile`
+ *   download). Never sent for an `assetPreview` download, which serves the preview the asset stores.
  * @param {string} [params.versionId] - Optional version ID
  * @param {string} [params.assetVersionId] - Optional asset version ID
  * @param {string} [params.downloadType="assetFile"] - Download type: "assetFile" (default) or "assetPreview"
@@ -220,10 +221,11 @@ export const downloadAsset = async ({
     try {
         // Build request body with new model structure
         // Only include one version parameter — assetVersionId takes priority over versionId
-        const body: any = {
-            downloadType: downloadType,
-            key: key,
-        };
+        const body: any = { downloadType: downloadType };
+        // An asset preview names no file: the API serves the preview the asset record stores
+        if (downloadType !== "assetPreview") {
+            body.key = key;
+        }
         if (assetVersionId) {
             body.assetVersionId = assetVersionId;
         } else if (versionId) {
