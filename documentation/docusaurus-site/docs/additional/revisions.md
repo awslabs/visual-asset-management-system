@@ -690,7 +690,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Database User template description** — The `database-user` permission template lists creating workflows among what the role cannot do, matching its scoped workflow constraint, which grants `GET` only. (issue #2200)
 -   **Asset version comment in the CLI** — `vamscli asset-version create` accepts the comment from `--json-input` without `--comment`, and `asset-version revert` requires a comment from `--comment` or `--json-input`, as the API does. (issue #2209, issue #2153)
 -   **Listings of an asset stored at a location starting with `/`** — For an asset whose stored location key starts with `/` (such as `/scans/`), the file list, asset version create and read, asset export and asset unarchive read the files that uploads write and the file routes act on. Before, the file list showed none of them, a version held none, the export left them out and an unarchive left every file archived. (issue #2240)
--   **Companion file named like a single-file asset's file** — In a single-file asset, a companion file stored under the file's key with the file's own name resolves to its own path in the asset, as the backend lists it, so viewers no longer open the asset's own file in its place. (issue #2212)
+-   **Companion file named like a single-file asset's file** — In a single-file asset, a companion file stored under the file's key with the file's own name resolves to its own path in the asset, as the backend lists it: the Physna viewer shows that file instead of the asset's own file, the Three.js and Needle USD viewers resolve its referenced files from that path, and a workflow execution's input file shows its path in the asset. (issue #2212)
 
 **Documentation:**
 
