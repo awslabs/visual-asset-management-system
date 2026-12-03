@@ -543,7 +543,7 @@ def delete_assetAuxiliary_files(databaseId, assetLocation, nested: NestedLocatio
     return
 
 def build_asset_archive_history_record(database_id, asset_id, relative_file_path,
-                                       marker_version_id, user_id):
+                                       marker_version_id, user_id, is_folder_marker=False):
     """Build an assetArchive change-history record.
 
     Asset archive soft-deletes each file via an S3 delete marker, which carries
@@ -553,7 +553,7 @@ def build_asset_archive_history_record(database_id, asset_id, relative_file_path
     user created earlier by archiving individual files.
     """
     relative_file_path = normalize_history_file_path(relative_file_path)
-    return {
+    record = {
         "databaseId:assetId:filePath": f"{database_id}:{asset_id}:{relative_file_path}",
         "versionId": marker_version_id or "null",
         "databaseId:assetId": f"{database_id}:{asset_id}",
@@ -565,6 +565,11 @@ def build_asset_archive_history_record(database_id, asset_id, relative_file_path
         "recordCreated": utc_now().isoformat() + "Z",
         "s3LastModified": "",
     }
+    if is_folder_marker:
+        # The delete marker of an empty folder's marker object: recorded so an unarchive brings the folder back
+        # (#1775). Not a file version; a reader that lists versions looks rows up by (filePath, versionId).
+        record["isFolderMarker"] = True
+    return record
 
 
 def get_asset_archive_marker_versions(database_id, asset_id):
@@ -692,15 +697,17 @@ def archive_multi_assetFiles(location, bucket, database_id=None, asset_id=None, 
             f"{len(failed)} of {len(files)} files could not be archived, so the asset was not archived.")
 
     # Record provenance for each created delete marker (best-effort) so a later unarchive restores only what
-    # this archive archived. Folder markers get no history record.
+    # this archive archived. A folder marker is recorded too (`isFolderMarker`), so an empty folder comes back
+    # with the asset (#1775); the location's own marker is recorded as '/'.
     def _record_one(marker):
         key, marker_version_id = marker
-        if (asset_file_version_history_table and database_id and asset_id and not key.endswith('/')):
+        if asset_file_version_history_table and database_id and asset_id:
             relative_path = relative_path_in(prefix, key)
             try:
                 asset_file_version_history_table.put_item(
                     Item=build_asset_archive_history_record(
-                        database_id, asset_id, relative_path, marker_version_id, user_id
+                        database_id, asset_id, relative_path, marker_version_id, user_id,
+                        is_folder_marker=key.endswith('/')
                     )
                 )
             except Exception as he:
@@ -842,7 +849,8 @@ def unarchive_multi_assetFiles(location, bucket, database_id=None, asset_id=None
                 if asset_file_version_history_table:
                     try:
                         record = build_asset_archive_history_record(
-                            database_id, asset_id, relative_path, version_id, user_id
+                            database_id, asset_id, relative_path, version_id, user_id,
+                            is_folder_marker=key.endswith('/')
                         )
                         record['changeSource'] = VAMS_CHANGE_SOURCE_ASSET_UNARCHIVE
                         # New SK so the assetArchive record is preserved as history
@@ -858,7 +866,10 @@ def unarchive_multi_assetFiles(location, bucket, database_id=None, asset_id=None
         if markers_to_remove:
             max_workers = min(MAX_PARALLEL_S3_WORKERS, len(markers_to_remove))
             with ThreadPoolExecutor(max_workers=max_workers) as executor:
-                restored_count = sum(1 for ok in executor.map(_remove_marker, markers_to_remove) if ok)
+                results = list(executor.map(_remove_marker, markers_to_remove))
+            # The count is files: a restored folder marker is not one
+            restored_count = sum(1 for ok, marker in zip(results, markers_to_remove)
+                                 if ok and not marker[0].endswith('/'))
     except Exception as e:
         logger.exception(f"Error unarchiving files: {e}")
 

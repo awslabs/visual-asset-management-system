@@ -366,6 +366,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
+-   **Backend** Unarchiving an asset with its files also restores its empty folders. Assets archived before this release keep their folders archived. ([#1775](https://github.com/awslabs/visual-asset-management-system/issues/1775))
 -   **Backend** Bucket sync no longer attributes a new file to an asset permanently deleted within the last minute. ([#1999](https://github.com/awslabs/visual-asset-management-system/issues/1999))
 -   **Backend** Bucket sync refuses a folder name with control characters for an auto-created asset, as asset create does. ([#2152](https://github.com/awslabs/visual-asset-management-system/issues/2152))
 -   **Backend** Bucket sync no longer creates an empty asset for a file placed directly under a bucket's base prefix; the file belongs to no asset. ([#1986](https://github.com/awslabs/visual-asset-management-system/issues/1986))
