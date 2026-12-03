@@ -94,7 +94,6 @@ class TestTheLookupListsTheFilesOwnKey:
         assert af.find_newest_preview_file_for_base(BUCKET, "r.glb") == "r.glb.previewFile.png"
 
 
-
 @pytest.mark.unit
 class TestFileInfoNamesTheFilesOwnPreview:
     @pytest.mark.parametrize("name", list(FILES))
