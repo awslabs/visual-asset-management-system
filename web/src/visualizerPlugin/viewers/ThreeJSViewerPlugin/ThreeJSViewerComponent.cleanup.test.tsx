@@ -529,4 +529,23 @@ describe("ThreeJSViewerComponent load cancellation (#1643)", () => {
 
         view.unmount();
     });
+
+    it("still logs and shows 'ThreeJS bundle not loaded' on a run its own cleanup did not cancel", async () => {
+        // The #2233 fix keeps this message quiet for a run that cleanup cancelled. It must stay
+        // visible for a live run: a fix that matched the message alone, for every run, would hide a
+        // bundle that really is missing.
+        global.fetch = jest.fn(() =>
+            Promise.resolve({ ok: true, arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)) })
+        ) as any;
+        mockedLoadFile.mockRejectedValue(new Error("ThreeJS bundle not loaded"));
+
+        const view = renderViewer("models/live.glb");
+
+        expect(await screen.findByText(/ThreeJS bundle not loaded/)).toBeTruthy();
+        expect(loadErrorLines()).toHaveLength(1);
+        expect(loadErrorLines()[0][0]).toBe("Error loading models/live.glb:");
+        expect(sceneErrorLogged()).toBe(true);
+
+        view.unmount();
+    });
 });
