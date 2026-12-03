@@ -1832,6 +1832,10 @@ Mirrors the rest of the "Two modes" rule in `backendPipelines/CLAUDE.md` (the zi
 -   **Recorded uploads.** The archive's upload id is recorded on the job row right after CreateMultipartUpload and before any part (`MultipartSink(on_created=StatusWriter.record_upload)`, `ADD archiveUploadIds`, written whatever the status, this run's row only; an upload that cannot be recorded is aborted at once), so the backend's delayed sweep (`common/zipDownloads.sweep_recorded_uploads`, about 5 and 15 minutes after a stop) aborts exactly that upload (#1125 D16 round 2; `tests/test_recorded_upload.py`).
 -   **One openPipeline invoke (both modes).** `vamsExecuteZipArchivePipeline.invoke_open_pipeline` sends the synchronous openPipeline invoke once (no botocore retry, 310 s read timeout above openPipeline's 300 s timeout; only a `TooManyRequestsException` is retried), because each call starts a new archive run on the same task token (the #1205 rule; `lambda/tests/test_zip_archive_lambdas.py`).
 
+### State Machine Logging (`stateMachineLogs`)
+
+Every state machine VAMS creates takes `logs: stateMachineLogs(logGroup)` from `lib/helper/stateMachineLogging.ts`: level ALL with `includeExecutionData: false` (mirrors `infra/lib/nestedStacks/pipelines/CLAUDE.md` "State Machine Logging"). The state input carries the workflow's task token and the Batch states' payloads, which must not persist in a log group. Never write a `logs:` literal or set `includeExecutionData: true`; `infra/test/security/stateMachineLogging.test.ts` fails a machine that logs data or skips the helper. There is no switch that turns the data back on.
+
 ### **Registering Sub-Processes and Logs (Abort, Stage Status, Log Sources)**
 
 A pipeline reports the resources it starts by putting one event on the orchestration bus.

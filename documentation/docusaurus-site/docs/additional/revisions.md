@@ -298,6 +298,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 
 **Key fixes:**
 
+-   **No execution data in state machine logs** — Step Functions state machine logs no longer include execution data (state input and output), so workflow task tokens are not written to CloudWatch Logs; the v2.6 to v2.7 migration's `workflowStateMachineLogging` step updates workflows saved by 2.6. (issue #345)
 -   **Pre-created VAMS stack roles synthesize** — With `app.iamRoleConfig.useCustomVamsStackRoles`, the IAM policy report step and the deploy step (role synthesis prevented) complete in every template and with any pipeline on. The deployment no longer writes the compliance notification and vector search self-invoke grants onto pre-created roles; the IAM policy report lists them instead. (issue #2170)
 -   **A change source for every file version** — Every version of an asset file and every delete marker shows a change source in file info, the file listing, File Versions, VamsCLI and the MCP tools. A file written or deleted straight in Amazon S3 reads "Direct S3" for its first version and later changes, a folder import records every version of its existing files, and the new `fileVersionHistoryBackfill` migration step records the versions written before the upgrade. (issue #2151)
 -   **Splat Toolbox jobs on a warm GPU instance** — A job that lands on an instance which already ran another Splat Toolbox job no longer fails on that job's camera model: each job gets a work folder of its own, emptied when the job ends. (issue #2167)
