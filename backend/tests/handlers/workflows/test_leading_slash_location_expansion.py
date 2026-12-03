@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """A whole-asset or folder selection of an asset stored at a location with a leading ``/`` adds one metadata
-record per file (#2255).
+record per file.
 
 Some folder assets keep a location key such as ``/scans/`` while their files are stored under ``scans/...``, the
-keys uploads write and the file routes and the file list use (#2240). With ``metadataInputs.assetFileMetadata``
+keys uploads write and the file routes and the file list use. With ``metadataInputs.assetFileMetadata``
 on, a workflow execution lists the files under a whole-asset (``/``) or folder (``/sub/``) selection and adds a
 record for each. The listing used the stored key, ``/scans/`` or ``/scans/sub/``, which holds none of the asset's
 files, so the run carried no per-file record. It now lists the location without its leading ``/``. The
@@ -29,7 +29,7 @@ STORED = pytest.mark.parametrize("stored", [LEADING_SLASH, CONTROL], ids=["leadi
 
 # The bucket: the marker the leading-'/' location was made with, a key written under the stored form (out of
 # reach of the file routes, so not a file of the asset), the asset's uploads with a preview, a folder marker, a
-# key with an empty segment after the location ('scans//c.glb' is the path '//c.glb', #1977) and a neighbour
+# key with an empty segment after the location ('scans//c.glb' is the path '//c.glb') and a neighbour
 # whose key only shares the location's characters.
 BUCKET_KEYS = [
     "/scans/", "/scans/lit.txt",
@@ -103,7 +103,7 @@ class TestAWholeAssetSelection:
                                           "omittedFileCount": 0, "omittedFileCountExact": True}
 
     def test_a_key_written_under_the_stored_form_is_not_a_file_of_the_asset(self):
-        # '/scans/lit.txt' is not listed by the file list, nor reached by the file routes (#2240)
+        # '/scans/lit.txt' is not listed by the file list, nor reached by the file routes
         group, _prefixes = _build(LEADING_SLASH, ["/"])
         assert "/lit.txt" not in _keys(group)
         assert "/scans/lit.txt" not in _keys(group)
