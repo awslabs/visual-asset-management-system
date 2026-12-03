@@ -26,7 +26,6 @@ from customLogging.logger import safeLogger
 from customLogging.auditLogging import audited_handler, log_action
 from common.tagScope import GLOBAL_SCOPE
 from common.s3 import region_routing_s3_client, bucket_region_fields
-from common.snsTopicNames import asset_sns_topic_name
 from common.s3MetadataKeys import folder_marker_metadata
 # normalize_base_prefix: the one normalization of a registration's baseAssetsPrefix ("assets",
 # "assets/" and "/assets/" are one prefix) that every prefix comparison here goes through.
@@ -57,7 +56,6 @@ retry_config = Config(
 
 region = os.environ['AWS_REGION']
 dynamodb = boto3.resource('dynamodb', config=retry_config)
-sns_client = boto3.client('sns', config=retry_config)
 sqs_client = boto3.client('sqs', config=retry_config)
 s3_client = region_routing_s3_client()
 logger = safeLogger(service_name="CreateAsset")
@@ -185,21 +183,6 @@ def save_asset_details(asset_data):
     except Exception as e:
         logger.exception(f"Error saving asset details: {e}")
         raise VAMSGeneralErrorResponse("Error saving asset.")
-
-def create_sns_topic_for_asset(database_id, asset_id):
-    """Create an SNS topic for an asset.
-
-    Topic names are built by common.snsTopicNames.asset_sns_topic_name so asset
-    creation and subscription recreate the same collision-safe name.
-    """
-    try:
-        topic_response = sns_client.create_topic(
-            Name=asset_sns_topic_name(database_id, asset_id))
-        return topic_response['TopicArn']
-    except Exception as e:
-        logger.exception(f"Error creating SNS topic: {e}")
-        raise VAMSGeneralErrorResponse(f"Error creating SNS topic.")
-
 
 def _scopes_for_database(database_id):
     """Return the tag/tag-type resolution scopes for an asset's database.
@@ -1045,7 +1028,6 @@ def create_asset(request_model: CreateAssetRequestModel, claims_and_roles, s3Ext
         'isDistributable': request_model.isDistributable,
         'tags': request_model.tags if request_model.tags else [],
         'assetType': 'none',  # No files yet
-        'snsTopic': create_sns_topic_for_asset(databaseId, assetId),
         'currentVersionId': initial_version_id,
         'bucketId': s3_bucket_id,
         'assetLocation' : {
