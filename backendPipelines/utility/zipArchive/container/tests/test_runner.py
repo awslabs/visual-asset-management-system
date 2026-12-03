@@ -535,7 +535,7 @@ class TestZipArchiveRunMode:
         with zipfile.ZipFile(io.BytesIO(s3.completed[(ASSETS, result["archiveKey"])])) as z:
             assert z.namelist() == ["left/part.glb"]
 
-    def test_an_earlier_steps_output_read_from_the_run_bucket_is_refused(self, s3):
+    def test_an_earlier_steps_output_with_no_path_to_its_original_is_refused(self, s3):
         entry = {"bucket": "run-bkt", "key": "pipelines/p0/J/output/E1/files/a.glb", "versionId": "v1",
                  "assetRootS3Key": "projects/site-a/", "assetRootBucket": ASSETS}
         with pytest.raises(runner.ArchiveFailure) as e:

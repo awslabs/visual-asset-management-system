@@ -156,7 +156,7 @@ class TestAThrottleIsRetried:
         invoke_client = MagicMock()
         invoke_client.invoke.side_effect = self._throttle()
         with patch.object(po, "invoke_client", invoke_client), patch.object(po.time, "sleep"), \
-                pytest.raises(ClientError):
+                pytest.raises(po.CrossCallThrottled):
             po._lambda_file_ingestion({})
         assert invoke_client.invoke.call_count == po.CROSS_CALL_THROTTLE_ATTEMPTS
 
