@@ -366,6 +366,9 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
+-   **Backend** Bucket sync no longer attributes a new file to an asset permanently deleted within the last minute. ([#1999](https://github.com/awslabs/visual-asset-management-system/issues/1999))
+-   **Backend** Bucket sync refuses a folder name with control characters for an auto-created asset, as asset create does. ([#2152](https://github.com/awslabs/visual-asset-management-system/issues/2152))
+-   **Backend** Bucket sync no longer creates an empty asset for a file placed directly under a bucket's base prefix; the file belongs to no asset. ([#1986](https://github.com/awslabs/visual-asset-management-system/issues/1986))
 -   **Backend** A failed asset create no longer leaves an empty folder that blocks the asset ID; the folder marker and the initial version record it wrote are removed. The upgrade report lists folders left by earlier failures. ([#1385](https://github.com/awslabs/visual-asset-management-system/issues/1385))
 -   **Backend** Archiving an asset whose files cannot be archived in Amazon S3 (for example with access denied on the bucket) fails with an error and keeps the asset active, instead of reporting success with the files untouched; the delete markers already made are removed. ([#2204](https://github.com/awslabs/visual-asset-management-system/issues/2204))
 -   **Backend/CDK** With Amazon Cognito and Lambda functions outside the VPC, a user who has no VAMS user profile is subscribed with the email of their Cognito user instead of being refused with "does not have a valid email to use". ([#1354](https://github.com/awslabs/visual-asset-management-system/issues/1354))

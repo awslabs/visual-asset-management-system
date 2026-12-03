@@ -298,6 +298,9 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 
 **Key fixes:**
 
+-   **Bucket sync and a recently deleted asset** — Bucket sync no longer attributes a new file to an asset permanently deleted within the last minute. (issue #1999)
+-   **Bucket sync and a folder name with control characters** — Bucket sync refuses a folder name with control characters for an auto-created asset, as asset create does. (issue #2152)
+-   **Bucket sync and a file at the base prefix** — Bucket sync no longer creates an empty asset for a file placed directly under a bucket's base prefix; the file belongs to no asset. (issue #1986)
 -   **Failed asset create leaves no blocking folder** — A failed asset create no longer leaves an empty folder that blocks the asset ID; the folder marker and the initial version record it wrote are removed. The upgrade report lists folders left by earlier failures. (issue #1385)
 -   **Asset archive fails when its files cannot be archived** — Archiving an asset whose files cannot be archived in Amazon S3 (for example with access denied on the bucket) fails with an error and keeps the asset active, instead of reporting success with the files untouched; the delete markers already made are removed. (issue #2204)
 -   **Subscribing a user with no profile** — With Amazon Cognito and Lambda functions outside the VPC, a user who has no VAMS user profile is subscribed with the email of their Cognito user instead of being refused with "does not have a valid email to use". (issue #1354)
