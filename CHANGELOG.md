@@ -366,6 +366,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
+-   **Backend** Downloading a folder key with downloadType assetFile answers a clear 400 instead of "File not found" or a link to an empty object; list the folder and download each file, or use Download as Zip. ([#1186](https://github.com/awslabs/visual-asset-management-system/issues/1186))
 -   **Backend** Lambda functions VAMS creates for pipelines are tagged with their pipeline, database and stack, and the upgrade report lists every such function for cleanup; archiving a pipeline still keeps its function. ([#1685](https://github.com/awslabs/visual-asset-management-system/issues/1685))
 -   **Backend** Unarchiving a file restores only the previews archived with it; a preview that was replaced earlier, or archived by itself, stays archived. ([#1774](https://github.com/awslabs/visual-asset-management-system/issues/1774))
 -   **Backend** Unarchiving an asset with its files also restores its empty folders. Assets archived before this release keep their folders archived. ([#1775](https://github.com/awslabs/visual-asset-management-system/issues/1775))

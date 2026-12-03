@@ -621,6 +621,8 @@ Generates presigned S3 URLs for downloading files from an asset. The URLs are ti
 | `databaseId` | path     | string | Yes      | Database identifier. |
 | `assetId`    | path     | string | Yes      | Asset identifier.    |
 
+A key that names a folder (ending in `/`, `/` for the asset's own folder, or no key on a folder asset) answers `400` with `A folder cannot be downloaded with downloadType assetFile; list the folder and download each file, or use Download as Zip.` before any Amazon S3 call. In a bulk request it is that key's failure.
+
 **Request Body (single file):**
 
 ```json

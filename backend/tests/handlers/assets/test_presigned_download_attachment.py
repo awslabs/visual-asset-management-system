@@ -282,10 +282,12 @@ class TestDownloadAssetUrls:
         assert by_key["asset1/sub/drawing.svg"]["ResponseContentType"] == "image/svg+xml"
         assert "ResponseContentType" not in by_key["asset1/sub/photo.png"]
 
-    def test_a_folder_prefix_url_is_a_bare_attachment(self, download):
-        download.download_asset_file("db1", "asset1",
-                                     _parse_download({"downloadType": "assetFile", "key": "/okdir/"}))
-        assert _signed_params(download.s3)["ResponseContentDisposition"] == "attachment"
+    def test_a_folder_key_signs_no_url(self, download):
+        """#1186: a folder key answers 400 and nothing is signed."""
+        with pytest.raises(download.VAMSGeneralErrorResponse):
+            download.download_asset_file("db1", "asset1",
+                                         _parse_download({"downloadType": "assetFile", "key": "/okdir/"}))
+        download.s3.generate_presigned_url.assert_not_called()
 
     @pytest.mark.parametrize("preview_key", ["previews/asset1/thumb.png", "previews/asset1/thumb.jpg"])
     def test_the_asset_preview_url_stays_inline(self, download, preview_key):
