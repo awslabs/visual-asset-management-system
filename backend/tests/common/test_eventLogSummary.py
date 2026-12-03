@@ -9,7 +9,7 @@ import pytest
 
 from common.eventLogSummary import MAX_LISTED_SOURCES, event_log_summary
 
-SECRET_VALUE = "s3cr3t-metadata-value-7f2a"
+SECRET_VALUE = "s3cr3t-metadata-value-7f2a"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
 
 @pytest.mark.unit

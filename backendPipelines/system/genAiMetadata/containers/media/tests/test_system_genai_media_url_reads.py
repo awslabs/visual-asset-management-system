@@ -29,7 +29,7 @@ from test_system_genai_media_handler import (
     _ASSETS, _AUX, _CONFIG_BODY, _CONFIG_KEY, _MANIFEST_KEY, _PREFIX, _RUN, _event, _load, _pre_manifest,
 )
 
-_SECRET = "X-Amz-Signature=deadbeefsecret"
+_SECRET = "X-Amz-Signature=deadbeefsecret"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
 
 @pytest.fixture

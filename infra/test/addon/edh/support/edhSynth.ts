@@ -26,7 +26,7 @@ export function enableEdh(c: any): void {
     const edh = c.app.addons.useEdhWorkstations;
     edh.enabled = true;
     edh.edhApiEndpoint = "https://internal-edh.example.internal";
-    edh.edhAdminApiKeySecretArn = `arn:${c.env.partition}:secretsmanager:${c.env.region}:${ACCOUNT}:secret:edh-root-AbCdEf`;
+    edh.edhAdminApiKeySecretArn = `arn:${c.env.partition}:secretsmanager:${c.env.region}:${ACCOUNT}:secret:edh-root-AbCdEf`; // pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
     edh.edhApiCaBundleSecretArn = "";
     edh.edhApiTlsServerName = "";
     edh.edhClusterId = "edh-t1";

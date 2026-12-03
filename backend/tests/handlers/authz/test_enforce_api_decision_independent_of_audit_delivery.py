@@ -75,7 +75,7 @@ def real_audit():
         "common": _stub_module("common", path=os.path.join(backend_dir, "common")),
         "handlers": _stub_module("handlers", path=os.path.join(backend_dir, "handlers")),
         "handlers.auth": _stub_module("handlers.auth", request_to_claims=lambda event: dict(CLAIMS),
-                                      AUTH_METHOD_API_KEY="apiKey", AUTH_METHOD_JWT="jwt"),
+                                      AUTH_METHOD_API_KEY="apiKey", AUTH_METHOD_JWT="jwt"),  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         "customLogging": _stub_module("customLogging", path=os.path.join(backend_dir, "customLogging")),
         "customLogging.logger": mock_logger,
     }

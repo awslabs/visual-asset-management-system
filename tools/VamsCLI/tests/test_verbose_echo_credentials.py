@@ -21,7 +21,7 @@ from vamscli.utils.logging import REDACTED
 
 # None of these values is real.
 API_KEY = "vams_EXAMPLEKEYVALUE0123456789abcdef"  # pragma: allowlist secret
-JWT = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJleGFtcGxlLXVzZXIifQ.c2lnbmF0dXJlLXZhbHVl"
+JWT = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJleGFtcGxlLXVzZXIifQ.c2lnbmF0dXJlLXZhbHVl"  # pragma: allowlist secret - test fixture, a token stub with no valid signature
 ACCESS_TOKEN = "at-example-access-token-value"
 REFRESH_TOKEN = "rt-example-refresh-token-value"
 CONNECTION_URL = "https://dcv.example.com:8443/?authToken=example-session-credential#ws-1"
@@ -35,8 +35,8 @@ SECRETS = (API_KEY, JWT, ACCESS_TOKEN, REFRESH_TOKEN, CONNECTION_URL, DESKTOP_PA
            SIGNATURE)
 
 RESPONSE = {
-    "apiKeyId": "key-visible-id",
-    "apiKeyName": "visible-key-name",
+    "apiKeyId": "key-visible-id",  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
+    "apiKeyName": "visible-key-name",  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
     "apiKey": API_KEY,
     "idToken": JWT,
     "accessToken": ACCESS_TOKEN,
@@ -125,7 +125,7 @@ class _Deployment(requests.adapters.BaseAdapter):
         response = requests.Response()
         if request.method == "POST" and request.path_url.endswith("/auth/user/api-keys"):
             response.status_code = 200
-            body = {"apiKeyId": "key-visible-id", "apiKeyName": "visible-key-name",
+            body = {"apiKeyId": "key-visible-id", "apiKeyName": "visible-key-name",  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
                     "userId": "visible-user", "expiresAt": "2027-01-01T00:00:00Z", "apiKey": API_KEY}
         else:
             response.status_code = 404

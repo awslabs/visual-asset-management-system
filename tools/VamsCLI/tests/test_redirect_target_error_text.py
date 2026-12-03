@@ -19,7 +19,7 @@ from vamscli.utils.api_client import APIClient
 
 API_BASE = "https://abc123.execute-api.us-east-1.amazonaws.com/api"
 S3_HOST = "aux-bucket.s3.us-east-1.amazonaws.com"
-SIGNATURE = "5d41402abc4b2a76b9719d911017c592"
+SIGNATURE = "5d41402abc4b2a76b9719d911017c592"  # pragma: allowlist secret - test fixture, a hash or id, not a secret
 SESSION_TOKEN = "IQoJb3JpZ2luX2VjEXAMPLESESSIONTOKEN"
 STAGED_URL = (
     f"https://{S3_HOST}/vams.assetExports/db1/asset1/deadbeef.json"

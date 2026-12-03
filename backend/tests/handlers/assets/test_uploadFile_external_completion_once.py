@@ -42,7 +42,7 @@ from backend.backend.handlers.assets import uploadFile as uf  # noqa: E402
 from backend.tests.handlers.workflows import test_processOutput_ingestion_outcome as base  # noqa: E402
 
 po = base.po
-EXEC = "0123456789abcdef0123456789abcdef"
+EXEC = "0123456789abcdef0123456789abcdef"  # pragma: allowlist secret - test fixture, a hash or id, not a secret
 TEMP_PREFIX = f"pipelines/p/j/output/{EXEC}/files/"
 DATABASE_ID = "db-01"
 ASSET_ID = "asset-01"

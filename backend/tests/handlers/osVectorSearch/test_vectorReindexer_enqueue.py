@@ -167,7 +167,7 @@ class TestEnqueue:
 
 
 def _continuation(**overrides):
-    state = {"runId": "abc123def456", "phase": "enqueue", "clearStartKey": None, "startAfter": None,
+    state = {"runId": "abc123def456", "phase": "enqueue", "clearStartKey": None, "startAfter": None,  # pragma: allowlist secret - test fixture, a hash or id, not a secret
              "chunk": 0, "enqueued": 0, "deleted": 0, "invocations": 1}
     state.update(overrides)
     return {"operation": "enqueue", "continuation": state}
@@ -190,7 +190,7 @@ class TestFailedContinuation:
         with pytest.raises(reindexer.ReindexContinuationFailed) as excinfo:
             reindexer.lambda_handler(payload, _context())
         failure = _failure(excinfo)
-        assert failure["reindexRunId"] == "abc123def456" and failure["phase"] == "enqueue"
+        assert failure["reindexRunId"] == "abc123def456" and failure["phase"] == "enqueue"  # pragma: allowlist secret - test fixture, a hash or id, not a secret
         assert failure["error"].startswith("SystemWorkflowNotFound: ")
         assert failure["resumePayload"] == {"operation": "enqueue", "dryRun": False, "continuation": {
             **payload["continuation"], "invocations": 2}}
@@ -225,7 +225,7 @@ class TestFailedContinuation:
         second = _bodies(reindexer.sqs_client)
         sent = [m["assetId"] for m in first[:20] + second]
         assert sent == [f"a{i:02d}" for i in range(30)], "every file once"
-        assert body["enqueued"] == 30 and body["phase"] == "done" and body["reindexRunId"] == "abc123def456"
+        assert body["enqueued"] == 30 and body["phase"] == "done" and body["reindexRunId"] == "abc123def456"  # pragma: allowlist secret - test fixture, a hash or id, not a secret
 
     def test_a_partly_refused_batch_resumes_at_its_first_unsent_entry(self, reindexer):
         """Entry 4 of the third batch fails twice: the files before it count as sent and the cursor stops at

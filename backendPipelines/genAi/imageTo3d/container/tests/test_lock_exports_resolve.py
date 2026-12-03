@@ -225,9 +225,9 @@ def test_the_image_exports_resolve_together(image_dir):
 
 # antlr4-python3-runtime 4.9.3 is published only as a source distribution, so resolving it builds it with setuptools.
 ANTLR4 = "antlr4-python3-runtime==4.9.3"
-ANTLR4_SHA256 = "f224469b4168294902bb1efa80a8bf7855f24c99aef99cbefc1bcd3cce77881b"
+ANTLR4_SHA256 = "f224469b4168294902bb1efa80a8bf7855f24c99aef99cbefc1bcd3cce77881b"  # pragma: allowlist secret - test fixture, a hash or id, not a secret
 SETUPTOOLS = "setuptools==78.1.0"
-SETUPTOOLS_SHA256 = "3e386e96793c8702ae83d17b853fb93d3e09ef82ec62722e61da5cd22376dcd8"
+SETUPTOOLS_SHA256 = "3e386e96793c8702ae83d17b853fb93d3e09ef82ec62722e61da5cd22376dcd8"  # pragma: allowlist secret - test fixture, a hash or id, not a secret
 WRONG = "0" * 64
 
 

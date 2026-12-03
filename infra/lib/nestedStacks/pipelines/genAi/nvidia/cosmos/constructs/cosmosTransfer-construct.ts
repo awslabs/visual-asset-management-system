@@ -92,7 +92,7 @@ export class CosmosTransferConstruct extends Construct {
          * synthesized CloudFormation template.
          */
         const hfToken = requireHuggingFaceTokenSecret(this, "useNvidiaCosmos", {
-            secretId: "CosmosTransferHfTokenSecret",
+            secretId: "CosmosTransferHfTokenSecret", // pragma: allowlist secret - constant, a CDK construct id, not a secret
             populateId: "CosmosTransferHfTokenSecretPopulate",
             description: "HuggingFace API token for downloading NVIDIA Cosmos Transfer models",
             literalToken: cosmosConfig.huggingFaceToken,
