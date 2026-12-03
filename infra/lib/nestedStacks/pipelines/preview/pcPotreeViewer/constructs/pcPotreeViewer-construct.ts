@@ -43,6 +43,7 @@ import {
     suppressBatchJobTaggingNag,
     VAMS_PIPELINE_TAG_VALUES,
 } from "../../../constructs/pipelineJobTags";
+import { stateMachineLogs } from "../../../../../helper/stateMachineLogging";
 
 export interface PcPotreeViewerConstructProps extends cdk.StackProps {
     config: Config.Config;
@@ -500,11 +501,7 @@ export class PcPotreeViewerConstruct extends NestedStack {
             {
                 definitionBody: sfn.DefinitionBody.fromChainable(sfnPipelineDefinition),
                 timeout: PC_POTREE_STATE_MACHINE_TIMEOUT,
-                logs: {
-                    destination: stateMachineLogGroup,
-                    includeExecutionData: true,
-                    level: sfn.LogLevel.ALL,
-                },
+                logs: stateMachineLogs(stateMachineLogGroup),
                 tracingEnabled: true,
             }
         );

@@ -249,12 +249,12 @@ describe("batchTier on", () => {
 describe("the state machine log group never stores the task token (D2)", () => {
     const template = synth("t1732log", true);
 
-    test("logging is at ERROR level without execution data", () => {
+    test("logging is at ALL level without execution data", () => {
         const machine = Object.values<any>(
             template.findResources("AWS::StepFunctions::StateMachine")
         )[0];
         const configuration = machine.Properties.LoggingConfiguration;
-        expect(configuration.Level).toBe("ERROR");
+        expect(configuration.Level).toBe("ALL");
         expect(configuration.IncludeExecutionData).toBe(false);
     });
 

@@ -52,6 +52,7 @@ import {
     suppressCdkNagLambda,
     setupSecurityAndLoggingEnvironmentAndPermissions,
 } from "../helper/security";
+import { stateMachineLogs } from "../helper/stateMachineLogging";
 
 export function buildCreateAssetFunction(
     scope: Construct,
@@ -1543,17 +1544,15 @@ function buildCopyPartsStateMachine(
         stateMachineName: largeObjectCopyPartsStateMachineName(config),
         stateMachineType: sfn.StateMachineType.STANDARD,
         definitionBody: sfn.DefinitionBody.fromChainable(copyBatches),
-        logs: {
-            destination: stateMachineLogGroup(
+        logs: stateMachineLogs(
+            stateMachineLogGroup(
                 scope,
                 "LargeObjectCopyPartsStateMachineLogGroup",
                 "/aws/vendedlogs/VAMSStateMachine-LargeObjectCopyParts",
                 storage,
                 config
-            ),
-            includeExecutionData: false,
-            level: sfn.LogLevel.ALL,
-        },
+            )
+        ),
         tracingEnabled: true,
     });
     addIamNagSuppressions(machine, [
@@ -1764,12 +1763,7 @@ function buildCopyStateMachine(
         stateMachineName: largeObjectCopyStateMachineName(config),
         stateMachineType: sfn.StateMachineType.STANDARD,
         definitionBody: sfn.DefinitionBody.fromChainable(start),
-        logs: {
-            destination: logGroup,
-            // Execution data carries bucket and key names only; level ALL satisfies AwsSolutions-SF1.
-            includeExecutionData: false,
-            level: sfn.LogLevel.ALL,
-        },
+        logs: stateMachineLogs(logGroup),
         tracingEnabled: true,
     });
     addIamNagSuppressions(stateMachine, [
@@ -2167,12 +2161,7 @@ export function buildZipDownloadSweep(
             firstWait.next(first).next(secondWait).next(final).next(swept)
         ),
         timeout: Duration.hours(2),
-        logs: {
-            destination: logGroup,
-            // The input carries ids and an object key only; level ALL satisfies AwsSolutions-SF1.
-            includeExecutionData: false,
-            level: sfn.LogLevel.ALL,
-        },
+        logs: stateMachineLogs(logGroup),
         tracingEnabled: true,
     });
     addIamNagSuppressions(stateMachine, [

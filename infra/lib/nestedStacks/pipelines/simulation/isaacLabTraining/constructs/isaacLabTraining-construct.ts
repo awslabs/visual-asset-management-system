@@ -38,6 +38,7 @@ import {
     GPU_CONTAINER_GID,
 } from "../../../genAi/nvidia/cosmos/constructs/gpuContainerUser";
 import * as path from "path";
+import { stateMachineLogs } from "../../../../../helper/stateMachineLogging";
 
 export interface IsaacLabTrainingConstructProps {
     config: Config.Config;
@@ -563,11 +564,7 @@ if mount -t efs -o tls ${trainingEfs.fileSystemId}:/ ${efsRootMount} && mountpoi
             // one fires instead. That bypasses every Catch, so the error handler writes no record and
             // closePipelineState never runs. Same invariant the Splat Toolbox state machine states.
             timeout: cdk.Duration.hours(10),
-            logs: {
-                destination: stateMachineLogGroup,
-                includeExecutionData: true,
-                level: sfn.LogLevel.ALL,
-            },
+            logs: stateMachineLogs(stateMachineLogGroup),
             tracingEnabled: true,
         });
 
