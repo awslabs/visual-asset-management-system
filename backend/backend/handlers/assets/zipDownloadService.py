@@ -101,6 +101,8 @@ from customLogging.auditLogging import audited_handler, current_audit_context, l
 from customLogging.logger import safeLogger
 from handlers.auth import request_to_claims
 from handlers.authz import CasbinEnforcer
+from models.common import BucketNotConnectedError, bucket_not_connected_error
+from common.bucketRegistrations import require_connected
 from models.common import (
     APIGatewayProxyResponseV2,
     VAMSGeneralErrorResponse,
@@ -402,7 +404,7 @@ def _bucket_details(bucket_id):
     items = response.get("Items") or []
     if not items or not items[0].get("bucketName"):
         raise VAMSGeneralErrorResponse("Error getting asset bucket details.")
-    return items[0]
+    return require_connected(items[0])
 
 
 def _plain(value):
@@ -1016,6 +1018,8 @@ def create_job(event, database_id, asset_id):
             entries, files, total, complete = _resolve_current(bucket, base_key, request, nested)
     except QuarantineBlockedResponse as refusal:
         return quarantine_refusal(refusal, event)
+    except BucketNotConnectedError as e:
+        return bucket_not_connected_error(e, event)
     except VAMSGeneralErrorResponse as e:
         # The request outcome records the refusal as failed, with the status's generic reason.
         return general_error(status_code=getattr(e, "status_code", 400),
@@ -1694,6 +1698,8 @@ def handle_api_request(event, context: LambdaContext) -> APIGatewayProxyResponse
     except ValidationError as v:
         logger.exception(f"Validation error: {v}")
         return validation_error(body={"message": validation_error_message(v)}, event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(status_code=getattr(v, "status_code", 400),

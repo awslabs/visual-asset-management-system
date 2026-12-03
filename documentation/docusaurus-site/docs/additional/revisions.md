@@ -298,6 +298,8 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 
 **Key fixes:**
 
+-   **Report of disconnected buckets after the upgrade** — The v2.6 to v2.7 migration gains the report-only step `bucketsAndAssetLifecycleReport`, which lists disconnected bucket registrations with their databases and asset counts. (issue #1769)
+-   **Assets on a removed external bucket** — An asset whose external bucket was removed from the configuration now answers 409 with a clear message for file, workflow, archive and delete actions, and its bucket shows as disconnected; adding the bucket back with the same bucket and prefix reconnects it. (issue #1769, #1907)
 -   **Stack delete with an unreadable external bucket** — Deleting the stack no longer fails when the versioning setting of an external asset bucket cannot be read. (issue #1927)
 -   **Pre-created VAMS stack roles synthesize** — With `app.iamRoleConfig.useCustomVamsStackRoles`, the IAM policy report step and the deploy step (role synthesis prevented) complete in every template and with any pipeline on. The deployment no longer writes the compliance notification and vector search self-invoke grants onto pre-created roles; the IAM policy report lists them instead. (issue #2170)
 -   **A change source for every file version** — Every version of an asset file and every delete marker shows a change source in file info, the file listing, File Versions, VamsCLI and the MCP tools. A file written or deleted straight in Amazon S3 reads "Direct S3" for its first version and later changes, a folder import records every version of its existing files, and the new `fileVersionHistoryBackfill` migration step records the versions written before the upgrade. (issue #2151)

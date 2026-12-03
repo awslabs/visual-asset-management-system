@@ -27,6 +27,8 @@ from handlers.auth import request_to_claims
 from customLogging.logger import safeLogger
 from common.eventLogSummary import event_log_summary
 from customLogging.auditLogging import audited_handler, log_action
+from models.common import BucketNotConnectedError, bucket_not_connected_error
+from common.bucketRegistrations import require_connected
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, validation_error_message
 from models.common import VAMSAuthorizationDeniedResponse, VAMSAssetNotFoundResponse
 from common.dynamodb import to_update_expr, query_all_items, get_asset_record, asset_authorization_object
@@ -179,6 +181,7 @@ def get_default_bucket_details(bucketId):
         )
         # Use the first item from the query results
         bucket = bucket_response.get("Items", [{}])[0] if bucket_response.get("Items") else {}
+        require_connected(bucket)
         bucket_id = bucket.get('bucketId')
         bucket_name = bucket.get('bucketName')
         base_assets_prefix = bucket.get('baseAssetsPrefix')
@@ -195,6 +198,8 @@ def get_default_bucket_details(bucketId):
             'baseAssetsPrefix': base_assets_prefix,
             **bucket_region_fields(bucket)
         }
+    except BucketNotConnectedError:
+        raise
     except Exception as e:
         logger.exception(f"Error getting bucket details: {e}")
         raise VAMSGeneralErrorResponse(f"Error getting bucket details.")
@@ -2455,6 +2460,8 @@ def handle_create_version(event, context) -> APIGatewayProxyResponseV2:
         return validation_error(body={'message': validation_error_message(v)}, event=event)
     except VAMSAuthorizationDeniedResponse:
         return authorization_error(event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -2561,6 +2568,8 @@ def handle_revert_version(event, context) -> APIGatewayProxyResponseV2:
         return validation_error(body={'message': validation_error_message(v)}, event=event)
     except VAMSAuthorizationDeniedResponse:
         return authorization_error(event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -2641,6 +2650,8 @@ def handle_get_versions(event, context) -> APIGatewayProxyResponseV2:
         return authorization_error(event=event)
     except VAMSAssetNotFoundResponse:
         return general_error(status_code=404, body={'message': 'Asset not found'}, event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -2726,6 +2737,8 @@ def handle_get_version(event, context) -> APIGatewayProxyResponseV2:
         return authorization_error(event=event)
     except VAMSAssetNotFoundResponse:
         return general_error(status_code=404, body={'message': 'Asset not found'}, event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -2853,6 +2866,8 @@ def handle_update_asset_version(event, context) -> APIGatewayProxyResponseV2:
         return validation_error(body={'message': validation_error_message(v)}, event=event)
     except VAMSAuthorizationDeniedResponse:
         return authorization_error(event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -2963,6 +2978,8 @@ def handle_archive_asset_version(event, context) -> APIGatewayProxyResponseV2:
         return validation_error(body={'message': validation_error_message(v)}, event=event)
     except VAMSAuthorizationDeniedResponse:
         return authorization_error(event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -3065,6 +3082,8 @@ def handle_unarchive_asset_version(event, context) -> APIGatewayProxyResponseV2:
         return validation_error(body={'message': validation_error_message(v)}, event=event)
     except VAMSAuthorizationDeniedResponse:
         return authorization_error(event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)

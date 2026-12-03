@@ -366,6 +366,8 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
+-   **Infrastructure** The v2.6 to v2.7 migration gains the report-only step `bucketsAndAssetLifecycleReport`, which lists disconnected bucket registrations with their databases and asset counts. ([#1769](https://github.com/awslabs/visual-asset-management-system/issues/1769))
+-   **Backend** An asset whose external bucket was removed from the configuration now answers 409 with a clear message for file, workflow, archive and delete actions, and its bucket shows as disconnected; adding the bucket back with the same bucket and prefix reconnects it. ([#1769](https://github.com/awslabs/visual-asset-management-system/issues/1769), [#1907](https://github.com/awslabs/visual-asset-management-system/issues/1907))
 -   **Infrastructure** Deleting the stack no longer fails when the versioning setting of an external asset bucket cannot be read. ([#1927](https://github.com/awslabs/visual-asset-management-system/issues/1927))
 -   **CDK** Deployments with pre-created VAMS stack roles (`app.iamRoleConfig.useCustomVamsStackRoles`) synthesize in every template and with any pipeline on: the IAM policy report step no longer stops on a pipeline's CDK Nag suppression (including the SYSTEM GenAI metadata pipeline, on by default in the commercial template), and the deploy step, with role synthesis prevented, no longer fails in the API Gateway CloudWatch role reuse. ([#2170](https://github.com/awslabs/visual-asset-management-system/issues/2170))
     -   Note: with pre-created roles, the compliance notification and vector search self-invoke grants are listed in the IAM policy report for whoever creates the roles, instead of being written onto those roles by the deployment.

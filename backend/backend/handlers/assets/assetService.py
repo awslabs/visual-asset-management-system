@@ -53,6 +53,8 @@ from common.assetHistory import (
     build_asset_snapshot,
     write_asset_history_record,
 )
+from models.common import BucketNotConnectedError, bucket_not_connected_error
+from common.bucketRegistrations import bucket_status, require_connected
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, VAMSAssetNotFoundResponse, validation_error_message
 from models.assetsV3 import (
     GetAssetRequestModel, GetAssetsRequestModel, UpdateAssetRequestModel,
@@ -170,8 +172,12 @@ class AuthorizationDenied(Exception):
 # Version Functions
 #######################
 
-def get_default_bucket_details(bucketId):
-    """Get default S3 bucket details from database default bucket DynamoDB"""
+def get_default_bucket_details(bucketId, allow_disconnected=False):
+    """Get default S3 bucket details from database default bucket DynamoDB.
+
+    Raises BucketNotConnectedError (409) when the registration is not connected, unless `allow_disconnected`
+    (the record-only answers: asset get and list, which report `bucketStatus` instead). The returned details
+    carry `bucketStatus`."""
     try:
 
         bucket_response = buckets_table.query(
@@ -180,6 +186,8 @@ def get_default_bucket_details(bucketId):
         )
         # Use the first item from the query results
         bucket = bucket_response.get("Items", [{}])[0] if bucket_response.get("Items") else {}
+        if not allow_disconnected:
+            require_connected(bucket)
         bucket_id = bucket.get('bucketId')
         bucket_name = bucket.get('bucketName')
         base_assets_prefix = bucket.get('baseAssetsPrefix')
@@ -194,19 +202,22 @@ def get_default_bucket_details(bucketId):
             'bucketId': bucket_id,
             'bucketName': bucket_name,
             'baseAssetsPrefix': base_assets_prefix,
+            'bucketStatus': bucket_status(bucket),
             **bucket_region_fields(bucket)
         }
+    except BucketNotConnectedError:
+        raise
     except Exception as e:
         logger.exception(f"Error getting bucket details: {e}")
         raise VAMSGeneralErrorResponse(f"Error getting bucket details.")
 
-def get_asset_bucket_details(asset):
+def get_asset_bucket_details(asset, allow_disconnected=False):
     """Get bucket details for an asset record, validating the record carries a bucketId"""
     bucket_id = asset.get('bucketId')
     if not bucket_id:
         logger.error(f"Asset record {asset.get('databaseId')}:{asset.get('assetId')} is missing bucketId")
         raise VAMSGeneralErrorResponse("Asset record is invalid (missing bucket details).")
-    return get_default_bucket_details(bucket_id)
+    return get_default_bucket_details(bucket_id, allow_disconnected=allow_disconnected)
 
 def enrich_asset_listing_page(items):
     """Attach version information and bucketName to one page of listed asset records.
@@ -241,13 +252,16 @@ def enrich_asset_listing_page(items):
         bucket_id = enhanced_item['bucketId']
         if bucket_id not in bucket_details_by_id:
             try:
-                bucket_details_by_id[bucket_id] = get_default_bucket_details(bucket_id)
+                bucket_details_by_id[bucket_id] = get_default_bucket_details(bucket_id, allow_disconnected=True)
             except VAMSGeneralErrorResponse:
                 logger.error(f"Bucket details unavailable for bucketId {bucket_id}; "
                              f"its assets are listed without a bucketName")
                 bucket_details_by_id[bucket_id] = None
         bucket_details = bucket_details_by_id[bucket_id]
         enhanced_item["bucketName"] = bucket_details['bucketName'] if bucket_details else None
+        # Where the asset's registration stands ("active" or "disconnected"), from the row read above
+        if bucket_details:
+            enhanced_item["bucketStatus"] = bucket_details.get('bucketStatus')
 
     return enhanced_items
 
@@ -2220,8 +2234,9 @@ def handle_get_request(event):
             enhanced_asset = enhance_asset_with_version_info(asset)
 
             #Get bucket details for asset
-            bucketDetails = get_asset_bucket_details(asset)
+            bucketDetails = get_asset_bucket_details(asset, allow_disconnected=True)
             enhanced_asset["bucketName"] = bucketDetails['bucketName']
+            enhanced_asset["bucketStatus"] = bucketDetails.get('bucketStatus')
 
             log_action(event, "assetGet", database_id=path_parameters['databaseId'],
                        asset_id=path_parameters['assetId'], request_parameters={"showArchived": show_archived})
@@ -2344,6 +2359,10 @@ def handle_get_request(event):
                 
             return success(body=response)
             
+    except BucketNotConnectedError as e:
+            
+        return bucket_not_connected_error(e, event)
+            
     except VAMSGeneralErrorResponse as e:
         return general_error(body={"message": str(e)}, event=event)
     except Exception as e:
@@ -2443,6 +2462,8 @@ def handle_put_request(event):
     except ValueError as v:
         logger.exception(f"Value error: {v}")
         return validation_error(body={'message': str(v)}, event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -2550,6 +2571,8 @@ def handle_delete_request(event):
         return validation_error(body={'message': validation_error_message(v)}, event=event)
     except VAMSAssetNotFoundResponse:
         return general_error(body={"message": "Asset not found"}, status_code=404, event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -2593,6 +2616,8 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     except ValidationError as v:
         logger.exception(f"Validation error: {v}")
         return validation_error(body={'message': validation_error_message(v)}, event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)

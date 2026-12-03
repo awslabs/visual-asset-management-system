@@ -33,7 +33,7 @@ def _items():
 
 
 def _bucket_details(m):
-    def lookup(bucket_id):
+    def lookup(bucket_id, allow_disconnected=False):
         if bucket_id not in BUCKETS:
             raise m.VAMSGeneralErrorResponse("Error getting bucket details.")
         return dict(BUCKETS[bucket_id])

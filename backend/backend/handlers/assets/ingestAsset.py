@@ -18,6 +18,7 @@ from common.assetUploads import UPLOAD_RECORD_NOT_FOUND, completion_refusal, val
 from common.s3PathPatterns import ALLOWED_PREVIEW_FILE_EXTENSIONS, PREVIEW_FILE_PATTERN
 from aws_lambda_powertools.utilities.typing import LambdaContext
 from aws_lambda_powertools.utilities.parser import parse, ValidationError
+from models.common import BucketNotConnectedError, bucket_not_connected_error
 from models.common import (
     validation_error_message,
     APIGatewayProxyResponseV2, internal_error, success, 
@@ -519,6 +520,8 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     except ValueError as v:
         logger.exception(f"Value error: {v}")
         return validation_error(body={'message': str(v)}, event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)

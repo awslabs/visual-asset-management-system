@@ -206,6 +206,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -1809,7 +1811,7 @@ paths:
     /buckets:
         get:
             summary: "List the S3 bucket configurations the caller may read."
-            description: "Lists the bucket configurations that are not retired and that the caller may GET through a `bucket` permission constraint (fields bucketId, bucketName, bucketRegion, source). A role without a `bucket` constraint gets an empty list. A page can hold fewer items than its size; follow NextToken until it is absent."
+            description: "Lists the active bucket configurations (and, with showDisconnected=true, the disconnected ones) that the caller may GET through a `bucket` permission constraint (fields bucketId, bucketName, bucketRegion, source). A role without a `bucket` constraint gets an empty list. A page can hold fewer items than its size; follow NextToken until it is absent."
             responses:
                 "200":
                     description: OK
@@ -1853,6 +1855,12 @@ paths:
                     maximum: 10000
                     default: 3000
               - $ref: "#/components/parameters/startingTokenParam"
+              - name: showDisconnected
+                in: query
+                description: "When true, also list the bucket configurations that left the deployment's configuration, with status disconnected. Each row is still listed only when the caller may GET it through a `bucket` permission constraint. Default false."
+                schema:
+                    type: boolean
+                    default: false
             security:
               - DefaultCognitoAuthorizer: []
     /database/{databaseId}/assets:
@@ -2147,6 +2155,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -2223,6 +2233,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: "Error processing request, or the archive job could not be started for another reason ('The archive job could not be started'; a run may exist, so the job is recorded as FAILED)."
                     content:
@@ -2751,6 +2763,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing export request.
                     content:
@@ -2944,6 +2958,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -3360,6 +3376,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -3451,6 +3469,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -3515,6 +3535,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -3566,6 +3588,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -3616,6 +3640,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -3667,6 +3693,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -3717,6 +3745,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -3762,6 +3792,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -3863,6 +3895,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -3920,6 +3954,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -3970,6 +4006,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -4020,6 +4058,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -4365,6 +4405,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -4415,6 +4457,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -4508,6 +4552,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -4572,6 +4618,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -4820,6 +4868,9 @@ paths:
                                 $ref: '#/components/schemas/error'
                 "409":
                     description: >
+                        Also returned, with the message of the BucketNotConnected response, when the bucket
+                        registration of an input or output asset is not connected (removed from the
+                        configuration); no execution row or lock is written. Otherwise:
                         The workflow's state machine could not be brought up to date with its
                         pipelines' current execution settings, so no execution was started. A launch
                         whose workflow was deployed from different pipeline settings redeploys it first
@@ -5822,6 +5873,8 @@ Several triggers of one type are supported: address each with its own key ('<typ
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -6130,6 +6183,8 @@ Several triggers of one type are supported: address each with its own key ('<typ
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -6185,6 +6240,8 @@ Several triggers of one type are supported: address each with its own key ('<typ
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -8123,6 +8180,8 @@ Several triggers of one type are supported: address each with its own key ('<typ
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -8220,6 +8279,8 @@ Several triggers of one type are supported: address each with its own key ('<typ
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -13255,6 +13316,11 @@ components:
                     type: string
                     nullable: true
                     description: "Name of the S3 bucket that stores the asset's files."
+                bucketStatus:
+                    type: string
+                    enum: [active, disconnected]
+                    nullable: true
+                    description: "Whether the bucket registration that stores the asset's files is connected. disconnected: the registration was removed from the deployment's configuration; the asset's records still answer, and file, upload, download, workflow and archive actions answer 409 until an administrator adds the bucket back. Absent when the registration row could not be read."
                 currentVersion:
                     type: object
                     nullable: true
@@ -13964,6 +14030,12 @@ components:
                     type: integer
                     readOnly: true
                     description: "Number of active (non-archived) assets in the database. Not filtered by permissions, so it can exceed the assets the caller can list or open."
+                bucketStatus:
+                    type: string
+                    enum: [active, disconnected]
+                    nullable: true
+                    readOnly: true
+                    description: "Whether the bucket registration of the database's default bucket is connected; disconnected when it was removed from the deployment's configuration. Absent when the database has no bucket or the row could not be read."
                 complianceSchemaName:
                     type: string
                     nullable: true
@@ -19464,8 +19536,8 @@ components:
                     default: static
                 status:
                     type: string
-                    enum: [active, retired, pending, disabled]
-                    description: "The state of the configuration. Only active configurations are listed, so the value is active; retired ones, and buckets registered at run time that are pending or disabled, are left out."
+                    enum: [active, disconnected, pending, disabled]
+                    description: "The state of the configuration. The default listing holds active configurations only, so the value is active. With showDisconnected=true the configurations that left the deployment's configuration are listed too, with status disconnected (stored as retired). Buckets registered at run time that are pending or disabled are never listed."
                     default: active
                 assetLayout:
                     type: string
@@ -23520,6 +23592,12 @@ components:
                 - entries
 
     responses:
+        BucketNotConnected:
+            description: "The storage bucket registration of the asset is not connected to this deployment: it was removed from the configuration (`bucketStatus: disconnected`), or it is a bucket registered at run time that is not active. Returned after authorization, so a caller who may not use the asset gets the usual 403 or 404 instead. Records-only actions (asset get and list, asset metadata, tags, links, comments, subscriptions) keep working. An administrator reconnects the bucket by adding it back to the configuration with the same bucket and prefix; see 'Disconnected bucket registrations' in the external bucket guide."
+            content:
+                application/json:
+                    schema:
+                        $ref: "#/components/schemas/error"
         RequestBlocked:
             description: "The deployment's AWS WAF web ACL blocked the request at the API Gateway stage before it reached VAMS. Any operation can return it while app.useWaf is enabled; signing in again does not change the result."
             content:
