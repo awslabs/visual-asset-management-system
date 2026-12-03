@@ -72,17 +72,19 @@ const AutomationActions: React.FC<AutomationActionsProps> = ({
 
             {/* Mounted only once opened: until then the orchestration chunk is never fetched. */}
             {modalOpen && (
-                <ErrorBoundary componentName="Execute Workflow">
-                    <Suspense fallback={null}>
-                        <ExecuteWorkflowModal
-                            open={modalOpen}
-                            onClose={() => setModalOpen(false)}
-                            databaseId={databaseId}
-                            assetId={assetId}
-                            presetInputFiles={inputFiles}
-                        />
-                    </Suspense>
-                </ErrorBoundary>
+                <div className="automation-load-status">
+                    <ErrorBoundary componentName="Execute Workflow">
+                        <Suspense fallback={null}>
+                            <ExecuteWorkflowModal
+                                open={modalOpen}
+                                onClose={() => setModalOpen(false)}
+                                databaseId={databaseId}
+                                assetId={assetId}
+                                presetInputFiles={inputFiles}
+                            />
+                        </Suspense>
+                    </ErrorBoundary>
+                </div>
             )}
         </>
     );
