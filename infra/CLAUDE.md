@@ -428,8 +428,8 @@ Two consequences worth holding onto:
     Keep a reason to one sentence and put the reasoning in the helper's doc comment, which costs nothing.
     A pipeline construct is a scope like any other: the NVIDIA Cosmos constructs once stamped their
     IAM5 suppressions on every function, job definition and log group under each model, which put the
-    Cosmos nested template at 999,680 bytes with every model, a customer managed key, the global VPC and
-    a 30-character base name (#2229); they now use the helper.
+    Cosmos nested template at the 1,000,000-byte limit with every model, a customer managed key, the global
+    VPC and a long base name (#2229); they now use the helper.
 
 -   **Resource count understates how full an API stack is.** `apiBuilder` sits under a third of the resource ceiling but near half of the template-body ceiling — the Lambda functions there carry long inline IAM policies and CDK Nag metadata. Both ceilings are per-template, so both are what the split buys headroom against.
 -   **The template body is the ceiling that stops a deploy.** CloudFormation refuses a change set for a template body over 1,000,000 bytes ("Template may not exceed 1000000 bytes"), for a fresh deploy and an upgrade alike, and the jest synth harness synthesizes at any size, so only the size guard catches an oversize template before a real deploy. It is reached with `app.useGlobalVpc.useForAllLambdas` on (a VpcConfig block and a security group on every function) plus a customer managed key (#1647, #1535). Three things keep it from recurring:
