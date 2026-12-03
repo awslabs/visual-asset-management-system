@@ -68,7 +68,7 @@ aws s3 sync s3://<AUXILIARY_BUCKET> s3://<BACKUP_BUCKET>/vams-backup/auxiliary-b
 ```
 
 :::note[External S3 buckets]
-External S3 buckets configured via `externalAssetBuckets` in `config.json` are not deleted by VAMS uninstall. Only the VAMS-managed bucket policies and event notifications are removed. Your data in external buckets remains intact.
+External S3 buckets configured via `externalAssetBuckets` in `config.json` are not deleted by VAMS uninstall. Only the VAMS-managed bucket policies and event notifications are removed. Your data in external buckets remains intact. Deleting the stack does not read the external buckets, so a revoked bucket grant or an unreadable versioning setting does not block the deletion.
 :::
 
 :::note[Transfer Acceleration on retained buckets]
