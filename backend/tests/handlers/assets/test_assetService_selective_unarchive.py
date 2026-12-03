@@ -243,12 +243,16 @@ class TestArchiveProvenanceRecording:
 
         m.archive_multi_assetFiles({"Key": "a1/"}, "bucket", "db1", "a1", "tester")
 
-        # History written for the file, not the folder marker
-        assert m.asset_file_version_history_table.put_item.call_count == 1
-        item = m.asset_file_version_history_table.put_item.call_args.kwargs["Item"]
+        # History written for the file and, from #1775, for the folder marker (flagged, so an unarchive
+        # restores the folder and no version list reads it as a file)
+        items = {c.kwargs["Item"]["filePath"]: c.kwargs["Item"]
+                 for c in m.asset_file_version_history_table.put_item.call_args_list}
+        assert set(items) == {"/a.txt", "/"}
+        item = items["/a.txt"]
         assert item["changeSource"] == "assetArchive"
-        assert item["filePath"] == "/a.txt"
         assert item["versionId"] == "marker-1"
+        assert "isFolderMarker" not in item
+        assert items["/"]["isFolderMarker"] is True
 
     def test_build_record_shape(self):
         m = _load()

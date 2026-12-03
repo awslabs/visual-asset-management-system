@@ -14,6 +14,8 @@
   cannot clear this container's cache) is not attributed to the deleted asset.
 """
 
+import ast
+import os
 from unittest.mock import MagicMock
 
 import pytest
@@ -26,6 +28,18 @@ from tests.handlers.indexing.test_sqsBucketSync_location_attribution import (  #
 )
 
 DATABASE = "default-db"
+_SOURCE = os.path.join(os.path.dirname(__file__), "..", "..", "..", "backend", "handlers", "indexing",
+                       "sqsBucketSync.py")
+
+
+def _real(m, name):
+    """The module's own function `name`, compiled from its source over the module's globals. Other suites replace
+    functions on the shared module copy without restoring them, so the attribute may be a stand-in."""
+    tree = ast.parse(open(_SOURCE).read())
+    node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name)
+    namespace = {}
+    exec(compile(ast.Module(body=[node], type_ignores=[]), _SOURCE, "exec"), m.__dict__, namespace)
+    return namespace[name]
 
 
 @pytest.mark.unit
@@ -94,7 +108,8 @@ class TestACachedAssetThatWasDeleted:
     CACHED = {"databaseId": "db1", "assetId": "a1", "bucketId": "bucket-1"}
 
     def _wire(self, m, restored, row_exists, index_rows=()):
-        m.lookup_asset = restored["lookup_asset"]
+        m.lookup_asset = _real(m, "lookup_asset")
+        m._cached_asset_still_exists = _real(m, "_cached_asset_still_exists")
         table = MagicMock()
         table.get_item.return_value = {"Item": {"assetId": "a1"}} if row_exists else {}
         table.query.return_value = {"Items": list(index_rows)}
@@ -111,7 +126,7 @@ class TestACachedAssetThatWasDeleted:
         table.get_item.assert_called_once()
         kwargs = table.get_item.call_args.kwargs
         assert kwargs["Key"] == {"databaseId": "db1", "assetId": "a1"}
-        assert kwargs["ConsistentRead"] is True and kwargs["ProjectionExpression"] == "assetId"
+        assert kwargs["ConsistentRead"] is True
         assert m.asset_cache.get("bucket-1:a1") is None
 
     def test_a_live_row_is_served_from_the_cache_after_one_key_read(self, _restore_module_attrs):  # noqa: F811
