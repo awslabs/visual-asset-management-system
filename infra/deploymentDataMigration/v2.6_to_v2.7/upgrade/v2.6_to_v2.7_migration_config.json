@@ -48,6 +48,10 @@
     "database_storage_table_name": null,
     "bucket_read_constraints_output_dir": null,
 
+    "_comment_workflow_logging_step": "===== STEP: workflowStateMachineLogging (runs after bucketReadConstraints) =====",
+    "_comment_workflow_logging": "From v2.7 no state machine writes execution data (state input and output) to CloudWatch Logs. CloudFormation updates the machines the stacks define; the workflow state machines VAMS builds at run time are updated by this step: it turns the setting off on each workflow's state machine and on the published version its executions start on, and points the workflow record's workflowVersionArn at that version (conditional on the record still naming the version it read). The definition, role and tracing are not sent. A repeat changes nothing. At most 1000 machines are changed per run; re-run to resume (limit lowers it). The report goes to the output directory below (the current directory when null). Uses workflow_storage_table_name_v2 above.",
+    "workflow_state_machine_logging_output_dir": null,
+
     "_comment_vector_step": "===== STEP: vectorBackfill =====",
     "_comment_vector": "Invokes the deployed vectorReindexer Lambda (SSM key lambdaFunctions/vectorReindexer). clear_vectors=false re-embeds the latest live files in place (reindexer operation 'enqueue') and skips a file whose current version already has a vector from the current embedding model, so a repeat run only analyzes what an earlier run did not finish (reanalyze_all=true analyzes every file again); clear_vectors=true deletes every stored vector first (operation 'both'). A real run launches one Bedrock-billed execution per file either way, so the account-id confirmation applies. The step first reads the deployment's VECTORSEARCH feature switch (app feature table, resolved from the prefix): absent, vector search is off and the step is skipped with exit 0 (under --steps all and --steps vectorBackfill alike, whether or not a reindexer is published); present with no reindexer to invoke, or a state that cannot be read, is an error. vector_reindexer_function_name is used only while the switch is present. Upgrading with vector search on: run the migration. Off: nothing else is needed. Turning it on later (or off and on again): deploy with app.vectorSearch.enabled true, then run --steps vectorBackfill.",
     "vector_reindexer_function_name": null,
@@ -152,6 +156,10 @@
         "bucketReadConstraints: gives each role whose constraints allow GET /buckets, POST /database or",
         "  PUT /database/{databaseId} and that has no bucket constraint the bucket read the shipped role templates",
         "  carry; changes no other constraint. Report goes to bucket_read_constraints_output_dir.",
+        "workflowStateMachineLogging: turns execution data off on every workflow state machine VAMS built at run",
+        "  time and on the published version its executions start on, and points the workflow record at that",
+        "  version. Definition, role and tracing are not sent; a repeat changes nothing. Report goes to",
+        "  workflow_state_machine_logging_output_dir.",
         "vectorBackfill: invokes the deployed vectorReindexer with {operation: enqueue|both, dryRun, limit}. The",
         "  reindexer enumerates the latest live version of every file and enqueues one system-workflow",
         "  execution per file (paced by app.vectorSearch.indexingConcurrency). The step returns when the work is",
