@@ -863,6 +863,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Web** After a permanent delete from the asset page, the file manager stops loading the deleted asset's file list as the page navigates away and requests no further page of its files. ([#2218](https://github.com/awslabs/visual-asset-management-system/issues/2218))
 -   **Permissions** The `database-user` permission template no longer says the role can create workflows: its scoped workflow constraint grants `GET` only, so the description now lists workflow creation among what the role cannot do. ([#2200](https://github.com/awslabs/visual-asset-management-system/issues/2200))
 -   **CLI** `vamscli asset-version create` and `asset-version revert` take the version comment from `--comment` or from the `--json-input` body, and refuse a call with neither. `create` refused a `--json-input` call without `--comment` as a missing option, and `revert` sent a request without a comment, which the API refuses. ([#2209](https://github.com/awslabs/visual-asset-management-system/issues/2209), [#2153](https://github.com/awslabs/visual-asset-management-system/issues/2153))
+-   **Web** The Three.js viewer no longer logs `ThreeJS bundle not loaded` for a file load it had already cancelled, for example when it is given other files while a file is still being read; the model renders as before. ([#2233](https://github.com/awslabs/visual-asset-management-system/issues/2233))
 
 ### Chores
 

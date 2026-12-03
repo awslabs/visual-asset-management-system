@@ -690,6 +690,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Database User template description** — The `database-user` permission template lists creating workflows among what the role cannot do, matching its scoped workflow constraint, which grants `GET` only. (issue #2200)
 -   **Asset version comment in the CLI** — `vamscli asset-version create` accepts the comment from `--json-input` without `--comment`, and `asset-version revert` requires a comment from `--comment` or `--json-input`, as the API does. (issue #2209, issue #2153)
 -   **Listings of an asset stored at a location starting with `/`** — For an asset whose stored location key starts with `/` (such as `/scans/`), the file list, asset version create and read, asset export and asset unarchive read the files that uploads write and the file routes act on. Before, the file list showed none of them, a version held none, the export left them out and an unarchive left every file archived. (issue #2240)
+-   **No false Three.js load error** — The Three.js viewer no longer logs `ThreeJS bundle not loaded` for a file load it had already cancelled, such as when it is given other files while a file is still being read. (issue #2233)
 
 **Documentation:**
 
