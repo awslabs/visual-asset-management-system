@@ -12,11 +12,15 @@ import type { ExecuteInputFile } from "../../../features/orchestration/types";
 // The execute modal belongs to the orchestration module (Tailwind + Radix). It is lazy-loaded so the
 // Cloudscape file-manager bundle does not pull in that module — and its React tree, which mounts under
 // `.orchestration-root`, keeps Tailwind's utilities scoped away from the surrounding Cloudscape page.
-// It loads the way a route page does (lazyWithRetry): a chunk that fails to download is retried once,
-// then the page reloads once; a failure that survives both is caught by the boundary below, so the
-// file manager around this group stays on screen (#2207).
+// It loads the way a route page does (lazyWithRetry), with one difference: a chunk that fails to
+// download is retried once, and a failure that survives the retry is caught by the boundary below
+// instead of reloading the page. A reload is right for a route page, which is the whole screen;
+// here it would replace the asset page, with whatever the user had open in the file manager,
+// without a word. No storage is passed, which is how `lazyWithRetry` is told not to reload: the
+// boundary's Reload button leaves the choice to the user (#2207).
 const ExecuteWorkflowModal = lazyWithRetry(
-    () => import("../../../features/orchestration/executions/ExecuteWorkflowModal")
+    () => import("../../../features/orchestration/executions/ExecuteWorkflowModal"),
+    { storage: null }
 );
 
 export interface AutomationActionsProps {

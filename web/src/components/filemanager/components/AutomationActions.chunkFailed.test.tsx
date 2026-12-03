@@ -9,12 +9,13 @@ import userEvent from "@testing-library/user-event";
 import AutomationActions from "./AutomationActions";
 import { CHUNK_RELOAD_GUARD_KEY } from "../../../utils/chunkLoadRecovery";
 
-// The execute modal's chunk keeps failing to download (#2207), and an automatic reload has already
-// happened moments ago, so the guard stops another one. The failure must then end inside this
-// action, with a Reload to offer, leaving the rest of the file manager on screen. The modal used to
-// be a bare `lazy` under `Suspense fallback={null}`: the rejected import was thrown during render
-// with nothing to catch it below the file manager's own boundary, which replaced the whole file
-// manager with its error.
+// The execute modal's chunk keeps failing to download (#2207). The failure must end inside this
+// action, with a Reload to offer, leaving the rest of the file manager on screen, and it must not
+// reload the page on the user's behalf: choosing Execute Workflow would otherwise replace the asset
+// page, with whatever was open in the file manager, without a word. The modal used to be a bare
+// `lazy` under `Suspense fallback={null}`: the rejected import was thrown during render with
+// nothing to catch it below the file manager's own boundary, which replaced the whole file manager
+// with its error.
 //
 // One test to a file: Jest caches a module once its factory returns, and `lazy` keeps the first
 // result it resolves, so a chunk that never loads can be set up for a single test only.
@@ -58,8 +59,11 @@ describe("AutomationActions when the execute modal's chunk keeps failing to down
         consoleError.mockRestore();
     });
 
-    it("keeps the Automation group and says the modal could not be downloaded, with Reload", async () => {
-        window.sessionStorage.setItem(CHUNK_RELOAD_GUARD_KEY, String(Date.now()));
+    it("keeps the Automation group, says the modal could not be downloaded, and does not reload the page", async () => {
+        // No guard is set: the reload is not left to a reload that already happened, it is never
+        // attempted. A reload writes the guard key before navigating, so the key staying unset is
+        // the proof that none was started.
+        expect(window.sessionStorage.getItem(CHUNK_RELOAD_GUARD_KEY)).toBeNull();
         mockChunkFailures = 1000;
 
         render(<AutomationActions databaseId="db1" assetId="a1" inputFiles={FILE} />);
@@ -75,7 +79,7 @@ describe("AutomationActions when the execute modal's chunk keeps failing to down
         expect(screen.queryByTestId("execute-modal")).not.toBeInTheDocument();
         // The failure stayed inside this action: the group that launched it is still on the toolbar.
         expect(screen.getByRole("button", { name: /automation/i })).toBeInTheDocument();
-        // No further automatic reload: the guard is what keeps a persistent failure from looping.
-        expect(window.sessionStorage.getItem(CHUNK_RELOAD_GUARD_KEY)).not.toBeNull();
+        // The page was not reloaded: the user chooses that with the Reload button.
+        expect(window.sessionStorage.getItem(CHUNK_RELOAD_GUARD_KEY)).toBeNull();
     });
 });
