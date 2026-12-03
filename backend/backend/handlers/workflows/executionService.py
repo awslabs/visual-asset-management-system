@@ -3122,6 +3122,10 @@ def _scrub_output_file(row):
         out["contentType"] = row.get('contentType')
     if row.get('s3VersionId'):
         out["s3VersionId"] = row.get('s3VersionId')
+    # The version of the asset file the output became, recorded when the write-back landed it (#1929);
+    # s3VersionId is the staging copy's. Absent on rows without it (see _enrich_output_files_with_asset_versions).
+    if row.get('assetFileVersionId'):
+        out["assetFileVersionId"] = row.get('assetFileVersionId')
     # Set only for a file a large object copy job ingested: its outcome and the asset file version
     # the copy created.
     if row.get('ingestionStatus'):
@@ -3239,7 +3243,8 @@ def _enrich_output_files_with_asset_versions(output_files, execution_id, config_
         # relativeFilePath has no leading slash, so normalize before matching.
         normalized = er.normalize_file_key(f.get('relativeFilePath', ''))
         file_version_id = produced.get((output_database_id, output_asset_id, normalized))
-        if file_version_id:
+        # The version recorded on the row at write-back wins; history fills only a row that has none.
+        if file_version_id and not f.get('assetFileVersionId'):
             f['assetFileVersionId'] = file_version_id
     return output_files
 

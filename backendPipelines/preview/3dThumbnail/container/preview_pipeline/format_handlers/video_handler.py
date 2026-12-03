@@ -79,7 +79,9 @@ def _open(path: str, ext: str):
             container.close()
             continue
         return container
-    detail = f" ({type(last_error).__name__}: {str(last_error)[:160]})" if last_error else ""
+    # The decoder's error names the file by its scratch path in the container: the name alone is shown (#1779)
+    detail = (f" ({type(last_error).__name__}: {str(last_error).replace(path, path.rsplit('/', 1)[-1])[:160]})"
+              if last_error else "")
     raise MediaError(f"The video file ({ext.lstrip('.').upper()}) could not be opened as a supported "
                      f"video container{detail}")
 

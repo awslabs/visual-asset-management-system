@@ -267,7 +267,7 @@ For a direct invocation without a manifest, the function falls back to the `inpu
 
 The output file keeps the input's file name with the new extension, in the input's folder. For example, converting `pump.stl` to GLB produces `pump.glb` in the folder that holds `pump.stl`. Two cases add a folder:
 
--   An export that writes several files -- a GLTF file and its buffers, or an OBJ file and its material library -- goes in a folder named after the input, with the companion files beside the model. Converting `Box.glb` to GLTF produces `Box/Box.gltf`.
+-   An export that writes several files -- a GLTF file and its buffers, or an OBJ file and its material library -- goes in a folder named after the input, with the companion files beside the model. Converting `Box.glb` to GLTF produces `Box/Box.gltf`. When the workflow's output path extension is a file-name prefix (for example `/E_`), the write-back stores every output file under the prefixed name, so the pipeline writes the references of a `.gltf` (buffers and image files), an `.obj` (`mtllib`) and its `.mtl` (texture maps) with the prefixed names: `E_Box.gltf` names `E_gltf_buffer_0.bin`. A folder-style extension (one ending in `/`) keeps the files beside each other and needs no change. Binary outputs that embed their data (`.glb`, `.ply`, `.stl`, `.3mf`, `.dae`, `.off`) have no references to change.
 -   A conversion to the input's own format goes in an `optimized` folder, so the output never replaces its input. Converting `Box.glb` to GLB produces `optimized/Box.glb`, and converting `Duck.gltf` to GLTF produces `optimized/Duck/Duck.gltf`.
 
 ## Prerequisites

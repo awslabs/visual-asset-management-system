@@ -49,6 +49,9 @@ def views_from_manifest(input_files):
             "bucket": entry["bucket"],
             "key": entry["key"],
             "versionId": manifestHelper.input_version_id(entry),
+            # The Region of this file's own bucket ("" is the deployment Region): files of one run can sit
+            # in buckets of different Regions (#1154)
+            "bucketRegion": manifestHelper.input_file_region(entry),
         })
     return views
 
@@ -66,7 +69,12 @@ def _checked_view(view, index, count):
         raise MalformedInputView(f"{where} names no key.")
     if not isinstance(view.get("versionId"), str):
         raise MalformedInputView(f"{where} carries no versionId string; use an empty one for the current object.")
-    return {"bucket": view["bucket"], "key": view["key"], "versionId": view["versionId"]}
+    checked = {"bucket": view["bucket"], "key": view["key"], "versionId": view["versionId"]}
+    # Optional: a view from a vamsExecute Lambda of an earlier build carries none, and bucket_regions then
+    # uses the run's primary input Region, as before. A present value is the file's own bucket Region.
+    if isinstance(view.get("bucketRegion"), str):
+        checked["bucketRegion"] = view["bucketRegion"]
+    return checked
 
 
 def views_from_event(event):

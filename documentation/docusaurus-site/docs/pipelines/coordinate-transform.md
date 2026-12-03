@@ -94,24 +94,27 @@ The pipeline accepts transform parameters that control the coordinate reprojecti
 
 ### Parameter Reference
 
-| Parameter              | Type    | Required | Default | Description                                                         |
-| :--------------------- | :------ | :------- | :------ | :------------------------------------------------------------------ |
-| `sourceCrs`            | string  | Yes      | --      | Source coordinate reference system (EPSG code, WKT, or PROJ string) |
-| `targetCrs`            | string  | Yes      | --      | Target coordinate reference system (EPSG code, WKT, or PROJ string) |
-| `outputFormats`        | array   | No       | `[laz]` | Output format(s): `laz`, `las`, `e57`, `ply`                        |
-| `sourceScaleFactor`    | number  | No       | `1.0`   | Scale factor for source grid                                        |
-| `targetScaleFactor`    | number  | No       | `1.0`   | Scale factor for target grid                                        |
-| `applyScaleCorrection` | boolean | No       | `true`  | Whether to apply scale factor correction during transformation      |
-| `combinedScaleFactor`  | number  | No       | --      | Override: apply a single combined scale factor directly             |
-| `chunkSize`            | number  | No       | 1000000 | Points transformed and written at a time -- see the note on memory  |
-| `enforceSourceCrs`     | boolean | No       | `true`  | Fail validation when the file records no CRS of its own             |
-| `onMismatch`           | string  | No       | `warn`  | Action on a failed CRS validation: `error`, `warn`, or `skip`       |
-| `compressLaz`          | boolean | No       | `true`  | Whether LAZ output is compressed; must agree with `outputFormats`   |
+| Parameter              | Type    | Required | Default | Description                                                                                    |
+| :--------------------- | :------ | :------- | :------ | :--------------------------------------------------------------------------------------------- |
+| `sourceCrs`            | string  | Yes      | --      | Source coordinate reference system (EPSG code, WKT, or PROJ string)                            |
+| `targetCrs`            | string  | Yes      | --      | Target coordinate reference system (EPSG code, WKT, or PROJ string)                            |
+| `outputFormats`        | array   | No       | `[laz]` | Output format(s): `laz`, `las`, `e57`, `ply`                                                   |
+| `sourceScaleFactor`    | number  | No       | `1.0`   | Scale factor for source grid                                                                   |
+| `targetScaleFactor`    | number  | No       | `1.0`   | Scale factor for target grid                                                                   |
+| `applyScaleCorrection` | boolean | No       | `true`  | Whether to apply scale factor correction during transformation                                 |
+| `combinedScaleFactor`  | number  | No       | --      | Override: apply a single combined scale factor directly                                        |
+| `chunkSize`            | number  | No       | 1000000 | Points transformed and written at a time -- see the note on memory                             |
+| `enforceSourceCrs`     | boolean | No       | `true`  | Fail validation when the file records no CRS of its own                                        |
+| `onMismatch`           | string  | No       | `warn`  | Action on a failed CRS validation: `error`, `warn`, or `skip`                                  |
+| `compressLaz`          | boolean | No       | `true`  | Whether LAZ output is compressed; must agree with `outputFormats`                              |
+| `colorDepth`           | string  | No       | `auto`  | Bit depth of a LAS or LAZ file's colour values: `auto`, `8`, or `16` -- see the note on colour |
 
 :::note[What `chunkSize` bounds, and what it does not]
 Transformed points are written to a spill file on the task's ephemeral volume as they are produced, and the LAS/LAZ output is appended from that file one chunk at a time. For a LAS or LAZ **input**, `chunkSize` therefore bounds the transform's peak memory: raising it trades memory for fewer, larger writes, and lowering it does the reverse. The point count of the file does not enter into it.
 
 For an E57 or PLY **input** the bound is a whole scan, not a chunk, whatever `chunkSize` is set to: `pye57` and `open3d` both read a scan (or a whole cloud) in one call and expose no chunked read. The same applies to E57 and PLY **output** — both libraries take complete arrays — so one full copy is assembled from the spill before the file is written. LAS and LAZ are the formats that stream in both directions.
+
+A LAS or LAZ input's colour is read as 16-bit values, or as 8-bit values (0 to 255) kept as they are, which is how OpenDroneMap and several other tools write it. The `colorDepth` setting chooses: `auto` (the default) reads the whole file and treats the colour as 8-bit when no colour channel of any point is above 255; `8` always treats the values as 8-bit; `16` never does. The output holds the colour as 16-bit values (an 8-bit value times 256). An explicit `8` or `16` skips the extra pass over the file that `auto` makes (a file with a 16-bit value stops that pass at its first chunk). Set `colorDepth` to `16` for a very dark 16-bit scan whose values are all 255 or below: `auto` reads such a file as 8-bit and writes it much brighter than the input. Other input formats ignore `colorDepth`; a value other than `auto`, `8` or `16` refuses the run before any container starts.
 
 The spill is a full uncompressed copy of the point payload, so the task's ephemeral volume has to hold the downloaded input, the spill, and every requested output format at once. A run whose estimated need exceeds the free space is refused before the reprojection is paid for, with a message naming the figures.
 :::
@@ -241,6 +244,7 @@ The following metadata key names are recognized (case-insensitive):
 | `enforceSourceCrs`     | `enforceSourceCrs`     | `true` or `false`                                       |
 | `onMismatch`           | `onMismatch`           | `error`, `warn`, or `skip`                              |
 | `compressLaz`          | `compressLaz`          | `true` or `false`; must agree with `outputFormats`      |
+| `colorDepth`           | `colorDepth`           | `auto`, `8`, or `16`                                    |
 
 :::tip[Per-Asset CRS Configuration]
 Set `sourceCrs` and `targetCrs` as metadata on each asset to define the correct coordinate systems for that specific scan. This is particularly useful when a database contains point clouds from multiple survey sites with different native coordinate systems.

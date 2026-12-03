@@ -84,6 +84,7 @@ from common.s3 import region_routing_s3_client, bucket_region_fields
 from common.workflows.defaultBucket import (
     resolve_default_bucket,
     default_bucket_key,
+    DEFAULT_BUCKET_UNRESOLVED_MESSAGE,
     DefaultBucketNotFoundError,
 )
 from models.common import (
@@ -1169,6 +1170,12 @@ def _build_grouped_metadata(selected_inputs, asset_records, metadata_inputs, eve
             relative_key = item["relativeFileKey"]
             if relative_key in ("", "/"):
                 continue  # whole-asset selection has no per-file metadata beyond the '/' record
+            if relative_key.endswith("/"):
+                # A folder selection names no file: the metadata service refuses a read for a path that
+                # ends in '/', so asking would send two refused reads (#1040). Its record below stays,
+                # with no metadata, so the envelope keeps its shape; assetFileMetadata expands it into
+                # the files under it.
+                continue
             if want_file:
                 _add_job(("metadata", database_id, asset_id, relative_key),
                          lambda d=database_id, a=asset_id, r=relative_key: _fetch_file_metadata(
@@ -1790,6 +1797,28 @@ def _missing_metadata_source_warnings(pipeline_records, resolved_configs, workfl
             warnings.append(
                 f"{composite} uses database metadata but the execution captured no metadata-source "
                 "database, so it receives no database metadata.")
+    return warnings
+
+
+def _ignored_template_tag_warnings(pipeline_records, pipeline_exec_params, resolved_configs):
+    """Non-blocking warnings for a pipeline the run sent templateTags for but that resolved no template
+    and no custom override: templateResolution case 4 renders no configuration, so the tags had no
+    effect. The run still starts (a caller that always sends tags works today); the warning makes the
+    dropped tags visible (#1151). One message per pipeline, however many steps reference it."""
+    warnings = []
+    seen = set()
+    for record in pipeline_records:
+        pipeline_db = record.get("databaseId", "")
+        pipeline_id = record.get("pipelineId", "")
+        composite = er.pipeline_composite_key(pipeline_db, pipeline_id)
+        if composite in seen:
+            continue
+        seen.add(composite)
+        tags = (pipeline_exec_params.get(pipeline_id) or {}).get("templateTags")
+        resolved = resolved_configs.get(composite) or {}
+        if tags and not resolved.get("templateId") and not resolved.get("customTemplateOverrideUsed"):
+            warnings.append(f"pipeline '{pipeline_db}:{pipeline_id}': templateTags were ignored because "
+                            "no template was selected.")
     return warnings
 
 
@@ -3373,7 +3402,7 @@ def execute_workflow(event, workflow_database_id, workflow_id, request_model):
         run_prefix = er.normalize_base_prefix(run_bucket_row.get("baseAssetsPrefix"))
     except DefaultBucketNotFoundError as de:
         logger.exception(f"Default run bucket not resolved: {de}")
-        return internal_error(event=event)
+        return validation_error(body={"message": DEFAULT_BUCKET_UNRESOLVED_MESSAGE}, event=event)
 
     # 8) Per-pipeline template resolution + tag validation.
     pipeline_exec_params = request_model.pipelineExecutionParameters or {}
@@ -3419,6 +3448,8 @@ def execute_workflow(event, workflow_database_id, workflow_id, request_model):
     warnings = _missing_metadata_source_warnings(
         pipeline_records, resolved_configs, metadata_inputs, metadata_source_assets,
         metadata_source_databases) + capture_notices
+    warnings = _ignored_template_tag_warnings(
+        pipeline_records, pipeline_exec_params, resolved_configs) + warnings
     try:
         execution_id = _launch_workflow(
             workflow=workflow, pipeline_records=pipeline_records, resolved_configs=resolved_configs,
@@ -3586,7 +3617,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         return general_error(body={"message": str(v)}, event=event)
     except DefaultBucketNotFoundError as de:
         logger.exception(f"Default bucket not resolved: {de}")
-        return internal_error(event=event)
+        return validation_error(body={"message": DEFAULT_BUCKET_UNRESOLVED_MESSAGE}, event=event)
     except botocore.exceptions.ClientError as err:
         code = err.response.get("Error", {}).get("Code")
         if code in ("LimitExceededException", "ThrottlingException"):

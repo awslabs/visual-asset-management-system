@@ -39,6 +39,31 @@ import {
 const BATCH_LOG_GROUP_ARN = `arn:aws:logs:${REGION}:${ACCOUNT}:log-group:/aws/batch/job`;
 const PRODUCERS = path.resolve(__dirname, "..", "..", "..", "backendPipelines");
 
+/** The one Batch job definition's container properties and attempt timeout in the template. */
+const onlyJobDefinition = (template: Template) => {
+    const definitions = Object.values(template.findResources("AWS::Batch::JobDefinition"));
+    expect(definitions).toHaveLength(1);
+    return (definitions[0] as any).Properties;
+};
+
+/** The job definition's environment as a name to value map. */
+const jobEnvironment = (properties: any): Record<string, string> =>
+    Object.fromEntries(
+        (properties.ContainerProperties.Environment as { Name: string; Value: string }[]).map(
+            (e) => [e.Name, e.Value]
+        )
+    );
+
+/**
+ * #1689: the entrypoint sweep removes only cache files older than any live job, and the age is the
+ * attempt duration plus an hour, set on the job definition.
+ */
+const expectCacheSweepAge = (template: Template) => {
+    const properties = onlyJobDefinition(template);
+    expect(properties.Timeout.AttemptDurationSeconds).toEqual(28800);
+    expect(jobEnvironment(properties).HF_CACHE_STALE_MINUTES).toEqual(String((28800 + 3600) / 60));
+};
+
 /** The environment of the one lambda in the template whose Handler is `handler`. */
 const registeringLambdaEnv = (template: Template, handler: string): Record<string, any> => {
     const envs = lambdaEnvironmentsByHandler(template, handler);
@@ -233,6 +258,10 @@ describe.each([
         expectDerivedJobDefinitionName(template, env.BATCH_JOB_DEFINITION_NAME);
     });
 
+    test("sets the age the entrypoint's cache sweep spares live downloads by", () => {
+        expectCacheSweepAge(template);
+    });
+
     test("names the model's Batch state, which is a state of the machine", () => {
         // The producer reads the stage name from this env var (no literal to read off the source),
         // so the env value itself is joined to the ASL.
@@ -280,6 +309,21 @@ describe("genAi/nvidia/gr00t openPipeline registration environment", () => {
             template,
             path.join(PRODUCERS, "genAi", "nvidia", "gr00t", "lambda", "openPipeline.py")
         );
+    });
+
+    test("sets the age the entrypoint's cache sweep spares live downloads by", () => {
+        expectCacheSweepAge(template);
+    });
+
+    test("gives a job its own GPU: one GPU requirement, not privileged, no device mapping (#1840)", () => {
+        const container = onlyJobDefinition(template).ContainerProperties;
+        expect(container.ResourceRequirements).toEqual([{ Type: "GPU", Value: "1" }]);
+        expect(container.Privileged).toBeUndefined();
+        expect(container.LinuxParameters.Devices).toBeUndefined();
+        expect(container.LinuxParameters.SharedMemorySize).toBeGreaterThan(0);
+        expect(
+            jobEnvironment(onlyJobDefinition(template)).NVIDIA_DRIVER_CAPABILITIES
+        ).toBeDefined();
     });
 });
 

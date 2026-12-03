@@ -69,6 +69,8 @@ web/
       workflows/            # WorkflowsPage.tsx WorkflowBuilder.tsx PipelineOrderList.tsx
                             #   TriggersEditor.tsx (live) TriggerDraftsEditor.tsx (create) over
                             #   TriggerList.tsx TriggerForm.tsx triggerDraft.ts triggerStyles.ts
+                            #   (TriggerForm shows a stored default template the pipeline no longer has as a
+                            #   'Missing template <id>' option; TriggersEditor toasts the save's `warnings`)
                             #   WorkflowSystemConfigFields.tsx DagPreview.tsx
                             #   WorkflowValidationPanel.tsx workflowValidation.ts
       executions/           # ExecutionsBoard.tsx ExecutionDetailPage.tsx ExecutionLogViewer.tsx
@@ -418,6 +420,8 @@ yarn install
 ```
 
 The viewer installs the `postinstall` chain runs under `web/customInstalls/*` do not inherit `web/.npmrc`, because npm reads a project `.npmrc` only from the directory of the `package.json` it installs. Each viewer package directory therefore carries its own `.npmrc` (a copy of `web/.npmrc`), and an install inside a cloned upstream repository (SuperSplat, Potree, Needle USD) passes `--min-release-age=7` on the command line. `src/visualizerPlugin/config/customInstallsNpmIntake.test.ts` fails when a new viewer directory or clone install is not covered (#334).
+
+A viewer bundle must not name a path on the build machine (#1165): webpack replaces `import.meta.url` with the file URL of the source module, so the PlayCanvas bundle carried the builder's user name and home path until `playcanvas/webpack.config.js` defined it (`DefinePlugin`). `customInstalls/utility/checkNoBuildPath.js` fails a build whose output holds a `file:///` URL followed by a path (a bare `file:///` and the Monaco editor's virtual `file:///node_modules/...` paths in the robotics viewer are allowed); `playcanvasInstall.js` runs it on its bundle, and `node customInstalls/utility/checkNoBuildPath.js public/viewers` checks every installed viewer. A new webpack-built viewer calls `assertNoBuildPath` on its output.
 
 ### Rule 5: Keep the Platform-Specific Native Bindings in `optionalDependencies`
 

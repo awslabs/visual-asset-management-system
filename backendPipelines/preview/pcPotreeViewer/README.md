@@ -110,7 +110,7 @@ The PDAL library is used in this application to streamline transforming the poin
 
 ### Base Pipeline
 
-Ingests and unzips the non-LAZ/LAS files (i.e. E57, PLY), and LAS/LAZ files in point format 8-10 or with an unterminated Extra Bytes name or description, and outputs a LAZ file (LAS 1.2, point format 3). For a LAS/LAZ input this drops NIR, waveform data, Extra Bytes dimensions, the overlap flag and the scanner channel, and maps a classification above 31 to 1.
+Ingests and unzips the non-LAZ/LAS files (i.e. E57, PLY), and LAS/LAZ files in point format 8-10 or with an Extra Bytes field PotreeConverter cannot read (an unterminated name or description, or a data type it has no handler for), and outputs a LAZ file (LAS 1.2, point format 3). For a LAS/LAZ input this drops NIR, waveform data, Extra Bytes dimensions, the overlap flag and the scanner channel, and maps a classification above 31 to 1.
 
 ## Potree Converter Pipeline
 

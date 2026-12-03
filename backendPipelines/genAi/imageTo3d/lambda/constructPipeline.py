@@ -34,17 +34,21 @@ def bucket_regions(event, views) -> dict:
     that Region. A bucket in the deployment Region (an empty Region, or an event from an older
     Lambda) is left out, as is the auxiliary bucket: requests for those use the default client. The
     input buckets are those of the views the run reads (``inputViews.views_from_event``), which
-    include the primary."""
+    include the primary, each in the Region its own view names."""
     input_region = event.get("inputBucketRegion") or ""
     output_region = event.get("outputBucketRegion") or ""
-    input_buckets = [view["bucket"] for view in views]
     output_buckets = [manifestHelper.parse_s3_uri(event.get(path_key) or "")[0] for path_key in
                       ("outputS3AssetFilesPath", "outputS3AssetMetadataPath", "outputS3AssetResultsPath")]
     regions = {}
-    for buckets, region in ((input_buckets, input_region), (output_buckets, output_region)):
-        for bucket in buckets:
-            if bucket and region:
-                regions[bucket] = region
+    # A view names the Region of its own bucket (#1154); one without (an event from an older Lambda) is
+    # read in the primary input's Region.
+    for view in views:
+        region = view["bucketRegion"] if "bucketRegion" in view else input_region
+        if view["bucket"] and region:
+            regions[view["bucket"]] = region
+    for path_key_bucket in output_buckets:
+        if path_key_bucket and output_region:
+            regions[path_key_bucket] = output_region
     return regions
 
 

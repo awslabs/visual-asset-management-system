@@ -56,6 +56,27 @@ def allowed_base_model_owners():
     return tuple(owners)
 
 
+# The GPUs one job reserves: the Batch job definition's GPU resource requirement
+# (gr00tFinetune-construct.ts GPUS_PER_JOB). Without a reservation a job sees no further card, and a
+# job that reserved only one but claimed a second one's device would share it with another job (#1840).
+GPUS_PER_JOB = 1
+
+
+def validate_num_gpus(num_gpus):
+    """The number of training processes this run may start, as an int, or None when the run names none.
+
+    One job reserves ``GPUS_PER_JOB`` GPU, so a larger value cannot run: it is refused here with the
+    reason, where the container's own check would fail the job after it waited for an instance."""
+    if num_gpus is None or (isinstance(num_gpus, str) and not num_gpus.strip()):
+        return None
+    text = str(num_gpus).strip()
+    if isinstance(num_gpus, bool) or not text.isdigit() or not 1 <= int(text) <= GPUS_PER_JOB:
+        raise Exception(
+            f"Gr00t numGpus '{num_gpus}' is not usable: numGpus must be {GPUS_PER_JOB}, because each "
+            f"fine-tune job uses {GPUS_PER_JOB} GPU.")
+    return int(text)
+
+
 def validate_base_model_path(base_model_path):
     """The base model this run may load, normalized; "" when the run names none.
 
@@ -305,6 +326,12 @@ def lambda_handler(event, context):
             raise Exception(
                 f"Gr00t pipeline mode must be 'finetune' or 'evaluate', got '{mode}'.")
         logger.info(f"Gr00t pipeline mode: {mode}")
+
+        # The MERGED numGpus is checked against the GPUs a job reserves (#1840), inside the guarded region
+        # for the same reason as the base model below.
+        if "numGpus" in groot_config:
+            if validate_num_gpus(groot_config["numGpus"]) is None:
+                groot_config.pop("numGpus")
 
         # The MERGED baseModelPath is what the container loads, whichever source supplied it, so the
         # allowlist check runs here — inside the guarded region, so a rejection reaches
