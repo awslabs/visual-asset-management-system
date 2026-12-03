@@ -39,7 +39,7 @@ from common.s3MetadataKeys import (
 from common.assetProvenance import asset_edit_provenance
 from common.assetLocations import (
     UNARCHIVE_LOCATION_IN_USE_REFUSAL, NestedLocations, contains, fill_location_attributes, held_objects,
-    is_folder_location, normalize_base_prefix, relative_path_in, unarchive_conflicts,
+    is_folder_location, normalize_base_prefix, normalize_location, relative_path_in, unarchive_conflicts,
 )
 from common.assetLocationConversion import (
     MOVE_PENDING_REFUSAL, MovedVersionsDeleteIncomplete, delete_moved_source_versions, is_pending_move,
@@ -752,6 +752,9 @@ def unarchive_multi_assetFiles(location, bucket, database_id=None, asset_id=None
     prefix = location_model.Key
     if not prefix:
         return 0
+    # Without a stored leading '/', where the archive put its markers (held_objects), for the listing and for
+    # the single-file candidate path alike (#2240)
+    prefix = normalize_location(prefix)
 
     archive_markers = get_asset_archive_marker_versions(database_id, asset_id) if (database_id and asset_id) else {}
     if not archive_markers:
