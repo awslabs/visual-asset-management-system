@@ -506,7 +506,7 @@ def _metadata_by_file_path(rows: List[Dict[str, Any]], database_id: str, asset_i
     `databaseId:assetId:` prefix removed (a path may itself contain ':'), with a '/' added only when
     it has none (`engine.normalize_relative_key`, backend Rule 13): the rows are keyed by the path
     the file is listed at, the form `get_current_files` keys files by, so the rows of `//x.glb` stay
-    that file's and are never read as those of `/x.glb` (#2256). Rows for `/` — the
+    that file's and are never read as those of `/x.glb`. Rows for `/` — the
     asset's own metadata — are left out. A row's key, value and type are read from the first present
     attribute of each tuple, the way `metadataService` reads attribute rows that predate the
     `attribute*` names."""
@@ -792,7 +792,7 @@ def get_current_files(database_id: str, asset_id: str,
     one `list_object_versions` walk of the asset's S3 prefix, paged to exhaustion, keeping each key's
     `IsLatest` content version. Folder markers are dropped; an archived file's latest entry is a
     delete marker, so it is not listed. `relativeKey` is the path the file list shows
-    (`relative_path_in`), so `{folder}/x.glb` is `//x.glb`, its own file beside `/x.glb` (#2256);
+    (`relative_path_in`), so `{folder}/x.glb` is `//x.glb`, its own file beside `/x.glb`;
     `versionId` is None for an object S3 reports without a version (`null`).
 
     `asset` is the asset row when the caller has read it already. None (logged) when the asset or
@@ -828,7 +828,7 @@ def get_versioned_file_keys(database_id: str, asset_id: str) -> Set[Tuple[str, s
     the asset file-versions table, read through its `databaseIdAssetIdIndex` GSI (partition
     `databaseId:assetId`, every asset version) to exhaustion. Each row's `fileKey` reads as the path
     the file list shows (`engine.normalize_relative_key`): the stored `x.glb` and a legacy `/x.glb`
-    are `/x.glb`, and `//x.glb` stays `//x.glb` (#2256); a row without an S3 version id records
+    are `/x.glb`, and `//x.glb` stays `//x.glb`; a row without an S3 version id records
     nothing a current file can match."""
     rows = query_all_items(
         asset_file_versions_table,

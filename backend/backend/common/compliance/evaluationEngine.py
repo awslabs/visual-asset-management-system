@@ -794,14 +794,14 @@ MAX_MEASURED_TEXT_LENGTH = 256
 def pattern_subject(relative_key: str) -> str:
     """The text a path pattern is searched in: the asset-relative key without its leading '/', so
     `^models/` anchors at the asset root. Exactly one '/' is removed: `//x.glb`, the key with an
-    empty segment after the location, is searched as `/x.glb`, not as the other file `x.glb` (#2256)."""
+    empty segment after the location, is searched as `/x.glb`, not as the other file `x.glb`."""
     return relative_key[1:] if relative_key.startswith("/") else relative_key
 
 
 def normalize_relative_key(key: str) -> str:
     """An asset-relative key in the form the file list shows it (backend Rule 13): a '/' is added
     when the key has none, and repeated leading slashes are kept, so `//x.glb` (the key with an
-    empty segment after the location) stays its own file, not `/x.glb` (#2256). An asset version's
+    empty segment after the location) stays its own file, not `/x.glb`. An asset version's
     stored `x.glb` and legacy `/x.glb` both read as `/x.glb`, and its `//x.glb` as `//x.glb`."""
     key = str(key or "")
     return key if key.startswith("/") else "/" + key

@@ -90,7 +90,7 @@ class TestKeys:
 
     def test_repeated_leading_slashes_are_kept(self):
         """`//b.obj` is the file whose key has an empty segment after the location, listed at
-        `//b.obj`; it is not the other file `/b.obj` (#2256)."""
+        `//b.obj`; it is not the other file `/b.obj`."""
         selection = PipelineInputFiles(mode="explicit", keys=["/b.obj", "//b.obj", "///b.obj", "/a//b.obj"])
         assert selection.keys == ["/b.obj", "//b.obj", "///b.obj", "/a//b.obj"]
 
@@ -99,6 +99,11 @@ class TestKeys:
     def test_a_key_the_relative_path_rule_refuses_is_rejected(self, key):
         message = _rejects(mode="explicit", keys=[key])
         assert "keys" in message
+
+    @pytest.mark.parametrize("key", ["//", "///"], ids=["two-slashes", "three-slashes"])
+    def test_a_key_made_only_of_slashes_is_rejected(self, key):
+        message = _rejects(mode="explicit", keys=["//x.glb", key])
+        assert "Every 'keys' entry must name a file" in message
 
     def test_the_key_count_is_bounded(self):
         keys = [f"/file-{i}.stl" for i in range(MAX_EXPLICIT_INPUT_KEYS)]

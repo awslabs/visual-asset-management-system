@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Compliance keeps `/x.glb` and `//x.glb` apart in every file rule (#2256).
+"""Compliance keeps `/x.glb` and `//x.glb` apart in every file rule.
 
 The file list names `{location}x.glb` `/x.glb` and `{location}/x.glb` (an empty segment after the
 location) `//x.glb`: two files. The compliance readers keyed the current files, the asset-version
