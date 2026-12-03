@@ -84,9 +84,15 @@ class TestModes:
 @pytest.mark.unit
 class TestKeys:
 
-    def test_keys_gain_a_single_leading_slash(self):
-        selection = PipelineInputFiles(mode="explicit", keys=["a.stl", "//b.obj", " /c/d.ply "])
-        assert selection.keys == ["/a.stl", "/b.obj", "/c/d.ply"]
+    def test_a_key_without_a_leading_slash_gains_one(self):
+        selection = PipelineInputFiles(mode="explicit", keys=["a.stl", " /c/d.ply "])
+        assert selection.keys == ["/a.stl", "/c/d.ply"]
+
+    def test_repeated_leading_slashes_are_kept(self):
+        """`//b.obj` is the file whose key has an empty segment after the location, listed at
+        `//b.obj`; it is not the other file `/b.obj` (#2256)."""
+        selection = PipelineInputFiles(mode="explicit", keys=["/b.obj", "//b.obj", "///b.obj", "/a//b.obj"])
+        assert selection.keys == ["/b.obj", "//b.obj", "///b.obj", "/a//b.obj"]
 
     @pytest.mark.parametrize("key", ["/../x.stl", "/a/../b.stl", "/", ""],
                              ids=["traversal", "inner-traversal", "too-short", "empty"])

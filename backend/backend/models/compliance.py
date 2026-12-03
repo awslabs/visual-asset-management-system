@@ -189,8 +189,11 @@ class PipelineInputFiles(BaseModel, extra='ignore'):
                     raise ValueError(
                         f"Every 'filter' entry must be 1 to {MAX_INPUT_FILE_FILTER_LENGTH} characters")
         if keys is not None:
-            # Keys are asset-relative and stored with a single leading '/'.
-            normalized = ["/" + str(key).lstrip("/") for key in keys]
+            # Keys are asset-relative paths as the file list shows them: a '/' is added when a key
+            # has none and repeated leading slashes are kept, so '//x.glb' names that file, not
+            # '/x.glb' (backend Rule 13, #2256).
+            normalized = [key if key.startswith("/") else "/" + key
+                          for key in (str(entry) for entry in keys)]
             (valid, message) = validate({
                 'keys': {'value': normalized, 'validator': 'RELATIVE_FILE_PATH_ARRAY'},
             })
