@@ -696,6 +696,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Asset version comment in the CLI** — `vamscli asset-version create` accepts the comment from `--json-input` without `--comment`, and `asset-version revert` requires a comment from `--comment` or `--json-input`, as the API does. (issue #2209, issue #2153)
 -   **Listings of an asset stored at a location starting with `/`** — For an asset whose stored location key starts with `/` (such as `/scans/`), the file list, asset version create and read, asset export and asset unarchive read the files that uploads write and the file routes act on. Before, the file list showed none of them, a version held none, the export left them out and an unarchive left every file archived. (issue #2240)
 -   **Workflow inputs of an asset stored at a location starting with `/`** — For such an asset (such as `/scans/`), a workflow run on the whole asset reads the asset's files, the keys the file list shows, and with `metadataInputs.assetFileMetadata` on, a whole-asset or folder selection adds one metadata record per file. Before, the whole-asset input named `/scans/`, where a pipeline found none of the files, and the run carried no per-file record for either selection. (issue #2255)
+-   **Keyword search of many words** — A keyword query of several dozen words returns results instead of an error: the search uses the query's first 23 distinct words, which keeps it within the OpenSearch clause limit. (issue #2206)
 
 **Documentation:**
 

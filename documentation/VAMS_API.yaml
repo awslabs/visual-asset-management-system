@@ -20586,7 +20586,7 @@ components:
                 query:
                     type: string
                     maxLength: 5000
-                    description: "General keyword search across all fields"
+                    description: "General keyword search across all fields. The first 23 distinct words are searched for; later words are ignored."
                 entityTypes:
                     type: array
                     maxItems: 2
@@ -20662,7 +20662,7 @@ components:
                 query:
                     type: string
                     maxLength: 5000
-                    description: "General text search query"
+                    description: "General text search query. The first 23 distinct words are searched for; later words are ignored."
                 tokens:
                     type: array
                     maxItems: 100

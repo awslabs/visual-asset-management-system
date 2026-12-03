@@ -127,3 +127,56 @@ class TestTheWordsStayLiteral:
 
     def test_a_blank_query_matches_any_value_as_before(self, search_module):
         assert search_module.FieldClassifier.any_word_anywhere_query("   ") == "*"
+
+
+def _word_count(clause):
+    return len(_terms(clause["query"]))
+
+
+@pytest.mark.unit
+class TestALongQueryStaysWithinTheClauseLimit:
+    """Each word is a clause on every searched field, and OpenSearch refuses a query of more than
+    1,024 clauses, so a query of many words is searched by its first words only (#2206)."""
+
+    MANY = [f"w{n}" for n in range(90)]
+
+    def test_the_limit_follows_from_the_fields_searched(self, search_module):
+        classifier = search_module.FieldClassifier
+        assert classifier.OPENSEARCH_MAX_CLAUSE_COUNT == 1024
+        # file index: 10 core fields + MD_._value + AB_._value, and 10 .keyword subfields
+        assert classifier.keyword_query_clauses_per_word() == 22
+        # the API reference (search.md, VAMS_API.yaml) names this number
+        assert classifier.keyword_query_word_limit() == 23
+
+    @pytest.mark.parametrize("simple", [False, True])
+    @pytest.mark.parametrize("index_type", ["asset", "file"])
+    def test_ninety_words_build_a_query_within_the_budget(self, search_module, simple, index_type):
+        classifier = search_module.FieldClassifier
+        clauses = _general_clauses(search_module, " ".join(self.MANY), index_type, simple=simple)
+        total = sum(_word_count(clause) * len(clause["fields"]) for clause in clauses)
+        assert total <= classifier.KEYWORD_QUERY_CLAUSE_BUDGET < classifier.OPENSEARCH_MAX_CLAUSE_COUNT
+        # every field the builder names is one the limit counted
+        assert sum(len(clause["fields"]) for clause in clauses) <= classifier.keyword_query_clauses_per_word()
+
+    def test_the_first_words_are_kept_in_order(self, search_module):
+        limit = search_module.FieldClassifier.keyword_query_word_limit()
+        text = search_module.FieldClassifier.any_word_anywhere_query(" ".join(self.MANY))
+        assert text == " ".join(f"*{word}*" for word in self.MANY[:limit])
+
+    def test_both_indexes_search_the_same_words(self, search_module):
+        for simple in (False, True):
+            queries = {clause["query"] for index_type in ("asset", "file")
+                       for clause in _general_clauses(search_module, " ".join(self.MANY), index_type, simple=simple)}
+            assert len(queries) == 1
+
+    def test_a_query_at_the_limit_is_unchanged(self, search_module):
+        limit = search_module.FieldClassifier.keyword_query_word_limit()
+        words = self.MANY[:limit]
+        text = search_module.FieldClassifier.any_word_anywhere_query(" ".join(words))
+        assert text == " ".join(f"*{word}*" for word in words)
+
+    def test_repeated_words_do_not_use_up_the_limit(self, search_module):
+        limit = search_module.FieldClassifier.keyword_query_word_limit()
+        words = self.MANY[:limit]
+        text = search_module.FieldClassifier.any_word_anywhere_query(" ".join(words[:3] * 40 + words))
+        assert text == " ".join(f"*{word}*" for word in words)

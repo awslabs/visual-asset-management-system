@@ -45,7 +45,7 @@ vamscli search assets [OPTIONS]
 `--output-format json` and `--json-output` are equivalent: both emit the raw API response. Use `--output-format csv` to write comma-separated rows to standard output, suitable for redirecting to a file.
 :::
 
-`--query` is split at whitespace into words. Each word matches anywhere inside a value, and a record matches when at least one of the words does, so `-q "maintenance log"` finds a file whose metadata reads `night shift, maintenance log`. `*` and `?` are literal characters here. The same applies to `search files` and `search simple`.
+`--query` is split at whitespace into words. Each word matches anywhere inside a value, and a record matches when at least one of the words does, so `-q "maintenance log"` finds a file whose metadata reads `night shift, maintenance log`. `*` and `?` are literal characters here. The search uses the first 23 distinct words of `--query`; words after those are ignored. The same applies to `search files` and `search simple`.
 
 ### Filter syntax
 

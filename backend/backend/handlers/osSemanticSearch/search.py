@@ -529,6 +529,18 @@ class FieldClassifier:
     EXCLUDED_PREFIXES = ['VAMS_', '_']  # Skip these entirely
     METADATA_PREFIX = 'MD_'  # Metadata fields prefix (both asset and file)
     ATTRIBUTE_PREFIX = 'AB_'  # Attribute fields prefix (FILE ONLY)
+
+    # OpenSearch refuses a query of more than `indices.query.bool.max_clause_count` clauses (default
+    # 1,024), counted over the whole query, and the search then answers an error instead of results.
+    OPENSEARCH_MAX_CLAUSE_COUNT = 1024
+
+    # Share of that limit the general keyword query may use (#2206). Each word of the query is one
+    # term on every searched field and on every `.keyword` subfield (keyword_query_clauses_per_word),
+    # so the words are capped at this budget divided by that count (keyword_query_word_limit). Half
+    # of the limit is left free: the analyzer can split a word into several tokens on a text field
+    # (`hydraulic-pump` is two), each its own clause, and the request's filters, metadata query and
+    # permission filter are counted against the same limit.
+    KEYWORD_QUERY_CLAUSE_BUDGET = OPENSEARCH_MAX_CLAUSE_COUNT // 2
     
     @staticmethod
     def is_metadata_field(field_name: str) -> bool:
@@ -572,7 +584,32 @@ class FieldClassifier:
                 "str_bucketid", "str_bucketname", "str_bucketprefix"
             ]
         return []
-    
+
+    @staticmethod
+    def keyword_subfields(fields: List[str]) -> List[str]:
+        """The `.keyword` subfields the general keyword query searches beside ``fields`` (exact
+        hyphenated matches): one for each string or list field."""
+        return [f"{field}.keyword" for field in fields
+                if field.startswith(("str_", "list_")) and not field.endswith(".keyword")]
+
+    @staticmethod
+    def keyword_query_clauses_per_word() -> int:
+        """Clauses one word of a general keyword query adds to the query of one index, at the least:
+        one for each searched field (the core fields and the metadata and attribute values) and one
+        for each `.keyword` subfield. The larger of the two indexes' counts."""
+        counts = []
+        for index_type in ("asset", "file"):
+            fields = (FieldClassifier.get_searchable_core_fields(index_type)
+                      + FieldClassifier.flat_object_value_fields(index_type, wildcard=True))
+            counts.append(len(fields) + len(FieldClassifier.keyword_subfields(fields)))
+        return max(counts)
+
+    @staticmethod
+    def keyword_query_word_limit() -> int:
+        """The most distinct words a general keyword query searches for (#2206): as many as keep the
+        query of either index within KEYWORD_QUERY_CLAUSE_BUDGET. Both indexes get the same words."""
+        return max(1, FieldClassifier.KEYWORD_QUERY_CLAUSE_BUDGET // FieldClassifier.keyword_query_clauses_per_word())
+
     @staticmethod
     def escape_opensearch_query_string(query: str, preserve_wildcards: bool = False) -> str:
         """Escape special characters for OpenSearch query_string
@@ -613,10 +650,21 @@ class FieldClassifier:
         and attribute values, every `.keyword` subfield) holds a whole sentence as one term, so a phrase
         found no record by its metadata while each of its words alone did. A query with no word is `*`,
         any value, as the wrapped blank text was.
+
+        Only the first keyword_query_word_limit() distinct words are searched for, in the order
+        given (#2206): every word is a clause on every searched field, and OpenSearch refuses a query
+        of more than OPENSEARCH_MAX_CLAUSE_COUNT clauses. The words are alternatives, so a record that
+        holds any of the words kept is still found.
         """
         words = list(dict.fromkeys(query.split()))
         if not words:
             return "*"
+        limit = FieldClassifier.keyword_query_word_limit()
+        if len(words) > limit:
+            # counts only: the typed text stays out of the log
+            logger.warning(f"Keyword query has {len(words)} distinct words; searching for the first {limit} "
+                           f"to stay within the OpenSearch clause limit")
+            words = words[:limit]
         return " ".join(f"*{FieldClassifier.escape_opensearch_query_string(word)}*" for word in words)
 
     # query_string reads these words as operators wherever they stand; the escaping cannot make a word
@@ -1299,8 +1347,7 @@ class SimpleSearchQueryBuilder:
             })
             
             # 2. Search keyword fields for exact hyphenated matches
-            keyword_fields = [f"{field}.keyword" for field in searchable_fields 
-                             if field.startswith(("str_", "list_")) and not field.endswith(".keyword")]
+            keyword_fields = self.field_classifier.keyword_subfields(searchable_fields)
             
             if keyword_fields:
                 query_should_clauses.append({
@@ -1757,8 +1804,7 @@ class DualIndexQueryBuilder:
         
         # 2. Search keyword fields (for exact hyphenated matches)
         # Only add keyword variants for string and list fields that support .keyword subfield
-        keyword_fields = [f"{field}.keyword" for field in searchable_fields 
-                         if field.startswith(("str_", "list_")) and not field.endswith(".keyword")]
+        keyword_fields = self.field_classifier.keyword_subfields(searchable_fields)
         
         if keyword_fields:
             should_clauses.append({
