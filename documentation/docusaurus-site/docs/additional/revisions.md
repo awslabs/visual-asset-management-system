@@ -683,6 +683,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Unresolvable default bucket answers 400** — Running a workflow or creating or updating a pipeline template when the default asset bucket cannot be resolved answers `400` with the reason instead of `500`, and a trigger save says when it skipped the template check. (issue #1926)
 -   **Ignored template tags are reported** — The execute response warns when `templateTags` were sent for a pipeline that ran without a template. (issue #1151)
 -   **Unknown default template refused** — Creating or updating a workflow, and saving a trigger, refuse a default template ID its pipeline does not have, and deleting a template warns about the workflow steps that name it. A saved workflow or trigger whose default template was deleted earlier still saves, with a warning. (issue #1411)
+-   **Missing database message on asset create** — Creating an asset in a database that does not exist answers `VAMS General Error: Database does not exist`, with the prefix once instead of twice. (issue #2202)
 
 **Documentation:**
 
