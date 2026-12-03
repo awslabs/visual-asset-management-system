@@ -273,8 +273,12 @@ describeIfBundle("installPresignedStreamReads with the real Cesium build", () =>
         expect(image).toEqual({ fake: "image" });
         // The image element is given exactly the URL the hook obtained for b.png. Compare against
         // what the mock returned rather than a fresh `presigned()`: that reads the clock again, and
-        // the two readings straddling a second made X-Amz-Date differ (#2241).
-        expect(presignedUrls).toHaveLength(2);
+        // the two readings straddling a second made X-Amz-Date differ (#2241). The keys are pinned
+        // rather than the number of presign calls, so the element path is checked to presign b.png.
+        expect(mockDownloadAsset.mock.calls.map(([args]) => args.key)).toEqual([
+            "a1/tex/a.png",
+            "a1/tex/b.png",
+        ]);
         expect(created).toEqual([presignedUrls[1]]);
     });
 
