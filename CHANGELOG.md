@@ -366,6 +366,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
+-   **Infrastructure** The seeds of the default roles, constraints and system users no longer carry the synth time, so cdk diff shows no change for them and a deploy no longer overwrites them unless the shipped defaults change. ([#915](https://github.com/awslabs/visual-asset-management-system/issues/915))
 -   **Infrastructure** Configuration validation refuses an ALB certificate ARN that still holds template placeholders or is not an ACM certificate in the deployment's partition and Region. ([#1932](https://github.com/awslabs/visual-asset-management-system/issues/1932))
 -   **Infrastructure** With pre-created VAMS stack roles, deploy-time custom resources no longer attach IAM policies to a role; their permissions appear in the IAM policy report. ([#2180](https://github.com/awslabs/visual-asset-management-system/issues/2180))
 -   **Pipelines** Step Functions state machine logs no longer include execution data (state input and output), so workflow task tokens are not written to CloudWatch Logs; the v2.6 to v2.7 migration's `workflowStateMachineLogging` step updates workflows saved by 2.6. ([#345](https://github.com/awslabs/visual-asset-management-system/issues/345))

@@ -14,7 +14,10 @@ import {
 import { DynamoDbAuthDefaultsAdminConstructStack } from "./constructs/dynamodb-authdefaults-admin-construct";
 import { DynamoDbAuthDefaultsROConstructStack } from "./constructs/dynamodb-authdefaults-ro-construct";
 import { kmsKeyPolicyStatementGenerator } from "../../helper/security";
-import { SEED_CUSTOM_RESOURCE_SERVICE_TIMEOUT } from "../../helper/seedCustomResource";
+import {
+    SEED_CUSTOM_RESOURCE_SERVICE_TIMEOUT,
+    AUTH_DEFAULTS_SEED_TIMESTAMP,
+} from "../../helper/seedCustomResource";
 import { Stack, NestedStack } from "aws-cdk-lib";
 import { Construct } from "constructs";
 import * as cdk from "aws-cdk-lib";
@@ -197,7 +200,7 @@ export class AuthBuilderNestedStack extends NestedStack {
                         S: "VAMS_SYSTEM@DO.NOT.REPLY.com",
                     },
                     createdOn: {
-                        S: new Date().toISOString(),
+                        S: AUTH_DEFAULTS_SEED_TIMESTAMP,
                     },
                 },
                 //ConditionExpression: "attribute_not_exists(userId)",
@@ -232,7 +235,7 @@ export class AuthBuilderNestedStack extends NestedStack {
                         S: props.config.app.adminEmailAddress,
                     },
                     createdOn: {
-                        S: new Date().toISOString(),
+                        S: AUTH_DEFAULTS_SEED_TIMESTAMP,
                     },
                 },
                 //ConditionExpression: "attribute_not_exists(userId)",
