@@ -4,13 +4,11 @@
  */
 
 /**
- * Create New Version names a file whose key has an empty segment after the asset's location by its own path
- * (#2285).
+ * Create New Version names a file whose key has an empty segment after the asset's location by its own path.
  *
  * In an asset stored at "A1/", "A1/x.glb" has the path "/x.glb" and "A1//x.glb" the path "//x.glb". The API
  * reads a version entry's relativeKey with exactly one leading "/" dropped, so the modal sends "x.glb" for
- * "/x.glb" and "//x.glb" for "//x.glb". It sent "/x.glb" for "//x.glb", which names "A1/x.glb": the API
- * skipped the file, or refused the request with both files as duplicate keys.
+ * "/x.glb" and "//x.glb" for "//x.glb". "/x.glb" in its place would name "A1/x.glb", the other file.
  */
 
 import React from "react";

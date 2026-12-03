@@ -16,7 +16,7 @@ describe("normalizePath", () => {
         expect(normalizePath(path)).toBe(expected);
     });
 
-    it("keeps //x.glb, the path of the key with an empty segment after the location (#2285)", () => {
+    it("keeps //x.glb, the path of the key with an empty segment after the location", () => {
         expect(normalizePath("//x.glb")).toBe("//x.glb");
         expect(normalizePath("/x.glb")).not.toBe(normalizePath("//x.glb"));
     });
