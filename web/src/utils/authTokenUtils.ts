@@ -128,9 +128,7 @@ export function getExternalUserIdClaim(): string | null {
  *
  * Keep this in step with resolve_user_id in backend/backend/common/auth/authorizerCore.py, which
  * applies the same rule in the API authorizer: the login profile request is keyed on this value
- * and is refused unless it is the user id the authorizer resolved. String claims give the same
- * result on both sides; for a non-string value the authorizer takes the first truthy claim of the
- * chain and this function the first non-empty string.
+ * and is refused unless it is the user id the authorizer resolved.
  */
 export function resolveExternalUserId(
     claims: Record<string, unknown>,

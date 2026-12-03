@@ -989,21 +989,21 @@ def resolve_user_id(claims: Dict[str, Any]) -> Optional[str]:
     """The VAMS user id for verified claims: roles, the authorizer context, audit and the MFA hook.
 
     External mode with JWT_USER_ID_CLAIM set uses that claim only. Otherwise (Cognito mode, or the
-    setting not provided) the first of cognito:username, username, sub.
+    setting not provided) the first of cognito:username, username, sub that is a non-empty string;
+    a claim of any other type is skipped. A whitespace-only string is taken, and the callers' blank
+    check refuses it.
 
     Keep this in step with resolveExternalUserId in web/src/utils/authTokenUtils.ts, which applies
     the same rule to the access token in the browser: the web application's user id must be the one
-    this function returns, or its login profile request is refused. String claims give the same
-    result on both sides; for a non-string value this chain takes the first truthy claim and the web
-    application the first non-empty string.
+    this function returns, or its login profile request is refused.
     """
     if AUTH_MODE == 'external' and JWT_USER_ID_CLAIM:
         return _external_user_id_claim_value(claims)
-    return (
-        claims.get('cognito:username')
-        or claims.get('username')
-        or claims.get('sub')
-    )
+    for claim in ('cognito:username', 'username', 'sub'):
+        value = claims.get(claim)
+        if isinstance(value, str) and value != '':
+            return value
+    return None
 
 def external_user_id_claim_configured() -> bool:
     """Whether lambdaAuthorizorJWTUserIdClaim is in force: external mode with the claim set."""
