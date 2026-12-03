@@ -25,7 +25,9 @@ from common.s3PathPatterns import (
 from common.apiRoutes import API_ASSET_EXPORT
 from common.dynamoDbMetadataKeys import HIDDEN_FIELD_PREFIX
 from common.dynamodb import query_all_items, batch_get_items
-from common.assetLocations import contains, is_folder_location, normalize_base_prefix, relative_path_in
+from common.assetLocations import (
+    contains, is_folder_location, normalize_base_prefix, normalize_location, relative_path_in,
+)
 from common.s3 import validateUnallowedFileExtensionAndContentType
 from common.validators import validate
 from common.s3 import region_routing_s3_client, bucket_region_fields, presigned_get_object_params
@@ -900,9 +902,10 @@ def list_s3_files(bucket: str, prefix: str, max_objects: Optional[int] = None,
     files = []
 
     try:
-        # The listing prefix is the location key itself; a single-file location also matches keys
-        # that only share its characters, so each listed key is kept only when the location holds it
-        location = prefix
+        # The listing prefix is the location key without a stored leading '/', the keys uploads write and the
+        # file routes act on (#2240); a single-file location also matches keys that only share its
+        # characters, so each listed key is kept only when the location holds it
+        location = prefix = normalize_location(prefix)
         single_file = not is_folder_location(location)
 
         list_kwargs = {'Bucket': bucket, 'Prefix': prefix, 'MaxKeys': S3_LISTING_PAGE_SIZE}
@@ -1481,7 +1484,8 @@ def process_asset_batch(
                             'value': None if value is None else str(value)
                         }
 
-            asset_location_key = asset.get('assetLocation', {}).get('Key', '')
+            # Without a stored leading '/', as the listing reads it, so each preview maps to its path (#2240)
+            asset_location_key = normalize_location(asset.get('assetLocation', {}).get('Key', ''))
 
             # Download URLs are issued only for a distributable asset, the same check the
             # dedicated download routes make before signing anything.

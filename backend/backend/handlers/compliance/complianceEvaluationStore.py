@@ -81,7 +81,7 @@ from common.compliance import listing
 from common.compliance.auditRecord import build_audit_item
 from common.dynamodb import query_all_items, to_update_expr
 from common.resourceNames import ResourceKeys, get_table_name
-from common.assetLocations import contains, object_key_for_path, relative_path_in
+from common.assetLocations import contains, normalize_location, object_key_for_path, relative_path_in
 from common.s3 import (
     bucket_region_fields,
     list_all_object_versions,
@@ -738,7 +738,8 @@ def list_file_keys_under(bucket: str, prefix: str) -> List[str]:
     folder markers dropped, sorted. An archived file's current version is a delete marker, so it is
     not listed."""
     keys = set()
-    for entry in list_all_objects(bucket, prefix, client=s3_client):
+    # Under the location without a stored leading '/', the keys uploads write and the file routes act on (#2240)
+    for entry in list_all_objects(bucket, normalize_location(prefix), client=s3_client):
         key = entry.get("Key", "")
         if not key or key.endswith("/") or not contains(prefix, key):
             continue
@@ -801,7 +802,8 @@ def get_current_files(database_id: str, asset_id: str,
         return None
     bucket, prefix = location
     try:
-        listing = list_all_object_versions(bucket, prefix, client=s3_client)
+        # Under the location without a stored leading '/', the keys uploads write and the file routes act on (#2240)
+        listing = list_all_object_versions(bucket, normalize_location(prefix), client=s3_client)
     except Exception as e:
         logger.exception(f"Could not list the file versions of asset {database_id}:{asset_id}: {e}")
         return None
