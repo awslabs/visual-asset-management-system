@@ -189,7 +189,7 @@ paths:
                             schema:
                                 $ref: "#/components/schemas/createAssetResponse"
                 "400":
-                    description: Invalid parameters or validation error, including a bucketExistingKey inside a folder VAMS reserves for system use (a message that contains "The specified bucketExistingKey is inside a folder VAMS reserves for system use. Choose another location."), a bucketExistingKey that names a file (a message that contains "The specified bucketExistingKey names a file. It must name a folder (a key ending in /) that holds the asset's files."), a bucketExistingKey outside the database's own folder on a {databaseId}/{assetId} registration (a message that contains "The specified bucketExistingKey must name a folder inside this database's own folder (the folder named after the database ID) in the database default S3 bucket location.") and an assetId equal to the name of such a folder (a message that contains "The specified assetId is the name of a folder VAMS reserves for system use. Choose another asset ID.").
+                    description: Invalid parameters or validation error, including a bucketExistingKey inside a folder VAMS reserves for system use (a message that contains "The specified bucketExistingKey is inside a folder VAMS reserves for system use. Choose another location."), a bucketExistingKey that names a file (a message that contains "The specified bucketExistingKey names a file. It must name a folder (a key ending in /) that holds the asset's files."), a bucketExistingKey outside the database's own folder on a {databaseId}/{assetId} registration (a message that contains "The specified bucketExistingKey must name a folder inside this database's own folder (the folder named after the database ID) in the database default S3 bucket location."), an assetId equal to the name of such a folder (a message that contains "The specified assetId is the name of a folder VAMS reserves for system use. Choose another asset ID.") and an assetId with two dots in a row (a message that contains "Asset identifier cannot contain two dots in a row ('..')").
                     content:
                         application/json:
                             schema:
@@ -2031,7 +2031,7 @@ paths:
     /database/{databaseId}/assets/{assetId}/download:
         post:
             summary: "Generate presigned url(s) for downloading the given or latest version of an asset"
-            description: "Generate presigned url(s) for downloading the given or latest version of an asset. Provide an optional key to specify a single file within the asset, or keys to generate URLs for multiple files of the same asset in one request (max 1500 keys per request; assetFile only; key and keys are mutually exclusive). Each keys entry is either a relative-path string (latest version) or an object {key, versionId} pinning that file to a specific S3 version; per-file versionIds are mutually exclusive with a request-level assetVersionId/assetVersionIdAlias. Version resolution per file: assetVersionId/assetVersionIdAlias pins ALL files to that asset version snapshot; otherwise a per-file versionId (or the single versionId for a single key) selects that S3 version; with no version specified the latest file version is returned. Only one of versionId, assetVersionId, or assetVersionIdAlias can be specified; versionId cannot be combined with keys (put versions on individual keys instead). Version parameters are not allowed for assetPreview downloads. Bulk requests skip file paths that do not exist or are not downloadable (reported per file with success=false and a warning in the message) and fail only when no URL can be generated. Every assetFile URL downloads its file as an attachment (Content-Disposition attachment), so opening it saves the file whatever content type or download name the file was stored with. A file URL names the file by the last segment of its key, with filename and an RFC 8187 filename*, always sent together. A folder URL carries attachment alone, as does a file whose named header would exceed 640 characters once percent-encoded in the URL (every name of up to 255 ASCII letters, digits and -._~ is named; a name in three-byte characters, such as Chinese, up to about 35 characters); the browser then names the file from the URL path, which ends in the same name. The assetPreview URL is served inline."
+            description: "Generate presigned url(s) for downloading the given or latest version of an asset. Provide an optional key to specify a single file within the asset, or keys to generate URLs for multiple files of the same asset in one request (max 1500 keys per request; assetFile only; key and keys are mutually exclusive). Each keys entry is either a relative-path string (latest version) or an object {key, versionId} pinning that file to a specific S3 version; per-file versionIds are mutually exclusive with a request-level assetVersionId/assetVersionIdAlias. Version resolution per file: assetVersionId/assetVersionIdAlias pins ALL files to that asset version snapshot; otherwise a per-file versionId (or the single versionId for a single key) selects that S3 version; with no version specified the latest file version is returned. Only one of versionId, assetVersionId, or assetVersionIdAlias can be specified; versionId cannot be combined with keys (put versions on individual keys instead). Version parameters are not allowed for assetPreview downloads. An assetPreview download signs the preview the asset record stores, so a key sent with it is ignored. A key or keys entry that contains two dots in a row ('..') anywhere is refused; name a file of an asset whose id contains '..' by its path in the asset (leading '/'). Bulk requests skip file paths that do not exist or are not downloadable (reported per file with success=false and a warning in the message) and fail only when no URL can be generated. Every assetFile URL downloads its file as an attachment (Content-Disposition attachment), so opening it saves the file whatever content type or download name the file was stored with. A file URL names the file by the last segment of its key, with filename and an RFC 8187 filename*, always sent together. A folder URL carries attachment alone, as does a file whose named header would exceed 640 characters once percent-encoded in the URL (every name of up to 255 ASCII letters, digits and -._~ is named; a name in three-byte characters, such as Chinese, up to about 35 characters); the browser then names the file from the URL path, which ends in the same name. The assetPreview URL is served inline."
             requestBody:
                 required: true
                 content:
@@ -2044,7 +2044,7 @@ paths:
                                 downloadType:
                                     type: string
                                     enum: [assetFile, assetPreview]
-                                    description: "assetFile signs URLs for the asset's files; assetPreview signs a URL for the asset's preview image (its previewLocation)."
+                                    description: "assetFile signs URLs for the asset's files; assetPreview signs a URL for the asset's preview image (its previewLocation) and ignores key."
                                 key:
                                     $ref: "#/components/schemas/asset_path_pattern_regex"
                                 keys:
@@ -2126,6 +2126,7 @@ paths:
                         - Only one of key or keys can be specified; keys not allowed for assetPreview; versionId cannot be combined with keys.
                         - keys exceeds the maximum of 1500 entries.
                         - Version parameters are not allowed for assetPreview downloads.
+                        - A key or keys entry contains '..'.
                         - No download URLs could be generated for the requested files (bulk request where every path was invalid).
                         - Ambiguous alias: multiple versions share this alias.
                         - Asset version or file not found (also when no asset version carries the specified alias).
@@ -4348,7 +4349,7 @@ paths:
                             schema:
                                 $ref: "#/components/schemas/assetOperationResponse"
                 "400":
-                    description: Invalid parameters.
+                    description: Invalid parameters, or the asset's stored location is not valid (a message that contains "The asset's storage location is not valid, so its files cannot be changed. Nothing was changed."); nothing is archived.
                     content:
                         application/json:
                             schema:
@@ -4398,7 +4399,7 @@ paths:
                             schema:
                                 $ref: "#/components/schemas/assetOperationResponse"
                 "400":
-                    description: Invalid parameters, or Amazon S3 did not delete every object version of the asset, or the asset's zip downloads could not all be removed. The asset keeps its records and remaining files, so the delete can be retried; the files that were deleted lose their records. Also returned, with nothing deleted, while the asset's v2.6 to v2.7 upgrade move (assetLocationFileToFolder) is still pending.
+                    description: Invalid parameters, or Amazon S3 did not delete every object version of the asset, or the asset's zip downloads could not all be removed. The asset keeps its records and remaining files, so the delete can be retried; the files that were deleted lose their records. Also returned, with nothing deleted, while the asset's v2.6 to v2.7 upgrade move (assetLocationFileToFolder) is still pending, and when the asset's stored location is not valid (a message that contains "The asset's storage location is not valid, so its files cannot be changed. Nothing was changed.").
                     content:
                         application/json:
                             schema:
@@ -4497,7 +4498,7 @@ paths:
                                     - operation
                                     - timestamp
                 "400":
-                    description: Invalid parameters, asset not found, asset not archived, confirmation not provided, or the asset's database has been deleted.
+                    description: Invalid parameters, asset not found, asset not archived, confirmation not provided, the asset's database has been deleted, or unarchiveFiles is true and the asset's stored location is not valid (a message that contains "The asset's storage location is not valid, so its files cannot be changed. Nothing was changed."); nothing is restored.
                     content:
                         application/json:
                             schema:
@@ -13357,7 +13358,7 @@ components:
                     description: "Whether the asset can be downloaded."
                 assetId:
                     $ref: '#/components/schemas/asset_id_regex'
-                    description: "Explicit asset identifier (2-255 characters). ASCII characters only, and cannot contain forward slashes. Auto-generated when omitted. The ASCII rule, and the rule that the last character is a letter, digit, underscore, comma, apostrophe or hyphen, apply where a caller names a new asset; an identifier already stored stays valid on every other operation. An identifier equal to a folder name VAMS reserves for system use (pipeline, pipelines, preview, previews, temp-upload, temp-uploads, workspace, workspaces, vams.preparedDownloads) is refused with 400."
+                    description: "Explicit asset identifier (2-255 characters). ASCII characters only, and cannot contain forward slashes. Auto-generated when omitted. The ASCII rule, the rule that the last character is a letter, digit, underscore, comma, apostrophe or hyphen, and the rule that the identifier holds no two dots in a row (..), apply where a caller names a new asset; an identifier already stored stays valid on every other operation. An identifier equal to a folder name VAMS reserves for system use (pipeline, pipelines, preview, previews, temp-upload, temp-uploads, workspace, workspaces, vams.preparedDownloads) is refused with 400."
                 tags:
                     type: array
                     items:
@@ -16523,7 +16524,7 @@ components:
                     pattern: "^[-_a-zA-Z0-9]{3,63}$"
                 assetId:
                     type: string
-                    description: "Asset identifier, ASCII characters only. Every file relativeKey must begin with '{assetId}/'; the rest is the file's path in the asset, stored in the asset's folder whatever the bucket registration's prefix and layout. When the asset already exists the identifier must match it exactly; a new asset's identifier must end with a letter, digit, underscore, comma, apostrophe or hyphen."
+                    description: "Asset identifier, ASCII characters only. Every file relativeKey must begin with '{assetId}/'; the rest is the file's path in the asset, stored in the asset's folder whatever the bucket registration's prefix and layout. When the asset already exists the identifier must match it exactly; a new asset's identifier must end with a letter, digit, underscore, comma, apostrophe or hyphen, and holds no two dots in a row (..)."
                     minLength: 2
                     maxLength: 255
                 assetName:
