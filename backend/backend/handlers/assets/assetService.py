@@ -703,6 +703,20 @@ def archive_multi_assetFiles(location, bucket, database_id=None, asset_id=None, 
         with ThreadPoolExecutor(max_workers=min(MAX_PARALLEL_S3_WORKERS, len(to_record))) as executor:
             list(executor.map(_record_marker, to_record))
 
+def preview_is_archived(key, bucket):
+    """Whether the current version of exactly ``key`` is a delete marker, so the preview is already archived.
+
+    A failed read answers False, so the archive goes on as it does for a preview that is not archived.
+    """
+    try:
+        versions_response = list_all_object_versions(bucket, key, client=s3)
+    except Exception as e:
+        logger.warning(f"Could not read the versions of preview {key}: {e}")
+        return False
+    return any(marker.get('IsLatest') and marker.get('Key') == key
+               for marker in versions_response.get('DeleteMarkers', []))
+
+
 def archive_file_preview(location, bucket):
     """Archive a single file
     
@@ -728,6 +742,13 @@ def archive_file_preview(location, bucket):
     
     # Get bucket from location or use default
     logger.info(f"Archiving item: {bucket}:{key}")
+
+    # A preview that is already archived gets no second delete marker: unarchive_file_preview removes only
+    # the marker that is the current version, so a stacked one would keep the preview archived (as
+    # archive_multi_assetFiles lists current objects only, so an archived file gets no second marker)
+    if preview_is_archived(key, bucket):
+        logger.info(f"Preview already archived, no new delete marker: {bucket}:{key}")
+        return
 
     try:
         response = mark_file_as_archived(key, bucket)
