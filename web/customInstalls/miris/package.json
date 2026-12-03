@@ -8,9 +8,9 @@
         "build": "webpack --mode production"
     },
     "dependencies": {
-        "@miris-inc/components": "0.0.8-5ac04cf",
-        "@miris-inc/core": "0.0.8-5ac04cf",
-        "@miris-inc/three": "0.0.8-5ac04cf",
+        "@miris-inc/components": "0.0.8-7ebe332",
+        "@miris-inc/core": "0.0.8-7ebe332",
+        "@miris-inc/three": "0.0.8-7ebe332",
         "three": "0.185.1"
     },
     "devDependencies": {

@@ -121,9 +121,9 @@ This software includes third party software subject to the following copyrights:
 | :------------------------- | :------------------------------------------------------------------- | :-------------------- |
 | @babylonjs/core            | [9.33.1](https://www.npmjs.com/package/@babylonjs/core)              | Apache-2.0            |
 | @babylonjs/loaders         | [9.33.1](https://www.npmjs.com/package/@babylonjs/loaders)           | Apache-2.0            |
-| @miris-inc/components      | [0.0.8-5ac04cf](https://www.npmjs.com/package/@miris-inc/components) | Apache-2.0            |
-| @miris-inc/core            | [0.0.8-5ac04cf](https://www.npmjs.com/package/@miris-inc/core)       | Apache-2.0            |
-| @miris-inc/three           | [0.0.8-5ac04cf](https://www.npmjs.com/package/@miris-inc/three)      | Apache-2.0            |
+| @miris-inc/components      | [0.0.8-7ebe332](https://www.npmjs.com/package/@miris-inc/components) | Apache-2.0            |
+| @miris-inc/core            | [0.0.8-7ebe332](https://www.npmjs.com/package/@miris-inc/core)       | Apache-2.0            |
+| @miris-inc/three           | [0.0.8-7ebe332](https://www.npmjs.com/package/@miris-inc/three)      | Apache-2.0            |
 | @needle-tools/engine       | [aab170a](https://github.com/needle-tools/usd-viewer)                | Apache-2.0 (Modified) |
 | @thatopen/components       | [3.6.0](https://github.com/ThatOpen/engine_components)               | MIT                   |
 | @thatopen/components-front | [3.6.0](https://github.com/ThatOpen/engine_components)               | MIT                   |
