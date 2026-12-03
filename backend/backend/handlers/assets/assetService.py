@@ -45,6 +45,7 @@ from common.assetLocationConversion import (
     MOVE_PENDING_REFUSAL, MovedVersionsDeleteIncomplete, delete_moved_source_versions, is_pending_move,
 )
 from common.fileAttribution import nested_locations_of_asset
+from common import zipDownloads as zd
 from common.assetHistory import (
     CHANGE_SOURCE_EDIT,
     CHANGE_SOURCE_ARCHIVE,
@@ -134,6 +135,7 @@ try:
     except Exception:
         asset_file_version_history_table_name = None
     subscription_table_name = get_table_name(ResourceKeys.SUBSCRIPTIONS_STORAGE_TABLE)
+    zip_download_requests_table_name = get_table_name(ResourceKeys.ZIP_DOWNLOAD_REQUESTS_STORAGE_TABLE)
     send_email_function_name = os.environ["SEND_EMAIL_FUNCTION_NAME"]
     
 except Exception as e:
@@ -155,6 +157,7 @@ asset_versions_files_table = dynamodb.Table(asset_versions_files_table_name) if 
 asset_file_metadata_versions_table = dynamodb.Table(asset_file_metadata_versions_table_name) if asset_file_metadata_versions_table_name else None
 subscription_table = dynamodb.Table(subscription_table_name) if subscription_table_name else None
 asset_file_version_history_table = dynamodb.Table(asset_file_version_history_table_name) if asset_file_version_history_table_name else None
+zip_download_requests_table = dynamodb.Table(zip_download_requests_table_name)
 
 
 class AuthorizationDenied(Exception):
@@ -1870,6 +1873,29 @@ def _delete_asset_objects_for_permanent_deletion(asset, bucket_name, database_id
     raise VAMSGeneralErrorResponse(ASSET_DELETE_INCOMPLETE_MESSAGE)
 
 
+# The answer to a permanent delete that could not remove every zip download of the asset. Generic.
+ASSET_ZIP_DOWNLOADS_DELETE_INCOMPLETE_MESSAGE = (
+    "Error permanently deleting asset: the asset's zip downloads could not all be removed. The asset was "
+    "kept; try again.")
+
+
+def _delete_zip_downloads_for_permanent_deletion(database_id, asset_id, deleted_items):
+    """Remove every user's zip download jobs of the asset: their rows, open archive uploads and every
+    object version under the asset's prepared-downloads prefix (common.zipDownloads.delete_asset_downloads,
+    which also stops a job still running and starts its delayed sweep).
+
+    Runs after the asset's own objects and before any record of the asset is removed, so a cleanup that
+    leaves something behind keeps the asset and a retry of the delete finishes it."""
+    try:
+        removed = zd.delete_asset_downloads(zip_download_requests_table, s3, s3_assetAuxiliary_bucket,
+                                            database_id, asset_id, logger)
+    except zd.AssetDownloadsDeleteIncomplete as incomplete:
+        logger.error(f"Permanent delete of asset {asset_id} stopped with the asset kept: {incomplete}")
+        raise VAMSGeneralErrorResponse(ASSET_ZIP_DOWNLOADS_DELETE_INCOMPLETE_MESSAGE)
+    deleted_items["dynamodb_tables"].append(f"{zip_download_requests_table_name} (zip download jobs)")
+    logger.info(f"Removed the zip downloads of asset {asset_id}: {removed}")
+
+
 def delete_asset_permanent(databaseId, assetId, request_model, claims_and_roles):
     """Permanently delete an asset from all systems
     
@@ -1930,6 +1956,9 @@ def delete_asset_permanent(databaseId, assetId, request_model, claims_and_roles)
         # 1. Delete all S3 objects (assets files and preview) before any record, so a delete S3
         #    refuses keeps the asset for a retry
         _delete_asset_objects_for_permanent_deletion(asset, bucket_name, original_db_id, assetId, deleted_items)
+
+        # Every user's zip download jobs of the asset, also before any record
+        _delete_zip_downloads_for_permanent_deletion(original_db_id, assetId, deleted_items)
 
         # Delete SNS topic if it exists
         if 'snsTopic' in asset and asset['snsTopic']:

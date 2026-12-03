@@ -52,7 +52,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Callable, Optional, Tuple
 
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 
 from common.s3MetadataKeys import VAMS_COPY_UPLOAD_TOKEN_METADATA_KEY, is_own_upload_object
 from common.s3PathPatterns import AUXILIARY_PREPARED_DOWNLOADS_PREFIX
@@ -687,7 +687,8 @@ def to_shared_job_item(row: dict, *, is_own: bool, can_download: bool, can_remov
 # ---------------------------------------------------------------------------
 
 def _require_job_prefix(prefix: str) -> None:
-    """Every cleanup is confined to one job's prefix: never the bare prepared-downloads root."""
+    """Every cleanup of a job is confined to its prefix: never the bare prepared-downloads root. Only
+    the permanent delete of an asset cleans more, one asset's prefix (_require_asset_prefix)."""
     if not isinstance(prefix, str) or not prefix.startswith(PREPARED_DOWNLOADS_PREFIX) \
             or not prefix.endswith("/") or prefix.count("/") != 5 or "//" in prefix:
         raise ValueError("cleanup is limited to one zip download's prefix")
@@ -788,6 +789,168 @@ def delete_prefix(s3_client, bucket: str, prefix: str) -> int:
         kwargs["KeyMarker"] = response.get("NextKeyMarker", "")
         kwargs["VersionIdMarker"] = response.get("NextVersionIdMarker", "")
     return deleted
+
+
+# ---------------------------------------------------------------------------
+# Permanent delete of an asset: every user's jobs of the asset
+# ---------------------------------------------------------------------------
+
+# The job table's index of every user's jobs for one asset: PK assetKey (asset_key), SK requestId,
+# every attribute projected (infra storageBuilder-nestedStack.ts ZIP_DOWNLOAD_ASSET_INDEX).
+ASSET_INDEX = "AssetIndex"
+
+
+class AssetDownloadsDeleteIncomplete(Exception):
+    """The permanent delete of an asset could not remove every zip download job, upload or object of the
+    asset. What could be removed was; a retry of the delete removes the rest."""
+
+
+def asset_downloads_prefix(database_id: str, asset_id: str) -> str:
+    """Every prepared-download object of one asset, of every user and job."""
+    return f"{PREPARED_DOWNLOADS_PREFIX}{database_id}/{asset_id}/"
+
+
+def _require_asset_prefix(prefix: str) -> None:
+    """The permanent delete's cleanup is confined to one asset's prefix: never the bare prepared-downloads
+    root or a whole database."""
+    if not isinstance(prefix, str) or not prefix.startswith(PREPARED_DOWNLOADS_PREFIX) \
+            or not prefix.endswith("/") or prefix.count("/") != 3 or "//" in prefix:
+        raise ValueError("cleanup is limited to one asset's zip downloads")
+
+
+# What an AWS call of the permanent delete's cleanup can raise: an answer (ClientError), or no answer
+# after the SDK's own retries (BotoCoreError: an endpoint connection error, a read timeout).
+_AWS_CALL_ERRORS = (ClientError, BotoCoreError)
+
+
+def _missing_bucket(error: Exception) -> bool:
+    """A bucket that does not exist holds nothing to delete."""
+    return isinstance(error, ClientError) and error.response.get("Error", {}).get("Code") == "NoSuchBucket"
+
+
+def _asset_job_rows(table, database_id: str, asset_id: str) -> list:
+    """Every user's job rows of one asset, from the asset index, every page."""
+    from boto3.dynamodb.conditions import Key
+
+    kwargs = {"IndexName": ASSET_INDEX,
+              "KeyConditionExpression": Key("assetKey").eq(asset_key(database_id, asset_id))}
+    rows = []
+    while True:
+        response = table.query(**kwargs)
+        rows.extend(r for r in response.get("Items", []) or []
+                    if r.get("databaseId") == database_id and r.get("assetId") == asset_id
+                    and r.get("userId") and r.get("requestId"))
+        if "LastEvaluatedKey" not in response:
+            return rows
+        kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
+
+
+def _abort_asset_uploads(s3_client, bucket: str, prefix: str, logger=None) -> Tuple[int, bool]:
+    """Abort every incomplete multipart upload under one asset's prefix until it is gone
+    (abort_until_gone). Returns (count aborted, whether every listing and abort succeeded)."""
+    aborted, complete = 0, True
+    try:
+        for page in s3_client.get_paginator("list_multipart_uploads").paginate(Bucket=bucket, Prefix=prefix):
+            for upload in page.get("Uploads", []) or []:
+                key = upload.get("Key", "")
+                if not key.startswith(prefix):
+                    continue
+                try:
+                    if not abort_until_gone(s3_client, bucket, key, upload.get("UploadId")) and logger:
+                        logger.warning("A multipart upload of a deleted asset's zip download is still listed "
+                                       f"after {ABORT_SWEEP_ATTEMPTS} aborts; its delayed sweep aborts it again")
+                    aborted += 1
+                except _AWS_CALL_ERRORS as e:
+                    complete = False
+                    if logger:
+                        logger.warning(f"Could not abort a multipart upload of a deleted asset's zip download: {e}")
+    except _AWS_CALL_ERRORS as e:
+        if not _missing_bucket(e):
+            complete = False
+            if logger:
+                logger.warning(f"Could not list the multipart uploads of a deleted asset's zip downloads: {e}")
+    return aborted, complete
+
+
+def _delete_asset_versions(s3_client, bucket: str, prefix: str, logger=None) -> Tuple[int, bool]:
+    """Delete every object version and delete marker under one asset's prefix. Returns (count deleted,
+    whether S3 deleted every one)."""
+    deleted, complete = 0, True
+    try:
+        for page in s3_client.get_paginator("list_object_versions").paginate(Bucket=bucket, Prefix=prefix):
+            targets = [{"Key": v["Key"], "VersionId": v["VersionId"]}
+                       for v in (page.get("Versions", []) or []) + (page.get("DeleteMarkers", []) or [])
+                       if v.get("Key", "").startswith(prefix)]
+            for start in range(0, len(targets), 1000):
+                batch = targets[start:start + 1000]
+                errors = s3_client.delete_objects(Bucket=bucket, Delete={"Objects": batch, "Quiet": True}
+                                                  ).get("Errors", []) or []
+                deleted += len(batch) - len(errors)
+                if errors:
+                    complete = False
+                    if logger:
+                        logger.warning(f"Amazon S3 kept {len(errors)} object version(s) of a deleted asset's "
+                                       f"zip downloads ({errors[0].get('Code')})")
+    except _AWS_CALL_ERRORS as e:
+        if not _missing_bucket(e):
+            complete = False
+            if logger:
+                logger.warning(f"Could not delete the objects of a deleted asset's zip downloads: {e}")
+    return deleted, complete
+
+
+def delete_asset_downloads(table, s3_client, bucket: str, database_id: str, asset_id: str,
+                           logger=None) -> dict:
+    """Remove every zip download job of one asset, every user's, for the asset's permanent delete:
+    the job rows, the open archive uploads and every object version under the asset's prefix. Returns
+    ``{"jobs", "uploads", "objects"}``, the counts removed.
+
+    The rows come from the asset index (one bounded query, paged), and each row is deleted before any
+    object. Deleting the row is what stops a job still running: the zipArchive container reads the row
+    before every part it uploads and stops once it is gone, and its writes condition on the row existing,
+    so it records nothing and deletes an archive whose Complete it had in flight. An archive that lands
+    before the listing below is deleted by it. Every object under the prefix goes, whether or not a row
+    names it. Each job that had not SUCCEEDED gets its delayed sweep from a consistent read taken before
+    its row went (its archive key and recorded upload ids), as every stopper of a job does. The sweeps of
+    the rows removed start whatever the steps after them raise: a retry finds no row to start them from.
+
+    Raises AssetDownloadsDeleteIncomplete when the index cannot be read (nothing is removed then), or
+    when a row, an upload or an object could not be removed (the rest is removed): a retry finishes it.
+    Raises ValueError, before any call, when the ids do not name one asset's prefix."""
+    prefix = asset_downloads_prefix(database_id, asset_id)
+    _require_asset_prefix(prefix)
+    try:
+        rows = _asset_job_rows(table, database_id, asset_id)
+    except _AWS_CALL_ERRORS as e:
+        raise AssetDownloadsDeleteIncomplete("the zip download jobs of the asset could not be read") from e
+
+    removed, rows_complete, unfinished = 0, True, []
+    try:
+        for row in rows:
+            key = row_key(row["userId"], row["requestId"])
+            try:
+                snapshot = row
+                if row.get("status") != STATUS_SUCCEEDED:
+                    snapshot = table.get_item(Key=key, ConsistentRead=True).get("Item") or row
+                table.delete_item(Key=key)
+            except _AWS_CALL_ERRORS as e:
+                rows_complete = False
+                if logger:
+                    logger.warning(f"Could not delete a zip download job of a deleted asset: {e}")
+                continue
+            removed += 1
+            if snapshot.get("status") != STATUS_SUCCEEDED:
+                unfinished.append(snapshot)
+
+        aborted, uploads_complete = _abort_asset_uploads(s3_client, bucket, prefix, logger)
+        deleted, objects_complete = _delete_asset_versions(s3_client, bucket, prefix, logger)
+    finally:
+        for snapshot in unfinished:
+            schedule_delayed_sweep(snapshot, logger)
+
+    if not (rows_complete and uploads_complete and objects_complete):
+        raise AssetDownloadsDeleteIncomplete("the zip downloads of the asset could not all be removed")
+    return {"jobs": removed, "uploads": aborted, "objects": deleted}
 
 
 def working_object_keys(row: dict) -> Tuple[str, str]:
