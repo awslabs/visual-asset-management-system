@@ -775,6 +775,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Load-independent regex timing test** — The backend test that bounds the cost of the most expensive accepted constraint regex measures CPU time instead of wall-clock time, so it no longer fails intermittently on a busy machine. Only the test harness changes. (issue #1322)
 -   **Backend test subsets with the metadata tests** — A test run that collects the metadata tests before another test imports the audit logging module, such as `tests/handlers/metadata` with `tests/common/test_logMasking.py`, no longer fails at collection. Only the test harness changes. (issue #2169)
 -   **Clock-independent Cesium presigned-read test** — The web test of image reads through presigned URLs compares the URL the image element receives with the one the mocked download returned, so it no longer fails when the clock crosses a second between two readings. Only the test harness changes. (issue #2241)
+-   **Load-independent process-output parallelism tests** — The backend tests that show the output step's S3 checks and staged-version deletes run in parallel use a barrier the calls must reach together instead of a wall-clock limit, so they no longer fail intermittently on a busy machine. Only the test harness changes. (issue #2242)
 
 **Known issues:**
 
