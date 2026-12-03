@@ -1188,7 +1188,8 @@ def delete_s3_prefix_all_versions(bucket: str, prefix: str, location: Optional[s
     
     Args:
         bucket: The S3 bucket
-        prefix: The S3 key prefix
+        prefix: The S3 key prefix. When it names the whole ``location`` (no ``folder``), the location's own
+            prefixes are listed instead, under the keys the file routes use
         location: The asset location the deleted keys must belong to (``common.assetLocations``)
         folder: An asset-relative folder path of the location the deleted keys must sit under
         nested: The locations of other assets nested in ``location``; their keys are not deleted
@@ -1216,9 +1217,12 @@ def delete_s3_prefix_all_versions(bucket: str, prefix: str, location: Optional[s
             return (entry for page in paginator.paginate(Bucket=bucket, Prefix=list_prefix)
                     for entry in page.get('Versions', []) + page.get('DeleteMarkers', []))
 
-        # A whole single-file location is read through its own prefixes, so keys that only share its
-        # characters are never listed; any other prefix is listed as given and filtered
-        if location is not None and folder is None and not is_folder_location(location):
+        # A whole location is read through its own prefixes, which hold the keys the file routes use: a single-file
+        # location lists no key that only shares its characters, and a location stored with a leading '/' lists the
+        # keys without it. Any other prefix, such as a folder of the location, is listed as given and filtered
+        whole_location = location is not None and folder is None and (
+            not is_folder_location(location) or normalize_location(prefix) == normalize_location(location))
+        if whole_location:
             entries = held_objects(location, list_versions)
         else:
             entries = list_versions(prefix)
