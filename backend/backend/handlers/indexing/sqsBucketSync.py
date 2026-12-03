@@ -1555,12 +1555,13 @@ def create_new_asset(bucket_id: str, database_id: str, asset_id: str,
         RecordRedrive: the id could not be checked.
     """
     # The folder name is a NEW asset id. Its last character must be one the rest
-    # of the id admits; the shared ASSET_ID rule stays broader so an id an
-    # earlier release stored (for example one ending in '#') stays addressable.
+    # of the id admits, and it holds no two dots in a row; the shared ASSET_ID
+    # rule stays broader so an id an earlier release stored (for example one
+    # ending in '#', or '..x') stays addressable.
     if not new_asset_id_regex.fullmatch(asset_id):
         logger.warning(
-            f"Bucket sync cannot create asset {asset_id!r}: the last character must be "
-            "a letter, digit, underscore, comma, apostrophe or hyphen"
+            f"Bucket sync cannot create asset {asset_id!r}: a new asset ID ends with "
+            "a letter, digit, underscore, comma, apostrophe or hyphen, and holds no two dots in a row"
         )
         return None
     holders = database_asset_id_rows(database_id, asset_id)
