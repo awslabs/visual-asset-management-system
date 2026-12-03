@@ -590,6 +590,10 @@ def get_asset_archive_marker_versions(database_id, asset_id):
     return markers
 
 
+class AssetFilesNotArchivedError(Exception):
+    """An asset archive could not archive every file in S3; the markers it created were removed."""
+
+
 def archive_multi_assetFiles(location, bucket, database_id=None, asset_id=None, user_id=None,
                              nested: NestedLocations = None):
     """Archive all files in a multi-file asset
@@ -638,39 +642,66 @@ def archive_multi_assetFiles(location, bucket, database_id=None, asset_id=None, 
     files = [obj['Key'] for obj in held_objects(prefix, _list) if not nested or nested.keep(obj['Key'])]
 
     def _archive_one(key):
+        """(key, VersionId, is a delete marker, failed) for one key; an object already archived is not a failure."""
         try:
             response = mark_file_as_archived(key, bucket)
             logger.info(f"S3 archive response for {key}: {response}")
-
-            # Record provenance for the created delete marker (best-effort).
-            # Folder markers get no history record.
-            if (asset_file_version_history_table and database_id and asset_id
-                    and not key.endswith('/')):
-                marker_version_id = response.get('VersionId')
-                relative_path = relative_path_in(prefix, key)
-                try:
-                    asset_file_version_history_table.put_item(
-                        Item=build_asset_archive_history_record(
-                            database_id, asset_id, relative_path,
-                            marker_version_id, user_id
-                        )
-                    )
-                except Exception as he:
-                    logger.exception(f"Failed writing assetArchive history for {key}: {he}")
+            return key, response.get('VersionId'), bool(response.get('DeleteMarker')), False
 
         except s3.exceptions.InvalidObjectState as ios:
             logger.exception(f"S3 object already archived: {key}")
             logger.exception(ios)
+            return key, None, False, False
 
         except Exception as e:
             logger.exception(f"Error archiving file {key}: {e}")
+            return key, None, False, True
 
-    if files:
-        max_workers = min(MAX_PARALLEL_S3_WORKERS, len(files))
-        with ThreadPoolExecutor(max_workers=max_workers) as executor:
-            list(executor.map(_archive_one, files))
+    def _remove_marker(entry):
+        key, marker_version_id = entry
+        try:
+            s3.delete_object(Bucket=bucket, Key=key, VersionId=marker_version_id)
+        except Exception as e:
+            logger.exception(f"Failed removing the delete marker of {key} after a failed archive: {e}")
 
-    return
+    def _record_marker(entry):
+        # Provenance for the created delete marker (best-effort); folder markers get no history record
+        key, marker_version_id = entry
+        try:
+            asset_file_version_history_table.put_item(
+                Item=build_asset_archive_history_record(
+                    database_id, asset_id, relative_path_in(prefix, key),
+                    marker_version_id, user_id
+                )
+            )
+        except Exception as he:
+            logger.exception(f"Failed writing assetArchive history for {key}: {he}")
+
+    if not files:
+        return
+
+    max_workers = min(MAX_PARALLEL_S3_WORKERS, len(files))
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        results = list(executor.map(_archive_one, files))
+
+    created = [(key, marker) for key, marker, _is_marker, failed in results if not failed and marker]
+    failed_keys = [key for key, _marker, _is_marker, failed in results if failed]
+    if failed_keys:
+        # A file that could not be archived leaves the asset active, so the delete markers this archive
+        # already created are removed again and the asset's files stay as they were. Only a version S3
+        # reported as a delete marker is removed, so no object version is ever deleted here
+        markers = [(key, marker) for key, marker, is_marker, failed in results if not failed and marker and is_marker]
+        logger.error(f"Archive of {len(failed_keys)} of {len(files)} file(s) failed; "
+                     f"removing {len(markers)} delete marker(s) this archive created")
+        if markers:
+            with ThreadPoolExecutor(max_workers=min(MAX_PARALLEL_S3_WORKERS, len(markers))) as executor:
+                list(executor.map(_remove_marker, markers))
+        raise AssetFilesNotArchivedError(f"{len(failed_keys)} of {len(files)} file(s) could not be archived")
+
+    to_record = [(key, marker) for key, marker in created if not key.endswith('/')]
+    if asset_file_version_history_table and database_id and asset_id and to_record:
+        with ThreadPoolExecutor(max_workers=min(MAX_PARALLEL_S3_WORKERS, len(to_record))) as executor:
+            list(executor.map(_record_marker, to_record))
 
 def archive_file_preview(location, bucket):
     """Archive a single file
