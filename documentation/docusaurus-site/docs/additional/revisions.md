@@ -685,6 +685,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Unknown default template refused** — Creating or updating a workflow, and saving a trigger, refuse a default template ID its pipeline does not have, and deleting a template warns about the workflow steps that name it. A saved workflow or trigger whose default template was deleted earlier still saves, with a warning. (issue #1411)
 -   **Missing database message on asset create** — Creating an asset in a database that does not exist answers `VAMS General Error: Database does not exist`, with the prefix once instead of twice. (issue #2202)
 -   **File list requests after a permanent delete** — After a permanent delete from the asset page, the file manager stops loading the deleted asset's file list as the page navigates away and requests no further page of its files. (issue #2218)
+-   **Database User template description** — The `database-user` permission template lists creating workflows among what the role cannot do, matching its scoped workflow constraint, which grants `GET` only. (issue #2200)
 
 **Documentation:**
 
