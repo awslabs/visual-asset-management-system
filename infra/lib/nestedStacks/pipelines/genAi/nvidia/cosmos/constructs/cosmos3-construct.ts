@@ -49,6 +49,7 @@ import {
     VAMS_PIPELINE_TAG_VALUES,
 } from "../../../../constructs/pipelineJobTags";
 import { requireHuggingFaceTokenSecret } from "../../customResources/huggingFaceTokenSecret";
+import { NVIDIA_BATCH_ATTEMPT_DURATION, NVIDIA_HF_CACHE_STALE_ENV } from "../../hfCacheStale";
 import { DockerImageAsset, Platform } from "aws-cdk-lib/aws-ecr-assets";
 
 export interface Cosmos3ConstructProps extends cdk.StackProps {
@@ -759,7 +760,8 @@ chown -R 10000:10000 /mnt/efs/cosmos-models
                 {
                     name: "NVIDIA_DRIVER_CAPABILITIES",
                     value: "compute,utility,graphics",
-                }
+                },
+                NVIDIA_HF_CACHE_STALE_ENV
             );
 
             const batchJobDefinition = new batch.CfnJobDefinition(this, `BatchJobDef-${modelKey}`, {
@@ -770,7 +772,7 @@ chown -R 10000:10000 /mnt/efs/cosmos-models
                     attempts: 1,
                 },
                 timeout: {
-                    attemptDurationSeconds: 28800, // 8 hours
+                    attemptDurationSeconds: NVIDIA_BATCH_ATTEMPT_DURATION.toSeconds(),
                 },
             });
 
