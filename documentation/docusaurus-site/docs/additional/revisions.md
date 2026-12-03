@@ -697,6 +697,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Listings of an asset stored at a location starting with `/`** — For an asset whose stored location key starts with `/` (such as `/scans/`), the file list, asset version create and read, asset export and asset unarchive read the files that uploads write and the file routes act on. Before, the file list showed none of them, a version held none, the export left them out and an unarchive left every file archived. (issue #2240)
 -   **Workflow inputs of an asset stored at a location starting with `/`** — For such an asset (such as `/scans/`), a workflow run on the whole asset reads the asset's files, the keys the file list shows, and with `metadataInputs.assetFileMetadata` on, a whole-asset or folder selection adds one metadata record per file. Before, the whole-asset input named `/scans/`, where a pipeline found none of the files, and the run carried no per-file record for either selection. (issue #2255)
 -   **Archive fails when S3 does** — Archiving an asset whose files cannot be archived in S3 answers an error and leaves the asset active with its files unchanged, instead of moving the record to the archived state. (issue #2204)
+-   **EDH Workstations synth without an account** — A `cdk synth` with the EDH Workstations add-on on and no account completes instead of stopping on CDK Nag `AwsSolutions-IAM5` errors for the add-on's roles. (issue #2215)
 
 **Documentation:**
 
