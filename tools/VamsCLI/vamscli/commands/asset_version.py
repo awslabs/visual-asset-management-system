@@ -296,7 +296,7 @@ def asset_version():
 @asset_version.command()
 @click.option('-d', '--database', required=True, help='Database ID containing the asset')
 @click.option('-a', '--asset', required=True, help='Asset ID to create version for')
-@click.option('--comment', required=True, help='Comment for the new version')
+@click.option('--comment', help='[REQUIRED unless using --json-input] Comment for the new version')
 @click.option('--alias', default=None, help='Optional alias for the version (e.g., RC1, GA, Beta). Max 64 characters.')
 @click.option('--use-latest-files/--no-use-latest-files', default=True, help='Use latest files in S3 (default: true)')
 @click.option('--files', help='JSON string or file path with specific files to version')
@@ -304,7 +304,7 @@ def asset_version():
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
 @requires_setup_and_auth
-def create(ctx: click.Context, database: str, asset: str, comment: str, alias: Optional[str],
+def create(ctx: click.Context, database: str, asset: str, comment: Optional[str], alias: Optional[str],
           use_latest_files: bool, files: Optional[str], json_input: Optional[str], json_output: bool):
     """
     Create a new asset version.
@@ -331,6 +331,8 @@ def create(ctx: click.Context, database: str, asset: str, comment: str, alias: O
             # Use JSON input
             request_data = parse_json_input(json_input)
         else:
+            if not comment:
+                raise click.BadParameter("--comment is required when not using --json-input")
             # Build from individual options
             request_data = {
                 'useLatestFiles': use_latest_files,
@@ -390,7 +392,7 @@ def create(ctx: click.Context, database: str, asset: str, comment: str, alias: O
 @click.option('-d', '--database', required=True, help='Database ID containing the asset')
 @click.option('-a', '--asset', required=True, help='Asset ID to revert')
 @click.option('-v', '--version', required=True, help='Version ID to revert to')
-@click.option('--comment', help='Comment for the new version created by revert operation')
+@click.option('--comment', help='[REQUIRED unless using --json-input] Comment for the new version created by revert operation')
 @click.option('--revert-metadata/--no-revert-metadata', default=False, help='Revert metadata and attributes along with files (default: false)')
 @click.option('--json-input', help='JSON input file path or JSON string with complete request data')
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
@@ -407,11 +409,10 @@ def revert(ctx: click.Context, database: str, asset: str, version: str, comment:
     and attributes to their state in the target version.
     
     Examples:
-        vamscli asset-version revert -d my-db -a my-asset -v 1
         vamscli asset-version revert -d my-db -a my-asset -v 2 --comment "Reverting due to issues"
-        vamscli asset-version revert -d my-db -a my-asset -v 1 --revert-metadata
+        vamscli asset-version revert -d my-db -a my-asset -v 1 --comment "Restore metadata" --revert-metadata
         vamscli asset-version revert -d my-db -a my-asset -v 1 --json-input revert-data.json
-        vamscli asset-version revert -d my-db -a my-asset -v 1 --json-output
+        vamscli asset-version revert -d my-db -a my-asset -v 1 --comment "Revert" --json-output
     """
     # Setup/auth already validated by decorator
     profile_manager = get_profile_manager_from_context(ctx)
@@ -424,10 +425,11 @@ def revert(ctx: click.Context, database: str, asset: str, version: str, comment:
             # Use JSON input
             request_data = parse_json_input(json_input)
         else:
+            # The API requires a comment for the version the revert creates.
+            if not comment:
+                raise click.BadParameter("--comment is required when not using --json-input")
             # Build from individual options
-            request_data = {}
-            if comment:
-                request_data['comment'] = comment
+            request_data = {'comment': comment}
             if revert_metadata:
                 request_data['revertMetadata'] = True
         
