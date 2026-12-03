@@ -33,7 +33,8 @@ import { fetchAsset } from "../services/APIService";
  * - a companion entry named exactly like the file (`{key}/{file name}`, and the chain below it) is
  *   listed one level down per link: `{key}/{file name}` is `{file name}/{file name}` (#2212);
  * - every other key under `{key}/` keeps the path after the file key: `{key}/tex/a.png` is
- *   `{file name}/tex/a.png`. Stripping the file key there would give two keys one path.
+ *   `tex/a.png`, and `{key}/{file name}/tex/a.png` is `{file name}/tex/a.png`. Stripping the file name
+ *   there as well would give that key the path of `{key}/tex/a.png`.
  */
 const PREVIEW_FILE_PATTERN = ".previewFile.";
 const fileName = (key: string): string => key.split("/").pop() || key;
