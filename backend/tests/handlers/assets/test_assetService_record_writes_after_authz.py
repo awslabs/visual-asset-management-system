@@ -41,6 +41,31 @@ class _RecordingEnforcer:
         return True
 
 
+def _snapshot(module):
+    return dict(vars(module))
+
+
+def _restore(module, saved):
+    current = vars(module)
+    for name in [n for n in current if n not in saved]:
+        delattr(module, name)
+    for name, value in saved.items():
+        if current.get(name, object()) is not value:
+            setattr(module, name, value)
+
+
+@pytest.fixture(autouse=True)
+def _restore_shared_modules():
+    """The tests below set collaborators (CasbinEnforcer among them) on the assetService and createAsset module
+    copies other suites share. Without this the stand-in enforcer stayed on the shared copy and a later suite in
+    the same process (test_permanent_delete_s3_failures) failed on it."""
+    modules = [_load(), _load_create_asset()]
+    saved = [_snapshot(m) for m in modules]
+    yield
+    for module, snapshot in zip(modules, saved):
+        _restore(module, snapshot)
+
+
 def _prepare(m, asset):
     m.asset_table = MagicMock()
     m.asset_table.get_item.return_value = {"Item": dict(asset)}
