@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { dependencyDownloadKey, pathInAsset } from "./assetPaths";
+import { dependencyDownloadKey, pathInAsset, storedKeyPathInAsset } from "./assetPaths";
 
 // The single-file asset's rule, as the backend states it (relative_path_in in backend/common/assetLocations.py,
 // TestKeysNamedLikeTheFile). The web helper answers the backend's path without its leading "/", which is the
@@ -74,5 +74,43 @@ describe("pathInAsset — a single-file asset's companion files (#2212)", () => 
         expect(pathInAsset("other/model.glb/model.glb", LOCATION)).toBe(
             "other/model.glb/model.glb"
         );
+    });
+});
+
+describe("storedKeyPathInAsset — a single-file asset's companion files", () => {
+    // The same rule as pathInAsset, with the leading "/" this helper adds, and null for a key the location does
+    // not hold, as the backend's relative_path_in answers None. Before the fix the companion registered at
+    // {file key}/{file name} read as the asset's own file, so a workflow execution's input showed that path.
+    const STORED_LOCATION = "fr-t1/db1/x1/model.glb";
+
+    it.each([
+        ["fr-t1/db1/x1/model.glb", "/model.glb"],
+        ["fr-t1/db1/x1/model.glb.previewFile.png", "/model.glb.previewFile.png"],
+        ["fr-t1/db1/x1/model.glb/", "/"],
+        ["fr-t1/db1/x1/model.glb/tex/a.png", "/tex/a.png"],
+        // The companion entry named exactly like the file is listed one level down
+        ["fr-t1/db1/x1/model.glb/model.glb", "/model.glb/model.glb"],
+        ["fr-t1/db1/x1/model.glb/model.glb/", "/model.glb/"],
+        [
+            "fr-t1/db1/x1/model.glb/model.glb.previewFile.png",
+            "/model.glb/model.glb.previewFile.png",
+        ],
+        // Every other key under the companion keeps the path after the file key
+        ["fr-t1/db1/x1/model.glb/model.glb/sub.txt", "/model.glb/sub.txt"],
+        ["fr-t1/db1/x1/model.glb/model.glb.bak", "/model.glb.bak"],
+        ["fr-t1/db1/x1/model.glb/tex/model.glb", "/tex/model.glb"],
+    ])("reads %s as %s", (key, expected) => {
+        expect(storedKeyPathInAsset(`/${key}`, STORED_LOCATION)).toBe(expected);
+        expect(storedKeyPathInAsset(key, STORED_LOCATION)).toBe(expected);
+    });
+
+    it("is null for a key the location does not hold", () => {
+        expect(
+            storedKeyPathInAsset("/fr-t1/db1/x1/model.glbx/inner.txt", STORED_LOCATION)
+        ).toBeNull();
+        expect(storedKeyPathInAsset("/fr-t1/db1/x1/other.glb", STORED_LOCATION)).toBeNull();
+        expect(
+            storedKeyPathInAsset("/fr-t1/db1/x1/model.glb.previewFile", STORED_LOCATION)
+        ).toBeNull();
     });
 });

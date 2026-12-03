@@ -39,6 +39,12 @@ import { fetchAsset } from "../services/APIService";
 const PREVIEW_FILE_PATTERN = ".previewFile.";
 const fileName = (key: string): string => key.split("/").pop() || key;
 
+/** Whether a single-file location holds a key: the file itself, a preview beside it, or a key under it. */
+const heldBySingleFile = (fileKey: string, location: string): boolean =>
+    fileKey === location ||
+    fileKey.startsWith(`${location}/`) ||
+    splitPreview(fileKey)[0] === location;
+
 /** `(base, ".previewFile.{ext}")` for a preview key, else `(key, "")`; as the backend's `_split_preview`. */
 const splitPreview = (key: string): [string, string] => {
     const index = key.lastIndexOf(PREVIEW_FILE_PATTERN);
@@ -60,12 +66,7 @@ const chainDepth = (location: string, key: string): number => {
 };
 
 const singleFilePath = (fileKey: string, location: string): string => {
-    // Only a key the location holds has a path in the asset: the file, a preview beside it, or a key under it.
-    const held =
-        fileKey === location ||
-        fileKey.startsWith(`${location}/`) ||
-        splitPreview(fileKey)[0] === location;
-    if (!held) return fileKey;
+    if (!heldBySingleFile(fileKey, location)) return fileKey;
     const name = fileName(location);
     // The whole key first: a file named like a preview (`x.previewFile.png`) is a chain key itself.
     const depth = chainDepth(location, fileKey);
@@ -73,8 +74,9 @@ const singleFilePath = (fileKey: string, location: string): string => {
     const [body, preview] = splitPreview(fileKey);
     const bodyDepth = chainDepth(location, body);
     if (bodyDepth >= 0) return new Array(bodyDepth + 1).fill(name).join("/") + preview;
-    // Every other key under the file key keeps the path after it. The folder marker is the asset's
-    // folder itself, which the callers read as "/"; the backend's answer keeps its leading "/" here.
+    // Every other key under the file key keeps the path after it. The backend's answer keeps its leading
+    // "/" (`/tex/a.png`, `//` for a key with an empty segment); this helper drops it, and the companion
+    // folder marker `{key}/` is the asset's folder itself, which the callers read as "/".
     const rest = fileKey.slice(location.length + 1);
     return rest || "/";
 };
@@ -93,9 +95,10 @@ export const pathInAsset = (fileKey: string, assetLocationKey?: string | null): 
  * The path in the asset ("/models/a.obj", "/" for the asset's folder itself) of a key the API stores
  * as the file's full bucket key, with or without a leading "/" (a workflow execution's input
  * `inputAssetFileKey`), read against the asset's stored location as the file manager reads it (#2139).
- * A single-file asset's own object is "/{file name}" and its other files sit under `{location}/`.
- * Null when the location is unknown or does not hold the key: the caller then shows the key as stored,
- * never a path guessed from the asset id.
+ * A single-file asset's own object is "/{file name}", its previews are "/{file name}.previewFile.{ext}",
+ * and its other files sit under `{location}/`, each with the path the backend lists it under (the rule
+ * `pathInAsset` follows above). Null when the location is unknown or does not hold the key: the caller then
+ * shows the key as stored, never a path guessed from the asset id.
  */
 export const storedKeyPathInAsset = (
     storedKey: string | null | undefined,
@@ -108,8 +111,11 @@ export const storedKeyPathInAsset = (
         if (body === location || body === location.slice(0, -1)) return "/";
         return body.startsWith(location) ? `/${body.slice(location.length)}` : null;
     }
-    if (body === location) return `/${location.split("/").pop() || location}`;
-    return body.startsWith(`${location}/`) ? `/${body.slice(location.length + 1)}` : null;
+    if (!heldBySingleFile(body, location)) return null;
+    // singleFilePath names the companion folder marker "/" (the asset's folder, as pathInAsset's callers
+    // read it); that path is already whole, where every other answer gets its leading "/" here.
+    const path = singleFilePath(body, location);
+    return path === "/" ? path : `/${path}`;
 };
 
 /**
