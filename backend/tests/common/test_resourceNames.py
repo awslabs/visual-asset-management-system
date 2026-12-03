@@ -1,7 +1,6 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-import importlib
 import os
 import re
 from pathlib import Path
@@ -21,10 +20,21 @@ ALL_OVERRIDE_ENV_VARS = [
     "WORKFLOW_EXECUTION_LOCKS_STORAGE_TABLE_NAME",
 ]
 
+# The read budget the `rn` fixture gives a lookup. These tests check what a lookup returns, not how
+# long it takes, and each one builds its SSM client inside the budget: on a busy test worker one
+# garbage collection during that build can outlast the shipped 4 seconds and fail the lookup with
+# ResourceNameUnavailableError. The budget itself is tested on fake clocks, with its shipped value, in
+# test_resourceNames_throttled_sweep.py and test_resourceNames_chunks.py.
+RESOLUTION_TEST_BUDGET_SECONDS = 120.0
+
+# A client build just past the shipped 4-second budget: the length that reproduces the CI failure.
+SLOW_CLIENT_BUILD_SECONDS = 4.1
+
 
 @pytest.fixture
 def rn(monkeypatch):
-    """Fresh resourceNames module with prefix set and known overrides cleared."""
+    """Fresh resourceNames module with prefix set, known overrides cleared and the read budget raised
+    to RESOLUTION_TEST_BUDGET_SECONDS."""
     monkeypatch.setenv("VAMS_RESOURCE_PARAM_PREFIX", PREFIX)
     for var in ALL_OVERRIDE_ENV_VARS:
         monkeypatch.delenv(var, raising=False)
@@ -37,11 +47,29 @@ def rn(monkeypatch):
                         ("_missing_keys", {}), ("_failed_sweeps", 0), ("_sweep_retry_after", 0.0),
                         ("_window_logged_for", None), ("_cache_complete", True)):
         monkeypatch.setattr(resourceNames, name, value, raising=False)
+    monkeypatch.setattr(resourceNames, "SWEEP_BUDGET_SECONDS", RESOLUTION_TEST_BUDGET_SECONDS)
     return resourceNames
 
 
 def _put(ssm, key, value):
     ssm.put_parameter(Name=f"{PREFIX}/{key}", Value=value, Type="String")
+
+
+def _slow_client_build(rn, monkeypatch, seconds=SLOW_CLIENT_BUILD_SECONDS):
+    """Make building the module's SSM client take ``seconds`` on its clock, without sleeping: the clock
+    jumps while the client is built, as it does when a long garbage collection lands inside the build.
+    The SSM calls stay instant."""
+    real_monotonic = rn._monotonic
+    real_build = rn._get_ssm_client
+    jumped = [0.0]
+
+    def build():
+        if rn._ssm_client is None:
+            jumped[0] += seconds
+        return real_build()
+
+    monkeypatch.setattr(rn, "_monotonic", lambda: real_monotonic() + jumped[0])
+    monkeypatch.setattr(rn, "_get_ssm_client", build)
 
 
 @pytest.mark.unit
@@ -211,6 +239,40 @@ class TestMissingKeyNegativeCache:
         with pytest.raises(KeyError) as cached:
             rn.get_table_name(rn.ResourceKeys.ASSET_STORAGE_TABLE)
         assert str(cached.value) == str(first.value)
+
+
+@pytest.mark.unit
+@mock_aws
+class TestSlowClientBuild:
+    """The `rn` fixture's budget leaves room for an SSM client build longer than the shipped budget, so
+    a pause inside the build cannot fail a resolution test."""
+
+    def _region(self):
+        return os.environ.get("AWS_DEFAULT_REGION", "us-east-1")
+
+    def test_a_published_key_resolves(self, rn, monkeypatch):
+        ssm = boto3.client("ssm", region_name=self._region())
+        _put(ssm, "dynamoTables/assetStorage", "ssm-asset-table")
+        _slow_client_build(rn, monkeypatch)
+        assert rn.get_table_name(rn.ResourceKeys.ASSET_STORAGE_TABLE) == "ssm-asset-table"
+
+    def test_a_missing_key_is_reported_as_missing(self, rn, monkeypatch):
+        boto3.client("ssm", region_name=self._region())
+        _slow_client_build(rn, monkeypatch)
+        with pytest.raises(KeyError):
+            rn.get_table_name(rn.ResourceKeys.ASSET_STORAGE_TABLE)
+        assert "dynamoTables/assetStorage" in rn._missing_keys
+
+    def test_control_a_budget_shorter_than_the_build_fails_the_lookup(self, rn, monkeypatch):
+        # The CI failure: the budget runs out before the first SSM call.
+        ssm = boto3.client("ssm", region_name=self._region())
+        _put(ssm, "dynamoTables/assetStorage", "ssm-asset-table")
+        monkeypatch.setattr(rn, "SWEEP_BUDGET_SECONDS", SLOW_CLIENT_BUILD_SECONDS - 0.1)
+        _slow_client_build(rn, monkeypatch)
+        with pytest.raises(rn.ResourceNameUnavailableError) as failed:
+            rn.get_table_name(rn.ResourceKeys.ASSET_STORAGE_TABLE)
+        assert isinstance(failed.value.__cause__, TimeoutError)
+        assert "did not finish within" in str(failed.value.__cause__)
 
 
 # Canonical SSM key registry that ResourceKeys in common/resourceNames.py mirrors.
