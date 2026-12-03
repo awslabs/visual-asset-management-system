@@ -76,6 +76,9 @@ const FILE_PERMANENT_DELETE_ROUTE = "/database/{databaseId}/assets/{assetId}/del
 // Deleting a file's preview archives the preview file; the asset's preview has its own route.
 const FILE_ARCHIVE_ROUTE = "/database/{databaseId}/assets/{assetId}/archiveFile";
 const ASSET_PREVIEW_DELETE_ROUTE = "/database/{databaseId}/assets/{assetId}/deleteAssetPreview";
+// Rename File and a move call moveFile; a copy calls copyFile.
+const FILE_MOVE_ROUTE = "/database/{databaseId}/assets/{assetId}/moveFile";
+const FILE_COPY_ROUTE = "/database/{databaseId}/assets/{assetId}/copyFile";
 
 // File Info Panel Component
 export function FileDetailsPanel({}: FileInfoPanelProps) {
@@ -129,8 +132,28 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
     // "Delete preview file" is offered only to a role that may call the route its delete calls.
     // It is a link button, which cannot show a disabled reason, so it stays hidden while the check
     // loads or after it failed, as the "View execution" link does.
-    const canDeleteFilePreview = canCallRoute("DELETE", FILE_ARCHIVE_ROUTE);
+    const canArchiveFiles = canCallRoute("DELETE", FILE_ARCHIVE_ROUTE);
     const canDeleteAssetPreview = canCallRoute("DELETE", ASSET_PREVIEW_DELETE_ROUTE);
+
+    // File Operations menu: Rename, Move/Copy and Delete are greyed with their reason unless the role
+    // may call the route each dialog calls (Delete archives; its permanent option is gated above).
+    // Set Primary Type calls PUT .../setPrimaryFile, which the database-user template grants only for
+    // its own database; the listing does not report such a grant, so that item is not gated.
+    const canMoveFiles = canCallRoute("POST", FILE_MOVE_ROUTE);
+    const canCopyFiles = canCallRoute("POST", FILE_COPY_ROUTE);
+    const fileOperationReason = (allowed: boolean, action: string) =>
+        routeDisabledReason(
+            permissionsLoading,
+            !!permissionsFailed,
+            allowed,
+            `Your role does not allow ${action} files of this ${Synonyms.asset}.`
+        );
+    const renameDisabledReason = fileOperationReason(canMoveFiles, "renaming");
+    const moveCopyDisabledReason = fileOperationReason(
+        canMoveFiles || canCopyFiles,
+        "moving or copying"
+    );
+    const archiveDisabledReason = fileOperationReason(canArchiveFiles, "deleting");
 
     // Download as Zip: offered in every Export menu when the deployment has the feature and the
     // asset can be transferred at all (the API refuses a non-distributable or archived asset), and
@@ -642,6 +665,8 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                     <MoveFilesModal
                         visible={showMoveFilesModal}
                         onDismiss={() => setShowMoveFilesModal(false)}
+                        canMove={canMoveFiles}
+                        canCopy={canCopyFiles}
                         selectedFiles={selectedItems.filter((item) => {
                             // Only include files, not folders
                             const itemIsFolder =
@@ -750,12 +775,19 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                                                 id: "move-copy",
                                                                 text: "Move/Copy Files",
                                                                 iconName: "copy",
+                                                                disabled: !!moveCopyDisabledReason,
+                                                                disabledReason:
+                                                                    moveCopyDisabledReason,
                                                             },
                                                             {
                                                                 id: "delete",
                                                                 text: "Delete Files",
                                                                 iconName: "remove",
-                                                                disabled: !canDelete,
+                                                                disabled:
+                                                                    !canDelete ||
+                                                                    !!archiveDisabledReason,
+                                                                disabledReason:
+                                                                    archiveDisabledReason,
                                                             },
                                                         ]}
                                                         onItemClick={({ detail }) => {
@@ -1085,6 +1117,8 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                 <MoveFilesModal
                     visible={showMoveFilesModal}
                     onDismiss={() => setShowMoveFilesModal(false)}
+                    canMove={canMoveFiles}
+                    canCopy={canCopyFiles}
                     selectedFiles={selectedItem && !isFolder ? [selectedItem] : []}
                     currentAssetId={assetId!}
                     databaseId={databaseId!}
@@ -1205,8 +1239,9 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                             </Alert>
                         )}
                         <p>
-                            Are you sure you want to delete this preview file? This action cannot be
-                            undone.
+                            {selectedItem.relativePath === "/" && selectedItem.level === 0
+                                ? `Are you sure you want to delete the ${Synonyms.asset}'s preview? This action cannot be undone.`
+                                : "Are you sure you want to delete this preview file? The preview file is archived and can be restored."}
                         </p>
                     </SpaceBetween>
                 </Modal>
@@ -1441,16 +1476,22 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                                         id: "rename",
                                                         text: "Rename File",
                                                         iconName: "edit",
+                                                        disabled: !!renameDisabledReason,
+                                                        disabledReason: renameDisabledReason,
                                                     },
                                                     {
                                                         id: "move-copy",
                                                         text: "Move/Copy File",
                                                         iconName: "copy",
+                                                        disabled: !!moveCopyDisabledReason,
+                                                        disabledReason: moveCopyDisabledReason,
                                                     },
                                                     {
                                                         id: "delete",
                                                         text: "Delete File",
                                                         iconName: "remove",
+                                                        disabled: !!archiveDisabledReason,
+                                                        disabledReason: archiveDisabledReason,
                                                     },
                                                 ]}
                                                 onItemClick={({ detail }) => {
@@ -1807,8 +1848,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                                         setShowFilePreviewModal(true);
                                                     }}
                                                     onDeletePreview={
-                                                        state.assetVersionId ||
-                                                        !canDeleteFilePreview
+                                                        state.assetVersionId || !canArchiveFiles
                                                             ? undefined
                                                             : openDeletePreview
                                                     }
