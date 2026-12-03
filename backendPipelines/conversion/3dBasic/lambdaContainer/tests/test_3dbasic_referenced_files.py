@@ -157,6 +157,21 @@ class TestConfinementRoot:
     def test_a_single_file_root_of_another_object_is_not_used(self):
         assert rf.confinement_root("scans/other.obj", "", "scans/model.obj") == ("scans/", "other.obj")
 
+    @pytest.mark.parametrize("key, subdir, asset_root, expected", [
+        # A bucket whose layout is {databaseId}/{assetId}: the root is the asset's folder, never the
+        # database's folder (#2089), with or without the manifest's root.
+        ("assets/db1/xasset/parts/model.obj", "parts", "assets/db1/xasset/",
+         ("assets/db1/xasset/", "parts/model.obj")),
+        ("assets/db1/xasset/parts/model.obj", "parts", "", ("assets/db1/xasset/", "parts/model.obj")),
+        ("assets/db1/xasset/model.obj", "", "assets/db1/xasset/", ("assets/db1/xasset/", "model.obj")),
+        ("assets/same/same/model.obj", "", "assets/same/same/", ("assets/same/same/", "model.obj")),
+        # A single-file asset in such a bucket is confined to its companion folder.
+        ("assets/db1/scans/model.obj", "", "assets/db1/scans/model.obj",
+         ("assets/db1/scans/model.obj/", "model.obj")),
+    ])
+    def test_a_database_and_asset_layout_confines_to_the_asset_folder(self, key, subdir, asset_root, expected):
+        assert rf.confinement_root(key, subdir, asset_root) == expected
+
 
 @pytest.mark.unit
 class TestCollectors:

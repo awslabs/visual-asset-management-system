@@ -578,6 +578,10 @@ class FileCompletionResult(BaseModel, extra='ignore'):
     # Copy job ingesting this file asynchronously (workflow outputs over the async threshold, when the
     # caller named an ingestion batch). Absent for every other file.
     ingestionJobId: Optional[str] = None
+    # The S3 VersionId of the object this completion wrote at the file's final key in the asset (#1929).
+    # Absent when unknown: an unversioned bucket, a file handed to a copy job (it lands later), or a
+    # failed file. Response only; nothing stores it here.
+    versionId: Optional[str] = None
 
 class ExternalFileModel(BaseModel, extra='ignore'):
     """Model for an external file in a completion request"""

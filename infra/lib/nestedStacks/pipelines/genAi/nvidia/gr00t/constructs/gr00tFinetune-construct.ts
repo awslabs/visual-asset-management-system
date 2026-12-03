@@ -48,6 +48,7 @@ import {
     VAMS_PIPELINE_TAG_VALUES,
 } from "../../../../constructs/pipelineJobTags";
 import { requireHuggingFaceTokenSecret } from "../../customResources/huggingFaceTokenSecret";
+import { NVIDIA_BATCH_ATTEMPT_DURATION, NVIDIA_HF_CACHE_STALE_ENV } from "../../hfCacheStale";
 import { DockerImageAsset, Platform } from "aws-cdk-lib/aws-ecr-assets";
 
 export interface Gr00tFinetuneConstructProps extends cdk.StackProps {
@@ -425,9 +426,17 @@ chown -R 10000:10000 /mnt/efs/gr00t-models
          * Resource requirements sized for the SMALLEST instance type in the config
          * (default: g6e.4xlarge with 16 vCPU, 64GB RAM, 1 GPU).
          * Batch BEST_FIT_PROGRESSIVE will pick larger instances when available.
-         * The container's numGpus parameter controls multi-GPU at runtime via torchrun.
+         *
+         * Not privileged, and no device list (#1840): the GPU resource requirement is what gives a job
+         * its card, through the ECS GPU AMI's NVIDIA runtime, which maps the devices of the card(s)
+         * Batch assigned. A privileged container saw every card of the host, and a fixed /dev/nvidia0
+         * mapping named the first card whichever one the job was given, so two jobs on a multi-GPU
+         * instance trained on the same card. The image's USER (uid 10000) is what runs. A job reserves
+         * GPUS_PER_JOB GPU: the vamsExecute Lambda refuses a larger numGpus (its GPUS_PER_JOB mirrors
+         * this value, pinned by a test).
          */
-        const gpuCount = 1;
+        const GPUS_PER_JOB = 1;
+        const gpuCount = GPUS_PER_JOB;
         const memoryMb = 60000;
         const vcpus = 8;
         const sharedMemoryMb = 32768;
@@ -439,7 +448,6 @@ chown -R 10000:10000 /mnt/efs/gr00t-models
             jobRoleArn: containerJobRole.roleArn,
             executionRoleArn: containerExecutionRole.roleArn,
             command: ["python", "__main__.py"],
-            privileged: true,
             resourceRequirements: [
                 {
                     type: "GPU",
@@ -448,22 +456,6 @@ chown -R 10000:10000 /mnt/efs/gr00t-models
             ],
             linuxParameters: {
                 sharedMemorySize: sharedMemoryMb,
-                devices: Array.from({ length: gpuCount }, (_, i) => ({
-                    hostPath: `/dev/nvidia${i}`,
-                    containerPath: `/dev/nvidia${i}`,
-                    permissions: ["READ", "WRITE", "MKNOD"],
-                })).concat([
-                    {
-                        hostPath: "/dev/nvidiactl",
-                        containerPath: "/dev/nvidiactl",
-                        permissions: ["READ", "WRITE", "MKNOD"],
-                    },
-                    {
-                        hostPath: "/dev/nvidia-uvm",
-                        containerPath: "/dev/nvidia-uvm",
-                        permissions: ["READ", "WRITE", "MKNOD"],
-                    },
-                ]),
             },
             environment: [
                 { name: "AWS_REGION", value: region },
@@ -524,7 +516,8 @@ chown -R 10000:10000 /mnt/efs/gr00t-models
             {
                 name: "NVIDIA_DRIVER_CAPABILITIES",
                 value: "compute,utility,graphics",
-            }
+            },
+            NVIDIA_HF_CACHE_STALE_ENV
         );
 
         const batchJobDefinition = new batch.CfnJobDefinition(this, "BatchJobDef-gr00tN1_5_3B", {
@@ -535,7 +528,7 @@ chown -R 10000:10000 /mnt/efs/gr00t-models
                 attempts: 1,
             },
             timeout: {
-                attemptDurationSeconds: 28800, // 8 hours
+                attemptDurationSeconds: NVIDIA_BATCH_ATTEMPT_DURATION.toSeconds(),
             },
         });
 

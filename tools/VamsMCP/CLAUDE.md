@@ -491,8 +491,8 @@ asymmetry other callers rely on):
       named user, the machine-token rules of the API authorizer). For an external IdP the verifier
       mirrors `authorizerCore.py`: the audience is read through the auth file's `audienceClaims`
       (default `aud`; first claim present decides) and the user through `userIdClaim` (default the
-      chain `cognito:username`, `username`, `sub`). Keep both in step with the authorizer:
-      `tests/parity/external_token_cases.json` is run through each side
+      chain `cognito:username`, `username`, `sub`: the first that is a non-empty string). Keep both
+      in step with the authorizer: `tests/parity/external_token_cases.json` is run through each side
       (`tests/test_remote_auth_parity.py`, `backend/tests/common/auth/test_authorizerCore_remote_mcp_parity.py`),
       so change a rule in both places and add a case to the file. No token or a bad one: `401` with
       `WWW-Authenticate: Bearer resource_metadata="..."`. Keys that cannot be read: `503`, nothing

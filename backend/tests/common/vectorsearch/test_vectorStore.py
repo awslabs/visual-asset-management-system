@@ -608,6 +608,33 @@ class TestItemExists:
 
 
 @pytest.mark.unit
+class TestItemExistsForModel:
+    """The skip check of the reindexer (#2165): the item at the key AND embedded by the named model."""
+
+    def test_the_query_filters_on_the_embedding_model(self, vs):
+        fake = FakeDynamo()
+        fake.query_pager = Pager({"Items": [_key("v1")]}, name="item")
+        assert _store(vs, fake).item_exists_for_model("db1:a1", "/m.glb#v1", "model-a") is True
+        (call,) = fake.query_pager.calls
+        assert call == {
+            "TableName": TABLE,
+            "KeyConditionExpression": "#pk = :pk AND #sk = :sk",
+            "ExpressionAttributeNames": {"#pk": PK, "#sk": SK},
+            "ExpressionAttributeValues": {":pk": {"S": "db1:a1"}, ":sk": {"S": "/m.glb#v1"},
+                                          ":m": {"S": "model-a"}},
+            "ProjectionExpression": "#pk, #sk",
+            "FilterExpression": "embeddingModelId = :m",
+            "ConsistentRead": True,
+        }
+
+    def test_an_item_of_another_model_answers_false(self, vs):
+        # DynamoDB applies the filter: the item exists but is not the model's, so nothing is returned.
+        fake = FakeDynamo()
+        fake.query_pager = Pager({"Items": []}, name="item")
+        assert _store(vs, fake).item_exists_for_model("db1:a1", "/m.glb#v1", "model-b") is False
+
+
+@pytest.mark.unit
 class TestSetLatestForFileVersion:
     """The realignment a writer runs when its latest write raced a newer upload: the named version's
     items are flipped to latest, every other item of the file to not-latest, each conditionally."""

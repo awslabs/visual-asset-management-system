@@ -190,7 +190,7 @@ def main():
                 pass
         
         # Start heartbeat thread to prevent Step Function timeout
-        # Send heartbeat every 5 minutes (well under the 30-minute heartbeat timeout)
+        # Send heartbeat every 5 minutes (well under the 45-minute heartbeat timeout of the state machine)
         heartbeat = HeartbeatThread(internal_task_token, external_task_token, interval_seconds=300)
         heartbeat.start()
         

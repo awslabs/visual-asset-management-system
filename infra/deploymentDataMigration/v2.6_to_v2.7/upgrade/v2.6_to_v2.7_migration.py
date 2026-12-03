@@ -39,7 +39,8 @@ The v2.7 release introduces:
      ``vectorReindexer`` Lambda, which enumerates the latest live version of every file and enqueues
      one system-workflow execution per file, at most ``app.vectorSearch.indexingConcurrency`` running at once.
      ``--clear-vectors`` deletes every stored vector first (``operation: both``); the default
-     (``operation: enqueue``) leaves existing vectors in place and re-embeds every file. The step
+     (``operation: enqueue``) leaves existing vectors in place and re-embeds the files that have no vector
+     from the current embedding model yet (``--reanalyze-all`` re-embeds every file). The step
      reads the deployment's VECTORSEARCH feature switch first: without it vector search is off and
      the step is skipped (exit 0), so the step also embeds the existing files on a 2.7 deployment
      whose vector search is turned on later.
@@ -1616,11 +1617,15 @@ def plan_metadata_backfill(state: VectorSearchState, config: dict, requested: bo
 #######################
 
 def build_vector_reindexer_payload(clear_vectors: bool, dry_run: bool,
-                                   limit: Optional[int] = None) -> Dict:
+                                   limit: Optional[int] = None, skip_indexed: bool = False) -> Dict:
     """The vectorReindexer direct-invoke payload: ``both`` (clear every stored vector, then enqueue)
     when ``clear_vectors`` is set, else ``enqueue``. Keys are the reindexer's own camelCase contract;
-    it rejects unknown top-level keys."""
+    it rejects unknown top-level keys. ``skip_indexed`` adds ``skipIndexed: true`` (``enqueue`` only):
+    the reindexer leaves out a file whose current version already has a vector from the current
+    embedding model, so a repeat run analyzes only what an earlier run did not finish."""
     payload = {'operation': 'both' if clear_vectors else 'enqueue', 'dryRun': bool(dry_run)}
+    if skip_indexed and not clear_vectors:
+        payload['skipIndexed'] = True
     if limit is not None:
         payload['limit'] = int(limit)
     return payload
@@ -1707,7 +1712,8 @@ def invoke_vector_reindexer(lambda_client, function_name: str, payload: Dict,
 
 
 def describe_vector_backfill_result(result: Dict, function_name: str, clear_vectors: bool,
-                                    dry_run: bool, title: str = 'VECTOR BACKFILL SUMMARY') -> None:
+                                    dry_run: bool, title: str = 'VECTOR BACKFILL SUMMARY',
+                                    skip_indexed: bool = False) -> None:
     """Summarise the invoke outcome and print how to watch the backfill it started. The reindexer's
     ``reindexRunId`` is the run id: its executions carry ``executionGroupId = vec-{reindexRunId}-{chunk}``
     (chunks numbered from 0, one per 1,000 files), the value ``vamscli execution list --group-id``
@@ -1721,6 +1727,7 @@ def describe_vector_backfill_result(result: Dict, function_name: str, clear_vect
     logger.info(title)
     logger.info(f"  Operation:       "
                 f"{'both (clear every vector, then enqueue)' if clear_vectors else 'enqueue'}"
+                f"{' (skipping files already indexed)' if skip_indexed and not clear_vectors else ''}"
                 f"   Dry run: {dry_run}")
     if result.get('timeout'):
         logger.warning("  Outcome:         invocation timed out; the reindexer continues in the "
@@ -1740,6 +1747,9 @@ def describe_vector_backfill_result(result: Dict, function_name: str, clear_vect
         logger.info(f"  Phase: {body['phase']}   {deleted_label}: {body['deleted']}   "
                     f"{enqueued_label}: {body['enqueued']}   Chunks: {chunks}   "
                     f"Invocations: {body['invocations']}")
+        if 'skipped' in body:
+            logger.info(f"  Skipped:         {body['skipped']} file(s) already indexed by the current "
+                        "embedding model (--reanalyze-all analyzes them again)")
         if body['continued']:
             logger.info("  Continued:       the reindexer re-invoked itself to finish; the counts above "
                         "cover the invocations so far")
@@ -1773,7 +1783,8 @@ def describe_vector_backfill_result(result: Dict, function_name: str, clear_vect
 
 def run_vector_backfill_step(config: dict, args, base_param_prefix, profile, region, dry_run,
                              clear_vectors: bool,
-                             state: Optional[VectorSearchState] = None) -> StepResult:
+                             state: Optional[VectorSearchState] = None,
+                             reanalyze_all: bool = False) -> StepResult:
     """Invoke the deployed vectorReindexer to (clear and) re-embed every latest live file, or skip it.
 
     Whether to run is decided from the deployment itself (``read_vector_search_state``): with the
@@ -1785,7 +1796,9 @@ def run_vector_backfill_step(config: dict, args, base_param_prefix, profile, reg
     main() already read for the run's plan; it is read here when not given.
 
     The step runs on any 2.7 deployment, as often as needed: on an upgrade, and when vector search is
-    turned on later (or off and on again), the reindexer enumerates the files as they are then."""
+    turned on later (or off and on again), the reindexer enumerates the files as they are then. A repeat
+    run skips the files whose current version already has a vector from the current embedding model
+    (``skipIndexed``); ``reanalyze_all`` and ``clear_vectors`` analyze every file."""
     if state is None:
         state = read_vector_search_state(config, base_param_prefix, profile, region)
     plan = plan_vector_backfill(state, config)
@@ -1802,7 +1815,8 @@ def run_vector_backfill_step(config: dict, args, base_param_prefix, profile, reg
 
     limit = args.limit if args.limit is not None else config.get('limit')
     invocation_type = 'Event' if args.async_invoke else 'RequestResponse'
-    payload = build_vector_reindexer_payload(clear_vectors, dry_run, limit)
+    skip_indexed = not clear_vectors and not reanalyze_all
+    payload = build_vector_reindexer_payload(clear_vectors, dry_run, limit, skip_indexed=skip_indexed)
 
     logger.info("=" * 80)
     logger.info("VAMS v2.6 -> v2.7 VECTOR INDEX BACKFILL")
@@ -1813,7 +1827,7 @@ def run_vector_backfill_step(config: dict, args, base_param_prefix, profile, reg
 
     lambda_client = _session(profile, region).client('lambda', config=_LAMBDA_CLIENT_CONFIG)
     result = invoke_vector_reindexer(lambda_client, function_name, payload, invocation_type)
-    describe_vector_backfill_result(result, function_name, clear_vectors, dry_run)
+    describe_vector_backfill_result(result, function_name, clear_vectors, dry_run, skip_indexed=skip_indexed)
 
     if result.get('timeout'):
         # The reindexer self-continues; a timed-out client read is not a failed backfill.
@@ -3714,8 +3728,11 @@ Notes:
     it) and when the pipeline is not enabled.
   - vectorBackfill finishes when the reindexer has ENQUEUED the work; the executions it launches run on
     afterwards. The summary prints how to watch them.
-  - --clear-vectors defaults to FALSE: the default re-embeds every latest file in place. Pass it only
+  - --clear-vectors defaults to FALSE: the default re-embeds the latest files in place. Pass it only
     when the stored vectors must go first (a model change, or a rebuild from scratch).
+  - A repeat vectorBackfill skips files whose current version already has a vector from the current
+    embedding model, so it analyzes only what an earlier run did not finish. --reanalyze-all analyzes
+    every file again; --clear-vectors always does.
   - assetLocationFolderKeys reads one object, the versions of that one key and at most one key under it per
     asset row whose location key has no trailing '/', writes each finding to
     assetLocationFolderKeys-<mode>-report.jsonl, and saves its scan position after every page (--resume
@@ -3802,6 +3819,10 @@ Notes:
     parser.add_argument('--clear-vectors', dest='clear_vectors', action='store_true',
                         help='vectorBackfill: delete every stored vector before re-embedding '
                              '(reindexer operation "both" instead of "enqueue"). Default: false.')
+    parser.add_argument('--reanalyze-all', dest='reanalyze_all', action='store_true',
+                        help='vectorBackfill: analyze every file again, including files whose current version '
+                             'already has a vector from the current embedding model (each file starts one '
+                             'Bedrock-billed analysis run). Default: false, a repeat run skips them.')
     parser.add_argument('--generate-metadata-for-existing-files', dest='generate_metadata',
                         action='store_true',
                         help='metadataBackfill: with the system pipeline on and vector search off, analyze '
@@ -3860,6 +3881,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         )
     # CLI flag wins; otherwise fall back to config (default false)
     clear_vectors = args.clear_vectors or bool(config.get('clear_vectors', False))
+    reanalyze_all = args.reanalyze_all or bool(config.get('reanalyze_all', False))
     generate_metadata = args.generate_metadata or bool(config.get('generate_metadata_for_existing_files', False))
     profile = args.profile or config.get('aws_profile')
     region = args.region or config.get('aws_region')
@@ -4080,7 +4102,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         logger.info("")
         logger.info("##### STEP: Vector index backfill #####")
         result = run_vector_backfill_step(config, args, base_param_prefix, profile, region, dry_run,
-                                          clear_vectors=clear_vectors, state=vector_state)
+                                          clear_vectors=clear_vectors, state=vector_state,
+                                          reanalyze_all=reanalyze_all)
         outcomes.append(('vectorBackfill', result.outcome))
         if result.rc != 0:
             exit_code = result.rc

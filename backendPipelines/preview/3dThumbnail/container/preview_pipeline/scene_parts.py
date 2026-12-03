@@ -12,8 +12,12 @@ of the parts in merge order. The bounds travel with the data: an up-axis rotatio
 (``carry_parts``). A loader that does not record parts, a scene of one part and a scene of more
 parts than ``part_limit`` frame exactly as before.
 
+A light card (``light_card_keep``), the flat sheet a light rig draws behind its emitter, is left out in
+the same way.
+
 A part that is a backdrop (``backdrop_parts``) -- a near-flat sheet, such as a ground or environment
-plane, far larger than the rest of the scene and centred on it -- is left out of the render: the
+plane, far larger than the rest of the scene and centred on it, or one of the sheets of a room or
+environment box around it -- is left out of the render: the
 loader drops it before it merges the parts (``backdrop_keep``), so it is neither drawn nor framed.
 The preview has a transparent background and its own lights, so a backdrop adds nothing to it, and
 drawn it filled the whole frame. ``framing_bounds`` leaves a backdrop out of the framing of data
@@ -47,6 +51,18 @@ SHEET_RATIO = 0.1
 # which none is centred on it, leaves every sheet in the framing.
 BACKDROP_SCALE = 50.0
 CENTRE_SHARE = 0.25
+# A room or environment box is a set of sheets (a floor and walls, often a ceiling) around the content, each
+# only a few times its size, so the BACKDROP_SCALE rule keeps them all and the camera sees the outside of
+# the box (#1427). Sheets are an enclosure when at least ENCLOSURE_MIN_SHEETS of them, in at least
+# ENCLOSURE_MIN_AXES orientations (a floor and a wall), each at least ENCLOSURE_SCALE times the content's
+# largest extent, hold the content within their footprint and lie at or beyond its bounds on their thin axis
+# (a floor under it, a wall behind it, a ceiling above it), within ENCLOSURE_TOLERANCE of the sheet's size
+# (of the content's, on the thin axis). A table top is no part of one: the content it carries is as large as
+# it is, and a lone floor or a floor and one wall are kept.
+ENCLOSURE_SCALE = 5.0
+ENCLOSURE_MIN_SHEETS = 3
+ENCLOSURE_MIN_AXES = 2
+ENCLOSURE_TOLERANCE = 0.01
 # A backdrop sheet lying on a larger backdrop sheet (a model's own platform on a ground plane) is at
 # most this share of the larger one's size; it is kept as part of the model.
 NESTED_SHARE = 0.5
@@ -202,7 +218,33 @@ def backdrop_parts(bounds):
     selected = flat & centred & (largest >= BACKDROP_SCALE * content_largest)
     # Only the outermost sheet is a backdrop: a selected sheet lying on a larger selected sheet (the
     # platform a model stands on, on a ground plane) belongs to the model and is kept.
-    return selected & ~_lies_on_larger(bounds, order, largest, selected)
+    mask = selected & ~_lies_on_larger(bounds, order, largest, selected)
+    return mask | _enclosing_sheets(bounds, order, largest, flat, content_lo, content_hi, content_largest)
+
+
+def _enclosing_sheets(bounds, order, largest, flat, content_lo, content_hi, content_largest):
+    """True per part for a sheet of a room or environment box around the content (``ENCLOSURE_SCALE``,
+    ``ENCLOSURE_MIN_SHEETS``, ``ENCLOSURE_MIN_AXES``), else False for every part."""
+    none = np.zeros(len(bounds), dtype=bool)
+    large_axes = order[:, 1:]
+    thin = order[:, 0]
+    sheet_lo = np.take_along_axis(bounds[:, :3], large_axes, axis=1)
+    sheet_hi = np.take_along_axis(bounds[:, 3:], large_axes, axis=1)
+    tolerance = ENCLOSURE_TOLERANCE * largest[:, None]
+    holds_content = np.all((sheet_lo - tolerance <= np.take_along_axis(
+        np.broadcast_to(content_lo, bounds[:, :3].shape), large_axes, axis=1))
+        & (sheet_hi + tolerance >= np.take_along_axis(
+            np.broadcast_to(content_hi, bounds[:, :3].shape), large_axes, axis=1)), axis=1)
+    plane = (np.take_along_axis(bounds[:, :3], thin[:, None], axis=1)[:, 0]
+             + np.take_along_axis(bounds[:, 3:], thin[:, None], axis=1)[:, 0]) / 2.0
+    slack = ENCLOSURE_TOLERANCE * content_largest
+    beyond = (plane <= content_lo[thin] + slack) | (plane >= content_hi[thin] - slack)
+    enclosing = flat & holds_content & beyond & (largest >= ENCLOSURE_SCALE * content_largest)
+    # A platform the model stands on lies on a larger sheet and belongs to the model, as for a ground plane
+    enclosing &= ~_lies_on_larger(bounds, order, largest, enclosing)
+    if enclosing.sum() < ENCLOSURE_MIN_SHEETS or len(set(thin[enclosing].tolist())) < ENCLOSURE_MIN_AXES:
+        return none
+    return enclosing
 
 
 def _lies_on_larger(bounds, order, largest, selected):
@@ -310,6 +352,35 @@ def _near_flat(bounds):
     extents = np.sort(bounds[:, 3:] - bounds[:, :3], axis=1)
     largest = extents[:, 2]
     return (largest > 0) & (extents[:, 0] <= FLAT_RATIO * largest) & (extents[:, 1] >= SHEET_RATIO * largest)
+
+
+def light_card_keep(part_points, beside_light):
+    """Which parts of a scene to draw, given each part's points in merge order and whether the part sits
+    beside a light (the loader's own test): a boolean mask over the parts, False for a light card, or
+    None to draw every part.
+
+    A light card is the near-flat sheet (``FLAT_RATIO``, ``SHEET_RATIO``) a light rig draws behind its
+    emitter, such as the ``backplane`` of the USD Working Group's StandardShaderBall under
+    ``lights/emitterLeft``: a card a few times the size of the model that the camera would otherwise
+    frame (#1427). It follows the rule of a backdrop sheet: it is neither drawn nor framed. Only a flat
+    sheet beside a light is a card, so a part of a lamp that is not a flat sheet stays, and nothing is
+    left out when no other part would be drawn. A part without points is kept."""
+    counts = [len(points) for points in part_points]
+    flags = np.asarray(list(beside_light), dtype=bool)
+    if len(counts) != len(flags) or not flags.any():
+        return None
+    present = np.array([count > 0 for count in counts], dtype=bool)
+    bounds = np.zeros((len(counts), 6), dtype=np.float64)
+    for index in np.flatnonzero(present & flags):
+        points = np.asarray(part_points[index])
+        bounds[index, :3] = points.min(axis=0)[:3]
+        bounds[index, 3:] = points.max(axis=0)[:3]
+    cards = flags & present & _near_flat(bounds)
+    if not cards.any() or not (present & ~cards).any():
+        return None
+    logger.info(f"Preview leaves out {int(cards.sum())} of {int(present.sum())} parts as a light card, "
+                f"from the render and the framing (a flat sheet beside a light); {_describe(bounds[cards])}")
+    return ~cards
 
 
 def stray_parts(bounds, counts):

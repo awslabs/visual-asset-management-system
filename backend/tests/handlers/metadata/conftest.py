@@ -71,6 +71,11 @@ def _install_real_common_and_logging():
     auth_mod.request_to_claims = lambda event: {"tokens": ["test-user"], "roles": [], "mfaEnabled": False}
     # The claims key a failed custom claims check sets; handlers.authz and auth/routes import it.
     auth_mod.CLAIMS_CHECK_FAILED = "claimsCheckFailed"
+    # The authMethod values handlers.auth exports; customLogging.auditLogging imports
+    # AUTH_METHOD_API_KEY, so a test module that first imports auditLogging while this stub
+    # is in place fails at collection without them (test_metadata_auth_stub_surface.py).
+    auth_mod.AUTH_METHOD_JWT = "jwt"
+    auth_mod.AUTH_METHOD_API_KEY = "apiKey"
     sys.modules["handlers.auth"] = auth_mod
 
 
