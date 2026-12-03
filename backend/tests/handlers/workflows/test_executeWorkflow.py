@@ -1537,6 +1537,23 @@ class TestExecuteOrchestration:
         assert resolved["db1:convert"]["templateId"] == "t1"
         mock_row.assert_called_with("db1", "convert", "t1")
 
+    def test_tags_without_a_template_are_refused_and_name_the_pipeline(self):
+        # #1151: tags supplied for a pipeline that resolves no template are refused rather than
+        # dropped, and the error names the pipeline so the 400 says which one was at fault.
+        records = [
+            {"databaseId": "db1", "pipelineId": "convert", "systemConfig": {}, "_jobName": "a"},
+            {"databaseId": "db1", "pipelineId": "other", "systemConfig": {}, "_jobName": "b"},
+        ]
+        params = {"convert": {"templateTags": [{"key": "scale", "value": "2.0"}]}}
+        with patch(f"{MOD}._get_template_row", return_value=None), \
+             patch(f"{MOD}._get_default_template_id", return_value=""):
+            errors, resolved = ewv2._resolve_pipeline_configs(records, params, "run-bucket")
+        assert len(errors) == 1
+        assert errors[0].startswith("pipeline 'db1:convert': ")
+        assert "templateTags" in errors[0] and "no template" in errors[0]
+        # The pipeline without tags still resolves, so the error is about the tags and nothing else.
+        assert set(resolved.keys()) == {"db1:other"}
+
     def test_params_for_a_distinct_pipeline_id_still_resolve(self):
         # Control: parameters for an id only one pipeline carries are not affected by another id
         # that two pipelines share without parameters.

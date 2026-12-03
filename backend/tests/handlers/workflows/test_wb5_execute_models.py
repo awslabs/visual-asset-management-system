@@ -156,6 +156,20 @@ class TestTemplateResolution:
         errs, res = tr.resolve_pipeline_config({"requireTemplate": True}, None, None, {})
         assert res is None and any("requires a template" in e for e in errs)
 
+    def test_case4_template_tags_without_template_error(self):
+        # A caller who passes tags but names no template would otherwise get the pipeline's
+        # defaults with the tags silently dropped: case 4 returned templateTags: [] and no error.
+        errs, res = tr.resolve_pipeline_config(
+            {"requireTemplate": False}, None, None,
+            {"templateTags": [{"key": "scale", "value": "2.0"}]})
+        assert res is None and any("templateTags" in e and "no template" in e for e in errs)
+
+    def test_case4_empty_template_tags_list_still_resolves(self):
+        # An empty list carries no caller intent, so it must not trip the tags-without-template check.
+        errs, res = tr.resolve_pipeline_config(
+            {"requireTemplate": False}, None, None, {"templateTags": []})
+        assert errs == [] and res is not None and res["templateTags"] == []
+
     def test_undeclared_user_tag_survives_literally(self):
         # A body tag with no schema entry has no value to substitute, so it is left in place and the
         # pipeline receives its literal text. Resolution succeeds.

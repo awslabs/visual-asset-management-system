@@ -4721,7 +4721,9 @@ paths:
                                     description: >
                                         Per-pipeline execution parameters, keyed by pipelineId. At most 100
                                         entries, matching the workflow's own cap on specifiedPipelines. Each key
-                                        must be a valid pipeline identifier and each value an object.
+                                        must be a valid pipeline identifier and each value an object. templateTags
+                                        need a template: tags sent for a pipeline that resolves no template are
+                                        refused with 400 naming that pipeline.
                                     additionalProperties:
                                         type: object
                                         properties:

@@ -252,6 +252,13 @@ def resolve_pipeline_config(pipeline_system_config, template_row, tag_schema_fie
     # Case 4: no template, no override. Only allowed when the pipeline does not requireTemplate.
     if require_template:
         return ["this pipeline requires a template (templateId) for execution"], None
+    # Tags are a template's declared inputs, so with no template there is nothing to apply them to.
+    # Returning them as [] would launch the run on the pipeline's defaults while the caller believes
+    # their tags took effect; the caller labels this error with the pipeline and answers 400.
+    if provided_tags:
+        return ["templateTags were provided but no template applies to this pipeline "
+                "(no templateId, defaultTemplateId or required default); "
+                "supply a templateId or omit templateTags"], None
     # Only system/execution variables apply; no user config body.
     return [], {
         "templateId": "", "renderedConfig": "", "templateTags": [],
