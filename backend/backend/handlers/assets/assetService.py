@@ -752,6 +752,9 @@ def unarchive_multi_assetFiles(location, bucket, database_id=None, asset_id=None
     prefix = location_model.Key
     if not prefix:
         return 0
+    # Without a stored leading '/', where the archive put its markers (held_objects), for the listing and for
+    # the single-file candidate path alike (#2240)
+    prefix = normalize_location(prefix)
 
     archive_markers = get_asset_archive_marker_versions(database_id, asset_id) if (database_id and asset_id) else {}
     if not archive_markers:
@@ -768,8 +771,7 @@ def unarchive_multi_assetFiles(location, bucket, database_id=None, asset_id=None
         # List current delete markers and remove only those the asset archive created
         paginator = s3.get_paginator('list_object_versions')
         markers_to_remove = []
-        # Listed without a stored leading '/', where the archive put its markers (held_objects) (#2240)
-        for page in paginator.paginate(Bucket=bucket, Prefix=normalize_location(prefix)):
+        for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
             for delete_marker in page.get('DeleteMarkers', []):
                 if not delete_marker.get('IsLatest'):
                     continue

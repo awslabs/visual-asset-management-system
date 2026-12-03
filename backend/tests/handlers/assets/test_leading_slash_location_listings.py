@@ -13,13 +13,16 @@ Each case runs the real reader against a versioned moto bucket that holds the as
 and one key spelled with the leading ``/`` (``/scans/lit.txt``, as releases up to v2.6.7 or another tool
 wrote it). An asset stored at ``/scans/`` must list exactly what an asset stored at ``scans/`` lists; the
 ``scans/`` cases are the control and behave the same before and after the fix. An asset at ``A1/`` is a
-second control.
+second control. ``TestEachLocationShape`` runs the same listings for a nested folder (``/a/b/``), a folder
+stored with two leading ``/`` (``//x/``) and a single-file asset (``/scans/model.glb``), each beside its
+control without the leading ``/``.
 """
 
 import boto3
 import pytest
 from moto import mock_aws
 
+from backend.backend.common.assetLocations import object_key_for_request, relative_path_in
 from backend.backend.handlers.assets import assetFiles as af  # noqa: E402
 from backend.tests.handlers.assets.test_assetVersions_change_provenance import _assetVersions as av
 from backend.tests.handlers.assets.test_assetExportService_authz_fail_closed import (  # noqa: E402
@@ -48,6 +51,16 @@ OTHER_ASSET = ("A1/x.txt", "A1/sub/y.txt")
 # The stored location of the asset: with the leading '/', and the control without it
 STORED = pytest.mark.parametrize("stored", ["/scans/", "scans/"], ids=["leading-slash", "control-no-slash"])
 
+# More location shapes, each with its control without the leading '/': a nested folder, a folder stored with
+# two leading '/', and a single-file asset. Their keys differ from the '/scans/' files above, so each is seeded
+# with the keys the file routes write for it (object_key_for_request) and checked against them.
+FOLDER_PATHS = ["/f.txt", "/sub/g.txt", "//e.txt"]
+SINGLE_FILE_PATHS = ["/model.glb", "/sub/g.txt", "/model.glb.previewFile.png"]
+SHAPES = pytest.mark.parametrize("stored", [
+    "/scans/", "scans/", "/a/b/", "a/b/", "//x/", "x/", "/scans/model.glb", "scans/model.glb",
+], ids=["leading-slash", "control-no-slash", "nested", "control-nested", "double-slash", "control-double-slash",
+        "single-file", "control-single-file"])
+
 
 @pytest.fixture
 def s3():
@@ -69,9 +82,8 @@ def _current_version(s3, key):
     return s3.head_object(Bucket=BUCKET, Key=key)["VersionId"]
 
 
-@pytest.fixture
-def file_routes(s3, monkeypatch):
-    """The file list route's module, wired to the moto bucket and one asset record per stored location."""
+def _wire_file_routes(monkeypatch, client):
+    """The file list route's module, wired to a moto bucket and one asset record per stored location."""
     rows = {}
 
     def _asset(stored):
@@ -80,12 +92,17 @@ def file_routes(s3, monkeypatch):
         return rows["row"]
 
     monkeypatch.setattr(af, "buckets_table", AttributionBucketsTable([registration("b1", BUCKET, "")]))
-    monkeypatch.setattr(af, "s3_client", s3)
+    monkeypatch.setattr(af, "s3_client", client)
     monkeypatch.setattr(af, "get_asset_with_permissions", lambda *args, **kwargs: rows["row"])
     monkeypatch.setattr(af, "get_default_bucket_details",
                         lambda bucket_id: {"bucketId": bucket_id, "bucketName": BUCKET, "baseAssetsPrefix": ""})
     monkeypatch.setattr(af, "MAX_PARALLEL_S3_WORKERS", 1)
     return _asset
+
+
+@pytest.fixture
+def file_routes(s3, monkeypatch):
+    return _wire_file_routes(monkeypatch, s3)
 
 
 @pytest.mark.unit
@@ -216,3 +233,96 @@ class TestTheAssetUnarchive:
         assert service.unarchive_multi_assetFiles({"Key": "/scans/"}, BUCKET, DB, "scans", "alice") == 1
         versions = s3.list_object_versions(Bucket=BUCKET, Prefix="scans/sub/y.txt")
         assert [m["VersionId"] for m in versions.get("DeleteMarkers", []) if m["IsLatest"]] == [own]
+
+    @pytest.mark.parametrize("stored", ["/scans/model.glb", "scans/model.glb"],
+                             ids=["leading-slash", "control-no-slash"])
+    def test_a_single_file_archive_recorded_by_the_bare_key_is_restored(self, s3, monkeypatch, stored):
+        """A single-file archive may record its files relative to the bare file key: '/' for the object,
+        '/.previewFile.png' for its preview."""
+        obj, preview = "scans/model.glb", "scans/model.glb.previewFile.png"
+        for key in (obj, preview):
+            s3.put_object(Bucket=BUCKET, Key=key, Body=b"content")
+        markers = {"/": {s3.delete_object(Bucket=BUCKET, Key=obj)["VersionId"]},
+                   "/.previewFile.png": {s3.delete_object(Bucket=BUCKET, Key=preview)["VersionId"]}}
+        service = _load_asset_service()
+        monkeypatch.setattr(service, "s3", s3)
+        monkeypatch.setattr(service, "get_asset_archive_marker_versions", lambda *args: markers)
+        monkeypatch.setattr(service, "asset_file_version_history_table", None)
+        monkeypatch.setattr(service, "MAX_PARALLEL_S3_WORKERS", 1)
+        assert service.unarchive_multi_assetFiles({"Key": stored}, BUCKET, DB, "scans", "alice") == 2
+        for key in (obj, preview):
+            assert s3.head_object(Bucket=BUCKET, Key=key)["VersionId"]
+
+
+@pytest.fixture
+def empty_s3():
+    with mock_aws():
+        client = boto3.client("s3", region_name="us-east-1")
+        client.create_bucket(Bucket=BUCKET)
+        client.put_bucket_versioning(Bucket=BUCKET, VersioningConfiguration={"Status": "Enabled"})
+        yield client
+
+
+def _seed_shape(s3, stored):
+    """The keys the file routes write for the shape's paths, by path; plus, for a stored leading '/', the
+    same location spelled as stored (a marker and one file, as v2.6.7 wrote them), and other assets' keys."""
+    paths = FOLDER_PATHS if stored.endswith("/") else SINGLE_FILE_PATHS
+    keys = {}
+    for path in paths:
+        keys[path] = object_key_for_request(stored, path)
+        s3.put_object(Bucket=BUCKET, Key=keys[path], Body=b"content")
+    if stored.startswith("/"):
+        s3.put_object(Bucket=BUCKET, Key=stored, Body=b"")
+        s3.put_object(Bucket=BUCKET, Key=stored.rstrip("/") + "/lit.txt", Body=b"old")
+    for key in ("Z9/a.txt", "Z9/b.txt", "/Z8/c.txt"):
+        s3.put_object(Bucket=BUCKET, Key=key, Body=b"other")
+    return keys
+
+
+@pytest.mark.unit
+class TestEachLocationShape:
+    """Each listing holds exactly the keys the file routes write for the location, and each listed path
+    resolves back to its key through the file routes' rule."""
+
+    @SHAPES
+    def test_the_file_list_holds_the_keys_the_routes_act_on(self, empty_s3, monkeypatch, stored):
+        keys = _seed_shape(empty_s3, stored)
+        _wire_file_routes(monkeypatch, empty_s3)(stored)
+        listed = {item.relativePath: item.key for item in _list({"basic": "true"}).items if not item.isFolder}
+        assert listed == {path: key for path, key in keys.items() if ".previewFile." not in path}
+        for path, key in listed.items():
+            assert object_key_for_request(stored, path) == key
+
+    @SHAPES
+    def test_a_version_of_the_latest_files_holds_the_keys_the_routes_act_on(self, empty_s3, monkeypatch, stored):
+        keys = _seed_shape(empty_s3, stored)
+        monkeypatch.setattr(av, "s3_client", empty_s3)
+        files = av.list_s3_files_with_versions(BUCKET, stored)
+        assert {f["key"] for f in files} == set(keys.values())
+        for f in files:
+            assert av.object_key_for_path(stored, f["relativeKey"]) == f["key"]
+
+    @SHAPES
+    def test_the_export_listing_holds_the_keys_the_routes_act_on(self, empty_s3, monkeypatch, stored):
+        keys = _seed_shape(empty_s3, stored)
+        export = _load_export()
+        monkeypatch.setattr(export, "s3_client", empty_s3)
+        files = export.list_s3_files(BUCKET, stored, exclude_folders=True)
+        assert {f["key"] for f in files} == set(keys.values())
+        for f in files:
+            assert object_key_for_request(stored, f["relativePath"]) == f["key"]
+
+    @SHAPES
+    def test_the_unarchive_restores_every_archived_key(self, empty_s3, monkeypatch, stored):
+        keys = _seed_shape(empty_s3, stored)
+        service = _load_asset_service()
+        markers = {}
+        for key in keys.values():
+            version_id = empty_s3.delete_object(Bucket=BUCKET, Key=key)["VersionId"]
+            path = service.normalize_history_file_path(relative_path_in(stored, key))
+            markers.setdefault(path, set()).add(version_id)
+        monkeypatch.setattr(service, "s3", empty_s3)
+        monkeypatch.setattr(service, "get_asset_archive_marker_versions", lambda *args: markers)
+        monkeypatch.setattr(service, "asset_file_version_history_table", None)
+        monkeypatch.setattr(service, "MAX_PARALLEL_S3_WORKERS", 1)
+        assert service.unarchive_multi_assetFiles({"Key": stored}, BUCKET, DB, "scans", "alice") == len(keys)
