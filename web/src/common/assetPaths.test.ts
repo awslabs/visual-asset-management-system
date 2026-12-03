@@ -30,6 +30,11 @@ describe("pathInAsset", () => {
     it("reads a single-file asset's file and its companion files", () => {
         expect(pathInAsset("team1/a1/scene.usd", "team1/a1/scene.usd")).toBe("scene.usd");
         expect(pathInAsset("team1/a1/scene.usd/tex/a.png", "team1/a1/scene.usd")).toBe("tex/a.png");
+        // The companion entry named exactly like the file is listed one level down (#2212); the
+        // single-file rule in full is in assetPaths.singleFile.test.ts.
+        expect(pathInAsset("team1/a1/scene.usd/scene.usd", "team1/a1/scene.usd")).toBe(
+            "scene.usd/scene.usd"
+        );
     });
 
     it("keeps a full key whole when the location is unknown", () => {

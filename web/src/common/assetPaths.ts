@@ -21,10 +21,63 @@ import { fetchAsset } from "../services/APIService";
 
 /**
  * The path of a file in its asset, without a leading "/". A key the location does not hold is a path in
- * the asset already. In a single-file asset the location is the file, and its other files sit under
- * `{location}/`. Without the location a full key stays whole, which the download route still reads as
+ * the asset already. Without the location a full key stays whole, which the download route still reads as
  * the asset's key.
+ *
+ * A folder location holds every key under it. A single-file location holds its own key, its previews
+ * (`{key}.previewFile.{ext}`) and the keys under `{key}/`, each with the path the backend lists it under
+ * (`relative_path_in` in backend/backend/common/assetLocations.py), so that the download route, which
+ * reads the path back against the location, reaches the same object:
+ *
+ * - the file itself is `{file name}`, its previews `{file name}.previewFile.{ext}`;
+ * - a companion entry named exactly like the file (`{key}/{file name}`, and the chain below it) is
+ *   listed one level down per link: `{key}/{file name}` is `{file name}/{file name}` (#2212);
+ * - every other key under `{key}/` keeps the path after the file key: `{key}/tex/a.png` is
+ *   `{file name}/tex/a.png`. Stripping the file key there would give two keys one path.
  */
+const PREVIEW_FILE_PATTERN = ".previewFile.";
+const fileName = (key: string): string => key.split("/").pop() || key;
+
+/** `(base, ".previewFile.{ext}")` for a preview key, else `(key, "")`; as the backend's `_split_preview`. */
+const splitPreview = (key: string): [string, string] => {
+    const index = key.lastIndexOf(PREVIEW_FILE_PATTERN);
+    if (index > 0) {
+        const base = key.slice(0, index);
+        const extension = key.slice(index + PREVIEW_FILE_PATTERN.length);
+        if (extension && !extension.includes("/")) return [base, key.slice(index)];
+    }
+    return [key, ""];
+};
+
+/** The number of `{file name}` segments after the file key, when every segment is the file name; else -1. */
+const chainDepth = (location: string, key: string): number => {
+    if (key === location) return 0;
+    if (!key.startsWith(`${location}/`)) return -1;
+    const name = fileName(location);
+    const segments = key.slice(location.length + 1).split("/");
+    return segments.every((segment) => segment === name) ? segments.length : -1;
+};
+
+const singleFilePath = (fileKey: string, location: string): string => {
+    // Only a key the location holds has a path in the asset: the file, a preview beside it, or a key under it.
+    const held =
+        fileKey === location ||
+        fileKey.startsWith(`${location}/`) ||
+        splitPreview(fileKey)[0] === location;
+    if (!held) return fileKey;
+    const name = fileName(location);
+    // The whole key first: a file named like a preview (`x.previewFile.png`) is a chain key itself.
+    const depth = chainDepth(location, fileKey);
+    if (depth >= 0) return new Array(depth + 1).fill(name).join("/");
+    const [body, preview] = splitPreview(fileKey);
+    const bodyDepth = chainDepth(location, body);
+    if (bodyDepth >= 0) return new Array(bodyDepth + 1).fill(name).join("/") + preview;
+    // Every other key under the file key keeps the path after it. The folder marker is the asset's
+    // folder itself, which the callers read as "/"; the backend's answer keeps its leading "/" here.
+    const rest = fileKey.slice(location.length + 1);
+    return rest || "/";
+};
+
 export const pathInAsset = (fileKey: string, assetLocationKey?: string | null): string => {
     if (fileKey.startsWith("/")) return fileKey.slice(1);
     const location = (assetLocationKey || "").replace(/^\/+/, "");
@@ -32,8 +85,7 @@ export const pathInAsset = (fileKey: string, assetLocationKey?: string | null): 
     if (location.endsWith("/")) {
         return fileKey.startsWith(location) ? fileKey.slice(location.length) : fileKey;
     }
-    if (fileKey === location) return location.split("/").pop() || location;
-    return fileKey.startsWith(`${location}/`) ? fileKey.slice(location.length + 1) : fileKey;
+    return singleFilePath(fileKey, location);
 };
 
 /**
