@@ -58,6 +58,7 @@ EXPECTED_LISTING = {
         "/uploads": {"POST"},
         "/database/{databaseId}/assets/{assetId}": {"GET"},
         "/database/{databaseId}/assets/{assetId}/archiveAsset": {"DELETE"},
+        "/database/{databaseId}/assets/{assetId}/archiveFile": {"DELETE"},
         "/database/{databaseId}/assets/{assetId}/metadata": {"GET", "POST"},
         "/database/{databaseId}/assets/{assetId}/metadata/file": {"GET", "POST"},
         "/asset-links/{assetLinkId}/metadata": {"GET", "POST", "PUT", "DELETE"},
@@ -72,7 +73,10 @@ EXPECTED_LISTING = {
     },
 }
 # Routes the web gates an action on that no template above grants, so neither listing names them.
-UNLISTED_GATED_ROUTES = {"/database/{databaseId}/assets/{assetId}/deleteAsset"}
+UNLISTED_GATED_ROUTES = {
+    "/database/{databaseId}/assets/{assetId}/deleteAsset",
+    "/database/{databaseId}/assets/{assetId}/deleteAssetPreview",
+}
 # Every route either listing names, plus the unlisted ones; each template is evaluated on all of them,
 # so a route missing from a template's listing asserts that the role is offered no method on it.
 GATED_ROUTE_PATHS = sorted(

@@ -175,7 +175,7 @@ vamscli assets delete <ASSET_ID> [OPTIONS]
 | `--json-output`    | Flag | No       | Output raw JSON response         |
 
 :::danger[Permanent Deletion]
-This action permanently removes the asset record, all files and versions from Amazon S3, all links and relationships, comments, version history, metadata, and SNS topics. When Amazon S3 does not delete every version of the asset's files, the delete is refused and the asset is kept (see below). The `--confirm` flag is required. When the command runs in an interactive terminal without `--json-output`, an additional confirmation prompt appears; in a script, pipe or CI job, or with `--json-output`, `--confirm` alone proceeds.
+This action permanently removes the asset record, all files and versions from Amazon S3, all links and relationships, comments, version history, metadata, SNS topics, and every user's zip downloads of the asset (one still being built is stopped). When Amazon S3 does not delete every version of the asset's files, or the asset's zip downloads cannot all be removed, the delete is refused and the asset is kept (see below). The `--confirm` flag is required. When the command runs in an interactive terminal without `--json-output`, an additional confirmation prompt appears; in a script, pipe or CI job, or with `--json-output`, `--confirm` alone proceeds.
 :::
 
 When Amazon S3 does not delete every version of the asset's files, for example because a bucket policy denies the delete or the objects are locked, the API refuses the delete with `400` and keeps the asset and the files Amazon S3 kept. The command prints `✗ Delete Refused:` followed by the API's message and a hint, and exits `1`. With `--json-output` it prints one JSON object whose `error_type` is `InvalidAssetDataError`:
@@ -188,6 +188,8 @@ When Amazon S3 does not delete every version of the asset's files, for example b
 ```
 
 Remove the cause and run the delete again.
+
+When the asset's zip downloads cannot all be removed, the API refuses the delete with `400` and keeps the asset. The command reports it as above, and the API's message is `Error permanently deleting asset: the asset's zip downloads could not all be removed. The asset was kept; try again.` Run the delete again.
 
 ---
 
@@ -368,11 +370,14 @@ vamscli asset-version create [OPTIONS]
 | -------------------- | ---- | -------- | ------------------------------------------------------- |
 | `-d`, `--database`   | TEXT | Yes      | Database ID                                             |
 | `-a`, `--asset`      | TEXT | Yes      | Asset ID                                                |
-| `--comment`          | TEXT | Yes      | Comment for the new version                             |
+| `--comment`          | TEXT | Yes\*    | Comment for the new version                             |
 | `--alias`            | TEXT | No       | Version alias (e.g., RC1, GA, Beta; max 64 characters)  |
 | `--use-latest-files` | Flag | No       | Use latest files in Amazon S3 (default: true)           |
 | `--files`            | TEXT | No       | JSON string or file path with specific files to version |
+| `--json-input`       | TEXT | No       | JSON string or file path with the complete request body |
 | `--json-output`      | Flag | No       | Output raw JSON response                                |
+
+\*Not needed with `--json-input`, whose body carries `comment` instead.
 
 ```bash
 vamscli asset-version create -d my-db -a my-asset --comment "Release candidate" --alias "RC1"
@@ -446,13 +451,16 @@ vamscli asset-version revert [OPTIONS]
 | `-d`, `--database`                           | TEXT | Yes      | Database ID                                     |
 | `-a`, `--asset`                              | TEXT | Yes      | Asset ID                                        |
 | `-v`, `--version`                            | TEXT | Yes      | Version ID to revert to                         |
-| `--comment`                                  | TEXT | No       | Comment for the new version created by revert   |
+| `--comment`                                  | TEXT | Yes\*    | Comment for the new version created by revert   |
 | `--revert-metadata` / `--no-revert-metadata` | Flag | No       | Revert metadata and attributes (default: false) |
+| `--json-input`                               | TEXT | No       | JSON string or file path with the request body  |
 | `--json-output`                              | Flag | No       | Output raw JSON response                        |
+
+\*Not needed with `--json-input`, whose body carries `comment` instead. The API refuses a revert without a comment.
 
 ```bash
 vamscli asset-version revert -d my-db -a my-asset -v 1 --comment "Reverting to stable"
-vamscli asset-version revert -d my-db -a my-asset -v 1 --revert-metadata
+vamscli asset-version revert -d my-db -a my-asset -v 1 --comment "Restore metadata" --revert-metadata
 ```
 
 ---

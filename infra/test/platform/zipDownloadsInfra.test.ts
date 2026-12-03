@@ -37,6 +37,7 @@ import { ZIP_DOWNLOAD_RETENTION_DAYS } from "../../lib/nestedStacks/storage/stor
 jest.setTimeout(900_000);
 
 const SERVICE_HANDLER = "handlers.assets.zipDownloadService.lambda_handler";
+const ASSET_SERVICE_HANDLER = "handlers.assets.assetService.lambda_handler";
 const ARCHIVE_EXECUTE_HANDLER = "vamsExecuteZipArchivePipeline.lambda_handler";
 /** The terminal writers' callback registry variable, removed with the registry (#1135). */
 const CALLBACK_REGISTRY_ENV = "CALLBACK_FUNCTIONS_BY_SYSTEM_TRIGGER";
@@ -77,6 +78,18 @@ function roleStatements(synth: SynthResult, fn: Resource): any[] {
         .ofType("AWS::IAM::Policy")
         .filter((p) => p.stack === fn.stack)
         .filter((p) => JSON.stringify(p.properties.Roles ?? []).includes(roleId ?? roleRef))
+        .flatMap((p) => p.properties.PolicyDocument.Statement as any[]);
+}
+
+/**
+ * Every statement attached to a function's role: its default policy and the managed overflow policies
+ * CDK splits a large role policy into (the asset service's role has them).
+ */
+function attachedRoleStatements(synth: SynthResult, fn: Resource): any[] {
+    const roleId = (fn.properties.Role?.["Fn::GetAtt"] ?? [])[0];
+    return [...synth.ofType("AWS::IAM::Policy"), ...synth.ofType("AWS::IAM::ManagedPolicy")]
+        .filter((p) => p.stack === fn.stack)
+        .filter((p) => JSON.stringify(p.properties.Roles ?? []).includes(roleId))
         .flatMap((p) => p.properties.PolicyDocument.Statement as any[]);
 }
 
@@ -145,6 +158,36 @@ function expectS3MutationsPrefixScoped(statements: any[]): void {
             expect(SynthResult.flatten(r)).toMatch(/\/vams\.preparedDownloads\/\*$/);
         }
     }
+}
+
+/**
+ * The asset service's permanent delete removes every user's zip download jobs of the asset (#2185):
+ * Query on the job table's asset index only, and GetItem and DeleteItem on the table only, never a
+ * scan, a write or the other index.
+ */
+function expectAssetServiceZipCleanupGrant(synth: SynthResult): void {
+    const statements = attachedRoleStatements(
+        synth,
+        functionByHandler(synth, ASSET_SERVICE_HANDLER)
+    ).filter((s) =>
+        []
+            .concat(s.Resource)
+            .some((r) => /ZipDownloadRequestsStorageTable/.test(SynthResult.flatten(r)))
+    );
+    const byActions = Object.fromEntries(
+        statements.map((s) => [actionsOf(s).sort().join(","), [].concat(s.Resource)])
+    );
+    expect(Object.keys(byActions).sort()).toEqual(
+        ["dynamodb:DeleteItem,dynamodb:GetItem", "dynamodb:Query"].sort()
+    );
+    const query = byActions["dynamodb:Query"].map((r) => SynthResult.flatten(r));
+    expect(query).toHaveLength(1);
+    expect(query[0]).toMatch(/ZipDownloadRequestsStorageTable.*\/index\/AssetIndex$/);
+    const rows = byActions["dynamodb:DeleteItem,dynamodb:GetItem"].map((r) =>
+        SynthResult.flatten(r)
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).not.toMatch(/\/index\//);
 }
 
 describe.each(ALL_TEMPLATES)("always deployed (%s, feature off as shipped)", (name) => {
@@ -354,6 +397,17 @@ describe.each(ALL_TEMPLATES)("always deployed (%s, feature off as shipped)", (na
         }
     });
 
+    test("the asset service may remove a deleted asset's zip download jobs, and start no sweep (#2185)", () => {
+        expectAssetServiceZipCleanupGrant(synth);
+        const fn = functionByHandler(synth, ASSET_SERVICE_HANDLER);
+        expect(envOf(fn).ZIP_DOWNLOAD_SWEEP_STATE_MACHINE_ARN).toBeUndefined();
+        expect(
+            attachedRoleStatements(synth, fn).filter((s) =>
+                actionsOf(s).includes("states:StartExecution")
+            )
+        ).toEqual([]);
+    });
+
     test("no delayed sweep with the feature off: no state machine, no ARN, no grant (#1125 D16)", () => {
         expect(
             synth.where("AWS::StepFunctions::StateMachine", (r) =>
@@ -515,6 +569,25 @@ describe.each(ALL_TEMPLATES)("feature on (%s)", (name) => {
             expect(actionsOf(starts[0])).toEqual(["states:StartExecution"]);
             expect([].concat(starts[0].Resource).map((r) => SynthResult.flatten(r))).toEqual([arn]);
         }
+    });
+
+    test("the asset service may start a deleted asset's job sweeps, on the sweep's exact ARN only (#2185)", () => {
+        expectAssetServiceZipCleanupGrant(synth);
+        const machine = synth.where("AWS::StepFunctions::StateMachine", (r) =>
+            r.logicalId.startsWith("ZipDownloadSweepStateMachine")
+        )[0];
+        const fn = functionByHandler(synth, ASSET_SERVICE_HANDLER);
+        const arn = SynthResult.flatten(envOf(fn).ZIP_DOWNLOAD_SWEEP_STATE_MACHINE_ARN);
+        expect(arn).toMatch(
+            new RegExp(`:states:[^:]+:[^:]+:stateMachine:${machine.properties.StateMachineName}$`)
+        );
+        expect(JSON.stringify(envOf(fn))).not.toContain(machine.logicalId);
+        const starts = attachedRoleStatements(synth, fn).filter((s) =>
+            actionsOf(s).includes("states:StartExecution")
+        );
+        expect(starts).toHaveLength(1);
+        expect(actionsOf(starts[0])).toEqual(["states:StartExecution"]);
+        expect([].concat(starts[0].Resource).map((r) => SynthResult.flatten(r))).toEqual([arn]);
     });
 
     test("the zip download service is no terminal callback: only the sweep may invoke it", () => {
