@@ -871,7 +871,7 @@ paths:
             security:
             -   DefaultCognitoAuthorizer: []
         post:
-            summary: "Update login profile for particular user. Primary API call to trigger updating profiles from JWT or organizational logic. Body contents (optional) may get overriden internally by organizational specific profile. "
+            summary: "Update login profile for particular user. Primary API call to trigger updating profiles from JWT or organizational logic. Body contents (optional) may get overriden internally by organizational specific profile. When the request has no `email`, the profile keeps the email it already stores, unless the caller's token carries an `email` claim, which replaces it."
             requestBody:
                 required: false
                 content:
