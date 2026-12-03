@@ -92,9 +92,9 @@ class TestTheExportAttachesTheNewestPreview:
 
 @pytest.mark.unit
 class TestADoubleSlashFileExportsItsOwnPreviewPath:
-    """``{location}//x.glb`` is its own file at ``//x.glb`` (#1977), beside ``/x.glb``. The folder branch of the
-    preview mapping cut the location off ``{location}//x.glb.previewFile.png`` and kept
-    ``/x.glb.previewFile.png``, the other file's preview path (#2257)."""
+    """``{location}//x.glb`` is its own file at ``//x.glb``, beside ``/x.glb``. Its preview
+    ``{location}//x.glb.previewFile.png`` exports as ``//x.glb.previewFile.png``, not as
+    ``/x.glb.previewFile.png``, the other file's preview path."""
 
     def test_x_and_double_slash_x_each_export_their_own_preview(self):
         m = _load_asset_export_service()
@@ -132,7 +132,7 @@ class TestADoubleSlashFileExportsItsOwnPreviewPath:
         }, previews
 
     def test_a_stored_leading_slash_location_maps_the_same_way(self):
-        """A location stored as '/db/asset/' (#2240) lists and maps the keys without that '/'."""
+        """A location stored as '/db/asset/' lists and maps the keys without that '/'."""
         m = _load_asset_export_service()
         s3 = _DatedS3({
             f"{_PREFIX}x.glb": _OLD,

@@ -1,11 +1,10 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
-"""A copy, move or rename writes the file's preview beside the destination key, empty segments kept (#2258).
+"""A copy, move or rename writes the file's preview beside the destination key, empty segments kept.
 
-``{location}//q.glb`` is its own file at ``//q.glb`` (#1977), and ``{location}/q.glb`` is another file at
-``/q.glb``. The preview destination was ``os.path.join(os.path.dirname(dest_key), name)``, and ``dirname``
-drops the ``/`` run before the file name: a copy, move or rename to ``//q.glb`` wrote its preview to
-``{location}/q.glb.previewFile.png``, a new version of ``/q.glb``'s preview, and left ``//q.glb`` without one.
+``{location}//q.glb`` is its own file at ``//q.glb``, and ``{location}/q.glb`` is another file at ``/q.glb``.
+A copy, move or rename to ``//q.glb`` writes its preview to ``{location}//q.glb.previewFile.png`` and leaves
+``/q.glb``'s preview, ``{location}/q.glb.previewFile.png``, as it is.
 These tests run the three operations through ``copy_file`` and ``move_file`` against a versioned moto bucket.
 """
 

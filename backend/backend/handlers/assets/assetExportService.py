@@ -1627,7 +1627,7 @@ def process_asset_batch(
                     base_file_key = file['key']
                     top_preview = select_newest_preview_file(preview_lookup.get(base_file_key, []))
                     # The path the file list gives the preview key, so '{location}//x.glb.previewFile.png'
-                    # is '//x.glb.previewFile.png', not the preview path of the other file '/x.glb' (#2257)
+                    # is '//x.glb.previewFile.png', not the preview path of the other file '/x.glb'
                     if top_preview:
                         preview_file_path = relative_path_in(asset_location_key, top_preview) or ''
 

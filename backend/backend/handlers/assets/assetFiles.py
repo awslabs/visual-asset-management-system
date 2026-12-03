@@ -1500,8 +1500,8 @@ def process_preview_files(
     
     for preview_file in preview_files:
         # The destination key followed by the preview's own suffix ('.previewFile.{ext}'; every key listed
-        # above starts with source_key). Joining onto os.path.dirname(dest_key) dropped an empty segment, so a
-        # destination '{location}//q.glb' wrote its preview to the preview key of the other file '/q.glb' (#2258)
+        # above starts with source_key), so the empty segments of '{location}//q.glb' are kept and its preview
+        # is not the preview of the other file '/q.glb'
         preview_dest = dest_key + preview_file[len(source_key):]
         
         logger.info(f"{operation.capitalize()}ing preview file from {preview_file} to {preview_dest}")
