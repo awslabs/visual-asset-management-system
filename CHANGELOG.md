@@ -857,6 +857,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Workflows** Creating or updating a workflow, and saving a trigger, refuse a default template ID its pipeline does not have, and deleting a template warns about the workflow steps that name it. ([#1411](https://github.com/awslabs/visual-asset-management-system/issues/1411))
     -   Note: a saved workflow or trigger whose default template was deleted earlier still saves, with a warning.
 -   **Backend** Creating an asset in a database that does not exist answers `VAMS General Error: Database does not exist`, with the prefix once; the handler passed a message that already carried it. ([#2202](https://github.com/awslabs/visual-asset-management-system/issues/2202))
+-   **Web** After a permanent delete from the asset page, the file manager stops loading the deleted asset's file list as the page navigates away and requests no further page of its files. ([#2218](https://github.com/awslabs/visual-asset-management-system/issues/2218))
 
 ### Chores
 
