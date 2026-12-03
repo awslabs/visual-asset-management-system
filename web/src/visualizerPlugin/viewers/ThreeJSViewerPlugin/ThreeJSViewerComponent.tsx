@@ -501,9 +501,13 @@ const ThreeJSViewerComponent: React.FC<ViewerPluginProps> = ({
 
                         console.log(`Successfully loaded ${fileName}`);
                     } catch (fileError: any) {
-                        // This run's cleanup aborted the download: a cancellation, so nothing is
-                        // logged or listed and the rest of this load stops.
-                        if (cancelledByCleanup(fileError)) return;
+                        // This run's cleanup stopped the load: a cancellation, so nothing is logged or
+                        // listed and the rest of this load stops. Cleanup aborts the download, and it also
+                        // deletes window.THREEBundle, so a parse that was still running can refuse with
+                        // "ThreeJS bundle not loaded" after the cancellation: the same cancellation, as a
+                        // plain Error rather than an AbortError (#2233). A run that was not cancelled still
+                        // reports every error, an AbortError from a stopped download included.
+                        if (cancelled || cancelledByCleanup(fileError)) return;
                         // Console logging only: a % specifier in the interpolated value can at most
                         // garble this one log line; nothing is executed, stored or returned from
                         // it.

@@ -462,6 +462,42 @@ describe("ThreeJSViewerComponent load cancellation (#1643)", () => {
         view.unmount();
     });
 
+    it("logs nothing when its own cleanup removed the bundle before the file was parsed (#2233)", async () => {
+        // Cleanup deletes window.THREEBundle. A run it cancelled can reach the parser after that, and the
+        // parser then refuses with "ThreeJS bundle not loaded": the cancellation seen from the other side,
+        // as a plain Error rather than an AbortError. The next run loads the bundle again and renders.
+        global.fetch = jest.fn(() =>
+            Promise.resolve({ ok: true, arrayBuffer: () => Promise.resolve(new ArrayBuffer(8)) })
+        ) as any;
+        // The first file's parse is still running when the viewer is given other files; it then finds
+        // the bundle gone. Every later parse succeeds.
+        let releaseFirstParse!: () => void;
+        const firstParseHeld = new Promise<void>((resolve) => (releaseFirstParse = resolve));
+        mockedLoadFile.mockImplementation(() => {
+            if (mockedLoadFile.mock.calls.length === 1) {
+                return firstParseHeld.then(() =>
+                    Promise.reject(new Error("ThreeJS bundle not loaded"))
+                );
+            }
+            return Promise.resolve({ object: mesh(), warnings: [] });
+        });
+
+        const view = renderViewer("models/first.glb");
+        await waitFor(() => expect(mockedLoadFile).toHaveBeenCalledTimes(1));
+
+        // Other files mid-parse: the load effect re-runs and its cleanup cancels the first run and
+        // deletes the bundle. Only then does the first parse fail.
+        view.rerender(viewerElement("models/second.glb"));
+        releaseFirstParse();
+        await waitFor(() => expect(mockedLoadFile).toHaveBeenCalledTimes(2));
+
+        expect(loadErrorLines()).toEqual([]);
+        expect(sceneErrorLogged()).toBe(false);
+        expect(screen.queryByText(/failed to load|bundle not loaded/i)).toBeNull();
+
+        view.unmount();
+    });
+
     it("still logs and shows a download that failed", async () => {
         global.fetch = jest.fn(() => Promise.resolve({ ok: false, status: 500 })) as any;
 
