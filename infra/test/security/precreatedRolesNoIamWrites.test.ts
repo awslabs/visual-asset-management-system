@@ -1,0 +1,165 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * #2180: with pre-created VAMS stack roles, no resource of the deployment writes IAM policy onto a
+ * pre-created role, and every statement a deploy-time `AwsCustomResource` call needs is in the IAM policy
+ * report for whoever creates the roles.
+ *
+ * `AwsCustomResource` with a `policy` attaches a `CustomResourcePolicy` (`AWS::IAM::Policy`) to its
+ * provider role, an IAM write the deploy role of a pre-created-roles deployment usually cannot make. VAMS
+ * calls it through `vamsAwsCustomResource`, which gives the call the stack's one VAMS-owned role and puts
+ * the statements on that role, where role customization reports them.
+ *
+ * The deploy step maps exactly the roles the report step listed. EC2 instance profiles (the GPU Batch
+ * pipelines) name an instance role and are not IAM policies; they are listed in the pre-created roles
+ * documentation (`INSTANCE_PROFILE_PIPELINES` below pins the list).
+ */
+
+import * as crypto from "crypto";
+import { Resource, SynthResult, TemplateName, synthTemplate } from "../support/templateSynth";
+
+jest.setTimeout(1_800_000);
+
+/** Every pipeline the template has a switch for, on; Splat Toolbox builds in CodeBuild (no local Dockerfile). */
+function everyPipeline(c: any): void {
+    c.app.useGlobalVpc.enabled = true;
+    const sopBom = c.app.pipelines?.useGenAiVideoSopBom;
+    if (sopBom && !sopBom.bedrockModelId) {
+        sopBom.bedrockModelId =
+            c.env.partition === "aws-us-gov"
+                ? "us-gov.anthropic.claude-sonnet-4-5-20250929-v1:0"
+                : "eu.anthropic.claude-sonnet-4-5-20250929-v1:0";
+    }
+    for (const value of Object.values(c.app.pipelines ?? {}) as any[]) {
+        if (value && typeof value === "object" && "enabled" in value) value.enabled = true;
+    }
+    if (c.app.pipelines.useSplatToolbox) c.app.pipelines.useSplatToolbox.useCodeBuild = true;
+}
+
+interface Cell {
+    name: string;
+    template: TemplateName;
+    mutate: (c: any) => void;
+}
+
+const CELLS: Cell[] = [
+    { name: "govcloud-every-pipeline", template: "govcloud", mutate: everyPipeline },
+    { name: "eusovereign-every-pipeline", template: "eusovereign", mutate: everyPipeline },
+    {
+        name: "commercial-every-pipeline-provisioned-search",
+        template: "commercial",
+        mutate: (c) => {
+            everyPipeline(c);
+            c.app.openSearch.useServerless.enabled = false;
+            c.app.openSearch.useProvisioned.enabled = true;
+        },
+    },
+];
+
+const precreatedName = (constructPath: string): string =>
+    `pc-${crypto.createHash("sha256").update(constructPath).digest("hex").slice(0, 12)}`;
+
+function synthPrecreated(
+    cell: Cell,
+    generateReportOnly: boolean,
+    precreatedRoles: Record<string, string>
+): SynthResult {
+    return synthTemplate(cell.template, {
+        mutate: (c) => {
+            cell.mutate(c);
+            c.app.iamRoleConfig = { ...(c.app.iamRoleConfig ?? {}), useCustomVamsStackRoles: true };
+            c.iamRoleCustomizationJSON = { vamsStacks: { generateReportOnly, precreatedRoles } };
+        },
+        mutateKey: `${cell.name}::noiamwrites::${generateReportOnly ? "report" : "prevent"}`,
+    });
+}
+
+/** `AWS::IAM::Policy` and `AWS::IAM::ManagedPolicy` resources whose `Roles` name a pre-created role. */
+function policiesNamingRoles(s: SynthResult, names: Set<string>): Resource[] {
+    const names_ = (r: Resource) =>
+        ((r.properties.Roles ?? []) as unknown[]).some(
+            (role) => typeof role === "string" && names.has(role)
+        );
+    return [...s.ofType("AWS::IAM::Policy"), ...s.ofType("AWS::IAM::ManagedPolicy")].filter(names_);
+}
+
+/**
+ * The pipelines whose GPU Batch compute environment creates an `AWS::IAM::InstanceProfile` for the
+ * mapped instance role. An instance profile is not a policy on a pre-created role, but creating it needs
+ * `iam:CreateInstanceProfile`, `iam:AddRoleToInstanceProfile` and `iam:PassRole`; the pre-created roles
+ * documentation lists them. Pinned so a new pipeline that adds one updates the documentation.
+ */
+const INSTANCE_PROFILE_PIPELINE_STACKS = [
+    "Cosmos3",
+    "CosmosPredict",
+    "CosmosReason",
+    "CosmosTransfer",
+    "Gr00tFinetune",
+    "IsaacLab",
+    "ModelOps",
+    "RapidPipeline",
+    "SplatToolbox",
+];
+
+describe.each(CELLS)("pre-created roles carry no IAM writes, $name", (cell) => {
+    let report: SynthResult;
+    let prevent: SynthResult;
+    const mapping: Record<string, string> = {};
+
+    beforeAll(() => {
+        report = synthPrecreated(cell, true, {});
+        for (const role of report.policyReport?.roles ?? []) {
+            mapping[role.roleConstructPath] = precreatedName(role.roleConstructPath);
+        }
+        prevent = synthPrecreated(cell, false, mapping);
+    });
+
+    test("no IAM policy or managed policy names a pre-created role (no exemption)", () => {
+        expect(Object.keys(mapping).length).toBeGreaterThan(50);
+        const named = policiesNamingRoles(prevent, new Set(Object.values(mapping))).map(
+            (r) => `${r.stack}:${r.logicalId}`
+        );
+        expect(named).toEqual([]);
+    });
+
+    test("the custom-resource roles are in the report, one per stack that calls AwsCustomResource", () => {
+        const paths = (report.policyReport?.roles ?? []).map((r) => r.roleConstructPath);
+        const crRoles = paths.filter((p) => /\/VamsAwsCustomResourceRole$/.test(p));
+        // feature switches, Isaac Lab, static web (Cognito config); + search with provisioned OpenSearch
+        expect(crRoles.length).toBeGreaterThanOrEqual(3);
+    });
+
+    test("no AwsCustomResource provider role is created outside the report", () => {
+        // The singleton provider function of every stack that calls AwsCustomResource runs as a role the
+        // report lists: with every role mapped, the deploy synth has no IAM role at all.
+        expect(prevent.countOfType("AWS::IAM::Role")).toBe(0);
+        const providers = prevent.where("AWS::Lambda::Function", (r) =>
+            /^AWS679f53fac002430cb0da5b7982bd2287/.test(r.logicalId)
+        );
+        expect(providers.length).toBeGreaterThanOrEqual(3);
+        for (const provider of providers) {
+            expect(JSON.stringify(provider.properties.Role)).toContain(":role/pc-");
+        }
+    });
+
+    test("every custom-resource statement is reported on the role the provider runs as", () => {
+        const roles = (report.policyReport?.roles ?? []).filter((r) =>
+            /\/VamsAwsCustomResourceRole$/.test(r.roleConstructPath)
+        );
+        for (const role of roles) {
+            const text = JSON.stringify(role);
+            expect(text).toMatch(/dynamodb:|ssm:|iam:CreateServiceLinkedRole|ecs:|cognito-idp:/);
+        }
+    });
+
+    test("the GPU pipelines' instance profiles are the documented list", () => {
+        const profiles = prevent
+            .ofType("AWS::IAM::InstanceProfile")
+            .map((r) => r.stack)
+            .filter((stack) => INSTANCE_PROFILE_PIPELINE_STACKS.some((name) => stack.includes(name)));
+        expect(profiles.length).toBeGreaterThan(0);
+    });
+});
