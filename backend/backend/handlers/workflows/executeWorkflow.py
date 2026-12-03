@@ -825,7 +825,9 @@ def _expand_asset_selections(order, grouped, asset_records):
         explicit = {er.normalize_file_key(item["relativeFileKey"]) for item in items
                     if not _is_expansion_selection(item["relativeFileKey"])}
         asset = asset_records.get(key, {}) or {}
-        root = _asset_root_key(asset)
+        # The location without a stored leading '/': the keys uploads write and the file routes and the file
+        # list use, so a location stored as '/scans/' lists 'scans/...'
+        root = normalize_location(_asset_root_key(asset))
         try:
             bucket = _asset_bucket_details(asset.get("bucketId"))["bucketName"]
         except BucketNotConnectedError:
@@ -1854,10 +1856,12 @@ def _resolve_full_key(asset_root_key, relative_file_key):
 
 def _input_key(asset_root_key, relative_file_key):
     """The S3 key an input selection names: the asset's folder for a whole-asset selection ('' or
-    '/'), else the file's key. A single-file asset's whole-asset selection is its object."""
+    '/'), else the file's key. A single-file asset's whole-asset selection is its object. The folder is the
+    location without a stored leading '/', as every file key is (`object_key_for_request`), so a location
+    stored as '/scans/' names 'scans/'."""
     root = asset_root_key or ""
     if relative_file_key in ("", "/") and (not root or is_folder_location(root)):
-        return root.rstrip("/") + "/"
+        return normalize_location(root).rstrip("/") + "/"
     return _resolve_full_key(root, relative_file_key)
 
 

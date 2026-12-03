@@ -188,6 +188,8 @@ export function buildAssetService(
         })
     );
 
+    grantZipDownloadCleanupOnAssetDelete(fun, storageResources, config);
+
     grantReadWritePermissionsToAllAssetBuckets(fun);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
@@ -196,6 +198,48 @@ export function buildAssetService(
     suppressCdkNagErrorsByGrantReadWrite(scope);
 
     return fun;
+}
+
+/**
+ * The asset service's permanent delete removes every user's zip download jobs of the asset
+ * (backend common/zipDownloads.delete_asset_downloads): it reads them from the job table's asset
+ * index, reads an unfinished job's row (consistent) and deletes each row; with
+ * app.pipelines.useZipDownloads on it also starts each unfinished job's delayed sweep, on the sweep
+ * state machine's exact ARN. The jobs' objects and open uploads under vams.preparedDownloads/ are
+ * removed through the role's auxiliary-bucket read/write grant. The table deploys whatever `enabled`
+ * says, so its grant does too: jobs left from a time the feature was on go with their asset.
+ */
+function grantZipDownloadCleanupOnAssetDelete(
+    fun: lambda.Function,
+    storageResources: storageResources,
+    config: Config.Config
+): void {
+    const zipTable = storageResources.dynamo.zipDownloadRequestsStorageTable;
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["dynamodb:Query"],
+            resources: [`${zipTable.tableArn}/index/${ZIP_DOWNLOAD_ASSET_INDEX}`],
+        })
+    );
+    fun.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["dynamodb:GetItem", "dynamodb:DeleteItem"],
+            resources: [zipTable.tableArn],
+        })
+    );
+    if (config.app.pipelines.useZipDownloads.enabled) {
+        const arn = zipDownloadSweepStateMachineArn(config);
+        fun.addEnvironment("ZIP_DOWNLOAD_SWEEP_STATE_MACHINE_ARN", arn);
+        fun.addToRolePolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: ["states:StartExecution"],
+                resources: [arn],
+            })
+        );
+    }
 }
 
 export function buildAssetFiles(

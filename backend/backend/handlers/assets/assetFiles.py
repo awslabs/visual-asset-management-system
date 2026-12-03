@@ -51,8 +51,8 @@ from common.assetLocations import (
     NESTED_PATH_REFUSAL, SHARED_LOCATION_WRITE_REFUSAL, SHARED_PATH_REFUSAL, NestedLocations,
     _is_preview_of, aux_owner_filter, aux_scope, contains, derive_location,
     fill_location_attributes, folder_aux_keep, folder_listing_prefix, held_objects, in_folder, is_folder_location,
-    layout_fields, names_own_object, normalize_base_prefix, object_key_for_path, object_key_for_request,
-    relative_path_in, viewer_data_prefix, viewer_data_scope,
+    layout_fields, names_own_object, normalize_base_prefix, normalize_location, object_key_for_path,
+    object_key_for_request, relative_path_in, viewer_data_prefix, viewer_data_scope,
 )
 from common.assetLocationConversion import (
     MOVE_PENDING_REFUSAL, MovedVersionsDeleteIncomplete, delete_moved_source_versions, is_pending_move,
@@ -1504,14 +1504,10 @@ def process_preview_files(
     logger.info(f"Found {len(preview_files)} preview files: {preview_files}")
     
     for preview_file in preview_files:
-        # Calculate the destination preview file path
-        source_dir = os.path.dirname(source_key)
-        dest_dir = os.path.dirname(dest_key)
-        preview_filename = os.path.basename(preview_file)
-        source_filename = os.path.basename(source_key)
-        dest_filename = os.path.basename(dest_key)
-        new_preview_filename = preview_filename.replace(source_filename, dest_filename, 1)
-        preview_dest = os.path.join(dest_dir, new_preview_filename).replace('\\', '/')
+        # The destination key followed by the preview's own suffix ('.previewFile.{ext}'; every key listed
+        # above starts with source_key), so the empty segments of '{location}//q.glb' are kept and its preview
+        # is not the preview of the other file '/q.glb'
+        preview_dest = dest_key + preview_file[len(source_key):]
         
         logger.info(f"{operation.capitalize()}ing preview file from {preview_file} to {preview_dest}")
         
@@ -1790,8 +1786,9 @@ def list_s3_objects_with_archive_status(bucket: str, prefix: str, query_params: 
 
     # A single-file location lists the keys it holds: its object, its own previews and its companion
     # folder {key}/. Each is listed by its own prefix, so keys that only share the location's characters
-    # ({key}.bak, {key}_tiles/...) are never read and cannot fill a page.
-    location = prefix
+    # ({key}.bak, {key}_tiles/...) are never read and cannot fill a page. The location is listed without a
+    # stored leading '/', the keys uploads write and the file routes act on (#2240)
+    location = prefix = normalize_location(prefix)
     single_object = not is_folder_location(location)
     # The prefix filter is a path in the asset: exactly one leading '/' is dropped, so '//' is the folder of the
     # keys with an empty segment after the location ('A1//'), not the whole asset (#1977)
@@ -2241,14 +2238,14 @@ def find_newest_preview_file_for_base(bucket: str, base_key: str) -> Optional[st
     """The key of the newest allowed preview object for ``base_key`` (see select_newest_preview_file).
 
     Only the file's own previews count (``_is_preview_of``): the listed prefix also matches keys inside a
-    folder whose name starts with it, such as ``p/model.glb.previewFile.png/model.glb.previewFile.jpg``."""
-    directory = os.path.dirname(base_key)
-    prefix = f"{directory}/" if directory else ""
-    pattern = f"{os.path.basename(base_key)}{PREVIEW_FILE_PATTERN}"
+    folder whose name starts with it, such as ``p/model.glb.previewFile.png/model.glb.previewFile.jpg``.
+    The prefix is the base file's own key, so ``A1//x.glb`` lists its own previews and not those of
+    ``A1/x.glb`` (#2239)."""
+    prefix = f"{base_key}{PREVIEW_FILE_PATTERN}"
     candidates = []
     try:
         paginator = s3_client.get_paginator('list_objects_v2')
-        for page in paginator.paginate(Bucket=bucket, Prefix=prefix + pattern):
+        for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
             for obj in page.get('Contents', []):
                 if _is_preview_of(base_key, obj['Key']):
                     candidates.append((obj['Key'], obj.get('LastModified'), False))

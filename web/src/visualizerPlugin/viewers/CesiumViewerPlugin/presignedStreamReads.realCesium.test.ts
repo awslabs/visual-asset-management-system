@@ -57,6 +57,8 @@ interface Sent {
 }
 
 let sent: Sent[];
+/** The presigned URLs the mocked `downloadAsset` has handed out, in order. */
+let presignedUrls: string[];
 /** Answers a request the fake XMLHttpRequest got: `undefined` means 404. */
 let serve: (request: Sent) => { status?: number; body?: string | Uint8Array } | undefined;
 
@@ -152,15 +154,17 @@ describeIfBundle("installPresignedStreamReads with the real Cesium build", () =>
 
     beforeEach(() => {
         sent = [];
+        presignedUrls = [];
         FakeXhr.instances = [];
         originalXhr = (globalThis as any).XMLHttpRequest;
         (globalThis as any).XMLHttpRequest = FakeXhr;
         clearPresignedUrlCache();
         mockDownloadAsset.mockReset();
-        mockDownloadAsset.mockImplementation(async ({ key, assetVersionId }: any) => [
-            true,
-            presigned(key, assetVersionId),
-        ]);
+        mockDownloadAsset.mockImplementation(async ({ key, assetVersionId }: any) => {
+            const url = presigned(key, assetVersionId);
+            presignedUrls.push(url);
+            return [true, url];
+        });
         serve = (request) =>
             request.url.startsWith(S3) ? { body: `body of ${request.url}` } : undefined;
         jest.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -267,7 +271,15 @@ describeIfBundle("installPresignedStreamReads with the real Cesium build", () =>
         uninstall();
         Cesium.Resource._Implementations.createImage = original;
         expect(image).toEqual({ fake: "image" });
-        expect(created).toEqual([presigned("a1/tex/b.png")]);
+        // The image element is given exactly the URL the hook obtained for b.png. Compare against
+        // what the mock returned rather than a fresh `presigned()`: that reads the clock again, and
+        // the two readings straddling a second made X-Amz-Date differ (#2241). The keys are pinned
+        // rather than the number of presign calls, so the element path is checked to presign b.png.
+        expect(mockDownloadAsset.mock.calls.map(([args]) => args.key)).toEqual([
+            "a1/tex/a.png",
+            "a1/tex/b.png",
+        ]);
+        expect(created).toEqual([presignedUrls[1]]);
     });
 
     it("passes every other URL and method through untouched", async () => {

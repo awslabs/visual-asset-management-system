@@ -550,7 +550,7 @@ An archived asset is read-only. Write routes ignore `showArchived` and refuse ev
 
 `DELETE /database/{databaseId}/assets/{assetId}/deleteAsset`
 
-Permanently deletes an asset, including all associated files, metadata, versions, and every version of its auxiliary data. The temporary working files a workflow execution writes to the auxiliary bucket under `pipelines/{pipelineName}/{executionId}/`, and staged export payloads under `vams.assetExports/`, are not deleted.
+Permanently deletes an asset, including all associated files, metadata, versions, every version of its auxiliary data, and every user's [zip downloads](zip-downloads.md) of it. The temporary working files a workflow execution writes to the auxiliary bucket under `pipelines/{pipelineName}/{executionId}/`, and staged export payloads under `vams.assetExports/`, are not deleted.
 
 Asset subscribers are notified by email when the asset is archived. A permanent delete removes the asset's subscriptions and notification topic and sends no email.
 
@@ -599,12 +599,12 @@ A body is required; `confirmPermanentDelete` must be `true`. An empty body retur
 
 **Error Responses:**
 
-| Status | Description                                                                                                                                                                                                      |
-| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | Missing body or `confirmPermanentDelete` not set to `true`, or Amazon S3 did not delete every object version of the asset; the asset is kept. Also returned while the asset's upgrade `move` is still `pending`. |
-| `403`  | Not authorized to delete this asset.                                                                                                                                                                             |
-| `404`  | Asset not found.                                                                                                                                                                                                 |
-| `500`  | Internal server error.                                                                                                                                                                                           |
+| Status | Description                                                                                                                                                                                                                                                                                           |
+| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Missing body or `confirmPermanentDelete` not set to `true`, or Amazon S3 did not delete every object version of the asset, or the asset's zip downloads could not all be removed; the asset is kept and the delete can be retried. Also returned while the asset's upgrade `move` is still `pending`. |
+| `403`  | Not authorized to delete this asset.                                                                                                                                                                                                                                                                  |
+| `404`  | Asset not found.                                                                                                                                                                                                                                                                                      |
+| `500`  | Internal server error.                                                                                                                                                                                                                                                                                |
 
 ---
 
