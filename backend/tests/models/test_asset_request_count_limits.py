@@ -99,3 +99,18 @@ class TestContract:
 
     def test_subscribers_accept_exactly_one(self, schemas):
         assert schemas["subscribers"]["maxItems"] == 1
+
+
+def test_an_over_limit_tags_list_reports_only_the_limit():
+    """[in-dev D1] A field that failed validation must not add the "at least one field" clause."""
+    with pytest.raises(ValidationError) as error:
+        _update(_tags(N + 1))
+    text = str(error.value)
+    assert "at most" in text
+    assert "At least one field" not in text
+
+
+def test_an_update_with_no_field_still_says_so():
+    with pytest.raises(ValidationError) as error:
+        m.UpdateAssetRequestModel()
+    assert "At least one field must be provided for update" in str(error.value)

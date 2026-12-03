@@ -1124,7 +1124,9 @@ class UpdateAssetRequestModel(BaseModel, extra='ignore'):
     # Free-form caller text trims its surrounding whitespace before the length check.
     _trim_text = validator('description', pre=True, allow_reuse=True)(trim_name)
     
-    @root_validator
+    # skip_on_failure: a field that already failed (an over-limit `tags` list, say) is missing from `values`,
+    # and the check below would add a second, wrong clause ("At least one field must be provided").
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         validate_asset_identifiers(values)
 
