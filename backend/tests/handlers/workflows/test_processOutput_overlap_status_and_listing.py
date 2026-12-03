@@ -213,27 +213,33 @@ class TestTakeoverChecksAndDeletesRunConcurrently:
     """[in-dev D4] With 604 outputs the checks and deletes ran one at a time (16 s + 7 s) inside a 30 s
     function. They now run in the stamp step's bounded S3 pool."""
 
+    # A barrier round admits exactly MAX_PARALLEL_S3_WORKERS calls, so every call gets through only
+    # while the pool width divides the batch. Sizing the batch from the width keeps that so, whatever
+    # the constant becomes: a hardcoded 64 would hang the last 4 calls for the whole timeout at a
+    # width of 20, and fail every call at a width above 64.
+    _BATCH = 4 * po.MAX_PARALLEL_S3_WORKERS
+
     def test_the_destination_checks_run_in_parallel(self):
-        # Each call waits at a barrier of the pool's full width, so the 64 checks complete only if
+        # Each call waits at a barrier of the pool's full width, so all the checks complete only if
         # that many are in flight at once. Elapsed time is not asserted: on a starved runner it
         # depends on the machine, not on the code (#2242).
         slow = _SlowS3(0, {po.VAMS_CHANGE_WORKFLOW_EXECUTION_ID_METADATA_KEY: EXEC},
                        barrier=po.MAX_PARALLEL_S3_WORKERS)
-        claimed = _descriptors(64)
+        claimed = _descriptors(self._BATCH)
         ledger = {eo.ingest_ledger_sort_key(d): {"ingestState": "moving", "ingestHolder": "attempt-0",
                                                  "s3VersionId": d["s3VersionId"]} for d in claimed}
         with patch.object(po, "s3c", slow):
             landed, to_ingest = po._landed_takeovers(
                 claimed, ledger, "attempt-1", {"assetId": "a1", "assetLocation": {"Key": "assets/a1/"}},
                 "asset-bucket", "assets/", EXEC)
-        assert len(landed) == 64 and to_ingest == []
+        assert len(landed) == self._BATCH and to_ingest == []
         assert slow.peak == po.MAX_PARALLEL_S3_WORKERS
 
     def test_the_staged_version_deletes_run_in_parallel(self):
         slow = _SlowS3(0, barrier=po.MAX_PARALLEL_S3_WORKERS)
         with patch.object(po, "s3c", slow):
-            po._remove_listed_staged_versions(_descriptors(64), "run")
-        assert len(slow.deleted) == 64
+            po._remove_listed_staged_versions(_descriptors(self._BATCH), "run")
+        assert len(slow.deleted) == self._BATCH
         assert slow.peak == po.MAX_PARALLEL_S3_WORKERS
 
     def test_the_stand_in_barrier_rejects_a_pool_too_narrow_for_it(self):
@@ -242,11 +248,11 @@ class TestTakeoverChecksAndDeletesRunConcurrently:
         def run(width):
             slow = _SlowS3(0, barrier=po.MAX_PARALLEL_S3_WORKERS, timeout=2)  # a failing run stays short
             with ThreadPoolExecutor(max_workers=width) as executor:
-                list(executor.map(lambda _: slow.head_object(Bucket="b", Key="k"), range(64)))
+                list(executor.map(lambda _: slow.head_object(Bucket="b", Key="k"), range(self._BATCH)))
 
         run(po.MAX_PARALLEL_S3_WORKERS)  # the pool the code uses: every call gets through
         with pytest.raises(threading.BrokenBarrierError):
-            run(1)  # one at a time: the 16th call never arrives
+            run(1)  # one at a time: the last party of each round never arrives
 
 
 @pytest.mark.unit
