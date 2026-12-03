@@ -251,6 +251,7 @@ A **file upload trigger** runs the workflow automatically when a matching file i
 -   **Allow filters** name the file patterns that fire the trigger. Leaving the list empty means any uploaded file fires it.
 -   **Exclude filters** are applied after the allow list and remove matches from it. Because exclude runs last, a pattern that matches everything is rejected — it would suppress every upload.
 -   **Default template IDs (per pipeline)** pick the template each pipeline step uses on an automatic run, since no one is present to choose one. `None (choose at run time)` leaves it to the pipeline's own default.
+-   A default template the pipeline no longer has stays selected as **Missing template `<id>`** instead of `None`, so you can see it and pick another. Saving it unchanged still succeeds, and the save notice says the template no longer exists.
 
 A workflow can carry **more than one trigger of the same kind**, so the same workflow can react differently to different uploads — for example converting `.e57` uploads with one template and `.las` uploads with another. Each trigger has its own filters and its own default templates, and an upload runs the workflow once for every trigger whose filters match it.
 

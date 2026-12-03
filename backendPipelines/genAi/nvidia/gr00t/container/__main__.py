@@ -511,7 +511,7 @@ def resolve_asset_relative_path(base_dir: Path, value, field_name: str) -> Path:
         resolved = Path(os.path.realpath(str(base / candidate)))
         if resolved != base and base not in resolved.parents:
             raise ValueError(
-                f"{field_name} '{text}' resolves to {resolved}, outside the asset directory {base}. "
+                f"{field_name} '{text}' resolves outside the asset. "
                 "It must name a folder within the asset.")
     return Path(os.path.realpath(str(base / text)))
 
@@ -687,8 +687,8 @@ def main():
         dataset_dir = resolve_asset_relative_path(INPUT_DIR, config["datasetPath"], "datasetPath")
         dataset_path = str(dataset_dir)
         if not dataset_dir.exists():
-            raise ValueError(f"Dataset directory not found at {dataset_path}. "
-                           f"Expected LeRobot dataset at '{config['datasetPath']}' within asset.")
+            raise ValueError(f"Dataset directory '{config['datasetPath']}' was not found in the asset. "
+                           "Expected a LeRobot dataset at that folder within the asset.")
 
         logger.info(f"Dataset path resolved: {dataset_path}")
 
@@ -755,7 +755,7 @@ def main():
         # nothing uploads nothing and is still recorded as a success.
         if not any(path.is_file() for path in OUTPUT_DIR.rglob("*")):
             raise RuntimeError(
-                f"The {mode} step produced no files in {OUTPUT_DIR}, so there is nothing to upload.")
+                f"The {mode} step produced no output files, so there is nothing to upload.")
 
         s3_dest = upload_output_to_s3(OUTPUT_DIR, output_s3_asset_files_path, output_folder_name)
 
