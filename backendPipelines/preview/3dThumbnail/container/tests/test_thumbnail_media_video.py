@@ -171,6 +171,23 @@ class TestUnreadableVideo:
             _generate(str(tmp_path / "junk.avi"), tmp_path)
         assert "AVI" in str(caught.value) and "Traceback" not in str(caught.value)
 
+    def test_the_open_error_names_the_file_not_its_container_path(self, tmp_path, monkeypatch):
+        """#1779: the decoder's error names the file by its scratch path in the container; the message
+        reaches the user, so only the file name stays."""
+        scratch = tmp_path / "preview_work_abc123" / "in"
+        scratch.mkdir(parents=True)
+        path = str(scratch / "junk.avi")
+
+        def refuse(file, **kwargs):
+            raise OSError(1094995529, "Invalid data found when processing input", file)
+
+        monkeypatch.setattr(av, "open", refuse)
+        with pytest.raises(MediaError) as caught:
+            video_handler._open(path, ".avi")
+        message = str(caught.value)
+        assert "junk.avi" in message and "AVI" in message
+        assert str(tmp_path) not in message and "preview_work_abc123" not in message
+
     def test_a_video_with_an_unsupported_codec_fails_with_a_message(self, tmp_path, monkeypatch):
         path = samples.write_video(str(tmp_path / "clip.mp4"), "mp4", "mpeg4")
 

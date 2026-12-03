@@ -14,6 +14,7 @@ at most the point budget, whatever the input's size.
 """
 
 import io
+import os
 from typing import Iterable, Iterator, List, Optional, Tuple
 
 import numpy as np
@@ -215,7 +216,7 @@ def read_e57(file_path: str, max_points: int, chunk_points: int = E57_CHUNK_POIN
         e57.close()
     points, colors = sampler.result()
     if len(points) == 0:
-        raise ValueError(f"E57 file contains no valid points: {file_path}")
+        raise ValueError(f"E57 file contains no valid points: {os.path.basename(str(file_path))}")
     return points, colors
 
 

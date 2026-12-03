@@ -202,7 +202,7 @@ def _load_las(file_path: str, max_points: int = MAX_POINTS_FOR_RENDER):
     with laspy.open(file_path) as reader:
         total = int(reader.header.point_count)
         if total <= 0:
-            raise ValueError(f"LAS/LAZ file contains no points: {file_path}")
+            raise ValueError(f"LAS/LAZ file contains no points: {os.path.basename(str(file_path))}")
 
         # Ceiling division, so the kept count never exceeds max_points.
         stride = 1 if total <= max_points else (total + max_points - 1) // max_points
@@ -350,7 +350,7 @@ def _load_xyz(file_path: str, max_points: int = MAX_POINTS_FOR_RENDER):
             if stripped and not stripped.startswith(b"#"):
                 total += 1
     if total == 0:
-        raise ValueError(f"No points found in XYZ file: {file_path}")
+        raise ValueError(f"No points found in XYZ file: {os.path.basename(str(file_path))}")
 
     stride = 1 if total <= max_points else (total + max_points - 1) // max_points
     coordinates = []
@@ -373,7 +373,7 @@ def _load_xyz(file_path: str, max_points: int = MAX_POINTS_FOR_RENDER):
             seen += 1
 
     if not coordinates:
-        raise ValueError(f"No valid points found in XYZ file: {file_path}")
+        raise ValueError(f"No valid points found in XYZ file: {os.path.basename(str(file_path))}")
     points = np.array(coordinates, dtype=np.float64).reshape(-1, 3)
 
     colors = None

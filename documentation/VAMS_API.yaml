@@ -16428,7 +16428,10 @@ components:
                     description: "Output rows only, when known."
                 s3VersionId:
                     type: string
-                    description: "Output rows only, when known."
+                    description: "Output rows only, when known: the version of the pipeline's staging copy of the file, not of the asset file."
+                assetFileVersionId:
+                    type: string
+                    description: "Output rows only: the S3 version of the asset file the output became. The write-back records it when the file lands; for a row that has none (recorded before 2.7.0, or when the write-back did not learn it) it is read from the file version history when a matching record exists. Absent otherwise."
                 ingestionStatus:
                     type: string
                     description: "Output rows only: 'SUCCEEDED' for a file over 1 GiB the large object copy engine copied into the asset. Absent on every other row."
@@ -17901,6 +17904,11 @@ components:
                 dateModified:
                     type: string
                     description: "ISO-8601 last-modified timestamp."
+                warnings:
+                    type: array
+                    description: "Set and replace responses only, and only when present: one notice for each default template whose headless check was skipped because the default bucket could not be resolved, and one for each default template the stored trigger already named that no longer exists for its pipeline (a new or changed entry naming a missing template is refused with 400 instead). The trigger was saved."
+                    items:
+                        type: string
         setWorkflowTriggerRequest:
             type: object
             description: "Request body for setting or replacing a workflow trigger."
@@ -18693,6 +18701,9 @@ components:
                     type: boolean
                     description: "Indicates if this file is being processed asynchronously due to large file size"
                     default: false
+                versionId:
+                    type: string
+                    description: "Set only by the internal workflow-output completion: the S3 version of the asset file this completion wrote. Absent when unknown (unversioned bucket, a file handed to a copy job)."
             required:
                 - key
                 - uploadIdS3

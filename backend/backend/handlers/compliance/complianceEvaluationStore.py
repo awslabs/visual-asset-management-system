@@ -81,7 +81,7 @@ from common.compliance import listing
 from common.compliance.auditRecord import build_audit_item
 from common.dynamodb import query_all_items, to_update_expr
 from common.resourceNames import ResourceKeys, get_table_name
-from common.assetLocations import contains, object_key_for, relative_path_in
+from common.assetLocations import contains, object_key_for_path, relative_path_in
 from common.s3 import (
     bucket_region_fields,
     list_all_object_versions,
@@ -768,9 +768,13 @@ def object_change_source(bucket: str, key: str) -> str:
 
 
 def asset_file_change_source(location: Tuple[str, str], relative_key: str) -> str:
-    """`object_change_source` of an asset-relative `/…` key under the asset's S3 location."""
+    """`object_change_source` of an asset-relative `/…` key under the asset's S3 location.
+
+    The key is a path `list_file_keys_under` listed (`relative_path_in`), so it resolves through that
+    function's inverse, `object_key_for_path`, which drops exactly one leading '/': `//x.glb` reads
+    `{folder}/x.glb` with its empty segment, not the other file `/x.glb` (#2238)."""
     bucket, prefix = location
-    return object_change_source(bucket, object_key_for(prefix, relative_key))
+    return object_change_source(bucket, object_key_for_path(prefix, relative_key))
 
 
 # --- File-structure and version-coverage inputs ---

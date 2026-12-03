@@ -424,6 +424,7 @@ def write_ingest_ledger(dynamo, output_files_table, workflow_execution_id, descr
                 s3_bucket=d.get("s3Bucket", ""), s3_key=d.get("s3Key", ""),
                 file_size=d.get("fileSize", 0), content_type=d.get("contentType", ""),
                 s3_version_id=d.get("s3VersionId", ""),
+                asset_file_version_id=d.get("assetFileVersionId", ""),
             )
             item["ingestState"] = state
             if upload_id:
@@ -478,6 +479,7 @@ def claim_ingest_rows(dynamo, output_files_table, workflow_execution_id, descrip
             s3_bucket=d.get("s3Bucket", ""), s3_key=d.get("s3Key", ""),
             file_size=d.get("fileSize", 0), content_type=d.get("contentType", ""),
             s3_version_id=d.get("s3VersionId", ""),
+            asset_file_version_id=d.get("assetFileVersionId", ""),
         )
         item.update({"ingestState": INGEST_STATE_MOVING, "ingestHolder": holder, "movingSince": now})
         if upload_id:
@@ -626,7 +628,7 @@ def read_ingest_ledger(dynamo, output_files_table, workflow_execution_id):
 
 def ledger_row_descriptor(row):
     """The output descriptor (the shape the end-state step collects) a ledger row records."""
-    return {
+    descriptor = {
         "fileType": row.get("fileType", "file"),
         "relativeFilePath": row.get("relativeFilePath", ""),
         "s3Bucket": row.get("s3Bucket", ""),
@@ -635,6 +637,9 @@ def ledger_row_descriptor(row):
         "contentType": row.get("contentType", ""),
         "s3VersionId": row.get("s3VersionId", ""),
     }
+    if row.get("assetFileVersionId"):
+        descriptor["assetFileVersionId"] = row["assetFileVersionId"]
+    return descriptor
 
 
 def is_conditional_check_failure(error):

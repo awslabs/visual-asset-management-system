@@ -327,7 +327,7 @@ def usd_scene_attributes(file_path: str) -> dict:
 
     stage = Usd.Stage.Open(file_path)
     if stage is None:
-        raise ValueError(f"Failed to open USD stage: {file_path}")
+        raise ValueError(f"Failed to open USD stage: {os.path.basename(str(file_path))}")
 
     type_counts = Counter()
     total = 0
