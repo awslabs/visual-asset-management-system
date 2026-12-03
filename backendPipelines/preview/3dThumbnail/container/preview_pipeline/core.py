@@ -400,6 +400,12 @@ def _run_preview_stage(
                                      budgets=budgets,
                                      **({"usd_report": usd_report} if usd_handler.can_handle(ext) else {}))
             pv_data = geometry_budget.apply_budgets(pv_data, budgets)
+    except usd_handler.GaussianSplatInUsd as e:
+        # Not a failure: the file is a splat held in USD, which has no thumbnail. The run completes and
+        # the execution's results say why (#1445).
+        summarize_incomplete()
+        return _complete_without_preview(stage, results_location, os.path.basename(local_filepath), str(e),
+                                         media_preview.REASON_GAUSSIAN_SPLAT_IN_USD)
     except MemoryError:
         logger.exception("Out of memory while loading the input")
         summarize_incomplete()

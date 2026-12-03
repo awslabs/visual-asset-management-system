@@ -424,7 +424,7 @@ def load_shape(file_path: str):
         from OCP.TopoDS import TopoDS_Shape
         shape = TopoDS_Shape()
         if not BRepTools.Read_s(shape, file_path, BRep_Builder()):
-            raise ValueError(f"Failed to read BREP file: {file_path}")
+            raise ValueError(f"Failed to read BREP file: {os.path.basename(str(file_path))}")
         return shape
     raise ValueError(f"Unsupported CAD format: {ext}")
 

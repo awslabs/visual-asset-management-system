@@ -645,3 +645,41 @@ def test_a_double_slash_input_beside_its_single_slash_neighbour_keeps_apart(tran
 
     assert uploads.keys_under(FILES_PREFIX) == sorted(
         [f"{FILES_PREFIX}//cloud_EPSG_27700.laz", f"{FILES_PREFIX}/cloud_EPSG_27700.laz"])
+
+
+# --- colorDepth reaches the transform configuration (#1406, review D2) ---------------------------------
+
+
+@pytest.mark.parametrize("parameters, expected", [
+    ('{"sourceCrs":"EPSG:4326","targetCrs":"EPSG:27700"}', "auto"),
+    ('{"sourceCrs":"EPSG:4326","targetCrs":"EPSG:27700","colorDepth":"auto"}', "auto"),
+    ('{"sourceCrs":"EPSG:4326","targetCrs":"EPSG:27700","colorDepth":"8"}', "8"),
+    ('{"sourceCrs":"EPSG:4326","targetCrs":"EPSG:27700","colorDepth":16}', "16"),
+])
+def test_the_color_depth_setting_reaches_the_transform_config(
+        transform, uploads, callbacks, monkeypatch, parameters, expected):
+    transform(written_names=("cloud_EPSG_27700.laz",))
+    module = sys.modules["coord_xform.pipeline"]
+    installed = module.run_pipeline
+    seen = []
+
+    def run_pipeline(config, inputs):
+        seen.append(config.transform.color_depth.value)
+        return installed(config, inputs)
+
+    monkeypatch.setattr(module, "run_pipeline", run_pipeline, raising=False)
+
+    core.run(dict(_definition(f"{ASSET_ID}/cloud.laz"), inputParameters=parameters))
+
+    assert seen == [expected]
+    assert [kind for kind, _ in callbacks] == ["success"]
+
+
+def test_an_unusable_color_depth_fails_the_run_and_names_the_setting(transform, uploads, callbacks):
+    transform(written_names=("cloud_EPSG_27700.laz",))
+    parameters = '{"sourceCrs":"EPSG:4326","targetCrs":"EPSG:27700","colorDepth":"12"}'
+
+    core.run(dict(_definition(f"{ASSET_ID}/cloud.laz"), inputParameters=parameters))
+
+    assert [kind for kind, _ in callbacks] == ["failure"]
+    assert "colorDepth" in callbacks[0][1]

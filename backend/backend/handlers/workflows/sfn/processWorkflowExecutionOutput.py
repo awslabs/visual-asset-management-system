@@ -312,10 +312,21 @@ def _raise_if_refused_at_start(response, answer, callee):
         f"Store was throttled")
 
 
+class CrossCallThrottled(ResourceNameUnavailableError):
+    """A synchronous cross-call was still throttled by Lambda after its in-invocation attempts. The
+    callee never ran, so nothing moved: like a refused start, the step releases its ledger claims and
+    ends the attempt with this error, and the workflow retries it with the throttle retrier
+    (workflowAslBuilder THROTTLE_RETRIER, listed by its class name). It subclasses
+    ResourceNameUnavailableError only so that every 'callee did not start' arm of this module handles
+    it; Step Functions matches the error type by this class's own name."""
+
+
 def _invoke_request_response(function_name, payload):
     """Invoke a function synchronously, once. Lambda refuses a throttled invoke before the function
-    runs (TooManyRequestsException), so that one is retried with a short backoff; any other error,
-    including a read timeout, is raised and never repeated, since the call may have done its work."""
+    runs (TooManyRequestsException), so that one is retried with a short backoff and, when still
+    throttled after the last attempt, raised as CrossCallThrottled for the workflow to retry; any
+    other error, including a read timeout, is raised and never repeated, since the call may have done
+    its work."""
     body = json.dumps(payload).encode('utf-8')
     for attempt in range(CROSS_CALL_THROTTLE_ATTEMPTS):
         try:
@@ -323,8 +334,11 @@ def _invoke_request_response(function_name, payload):
                 FunctionName=function_name, InvocationType='RequestResponse', Payload=body)
         except ClientError as e:
             throttled = e.response.get('Error', {}).get('Code') == 'TooManyRequestsException'
-            if not throttled or attempt == CROSS_CALL_THROTTLE_ATTEMPTS - 1:
+            if not throttled:
                 raise
+            if attempt == CROSS_CALL_THROTTLE_ATTEMPTS - 1:
+                raise CrossCallThrottled(
+                    f"Invoke of {function_name} was throttled on every attempt; nothing ran") from e
             logger.warning(f"Invoke of {function_name} throttled; retrying (attempt {attempt + 2})")
             time.sleep(CROSS_CALL_THROTTLE_BACKOFF_SECONDS * (2 ** attempt))
 
@@ -556,6 +570,18 @@ def _ingestion_outcome(result):
     ingested = {_result_relative_key(entry) for entry in file_results
                 if isinstance(entry, dict) and entry.get('success')}
     return all_succeeded, ingested
+
+
+def _landed_asset_versions(result):
+    """{relativeKey: VersionId} of the asset files a file-ingestion response wrote (#1929). A file
+    whose version the completion did not know (unversioned bucket, a copy job) is not listed."""
+    file_results = (result or {}).get('fileResults')
+    if not isinstance(file_results, list):
+        return {}
+    return {_result_relative_key(entry): entry['versionId']
+            for entry in file_results
+            if isinstance(entry, dict) and entry.get('success') and entry.get('versionId')
+            and not entry.get('ingestionJobId')}
 
 
 def _pending_ingestion_jobs(result):
@@ -1838,6 +1864,7 @@ def _write_execution_outputs(dynamo, workflow_execution_id, end_state_pipeline_e
                     file_size=f.get("fileSize", 0), content_type=f.get("contentType", ""),
                     s3_version_id=f.get("s3VersionId", ""),
                     ingestion_status=f.get("ingestionStatus", ""),
+                    asset_file_version_id=f.get("assetFileVersionId", ""),
                 ))
 
     # Output metadata
@@ -2258,6 +2285,12 @@ def _earlier_attempt_started_copies(event):
                                          workflowExecutionId=execution_id).get("jobs"))
 
 
+def _job_asset_version(row):
+    """{"assetFileVersionId": ...} for a copy job that landed its object (destVersionId), else {} (#1929)."""
+    version_id = row.get("destVersionId")
+    return {"assetFileVersionId": version_id} if isinstance(version_id, str) and version_id else {}
+
+
 def _descriptor_from_job(row):
     """An output file descriptor for a copied file no attempt's listing described (its staged
     source was deleted before the attempt that recorded the batch listed the outputs)."""
@@ -2380,7 +2413,8 @@ def _finalize_ingestion(event, audit_event=None):
     output_files = []
     for rel in sorted(set(succeeded) - described):
         output_files.append({**_descriptor_from_job(succeeded[rel]),
-                             "ingestionStatus": loc.STATUS_SUCCEEDED})
+                             "ingestionStatus": loc.STATUS_SUCCEEDED,
+                             **_job_asset_version(succeeded[rel])})
     for descriptor in state.get("collectedOutputFiles") or []:
         rel = _normalized_relative(descriptor.get("relativeFilePath"))
         if descriptor.get("fileType") == "file" and rel in failed:
@@ -2388,7 +2422,8 @@ def _finalize_ingestion(event, audit_event=None):
         if descriptor.get("fileType") == "file" and rel in succeeded:
             # The asset file version it created is joined from version history on read, as for
             # every other output file.
-            descriptor = {**descriptor, "ingestionStatus": loc.STATUS_SUCCEEDED}
+            descriptor = {**descriptor, "ingestionStatus": loc.STATUS_SUCCEEDED,
+                          **_job_asset_version(succeeded[rel])}
         output_files.append(descriptor)
 
     output_failures = list(state.get("outputFailures") or [])
@@ -2975,6 +3010,12 @@ def lambda_handler(event, context):
                                                      list(handed.values()), attempt_holder)
                             moved = [descriptor_by_key[k] for k in chunk_keys
                                      if k in landed and k not in handed]
+                            # The asset version each moved file landed as, recorded on its output
+                            # row and ledger row (the staged s3VersionId stays the staging copy's).
+                            asset_versions = _landed_asset_versions(result)
+                            for k, rel in chunk_keys.items():
+                                if rel in asset_versions and k in landed and k not in handed:
+                                    descriptor_by_key[k]["assetFileVersionId"] = asset_versions[rel]
                             # Staged versions go first, while the rows are still this attempt's
                             # `moving`: a waiting attempt never lists a prefix mid-delete (D2). The
                             # engine rows are no longer `moving`, so the drop leaves them alone.

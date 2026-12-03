@@ -73,6 +73,9 @@ import {
 import { FileManagerContext } from "./FileTreeView";
 
 const FILE_PERMANENT_DELETE_ROUTE = "/database/{databaseId}/assets/{assetId}/deleteFile";
+// Deleting a file's preview archives the preview file; the asset's preview has its own route.
+const FILE_ARCHIVE_ROUTE = "/database/{databaseId}/assets/{assetId}/archiveFile";
+const ASSET_PREVIEW_DELETE_ROUTE = "/database/{databaseId}/assets/{assetId}/deleteAssetPreview";
 
 // File Info Panel Component
 export function FileDetailsPanel({}: FileInfoPanelProps) {
@@ -123,6 +126,11 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
         canPermanentlyDeleteFiles,
         `Your role does not allow permanently deleting files of this ${Synonyms.asset}.`
     );
+    // "Delete preview file" is offered only to a role that may call the route its delete calls.
+    // It is a link button, which cannot show a disabled reason, so it stays hidden while the check
+    // loads or after it failed, as the "View execution" link does.
+    const canDeleteFilePreview = canCallRoute("DELETE", FILE_ARCHIVE_ROUTE);
+    const canDeleteAssetPreview = canCallRoute("DELETE", ASSET_PREVIEW_DELETE_ROUTE);
 
     // Download as Zip: offered in every Export menu when the deployment has the feature and the
     // asset can be transferred at all (the API refuses a non-distributable or archived asset), and
@@ -393,6 +401,12 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
     const [showSetPrimaryTypeModal, setShowSetPrimaryTypeModal] = useState(false);
     const [showDeletePreviewModal, setShowDeletePreviewModal] = useState(false);
     const [isPreviewDeleting, setIsPreviewDeleting] = useState(false);
+    // A refused or failed preview delete, shown in its dialog with the API's reason.
+    const [previewDeleteError, setPreviewDeleteError] = useState<string | null>(null);
+    const openDeletePreview = () => {
+        setPreviewDeleteError(null);
+        setShowDeletePreviewModal(true);
+    };
     const [showShareUrlsModal, setShowShareUrlsModal] = useState(false);
     const [showFileViewerModal, setShowFileViewerModal] = useState(false);
     const [modalFiles, setModalFiles] = useState<FileInfo[]>([]);
@@ -1159,8 +1173,13 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                                 dispatch({ type: "REFRESH_FILES", payload: null });
                                             }
                                             setShowDeletePreviewModal(false);
-                                        } catch (error) {
-                                            console.error("Error deleting preview:", error);
+                                        } catch (error: any) {
+                                            console.log("Error deleting preview:", error);
+                                            setPreviewDeleteError(
+                                                `Delete failed: ${
+                                                    error?.message || "Unknown error"
+                                                }`
+                                            );
                                         } finally {
                                             setIsPreviewDeleting(false);
                                         }
@@ -1173,10 +1192,23 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                         </Box>
                     }
                 >
-                    <p>
-                        Are you sure you want to delete this preview file? This action cannot be
-                        undone.
-                    </p>
+                    <SpaceBetween size="s">
+                        {previewDeleteError && (
+                            <Alert
+                                type="error"
+                                dismissible
+                                dismissAriaLabel="Dismiss delete error"
+                                onDismiss={() => setPreviewDeleteError(null)}
+                                statusIconAriaLabel="Error"
+                            >
+                                {previewDeleteError}
+                            </Alert>
+                        )}
+                        <p>
+                            Are you sure you want to delete this preview file? This action cannot be
+                            undone.
+                        </p>
+                    </SpaceBetween>
                 </Modal>
 
                 {/* Asset Preview Modal */}
@@ -1635,7 +1667,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                             setShowPreviewModal(true);
                                         }}
                                         onDeletePreview={
-                                            state.assetVersionId
+                                            state.assetVersionId || !canDeleteAssetPreview
                                                 ? undefined
                                                 : asset?.previewLocation?.Key ||
                                                   (asset?.previewLocation as any)?.key ||
@@ -1644,7 +1676,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                                   (typeof assetDetailState?.previewLocation ===
                                                       "string" &&
                                                       assetDetailState?.previewLocation)
-                                                ? () => setShowDeletePreviewModal(true)
+                                                ? openDeletePreview
                                                 : undefined
                                         }
                                     />
@@ -1775,9 +1807,10 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                                         setShowFilePreviewModal(true);
                                                     }}
                                                     onDeletePreview={
-                                                        state.assetVersionId
+                                                        state.assetVersionId ||
+                                                        !canDeleteFilePreview
                                                             ? undefined
-                                                            : () => setShowDeletePreviewModal(true)
+                                                            : openDeletePreview
                                                     }
                                                 />
                                             </div>
