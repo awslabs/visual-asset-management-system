@@ -28,7 +28,12 @@ import { EditVersionModal } from "./components/EditVersionModal";
 import { ArchiveVersionModal } from "./components/ArchiveVersionModal";
 import { useAssetVersions } from "./hooks/useAssetVersions";
 import { useAssetArchived } from "../../../context/ArchivedAssetContext";
+import { useAllowedRoutes } from "../../../features/orchestration/permissions/useAllowedRoutes";
+import { routeDisabledReason } from "../../../features/orchestration/permissions/routeDisabledReason";
+import Synonyms from "../../../synonyms";
 import AssetVersionComparison, { EnhancedAssetVersionComparison } from "./AssetVersionComparison";
+
+const CREATE_VERSION_ROUTE = "/database/{databaseId}/assets/{assetId}/createVersion";
 
 // TypeScript interfaces
 export interface AssetVersion {
@@ -150,6 +155,15 @@ interface AssetVersionManagerProps {
 export const AssetVersionManager: React.FC<AssetVersionManagerProps> = ({ onVersionsChanged }) => {
     const { databaseId, assetId } = useParams<{ databaseId: string; assetId: string }>();
     const assetArchived = useAssetArchived();
+    // Create New Version is greyed with its reason unless the role may call the route its dialog
+    // calls; the API still authorizes each request.
+    const { loading: permissionsLoading, failed: permissionsFailed, can } = useAllowedRoutes();
+    const createVersionDisabledReason = routeDisabledReason(
+        permissionsLoading,
+        permissionsFailed,
+        can("POST", CREATE_VERSION_ROUTE),
+        `Your role does not allow creating versions of this ${Synonyms.asset}.`
+    );
 
     // State for modals
     const [showCreateModal, setShowCreateModal] = useState(false);
@@ -611,6 +625,8 @@ export const AssetVersionManager: React.FC<AssetVersionManagerProps> = ({ onVers
                                     <Button
                                         onClick={() => setShowCreateModal(true)}
                                         variant="primary"
+                                        disabled={!!createVersionDisabledReason}
+                                        disabledReason={createVersionDisabledReason}
                                     >
                                         Create New Version
                                     </Button>

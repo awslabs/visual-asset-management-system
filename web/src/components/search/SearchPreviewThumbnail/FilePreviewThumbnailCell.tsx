@@ -9,6 +9,7 @@ import Spinner from "@cloudscape-design/components/spinner";
 import { downloadAsset, fetchFileInfo } from "../../../services/APIService";
 import { downloadRefusalReason } from "../../../visualizerPlugin/core/streamFailure";
 import { isSelfPreviewable } from "../../../common/constants/fileFormats";
+import { previewPathInAsset } from "../../../common/assetPaths";
 import cacheManager from "./SearchCacheManager";
 import "./PreviewThumbnailCell.css"; // Reuse the same CSS as PreviewThumbnailCell
 
@@ -126,8 +127,10 @@ const FilePreviewThumbnailCellInner: React.FC<FilePreviewThumbnailCellProps> = (
                     keyToUse = fileKey;
 
                     if (previewFileKey) {
-                        // Dedicated preview file exists in the index
-                        filePreviewKey = previewFileKey;
+                        // Dedicated preview file exists in the index; the index stores its full
+                        // key, and the download route is sent its path in the asset
+                        filePreviewKey =
+                            previewPathInAsset(fileKey, previewFileKey) ?? previewFileKey;
                         keyToUse = filePreviewKey;
                         setPreviewKey(filePreviewKey);
                         setDownloadType(currentDownloadType);

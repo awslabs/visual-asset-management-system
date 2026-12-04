@@ -16,6 +16,11 @@ import { Stack, RemovalPolicy, Duration } from "aws-cdk-lib";
 import { NagSuppressions } from "cdk-nag";
 import * as Config from "../../../../../../config/config";
 import { contentImageTag } from "../../../../../helper/containerImageTag";
+import {
+    NAG_IAM4_LAMBDA_BASIC_EXECUTION_POLICY,
+    NAG_SUPPRESSION_LAMBDA_VPC_ACCESS_OUTSIDE_VPC,
+    addIamNagSuppressions,
+} from "../../../../../helper/security";
 import { codeBuildTriggerCode } from "../../../constructs/codeBuildTrigger";
 
 export interface VideoSopBomCodeBuildConstructProps extends cdk.StackProps {
@@ -258,16 +263,12 @@ export class VideoSopBomCodeBuildConstruct extends Construct {
             true
         );
 
+        // Neither function runs in the VPC, but while the deployment has one, LambdaVpcEniPermissionsAspect
+        // attaches AWSLambdaVPCAccessExecutionRole to the role of every Lambda function, so each scoped IAM4
+        // entry below is paired with the VPC access entry; both are written on the roles only.
         NagSuppressions.addResourceSuppressions(
             triggerProvider,
             [
-                {
-                    id: "AwsSolutions-IAM4",
-                    reason: "Custom resource provider framework uses AWS managed policies for basic Lambda execution. This is CDK-managed infrastructure.",
-                    appliesTo: [
-                        "Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
-                    ],
-                },
                 {
                     id: "AwsSolutions-IAM5",
                     reason: "Custom resource provider framework invokes the trigger function through its version qualifiers, which reaches no other function. This is CDK-managed infrastructure.",
@@ -280,17 +281,18 @@ export class VideoSopBomCodeBuildConstruct extends Construct {
             ],
             true
         );
+        addIamNagSuppressions(triggerProvider, [
+            {
+                id: "AwsSolutions-IAM4",
+                reason: "Custom resource provider framework uses AWS managed policies for basic Lambda execution. This is CDK-managed infrastructure.",
+                appliesTo: [NAG_IAM4_LAMBDA_BASIC_EXECUTION_POLICY],
+            },
+            NAG_SUPPRESSION_LAMBDA_VPC_ACCESS_OUTSIDE_VPC,
+        ]);
 
         NagSuppressions.addResourceSuppressions(
             triggerFunction,
             [
-                {
-                    id: "AwsSolutions-IAM4",
-                    reason: "Build trigger Lambda uses AWSLambdaBasicExecutionRole managed policy for CloudWatch logging.",
-                    appliesTo: [
-                        "Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
-                    ],
-                },
                 {
                     id: "AwsSolutions-IAM5",
                     reason: "Build trigger Lambda role grants are scoped to the project ARN and to this function's own version qualifiers.",
@@ -299,5 +301,13 @@ export class VideoSopBomCodeBuildConstruct extends Construct {
             ],
             true
         );
+        addIamNagSuppressions(triggerFunction, [
+            {
+                id: "AwsSolutions-IAM4",
+                reason: "Build trigger Lambda uses AWSLambdaBasicExecutionRole managed policy for CloudWatch logging.",
+                appliesTo: [NAG_IAM4_LAMBDA_BASIC_EXECUTION_POLICY],
+            },
+            NAG_SUPPRESSION_LAMBDA_VPC_ACCESS_OUTSIDE_VPC,
+        ]);
     }
 }
