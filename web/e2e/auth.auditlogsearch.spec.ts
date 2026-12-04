@@ -22,7 +22,7 @@ import {
  * gate are proven for both outcomes with one login. The real-API check runs separately, after
  * the backend is deployed.
  *
- * Role-aware (#2217): only the Audit Log Search route is changed. The Compliance Audit Log is a page
+ * Role-aware: only the Audit Log Search route is changed. The Compliance Audit Log is a page
  * of its own with its own web route, so a role that may not open it sees the app's "You do not have
  * access to this page" panel there, and the cases about its link to Audit Log Search skip with that
  * reason. Every other case runs for any role.
