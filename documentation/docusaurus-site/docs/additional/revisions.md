@@ -743,6 +743,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Zip Archive run on a key with an empty path segment** — A Zip Archive run started as a workflow without a pinned asset version reads a file or folder stored under a key with an empty path segment after the asset's location (`//odd.txt`) at that key, as a pinned version does, instead of reporting it as not found or archiving the file beside it. (issue #2197)
 -   **Bucket sync fallback database created by two workers at once** — When two sync workers create the fallback database of an `{assetId}` bucket registration at the same moment, the worker whose create finds the database already there reads it again and creates its asset in it, instead of dropping the record. (issue #2211)
 -   **Preview restored after a repeated archive** — Archiving an asset whose preview is already archived leaves the preview's delete marker as it is, so unarchiving the asset with its files restores the preview. (issue #2194)
+-   **EDH Workstations synth without an account** — A `cdk synth` with the EDH Workstations add-on on and no account completes instead of stopping on CDK Nag `AwsSolutions-IAM5` errors for the add-on's roles. (issue #2215)
 
 **Documentation:**
 
