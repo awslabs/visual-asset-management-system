@@ -370,6 +370,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
+-   **Backend** Importing a permission template that names a role that does not exist is refused with a 400 that names the role, and nothing is written; create the role first. A roles lookup that fails returns a 500 instead of importing. ([#432](https://github.com/awslabs/visual-asset-management-system/issues/432))
 -   **Backend** Database create names an unknown or unavailable bucket ("Bucket ID not found or not available") instead of a generic error, also when bucket sync creates the database. ([#1906](https://github.com/awslabs/visual-asset-management-system/issues/1906))
 -   **Backend** Downloading a folder key with downloadType assetFile answers a clear 400 instead of "File not found" or a link to an empty object; list the folder and download each file, or use Download as Zip. ([#1186](https://github.com/awslabs/visual-asset-management-system/issues/1186))
 -   **Backend** Lambda functions VAMS creates for pipelines are tagged with their pipeline, database and stack, and the upgrade report lists every such function for cleanup; archiving a pipeline still keeps its function. ([#1685](https://github.com/awslabs/visual-asset-management-system/issues/1685))
