@@ -89,6 +89,29 @@ describe.each(PROVISIONED_CELLS)("provisioned OpenSearch log publishing, $name",
         }
     });
 
+    test("the stack's custom resource role may delete the legacy account-level policy, and only that", () => {
+        // An upgrade from before v2.7.0 deletes the old ESLogGroupPolicy custom resource; its delete runs as
+        // this role and needs logs:DeleteResourcePolicy, or the account-level policy stays behind.
+        const holders = synth
+            .ofType("AWS::IAM::Policy")
+            .filter((p) => JSON.stringify(p.raw).includes("logs:DeleteResourcePolicy"));
+        expect(holders).toHaveLength(1);
+        const roleId = holders[0].properties.Roles[0].Ref as string;
+        expect(roleId).toContain("VamsAwsCustomResourceRole");
+        const statements: any[] = holders[0].properties.PolicyDocument.Statement;
+        const logsActions = statements
+            .flatMap((s) => (Array.isArray(s.Action) ? s.Action : [s.Action]))
+            .filter((a: string) => a.startsWith("logs:"));
+        expect(logsActions).toEqual(["logs:DeleteResourcePolicy"]);
+        const grant = statements.find((s) => JSON.stringify(s.Action).includes("logs:"));
+        expect(grant.Resource).toBe("*");
+        // the role is the one the custom resource provider function runs as
+        const provider = synth.where("AWS::Lambda::Function", (r) =>
+            /^AWS679f53fac002430cb0da5b7982bd2287/.test(r.logicalId)
+        );
+        expect(provider.map((f) => f.properties.Role["Fn::GetAtt"][0])).toContain(roleId);
+    });
+
     test("the domain publishes all three logs to those groups and depends on them", () => {
         const domains = synth.ofType("AWS::OpenSearchService::Domain");
         expect(domains).toHaveLength(1);
@@ -117,7 +140,9 @@ describe.each(["commercial", "govcloud", "eusovereign"] as TemplateName[])(
                 mutateKey: "os-log-policy::nag",
                 nag: true,
             });
-            const findings = synth.errors.filter((e) => /OpenSearch|AOS/.test(e.path));
+            const findings = synth.errors.filter((e) =>
+                /OpenSearch|AOS|VamsAwsCustomResourceRole/.test(e.path)
+            );
             expect(findings).toEqual([]);
         });
     }

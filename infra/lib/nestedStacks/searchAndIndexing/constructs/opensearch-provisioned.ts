@@ -136,6 +136,18 @@ export class OpensearchProvisionedConstruct extends Construct {
                     actions: ["iam:CreateServiceLinkedRole"],
                     resources: ["*"],
                 }),
+                //Upgrade from a release before v2.7.0 only (#1287): those releases created an account-level
+                //CloudWatch Logs resource policy through the CDK Domain's `ESLogGroupPolicy` custom resource.
+                //The update removes that resource, and CloudFormation then runs its delete as this stack's
+                //custom resource role, which is still in the template. Without this action the delete fails
+                //("skipped"), the update still reports success and the account-level policy stays, counting
+                //against the 10 per Region limit. The action has no resource level scoping in IAM. Kept to
+                //this one action.
+                new cdk.aws_iam.PolicyStatement({
+                    effect: cdk.aws_iam.Effect.ALLOW,
+                    actions: ["logs:DeleteResourcePolicy"],
+                    resources: ["*"],
+                }),
             ],
             installLatestAwsSdk: false,
         });
@@ -355,7 +367,7 @@ export class OpensearchProvisionedConstruct extends Construct {
             [
                 {
                     id: "AwsSolutions-IAM5",
-                    reason: "iam:CreateServiceLinkedRole requires a wildcard resource; it can only create the AWS-managed OpenSearch Service service-linked role and creates no other IAM resources.",
+                    reason: "iam:CreateServiceLinkedRole requires a wildcard resource; it can only create the AWS-managed OpenSearch Service service-linked role and creates no other IAM resources. logs:DeleteResourcePolicy has no resource level scoping in IAM; it is granted only so an upgrade from a release before v2.7.0 can remove the legacy account-level CloudWatch Logs resource policy the CDK Domain created (#1287).",
                 },
                 {
                     id: "AwsSolutions-IAM4",
