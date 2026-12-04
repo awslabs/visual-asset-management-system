@@ -24,7 +24,12 @@ import {
     USD_FORMATS,
 } from "./fileLoaders";
 import { ZIP_LIMITS } from "./usdDependencies";
+import { ThreeJSDependencyManager } from "../dependencies";
 import { isOcctNoGeometryError, loadOCCTFile, occtNoGeometryMessage } from "./occtLoader";
+
+jest.mock("../dependencies", () => ({
+    ThreeJSDependencyManager: { loadThreeJS: jest.fn() },
+}));
 
 jest.mock("./occtLoader", () => ({
     ...jest.requireActual("./occtLoader"),
@@ -462,5 +467,46 @@ describe("loadPLY (#1257)", () => {
         const object = await load(geometry);
 
         expect(object.geometry.attributes.position.array).toBeInstanceOf(Float32Array);
+    });
+});
+
+describe("loadFile before the Three.js bundle is on the page (#2233)", () => {
+    afterEach(() => {
+        delete (window as any).THREEBundle;
+        (ThreeJSDependencyManager.loadThreeJS as jest.Mock).mockReset();
+    });
+
+    it("waits for the shared bundle load instead of failing on the empty global", async () => {
+        delete (window as any).THREEBundle;
+        const stlLoad = jest.fn();
+        class STLLoader {
+            parse = stlLoad.mockReturnValue({ attributes: {} });
+        }
+        (ThreeJSDependencyManager.loadThreeJS as jest.Mock).mockImplementation(async () => {
+            (window as any).THREEBundle = {
+                THREE: { LoadingManager: class {}, BufferGeometry: class {} },
+                STLLoader,
+            };
+        });
+
+        let message = "";
+        try {
+            await loadFile(new ArrayBuffer(8), "stl", "part.stl");
+        } catch (error: any) {
+            message = error?.message ?? "";
+        }
+
+        expect(ThreeJSDependencyManager.loadThreeJS).toHaveBeenCalledTimes(1);
+        expect(message).not.toContain("bundle not loaded");
+    });
+
+    it("does not start a load when the bundle is already there", async () => {
+        (window as any).THREEBundle = { THREE: {}, STLLoader: class {} };
+        try {
+            await loadFile(new ArrayBuffer(8), "stl", "part.stl");
+        } catch {
+            // the stub loader is not a real one; only the load call is asserted
+        }
+        expect(ThreeJSDependencyManager.loadThreeJS).not.toHaveBeenCalled();
     });
 });
