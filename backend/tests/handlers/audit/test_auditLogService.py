@@ -313,6 +313,13 @@ class TestAuthorization:
         assert status == 403
         assert env.logs.started == [] and env.logs.polls == 0 and env.table.items == {}
 
+    @pytest.mark.parametrize("path", ["/audit/queries/x/other/export", "/audit/queries/log-groups/y"])
+    def test_a_path_that_only_ends_like_a_route_is_not_dispatched_as_that_route(self, env, path):
+        # The dispatch matches whole route templates, not path suffixes (#1710).
+        status, _ = call(make_event("GET", path, path_parameters={"queryId": "x"}))
+        assert status != 200
+        assert env.logs.started == [] and env.logs.polls == 0
+
     def test_empty_tokens_deny(self, env):
         event = make_event("GET", "/audit/log-groups")
         event["requestContext"]["authorizer"] = {"lambda": {}}
