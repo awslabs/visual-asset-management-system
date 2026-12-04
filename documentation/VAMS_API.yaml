@@ -1002,7 +1002,8 @@ paths:
                 documentation/permissionsTemplates/ can be posted unmodified apart from
                 that addition. The template header is read from metadata (template is
                 accepted as an alternative key). A criterion whose field is not valid
-                for its object type is rejected.
+                for its object type is rejected. The role named by variableValues.ROLE_NAME must
+                already exist; otherwise the request is refused before anything is written.
             requestBody:
                 required: true
                 content:
@@ -1017,7 +1018,7 @@ paths:
                             schema:
                                 $ref: "#/components/schemas/importConstraintsTemplateResponse"
                 "400":
-                    description: "Invalid template: a required variable without a value, an unknown object type or criteria field, an object type of an add-on the deployment has not enabled, or no constraints."
+                    description: "Invalid template: a ROLE_NAME that is not an existing role (the message names the value sent; nothing is written), a required variable without a value, an unknown object type or criteria field, an object type of an add-on the deployment has not enabled, or no constraints."
                     content:
                         application/json:
                             schema:
