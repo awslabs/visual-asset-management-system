@@ -11832,7 +11832,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                 - DefaultCognitoAuthorizer: []
         delete:
             summary: "Delete a compliance schema."
-            description: "Deletes every version of a compliance schema that no database or asset is bound to, and records a `schema_deleted` audit entry."
+            description: "Deletes every version of a compliance schema that no database or asset is bound to, and records a `schema_deleted` audit entry. A deleted database's row and asset compliance records (`<databaseId>#deleted`) do not count as bindings, and the delete does not change them."
             parameters:
                 - name: schemaName
                   in: path
@@ -11848,7 +11848,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/deleteComplianceSchemaResponse"
                 "400":
-                    description: "Invalid schema name, the schema does not exist, the schema is bound to a database or asset, or it belongs to a deleted database (or to one whose move is running)."
+                    description: "Invalid schema name, the schema does not exist, the schema is bound to a database or asset (a deleted database's binding does not count), or it belongs to a deleted database (or to one whose move is running)."
                     content:
                         application/json:
                             schema:
