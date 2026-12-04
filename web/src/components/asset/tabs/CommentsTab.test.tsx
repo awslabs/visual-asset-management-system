@@ -6,14 +6,18 @@
 import React from "react";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import CommentsTab from "./CommentsTab";
-import { createComment, fetchAllComments } from "../../../services/APIService";
+import {
+    createComment,
+    fetchAllComments,
+    fetchAssetWithStatus,
+} from "../../../services/APIService";
 
 const mockShowMessage = jest.fn();
 
 jest.mock("../../../services/APIService", () => ({
     fetchAllComments: jest.fn(() => Promise.resolve([])),
-    fetchAsset: jest.fn(() =>
-        Promise.resolve({ assetId: "a1", currentVersion: { S3Version: "v1" } })
+    fetchAssetWithStatus: jest.fn(() =>
+        Promise.resolve([true, { assetId: "a1", currentVersion: { S3Version: "v1" } }])
     ),
     createComment: jest.fn(),
 }));
@@ -113,6 +117,26 @@ describe("CommentsTab addresses the asset by its database and asset id", () => {
         expect(typeof request.body.assetVersionId).toBe("string");
         expect(request.body.assetVersionId).not.toBe("");
         expect(request).not.toHaveProperty("assetVersionIdAndCommentId");
+    });
+});
+
+describe("CommentsTab when the asset cannot be read", () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+    });
+
+    it("shows a load error and offers no editor, instead of filing a comment against a made-up version", async () => {
+        (fetchAssetWithStatus as jest.Mock).mockResolvedValueOnce([
+            false,
+            "Internal Server Error",
+            500,
+        ]);
+        render(<CommentsTab assetId="a1" databaseId="db1" isActive={true} />);
+        expect(
+            await screen.findByText(/Failed to load asset data: Internal Server Error/i)
+        ).toBeInTheDocument();
+        expect(screen.queryByTestId("comment-editor")).not.toBeInTheDocument();
+        expect(createComment).not.toHaveBeenCalled();
     });
 });
 

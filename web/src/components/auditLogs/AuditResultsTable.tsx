@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import Synonyms from "../../synonyms";
 import React, { useState } from "react";
 import Box from "@cloudscape-design/components/box";
 import CollectionPreferences, {
@@ -150,7 +151,7 @@ export const AuditResultsTable: React.FC<AuditResultsTableProps> = ({
         },
         {
             id: "databaseId",
-            header: "Database",
+            header: Synonyms.Database,
             width: 150,
             minWidth: 100,
             cell: (row) => <OneLine text={visibleText(row.databaseId)} />,
@@ -158,7 +159,7 @@ export const AuditResultsTable: React.FC<AuditResultsTableProps> = ({
         },
         {
             id: "assetId",
-            header: "Asset",
+            header: Synonyms.Asset,
             width: 150,
             minWidth: 100,
             cell: (row) => <OneLine text={visibleText(row.assetId)} />,

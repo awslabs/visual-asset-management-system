@@ -9,6 +9,8 @@ import Box from "@cloudscape-design/components/box";
 import LiveRegion from "@cloudscape-design/components/live-region";
 import SegmentedControl from "@cloudscape-design/components/segmented-control";
 import { appCache } from "../../services/appCache";
+import { fetchDatabaseWithStatus } from "../../services/APIService";
+import { EmptyState } from "../../common/common-components";
 import Alert from "@cloudscape-design/components/alert";
 import { featuresEnabled } from "../../common/constants/featuresEnabled";
 import {
@@ -622,6 +624,23 @@ const ModernSearchContainer: React.FC<
     // clears when the next search starts.
     const searchFailed = !!searchState.error && !hasAnswer;
 
+    // The page for one database asks the API whether the role may read that database. A 403 or 404
+    // is the API's answer; the message is generic and does not say which of the two it was.
+    const [databaseUnreadable, setDatabaseUnreadable] = useState(false);
+    useEffect(() => {
+        setDatabaseUnreadable(false);
+        if (!urlDatabaseId) return;
+        let cancelled = false;
+        fetchDatabaseWithStatus({ databaseId: urlDatabaseId }).then(([ok, , status]) => {
+            if (!cancelled && !ok && (status === 403 || status === 404)) {
+                setDatabaseUnreadable(true);
+            }
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [urlDatabaseId]);
+
     // Calculate pagination values: the count shown, and the pages over the records that can be shown
     // (fewer in natural-language mode, which counts every match but returns at most 100).
     const totalResults = getTotalResultCount(displayedResult);
@@ -767,6 +786,8 @@ const ModernSearchContainer: React.FC<
         // The natural-language answer on screen searched no database (none it covers is one the user
         // can access): the empty table says so, as the Search notice does, instead of "No matches"
         // with a Clear filter action that suggests the filters are the cause.
+        // Whether any filter is set; the empty table offers Clear filter only then.
+        hasActiveFilters: searchState.hasActiveFilters({ databaseLocked }),
         nlpNoDatabaseSearched:
             searchMode === "nlp" &&
             answeredMode === "nlp" &&
@@ -975,8 +996,16 @@ const ModernSearchContainer: React.FC<
                             </Box>
                         )}
 
-                        {/* Results */}
-                        {renderContent()}
+                        {/* Results. A database the role cannot read has no results to filter, so the
+                            page says so instead of "No matches" with a Clear filter action. */}
+                        {databaseUnreadable ? (
+                            <EmptyState
+                                title="No access"
+                                subtitle={`This ${Synonyms.database} does not exist or your role cannot read it.`}
+                            />
+                        ) : (
+                            renderContent()
+                        )}
 
                         {/* A natural-language call that filled its candidate window found at least
                             this many matches; there is no cursor to fetch the rest. An empty answer

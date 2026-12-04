@@ -36,6 +36,8 @@ The **Settings** menu next to it holds the theme choice, which is stored in your
 
 ## Database Listing Page
 
+Map thumbnails are read only for the databases on screen, a few at a time, as you scroll. The page for a database your role cannot read shows "This database does not exist or your role cannot read it." instead of an empty search result.
+
 The **Databases** page displays all databases you have access to in a searchable, sortable table.
 
 ![Database listing page showing all databases in a searchable table](/img/database_page_20261109_v2.7.png)

@@ -20,6 +20,9 @@ VAMS frontend is a **React 18.3 + TypeScript ^5.0.0** single-page application bu
 -   HashRouter (`#/` URLs) for all routing
 -   Plugin-based 3D viewer architecture (see `src/visualizerPlugin/CLAUDE.md`)
 -   `lazyWithRetry` (React.lazy plus chunk-download retry) + Suspense for route-level code splitting
+-   Every `React.lazy` uses `lazyWithRetry` and an inline error boundary with a retry, so a failed chunk or editor download does not replace the page (#1115)
+-   `layout/HashLocationSync.tsx` (inside the `HashRouter`) re-reads the address bar hash after mount, so a route set during start-up renders (#1640)
+-   A control gated on the API's route decision names the route it reads (`useAllowedRoutes` + `routeDisabledReason`): asset Edit, file metadata, file version Revert To and Download, Execute Workflow, workflow edit
 
 ---
 

@@ -41,6 +41,8 @@ export interface EdhAdminImage {
 export interface EdhAdminInstance {
     sessionId: string | null;
     edhState: string | null;
+    /** True when the API would refuse a stop (EDH has not placed the launch); only Deactivate applies. */
+    unplacedLaunch?: boolean;
     owner: string | null;
     name: string | null;
     createdAt: string | null;

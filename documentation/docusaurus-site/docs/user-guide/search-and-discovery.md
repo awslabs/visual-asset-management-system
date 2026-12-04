@@ -256,11 +256,11 @@ When you choose a file path in search results (Files mode), the application navi
 
 In Assets mode, you can select multiple assets using the checkboxes and perform bulk actions:
 
-| Action                 | Description                                                                                                                               |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| **Delete Selected**    | Archive or permanently delete the selected assets. If any selected asset is already archived, the delete modal offers permanent deletion. |
-| **Unarchive Selected** | Restore a single archived asset. This button appears when exactly one archived asset is selected.                                         |
-| **Create Asset**       | Navigate to the upload page to create a new asset. From a database's asset page, the upload page opens with that database selected.       |
+| Action                 | Description                                                                                                                                                                                                                               |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Delete Selected**    | Archive or permanently delete the selected assets. If any selected asset is already archived, the delete modal offers permanent deletion. Every selected asset is attempted; the dialog names each one the API refused, with its message. |
+| **Unarchive Selected** | Restore a single archived asset. This button appears when exactly one archived asset is selected.                                                                                                                                         |
+| **Create Asset**       | Navigate to the upload page to create a new asset. From a database's asset page, the upload page opens with that database selected.                                                                                                       |
 
 The same actions appear in the **Asset list** view. Each is offered according to your role: an action your role does not allow, such as **Unarchive Selected** for a role built from the `database-user` or `database-readonly` template, is shown disabled with the reason, and VAMS still checks every request.
 

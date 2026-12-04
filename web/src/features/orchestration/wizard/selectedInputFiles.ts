@@ -68,6 +68,12 @@ export interface AssetCount {
 export interface InputFilesSummary {
     /** Complete entries — what the request will carry. */
     total: number;
+    /** Entries naming one file (not a whole asset or a folder). */
+    fileCount: number;
+    /** Whole-asset ('/') entries: each stands for every file of its asset. */
+    wholeAssetCount: number;
+    /** Folder entries: each stands for the files under its key. */
+    folderCount: number;
     assetCount: number;
     /** One row per asset, in first-seen order. */
     perAsset: AssetCount[];
@@ -76,23 +82,45 @@ export interface InputFilesSummary {
 export function summarizeInputFiles(files: ExecuteInputFile[]): InputFilesSummary {
     const perAsset = new Map<string, AssetCount>();
     let total = 0;
+    let wholeAssetCount = 0;
+    let folderCount = 0;
     (files || []).forEach((file) => {
         if (!isCompleteInputFile(file)) return;
         total += 1;
+        if (file.relativeFileKey === "/") wholeAssetCount += 1;
+        else if (isContainerKey(file.relativeFileKey)) folderCount += 1;
         const key = inputAssetKey(file);
         const entry = perAsset.get(key);
         if (entry) entry.count += 1;
         else perAsset.set(key, { databaseId: file.databaseId, assetId: file.assetId, count: 1 });
     });
-    return { total, assetCount: perAsset.size, perAsset: Array.from(perAsset.values()) };
+    return {
+        total,
+        fileCount: total - wholeAssetCount - folderCount,
+        wholeAssetCount,
+        folderCount,
+        assetCount: perAsset.size,
+        perAsset: Array.from(perAsset.values()),
+    };
 }
 
 export const pluralize = (count: number, noun: string): string =>
     `${count} ${noun}${count === 1 ? "" : "s"}`;
 
-/** "N files across M assets" — the header line of the list and of the Review card. */
+/**
+ * "N files across M assets" — the header line of the list and of the Review card. A whole-asset or
+ * folder entry is named as such rather than counted as one file: "1 whole asset (all files) across
+ * 1 asset".
+ */
 export function describeInputFiles(summary: InputFilesSummary): string {
-    return `${pluralize(summary.total, "file")} across ${pluralize(summary.assetCount, "asset")}`;
+    const parts: string[] = [];
+    const { fileCount, wholeAssetCount, folderCount } = summary;
+    if (fileCount > 0 || (wholeAssetCount === 0 && folderCount === 0)) {
+        parts.push(pluralize(fileCount, "file"));
+    }
+    if (wholeAssetCount > 0) parts.push(`${pluralize(wholeAssetCount, "whole asset")} (all files)`);
+    if (folderCount > 0) parts.push(pluralize(folderCount, "folder"));
+    return `${parts.join(", ")} across ${pluralize(summary.assetCount, "asset")}`;
 }
 
 export type InputFileCompatibility = { ok: true } | { ok: false; reason: string };
