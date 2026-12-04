@@ -286,7 +286,7 @@ describe("vector indexing queues (commercial)", () => {
     test("both vector source queues redrive to their own DLQ after three receives", () => {
         for (const [source, dlq] of [
             ["VectorIndexingVectorIndexerQueue", "VectorIndexingVectorIndexerDLQ"],
-            ["VectorIndexingSystemWorkflowLaunchQueue", "VectorIndexingSystemWorkflowLaunchDLQ"],
+            ["VectorIndexingSystemWorkflowLaunchQueue", "VectorIndexingSystemWorkflowLaunchDLQ"], // pragma: allowlist secret - test fixture, an id or placeholder, not a credential
         ]) {
             const queues = synth
                 .ofType("AWS::SQS::Queue")

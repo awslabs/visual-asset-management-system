@@ -71,7 +71,7 @@ const withEdhImageBuild = (partition: string, region: string) => (c: any) => {
     const edh = c.app.addons.useEdhWorkstations;
     edh.enabled = true;
     edh.edhApiEndpoint = "https://internal-edh.example.internal";
-    edh.edhAdminApiKeySecretArn = `arn:${partition}:secretsmanager:${region}:123456789012:secret:edh-root-AbCdEf`;
+    edh.edhAdminApiKeySecretArn = `arn:${partition}:secretsmanager:${region}:123456789012:secret:edh-root-AbCdEf`; // pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
     edh.edhApiCaBundleSecretArn = "";
     edh.edhClusterId = "edh-t1";
     edh.autoProvisionUsers = true;

@@ -617,7 +617,7 @@ describe("ApiKeys listing after a mode switch", () => {
         await act(async () => {
             answerAdmin({
                 Items: [
-                    { apiKeyId: "a1k", apiKeyName: "tenant-key", userId: "u2", isActive: "true" },
+                    { apiKeyId: "a1k", apiKeyName: "tenant-key", userId: "u2", isActive: "true" }, // pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
                 ], // pragma: allowlist secret
                 NextToken: "admin-token",
             });

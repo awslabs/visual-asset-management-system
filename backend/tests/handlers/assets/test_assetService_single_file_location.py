@@ -181,7 +181,8 @@ class TestAssetArchive:
         assert not _live(svc.test_client, "proj/a/x.txt")
         for key in SIBLING_FOLDER_KEYS:
             assert _live(svc.test_client, key), key
-        assert [i["filePath"] for i in _history_items(svc.asset_file_version_history_table)] == ["/x.txt"]
+        # The location's own folder marker is recorded as '/' (#1775)
+        assert sorted(i["filePath"] for i in _history_items(svc.asset_file_version_history_table)) == ["/", "/x.txt"]
 
 
 @pytest.mark.unit

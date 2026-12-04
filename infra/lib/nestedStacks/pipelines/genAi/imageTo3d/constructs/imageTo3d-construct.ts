@@ -269,7 +269,7 @@ export class ImageTo3dConstruct extends Construct {
          */
         // Undefined when no enabled model needs a token (only the Blender agent) and none is configured.
         const hfToken = huggingFaceTokenSecret(this, {
-            secretId: "ImageTo3dHfTokenSecret",
+            secretId: "ImageTo3dHfTokenSecret", // pragma: allowlist secret - constant, a CDK construct id, not a secret
             populateId: "ImageTo3dHfTokenSecretPopulate",
             description: "HuggingFace API token for downloading image-to-3D model weights",
             literalToken: imageTo3dConfig.huggingFaceToken,

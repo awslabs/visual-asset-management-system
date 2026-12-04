@@ -76,7 +76,7 @@ class TestContractRecords:
     def test_api_key_and_cross_call_and_on_behalf_of_are_read(self, writer):
         message = one_action_message(writer, "assetUpdate", event=api_event(api_key_id="key-12345678"))
         row = parse(message)
-        assert row.apiKeyId == "key-12345678" and row.authMethod == "apiKey"
+        assert row.apiKeyId == "key-12345678" and row.authMethod == "apiKey"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         payload = contract_payload(message)
         payload["actor"].update({"onBehalfOf": "carol", "crossCall": True})
         record = message[:message.index("{")] + json.dumps(payload)
@@ -398,13 +398,13 @@ class TestForgeryCorpus:
         for _ in range(12):
             current["n"] = {}
             current = current["n"]
-        token = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl"
-        note = (f"see Bearer {token} and AKIAABCDEFGHIJKLMNOP and "
+        token = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl"  # pragma: allowlist secret - test fixture, a token stub with no valid signature
+        note = (f"see Bearer {token} and AKIAABCDEFGHIJKLMNOP and "  # pragma: allowlist secret - test fixture, an example key id, not a credential
                 "https://b.s3.amazonaws.com/k?X-Amz-Signature=abc123&x=1")
         row = _forge(writer, action="assetUpdate", database_id="db1", asset_id="a1",
                      changes={"deep": deep, "note": note})
         text = json.dumps(row.to_dict())
-        assert token not in text and "AKIAABCDEFGHIJKLMNOP" not in text and "abc123" not in text
+        assert token not in text and "AKIAABCDEFGHIJKLMNOP" not in text and "abc123" not in text  # pragma: allowlist secret - test fixture, an example key id, not a credential
         assert row.truncated is True
 
     def test_base_never_reads_the_echo_when_the_payload_did_not_decode(self):

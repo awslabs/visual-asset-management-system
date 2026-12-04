@@ -272,7 +272,7 @@ class TestApiKeyContextIsUnchanged:
         monkeypatch.setattr(core, "ALLOWED_IP_RANGES", [])
         monkeypatch.setattr(core, "_get_user_roles_table", lambda: object())
         monkeypatch.setattr(core, "_lookup_api_key_by_hash", lambda key_hash: {
-            "apiKeyId": "key-1", "userId": "service-user", "isActive": "true", "expiresAt": ""})
+            "apiKeyId": "key-1", "userId": "service-user", "isActive": "true", "expiresAt": ""})  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         monkeypatch.setattr(core, "_lookup_user_roles", lambda user_id: ["pipeline"])
 
         result = core.authenticate_request(
@@ -285,9 +285,9 @@ class TestApiKeyContextIsUnchanged:
         assert set(context) == {"sub", "cognito:username", "vams:tokens", "vams:roles",
                                 "vams:apiKeyId", "vams:authMethod"}
         assert context["vams:tokens"] == json.dumps(["service-user"])
-        assert context["vams:apiKeyId"] == "key-1"
+        assert context["vams:apiKeyId"] == "key-1"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         assert context["vams:authMethod"] == "apiKey"
         claims_and_roles = request_to_claims(_handler_event({"context": context, "principalId": "service-user"}))
         assert claims_and_roles["tokens"] == ["service-user"]
         assert claims_and_roles["authMethod"] == "apiKey"
-        assert claims_and_roles["apiKeyId"] == "key-1"
+        assert claims_and_roles["apiKeyId"] == "key-1"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential

@@ -442,8 +442,8 @@ class MetadataRuleInputs:
     metadata schema (`{"fields", "entityType", "fileKeyTypeRestriction"}`) or None when no schema of
     that name exists; a schema the store found only under another entity type carries that type,
     which the rule reports as a scope mismatch. The per-file maps are keyed by the asset-relative
-    path with a single leading '/'; `link_metadata_by_id` by assetLinkId. A source the rule's scope
-    does not read may be None."""
+    path as the file list shows it (`normalize_relative_key`, the `CurrentFile.relativeKey` form);
+    `link_metadata_by_id` by assetLinkId. A source the rule's scope does not read may be None."""
     asset_metadata: Optional[Dict[str, Any]] = None
     schema: Optional[Dict[str, Any]] = None
     current_files: Optional[List["CurrentFile"]] = None
@@ -772,9 +772,9 @@ def evaluate_pipeline_rules(
 
 
 class CurrentFile(NamedTuple):
-    """One current, non-archived file of an asset: its asset-relative key with a single leading '/'
-    and the S3 version id of its current version (None for an object without one, which is what an
-    unversioned bucket holds)."""
+    """One current, non-archived file of an asset: its asset-relative key as the file list shows it
+    (a leading '/'; `//x.glb` is its own file, apart from `/x.glb`) and the S3 version id of its
+    current version (None for an object without one, which is what an unversioned bucket holds)."""
     relativeKey: str
     versionId: Optional[str]
 
@@ -793,13 +793,18 @@ MAX_MEASURED_TEXT_LENGTH = 256
 
 def pattern_subject(relative_key: str) -> str:
     """The text a path pattern is searched in: the asset-relative key without its leading '/', so
-    `^models/` anchors at the asset root."""
-    return relative_key.lstrip("/")
+    `^models/` anchors at the asset root. Exactly one '/' is removed: `//x.glb`, the key with an
+    empty segment after the location, is searched as `/x.glb`, not as the other file `x.glb`."""
+    return relative_key[1:] if relative_key.startswith("/") else relative_key
 
 
 def normalize_relative_key(key: str) -> str:
-    """An asset-relative key with a single leading '/' (backend Rule 13)."""
-    return "/" + str(key or "").lstrip("/")
+    """An asset-relative key in the form the file list shows it (backend Rule 13): a '/' is added
+    when the key has none, and repeated leading slashes are kept, so `//x.glb` (the key with an
+    empty segment after the location) stays its own file, not `/x.glb`. An asset version's
+    stored `x.glb` and legacy `/x.glb` both read as `/x.glb`, and its `//x.glb` as `//x.glb`."""
+    key = str(key or "")
+    return key if key.startswith("/") else "/" + key
 
 
 def _compile(patterns: List[str]) -> List["re.Pattern"]:

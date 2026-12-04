@@ -31,7 +31,6 @@ def _wire(m, queue_url=QUEUE):
     m.check_s3_prefix_exists = MagicMock(return_value=True)
     m.check_s3_folder_has_objects = MagicMock(return_value=True)
     m.create_initial_version_record = MagicMock(return_value="0")
-    m.create_sns_topic_for_asset = MagicMock(return_value="arn:sns")
     m.update_asset_count = MagicMock()
     m.write_asset_history_record = MagicMock()
     m.validate_tags_exist = MagicMock(return_value=True)

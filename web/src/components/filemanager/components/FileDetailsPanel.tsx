@@ -73,6 +73,14 @@ import {
 import { FileManagerContext } from "./FileTreeView";
 
 const FILE_PERMANENT_DELETE_ROUTE = "/database/{databaseId}/assets/{assetId}/deleteFile";
+const FOLDER_CREATE_ROUTE = "/database/{databaseId}/assets/{assetId}/createFolder";
+const FILE_UNARCHIVE_ROUTE = "/database/{databaseId}/assets/{assetId}/unarchiveFile";
+// Deleting a file's preview archives the preview file; the asset's preview has its own route.
+const FILE_ARCHIVE_ROUTE = "/database/{databaseId}/assets/{assetId}/archiveFile";
+const ASSET_PREVIEW_DELETE_ROUTE = "/database/{databaseId}/assets/{assetId}/deleteAssetPreview";
+// Rename File and a move call moveFile; a copy calls copyFile.
+const FILE_MOVE_ROUTE = "/database/{databaseId}/assets/{assetId}/moveFile";
+const FILE_COPY_ROUTE = "/database/{databaseId}/assets/{assetId}/copyFile";
 
 // File Info Panel Component
 export function FileDetailsPanel({}: FileInfoPanelProps) {
@@ -123,6 +131,54 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
         canPermanentlyDeleteFiles,
         `Your role does not allow permanently deleting files of this ${Synonyms.asset}.`
     );
+    // Create Sub-Folder, Delete Folder and Unarchive are each greyed with their reason unless the
+    // role may call the route their own dialog calls. The delete dialog has two modes, archive
+    // (DELETE archiveFile) and permanent delete (DELETE deleteFile, gated above): Delete Folder is
+    // offered while either is allowed, and its dialog opens on permanent delete when archiving is not.
+    const canArchiveFolder = canCallRoute("DELETE", FILE_ARCHIVE_ROUTE);
+    const createFolderDisabledReason = routeDisabledReason(
+        permissionsLoading,
+        !!permissionsFailed,
+        canCallRoute("POST", FOLDER_CREATE_ROUTE),
+        `Your role does not allow creating folders in this ${Synonyms.asset}.`
+    );
+    const deleteFolderDisabledReason = routeDisabledReason(
+        permissionsLoading,
+        !!permissionsFailed,
+        canArchiveFolder || canPermanentlyDeleteFiles,
+        `Your role does not allow deleting folders of this ${Synonyms.asset}.`
+    );
+    const unarchiveDisabledReason = routeDisabledReason(
+        permissionsLoading,
+        !!permissionsFailed,
+        canCallRoute("POST", FILE_UNARCHIVE_ROUTE),
+        `Your role does not allow unarchiving files of this ${Synonyms.asset}.`
+    );
+    // "Delete preview file" is offered only to a role that may call the route its delete calls.
+    // It is a link button, which cannot show a disabled reason, so it stays hidden while the check
+    // loads or after it failed, as the "View execution" link does.
+    const canArchiveFiles = canCallRoute("DELETE", FILE_ARCHIVE_ROUTE);
+    const canDeleteAssetPreview = canCallRoute("DELETE", ASSET_PREVIEW_DELETE_ROUTE);
+
+    // File Operations menu: Rename, Move/Copy and Delete are greyed with their reason unless the role
+    // may call the route each dialog calls (Delete archives; its permanent option is gated above).
+    // Set Primary Type calls PUT .../setPrimaryFile, which the database-user template grants only for
+    // its own database; the listing does not report such a grant, so that item is not gated.
+    const canMoveFiles = canCallRoute("POST", FILE_MOVE_ROUTE);
+    const canCopyFiles = canCallRoute("POST", FILE_COPY_ROUTE);
+    const fileOperationReason = (allowed: boolean, action: string) =>
+        routeDisabledReason(
+            permissionsLoading,
+            !!permissionsFailed,
+            allowed,
+            `Your role does not allow ${action} files of this ${Synonyms.asset}.`
+        );
+    const renameDisabledReason = fileOperationReason(canMoveFiles, "renaming");
+    const moveCopyDisabledReason = fileOperationReason(
+        canMoveFiles || canCopyFiles,
+        "moving or copying"
+    );
+    const archiveDisabledReason = fileOperationReason(canArchiveFiles, "deleting");
 
     // Download as Zip: offered in every Export menu when the deployment has the feature and the
     // asset can be transferred at all (the API refuses a non-distributable or archived asset), and
@@ -269,7 +325,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                 const [success, fileInfo] = await fetchFileInfo({
                     databaseId,
                     assetId,
-                    fileKey: selectedItem.keyPrefix,
+                    fileKey: selectedItem.relativePath,
                     includeVersions: false,
                     showArchived: assetArchived,
                 });
@@ -393,6 +449,12 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
     const [showSetPrimaryTypeModal, setShowSetPrimaryTypeModal] = useState(false);
     const [showDeletePreviewModal, setShowDeletePreviewModal] = useState(false);
     const [isPreviewDeleting, setIsPreviewDeleting] = useState(false);
+    // A refused or failed preview delete, shown in its dialog with the API's reason.
+    const [previewDeleteError, setPreviewDeleteError] = useState<string | null>(null);
+    const openDeletePreview = () => {
+        setPreviewDeleteError(null);
+        setShowDeletePreviewModal(true);
+    };
     const [showShareUrlsModal, setShowShareUrlsModal] = useState(false);
     const [showFileViewerModal, setShowFileViewerModal] = useState(false);
     const [modalFiles, setModalFiles] = useState<FileInfo[]>([]);
@@ -425,7 +487,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                 .map(
                     (item): FileInfo => ({
                         filename: item.name,
-                        key: item.keyPrefix,
+                        key: item.relativePath,
                         isDirectory: false,
                         versionId: item.versionId,
                         size: item.size,
@@ -443,7 +505,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                 const files = [
                     {
                         filename: selectedItem.name,
-                        key: selectedItem.keyPrefix,
+                        key: selectedItem.relativePath,
                         isDirectory: false,
                         versionId: selectedItem.versionId,
                         size: selectedItem.size,
@@ -517,7 +579,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                 assetVersionId: state.assetVersionId,
                 files: viewableFiles.map((file) => ({
                     filename: file.name,
-                    key: file.keyPrefix,
+                    key: file.relativePath,
                     isDirectory: false,
                     versionId: state.assetVersionId ? undefined : file.versionId,
                     assetVersionId: state.assetVersionId,
@@ -628,6 +690,8 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                     <MoveFilesModal
                         visible={showMoveFilesModal}
                         onDismiss={() => setShowMoveFilesModal(false)}
+                        canMove={canMoveFiles}
+                        canCopy={canCopyFiles}
                         selectedFiles={selectedItems.filter((item) => {
                             // Only include files, not folders
                             const itemIsFolder =
@@ -698,6 +762,8 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                                     <Button
                                                         iconName="refresh"
                                                         onClick={() => setShowUnarchiveModal(true)}
+                                                        disabled={!!unarchiveDisabledReason}
+                                                        disabledReason={unarchiveDisabledReason}
                                                     >
                                                         Unarchive Files
                                                     </Button>
@@ -736,12 +802,19 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                                                 id: "move-copy",
                                                                 text: "Move/Copy Files",
                                                                 iconName: "copy",
+                                                                disabled: !!moveCopyDisabledReason,
+                                                                disabledReason:
+                                                                    moveCopyDisabledReason,
                                                             },
                                                             {
                                                                 id: "delete",
                                                                 text: "Delete Files",
                                                                 iconName: "remove",
-                                                                disabled: !canDelete,
+                                                                disabled:
+                                                                    !canDelete ||
+                                                                    !!archiveDisabledReason,
+                                                                disabledReason:
+                                                                    archiveDisabledReason,
                                                             },
                                                         ]}
                                                         onItemClick={({ detail }) => {
@@ -811,15 +884,24 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                                     </ButtonDropdown>
                                                 )}
 
-                                                {!transfersUnavailable && (
-                                                    <Button
-                                                        iconName="external"
-                                                        variant={"primary"}
-                                                        onClick={handleMultiFileView}
-                                                    >
-                                                        {`View ${Synonyms.Asset} Files`}
-                                                    </Button>
-                                                )}
+                                                {/* Offered only when a visualize viewer renders every selected file together,
+                                                    the rule the eye icon below follows. The multi-file page has that viewer
+                                                    as its one tab's whole content, so without one it opens on "No compatible
+                                                    multi-file viewers found" (#2232). It waits for the registry, which reports
+                                                    nothing as viewable until it has initialized. */}
+                                                {!transfersUnavailable &&
+                                                    viewerRegistryReady &&
+                                                    areFilenamesViewableTogether(
+                                                        selectedItems.map((item) => item.name)
+                                                    ) && (
+                                                        <Button
+                                                            iconName="external"
+                                                            variant={"primary"}
+                                                            onClick={handleMultiFileView}
+                                                        >
+                                                            {`View ${Synonyms.Asset} Files`}
+                                                        </Button>
+                                                    )}
                                             </>
                                         )}
                                     </>
@@ -844,7 +926,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                 const canCompare = areFilesComparableTogether(
                                     selectedItems.map((i: any) => ({
                                         filename: i.name,
-                                        key: i.keyPrefix,
+                                        key: i.relativePath,
                                         assetId: assetId || undefined,
                                         databaseId: databaseId || undefined,
                                     }))
@@ -912,7 +994,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
         const result = await downloadFile(
             state.assetId,
             state.databaseId,
-            selectedItem.keyPrefix,
+            selectedItem.relativePath,
             selectedItem.versionId || "",
             state.assetVersionId
         );
@@ -957,7 +1039,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
         navigate(url, {
             state: {
                 filename: selectedItem.name,
-                key: selectedItem.keyPrefix,
+                key: selectedItem.relativePath,
                 isDirectory: isFolder,
                 size: selectedItem.size,
                 dateCreatedCurrentVersion: selectedItem.dateCreatedCurrentVersion,
@@ -1058,7 +1140,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                     selectedFiles={selectedItem ? [selectedItem] : []}
                     databaseId={databaseId}
                     assetId={assetId}
-                    forceDeleteMode={selectedItem?.isArchived}
+                    forceDeleteMode={selectedItem?.isArchived || (!!isFolder && !canArchiveFolder)}
                     canPermanentlyDelete={canPermanentlyDeleteFiles}
                     onSuccess={(operation) => {
                         setShowDeleteModal(false);
@@ -1071,6 +1153,8 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                 <MoveFilesModal
                     visible={showMoveFilesModal}
                     onDismiss={() => setShowMoveFilesModal(false)}
+                    canMove={canMoveFiles}
+                    canCopy={canCopyFiles}
                     selectedFiles={selectedItem && !isFolder ? [selectedItem] : []}
                     currentAssetId={assetId!}
                     databaseId={databaseId!}
@@ -1159,8 +1243,13 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                                 dispatch({ type: "REFRESH_FILES", payload: null });
                                             }
                                             setShowDeletePreviewModal(false);
-                                        } catch (error) {
-                                            console.error("Error deleting preview:", error);
+                                        } catch (error: any) {
+                                            console.log("Error deleting preview:", error);
+                                            setPreviewDeleteError(
+                                                `Delete failed: ${
+                                                    error?.message || "Unknown error"
+                                                }`
+                                            );
                                         } finally {
                                             setIsPreviewDeleting(false);
                                         }
@@ -1173,10 +1262,24 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                         </Box>
                     }
                 >
-                    <p>
-                        Are you sure you want to delete this preview file? This action cannot be
-                        undone.
-                    </p>
+                    <SpaceBetween size="s">
+                        {previewDeleteError && (
+                            <Alert
+                                type="error"
+                                dismissible
+                                dismissAriaLabel="Dismiss delete error"
+                                onDismiss={() => setPreviewDeleteError(null)}
+                                statusIconAriaLabel="Error"
+                            >
+                                {previewDeleteError}
+                            </Alert>
+                        )}
+                        <p>
+                            {selectedItem.relativePath === "/" && selectedItem.level === 0
+                                ? `Are you sure you want to delete the ${Synonyms.asset}'s preview? This action cannot be undone.`
+                                : "Are you sure you want to delete this preview file? The preview file is archived and can be restored."}
+                        </p>
+                    </SpaceBetween>
                 </Modal>
 
                 {/* Asset Preview Modal */}
@@ -1195,7 +1298,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                     onDismiss={() => setShowFilePreviewModal(false)}
                     assetId={assetId || ""}
                     databaseId={databaseId || ""}
-                    previewKey={selectedItem?.previewFile || selectedItem?.keyPrefix}
+                    previewKey={selectedItem?.previewFile || selectedItem?.relativePath}
                     isFilePreview={true}
                     preloadedUrl={preloadedFileUrl}
                 />
@@ -1207,7 +1310,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                         onDismiss={() => setShowFileVersionsModal(false)}
                         databaseId={databaseId!}
                         assetId={assetId!}
-                        filePath={selectedItem.keyPrefix}
+                        filePath={selectedItem.relativePath}
                         linkFilePath={selectedItem.relativePath}
                         fileName={selectedItem.name}
                         currentVersionId={selectedItem.versionId}
@@ -1269,6 +1372,9 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                                           id: "create-subfolder",
                                                           text: "Create Sub-Folder",
                                                           iconName: "folder",
+                                                          disabled: !!createFolderDisabledReason,
+                                                          disabledReason:
+                                                              createFolderDisabledReason,
                                                       },
                                                   ]
                                                 : [
@@ -1276,11 +1382,17 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                                           id: "create-subfolder",
                                                           text: "Create Sub-Folder",
                                                           iconName: "folder",
+                                                          disabled: !!createFolderDisabledReason,
+                                                          disabledReason:
+                                                              createFolderDisabledReason,
                                                       },
                                                       {
                                                           id: "delete-folder",
                                                           text: "Delete Folder",
                                                           iconName: "remove",
+                                                          disabled: !!deleteFolderDisabledReason,
+                                                          disabledReason:
+                                                              deleteFolderDisabledReason,
                                                       },
                                                   ]
                                         }
@@ -1382,6 +1494,8 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                             <Button
                                                 iconName="refresh"
                                                 onClick={() => setShowUnarchiveModal(true)}
+                                                disabled={!!unarchiveDisabledReason}
+                                                disabledReason={unarchiveDisabledReason}
                                             >
                                                 Unarchive File
                                             </Button>
@@ -1409,16 +1523,22 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                                         id: "rename",
                                                         text: "Rename File",
                                                         iconName: "edit",
+                                                        disabled: !!renameDisabledReason,
+                                                        disabledReason: renameDisabledReason,
                                                     },
                                                     {
                                                         id: "move-copy",
                                                         text: "Move/Copy File",
                                                         iconName: "copy",
+                                                        disabled: !!moveCopyDisabledReason,
+                                                        disabledReason: moveCopyDisabledReason,
                                                     },
                                                     {
                                                         id: "delete",
                                                         text: "Delete File",
                                                         iconName: "remove",
+                                                        disabled: !!archiveDisabledReason,
+                                                        disabledReason: archiveDisabledReason,
                                                     },
                                                 ]}
                                                 onItemClick={({ detail }) => {
@@ -1635,7 +1755,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                             setShowPreviewModal(true);
                                         }}
                                         onDeletePreview={
-                                            state.assetVersionId
+                                            state.assetVersionId || !canDeleteAssetPreview
                                                 ? undefined
                                                 : asset?.previewLocation?.Key ||
                                                   (asset?.previewLocation as any)?.key ||
@@ -1644,7 +1764,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                                   (typeof assetDetailState?.previewLocation ===
                                                       "string" &&
                                                       assetDetailState?.previewLocation)
-                                                ? () => setShowDeletePreviewModal(true)
+                                                ? openDeletePreview
                                                 : undefined
                                         }
                                     />
@@ -1775,9 +1895,9 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                                         setShowFilePreviewModal(true);
                                                     }}
                                                     onDeletePreview={
-                                                        state.assetVersionId
+                                                        state.assetVersionId || !canArchiveFiles
                                                             ? undefined
-                                                            : () => setShowDeletePreviewModal(true)
+                                                            : openDeletePreview
                                                     }
                                                 />
                                             </div>
@@ -1809,7 +1929,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                                     <FilePreviewThumbnail
                                                         assetId={assetId || ""}
                                                         databaseId={databaseId || ""}
-                                                        fileKey={selectedItem.keyPrefix}
+                                                        fileKey={selectedItem.relativePath}
                                                         assetVersionId={state.assetVersionId}
                                                         onOpenFullPreview={(url) => {
                                                             setPreloadedFileUrl(url);
@@ -1845,7 +1965,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                 }`}
                                 databaseId={databaseId!}
                                 assetId={assetId!}
-                                prefix={selectedItem.keyPrefix}
+                                prefix={selectedItem.relativePath}
                                 showHeader={false}
                                 className="file-details-metadata"
                                 assetVersionId={state.assetVersionId}

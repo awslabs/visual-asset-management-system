@@ -144,8 +144,6 @@ class TestPermittedKeyShapesUnchanged:
     @pytest.mark.parametrize("raw_key,expected_key", [
         ('/dir/f.glb', 'assets/pfx/dir/f.glb'),            # CLI / vamscli relative shape
         ('assets/pfx/dir/f.glb', 'assets/pfx/dir/f.glb'),  # web DynamicViewer files[0].key
-        (None, SLASHED_BASE),                              # key omitted -> asset root
-        ('/', 'assets/pfx/'),                              # recursive prefix download
     ])
     def test_permitted_shape_resolves_to_same_key(self, raw_key, expected_key):
         m = _wire(_load(), SLASHED_BASE)
@@ -158,6 +156,18 @@ class TestPermittedKeyShapesUnchanged:
 
         assert _signed_keys(m) == [expected_key]
         assert response.downloadUrl == f"https://signed.example/{expected_key}"
+
+    @pytest.mark.parametrize("raw_key", [None, '/', '/dir/'], ids=["omitted", "root", "subfolder"])
+    def test_a_folder_of_a_folder_asset_is_refused_and_nothing_is_signed(self, raw_key):
+        """#1186: the asset root (key omitted or '/') and a subfolder name a folder: one 400, no URL."""
+        m = _wire(_load(), SLASHED_BASE)
+        body = {'downloadType': 'assetFile'}
+        if raw_key is not None:
+            body['key'] = raw_key
+        with pytest.raises(m.VAMSGeneralErrorResponse) as e:
+            m.download_asset_file('db1', 'asset1', _parse(body))
+        assert "A folder cannot be downloaded" in str(e.value)
+        assert _signed_keys(m) == []
 
     @pytest.mark.parametrize("raw_key", [
         '/pfx',          # CLI / vamscli relative shape: the file name
@@ -447,14 +457,14 @@ class TestPrefixContentTypeValidationFanOut:
 
         assert m.s3.generate_presigned_url.call_count == 0
 
-    def test_whole_asset_download_signs_prefix_when_every_object_is_allowed(self):
-        """Positive control: the permitted whole-asset download still succeeds."""
+    def test_whole_asset_download_is_refused_before_any_object_is_headed(self):
+        """#1186: a whole-asset key is a folder key; it is refused with no listing, head or URL."""
         m = _wire(_load(), SLASHED_BASE)
         _wire_prefix(m)
         request = _parse({'downloadType': 'assetFile', 'key': '/'})
 
-        response = m.download_asset_file('db1', 'asset1', request)
+        with pytest.raises(m.VAMSGeneralErrorResponse):
+            m.download_asset_file('db1', 'asset1', request)
 
-        assert _signed_keys(m) == [SLASHED_BASE]
-        assert response.downloadUrl == f"https://signed.example/{SLASHED_BASE}"
-        assert len(_headed_keys(m)) == PREFIX_OBJECT_COUNT
+        assert _signed_keys(m) == []
+        assert _headed_keys(m) == []

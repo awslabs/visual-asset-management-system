@@ -24,7 +24,7 @@ from backend.tests.handlers.addon.edh.edhServiceTestSupport import (
     state_record, workstation_path,
 )
 
-KEYED = {"apiKeyId": "key-1", "secretName": "vams/edh-session/x", "keyExpiresAt": "2099-01-01T00:00:00Z"}
+KEYED = {"apiKeyId": "key-1", "secretName": "vams/edh-session/x", "keyExpiresAt": "2099-01-01T00:00:00Z"}  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
 
 def _run(monkeypatch, row, *, action="", method="GET", desktop_states=None, connection=None):
@@ -68,8 +68,8 @@ class TestTheRecord:
         assert item["activity"] is None
         assert item["lastError"] is None
         stored = fakes.stored.item
-        assert stored["state"] == "ACTIVE" and stored["apiKeyId"] == "key-1"
-        assert stored["secretName"] == "vams/edh-session/x"
+        assert stored["state"] == "ACTIVE" and stored["apiKeyId"] == "key-1"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
+        assert stored["secretName"] == "vams/edh-session/x"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         fakes.revoke.assert_not_called()
         assert fakes.edh.calls_to("get_desktop_failure") == []
 

@@ -68,7 +68,7 @@ const DISABLED_BLOCK = {
     sessionBootstrap: {
         enabled: false,
         sessionKeyTtlMinutes: 480,
-        secretNamePrefix: "vams/edh-session/",
+        secretNamePrefix: "vams/edh-session/", // pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         workstationInstanceRoleArns: [],
         launchManifest: false,
     },
@@ -1101,14 +1101,14 @@ describe("sessionBootstrap", () => {
                         "arn:aws:iam::123456789012:role/EdhDesktopInstanceRole",
                     ];
                     edh.edhAdminApiKeySecretArn = secretArn("aws");
-                    edh.sessionBootstrap.secretNamePrefix = "vams/";
+                    edh.sessionBootstrap.secretNamePrefix = "vams/"; // pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
                 })
             ).toThrow(/must not cover the edhAdminApiKeySecretArn secret/);
         }
         expect(
             withEdh((edh) => {
                 edh.edhAdminApiKeySecretArn = secretArn("aws");
-                edh.sessionBootstrap.secretNamePrefix = "vams/edh-session/";
+                edh.sessionBootstrap.secretNamePrefix = "vams/edh-session/"; // pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
             })
         ).not.toThrow();
     });
@@ -1130,7 +1130,7 @@ describe("sessionBootstrap", () => {
             /sessionBootstrap.secretNamePrefix must be a Secrets Manager name prefix/
         );
         expect(
-            withBootstrap((b) => (b.secretNamePrefix = "team-a/vams_edh.sessions/"))
+            withBootstrap((b) => (b.secretNamePrefix = "team-a/vams_edh.sessions/")) // pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         ).not.toThrow();
     });
 

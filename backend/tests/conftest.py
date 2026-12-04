@@ -87,7 +87,7 @@ sys.modules['handlers.auth'].request_to_claims = lambda event: {"tokens": ["test
 # The authMethod values handlers compare a caller's claims with; tests/handlers/auth/
 # test_request_to_claims_authMethod.py pins the real module's values to these.
 sys.modules['handlers.auth'].AUTH_METHOD_JWT = "jwt"
-sys.modules['handlers.auth'].AUTH_METHOD_API_KEY = "apiKey"
+sys.modules['handlers.auth'].AUTH_METHOD_API_KEY = "apiKey"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 # The claims key request_to_claims sets when the custom claims check raised (pinned to the real
 # module's value in tests/handlers/auth/test_init.py).
 sys.modules['handlers.auth'].CLAIMS_CHECK_FAILED = "claimsCheckFailed"
@@ -763,6 +763,9 @@ os.environ["METADATA_SCHEMA_STORAGE_TABLE_V2_NAME"] = "metadataSchemaTableV2"
 
 # File version history (the sync ledger): bucket sync writes it, the file indexer records indexedAt
 os.environ.setdefault("ASSET_FILE_VERSION_HISTORY_STORAGE_TABLE_NAME", "assetFileVersionHistoryTable")
+
+# Download as Zip jobs: the zip download service, and the asset service's permanent delete, read it
+os.environ.setdefault("ZIP_DOWNLOAD_REQUESTS_STORAGE_TABLE_NAME", "zipDownloadRequestsTable")
 
 # Vector search + workflow coordination tables
 os.environ["VECTOR_EMBEDDINGS_STORAGE_TABLE_NAME"] = "vectorEmbeddingsStorageTable"

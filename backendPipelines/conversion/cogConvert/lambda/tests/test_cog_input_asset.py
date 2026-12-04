@@ -38,7 +38,7 @@ _FIXTURES = os.path.normpath(os.path.join(_LAMBDA_DIR, "..", "..", "..", "tests"
 
 # The image's utils/pipeline/objects.py at development e7f37e251 (`git rev-parse <commit>:<path>`).
 PRE382_OBJECTS = os.path.join(_FIXTURES, "pre382", "cog_convert_objects.py")
-PRE382_BLOB = "526ac5487840b2c8d6ee863855cb21fe13691cc7"
+PRE382_BLOB = "526ac5487840b2c8d6ee863855cb21fe13691cc7"  # pragma: allowlist secret - test fixture, a hash or id, not a secret
 
 ASSET = {"relativePath": "/maps/north/scan.tif", "assetRootS3Key": "projects/site-a/",
          "assetRootBucket": "in-bkt"}

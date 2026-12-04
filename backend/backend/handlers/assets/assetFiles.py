@@ -51,8 +51,8 @@ from common.assetLocations import (
     NESTED_PATH_REFUSAL, SHARED_LOCATION_WRITE_REFUSAL, SHARED_PATH_REFUSAL, NestedLocations,
     _is_preview_of, aux_owner_filter, aux_scope, contains, derive_location,
     fill_location_attributes, folder_aux_keep, folder_listing_prefix, held_objects, in_folder, is_folder_location,
-    layout_fields, names_own_object, normalize_base_prefix, object_key_for_path, object_key_for_request,
-    relative_path_in, viewer_data_prefix, viewer_data_scope,
+    layout_fields, names_own_object, normalize_base_prefix, normalize_location, object_key_for_path,
+    object_key_for_request, relative_path_in, viewer_data_prefix, viewer_data_scope,
 )
 from common.assetLocationConversion import (
     MOVE_PENDING_REFUSAL, MovedVersionsDeleteIncomplete, delete_moved_source_versions, is_pending_move,
@@ -74,6 +74,8 @@ from handlers.auth import request_to_claims
 from common.auth.apiEvent import normalize_event
 from customLogging.logger import safeLogger
 from customLogging.auditLogging import audited_handler, log_action
+from models.common import BucketNotConnectedError, bucket_not_connected_error
+from common.bucketRegistrations import require_connected
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, validation_error_message
 from models.common import VAMSAuthorizationDeniedResponse, VAMSAssetNotFoundResponse
 from models.assetsV3 import (
@@ -506,6 +508,7 @@ def get_default_bucket_details(bucketId):
         )
         # Use the first item from the query results
         bucket = bucket_response.get("Items", [{}])[0] if bucket_response.get("Items") else {}
+        require_connected(bucket)
         bucket_id = bucket.get('bucketId')
         bucket_name = bucket.get('bucketName')
         base_assets_prefix = bucket.get('baseAssetsPrefix')
@@ -523,6 +526,8 @@ def get_default_bucket_details(bucketId):
             **layout_fields(bucket),
             **bucket_region_fields(bucket)
         }
+    except BucketNotConnectedError:
+        raise
     except Exception as e:
         logger.exception(f"Error getting bucket details: {e}")
         raise VAMSGeneralErrorResponse(f"Error getting bucket details.")
@@ -1188,7 +1193,8 @@ def delete_s3_prefix_all_versions(bucket: str, prefix: str, location: Optional[s
     
     Args:
         bucket: The S3 bucket
-        prefix: The S3 key prefix
+        prefix: The S3 key prefix. When it names the whole ``location`` (no ``folder``), the location's own
+            prefixes are listed instead, under the keys the file routes use
         location: The asset location the deleted keys must belong to (``common.assetLocations``)
         folder: An asset-relative folder path of the location the deleted keys must sit under
         nested: The locations of other assets nested in ``location``; their keys are not deleted
@@ -1216,9 +1222,12 @@ def delete_s3_prefix_all_versions(bucket: str, prefix: str, location: Optional[s
             return (entry for page in paginator.paginate(Bucket=bucket, Prefix=list_prefix)
                     for entry in page.get('Versions', []) + page.get('DeleteMarkers', []))
 
-        # A whole single-file location is read through its own prefixes, so keys that only share its
-        # characters are never listed; any other prefix is listed as given and filtered
-        if location is not None and folder is None and not is_folder_location(location):
+        # A whole location is read through its own prefixes, which hold the keys the file routes use: a single-file
+        # location lists no key that only shares its characters, and a location stored with a leading '/' lists the
+        # keys without it. Any other prefix, such as a folder of the location, is listed as given and filtered
+        whole_location = location is not None and folder is None and (
+            not is_folder_location(location) or normalize_location(prefix) == normalize_location(location))
+        if whole_location:
             entries = held_objects(location, list_versions)
         else:
             entries = list_versions(prefix)
@@ -1499,14 +1508,10 @@ def process_preview_files(
     logger.info(f"Found {len(preview_files)} preview files: {preview_files}")
     
     for preview_file in preview_files:
-        # Calculate the destination preview file path
-        source_dir = os.path.dirname(source_key)
-        dest_dir = os.path.dirname(dest_key)
-        preview_filename = os.path.basename(preview_file)
-        source_filename = os.path.basename(source_key)
-        dest_filename = os.path.basename(dest_key)
-        new_preview_filename = preview_filename.replace(source_filename, dest_filename, 1)
-        preview_dest = os.path.join(dest_dir, new_preview_filename).replace('\\', '/')
+        # The destination key followed by the preview's own suffix ('.previewFile.{ext}'; every key listed
+        # above starts with source_key), so the empty segments of '{location}//q.glb' are kept and its preview
+        # is not the preview of the other file '/q.glb'
+        preview_dest = dest_key + preview_file[len(source_key):]
         
         logger.info(f"{operation.capitalize()}ing preview file from {preview_file} to {preview_dest}")
         
@@ -1785,8 +1790,9 @@ def list_s3_objects_with_archive_status(bucket: str, prefix: str, query_params: 
 
     # A single-file location lists the keys it holds: its object, its own previews and its companion
     # folder {key}/. Each is listed by its own prefix, so keys that only share the location's characters
-    # ({key}.bak, {key}_tiles/...) are never read and cannot fill a page.
-    location = prefix
+    # ({key}.bak, {key}_tiles/...) are never read and cannot fill a page. The location is listed without a
+    # stored leading '/', the keys uploads write and the file routes act on (#2240)
+    location = prefix = normalize_location(prefix)
     single_object = not is_folder_location(location)
     # The prefix filter is a path in the asset: exactly one leading '/' is dropped, so '//' is the folder of the
     # keys with an empty segment after the location ('A1//'), not the whole asset (#1977)
@@ -2236,14 +2242,14 @@ def find_newest_preview_file_for_base(bucket: str, base_key: str) -> Optional[st
     """The key of the newest allowed preview object for ``base_key`` (see select_newest_preview_file).
 
     Only the file's own previews count (``_is_preview_of``): the listed prefix also matches keys inside a
-    folder whose name starts with it, such as ``p/model.glb.previewFile.png/model.glb.previewFile.jpg``."""
-    directory = os.path.dirname(base_key)
-    prefix = f"{directory}/" if directory else ""
-    pattern = f"{os.path.basename(base_key)}{PREVIEW_FILE_PATTERN}"
+    folder whose name starts with it, such as ``p/model.glb.previewFile.png/model.glb.previewFile.jpg``.
+    The prefix is the base file's own key, so ``A1//x.glb`` lists its own previews and not those of
+    ``A1/x.glb`` (#2239)."""
+    prefix = f"{base_key}{PREVIEW_FILE_PATTERN}"
     candidates = []
     try:
         paginator = s3_client.get_paginator('list_objects_v2')
-        for page in paginator.paginate(Bucket=bucket, Prefix=prefix + pattern):
+        for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
             for obj in page.get('Contents', []):
                 if _is_preview_of(base_key, obj['Key']):
                     candidates.append((obj['Key'], obj.get('LastModified'), False))
@@ -3209,6 +3215,22 @@ def archive_file(databaseId: str, assetId: str, file_path: str, is_prefix: bool,
         affectedFiles=affected_files
     )
 
+# A preview archived by the same file archive has its delete marker made within this many seconds of the file's
+# (the archive marks the file, then each preview in turn)
+PREVIEW_ARCHIVED_WITH_FILE_SECONDS = 60
+
+
+def _archived_with_file(file_marker: Dict, preview_marker: Optional[Dict]) -> bool:
+    """Whether the preview's current delete marker was made by the same archive as the file's: both exist and
+    their times differ by at most PREVIEW_ARCHIVED_WITH_FILE_SECONDS."""
+    if not file_marker or not preview_marker:
+        return False
+    file_time, preview_time = file_marker.get('LastModified'), preview_marker.get('LastModified')
+    if not file_time or not preview_time:
+        return False
+    return abs((preview_time - file_time).total_seconds()) <= PREVIEW_ARCHIVED_WITH_FILE_SECONDS
+
+
 def unarchive_file(databaseId: str, assetId: str, file_path: str, claims_and_roles: Dict) -> FileOperationResponseModel:
     """Unarchive a file by creating a new version prior to the delete marker
     
@@ -3335,6 +3357,16 @@ def unarchive_file(databaseId: str, assetId: str, file_path: str, claims_and_rol
                     # If no versions, skip this preview file
                     if not preview_versions:
                         logger.info(f"Preview file {preview_file} has no versions - skipping")
+                        continue
+
+                    # Only a preview archived with this file comes back (#1774): a preview the file's own
+                    # archive archived has its current delete marker made within seconds of the file's. One
+                    # that was replaced and archived earlier (or later, by itself) is left archived.
+                    preview_marker = next(
+                        (m for m in preview_versions_response.get('DeleteMarkers', [])
+                         if m['Key'] == preview_file and m.get('IsLatest', False)), None)
+                    if not _archived_with_file(delete_marker, preview_marker):
+                        logger.info(f"Preview file {preview_file} was not archived with {full_key} - skipping")
                         continue
 
                     # Find the latest version
@@ -4411,8 +4443,8 @@ def list_asset_files_current(databaseId: str, assetId: str, asset: Dict,
                     file_item.currentAssetVersionFileVersionMismatch = True
                     continue
 
-                # Get the relative path without leading slash for comparison
-                relative_path = file_item.relativePath.lstrip('/')
+                # The entry's stored form of the listed path ('x' for '/x', '//x' for '//x')
+                relative_path = stored_version_entry_key(file_item.relativePath)
 
                 # Find matching record in asset file versions
                 matching_version = file_version_lookup.get(relative_path)
@@ -4465,16 +4497,17 @@ def list_asset_files_from_version(databaseId: str, assetId: str, asset: Dict,
             relative_key = file_info.get('relativeKey', '')
             full_file_key = object_key_for_path(key, relative_key)
 
-            # Skip preview files — group them under their base file
+            # Skip preview files — group them under their base file. Paths and entries are keyed by
+            # version_entry_key, so '//x' and '/x' keep their own files and previews
             if is_preview_file(full_file_key):
                 base_file_key = get_base_file_for_preview(full_file_key)
-                base_relative = _relative_to_location(key, base_file_key).lstrip('/')
+                base_relative = version_entry_key(_relative_to_location(key, base_file_key))
                 preview_candidates.setdefault(base_relative, []).append(
-                    (relative_key.lstrip('/'), file_info.get('lastModified'), False))
+                    (version_entry_key(relative_key), file_info.get('lastModified'), False))
                 continue
 
             file_name = relative_key.rsplit('/', 1)[-1] if '/' in relative_key else relative_key
-            relative_path = '/' + relative_key.lstrip('/')
+            relative_path = '/' + version_entry_key(relative_key)
 
             item = {
                 'fileName': file_name,
@@ -4495,7 +4528,7 @@ def list_asset_files_from_version(databaseId: str, assetId: str, asset: Dict,
 
         # Second pass: attach each base file's newest preview file
         for file_item in base_file_items:
-            item_relative_key = _relative_to_location(key, file_item.key).lstrip('/')
+            item_relative_key = version_entry_key(_relative_to_location(key, file_item.key))
             newest_preview = select_newest_preview_file(preview_candidates.get(item_relative_key, []))
             if newest_preview:
                 file_item.previewFile = '/' + newest_preview
@@ -4505,7 +4538,7 @@ def list_asset_files_from_version(databaseId: str, assetId: str, asset: Dict,
     else:
         # DETAILED MODE: List S3, filter to versioned files, overlay saved versionId
 
-        # Build lookup of versioned files by relative key
+        # Build lookup of versioned files by the entry's stored form (stored_version_entry_key)
         versioned_file_lookup = {}
         for file_info in versioned_files:
             relative_key = file_info.get('relativeKey', '')
@@ -4547,8 +4580,9 @@ def list_asset_files_from_version(databaseId: str, assetId: str, asset: Dict,
         listed_change_fields = {}  # file_items index -> the current version's change fields the listing read
 
         for s3_item in all_s3_items:
-            # Extract relative key from full S3 key
-            relative_key = _relative_to_location(key, s3_item['key']).lstrip('/')
+            # The S3 key's entry in its stored form, the form the snapshot lookup is keyed by ('x' for
+            # '{location}x', '//x' for '{location}/x')
+            relative_key = stored_version_entry_key(_relative_to_location(key, s3_item['key']))
 
             # Skip all preview files — they'll be grouped from the version snapshot below
             if is_preview_file(s3_item['key']):
@@ -4622,7 +4656,7 @@ def list_asset_files_from_version(databaseId: str, assetId: str, asset: Dict,
                     if is_permanently_deleted:
                         version_info = versioned_file_lookup[relative_key]
                         file_name = relative_key.rsplit('/', 1)[-1] if '/' in relative_key else relative_key
-                        relative_path = '/' + relative_key.lstrip('/')
+                        relative_path = '/' + version_entry_key(relative_key)
                         full_s3_key = object_key_for_path(key, relative_key)
 
                         item = {
@@ -4653,7 +4687,7 @@ def list_asset_files_from_version(databaseId: str, assetId: str, asset: Dict,
                 base_key_for_preview = get_base_file_for_preview(full_file_key)
                 if base_key_for_preview in base_files:
                     version_preview_candidates.setdefault(base_files[base_key_for_preview], []).append(
-                        (relative_key.lstrip('/'), version_info.get('lastModified'), False))
+                        (version_entry_key(relative_key), version_info.get('lastModified'), False))
         for base_file_index, candidates in version_preview_candidates.items():
             newest_preview = select_newest_preview_file(candidates)
             if newest_preview:
@@ -4782,6 +4816,8 @@ def handle_delete_file(event, context) -> APIGatewayProxyResponseV2:
         return validation_error(body={'message': validation_error_message(v)}, event=event)
     except VAMSAuthorizationDeniedResponse:
         return authorization_error(event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -4872,6 +4908,8 @@ def handle_unarchive_file(event, context) -> APIGatewayProxyResponseV2:
         return validation_error(body={'message': validation_error_message(v)}, event=event)
     except VAMSAuthorizationDeniedResponse:
         return authorization_error(event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -4964,6 +5002,8 @@ def handle_archive_file(event, context) -> APIGatewayProxyResponseV2:
         return validation_error(body={'message': validation_error_message(v)}, event=event)
     except VAMSAuthorizationDeniedResponse:
         return authorization_error(event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -5064,6 +5104,8 @@ def handle_copy_file(event, context) -> APIGatewayProxyResponseV2:
         return authorization_error(event=event)
     except QuarantineBlockedResponse as refusal:
         return quarantine_refusal(refusal, event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -5158,6 +5200,8 @@ def handle_move_file(event, context) -> APIGatewayProxyResponseV2:
         return validation_error(body={'message': validation_error_message(v)}, event=event)
     except VAMSAuthorizationDeniedResponse:
         return authorization_error(event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -5274,6 +5318,8 @@ def handle_file_info(event, context) -> APIGatewayProxyResponseV2:
         return authorization_error(event=event)
     except VAMSAssetNotFoundResponse:
         return general_error(status_code=404, body={'message': 'Asset not found'}, event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -5376,6 +5422,8 @@ def handle_revert_file_version(event, context) -> APIGatewayProxyResponseV2:
         return validation_error(body={'message': validation_error_message(v)}, event=event)
     except VAMSAuthorizationDeniedResponse:
         return authorization_error(event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -5467,6 +5515,8 @@ def handle_create_folder(event, context) -> APIGatewayProxyResponseV2:
         return validation_error(body={'message': validation_error_message(v)}, event=event)
     except VAMSAuthorizationDeniedResponse:
         return authorization_error(event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -5649,6 +5699,8 @@ def handle_delete_asset_preview(event, context) -> APIGatewayProxyResponseV2:
         return validation_error(body={'message': validation_error_message(v)}, event=event)
     except VAMSAuthorizationDeniedResponse:
         return authorization_error(event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -5740,6 +5792,8 @@ def handle_delete_auxiliary_preview_asset_files(event, context) -> APIGatewayPro
         return validation_error(body={'message': validation_error_message(v)}, event=event)
     except VAMSAuthorizationDeniedResponse:
         return authorization_error(event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -5835,6 +5889,8 @@ def handle_set_primary_file(event, context) -> APIGatewayProxyResponseV2:
         return validation_error(body={'message': validation_error_message(v)}, event=event)
     except VAMSAuthorizationDeniedResponse:
         return authorization_error(event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -5935,6 +5991,8 @@ def handle_list_files(event, context) -> APIGatewayProxyResponseV2:
         return authorization_error(event=event)
     except VAMSAssetNotFoundResponse:
         return general_error(status_code=404, body={'message': 'Asset not found'}, event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)

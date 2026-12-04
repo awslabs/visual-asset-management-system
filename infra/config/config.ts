@@ -1700,7 +1700,7 @@ export function validateHuggingFaceTokenSource(
     const hasLiteral =
         typeof cfg.huggingFaceToken === "string" && cfg.huggingFaceToken.trim() !== "";
     const arn =
-        typeof cfg.huggingFaceTokenSecretArn === "string"
+        typeof cfg.huggingFaceTokenSecretArn === "string" // pragma: allowlist secret - constant, a type name, not a value
             ? cfg.huggingFaceTokenSecretArn.trim()
             : "";
     const hasArn = arn !== "";

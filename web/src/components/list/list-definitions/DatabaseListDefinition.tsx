@@ -5,7 +5,7 @@
 
 import React from "react";
 import ListDefinition from "./types/ListDefinition";
-import { Link } from "@cloudscape-design/components";
+import { Link, StatusIndicator } from "@cloudscape-design/components";
 import Box from "@cloudscape-design/components/box";
 import ColumnDefinition from "./types/ColumnDefinition";
 import Synonyms from "../../../synonyms";
@@ -172,7 +172,18 @@ export const createDatabaseListDefinition = (options: any = {}) => {
         new ColumnDefinition({
             id: "bucketName",
             header: "Bucket Name",
-            cellWrapper: BreakAnywhere,
+            // A registration removed from the configuration is marked from the API's bucketStatus
+            cellWrapper: (props: any) => (
+                <BreakAnywhere>
+                    {props.children}
+                    {props.item?.bucketStatus === "disconnected" && (
+                        <>
+                            {" "}
+                            <StatusIndicator type="warning">Disconnected</StatusIndicator>
+                        </>
+                    )}
+                </BreakAnywhere>
+            ),
             sortingField: "bucketName",
         }),
         new ColumnDefinition({

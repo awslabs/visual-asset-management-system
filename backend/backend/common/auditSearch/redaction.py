@@ -100,7 +100,7 @@ _SHAPE_PATTERNS: Tuple[Tuple["re.Pattern[str]", Any], ...] = (
     (re.compile(r"\bnpm_[A-Za-z0-9]{36}(?![A-Za-z0-9])"), REDACTED),
     # HTTP Basic credentials: the base64 of ``user:password``; see _redact_basic.
     (_BASIC_PATTERN, _redact_basic),
-    # A password inside a URL: ``scheme://user:password@host``.
+    # A password inside a URL: ``scheme://user:password@host``.  # pragma: allowlist secret - constant, a URL shape in a comment, no credential
     (re.compile(r"(?i)\b([a-z][a-z0-9+.-]{1,20}://[^\s/:@\"']{1,256}):[^\s/@\"']{1,256}@"), r"\1:" + REDACTED + "@"),
     # A PEM private key block, to its end line or the end of the scanned text.
     (re.compile(r"-----BEGIN [A-Z ]{0,30}PRIVATE KEY-----.*?(?:-----END [A-Z ]{0,30}PRIVATE KEY-----|\Z)",

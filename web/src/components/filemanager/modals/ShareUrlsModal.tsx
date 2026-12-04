@@ -113,7 +113,7 @@ export const ShareUrlsModal: React.FC<ShareUrlsModalProps> = ({
                             }
                         }
                         filesToShare.push({
-                            key: subItem.keyPrefix,
+                            key: subItem.relativePath,
                             name: subItem.name,
                             versionId: subItem.versionId,
                             relativePath: displayPath,
@@ -157,7 +157,7 @@ export const ShareUrlsModal: React.FC<ShareUrlsModalProps> = ({
                         }
                     }
                     filesToShare.push({
-                        key: item.keyPrefix,
+                        key: item.relativePath,
                         name: item.name,
                         versionId: item.versionId,
                         relativePath: displayPath,

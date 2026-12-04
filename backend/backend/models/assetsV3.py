@@ -191,6 +191,9 @@ def validate_asset_identifiers(values: dict) -> dict:
     return values
 
 
+NEW_ASSET_ID_CONSECUTIVE_DOTS_MESSAGE = "Asset identifier cannot contain two dots in a row ('..')"
+
+
 def validate_ascii_asset_id(value: str) -> str:
     """Reject an asset id a caller chose that the new-ID rule refuses: a non-ASCII
     or non-printable character, or a last character the rest of the id does not
@@ -208,6 +211,12 @@ def validate_ascii_asset_id(value: str) -> str:
     id cannot end in '!', '#', '%', ')' or a symbol such as '™', while an id an
     earlier release stored with one of those characters still matches ASSET_ID.
 
+    A new id holds no two dots in a row ('..x', 'a..b'): the id is the asset
+    location's folder name, and the file-path validators refuse a key with a
+    '..' sequence. An id an earlier release stored that way still matches
+    ASSET_ID, and its location is valid to the location models below, which
+    refuse only a '..' path segment.
+
     The printable check is not covered by the ASCII one. The shared
     ``filename_pattern`` admits ``\\s``, so a tab or a newline inside an id
     satisfies both that pattern and ``isascii()`` — ``"asset\\tname"`` is valid
@@ -223,6 +232,10 @@ def validate_ascii_asset_id(value: str) -> str:
         message = "Asset identifier must contain only printable characters"
         logger.error(message)
         raise ValueError(message)
+    if '..' in value:
+        message = NEW_ASSET_ID_CONSECUTIVE_DOTS_MESSAGE
+        logger.error(message)
+        raise ValueError(message)
     if not new_asset_id_regex.fullmatch(value):
         message = ("Asset identifier must end with a letter, digit, underscore, "
                    "comma, apostrophe or hyphen")
@@ -232,20 +245,34 @@ def validate_ascii_asset_id(value: str) -> str:
 
 ########################Common Asset Models##########################
 
+
+LOCATION_KEY_TRAVERSAL_MESSAGE = "Key cannot contain path traversal sequences"
+
+
+def validate_stored_location_key(value: str) -> str:
+    """Refuse a stored location key that holds a '..' path segment.
+
+    The location models check keys VAMS wrote (an asset's location, its preview
+    key), not caller input, so the check is by segment: '..x/' and 'db/..x/' are
+    the location of an asset whose id starts with two dots, which an earlier
+    release could create, while '../x', 'a/../b', 'a/..' and '..' are refused.
+    Request validators keep their own, stricter rules.
+    """
+    if '..' in value.split('/'):
+        raise ValueError(LOCATION_KEY_TRAVERSAL_MESSAGE)
+    return value
+
+
 class AssetLocationModel(BaseModel, extra='ignore'):
     """Model for asset location in S3.
 
     Key is a stored S3 object key relative to the bucket root (e.g.
     "bucketPrefix/assetId/"), NOT an asset-relative path, so it carries no
-    leading '/'. Bounded to the S3 key limit and rejects traversal sequences.
+    leading '/'. Bounded to the S3 key limit and rejects a '..' path segment.
     """
     Key: str = Field(min_length=1, max_length=MAX_S3_KEY_LENGTH)
 
-    @validator('Key')
-    def validate_key(cls, v):
-        if '..' in v:
-            raise ValueError("Key cannot contain path traversal sequences")
-        return v
+    _validate_key = validator('Key', allow_reuse=True)(validate_stored_location_key)
 
 class AssetPreviewLocationModel(BaseModel, extra='ignore'):
     """Model for asset preview location in S3.
@@ -255,11 +282,7 @@ class AssetPreviewLocationModel(BaseModel, extra='ignore'):
     """
     Key: str = Field(min_length=1, max_length=MAX_S3_KEY_LENGTH)
 
-    @validator('Key')
-    def validate_key(cls, v):
-        if '..' in v:
-            raise ValueError("Key cannot contain path traversal sequences")
-        return v
+    _validate_key = validator('Key', allow_reuse=True)(validate_stored_location_key)
 
 class CurrentVersionModel(BaseModel, extra='ignore'):
     """Model for current version information"""
@@ -1205,6 +1228,9 @@ class AssetResponseModel(BaseModel, extra='ignore'):
     status: Optional[str] = "active" #Used for determining archived vs non-archived (active)
     bucketId: str = None
     bucketName: str = None
+    # "active", or "disconnected" when the registration of the asset's bucket left the configuration (its
+    # file and workflow actions answer 409). Absent when the bucket row could not be read.
+    bucketStatus: Optional[str] = None
     currentVersion: Optional[CurrentVersionModel] = None
     assetLocation: Optional[AssetLocationModel] = None
     previewLocation: Optional[AssetPreviewLocationModel] = None
@@ -1391,6 +1417,10 @@ class DownloadAssetRequestModel(BaseModel, extra='ignore'):
       - A key with no version (plain string, or object without versionId, or a
         single `key` with no `versionId`) resolves to the latest file version.
     An asset-version pin and per-file versionIds are mutually exclusive.
+
+    An `assetPreview` download serves the preview the asset record stores, so a
+    `key` sent with it names nothing: it is dropped unread, and an older client
+    that still sends the stored preview key is answered as one that does not.
     """
     downloadType: Literal["assetFile", "assetPreview"]
     key: Optional[str] = Field(None, min_length=1, max_length=MAX_S3_KEY_LENGTH)
@@ -1400,6 +1430,13 @@ class DownloadAssetRequestModel(BaseModel, extra='ignore'):
     versionId: Optional[str] = None  # For assetFile only, get specific S3 version
     assetVersionId: Optional[str] = None  # Resolve S3 versionId from asset version snapshot
     assetVersionIdAlias: Optional[str] = None  # Resolve via version alias
+
+    @validator('key', pre=True)
+    def drop_key_for_asset_preview(cls, v, values):
+        # Runs before the field's own checks, so the dropped key is neither parsed nor validated
+        if values.get('downloadType') == "assetPreview":
+            return None
+        return v
 
     @validator('key')
     def validate_key(cls, v):
