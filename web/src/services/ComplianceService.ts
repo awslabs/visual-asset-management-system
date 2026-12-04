@@ -4,7 +4,7 @@
  */
 
 import { apiClient } from "./apiClient";
-import { requestFailureMessage } from "./networkFailure";
+import { requestFailureMessage, writeFailureMessage } from "./networkFailure";
 
 // --- Schema body (vams-rules-v1) ---
 
@@ -1023,7 +1023,7 @@ export const createComplianceSchema = async (
         return [true, response];
     } catch (error: any) {
         console.log("createComplianceSchema error:", error);
-        return [false, requestFailureMessage(error, "Failed to create compliance schema")];
+        return [false, writeFailureMessage(error, "Failed to create compliance schema")];
     }
 };
 
@@ -1041,7 +1041,7 @@ export const updateComplianceSchema = async (
         return [true, response];
     } catch (error: any) {
         console.log("updateComplianceSchema error:", error);
-        return [false, requestFailureMessage(error, "Failed to update compliance schema")];
+        return [false, writeFailureMessage(error, "Failed to update compliance schema")];
     }
 };
 
@@ -1326,7 +1326,7 @@ export const releaseFromQuarantine = async (
         return [true, response.message || "Released from quarantine"];
     } catch (error: any) {
         console.log("releaseFromQuarantine error:", error);
-        return [false, requestFailureMessage(error, "Failed to release from quarantine")];
+        return [false, writeFailureMessage(error, "Failed to release from quarantine")];
     }
 };
 
@@ -1346,7 +1346,7 @@ export const grantException = async (
         return [true, response.message || "Exception granted"];
     } catch (error: any) {
         console.log("grantException error:", error);
-        return [false, requestFailureMessage(error, "Failed to grant exception")];
+        return [false, writeFailureMessage(error, "Failed to grant exception")];
     }
 };
 
@@ -1386,7 +1386,7 @@ export const revokeException = async (
         ];
     } catch (error: any) {
         console.log("revokeException error:", error);
-        return [false, requestFailureMessage(error, "Failed to revoke exception")];
+        return [false, writeFailureMessage(error, "Failed to revoke exception")];
     }
 };
 
@@ -1472,7 +1472,7 @@ export const approveCascade = async (
         ];
     } catch (error: any) {
         console.log("approveCascade error:", error);
-        return [false, requestFailureMessage(error, "Failed to approve cascade")];
+        return [false, writeFailureMessage(error, "Failed to approve cascade")];
     }
 };
 
@@ -1490,7 +1490,7 @@ export const rejectCascade = async (
         return [true, response.message || "Cascade rejected"];
     } catch (error: any) {
         console.log("rejectCascade error:", error);
-        return [false, requestFailureMessage(error, "Failed to reject cascade")];
+        return [false, writeFailureMessage(error, "Failed to reject cascade")];
     }
 };
 
@@ -1510,7 +1510,7 @@ export const bindSchemaToDatabase = async (
         return [true, response.message || "Schema bound to database", response || undefined];
     } catch (error: any) {
         console.log("bindSchemaToDatabase error:", error);
-        return [false, requestFailureMessage(error, "Failed to bind schema to database")];
+        return [false, writeFailureMessage(error, "Failed to bind schema to database")];
     }
 };
 
@@ -1551,7 +1551,7 @@ export const unbindSchemaFromDatabase = async (
         return [true, response.message || "Schema unbound from database", response || undefined];
     } catch (error: any) {
         console.log("unbindSchemaFromDatabase error:", error);
-        return [false, requestFailureMessage(error, "Failed to unbind schema from database")];
+        return [false, writeFailureMessage(error, "Failed to unbind schema from database")];
     }
 };
 
@@ -1570,7 +1570,7 @@ export const bindSchemaToAsset = async (
         return [true, response.message || "Schema bound to asset"];
     } catch (error: any) {
         console.log("bindSchemaToAsset error:", error);
-        return [false, requestFailureMessage(error, "Failed to bind schema to asset")];
+        return [false, writeFailureMessage(error, "Failed to bind schema to asset")];
     }
 };
 
@@ -1586,7 +1586,7 @@ export const unbindSchemaFromAsset = async (
         return [true, response.message || "Schema unbound from asset"];
     } catch (error: any) {
         console.log("unbindSchemaFromAsset error:", error);
-        return [false, requestFailureMessage(error, "Failed to unbind schema from asset")];
+        return [false, writeFailureMessage(error, "Failed to unbind schema from asset")];
     }
 };
 

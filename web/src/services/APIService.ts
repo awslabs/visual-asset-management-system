@@ -9,7 +9,12 @@ import {
     isRequestBlocked,
     NETWORK_FAILURE_MESSAGE,
 } from "./apiClient";
-import { markUnanswered, requestFailureMessage } from "./networkFailure";
+import {
+    markUnanswered,
+    requestFailureMessage,
+    WRITE_OUTCOME_UNKNOWN_MESSAGE,
+    writeFailureMessage,
+} from "./networkFailure";
 import { default as vamsConfig } from "../config";
 import { ensureApiStage } from "../utils/apiEndpoint";
 import type { NlpSearchRequest, NlpSearchResponse } from "../components/search/types";
@@ -3442,7 +3447,7 @@ export const archiveFile = async ({ databaseId, assetId, body }: any) => {
         return [true, response];
     } catch (error: any) {
         console.log(error);
-        return [false, requestFailureMessage(error, "Failed to archive file.")];
+        return [false, writeFailureMessage(error, "Failed to archive file.")];
     }
 };
 
@@ -3465,7 +3470,7 @@ export const deleteFilePermanent = async ({ databaseId, assetId, body }: any) =>
         return [true, response];
     } catch (error: any) {
         console.log(error);
-        return [false, requestFailureMessage(error, "Failed to delete file.")];
+        return [false, writeFailureMessage(error, "Failed to delete file.")];
     }
 };
 
@@ -3537,8 +3542,9 @@ export const ingestAsset = async (body: any) => {
         return [true, response];
     } catch (error: any) {
         console.log(error);
+        // An ingest request that got no reply may have been carried out.
         if (isNetworkFailure(error)) {
-            return [false, NETWORK_FAILURE_MESSAGE];
+            return [false, WRITE_OUTCOME_UNKNOWN_MESSAGE];
         }
         return [false, error?.message];
     }
