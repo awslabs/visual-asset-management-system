@@ -757,7 +757,10 @@ How the subscriber value becomes an email address:
 
 1. `subscribers` is validated with the `USERID_ARRAY` validator, so each entry matches `^[\w\-\.\+\@]{3,256}$`, and it must then hold exactly one entry, the caller's own user ID.
 2. `get_userProfile_Email()` reads the entry as a `userId` in the user table. When a record exists with a non-empty `email`, that address is used.
-3. When no record exists, or the record's email is blank, the submitted value itself is checked with the `EMAIL` validator and used verbatim when it is email-shaped. A value that is neither a user with an email nor email-shaped is rejected with `400`.
+3. When no record exists, or the record's email is blank, and the deployment uses Amazon Cognito with the function outside the VPC (the environment variable `USER_POOL_ID` is set), `get_cognito_email()` reads the `email` attribute of the Cognito user of that name (`cognito-idp:AdminGetUser` on the pool; a missing user or a failed read gives no address). The function in the VPC gets neither the variable nor the grant.
+4. When there is still no address, the submitted value itself is checked with the `EMAIL` validator and used verbatim when it is email-shaped. A value that is neither a user with an email nor email-shaped is rejected with `400`.
+
+An asset's Amazon SNS topic is created by `create_sns_subscriptions()` on the asset's first subscription and nowhere else (`snsTopic` is absent on a new asset row), after which the topic ARN is recorded on the asset with a write conditional on the asset still existing; when it is gone the new topic is deleted and the request fails. The subscription row is written after the email subscriptions, so a failed subscribe leaves no row.
 
 :::warning[Each subscription route acts only for the caller]
 Authorization covers the route and the **asset**: the caller must pass the API-route tier for the route and the object tier for a `GET` on the target asset, and the subscriber rule above decides whose entry is written or removed. No role or constraint lets a caller name or remove another user. The `database-user` template grants `POST /subscriptions` and `DELETE /unsubscribe`, so its users subscribe and unsubscribe themselves; the read-only templates and the seeded `basicReadOnly` role grant `DELETE /unsubscribe` only, so their users unsubscribe themselves but cannot subscribe.

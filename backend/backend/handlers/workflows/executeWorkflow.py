@@ -87,6 +87,8 @@ from common.workflows.defaultBucket import (
     DEFAULT_BUCKET_UNRESOLVED_MESSAGE,
     DefaultBucketNotFoundError,
 )
+from models.common import BucketNotConnectedError, bucket_not_connected_error
+from common.bucketRegistrations import require_connected
 from models.common import (
     APIGatewayProxyResponseV2,
     commonHeaders,
@@ -355,6 +357,8 @@ def _asset_bucket_details(bucket_id):
     response = _buckets_table().query(
         KeyConditionExpression=Key("bucketId").eq(bucket_id), Limit=1)
     bucket = (response.get("Items") or [{}])[0]
+    # An asset on a registration that is not connected answers 409 (before any execution row or lock)
+    require_connected(bucket)
     bucket_name = bucket.get("bucketName")
     base_prefix = bucket.get("baseAssetsPrefix") or ""
     if not bucket_name:
@@ -825,6 +829,8 @@ def _expand_asset_selections(order, grouped, asset_records):
         root = normalize_location(_asset_root_key(asset))
         try:
             bucket = _asset_bucket_details(asset.get("bucketId"))["bucketName"]
+        except BucketNotConnectedError:
+            raise
         except VAMSGeneralErrorResponse:
             bucket = ""
         if not root or not bucket:
@@ -1541,6 +1547,8 @@ def _resolve_and_authorize_assets(selected_inputs, output_asset_id, output_datab
         return authorization_error(), None, None, None
     try:
         output_bucket_details = _asset_bucket_details(output_asset.get("bucketId"))
+    except BucketNotConnectedError:
+        raise
     except VAMSGeneralErrorResponse:
         return validation_error(body={"message": "The output asset bucket is invalid."}), None, None, None
 
@@ -1875,6 +1883,8 @@ def _verify_inputs_exist(selected_inputs, asset_records):
         asset = asset_records[(item["databaseId"], item["assetId"])]
         try:
             bucket = _asset_bucket_details(asset.get("bucketId"))["bucketName"]
+        except BucketNotConnectedError:
+            raise
         except VAMSGeneralErrorResponse:
             missing.append(f"{item['assetId']}{item['relativeFileKey']}")
             continue
@@ -2830,6 +2840,8 @@ def _record_skipped_launch(workflow, conflict, selected_inputs, asset_records,
                 full_key = _input_key(root, relative)
                 try:
                     asset_bucket = _asset_bucket_details(asset.get("bucketId"))["bucketName"]
+                except BucketNotConnectedError:
+                    raise
                 except VAMSGeneralErrorResponse:
                     asset_bucket = ""
                 # Not pinned: nobody chose the uploaded version, so a re-run reads the file's current
@@ -2951,6 +2963,8 @@ def _persist_execution_records(execution_id, workflow_arn, workflow_execution_ar
         full_key = _input_key(root, relative)
         try:
             asset_bucket = _asset_bucket_details(asset.get("bucketId"))["bucketName"]
+        except BucketNotConnectedError:
+            raise
         except VAMSGeneralErrorResponse:
             asset_bucket = ""
         row = er.build_workflow_execution_input_record(
@@ -3617,6 +3631,8 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         return validation_error(body={"message":
             f"An input configuration renders to more than {e.limit} characters. Reduce the template "
             f"tags it repeats, or the amount of metadata the run captures."}, event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={"message": str(v)}, event=event)

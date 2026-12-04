@@ -79,39 +79,19 @@ class TestDelegation:
         m.validateUnallowedFileExtensionAndContentType.assert_called_once_with('asset1/a.txt', 'text/plain')
         assert m.s3.generate_presigned_url.call_count == 0
 
-    def test_prefix_existence_goes_through_the_handler_helper(self):
+    def test_a_folder_key_is_refused_with_400_before_any_s3_call(self):
+        """#1186: a folder key answers 400 with the folder message; nothing is listed, checked or signed."""
         m = _load()
         _wire_asset_context(m)
         m.list_all_objects = MagicMock(return_value=[])
-        m.check_s3_object_exists = MagicMock(return_value=False)
+        m.check_s3_object_exists = MagicMock(return_value=True)
 
         with pytest.raises(m.VAMSGeneralErrorResponse) as e:
             m.download_asset_file('db1', 'asset1', _parse({'downloadType': 'assetFile', 'key': '/'}))
-        assert str(e.value) == _msg("File not found in S3")
-        m.check_s3_object_exists.assert_called_once_with('test-bucket', 'asset1/')
-
-    def test_prefix_check_gets_the_handler_settings(self):
-        """A whole-asset download runs the shared prefix check with the handler's settings."""
-        m = _load()
-        _wire_asset_context(m)
-        m.list_all_objects = MagicMock(return_value=[])
-        captured = {}
-        real = de.validate_prefix_content_types
-
-        def _spy(client, bucket, prefix, **kwargs):
-            captured.update(kwargs, client=client, bucket=bucket, prefix=prefix)
-            return real(client, bucket, prefix, **kwargs)
-        de.validate_prefix_content_types = _spy
-        try:
-            response = m.download_asset_file('db1', 'asset1', _parse({'downloadType': 'assetFile', 'key': '/'}))
-        finally:
-            de.validate_prefix_content_types = real
-        assert response.downloadUrl == "https://signed.example/asset1/"
-        assert captured['client'] is m.s3
-        assert (captured['bucket'], captured['prefix']) == ('test-bucket', 'asset1/')
-        assert captured['max_workers'] == m.MAX_PARALLEL_S3_WORKERS
-        assert captured['list_objects'] is m.list_all_objects
-        assert captured['is_allowed'] is m.validateUnallowedFileExtensionAndContentType
+        assert "A folder cannot be downloaded" in str(e.value)
+        assert e.value.status_code == 400
+        m.check_s3_object_exists.assert_not_called()
+        m.list_all_objects.assert_not_called()
 
 
 @pytest.mark.unit

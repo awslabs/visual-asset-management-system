@@ -54,6 +54,8 @@ from common.assetHistory import (
     build_asset_snapshot,
     write_asset_history_record,
 )
+from models.common import BucketNotConnectedError, bucket_not_connected_error
+from common.bucketRegistrations import bucket_status, require_connected
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, VAMSAssetNotFoundResponse, validation_error_message
 from models.assetsV3 import (
     GetAssetRequestModel, GetAssetsRequestModel, UpdateAssetRequestModel,
@@ -173,8 +175,12 @@ class AuthorizationDenied(Exception):
 # Version Functions
 #######################
 
-def get_default_bucket_details(bucketId):
-    """Get default S3 bucket details from database default bucket DynamoDB"""
+def get_default_bucket_details(bucketId, allow_disconnected=False):
+    """Get default S3 bucket details from database default bucket DynamoDB.
+
+    Raises BucketNotConnectedError (409) when the registration is not connected, unless `allow_disconnected`
+    (the record-only answers: asset get and list, which report `bucketStatus` instead). The returned details
+    carry `bucketStatus`."""
     try:
 
         bucket_response = buckets_table.query(
@@ -183,6 +189,8 @@ def get_default_bucket_details(bucketId):
         )
         # Use the first item from the query results
         bucket = bucket_response.get("Items", [{}])[0] if bucket_response.get("Items") else {}
+        if not allow_disconnected:
+            require_connected(bucket)
         bucket_id = bucket.get('bucketId')
         bucket_name = bucket.get('bucketName')
         base_assets_prefix = bucket.get('baseAssetsPrefix')
@@ -197,19 +205,22 @@ def get_default_bucket_details(bucketId):
             'bucketId': bucket_id,
             'bucketName': bucket_name,
             'baseAssetsPrefix': base_assets_prefix,
+            'bucketStatus': bucket_status(bucket),
             **bucket_region_fields(bucket)
         }
+    except BucketNotConnectedError:
+        raise
     except Exception as e:
         logger.exception(f"Error getting bucket details: {e}")
         raise VAMSGeneralErrorResponse(f"Error getting bucket details.")
 
-def get_asset_bucket_details(asset):
+def get_asset_bucket_details(asset, allow_disconnected=False):
     """Get bucket details for an asset record, validating the record carries a bucketId"""
     bucket_id = asset.get('bucketId')
     if not bucket_id:
         logger.error(f"Asset record {asset.get('databaseId')}:{asset.get('assetId')} is missing bucketId")
         raise VAMSGeneralErrorResponse("Asset record is invalid (missing bucket details).")
-    return get_default_bucket_details(bucket_id)
+    return get_default_bucket_details(bucket_id, allow_disconnected=allow_disconnected)
 
 def enrich_asset_listing_page(items):
     """Attach version information and bucketName to one page of listed asset records.
@@ -244,13 +255,16 @@ def enrich_asset_listing_page(items):
         bucket_id = enhanced_item['bucketId']
         if bucket_id not in bucket_details_by_id:
             try:
-                bucket_details_by_id[bucket_id] = get_default_bucket_details(bucket_id)
+                bucket_details_by_id[bucket_id] = get_default_bucket_details(bucket_id, allow_disconnected=True)
             except VAMSGeneralErrorResponse:
                 logger.error(f"Bucket details unavailable for bucketId {bucket_id}; "
                              f"its assets are listed without a bucketName")
                 bucket_details_by_id[bucket_id] = None
         bucket_details = bucket_details_by_id[bucket_id]
         enhanced_item["bucketName"] = bucket_details['bucketName'] if bucket_details else None
+        # Where the asset's registration stands ("active" or "disconnected"), from the row read above
+        if bucket_details:
+            enhanced_item["bucketStatus"] = bucket_details.get('bucketStatus')
 
     return enhanced_items
 
@@ -553,7 +567,7 @@ def delete_assetAuxiliary_files(databaseId, assetLocation, nested: NestedLocatio
     return
 
 def build_asset_archive_history_record(database_id, asset_id, relative_file_path,
-                                       marker_version_id, user_id):
+                                       marker_version_id, user_id, is_folder_marker=False):
     """Build an assetArchive change-history record.
 
     Asset archive soft-deletes each file via an S3 delete marker, which carries
@@ -563,7 +577,7 @@ def build_asset_archive_history_record(database_id, asset_id, relative_file_path
     user created earlier by archiving individual files.
     """
     relative_file_path = normalize_history_file_path(relative_file_path)
-    return {
+    record = {
         "databaseId:assetId:filePath": f"{database_id}:{asset_id}:{relative_file_path}",
         "versionId": marker_version_id or "null",
         "databaseId:assetId": f"{database_id}:{asset_id}",
@@ -575,6 +589,11 @@ def build_asset_archive_history_record(database_id, asset_id, relative_file_path
         "recordCreated": utc_now().isoformat() + "Z",
         "s3LastModified": "",
     }
+    if is_folder_marker:
+        # The delete marker of an empty folder's marker object: recorded so an unarchive brings the folder back
+        # (#1775). Not a file version; a reader that lists versions looks rows up by (filePath, versionId).
+        record["isFolderMarker"] = True
+    return record
 
 
 def get_asset_archive_marker_versions(database_id, asset_id):
@@ -677,13 +696,16 @@ def archive_multi_assetFiles(location, bucket, database_id=None, asset_id=None, 
             logger.exception(f"Failed removing the delete marker of {key} after a failed archive: {e}")
 
     def _record_marker(entry):
-        # Provenance for the created delete marker (best-effort); folder markers get no history record
+        # Provenance for the created delete marker (best-effort), so a later unarchive restores only what this
+        # archive archived. A folder marker is recorded too (`isFolderMarker`), so an empty folder comes back
+        # with the asset (#1775)
         key, marker_version_id = entry
         try:
             asset_file_version_history_table.put_item(
                 Item=build_asset_archive_history_record(
                     database_id, asset_id, relative_path_in(prefix, key),
-                    marker_version_id, user_id
+                    marker_version_id, user_id,
+                    is_folder_marker=key.endswith('/')
                 )
             )
         except Exception as he:
@@ -710,10 +732,9 @@ def archive_multi_assetFiles(location, bucket, database_id=None, asset_id=None, 
                 list(executor.map(_remove_marker, markers))
         raise AssetFilesNotArchivedError(f"{len(failed_keys)} of {len(files)} file(s) could not be archived")
 
-    to_record = [(key, marker) for key, marker in created if not key.endswith('/')]
-    if asset_file_version_history_table and database_id and asset_id and to_record:
-        with ThreadPoolExecutor(max_workers=min(MAX_PARALLEL_S3_WORKERS, len(to_record))) as executor:
-            list(executor.map(_record_marker, to_record))
+    if asset_file_version_history_table and database_id and asset_id and created:
+        with ThreadPoolExecutor(max_workers=min(MAX_PARALLEL_S3_WORKERS, len(created))) as executor:
+            list(executor.map(_record_marker, created))
 
 def archive_file_preview(location, bucket):
     """Archive a single file
@@ -830,7 +851,8 @@ def unarchive_multi_assetFiles(location, bucket, database_id=None, asset_id=None
                 if asset_file_version_history_table:
                     try:
                         record = build_asset_archive_history_record(
-                            database_id, asset_id, relative_path, version_id, user_id
+                            database_id, asset_id, relative_path, version_id, user_id,
+                            is_folder_marker=key.endswith('/')
                         )
                         record['changeSource'] = VAMS_CHANGE_SOURCE_ASSET_UNARCHIVE
                         # New SK so the assetArchive record is preserved as history
@@ -846,7 +868,10 @@ def unarchive_multi_assetFiles(location, bucket, database_id=None, asset_id=None
         if markers_to_remove:
             max_workers = min(MAX_PARALLEL_S3_WORKERS, len(markers_to_remove))
             with ThreadPoolExecutor(max_workers=max_workers) as executor:
-                restored_count = sum(1 for ok in executor.map(_remove_marker, markers_to_remove) if ok)
+                results = list(executor.map(_remove_marker, markers_to_remove))
+            # The count is files: a restored folder marker is not one
+            restored_count = sum(1 for ok, marker in zip(results, markers_to_remove)
+                                 if ok and not marker[0].endswith('/'))
     except Exception as e:
         logger.exception(f"Error unarchiving files: {e}")
 
@@ -1615,6 +1640,8 @@ def archive_asset(databaseId, assetId, request_model, claims_and_roles):
             operation="archive",
             timestamp=now
         )
+    except BucketNotConnectedError:
+        raise
     except Exception as e:
         logger.exception(f"Error archiving asset: {e}")
         raise VAMSGeneralErrorResponse(f"Error archiving asset.")
@@ -2289,8 +2316,9 @@ def handle_get_request(event):
             enhanced_asset = enhance_asset_with_version_info(asset)
 
             #Get bucket details for asset
-            bucketDetails = get_asset_bucket_details(asset)
+            bucketDetails = get_asset_bucket_details(asset, allow_disconnected=True)
             enhanced_asset["bucketName"] = bucketDetails['bucketName']
+            enhanced_asset["bucketStatus"] = bucketDetails.get('bucketStatus')
 
             log_action(event, "assetGet", database_id=path_parameters['databaseId'],
                        asset_id=path_parameters['assetId'], request_parameters={"showArchived": show_archived})
@@ -2413,6 +2441,10 @@ def handle_get_request(event):
                 
             return success(body=response)
             
+    except BucketNotConnectedError as e:
+            
+        return bucket_not_connected_error(e, event)
+            
     except VAMSGeneralErrorResponse as e:
         return general_error(body={"message": str(e)}, event=event)
     except Exception as e:
@@ -2512,6 +2544,8 @@ def handle_put_request(event):
     except ValueError as v:
         logger.exception(f"Value error: {v}")
         return validation_error(body={'message': str(v)}, event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -2619,6 +2653,8 @@ def handle_delete_request(event):
         return validation_error(body={'message': validation_error_message(v)}, event=event)
     except VAMSAssetNotFoundResponse:
         return general_error(body={"message": "Asset not found"}, status_code=404, event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -2662,6 +2698,8 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     except ValidationError as v:
         logger.exception(f"Validation error: {v}")
         return validation_error(body={'message': validation_error_message(v)}, event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)

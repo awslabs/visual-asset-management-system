@@ -15,6 +15,7 @@ Surrounding whitespace is removed from a submitted `description` before the leng
 -   **Asset**: A logical container for one or more files within a database. Assets have metadata, tags, version history, and storage locations.
 -   **Database**: A logical grouping of assets. Each database has an associated S3 bucket for storage.
 -   **Asset Version**: A point-in-time snapshot of an asset's files. A version is recorded when the asset is created (version 0), by Create Version (web interface, API or CLI), and by a revert to an earlier version; uploading or changing files never creates one. See [Files and Versions](../concepts/files-and-versions.md).
+-   **Disconnected bucket**: When a bucket registration is removed from the deployment's configuration, the assets on it keep their records (asset get, list, metadata, tags, links, comments, subscriptions) but every action that needs the bucket (files, upload, download, workflows, archive, unarchive, delete) answers `409`, after authorization. Adding the bucket back reconnects it. See [Disconnected bucket registrations](../deployment/external-s3-setup.md#disconnected-bucket-registrations).
 -   **Archive**: Soft-deletion of an asset. Archived assets can be unarchived. Permanent deletion removes all data.
 
 ---
@@ -345,6 +346,7 @@ Retrieves detailed information about a specific asset, including version informa
     "status": "active",
     "bucketId": "bucket-001",
     "bucketName": "vams-asset-bucket",
+    "bucketStatus": "active",
     "assetLocation": {
         "Key": "my-database/asset-001"
     },
@@ -360,6 +362,8 @@ Retrieves detailed information about a specific asset, including version informa
     }
 }
 ```
+
+`bucketStatus` is `active`, or `disconnected` when the bucket registration that stores the asset's files was removed from the deployment's configuration. The asset record still answers; every action that needs the bucket answers `409` (see [Disconnected bucket registrations](../deployment/external-s3-setup.md#disconnected-bucket-registrations)). The asset list items carry the same field.
 
 **Error Responses:**
 
@@ -616,6 +620,8 @@ Generates presigned S3 URLs for downloading files from an asset. The URLs are ti
 | ------------ | -------- | ------ | -------- | -------------------- |
 | `databaseId` | path     | string | Yes      | Database identifier. |
 | `assetId`    | path     | string | Yes      | Asset identifier.    |
+
+A key that names a folder (ending in `/`, `/` for the asset's own folder, or no key on a folder asset) answers `400` with `A folder cannot be downloaded with downloadType assetFile; list the folder and download each file, or use Download as Zip.` before any Amazon S3 call. In a bulk request it is that key's failure.
 
 **Request Body (single file):**
 

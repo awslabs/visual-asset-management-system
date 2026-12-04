@@ -201,6 +201,21 @@ describe("registrations that left the configuration", () => {
     });
 });
 
+describe("stack delete (#1927)", () => {
+    test("a Delete succeeds when the versioning setting cannot be read, and touches no row", () => {
+        const result = results.deleteVersioningDenied;
+        expect(result.ok).toBe(true);
+        expect(result.data?.Message).toBe("Delete: nothing to do");
+        expect(result.calls).toEqual([]);
+        expect(rowOf(result, "id-a")[0].retired).toBeNull();
+    });
+
+    test("the same unreadable setting still fails an Update (a wrong version history is never recorded)", () => {
+        const result = results.updateVersioningDenied;
+        expect(result.ok).toBe(false);
+    });
+});
+
 describe("two rows for one registration", () => {
     test("the row assets reference answers lookups and is the only default", () => {
         const result = results.duplicatesOneReferenced;
