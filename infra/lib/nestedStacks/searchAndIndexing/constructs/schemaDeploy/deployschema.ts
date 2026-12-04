@@ -49,6 +49,22 @@ const setEndpointSSM = async (paramName: string, value: string | undefined) => {
  * Get the OpenSearch index mapping schema for dual-index system with flat object fields
  * This schema uses flat_object type for metadata (MD_) and attributes (AB_) to prevent field explosion
  */
+/**
+ * Lower-cased copies of the metadata and attribute values (#1302). `MD_` / `AB_` are flat_object fields and
+ * a case-insensitive wildcard on their `_value` matches nothing on OpenSearch 3.x, so the indexers also write
+ * each value, lower-cased, into these plain keyword arrays (common/indexing/valueCopies.py); a search lower-cases
+ * its term and sends a wildcard on them. The same on every engine, and no existing field changes type, so an
+ * existing index only gains the fields (see `addValueCopyFields`) and the old clauses keep matching until the
+ * documents are re-indexed. ignore_above keeps one very long value from failing its document.
+ */
+export const VALUE_COPY_IGNORE_ABOVE = 8191;
+export const getValueCopyProperties = (indexType: "asset" | "file") => ({
+    txt_md_values: { type: "keyword", ignore_above: VALUE_COPY_IGNORE_ABOVE },
+    ...(indexType === "file"
+        ? { txt_ab_values: { type: "keyword", ignore_above: VALUE_COPY_IGNORE_ABOVE } }
+        : {}),
+});
+
 const getDualIndexMappingSchema = (
     indexType: "asset" | "file",
     numberOfReplicas: number,
@@ -123,6 +139,7 @@ const getDualIndexMappingSchema = (
                 geo_MD_location: {
                     type: "geo_shape",
                 },
+                ...getValueCopyProperties(indexType),
             } as any,
         },
         settings: {
@@ -405,11 +422,32 @@ export const handler: Handler = async function (event: any) {
 
             if (exists_resp.body) {
                 console.log(`Index ${indexInfo.name} already exists, skipping creation`);
+                // Add the value-copy fields an index created by an earlier release lacks. Only new fields
+                // are sent (idempotent, no existing field changes). A refusal is logged and not fatal: the
+                // search still matches by the old clauses, and the v2.6 to v2.7 migration step retries it.
+                let mappingNote = "";
+                try {
+                    await client.indices.putMapping({
+                        index: indexInfo.name,
+                        body: {
+                            properties: getValueCopyProperties(indexInfo.type as "asset" | "file"),
+                        } as any,
+                    });
+                    mappingNote = "; value-copy fields ensured";
+                } catch (mappingError) {
+                    // nosemgrep: javascript.lang.security.audit.unsafe-formatstring.unsafe-formatstring
+                    console.warn(
+                        `Could not add the value-copy fields to ${indexInfo.name}:`,
+                        mappingError
+                    );
+                    mappingNote =
+                        "; value-copy fields NOT added (run the v2.6 to v2.7 search index migration)";
+                }
                 results.push({
                     index: indexInfo.name,
                     type: indexInfo.type,
                     status: "EXISTS",
-                    message: "Index already exists",
+                    message: `Index already exists${mappingNote}`,
                 });
                 continue;
             }
