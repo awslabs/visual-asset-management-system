@@ -829,6 +829,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Clock-independent Cesium presigned-read test** — The web test of image reads through presigned URLs compares the URL the image element receives with the one the mocked download returned, so it no longer fails when the clock crosses a second between two readings. Only the test harness changes. (issue #2241)
 -   **Load-independent process-output parallelism tests** — The backend tests that show the output step's S3 checks and staged-version deletes run in parallel use a barrier the calls must reach together instead of a wall-clock limit, so they no longer fail intermittently on a busy machine. Only the test harness changes. (issue #2242)
 -   **Audit Log Search e2e cases for any role** — The Audit Log Search end-to-end cases pass for any role, or skip with the reason where the role cannot open the Compliance page, instead of timing out for a read-only role. Only the test harness changes. (issue #2217)
+-   **Load-independent mid-move retry test** — The backend test of a workflow output step killed mid-move starts the second output's move before the kill, so the move cannot be cancelled before it begins and the test no longer fails intermittently on a busy machine. Only the test harness changes. (issue #1969)
 
 **Known issues:**
 
