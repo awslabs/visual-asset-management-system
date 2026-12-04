@@ -22,12 +22,12 @@ GET /database
 
 ### Query parameters
 
-| Parameter       | Type   | Required | Default | Description                                       |
-| --------------- | ------ | -------- | ------- | ------------------------------------------------- |
-| `maxItems`      | number | No       | `10000` | Maximum number of items to return (up to `30000`) |
-| `pageSize`      | number | No       | `10000` | Number of items per page (up to `10000`)          |
-| `startingToken` | string | No       | `null`  | Pagination token from previous response           |
-| `showDeleted`   | string | No       | `false` | Include soft-deleted databases                    |
+| Parameter       | Type   | Required | Default | Description                                                   |
+| --------------- | ------ | -------- | ------- | ------------------------------------------------------------- |
+| `maxItems`      | number | No       | `10000` | Maximum number of items to return (up to `30000`)             |
+| `pageSize`      | number | No       | `10000` | Number of items per page (up to `10000`)                      |
+| `startingToken` | string | No       | `null`  | Pagination token from previous response                       |
+| `showDeleted`   | string | No       | `false` | List only soft-deleted databases (active ones are not listed) |
 
 ### Response
 

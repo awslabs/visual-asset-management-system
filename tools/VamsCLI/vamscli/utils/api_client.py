@@ -2160,7 +2160,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         List databases using the /database GET endpoint.
         
         Args:
-            show_deleted: Whether to include deleted databases
+            show_deleted: True lists ONLY the deleted databases (active ones are not listed)
             params: Optional pagination parameters (maxItems, pageSize, startingToken)
         
         Returns:

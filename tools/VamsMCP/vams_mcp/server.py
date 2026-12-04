@@ -929,7 +929,7 @@ def list_databases(
     starting_token: Optional[str] = None,
 ) -> results.DatabasePage:
     """Use to find databases (most asset tools need a databaseId). Rows: databaseId, description,
-    assetCount, defaultBucketId. include_deleted adds deleted ones.
+    assetCount, defaultBucketId. include_deleted=True: ONLY deleted ones.
 
     BOUNDED: `truncated`: pass `NextToken` as `starting_token`.
     Never report a count, or conclude something does not exist, from a truncated
