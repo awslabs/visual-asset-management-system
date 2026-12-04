@@ -2,20 +2,25 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """complianceSchemaService: route dispatch, both authorization tiers, input validation, and the
-schema registry's write semantics (new version per write; DELETE refuses a bound schema and removes
-every version of an unbound one)."""
+schema registry's write semantics (new version per write; DELETE refuses a schema a live database
+or asset is bound to and removes every version of an unbound one). A deleted database's row and
+records (`<databaseId>#deleted`) do not keep a schema bound (#2216)."""
 
 import json
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import boto3
 import pytest
 from moto import mock_aws
 
+from backend.tests.handlers.compliance import _cdkTables
 from backend.tests.handlers.compliance._harness import (
     RULES_SCHEMA_BODY, SCHEMA, USER, body_of, claims_for, enforcer, put_items, rest_event,
     schema_row,
 )
+from common.compliance import databaseRetirement as retirement
+from common.compliance.auditRecord import build_audit_item
 from handlers.compliance import complianceSchemaService as svc
 
 MOD = "handlers.compliance.complianceSchemaService"
@@ -601,3 +606,436 @@ class TestDeleteSchema:
         assert response["statusCode"] == 400
         assert body_of(response)["message"] == "Schema not found"
         tables["state"].query.assert_not_called()
+
+
+#######################
+# A deleted database does not keep a schema bound (#2216)
+#######################
+
+BOUND_MESSAGE = "Schema is bound to a database or asset and cannot be deleted"
+DB = "retired-2216"
+DELETED = f"{DB}#deleted"
+LIVE_DB = "live-2216"
+OTHER_SCHEMA = "other-2216"
+
+# The retirement reads as the module defines them. The directory's conftest answers them as for a
+# world with no deleted database; these tests' tables hold the move's record, so they read it.
+_RETIREMENT_READS = {name: getattr(retirement, name) for name in (
+    "move_in_progress", "moves_in_progress", "retirement_states", "last_deleted_at", "has_history")}
+
+
+@pytest.fixture
+def world():
+    """Moto tables built from the CDK definitions: the schema service's tables, and the cascade
+    table the deleted database's compliance move also reads (`databaseRetirement.Tables`)."""
+    with mock_aws():
+        resource = boto3.resource("dynamodb", region_name="us-east-1")
+        patches, tables = _cdkTables.table_doubles(resource, (svc,))
+        cascade_name = "t-2216-compliance-cascade"
+        resource.create_table(**_cdkTables.storage_tables()[
+            "dynamoTables/complianceCascadeStorage"].create_table_kwargs(cascade_name))
+        moves = retirement.Tables(
+            schema=tables["complianceSchemaStorage"],
+            asset_state=tables["complianceAssetStateStorage"],
+            evaluation=tables["complianceEvaluationStorage"],
+            cascade=resource.Table(cascade_name), audit=tables["complianceAuditStorage"])
+        patches += [patch.object(retirement, name, read) for name, read in _RETIREMENT_READS.items()]
+        for active in patches:
+            active.start()
+        try:
+            yield SimpleNamespace(t=tables, moves=moves)
+        finally:
+            for active in reversed(patches):
+                active.stop()
+
+
+def _schema(world, name=SCHEMA, versions=(1,), database_id="GLOBAL"):
+    """A schema's versions, the latest one marked as a save marks it."""
+    for version in versions:
+        item = schema_row(name, version=version, database_id=database_id)
+        if version == versions[-1]:
+            item[svc.LATEST_VERSION_ATTRIBUTE] = svc.LATEST_VERSION_MARKER
+        world.t["complianceSchemaStorage"].put_item(Item=item)
+
+
+def _database(world, database_id, schema_name=None):
+    item = {"databaseId": database_id, "description": "", "defaultBucketId": "bucket-2216"}
+    if schema_name:
+        item["complianceSchemaName"] = schema_name
+    world.t["databaseStorage"].put_item(Item=item)
+
+
+def _record(world, database_id, asset_id, source, schema_name=SCHEMA, state="compliant"):
+    """An asset-state record naming a schema: inherited from the database binding (`database`) or
+    an asset override (`asset`)."""
+    world.t["complianceAssetStateStorage"].put_item(Item={
+        "databaseId": database_id, "assetId": asset_id, "schemaName": schema_name,
+        "schemaSource": source, "complianceState": state})
+
+
+def _evaluation_and_audit(world, database_id, asset_id):
+    """An evaluation row and an audit entry of an asset, the history readers show."""
+    world.t["complianceEvaluationStorage"].put_item(Item={
+        "evaluationId": f"ev-{asset_id}", "databaseId": database_id, "assetId": asset_id,
+        "databaseId:assetId": ":".join((database_id, asset_id)),
+        "schemaName": SCHEMA, "schemaVersion": 1, "verdict": "pass",
+        "evaluatedAt": "2026-12-01T00:00:00+00:00"})
+    world.t["complianceAuditStorage"].put_item(Item=build_audit_item(
+        database_id, asset_id, "compliance_check", USER, {"verdict": "pass"},
+        schema_name=SCHEMA))
+
+
+def _delete_database(world, database_id, move=True):
+    """Delete a database as `databaseService.delete_database` does: the compliance move begins (its
+    record `moving`), then the row moves to `<databaseId>#deleted` with every attribute. With `move`
+    the move then runs to its end, as the compliance job Lambda runs it."""
+    retirement.begin(world.moves, database_id, USER)
+    table = world.t["databaseStorage"]
+    row = table.get_item(Key={"databaseId": database_id})["Item"]
+    row["databaseId"] = retirement.deleted_id(database_id)
+    table.put_item(Item=row)
+    table.delete_item(Key={"databaseId": database_id})
+    if move:
+        _finish_move(world, database_id)
+
+
+def _finish_move(world, database_id):
+    assert retirement.run(world.moves, database_id, deadline=float("inf"))
+    record = retirement.get_record(world.moves.evaluation, database_id)
+    assert record["state"] == retirement.STATE_DONE
+
+
+def _recreate_database(world, database_id, schema_name=None):
+    """Re-create the id as `createDatabase` does: the `<databaseId>#deleted` row is removed and a
+    live row written; the moved compliance records stay under `<databaseId>#deleted`."""
+    world.t["databaseStorage"].delete_item(Key={"databaseId": retirement.deleted_id(database_id)})
+    _database(world, database_id, schema_name)
+
+
+def _items(table):
+    """Every item of a table, in a stable order."""
+    items, kwargs = [], {}
+    while True:
+        response = table.scan(**kwargs)
+        items += response.get("Items", [])
+        if "LastEvaluatedKey" not in response:
+            break
+        kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
+    return sorted(items, key=lambda item: json.dumps(item, sort_keys=True, default=str))
+
+
+def _versions(world, name=SCHEMA):
+    return sorted(int(row["internalVersion"]) for row in _items(world.t["complianceSchemaStorage"])
+                  if row.get("schemaName") == name)
+
+
+def _schema_deleted_entries(world, name=SCHEMA):
+    return [item for item in _items(world.t["complianceAuditStorage"])
+            if item.get("eventType") == "schema_deleted" and item.get("schemaName") == name]
+
+
+def _delete(name=SCHEMA):
+    """DELETE the schema through the handler. Returns (status, body, the CasbinEnforcer stand-in,
+    the `log_action` spy)."""
+    casbin = enforcer()
+    with patch.object(svc, "request_to_claims", claims_for(USER)), \
+            patch.object(svc, "CasbinEnforcer", return_value=casbin), \
+            patch.object(svc, "log_action") as log_action:
+        response = svc.lambda_handler(
+            rest_event("DELETE", f"/compliance/schemas/{name}", {"schemaName": name}), MagicMock())
+    return response["statusCode"], body_of(response), casbin, log_action
+
+
+@pytest.mark.unit
+class TestADeletedDatabaseDoesNotKeepASchemaBound:
+    """A deleted database's row and records are history: no route can remove that binding, so they
+    do not refuse the delete of a GLOBAL schema, and the delete changes none of them."""
+
+    def test_a_schema_only_a_deleted_database_row_binds_is_deleted(self, world):
+        # T1. The row keeps `complianceSchemaName` under `<databaseId>#deleted`.
+        _schema(world, versions=(1, 2))
+        _database(world, DB, SCHEMA)
+        _delete_database(world, DB)
+        row = world.t["databaseStorage"].get_item(Key={"databaseId": DELETED})["Item"]
+        assert row["complianceSchemaName"] == SCHEMA
+
+        status, body, casbin, log_action = _delete()
+
+        assert status == 200, body
+        assert (body["message"], body["versionsDeleted"]) == ("Schema deleted", 2)
+        assert _versions(world) == []
+        [entry] = _schema_deleted_entries(world)
+        assert (entry["actor"], json.loads(entry["details"])) == (USER, {"versionsDeleted": 2})
+        # Both authorization tiers ran as for any delete, and the action record is written.
+        assert casbin.enforceAPI.called
+        checks = {(call.args[0]["object__type"], call.args[0]["complianceSchemaName"],
+                   call.args[0]["databaseId"], call.args[1])
+                  for call in casbin.enforce.call_args_list}
+        assert (svc.COMPLIANCE_SCHEMA_OBJECT_TYPE, SCHEMA, "GLOBAL", "DELETE") in checks
+        records = {(call.args[1], call.kwargs.get("outcome")) for call in log_action.call_args_list}
+        assert ("complianceSchemaDelete", svc.audit_outcome({"statusCode": 200})["outcome"]) in \
+            records
+        assert world.t["databaseStorage"].get_item(Key={"databaseId": DELETED})["Item"] == row
+
+    def test_a_schema_only_a_deleted_databases_records_name_is_deleted(self, world):
+        # T2. The move copies each record under `<databaseId>#deleted` unchanged: one inherited
+        # from the database binding, one an asset override. The database row is left out, so only
+        # the records name the schema.
+        _schema(world)
+        _database(world, DB, OTHER_SCHEMA)
+        _record(world, DB, "inherits", "database")
+        _record(world, DB, "overrides", "asset", state="quarantined")
+        _delete_database(world, DB)
+        moved = _items(world.t["complianceAssetStateStorage"])
+        assert {(item["databaseId"], item["schemaSource"]) for item in moved} == {
+            (DELETED, "database"), (DELETED, "asset")}
+
+        status, body, _, _ = _delete()
+
+        assert status == 200, body
+        assert _versions(world) == []
+        assert _items(world.t["complianceAssetStateStorage"]) == moved
+
+    def test_the_deleted_databases_history_reads_the_same_after_the_delete(self, world):
+        # R4 on the whole history: the row, the records, the evaluations and the audit entries
+        # under `<databaseId>#deleted` gain only the `schema_deleted` entry.
+        _schema(world)
+        _database(world, DB, SCHEMA)
+        for asset_id, source in (("inherits", "database"), ("overrides", "asset")):
+            _record(world, DB, asset_id, source)
+            _evaluation_and_audit(world, DB, asset_id)
+        _delete_database(world, DB)
+        before = {name: _items(world.t[name]) for name in (
+            "databaseStorage", "complianceAssetStateStorage", "complianceEvaluationStorage",
+            "complianceAuditStorage")}
+        assert all(item["databaseId"] == DELETED
+                   for item in before["complianceAssetStateStorage"])
+
+        status, body, _, _ = _delete()
+
+        assert status == 200, body
+        for name in ("databaseStorage", "complianceAssetStateStorage",
+                     "complianceEvaluationStorage"):
+            assert _items(world.t[name]) == before[name], name
+        audit = _items(world.t["complianceAuditStorage"])
+        assert [item for item in audit if item not in before["complianceAuditStorage"]] == \
+            _schema_deleted_entries(world)
+
+
+@pytest.mark.unit
+class TestALiveBindingStillRefusesTheDelete:
+
+    def test_a_live_database_row_binding_the_schema_refuses_it(self, world):
+        # T3. A deleted database bound to the schema as well changes nothing.
+        _schema(world)
+        _database(world, LIVE_DB, SCHEMA)
+        _database(world, DB, SCHEMA)
+        _delete_database(world, DB)
+
+        status, body, _, _ = _delete()
+
+        assert (status, body["message"]) == (400, BOUND_MESSAGE)
+        assert _versions(world) == [1]
+        assert _schema_deleted_entries(world) == []
+
+    def test_an_archived_assets_override_in_a_live_database_refuses_it(self, world):
+        # T4. Archiving moves the asset's row to the asset archive (`<databaseId>#deleted` in the
+        # asset table) and keeps its compliance record under the live id, override included, so
+        # unarchiving brings it back under the schema. The bound check reads only that record.
+        _schema(world)
+        _database(world, LIVE_DB, OTHER_SCHEMA)
+        _record(world, LIVE_DB, "archived-asset", "asset")
+
+        status, body, _, _ = _delete()
+
+        assert (status, body["message"]) == (400, BOUND_MESSAGE)
+        assert _versions(world) == [1]
+
+    def test_records_still_under_the_live_id_while_the_move_runs_refuse_it(self, world):
+        # T6. The window: the row has moved, the records have not, so the schema is still bound;
+        # once the move ends the delete goes through.
+        _schema(world)
+        _database(world, DB, SCHEMA)
+        _record(world, DB, "inherits", "database")
+        _delete_database(world, DB, move=False)
+        record = retirement.get_record(world.moves.evaluation, DB)
+        assert record["state"] == retirement.STATE_MOVING
+
+        status, body, _, _ = _delete()
+
+        assert (status, body["message"]) == (400, BOUND_MESSAGE)
+        assert _versions(world) == [1]
+        _finish_move(world, DB)
+        status, body, _, _ = _delete()
+        assert status == 200, body
+
+    def test_a_schema_of_a_deleted_database_is_still_refused_as_history(self, world):
+        # T7. The move re-scopes the deleted database's own schemas to `<databaseId>#deleted`.
+        _schema(world, database_id=DB)
+        _database(world, DB, SCHEMA)
+        _record(world, DB, "inherits", "database")
+        _delete_database(world, DB)
+        [row] = _items(world.t["complianceSchemaStorage"])
+        assert row["databaseId"] == DELETED
+
+        status, body, _, _ = _delete()
+
+        assert (status, body["message"]) == (400, svc.DELETED_DATABASE_SCHEMA_MESSAGE)
+        assert _versions(world) == [1]
+
+
+@pytest.mark.unit
+class TestARecreatedDatabaseId:
+    """T5. Re-creating the id removes the `<databaseId>#deleted` database row and keeps the moved
+    records, which then belong to no database row at all. Only the re-created database's own
+    binding counts."""
+
+    def _deleted_and_recreated(self, world, schema_name):
+        _schema(world)
+        _database(world, DB, SCHEMA)
+        _record(world, DB, "inherits", "database")
+        _record(world, DB, "overrides", "asset")
+        _delete_database(world, DB)
+        _recreate_database(world, DB, schema_name)
+        assert world.t["databaseStorage"].get_item(Key={"databaseId": DELETED}).get("Item") is None
+        assert {item["databaseId"] for item in _items(world.t["complianceAssetStateStorage"])} == {
+            DELETED}
+
+    def test_unbound_the_schema_is_deleted(self, world):
+        self._deleted_and_recreated(world, None)
+
+        status, body, _, _ = _delete()
+
+        assert status == 200, body
+        assert _versions(world) == []
+
+    def test_bound_to_the_schema_again_it_is_refused(self, world):
+        self._deleted_and_recreated(world, SCHEMA)
+
+        status, body, _, _ = _delete()
+
+        assert (status, body["message"]) == (400, BOUND_MESSAGE)
+        assert _versions(world) == [1]
+
+
+def _one_item_pages(table, operation):
+    """`patch.object` of a moto table's `query` or `scan` that reads one item per page (`Limit=1`),
+    so the filter empties every page a deleted database's row or record sits on. Returns the patch
+    and the pages served, in order."""
+    read = getattr(table, operation)
+    pages = []
+
+    def one_item_page(**kwargs):
+        page = read(Limit=1, **kwargs)
+        pages.append(page)
+        return page
+    return patch.object(table, operation, side_effect=one_item_page), pages
+
+
+def _paged_past_emptied_pages(pages):
+    """Whether the read paged on from at least one page the filter emptied: every page before the
+    last one is empty and carries a `LastEvaluatedKey`."""
+    return len(pages) > 1 and all(
+        not page["Items"] and "LastEvaluatedKey" in page for page in pages[:-1])
+
+
+@pytest.mark.unit
+class TestTheBoundCheckPagesToTheEnd:
+    """T8. A filtered read is not decided from one page (backend/CLAUDE.md Rule 14): pages the
+    filter emptied of deleted databases' rows and records page on to a live one, or to the end. The
+    moto tables read one item per page, so DynamoDB's own filter empties those pages."""
+
+    def test_deleted_records_on_earlier_pages_do_not_hide_a_live_one(self, world):
+        _schema(world)
+        for index in range(3):
+            _record(world, f"gone-{index}#deleted", "a", "database")
+        # SchemaNameIndex sorts on complianceState, so the live record is read last.
+        _record(world, LIVE_DB, "b", "asset", state="quarantined")
+        paged, pages = _one_item_pages(world.t["complianceAssetStateStorage"], "query")
+        with paged:
+            status, body, _, _ = _delete()
+        assert (status, body["message"]) == (400, BOUND_MESSAGE)
+        assert _paged_past_emptied_pages(pages)
+        assert {item["databaseId"] for item in pages[-1]["Items"]} == {LIVE_DB}
+
+    def test_deleted_rows_on_earlier_scan_pages_do_not_hide_a_live_one(self, world):
+        _schema(world)
+        for index in range(3):
+            _database(world, f"gone-{index}#deleted", SCHEMA)
+        _database(world, LIVE_DB, SCHEMA)
+        paged, pages = _one_item_pages(world.t["databaseStorage"], "scan")
+        with paged:
+            status, body, _, _ = _delete()
+        assert (status, body["message"]) == (400, BOUND_MESSAGE)
+        assert _paged_past_emptied_pages(pages)
+        assert {item["databaseId"] for item in pages[-1]["Items"]} == {LIVE_DB}
+
+    def test_only_deleted_rows_and_records_across_pages_do_not_refuse_it(self, world):
+        _schema(world)
+        for index in range(3):
+            _database(world, f"gone-{index}#deleted", SCHEMA)
+            _record(world, f"gone-{index}#deleted", "a", "asset")
+        paged_index, index_pages = _one_item_pages(world.t["complianceAssetStateStorage"], "query")
+        paged_scan, scan_pages = _one_item_pages(world.t["databaseStorage"], "scan")
+        with paged_index, paged_scan:
+            status, body, _, _ = _delete()
+        assert status == 200, body
+        assert _versions(world) == []
+        for pages in (index_pages, scan_pages):
+            assert _paged_past_emptied_pages(pages)
+            assert not pages[-1]["Items"] and "LastEvaluatedKey" not in pages[-1]
+
+
+# The worlds of the binding checks: (rows and records, `_bound_outside(SCHEMA, LIVE_DB)`,
+# `_schema_is_bound(SCHEMA)`). `_bound_outside` answers each as it did before #2216.
+OTHER_DB = "elsewhere-2216"
+BINDING_WORLDS = {
+    "no binding": ((), False, False),
+    "a database row in another database": ((("row", OTHER_DB),), True, True),
+    "a database row in the scope": ((("row", LIVE_DB),), False, True),
+    "a deleted database's row": ((("row", f"{OTHER_DB}#deleted"),), False, False),
+    "the scope id's deleted row": ((("row", f"{LIVE_DB}#deleted"),), False, False),
+    "an inherited record in another database": ((("database", OTHER_DB),), True, True),
+    "an override in another database": ((("asset", OTHER_DB),), True, True),
+    "a record in the scope": ((("asset", LIVE_DB),), False, True),
+    "a deleted database's records": (
+        (("database", f"{OTHER_DB}#deleted"), ("asset", f"{OTHER_DB}#deleted")), False, False),
+    "the scope id's deleted records": ((("asset", f"{LIVE_DB}#deleted"),), False, False),
+    "a deleted and a live database": (
+        (("row", f"{OTHER_DB}#deleted"), ("database", f"{OTHER_DB}#deleted"),
+         ("row", OTHER_DB)), True, True),
+}
+
+
+def _bindings(world, entries):
+    for index, (kind, database_id) in enumerate(entries):
+        if kind == "row":
+            _database(world, database_id, SCHEMA)
+        else:
+            _record(world, database_id, f"asset-{index}", kind)
+
+
+@pytest.mark.unit
+class TestTheTwoBindingChecksAreOneRule:
+    """T9. The schema delete (`_schema_is_bound`) and a move to a database scope (`_bound_outside`)
+    read one rule: a live database binds the schema. The move leaves out the scope it moves to."""
+
+    @pytest.mark.parametrize("name", sorted(BINDING_WORLDS))
+    def test_a_move_to_a_database_scope_answers_as_before(self, world, name):
+        entries, outside, _ = BINDING_WORLDS[name]
+        _bindings(world, entries)
+        assert svc._bound_outside(SCHEMA, LIVE_DB) is outside
+
+    @pytest.mark.parametrize("name", sorted(BINDING_WORLDS))
+    def test_the_delete_counts_every_live_database_and_no_deleted_one(self, world, name):
+        entries, _, bound = BINDING_WORLDS[name]
+        _bindings(world, entries)
+        assert svc._schema_is_bound(SCHEMA) is bound
+
+    @pytest.mark.parametrize("answer", [True, False])
+    def test_both_checks_ask_the_shared_rule(self, answer):
+        with patch.object(svc, "_bound_in_live_database", return_value=answer) as rule:
+            assert svc._schema_is_bound(SCHEMA) is answer
+            assert svc._bound_outside(SCHEMA, LIVE_DB) is answer
+        asked = {(call.args, tuple(sorted(call.kwargs.items()))) for call in rule.call_args_list}
+        assert {((SCHEMA,), ()), ((SCHEMA,), (("outside_scope", LIVE_DB),))} <= asked
