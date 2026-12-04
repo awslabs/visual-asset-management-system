@@ -987,7 +987,7 @@ class TestTheBoundCheckPagesToTheEnd:
 
 
 # The worlds of the binding checks: (rows and records, `_bound_outside(SCHEMA, LIVE_DB)`,
-# `_schema_is_bound(SCHEMA)`). `_bound_outside` answers each as it did before #2216.
+# `_schema_is_bound(SCHEMA)`).
 OTHER_DB = "elsewhere-2216"
 BINDING_WORLDS = {
     "no binding": ((), False, False),
