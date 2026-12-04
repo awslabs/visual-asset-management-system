@@ -212,7 +212,7 @@ vamscli assets download [LOCAL_PATH] [OPTIONS]
 | `--recursive`                      | Flag    | No          | Download all files from folder tree (defaults `--file-key` to `/` if not specified) |
 | `--flatten-download-tree`          | Flag    | No          | Ignore folder structure, download flat                                              |
 | `--asset-preview`                  | Flag    | No          | Download only the asset preview file                                                |
-| `--file-previews`                  | Flag    | No          | Additionally download file preview files                                            |
+| `--file-previews`                  | Flag    | No          | Additionally download the preview file of each downloaded file (`--file-key` only). The preview the server names (`previewFile`) is saved beside its file under its own name, such as `model.glb.previewFile.png`, and never replaces the file. A file with no preview, or a preview that cannot be fetched, is listed under `skipped_previews` in the JSON result and warned about |
 | `--asset-version-id`               | TEXT    | No          | Download files from a specific asset version snapshot (whole set)                   |
 | `--asset-version-alias`            | TEXT    | No          | Download files from a specific asset version by alias (whole set)                   |
 | `--version-id`                     | TEXT    | No          | S3 version ID for a single `--file-key` (per-file version)                          |

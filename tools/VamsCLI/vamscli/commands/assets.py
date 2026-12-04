@@ -68,6 +68,42 @@ def build_list_files_params(asset_version_id: Optional[str] = None,
     return params
 
 
+def _fetch_preview_download(api_client, database: str, asset: str, preview_path, file_key: str,
+                            file_local_path: Path, skipped_previews: List[Dict[str, str]],
+                            asset_version_id, asset_version_alias, json_output: bool):
+    """The download of one file's preview for `--file-previews`, or None when it has none or cannot be fetched.
+
+    `preview_path` is the server's `previewFile` for the file (its relative path, `<file>.previewFile.<ext>`).
+    The preview is saved beside its file under its own name, so it never replaces the file. A file without a
+    preview, or a preview that cannot be presigned, is added to `skipped_previews` and warned about.
+    """
+    if not preview_path:
+        skipped_previews.append({'relative_key': file_key, 'reason': 'no preview file'})
+        output_warning(f"No preview file for {file_key}", json_output)
+        return None
+    try:
+        preview_response = api_client.download_asset_file(
+            database, asset, preview_path,
+            asset_version_id=asset_version_id, asset_version_alias=asset_version_alias)
+        download_url = preview_response.get('downloadUrl')
+    except Exception as e:
+        skipped_previews.append({'relative_key': file_key, 'reason': f"preview not available: {e}"})
+        output_warning(f"Skipping the preview of {file_key}: {e}", json_output)
+        return None
+    if not download_url:
+        skipped_previews.append({'relative_key': file_key, 'reason': 'no download URL for the preview'})
+        output_warning(f"Skipping the preview of {file_key}: no download URL", json_output)
+        return None
+    # Beside the file, under the preview's own file name (a base name: no separators to escape the target)
+    preview_local_path = file_local_path.with_name(Path(str(preview_path)).name)
+    return DownloadFileInfo(
+        relative_key=preview_path,
+        local_path=preview_local_path,
+        download_url=download_url,
+        file_size=None
+    )
+
+
 def list_all_asset_files(api_client, database_id: str, asset_id: str, params: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
     """Fetch all files for an asset, handling pagination automatically."""
     all_items: List[Dict[str, Any]] = []
@@ -1476,6 +1512,7 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
                 # `output_warning` alone is suppressed under --json-output, so a JSON consumer saw a
                 # wholly-empty transfer reported as a complete success.
                 unavailable_downloads: List[Dict[str, str]] = []
+                skipped_previews: List[Dict[str, str]] = []
 
                 if asset_preview:
                     # Download asset preview only
@@ -1700,35 +1737,19 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
                                 ))
 
                             if file_previews:
-                                for file_item in target_files:
+                                for file_item, (file_local_path, _refusal) in zip(target_files, placements):
                                     relative_path = file_item.get('relativePath', '')
                                     if relative_path not in placed:
                                         # Its file is already reported as not downloaded.
                                         continue
-                                    try:
-                                        preview_response = api_client.download_asset_file(
-                                            database, asset, f"{relative_path}_preview",
-                                            asset_version_id=asset_version_id,
-                                            asset_version_alias=asset_version_alias
-                                        )
-
-                                        if flatten_download_tree:
-                                            preview_local_path = confined_local_path(
-                                                Path(local_path), Path(relative_path).name)
-                                        else:
-                                            preview_local_path = confined_local_path(Path(local_path), relative_path)
-                                        if preview_local_path is None:
-                                            # Its file is already reported as not downloaded.
-                                            continue
-
-                                        files_to_download.append(DownloadFileInfo(
-                                            relative_key=f"{relative_path}_preview",
-                                            local_path=preview_local_path,
-                                            download_url=preview_response.get('downloadUrl'),
-                                            file_size=None
-                                        ))
-                                    except Exception:
-                                        pass
+                                    # The server names the file's newest preview (`previewFile`); VAMS
+                                    # stores it as `<file>.previewFile.<ext>`, never `<file>_preview`.
+                                    preview_item = _fetch_preview_download(
+                                        api_client, database, asset, file_item.get('previewFile'),
+                                        relative_path, file_local_path, skipped_previews,
+                                        asset_version_id, asset_version_alias, json_output)
+                                    if preview_item is not None:
+                                        files_to_download.append(preview_item)
                     else:
                         # Download single file
                         if flatten_download_tree:
@@ -1752,24 +1773,18 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
                             file_size=None
                         ))
 
-                        # Download file preview if requested
+                        # Download file preview if requested: the preview the server names for this
+                        # file, saved beside it under its own name (never over the file itself).
                         if file_previews:
-                            try:
-                                preview_response = api_client.download_asset_file(
-                                    database, asset, f"{file_key}_preview",
-                                    asset_version_id=asset_version_id,
-                                    asset_version_alias=asset_version_alias
-                                )
-                                
-                                files_to_download.append(DownloadFileInfo(
-                                    relative_key=f"{file_key}_preview",
-                                    local_path=file_local_path,  # Same name as source file
-                                    download_url=preview_response.get('downloadUrl'),
-                                    file_size=None
-                                ))
-                            except Exception:
-                                # Preview doesn't exist, skip silently
-                                pass
+                            file_info_response = api_client.get_file_info(
+                                database, asset, {'filePath': file_key})
+                            preview_item = _fetch_preview_download(
+                                api_client, database, asset,
+                                (file_info_response or {}).get('previewFile'),
+                                file_key, file_local_path, skipped_previews,
+                                asset_version_id, asset_version_alias, json_output)
+                            if preview_item is not None:
+                                files_to_download.append(preview_item)
                 else:
                     # Download all files from asset (with pagination)
                     output_status("Fetching all files from asset...", json_output)
@@ -1965,6 +1980,10 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
                     result['failed_files'] = result.get('failed_files', 0) + len(unavailable_downloads)
                     result['total_files'] = result.get('total_files', 0) + len(unavailable_downloads)
                     result['overall_success'] = False
+
+                if skipped_previews:
+                    # Not failures: a file without a preview is a normal case, but it is reported.
+                    result['skipped_previews'] = skipped_previews
 
                 # Verify downloaded files (skip for streamed downloads — already verified by manager)
                 verified_files = []
