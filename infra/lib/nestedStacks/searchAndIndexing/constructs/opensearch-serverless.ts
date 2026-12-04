@@ -343,7 +343,7 @@ export class OpensearchServerlessConstruct extends Construct {
         // three PutParameterCommand calls (deployschema.ts) and reads nothing.
         schemaDeploy.addToRolePolicy(
             new cdk.aws_iam.PolicyStatement({
-                actions: ["ssm:PutParameter"],
+                actions: ["ssm:PutParameter", "ssm:GetParameter", "ssm:DeleteParameter"],
                 resources: schemaDeploySsmParameterArns(props.config),
                 effect: cdk.aws_iam.Effect.ALLOW,
             })

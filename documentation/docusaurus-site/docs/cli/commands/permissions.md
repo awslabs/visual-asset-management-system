@@ -422,7 +422,7 @@ vamscli role constraint template import -j ./database-admin.json --json-output
 ```
 
 :::note
-The template must include a `variableValues` object containing `ROLE_NAME` and a non-empty `constraints` array. `ROLE_NAME` is used as the `groupId` for all created constraint permissions. Imports missing these fields are rejected before any API call.
+The template must include a `variableValues` object containing `ROLE_NAME` and a non-empty `constraints` array. `ROLE_NAME` is used as the `groupId` for all created constraint permissions. Imports missing these fields are rejected before any API call. The role must already exist: the API refuses an import for a role it does not know with a `400` that names the role, and writes no constraint.
 :::
 
 ### Available templates

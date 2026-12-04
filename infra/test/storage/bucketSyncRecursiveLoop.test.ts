@@ -95,7 +95,7 @@ const ALARMED_DLQS: AlarmedDlq[] = [
         templates: ["commercial"],
     },
     {
-        prefix: "VectorIndexingSystemWorkflowLaunchDLQ",
+        prefix: "VectorIndexingSystemWorkflowLaunchDLQ", // pragma: allowlist secret - test fixture, an id or placeholder, not a credential
         alarmName: (t) => new RegExp(`-t1-${t}-systemWorkflowLaunchDLQ$`),
         templates: ["commercial"],
     },

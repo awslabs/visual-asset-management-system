@@ -735,6 +735,7 @@ export const AssetPrimaryInfo = ({ setValid, showErrors }: AssetPrimaryInfoProps
                     errorText={showErrors && validationText.databaseId}
                 >
                     <DatabaseSelector
+                        disableDisconnected
                         onChange={(x: any) => {
                             databaseChosen.current = true;
                             assetDetailDispatch({

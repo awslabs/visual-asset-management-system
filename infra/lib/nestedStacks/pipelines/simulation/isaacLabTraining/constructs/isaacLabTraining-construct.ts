@@ -38,6 +38,8 @@ import {
     GPU_CONTAINER_GID,
 } from "../../../genAi/nvidia/cosmos/constructs/gpuContainerUser";
 import * as path from "path";
+import { stateMachineLogs } from "../../../../../helper/stateMachineLogging";
+import { vamsAwsCustomResource } from "../../../../../helper/customResourceRole";
 
 export interface IsaacLabTrainingConstructProps {
     config: Config.Config;
@@ -237,7 +239,7 @@ if mount -t efs -o tls ${trainingEfs.fileSystemId}:/ ${efsRootMount} && mountpoi
 
         // Enable Container Insights on the ECS cluster created by Batch
         // First, we need to get the ECS cluster ARN from the Batch compute environment
-        const getEcsClusterArn = new cr.AwsCustomResource(this, "GetEcsClusterArn", {
+        const getEcsClusterArn = vamsAwsCustomResource(this, "GetEcsClusterArn", {
             onCreate: {
                 service: "Batch",
                 action: "describeComputeEnvironments",
@@ -254,13 +256,13 @@ if mount -t efs -o tls ${trainingEfs.fileSystemId}:/ ${efsRootMount} && mountpoi
                 },
                 physicalResourceId: cr.PhysicalResourceId.of("EcsClusterArn"),
             },
-            policy: cr.AwsCustomResourcePolicy.fromStatements([
+            statements: [
                 new iam.PolicyStatement({
                     actions: ["batch:DescribeComputeEnvironments"],
                     // DescribeComputeEnvironments does not support resource-level permissions
                     resources: ["*"],
                 }),
-            ]),
+            ],
         });
         getEcsClusterArn.node.addDependency(computeEnvironment);
 
@@ -269,7 +271,7 @@ if mount -t efs -o tls ${trainingEfs.fileSystemId}:/ ${efsRootMount} && mountpoi
         );
 
         // Now enable Container Insights on the ECS cluster
-        const enableContainerInsights = new cr.AwsCustomResource(this, "EnableContainerInsights", {
+        const enableContainerInsights = vamsAwsCustomResource(this, "EnableContainerInsights", {
             onCreate: {
                 service: "ECS",
                 action: "updateClusterSettings",
@@ -298,14 +300,14 @@ if mount -t efs -o tls ${trainingEfs.fileSystemId}:/ ${efsRootMount} && mountpoi
                 },
                 physicalResourceId: cr.PhysicalResourceId.of("ContainerInsights"),
             },
-            policy: cr.AwsCustomResourcePolicy.fromStatements([
+            statements: [
                 new iam.PolicyStatement({
                     actions: ["ecs:UpdateClusterSettings"],
                     resources: [
                         `arn:${ServiceHelper.Partition()}:ecs:${region}:${account}:cluster/*`,
                     ],
                 }),
-            ]),
+            ],
         });
         enableContainerInsights.node.addDependency(getEcsClusterArn);
 
@@ -563,11 +565,7 @@ if mount -t efs -o tls ${trainingEfs.fileSystemId}:/ ${efsRootMount} && mountpoi
             // one fires instead. That bypasses every Catch, so the error handler writes no record and
             // closePipelineState never runs. Same invariant the Splat Toolbox state machine states.
             timeout: cdk.Duration.hours(10),
-            logs: {
-                destination: stateMachineLogGroup,
-                includeExecutionData: true,
-                level: sfn.LogLevel.ALL,
-            },
+            logs: stateMachineLogs(stateMachineLogGroup),
             tracingEnabled: true,
         });
 

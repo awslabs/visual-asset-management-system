@@ -312,7 +312,8 @@ describe("FileDetailsPanel — request failures", () => {
             expect.objectContaining({
                 assetId: "a1",
                 databaseId: "db1",
-                key: "a1/optimized/BoomBox.glb",
+                // The file's path in the asset, never its full key
+                key: "/optimized/BoomBox.glb",
                 versionId: "g.cFP5H7RuKiXmhtKp26tyfdu3_IF8Bg",
             })
         );

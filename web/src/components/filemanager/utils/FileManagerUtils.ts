@@ -771,10 +771,11 @@ export interface DownloadFileResult {
     status?: number;
 }
 
+/** Downloads one file, named by its path in the asset with its leading "/" (a tree node's relativePath). */
 export async function downloadFile(
     assetId: string,
     databaseId: string,
-    keyPrefix: string,
+    filePath: string,
     versionId = "",
     assetVersionId?: string
 ): Promise<DownloadFileResult> {
@@ -782,7 +783,7 @@ export async function downloadFile(
         const response = await downloadAsset({
             assetId: assetId,
             databaseId: databaseId,
-            key: keyPrefix,
+            key: filePath,
             versionId: assetVersionId ? "" : versionId,
             assetVersionId: assetVersionId as any,
             downloadType: "assetFile",

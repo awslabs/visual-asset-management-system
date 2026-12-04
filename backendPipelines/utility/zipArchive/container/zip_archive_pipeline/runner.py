@@ -604,7 +604,9 @@ class Job:
             else:
                 entries = []
                 for entry in run["inputs"]:
-                    key = base_key + entry["relativePrefix"].lstrip("/")
+                    # Exactly one leading '/' is the marker (as for a pinned version, #1977): '//x' is the
+                    # key '{base}/x', the one with an empty segment after the location (#2197)
+                    key = base_key + entry["relativePrefix"][1:]
                     if entry["relativePrefix"].endswith("/"):
                         entries.append({"type": "folder", "key": key})
                     else:

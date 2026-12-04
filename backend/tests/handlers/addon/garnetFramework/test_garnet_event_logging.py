@@ -16,7 +16,7 @@ import pytest
 
 from tests.handlers.addon.garnetFramework.test_garnet_batch_item_failures import _load
 
-SECRET_VALUE = "s3cr3t-metadata-value-7f2a"
+SECRET_VALUE = "s3cr3t-metadata-value-7f2a"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
 MODULES = ("garnetDataIndexAsset.py", "garnetDataIndexDatabase.py", "garnetDataIndexFile.py")
 

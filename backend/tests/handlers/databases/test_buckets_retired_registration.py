@@ -126,3 +126,63 @@ class TestUpdateRefusesARetiredRegistration:
         svc.update_database(DATABASE_ID, {"defaultBucketId": "bucket-2"}, AUTHENTICATED)
 
         assert table.stored()["defaultBucketId"] == "bucket-2"
+
+
+@pytest.mark.unit
+class TestShowDisconnected:
+    """`GET /buckets?showDisconnected=true` also lists the registrations that left the configuration (#1769),
+    each under the same per-row `bucket` GET check, with status `disconnected`."""
+
+    ROWS = [
+        {"bucketId": "aa11bb22-c092-475f-978a-d39e5d5a2657", "bucketName": "current", "baseAssetsPrefix": "/"},
+        {"bucketId": "cc33dd44-c092-475f-978a-d39e5d5a2657", "bucketName": "gone", "baseAssetsPrefix": "/",
+         "retired": True},
+        {"bucketId": "ee55ff66-c092-475f-978a-d39e5d5a2657", "bucketName": "pending", "baseAssetsPrefix": "/",
+         "source": "runtime", "status": "pending"},
+    ]
+
+    def _list(self, query, allowed=lambda obj, action: True):
+        with patch("backend.backend.handlers.databases.databaseService.dbClient") as db, \
+                patch("backend.backend.handlers.databases.databaseService.CasbinEnforcer") as enforcer:
+            enforcer.return_value.enforce.side_effect = allowed
+            db.scan.return_value = _scan_response(self.ROWS)
+            return get_buckets(query, READER)
+
+    def test_the_default_listing_is_unchanged(self):
+        assert [i.bucketName for i in self._list({}).Items] == ["current"]
+        assert [i.bucketName for i in self._list({"showDisconnected": "false"}).Items] == ["current"]
+
+    def test_the_flag_adds_the_disconnected_row_with_its_status(self):
+        items = self._list({"showDisconnected": "true"}).Items
+        assert [(i.bucketName, i.status) for i in items] == [("current", "active"), ("gone", "disconnected")]
+
+    def test_a_run_time_row_that_is_not_active_is_not_listed_as_disconnected(self):
+        assert "pending" not in [i.bucketName for i in self._list({"showDisconnected": "true"}).Items]
+
+    def test_a_row_the_caller_may_not_read_stays_out_with_the_flag(self):
+        items = self._list({"showDisconnected": "true"},
+                           allowed=lambda obj, action: obj.get("bucketName") != "gone").Items
+        assert [i.bucketName for i in items] == ["current"]
+
+
+@pytest.mark.unit
+class TestCreateDatabaseNamesTheBucketRefusal:
+    """#1906: bucket sync calls create_database directly, and its catch-all turned the bucket refusal into
+    "Error creating database". The refusal now keeps its own message."""
+
+    @pytest.mark.parametrize("rows", [[], [{"bucketId": REQUEST.defaultBucketId, "retired": True}]],
+                             ids=["unknown", "disconnected"])
+    def test_the_bucket_refusal_keeps_its_message(self, monkeypatch, rows):
+        database_table = _create_with(monkeypatch, rows)
+        with pytest.raises(handler.VAMSGeneralErrorResponse) as raised:
+            handler.create_database(REQUEST)
+        assert "Bucket ID not found or not available" in str(raised.value)
+        database_table.put_item.assert_not_called()
+
+    def test_another_failure_keeps_the_generic_answer(self, monkeypatch):
+        database_table = _create_with(monkeypatch, [{"bucketId": REQUEST.defaultBucketId, "bucketName": "b",
+                                                     "baseAssetsPrefix": "/"}])
+        database_table.put_item.side_effect = RuntimeError("throttled")
+        with pytest.raises(handler.VAMSGeneralErrorResponse) as raised:
+            handler.create_database(REQUEST)
+        assert "Error creating database" in str(raised.value)

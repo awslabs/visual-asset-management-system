@@ -37,7 +37,7 @@ BODY = {
 }
 SECRET_NAME = f"vams/edh-session/{BOOTSTRAP_OWN}"
 CREDENTIAL = {
-    "apiKeyId": "key-1",
+    "apiKeyId": "key-1",  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
     "secretArn": f"arn:aws:secretsmanager:us-east-1:123456789012:secret:{SECRET_NAME}-AbCdEf",
     "secretName": SECRET_NAME,
     "keyExpiresAt": "2026-09-08T20:00:00Z",
@@ -166,7 +166,7 @@ class TestTheHandOverDecidesTheCredentialsFate:
         response, fakes, _session_fn, revoke_fn, order = _launch(monkeypatch, invoke_error=INVOKE_ERROR)
         assert response["statusCode"] == 500
         assert order == ["put", "bootstrap", "invoke", "revoke"]
-        assert fakes.revoked_rows[-1]["apiKeyId"] == "key-1"
+        assert fakes.revoked_rows[-1]["apiKeyId"] == "key-1"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         assert revoke_fn.call_args.kwargs == {"delete_secret": True, "actor": USER, "every_key": True}
         assert fakes.table.delete_item.call_args.kwargs == {"Key": {"bootstrapId": BOOTSTRAP_OWN}}
 

@@ -63,7 +63,7 @@ from backend.backend.common import largeObjectCopy as loc  # noqa: E402
 REGION = "us-east-1"
 RUN_BUCKET = "run-io-bucket-1271"
 ASSET_BUCKET = "output-asset-bucket-1271"
-EXEC = "0123456789abcdef0123456789abcdef"
+EXEC = "0123456789abcdef0123456789abcdef"  # pragma: allowlist secret - test fixture, a hash or id, not a secret
 FILES_PREFIX = f"pipelines/p1/JOB/output/{EXEC}/files/"
 PREVIEW_PREFIX = f"pipelines/p1/JOB/output/{EXEC}/preview/"
 DATABASE_ID = "db-01"

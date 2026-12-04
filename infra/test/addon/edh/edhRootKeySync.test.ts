@@ -395,7 +395,7 @@ describe("A11: the Run Command document", () => {
         const pattern = new RegExp(
             theDocument(onSynth()).properties.Content.parameters.publicKey.allowedPattern
         );
-        expect(pattern.test("MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA0+/xyz==")).toBe(true);
+        expect(pattern.test("MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA0+/xyz==")).toBe(true); // pragma: allowlist secret - test fixture, an id or placeholder, not a credential
         // The public half of an RSA_3072 key, as KMS GetPublicKey returns it (DER SubjectPublicKeyInfo).
         const { publicKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 3072 });
         const spki = publicKey.export({ type: "spki", format: "der" }).toString("base64");

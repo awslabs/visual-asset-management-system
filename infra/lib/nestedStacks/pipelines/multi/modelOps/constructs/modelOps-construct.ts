@@ -40,6 +40,7 @@ import {
     tagEcsTaskDefinition,
     VAMS_PIPELINE_TAG_VALUES,
 } from "../../../constructs/pipelineJobTags";
+import { stateMachineLogs } from "../../../../../helper/stateMachineLogging";
 
 export interface ModelOpsConstructProps extends cdk.StackProps {
     config: Config.Config;
@@ -401,11 +402,7 @@ export class ModelOpsConstruct extends NestedStack {
         const pipelineStateMachine = new sfn.StateMachine(this, "ModelOpsProcessing-StateMachine", {
             definitionBody: sfn.DefinitionBody.fromChainable(sfnPipelineDefinition),
             timeout: Duration.hours(5),
-            logs: {
-                destination: stateMachineLogGroup,
-                includeExecutionData: true,
-                level: sfn.LogLevel.ALL,
-            },
+            logs: stateMachineLogs(stateMachineLogGroup),
             tracingEnabled: true,
         });
 

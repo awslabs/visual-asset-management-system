@@ -44,7 +44,7 @@ EVENT = {
 }
 PAYLOAD = {"apiKey": RAW_KEY, "userId": USER, "baseUrl": "https://vams.example.com",
            "expiresAt": "2026-09-08T20:00:00Z"}
-MINTED = {"apiKeyId": "key-2", "apiKey": RAW_KEY, "expiresAt": "2026-09-08T20:00:00Z"}
+MINTED = {"apiKeyId": "key-2", "apiKey": RAW_KEY, "expiresAt": "2026-09-08T20:00:00Z"}  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 CLEARED_KEY = {"apiKeyId": "", "keyExpiresAt": ""}
 CLEARED_ALL = {**CLEARED_KEY, "secretArn": "", "secretName": "", "secretBoundInstanceId": ""}
 # apiKeyService's answer to a delete of a key id it holds no record of (general_error, 400).
@@ -61,7 +61,7 @@ REFUSALS_OTHER_THAN_NOT_FOUND = [
 
 def _row(**overrides):
     row = {"bootstrapId": BOOTSTRAP_ID, "sessionId": "sess-1", "userId": USER, "edhUid": "vabcdefghij23456",
-           "state": "ACTIVE", "apiKeyId": "key-1", "secretName": SECRET_NAME,
+           "state": "ACTIVE", "apiKeyId": "key-1", "secretName": SECRET_NAME,  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
            "secretArn": SECRET_ARN, "keyExpiresAt": "2026-09-08T20:00:00Z"}
     row.update(overrides)
     return row
@@ -435,7 +435,7 @@ class TestRevokeSession:
         assert [c[0] for c in manager.mock_calls] == ["invoke", "invoke", "put_secret_value", "delete_secret"]
         (sent,) = _sent_by_method(client, "DELETE")
         assert sent["requestContext"]["http"] == {"method": "DELETE", "path": "/auth/api-keys/key-1"}
-        assert sent["pathParameters"] == {"apiKeyId": "key-1"}
+        assert sent["pathParameters"] == {"apiKeyId": "key-1"}  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         assert sent["lambdaCrossCall"] == {"userName": USER, "mfaEnabled": False}
         assert "body" not in sent
         assert sm.put_secret_value.call_args.kwargs == {
@@ -877,7 +877,7 @@ class TestWriteReissuedSecret:
     """The second half of a re-issue: the key the row now names goes into the session secret. An existing
     container keeps its resource policy and binding; one the row had none of is created unbound."""
 
-    MINTED = {"apiKeyId": "key-2", "apiKey": RAW_KEY, "expiresAt": "2026-09-28T20:00:00Z"}
+    MINTED = {"apiKeyId": "key-2", "apiKey": RAW_KEY, "expiresAt": "2026-09-28T20:00:00Z"}  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
     @staticmethod
     def _patched(sm, **more):
@@ -970,14 +970,14 @@ class TestBootstrapSession:
             "apiKey": RAW_KEY, "userId": USER, "baseUrl": "https://vams.example.com",
             "expiresAt": "2026-09-08T20:00:00Z"})
         assert outcome == bootstrap.BOOTSTRAP_PROVISIONED == "provisioned"
-        assert attrs == {"apiKeyId": "key-2", "secretArn": SECRET_ARN, "secretName": SECRET_NAME,
+        assert attrs == {"apiKeyId": "key-2", "secretArn": SECRET_ARN, "secretName": SECRET_NAME,  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
                          "keyExpiresAt": "2026-09-08T20:00:00Z", "secretBoundInstanceId": ""}
 
     def test_a_fresh_credential_reads_as_unbound_until_bound(self):
         with _Patched(_enabled(mint_session_key=MagicMock(return_value=dict(MINTED)),
                                create_session_secret=MagicMock(return_value=SECRET_ARN))):
             _outcome, attrs = bootstrap.bootstrap_session(
-                EVENT, _row(apiKeyId="", secretBoundInstanceId="i-0old"), mfa_enabled=False)
+                EVENT, _row(apiKeyId="", secretBoundInstanceId="i-0old"), mfa_enabled=False)  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         assert attrs["secretBoundInstanceId"] == ""
 
     def test_a_skipped_mint_is_the_skipped_outcome_and_writes_no_secret(self):
@@ -1004,7 +1004,7 @@ class TestBootstrapSession:
         # The container the rollback removed is a name the row must stop carrying.
         assert (outcome, attrs) == ("unavailable", dict(bootstrap.CLEARED_SECRET_ATTRIBUTES))
         assert attrs["secretBoundInstanceId"] == ""
-        assert revoke.call_args.args[1]["apiKeyId"] == "key-2"
+        assert revoke.call_args.args[1]["apiKeyId"] == "key-2"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         # No start reuses the container of a launch that never received a credential; only the minted key
         # is taken back, so no listing of the session keys runs ahead of a start.
         assert revoke.call_args.kwargs == {"delete_secret": True, "actor": USER, "every_key": False}
@@ -1074,7 +1074,7 @@ class TestBootstrapSession:
         session key, then overwrote and force-deleted the session's container."""
         (sent,) = _sent_by_method(client, "DELETE")
         assert sent["requestContext"]["http"] == {"method": "DELETE", "path": "/auth/api-keys/key-2"}
-        assert sent["pathParameters"] == {"apiKeyId": "key-2"}
+        assert sent["pathParameters"] == {"apiKeyId": "key-2"}  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         assert sent["lambdaCrossCall"]["userName"] == USER
         assert not _sent_by_method(client, "GET"), "the rollback listed the session keys"
         assert sm.put_secret_value.call_args.kwargs == {
@@ -1252,7 +1252,7 @@ class TestSessionKeyRecords:
             bootstrap.delete_orphan_key(EVENT, _key("k1", f"temporary-session-edh-{BOOTSTRAP_ID}"), "SYSTEM_USER")
         sent = json.loads(client.invoke.call_args.kwargs["Payload"].decode("utf-8"))
         assert sent["requestContext"]["http"] == {"method": "DELETE", "path": "/auth/api-keys/k1"}
-        assert sent["pathParameters"] == {"apiKeyId": "k1"}
+        assert sent["pathParameters"] == {"apiKeyId": "k1"}  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         assert sent["lambdaCrossCall"] == {"userName": "SYSTEM_USER", "mfaEnabled": False}
         assert audit.call_args.args[0] is EVENT
         assert audit.call_args.args[1] == "edhSessionApiKeyRevoke"
@@ -1318,7 +1318,7 @@ class TestDeleteSessionKey:
             bootstrap.delete_session_key(EVENT, "key-2", bootstrap_id=BOOTSTRAP_ID, user_id=USER, actor=USER)
         sent = json.loads(client.invoke.call_args.kwargs["Payload"].decode("utf-8"))
         assert sent["requestContext"]["http"] == {"method": "DELETE", "path": "/auth/api-keys/key-2"}
-        assert sent["pathParameters"] == {"apiKeyId": "key-2"}
+        assert sent["pathParameters"] == {"apiKeyId": "key-2"}  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         assert sent["lambdaCrossCall"] == {"userName": USER, "mfaEnabled": False}
         assert audit.call_args.args[1] == "edhSessionApiKeyRevoke"
         assert audit.call_args.args[2] == {"bootstrapId": BOOTSTRAP_ID, "apiKeyId": "key-2", "userId": USER,

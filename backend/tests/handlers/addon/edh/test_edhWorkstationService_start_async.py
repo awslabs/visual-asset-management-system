@@ -25,8 +25,8 @@ from backend.tests.handlers.addon.edh.edhServiceTestSupport import (
     response_body, state_record, workstation_path,
 )
 
-CREDENTIAL = {"apiKeyId": "key-2", "secretArn": "arn:aws:secretsmanager:us-east-1:123456789012:secret:x",
-              "secretName": "vams/edh-session/x", "keyExpiresAt": "2026-09-09T04:00:00Z",
+CREDENTIAL = {"apiKeyId": "key-2", "secretArn": "arn:aws:secretsmanager:us-east-1:123456789012:secret:x",  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
+              "secretName": "vams/edh-session/x", "keyExpiresAt": "2026-09-09T04:00:00Z",  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
               "secretBoundInstanceId": ""}
 RESERVATION = "cr-0123456789abcdef0"
 
@@ -118,7 +118,7 @@ class TestTheStartRouteHandsTheStartToTheWorker:
             MagicMock())
         assert response["statusCode"] == 202
         assert seen["activity"] == "starting"
-        assert seen["apiKeyId"] == "key-2"
+        assert seen["apiKeyId"] == "key-2"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         assert seen["startRequestedAt"]
         assert seen["state"] == "STOPPED"
 
@@ -155,7 +155,7 @@ class TestAHandOverThatFails:
         assert response["statusCode"] == 500
         fakes.revoke.assert_called_once()
         assert fakes.revoke.call_args.kwargs["every_key"] is False
-        assert fakes.revoked[0]["apiKeyId"] == "key-2"
+        assert fakes.revoked[0]["apiKeyId"] == "key-2"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         stored = fakes.stored.item
         assert stored["startRequestedAt"] is None and stored["activity"] is None
         assert stored["state"] == "STOPPED"

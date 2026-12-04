@@ -91,7 +91,7 @@ CONNECT = {
 WINDOWS_CONNECT = {**CONNECT, "osFamily": "windows"}
 
 # The shape of a generated desktop password; a placeholder, never a real credential.
-WINDOWS_PASSWORD = "winpw-" + "x" * 12
+WINDOWS_PASSWORD = "winpw-" + "x" * 12  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
 WINDOWS_DESKTOP_SIGN_IN = {
     "sessionId": "s-1",
@@ -424,7 +424,7 @@ class TestWorkstationCreate:
         with generic_command_mocks('addon.edh') as mocks:
             mocks['api_client'].create_edh_workstation.return_value = WORKSTATION
             result = cli_runner.invoke(
-                cli, self.ARGS + ['--bootstrap-id', '6F1D2C3B4A5E4F608B7C9D0E1F2A3B4C'])
+                cli, self.ARGS + ['--bootstrap-id', '6F1D2C3B4A5E4F608B7C9D0E1F2A3B4C'])  # pragma: allowlist secret - test fixture, a hash or id, not a secret
             assert result.exit_code == 0
             payload = mocks['api_client'].create_edh_workstation.call_args.args[0]
             assert payload['bootstrapId'] == '6f1d2c3b-4a5e-4f60-8b7c-9d0e1f2a3b4c'

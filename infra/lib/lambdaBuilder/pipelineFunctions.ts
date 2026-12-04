@@ -147,6 +147,8 @@ export function buildPipelineServiceV2Function(
                 "sample_lambda_pipeline/lambda_pipeline_deployment_package.zip",
             ROLE_TO_ATTACH_TO_LAMBDA_PIPELINE: newPipelineLambdaRole.roleArn,
             LAMBDA_PYTHON_VERSION: LAMBDA_PYTHON_RUNTIME.name,
+            // Named in the VAMS:stack tag of a function created for a pipeline (#1685)
+            VAMS_STACK_NAME: config.env.coreStackName,
             SUBNET_IDS: newPipelineSubnetIds,
             SECURITYGROUP_IDS: newPipelineLambdaSecurityGroup
                 ? newPipelineLambdaSecurityGroup.securityGroupId
@@ -184,7 +186,9 @@ export function buildPipelineServiceV2Function(
     fun.addToRolePolicy(
         new iam.PolicyStatement({
             effect: iam.Effect.ALLOW,
-            actions: ["lambda:CreateFunction"],
+            // TagResource: CreateFunction with Tags is refused without it. The functions VAMS creates for
+            // pipelines carry their pipeline in their tags so they can be found and cleaned up (#1685).
+            actions: ["lambda:CreateFunction", "lambda:TagResource"],
             resources: [
                 IAMArn("*" + config.name + "*").lambda,
                 IAMArn(BACKEND_GENERATED_NAME_PATTERN).lambda,

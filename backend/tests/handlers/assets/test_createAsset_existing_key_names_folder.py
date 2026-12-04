@@ -42,7 +42,6 @@ def _wire(m, base_prefix="", head_hits=True, folder_has_objects=True):
     m.check_s3_prefix_exists = MagicMock(return_value=False)
     m.create_prefix_folder = MagicMock()
     m.create_initial_version_record = MagicMock(return_value="0")
-    m.create_sns_topic_for_asset = MagicMock(return_value="arn:sns")
     m.update_asset_count = MagicMock()
     m.write_asset_history_record = MagicMock()
     m.validate_tags_exist = MagicMock(return_value=True)
@@ -69,7 +68,6 @@ def _create(m, key):
 def _assert_nothing_written(m):
     m.asset_table.put_item.assert_not_called()
     m.create_initial_version_record.assert_not_called()
-    m.create_sns_topic_for_asset.assert_not_called()
     m.create_prefix_folder.assert_not_called()
     m.sqs_client.send_message.assert_not_called()
     m.update_asset_count.assert_not_called()

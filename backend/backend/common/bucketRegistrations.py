@@ -8,7 +8,7 @@ Inside VAMS a bucket registration is identified by its `bucketId`. The deploy-ti
 and it never deletes a row, so an asset or a database that names a `bucketId` always resolves it. These
 attributes say what a row still stands for:
 
-- `retired` (True): the registration left the deployment's configuration. The row stays so the assets
+- `retired` (True), reported as `disconnected`: the registration left the deployment's configuration. The row stays so the assets
   and databases that name its `bucketId` still resolve, but it answers no lookup by bucket name and
   prefix, is never the default bucket and is not offered for a new database. The custom resource sets
   `isDefault` False on it too. A registration that returns to the configuration is matched on its
@@ -38,6 +38,7 @@ The helpers are pure: callers read the rows (bucketNameGSI, a scan, a get by `bu
 from typing import Any, Dict, Iterable, List, Optional
 
 from common.assetLocations import normalize_base_prefix
+from models.common import BucketNotConnectedError
 from common.s3PathPatterns import RESERVED_S3_PREFIX_FOLDERS
 # The layout of a registration's new assets (`assetLayout`, written by the custom resource; missing on a row
 # from an earlier version, which is `{assetId}`). Defined beside the key composition that follows it.
@@ -59,7 +60,10 @@ SOURCE_STATIC = "static"
 SOURCE_RUNTIME = "runtime"
 
 STATE_ACTIVE = "active"
-STATE_RETIRED = "retired"
+# A registration that left the configuration. It is stored as `retired: true` (see REGISTRATION_RETIRED_FIELD)
+# and the API reports it as `disconnected`; `STATE_RETIRED` is kept as an alias for existing imports.
+STATE_DISCONNECTED = "disconnected"
+STATE_RETIRED = STATE_DISCONNECTED
 STATE_PENDING = "pending"
 STATE_DISABLED = "disabled"
 _RUNTIME_STATES = (STATE_PENDING, STATE_ACTIVE, STATE_DISABLED)
@@ -88,6 +92,32 @@ def database_id_reserved_on(registration: Optional[Dict[str, Any]], database_id:
     return names_database(registration) and str(database_id or "").strip().lower() in RESERVED_S3_PREFIX_FOLDERS
 
 
+# The one answer (409) an asset, file or workflow action gives when the registration its asset sits on is not
+# connected (disconnected, or a run-time registration that is pending or disabled). Raised by `require_connected`
+# after authorization.
+BUCKET_NOT_CONNECTED_MESSAGE = (
+    "The storage bucket of this asset is not connected to this deployment. An administrator can reconnect it; "
+    "see 'Disconnected bucket registrations' in the external bucket guide."
+)
+
+
+def require_connected(row: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Return the registration row when it is active; raise `BucketNotConnectedError` (409) when it is
+    disconnected or a run-time row that is not active. A missing row (None or empty) is returned as given:
+    the caller keeps its own 'bucket details not found' answer. Call it after authorization."""
+    if row and registration_state(row) != STATE_ACTIVE:
+        raise BucketNotConnectedError(BUCKET_NOT_CONNECTED_MESSAGE)
+    return row
+
+
+def bucket_status(row: Optional[Dict[str, Any]]) -> str:
+    """The `bucketStatus` an asset or database answer carries: `active`, or `disconnected` for any registration
+    that is not active. A missing row reads as `active` (the answer stays as it was for old data)."""
+    if row and registration_state(row) != STATE_ACTIVE:
+        return STATE_DISCONNECTED
+    return STATE_ACTIVE
+
+
 def is_retired(row: Optional[Dict[str, Any]]) -> bool:
     """Whether the registration left the configuration."""
     return (row or {}).get(REGISTRATION_RETIRED_FIELD) is True
@@ -99,7 +129,7 @@ def registration_source(row: Optional[Dict[str, Any]]) -> str:
 
 
 def registration_state(row: Optional[Dict[str, Any]]) -> str:
-    """The state of a registration: `retired` when it left the configuration; for a runtime row its
+    """The state of a registration: `disconnected` (stored as `retired`) when it left the configuration; for a runtime row its
     stored `status` (`pending`, `active`, `disabled`), and `pending` when that is missing or unknown, so a
     runtime row is never active by default; `active` otherwise."""
     row = row or {}
