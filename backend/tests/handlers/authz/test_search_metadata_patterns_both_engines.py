@@ -56,7 +56,7 @@ def _simple_value(module, value, index_type):
     builder = module.SimpleSearchQueryBuilder(module.DatabaseAccessManager())
     request = module.SimpleSearchRequestModel(metadataValue=value)
     must = builder._build_simple_query_clause(request, ["db1"], index_type)["bool"]["must"]
-    (clause,) = [c for c in must if "query_string" in c and "fields" in c["query_string"]]
+    (clause,) = must
     return clause
 
 
@@ -185,5 +185,8 @@ class TestTheFieldsNamedAreTheSameOnBothEngines:
             "MD_._valueAndPath:MD_.TrainSet\\=*Beta"
         assert _metadata(search_module, "TrainSet:Train*", "both", "asset")["query_string"]["query"] == \
             "MD_.TrainSet:Train*"
-        general = _general(search_module, "maintenance", "file")["bool"]["should"][0]["query_string"]["fields"]
-        assert general[-2:] == ["MD_._value", "AB_._value"]
+        general = _general(search_module, "maintenance", "file")["bool"]["should"]
+        # The keyword search names the `._value` subfields in case-insensitive wildcard clauses (#1302)
+        flat = [next(iter(c["wildcard"])) for c in general if "wildcard" in c and next(iter(c["wildcard"])).endswith("._value")]
+        assert flat == ["MD_._value", "AB_._value"]
+        assert all(not f.endswith("._value") for f in general[0]["query_string"]["fields"])

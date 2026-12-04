@@ -290,9 +290,33 @@ def clause_matches(clause, document, engine):
         if should:
             return sum(clause_matches(c, document, engine) for c in should) >= body.get("minimum_should_match", 1)
         return True
+    if "wildcard" in clause or "regexp" in clause:
+        return keyword_clause_matches(clause, document)
     body = clause["query_string"]
     assert body.get("default_operator", "OR") == "OR"
     return matches(body["query"], document, engine, body.get("fields"))
+
+
+def keyword_clause_matches(clause, document):
+    """A ``wildcard`` (``case_insensitive``) or ``regexp`` query on a keyword-typed field: a ``<field>.keyword``
+    subfield (the field's exact values) or a flat_object ``<root>._value`` (each leaf value; a wildcard or
+    regexp query is not rewritten there, the same on both engines). The query matches the WHOLE value; the
+    ``wildcard`` form without ``case_insensitive`` is case-sensitive, as OpenSearch reads it. Any other
+    field raises: those clauses are for keyword-typed fields only."""
+    kind_name = "wildcard" if "wildcard" in clause else "regexp"
+    (field, spec), = clause[kind_name].items()
+    if field.endswith(".keyword"):
+        raw = document.get(field[: -len(".keyword")])
+        values = [str(v) for v in (raw if isinstance(raw, list) else [raw]) if v is not None]
+    else:
+        assert field.endswith("._value") and field.split(".")[0] in FLAT_OBJECT_ROOTS, field
+        values = _flat_object_terms(document, field, "wildcard") or []
+    if kind_name == "wildcard":
+        insensitive = bool(spec.get("case_insensitive"))
+        pattern = _pattern(spec["value"], lower=insensitive)
+        return any(pattern.fullmatch(v.lower() if insensitive else v) for v in values)
+    # Lucene regexp: the subset the builders emit (`.*`, `[xX]` classes, backslash escapes, literals)
+    return any(re.compile(spec["value"], re.S).fullmatch(v) for v in values)
 
 
 def unscoped_terms(text):

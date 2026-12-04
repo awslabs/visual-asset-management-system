@@ -41,7 +41,7 @@ def _simple_value(module, value, index_type):
     builder = module.SimpleSearchQueryBuilder(module.DatabaseAccessManager())
     request = module.SimpleSearchRequestModel(metadataValue=value)
     must = builder._build_simple_query_clause(request, ["db1"], index_type)["bool"]["must"]
-    (clause,) = [c for c in must if "query_string" in c and "fields" in c["query_string"]]
+    (clause,) = must
     return clause
 
 
@@ -143,7 +143,8 @@ class TestFieldNames:
             assert clause["query_string"]["fields"] == ["MD_", "AB_"]
 
     def test_wildcard_terms_name_the_value_subfields_on_both_engines(self, search_module, engine):
-        for clause in (_metadata(search_module, "*325", "both", "file"),
-                       _metadata(search_module, "SBXC", "value", "file"),
+        assert _metadata(search_module, "*325", "both", "file")["query_string"]["fields"] == ["MD_._value", "AB_._value"]
+        # A contains search is a case-insensitive wildcard clause per `._value` subfield (#1302)
+        for clause in (_metadata(search_module, "SBXC", "value", "file"),
                        _simple_value(search_module, "SBXC", "file")):
-            assert clause["query_string"]["fields"] == ["MD_._value", "AB_._value"]
+            assert [next(iter(c["wildcard"])) for c in clause["bool"]["should"]] == ["MD_._value", "AB_._value"]

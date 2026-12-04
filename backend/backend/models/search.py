@@ -8,6 +8,7 @@ from typing import Dict, List, Optional, Literal, Union, Any
 from pydantic import Field
 from aws_lambda_powertools.utilities.parser import BaseModel, root_validator, validator
 from common.validators import validate
+from common.searchTerms import count_search_terms, validate_term_count
 from models.metadata import _validate_geojson_value, _validate_lon_lat
 from customLogging.logger import safeLogger
 
@@ -204,6 +205,13 @@ class SimpleSearchRequestModel(BaseModel, extra='ignore'):
     from_: Optional[int] = Field(None, alias="from", ge=0, le=10000, description="Starting offset")
     size: Optional[int] = Field(None, ge=1, le=2000, description="Number of results to return")
     
+    @validator('query')
+    def validate_query_terms(cls, v):
+        """A keyword search text holds at most MAX_SEARCH_TERMS distinct terms (400 beyond it)"""
+        if v:
+            validate_term_count(count_search_terms(v))
+        return v
+
     @root_validator
     def validate_simple_search_request(cls, values):
         """Validate simple search request parameters"""
@@ -353,6 +361,13 @@ class SearchRequestModel(BaseModel, extra='ignore'):
     from_: Optional[int] = Field(None, alias="from", ge=0, le=10000)
     size: Optional[int] = Field(None, ge=1, le=2000)
     
+    @validator('query')
+    def validate_query_terms(cls, v):
+        """A keyword search text holds at most MAX_SEARCH_TERMS distinct terms (400 beyond it)"""
+        if v:
+            validate_term_count(count_search_terms(v))
+        return v
+
     @root_validator
     def validate_search_request(cls, values):
         """Validate search request parameters"""

@@ -148,17 +148,16 @@ class TestMetadataSearchModes:
         clause = _query_builder(search_module)._build_metadata_search_query("x OR y", "value", "asset")
         should = clause["bool"]["should"]
         assert clause["bool"]["minimum_should_match"] == 1
-        assert [entry["query_string"]["query"] for entry in should] == ["*x*", "*y*"]
-        # The fields each engine answers a wildcard value search on (#1285; field names per engine in
-        # tests/handlers/authz/test_search_metadata_exact_and_prefix_values.py)
+        # A contains search is a case-insensitive wildcard clause per `._value` subfield (#1302)
         values = search_module.FieldClassifier.flat_object_value_fields("asset", wildcard=True)
-        assert all(entry["query_string"]["fields"] == values for entry in should)
+        for entry, word in zip(should, ("*x*", "*y*")):
+            assert entry == {"wildcard": {values[0]: {"value": word, "case_insensitive": True}}}
+        assert len(should) == 2
 
     def test_value_mode_term_with_colon_is_a_value(self, search_module):
         clause = _query_builder(search_module)._build_metadata_search_query("12:30", "value", "asset")
-        assert clause["query_string"]["fields"] == search_module.FieldClassifier.flat_object_value_fields(
-            "asset", wildcard=True)
-        assert clause["query_string"]["query"] == "*12\\:30*"
+        values = search_module.FieldClassifier.flat_object_value_fields("asset", wildcard=True)
+        assert clause == {"wildcard": {values[0]: {"value": "*12:30*", "case_insensitive": True}}}
 
     def test_both_mode_still_parses_field_value_pairs(self, search_module):
         clause = _query_builder(search_module)._build_metadata_search_query(

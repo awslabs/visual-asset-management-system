@@ -24,6 +24,9 @@ from common.deployTimeValues import DeployTimeKeys, resolve_together
 from common.databaseAccess import DatabaseAccessManager  # noqa: F401 -- the search routes' pre-filter, also addressed as handlers.osSemanticSearch.search.DatabaseAccessManager
 from common.apiRoutes import API_SEARCH, API_SEARCH_SIMPLE
 from common.validators import validate
+from common.searchTerms import (
+    MAX_SEARCH_TERMS, TOO_MANY_TERMS_MESSAGE, distinct_words, keyword_contains_clauses, parse_search_terms,
+)
 from common.dynamodb import validate_pagination_info, batch_get_items
 from common.searchAuthzFilter import (
     ASSET_INDEX, FILE_INDEX, MATCH_ALL, MATCH_NONE, SearchAuthzFilter, build_asset_search_authz_filters,
@@ -600,25 +603,6 @@ class FieldClassifier:
             escaped = escaped.replace(char, f'\\{char}')
         return escaped
 
-    @staticmethod
-    def any_word_anywhere_query(query: str) -> str:
-        """query_string text for a keyword search: a value matches when it contains any of the query's
-        whitespace-separated words anywhere inside it (#1273).
-
-        Each word is escaped, so `*`, `?` and the other query_string operators stay literal (the words
-        AND, OR and NOT too, once wrapped), and wrapped in `*...*`. The words are joined by spaces, which
-        query_string, with default_operator OR, reads as alternatives. Wrapping the whole text instead
-        (`*maintenance log*`) left query_string to split it at the space into `*maintenance` and `log*`:
-        a value ending in the first word or starting with the last. A keyword-typed value (the metadata
-        and attribute values, every `.keyword` subfield) holds a whole sentence as one term, so a phrase
-        found no record by its metadata while each of its words alone did. A query with no word is `*`,
-        any value, as the wrapped blank text was.
-        """
-        words = list(dict.fromkeys(query.split()))
-        if not words:
-            return "*"
-        return " ".join(f"*{FieldClassifier.escape_opensearch_query_string(word)}*" for word in words)
-
     # query_string reads these words as operators wherever they stand; the escaping cannot make a word
     # literal, so such a word is quoted
     OPERATOR_WORDS = ("AND", "OR", "NOT")
@@ -646,15 +630,64 @@ class FieldClassifier:
         return f"{field_name}:({' AND '.join(words)})"
 
     @staticmethod
-    def every_word_anywhere_in_values_query(value: str) -> str:
-        """query_string text for a contains search of the metadata or attribute values (no wildcards of
-        the caller's): ``*w1* AND *w2* ...``, a record whose values contain every word, each anywhere
-        inside a value. The `_value` subfield collects all of a record's values, so the words may sit in
-        different keys. One word stays ``*w*``; a blank value is ``*``, any value, as before."""
-        words = list(dict.fromkeys(value.split()))
+    def keyword_search_clause(query: str, searchable_fields: List[str]) -> Dict[str, Any]:
+        """The bool clause for a keyword search text over ``searchable_fields``: a record matches when any
+        term of the text (``parse_search_terms``) is found in any field, ignoring case (#1302, #1309).
+
+        * An analyzed text field (lower-cased on both sides) takes one query_string: each word as ``*w*``
+          and each quoted phrase as a phrase query, all escaped, so the query syntax stays literal.
+        * A keyword-typed field (every `.keyword` subfield and the flat_object `<root>._value` fields)
+          holds a whole value as one case-sensitive term, so each term, a phrase with its spaces included,
+          gets a case-insensitive "contains" clause per field (``common.searchTerms.keyword_contains_clause``).
+        """
+        flat_value_fields = [f for f in searchable_fields if f.endswith("._value")]
+        text_fields = [f for f in searchable_fields if f not in flat_value_fields]
+        keyword_fields = [f"{f}.keyword" for f in text_fields if f.startswith(("str_", "list_"))] + flat_value_fields
+
+        terms = parse_search_terms(query)
+        if not terms:
+            # A blank text matched any value, as the wrapped blank text did
+            return {"query_string": {"query": "*", "fields": text_fields, "default_operator": "OR",
+                                     "analyze_wildcard": True, "lenient": True}}
+
+        text_terms = []
+        for text, is_phrase in terms:
+            if is_phrase:
+                text_terms.append(FieldClassifier.exact_phrase(text))
+            else:
+                text_terms.append(f"*{FieldClassifier.escape_opensearch_query_string(text)}*")
+
+        should_clauses: List[Dict[str, Any]] = [{
+            "query_string": {
+                "query": " ".join(text_terms),
+                "fields": text_fields,
+                "default_operator": "OR",
+                "analyze_wildcard": True,
+                "lenient": True,
+            }
+        }]
+        for text, _is_phrase in terms:
+            should_clauses.extend(keyword_contains_clauses(keyword_fields, text))
+        return {"bool": {"should": should_clauses, "minimum_should_match": 1}}
+
+    @staticmethod
+    def every_word_anywhere_in_values_clause(value: str, fields: List[str]) -> Dict[str, Any]:
+        """Clause for a contains search of the metadata or attribute values (no wildcards of the caller's):
+        a record whose values contain every word of ``value``, each anywhere inside a value and ignoring
+        case (#1302). The `_value` fields collect all of a record's values, so the words may sit in
+        different keys. A blank value is any value, as before. Raises VAMSGeneralErrorResponse (400)
+        above MAX_SEARCH_TERMS distinct words."""
+        words = distinct_words(value)
+        if len(words) > MAX_SEARCH_TERMS:
+            raise VAMSGeneralErrorResponse(TOO_MANY_TERMS_MESSAGE)
         if not words:
-            return "*"
-        return " AND ".join(f"*{FieldClassifier.escape_opensearch_query_string(word)}*" for word in words)
+            return {"query_string": {"query": "*", "fields": fields, "default_operator": "OR",
+                                     "analyze_wildcard": True, "lenient": True}}
+        per_word = []
+        for word in words:
+            clauses = keyword_contains_clauses(fields, word)
+            per_word.append(clauses[0] if len(clauses) == 1 else {"bool": {"should": clauses, "minimum_should_match": 1}})
+        return per_word[0] if len(per_word) == 1 else {"bool": {"must": per_word}}
 
     @staticmethod
     def whole_value_pattern(value: str) -> str:
@@ -1245,6 +1278,8 @@ class SimpleSearchQueryBuilder:
             }
             
             return query
+        except VAMSGeneralErrorResponse:
+            raise
         except Exception as e:
             logger.exception(f"Error building simple {index_type} query: {e}")
             raise VAMSGeneralErrorResponse(f"Error building simple {index_type} search query")
@@ -1281,45 +1316,8 @@ class SimpleSearchQueryBuilder:
         # General keyword search with hyphen support (ALWAYS uses wildcards for discovery):
         # any word of the query, anywhere inside a value
         if request.query:
-            words_query = self.field_classifier.any_word_anywhere_query(request.query)
             searchable_fields = self._get_simple_searchable_fields(index_type)
-            
-            # Build dual-field search for hyphen support
-            query_should_clauses = []
-            
-            # 1. Search analyzed text fields
-            query_should_clauses.append({
-                "query_string": {
-                    "query": words_query,
-                    "fields": searchable_fields,
-                    "default_operator": "OR",
-                    "analyze_wildcard": True,
-                    "lenient": True
-                }
-            })
-            
-            # 2. Search keyword fields for exact hyphenated matches
-            keyword_fields = [f"{field}.keyword" for field in searchable_fields 
-                             if field.startswith(("str_", "list_")) and not field.endswith(".keyword")]
-            
-            if keyword_fields:
-                query_should_clauses.append({
-                    "query_string": {
-                        "query": words_query,
-                        "fields": keyword_fields,
-                        "default_operator": "OR",
-                        "analyze_wildcard": True,
-                        "lenient": True
-                    }
-                })
-            
-            # Add combined query to search_queries
-            search_queries.append({
-                "bool": {
-                    "should": query_should_clauses,
-                    "minimum_should_match": 1
-                }
-            })
+            search_queries.append(self.field_classifier.keyword_search_clause(request.query, searchable_fields))
         
         # Asset-specific searches
         # These use exact matching unless user provides wildcards
@@ -1439,16 +1437,11 @@ class SimpleSearchQueryBuilder:
                 })
             else:
                 # Contains search across all metadata/attribute values: every word, each anywhere
-                search_queries.append({
-                    "query_string": {
-                        "query": self.field_classifier.every_word_anywhere_in_values_query(request.metadataValue),
-                        # *word* terms are wildcards
-                        "fields": self.field_classifier.flat_object_value_fields(index_type, wildcard=True),
-                        "default_operator": "OR",
-                        "analyze_wildcard": True,
-                        "lenient": True
-                    }
-                })
+                # (ignoring case, #1302)
+                search_queries.append(self.field_classifier.every_word_anywhere_in_values_clause(
+                    request.metadataValue,
+                    self.field_classifier.flat_object_value_fields(index_type, wildcard=True),
+                ))
         
         # Combine search queries with proper logic
         # Specific field queries should be required (must match), not optional
@@ -1737,47 +1730,9 @@ class DualIndexQueryBuilder:
         # Get searchable fields based on index type and metadata inclusion
         searchable_fields = self._get_searchable_fields(include_metadata, index_type)
         
-        # Use query_string for better special character handling: any word of the query, anywhere
-        # inside a value (FieldClassifier.any_word_anywhere_query)
-        words_query = self.field_classifier.any_word_anywhere_query(query)
-        
-        # Build dual-field search: text fields + keyword fields for hyphen support
-        should_clauses = []
-        
-        # 1. Search analyzed text fields (for partial matches and tokenized terms)
-        should_clauses.append({
-            "query_string": {
-                "query": words_query,
-                "fields": searchable_fields,
-                "default_operator": "OR",
-                "analyze_wildcard": True,
-                "lenient": True
-            }
-        })
-        
-        # 2. Search keyword fields (for exact hyphenated matches)
-        # Only add keyword variants for string and list fields that support .keyword subfield
-        keyword_fields = [f"{field}.keyword" for field in searchable_fields 
-                         if field.startswith(("str_", "list_")) and not field.endswith(".keyword")]
-        
-        if keyword_fields:
-            should_clauses.append({
-                "query_string": {
-                    "query": words_query,
-                    "fields": keyword_fields,
-                    "default_operator": "OR",
-                    "analyze_wildcard": True,
-                    "lenient": True
-                }
-            })
-        
-        # Return bool query with should clauses (OR logic)
-        return {
-            "bool": {
-                "should": should_clauses,
-                "minimum_should_match": 1
-            }
-        }
+        # Any term of the query (a word, or a quoted phrase), anywhere inside a value, ignoring case
+        # (FieldClassifier.keyword_search_clause)
+        return self.field_classifier.keyword_search_clause(query, searchable_fields)
     
     def _build_metadata_search_query(self, metadata_query: str, search_mode: str, index_type: str = "asset") -> Dict[str, Any]:
         """Build dedicated metadata search query with backward compatibility for flat objects
@@ -1927,14 +1882,16 @@ class DualIndexQueryBuilder:
         
         elif search_mode == "value":
             # Search only metadata field values across all values in flat objects
-            if has_wildcards:
-                # The caller's pattern, matched against each whole value (#1282)
-                query_str = self.field_classifier.whole_value_pattern(term)
-                wildcard = not self.field_classifier.is_prefix_pattern(term)
-            else:
-                # For value-only search, use wildcards to find partial matches: every word (#1282)
-                query_str = self.field_classifier.every_word_anywhere_in_values_query(term)
-                wildcard = True
+            if not has_wildcards:
+                # For value-only search, find partial matches: every word, anywhere, ignoring case
+                # (#1282, #1302)
+                return self.field_classifier.every_word_anywhere_in_values_clause(
+                    term, self.field_classifier.flat_object_value_fields(index_type, wildcard=True)
+                )
+
+            # The caller's pattern, matched against each whole value (#1282)
+            query_str = self.field_classifier.whole_value_pattern(term)
+            wildcard = not self.field_classifier.is_prefix_pattern(term)
             
             # Search across all values in flat objects; the fields depend on the query kind (#1285)
             fields = self.field_classifier.flat_object_value_fields(index_type, wildcard=wildcard)

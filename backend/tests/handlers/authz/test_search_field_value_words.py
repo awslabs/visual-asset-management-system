@@ -125,8 +125,7 @@ class TestSimpleSearchFieldFilters:
 @pytest.mark.unit
 class TestSimpleSearchMetadataValue:
     def _clause(self, module, value, index_type="file"):
-        (clause,) = [c for c in _simple_clauses(module, index_type, metadataValue=value)
-                     if "query_string" in c and "fields" in c["query_string"]]
+        (clause,) = _simple_clauses(module, index_type, metadataValue=value)
         return clause
 
     def test_a_contains_search_needs_every_word(self, search_module):
@@ -139,7 +138,8 @@ class TestSimpleSearchMetadataValue:
         assert self._clause(search_module, "Line 3*", "asset")["query_string"]["query"] == "Line\\ 3*"
 
     def test_one_word_is_unchanged(self, search_module):
-        assert self._clause(search_module, "night")["query_string"]["query"] == "*night*"
+        assert self._clause(search_module, "night")["bool"]["should"][0] == {
+            "wildcard": {"MD_._value": {"value": "*night*", "case_insensitive": True}}}
         assert self._clause(search_module, "Train*")["query_string"]["query"] == "Train*"
 
 
@@ -175,4 +175,8 @@ class TestTheGeneralQueryStillMatchesAnyWord:
     def test_any_word(self, search_module):
         builder = search_module.DualIndexQueryBuilder(search_module.DatabaseAccessManager())
         general = builder._build_general_search_query("zzz gearbox", True, "asset")
-        assert [c["query_string"]["query"] for c in general["bool"]["should"]] == ["*zzz* *gearbox*"] * 2
+        # the analyzed text fields take one query_string; the keyword-typed fields one wildcard per word
+        assert general["bool"]["should"][0]["query_string"]["query"] == "*zzz* *gearbox*"
+        values = [c["wildcard"]["str_assetname.keyword"]["value"] for c in general["bool"]["should"]
+                  if "wildcard" in c and "str_assetname.keyword" in c["wildcard"]]
+        assert values == ["*zzz*", "*gearbox*"]

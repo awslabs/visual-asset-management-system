@@ -1,0 +1,138 @@
+# Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""Terms of a keyword search text, and the case-insensitive "contains" clauses built from them.
+
+Used by the request models (the term cap, answered 400 before any query is built) and by the search
+handler's query builders (``handlers/osSemanticSearch/search.py``).
+
+A keyword search text is read as terms combined by OR (the any-word rule, #1273):
+
+* a span wrapped in exactly one pair of double quotes, opened at the start of the text or after
+  whitespace and closed before whitespace or the end, is a phrase (#1309);
+* every other whitespace-separated token is a word. An unbalanced quote, empty quotes and a quote inside
+  a word stay literal characters, the rule #1299 applies to metadata values.
+
+The `.keyword` subfields and the flat_object `._value` fields hold whole values as case-sensitive keyword
+terms, so a "contains" test on them needs a case-insensitive clause (#1302). There are two forms, and
+``KEYWORD_CASE_FORM`` is the one place that picks which the query builders send:
+
+* ``wildcard``: ``{"wildcard": {field: {"value": "*term*", "case_insensitive": true}}}``;
+* ``regexp``: the same match as a ``regexp`` query with a character class per letter
+  (``.*[nN][oO][tT][eE].*``), for an engine on which the wildcard form is refused or ignored on one of
+  those field types.
+
+Neither form needs a mapping change or a reindex.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Dict, Iterable, List, Tuple
+
+# Distinct terms one search text may hold. Each term expands to a clause per searched field, and
+# OpenSearch refuses a query above its max_clause_count (1,024 by default).
+MAX_SEARCH_TERMS = 64
+
+TOO_MANY_TERMS_MESSAGE = (
+    f"The search text has more than {MAX_SEARCH_TERMS} distinct words; shorten it."
+)
+
+KEYWORD_CASE_WILDCARD = "wildcard"
+KEYWORD_CASE_REGEXP = "regexp"
+
+# The form the query builders send. Change this line to switch every keyword-typed clause.
+KEYWORD_CASE_FORM = KEYWORD_CASE_WILDCARD
+
+# (text, is_phrase)
+SearchTerm = Tuple[str, bool]
+
+
+def parse_search_terms(text: str) -> List[SearchTerm]:
+    """The distinct terms of ``text``, in order of first appearance, in one linear pass."""
+    terms: List[SearchTerm] = []
+    seen = set()
+
+    def add(term: str, is_phrase: bool) -> None:
+        key = (term, is_phrase)
+        if key not in seen:
+            seen.add(key)
+            terms.append(key)
+
+    length = len(text)
+    index = 0
+    while index < length:
+        if text[index].isspace():
+            index += 1
+            continue
+        if text[index] == '"':
+            closing = text.find('"', index + 1)
+            if closing != -1 and (closing + 1 == length or text[closing + 1].isspace()):
+                inner = " ".join(text[index + 1:closing].split())
+                if inner:
+                    add(inner, True)
+                    index = closing + 1
+                    continue
+        end = index
+        while end < length and not text[end].isspace():
+            end += 1
+        add(text[index:end], False)
+        index = end
+    return terms
+
+
+def count_search_terms(text: str) -> int:
+    """Number of distinct terms in ``text``."""
+    return len(parse_search_terms(text))
+
+
+def distinct_words(text: str) -> List[str]:
+    """The distinct whitespace-separated words of ``text`` (quotes are not read)."""
+    return list(dict.fromkeys(text.split()))
+
+
+def validate_term_count(count: int) -> None:
+    """Raise ValueError (a 400 through the request models) when ``count`` exceeds the cap."""
+    if count > MAX_SEARCH_TERMS:
+        raise ValueError(TOO_MANY_TERMS_MESSAGE)
+
+
+# --- keyword-typed clauses ------------------------------------------------------------------------
+
+def escape_wildcard(term: str) -> str:
+    """``term`` for a ``wildcard`` query value: `\\`, `*` and `?` stay literal."""
+    return re.sub(r'([\\*?])', r'\\\1', term)
+
+
+# Characters a Lucene regexp query reads as operators
+_REGEXP_SPECIAL = set('.?+*|{}[]()"\\#@&<>~')
+
+
+def regexp_contains(term: str) -> str:
+    """``term`` as a Lucene regexp that matches any value containing it, ignoring case: each letter is a
+    ``[xX]`` class and each operator character is escaped."""
+    parts = [".*"]
+    for char in term:
+        if char in _REGEXP_SPECIAL:
+            parts.append("\\" + char)
+            continue
+        lower, upper = char.lower(), char.upper()
+        if len(lower) == 1 and len(upper) == 1 and lower != upper:
+            parts.append(f"[{lower}{upper}]")
+        else:
+            parts.append(char)
+    parts.append(".*")
+    return "".join(parts)
+
+
+def keyword_contains_clause(field: str, term: str, form: str = None) -> Dict[str, Any]:
+    """One clause: ``field`` (a keyword-typed field) holds a value containing ``term``, ignoring case."""
+    form = form or KEYWORD_CASE_FORM
+    if form == KEYWORD_CASE_REGEXP:
+        return {"regexp": {field: {"value": regexp_contains(term)}}}
+    return {"wildcard": {field: {"value": f"*{escape_wildcard(term)}*", "case_insensitive": True}}}
+
+
+def keyword_contains_clauses(fields: Iterable[str], term: str, form: str = None) -> List[Dict[str, Any]]:
+    """``keyword_contains_clause`` for each of ``fields``."""
+    return [keyword_contains_clause(field, term, form) for field in fields]

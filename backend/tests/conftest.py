@@ -335,6 +335,16 @@ _saf_module = _s3mk_importlib_util.module_from_spec(_saf_spec)
 _saf_spec.loader.exec_module(_saf_module)
 sys.modules['common.searchAuthzFilter'] = _saf_module
 sys.modules['common'].searchAuthzFilter = _saf_module
+# searchTerms parses a keyword search text and builds the case-insensitive keyword clauses (pure `re`
+# and dicts), so load the REAL module here too; the search handler and models.search import it.
+_st_spec = _s3mk_importlib_util.spec_from_file_location(
+    'common.searchTerms',
+    os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', 'searchTerms.py')
+)
+_st_module = _s3mk_importlib_util.module_from_spec(_st_spec)
+_st_spec.loader.exec_module(_st_module)
+sys.modules['common.searchTerms'] = _st_module
+sys.modules['common'].searchTerms = _st_module
 # `query_all_items` is the shared read-to-exhaustion helper (backend/CLAUDE.md Rule 14). Bind the
 # REAL one onto the MagicMock module, for the same reason `get_asset_object_from_id` is bound above:
 # a handler does `from common.dynamodb import query_all_items` at import time, so it captures
