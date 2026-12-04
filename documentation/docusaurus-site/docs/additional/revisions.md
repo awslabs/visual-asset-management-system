@@ -776,6 +776,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Bulk download of long keys answers a clear refusal** — A bulk download request whose presigned-URL response would be over 6 MiB less 64 KiB, which many long non-ASCII file keys can reach inside the 1,500-key limit, is refused with `400` "Download request too large; split the keys across several requests", instead of failing on the 6 MB Lambda response limit with no reason. (issue #2056)
 -   **Reindex waits follow the queue** — A file waiting for a reindex slot looks again after at most 3 seconds per file in the launch queue (at least 30 seconds), so the last files of a vector backfill start soon after a slot frees instead of up to 15 minutes later. (issue #2201)
 -   **Permanent delete of an asset stored at `/`** — A permanent delete of an asset whose stored location key holds only slashes deletes nothing in the auxiliary bucket, instead of the previews, thumbnails and pipeline outputs of every asset in the database. (issue #2304)
+-   **Compliance sweep and deleted databases** — A compliance sweep registers no asset under a deleted database (`<databaseId>#deleted`), whose history stays read only, instead of adding a pending record there that no evaluation resolves. (issue #2311)
 
 **Documentation:**
 
