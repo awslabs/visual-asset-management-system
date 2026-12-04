@@ -223,6 +223,13 @@ export default function ViewAsset() {
                     setApiError(`Failed to load ${Synonyms.asset} data. ${item}`);
                     setShowApiError(true);
                     setApiErrorType("error");
+                } else if (typeof status === "number" && status >= 500) {
+                    // A server-side failure says to try again; the body is not what is wrong.
+                    setApiError(
+                        `The service had a problem loading this ${Synonyms.asset}. Try again in a moment.`
+                    );
+                    setShowApiError(true);
+                    setApiErrorType("error");
                 } else {
                     // Handle other API failure cases
                     setApiError(
