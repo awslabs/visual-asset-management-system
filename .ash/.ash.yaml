@@ -1855,8 +1855,8 @@ global_settings:
           reason: field name, credential field names in developer guidance
         - rule_id: SECRET-SECRET-KEYWORD
           path: backend/CLAUDE.md
-          line_start: 1452
-          line_end: 1452
+          line_start: 1454
+          line_end: 1454
           reason: field name, credential field names in developer guidance
         - rule_id: SECRET-SECRET-KEYWORD
           path: documentation/docusaurus-site/docs/developer/audit-logging.md
