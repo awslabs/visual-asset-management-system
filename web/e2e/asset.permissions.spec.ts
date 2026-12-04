@@ -112,25 +112,49 @@ test.describe("File metadata is read-only without a write route (#1886)", () => 
     });
 });
 
+/** Most files of each asset to look at, and most version lookups in all, so the search stays bounded. */
+const MAX_FILES_PER_ASSET = 25;
+const MAX_VERSION_LOOKUPS = 100;
+
 /**
- * A file with an older version, so its version table offers Revert To on a row; found among the first
- * assets with files, or null when none of them has one.
+ * A file with an older version, so its version table offers Revert To on a row; searched among every
+ * file (not only the first one) of the first assets with files, or null when none of them has one.
  */
 async function fileWithOlderVersion(page: Page): Promise<AssetFileRef | null> {
     const assets = (await findAssetsWithFiles(page, 10)) ?? [];
     const ctx = await apiContext(page);
     if (!ctx) return null;
-    for (const asset of assets) {
-        const response = await page.request.get(
-            `${ctx.base}/database/${asset.databaseId}/assets/${asset.assetId}/fileInfo?` +
-                `filePath=${encodeURIComponent(asset.key)}&includeVersions=true`,
-            { headers: { Authorization: `Bearer ${ctx.token}` } }
-        );
-        if (!response.ok()) continue;
+    const headers = { Authorization: `Bearer ${ctx.token}` };
+    const asJson = async (path: string) => {
+        const response = await page.request.get(`${ctx.base}${path}`, { headers });
+        if (!response.ok()) return null;
         const body = await response.json().catch(() => null);
-        const versions = (body?.message ?? body)?.versions ?? [];
-        if (Array.isArray(versions) && versions.some((v: any) => v?.versionId && !v.isLatest)) {
-            return asset;
+        return body?.message ?? body ?? null;
+    };
+    let lookups = 0;
+    for (const asset of assets) {
+        const base = `/database/${asset.databaseId}/assets/${asset.assetId}`;
+        const listed = await asJson(`${base}/listFiles?basic=true`);
+        const items = listed?.Items ?? listed?.items ?? listed ?? [];
+        const keys: string[] = (Array.isArray(items) ? items : [])
+            .filter((f: any) => {
+                const relative: string = f?.relativePath ?? "";
+                return relative && !f.isFolder && !f.isArchived && !relative.endsWith("/");
+            })
+            .map((f: any) =>
+                f.relativePath.startsWith("/") ? f.relativePath : `/${f.relativePath}`
+            );
+        // The file the asset search found first, then the rest of the asset's files.
+        const ordered = [asset.key, ...keys.filter((k) => k !== asset.key)];
+        for (const key of ordered.slice(0, MAX_FILES_PER_ASSET)) {
+            if (lookups++ >= MAX_VERSION_LOOKUPS) return null;
+            const info = await asJson(
+                `${base}/fileInfo?filePath=${encodeURIComponent(key)}&includeVersions=true`
+            );
+            const versions = info?.versions ?? [];
+            if (Array.isArray(versions) && versions.some((v: any) => v?.versionId && !v.isLatest)) {
+                return { ...asset, key };
+            }
         }
     }
     return null;
