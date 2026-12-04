@@ -373,7 +373,7 @@ The REST API stage's execution logging writes to `API-Gateway-Execution-Logs_<RE
 
 The GenAI CAD STEP agent on its `agentcore` runtime leaves log groups that the stack never owned as well: Amazon Bedrock AgentCore creates `/aws/bedrock-agentcore/runtimes/<runtime id>-DEFAULT` for each runtime the deployment had, so stack deletion does not remove them. The runtime ID begins with the runtime name, `vams_cad_step_agent_<hash>`, which a redeploy with the same configuration reuses under a new runtime ID.
 
-The orchestration bus audit log group's resource policy belongs to the log group and is deleted with it, so deleting one deployment does not affect another deployment's audit logging. A deployment with a provisioned Amazon OpenSearch Service domain also has one account-level CloudWatch Logs resource policy for the domain's logs (its name contains `ESLogGroupPolicy`), which stack deletion removes. To confirm that none is left behind, list the account-level policies in the Region:
+The orchestration bus audit log group's resource policy belongs to the log group and is deleted with it, so deleting one deployment does not affect another deployment's audit logging. The log groups of a provisioned Amazon OpenSearch Service domain carry their own policies the same way. A deployment created before v2.7.0 with a provisioned domain has one account-level CloudWatch Logs resource policy for the domain's logs (its name contains `ESLogGroupPolicy`) until it is updated, and deleting that stack removes it. To confirm that none is left behind, list the account-level policies in the Region:
 
 ```bash
 aws logs describe-resource-policies --query 'resourcePolicies[].policyName' --output text
