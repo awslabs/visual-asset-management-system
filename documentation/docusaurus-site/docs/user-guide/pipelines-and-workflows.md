@@ -125,6 +125,8 @@ archived pipeline. Remove the pipeline from every workflow that uses it first.
 
 ### Updating a pipeline
 
+![Edit Pipeline on the Basic step for an editable pipeline, with its name, category, description and Enabled fields](/img/pipeline_form_20261204_v2.7.png)
+
 A system pipeline's fields are shown dimmed and locked; only **Enabled** can change. **Create Pipeline** always opens on the first step with empty defaults, also after you edited another pipeline. Each field's hint and validation message are tied to the field, so a screen reader announces them with it.
 
 Editing a pipeline updates the pipeline itself. When the edit changes a setting compiled into workflow state
