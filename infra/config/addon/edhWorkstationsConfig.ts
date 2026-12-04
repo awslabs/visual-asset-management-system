@@ -293,7 +293,7 @@ export function applyEdhWorkstationsDefaults(config: Config): void {
             sessionBootstrap: {
                 enabled: false,
                 sessionKeyTtlMinutes: 480,
-                secretNamePrefix: "vams/edh-session/",
+                secretNamePrefix: "vams/edh-session/", // pragma: allowlist secret - constant, a type name, placeholder or name prefix
                 workstationInstanceRoleArns: [],
                 launchManifest: false,
             },
@@ -364,7 +364,7 @@ export function applyEdhWorkstationsDefaults(config: Config): void {
         edhBlock.sessionBootstrap = {
             enabled: false,
             sessionKeyTtlMinutes: 480,
-            secretNamePrefix: "vams/edh-session/",
+            secretNamePrefix: "vams/edh-session/", // pragma: allowlist secret - secret-name prefix, not a secret
             workstationInstanceRoleArns: [],
             launchManifest: false,
         };
@@ -374,7 +374,7 @@ export function applyEdhWorkstationsDefaults(config: Config): void {
         edhBlock.sessionBootstrap.sessionKeyTtlMinutes = 480;
     }
     if (edhBlock.sessionBootstrap.secretNamePrefix == undefined) {
-        edhBlock.sessionBootstrap.secretNamePrefix = "vams/edh-session/";
+        edhBlock.sessionBootstrap.secretNamePrefix = "vams/edh-session/"; // pragma: allowlist secret - secret-name prefix, not a secret
     }
     if (edhBlock.sessionBootstrap.workstationInstanceRoleArns == undefined) {
         edhBlock.sessionBootstrap.workstationInstanceRoleArns = [];
@@ -532,7 +532,7 @@ export function validateEdhWorkstationsConfig(config: Config): void {
 
         if (
             !edh.edhAdminApiKeySecretArn ||
-            edh.edhAdminApiKeySecretArn === "UNDEFINED" ||
+            edh.edhAdminApiKeySecretArn === "UNDEFINED" || // pragma: allowlist secret - constant, a type name, placeholder or name prefix
             edh.edhAdminApiKeySecretArn.trim() === ""
         ) {
             throw new Error(
@@ -546,7 +546,7 @@ export function validateEdhWorkstationsConfig(config: Config): void {
         );
         const edhCaBundleConfigured =
             !!edh.edhApiCaBundleSecretArn &&
-            edh.edhApiCaBundleSecretArn !== "UNDEFINED" &&
+            edh.edhApiCaBundleSecretArn !== "UNDEFINED" && // pragma: allowlist secret - constant, a placeholder check, not a value
             edh.edhApiCaBundleSecretArn.trim() !== "";
         if (edhCaBundleConfigured) {
             validateEdhSecretCompleteArn(
@@ -723,7 +723,7 @@ export function validateEdhWorkstationsConfig(config: Config): void {
         // whether or not session bootstrap is on, so it is checked whenever the add-on is enabled.
         const bootstrap = edh.sessionBootstrap;
         if (
-            typeof bootstrap.secretNamePrefix !== "string" ||
+            typeof bootstrap.secretNamePrefix !== "string" || // pragma: allowlist secret - constant, a type name, placeholder or name prefix
             !/^[A-Za-z0-9/_+=.@-]+\/$/.test(bootstrap.secretNamePrefix)
         ) {
             throw new Error(

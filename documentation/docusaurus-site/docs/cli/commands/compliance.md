@@ -186,7 +186,7 @@ vamscli compliance schema update -n cad-quality --description "Tightened toleran
 
 ## compliance schema delete
 
-Remove a schema that is not bound to any database or asset. Every version of the schema is removed.
+Remove a schema that is not bound to any database or asset. Every version of the schema is removed. A deleted database's binding does not count.
 
 ```bash
 vamscli compliance schema delete [OPTIONS]
@@ -204,7 +204,7 @@ vamscli compliance schema delete -n cad-quality --confirm --json-output
 ```
 
 :::warning[Bound schemas cannot be removed]
-The API refuses to remove a schema that a database or asset is still bound to. Run `compliance unbind` for each binding first (`compliance bindings -d <database>` shows them). The removal is not reversible and is written to the audit trail as `schema_deleted`.
+The API refuses to remove a schema that a database or asset is still bound to. Run `compliance unbind` for each binding first (`compliance bindings -d <database>` shows them). A deleted database needs no unbind: once its compliance data has moved, its binding no longer holds the schema. The removal is not reversible and is written to the audit trail as `schema_deleted`.
 :::
 
 ---

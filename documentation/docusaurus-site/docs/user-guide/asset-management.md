@@ -137,6 +137,8 @@ To create a version:
 2. Use the **Create Version** action to create a new version snapshot of the current asset state.
 3. Optionally provide a **version alias** (a human-friendly label like "v2.0-final") and a **version comment** describing the changes.
 
+**Create New Version** is greyed out, with the reason, when your role may not create versions of the asset. When the API refuses a create, the dialog says that the version was not created and why.
+
 ### Editing Version Details
 
 To update a version's alias or comment:
@@ -243,6 +245,8 @@ You can also navigate to the dedicated upload page for the asset from the asset 
 
 ### Moving and Renaming Files
 
+The file details panel's **File Operations** menu greys out **Rename File**, **Move/Copy File** and **Delete File**, with the reason, when your role may not perform that action. In the move and copy dialog, an operation your role may not perform is greyed out the same way.
+
 To move or rename a file:
 
 1. Select the file in the directory tree.
@@ -281,6 +285,8 @@ To create a new folder in the asset's file structure:
 3. Enter the folder name.
 4. The new folder appears in the directory tree.
 
+**Create Sub-Folder** is greyed out, with the reason, when your role may not create folders in the asset.
+
 ### Archiving and Unarchiving Files
 
 Archiving a file moves it to lower-cost storage while retaining it in the file listing:
@@ -295,6 +301,8 @@ To unarchive:
 2. Select the archived file.
 3. Select the **Unarchive** action.
 4. Confirm the operation.
+
+**Unarchive File** and **Unarchive Files** are greyed out, with the reason, when your role may not unarchive files. A folder's **Delete Folder** is greyed out the same way when your role may neither archive nor permanently delete files; when it may only permanently delete, its dialog offers the permanent delete.
 
 ### Permanently Deleting Files
 

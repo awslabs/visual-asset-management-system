@@ -47,10 +47,10 @@ const bundledLibraries = [
     },
 ];
 const bundledLibraryFiles = {
-    "libs/copc/index.js": "28cc52c5842bb282dc5fe00760c73af722137fab5cb9318fe86dfa074c79629f",
-    "libs/copc/laz-perf.wasm": "b0888b3b852d835131b0aee9ca88a70b4d4858417d8a3a2fa730ad55e183920f",
+    "libs/copc/index.js": "28cc52c5842bb282dc5fe00760c73af722137fab5cb9318fe86dfa074c79629f", // pragma: allowlist secret - hash or commit pin, SHA-256 of a download
+    "libs/copc/laz-perf.wasm": "b0888b3b852d835131b0aee9ca88a70b4d4858417d8a3a2fa730ad55e183920f", // pragma: allowlist secret - hash or commit pin, SHA-256 of a download
     "build/potree/workers/laz-perf.wasm":
-        "b0888b3b852d835131b0aee9ca88a70b4d4858417d8a3a2fa730ad55e183920f",
+        "b0888b3b852d835131b0aee9ca88a70b4d4858417d8a3a2fa730ad55e183920f", // pragma: allowlist secret - hash or commit pin, SHA-256 of a download
 };
 
 // Function to cleanup previous git source and build binaries

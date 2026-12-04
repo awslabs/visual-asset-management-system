@@ -769,7 +769,7 @@ describe("encryption at rest and logging", () => {
         // that dropped the `logs:` block or pointed it elsewhere leaves every assertion above green.
         const [, properties] = stateMachine();
         expect(properties.LoggingConfiguration.Level).toBe("ALL");
-        expect(properties.LoggingConfiguration.IncludeExecutionData).toBe(true);
+        expect(properties.LoggingConfiguration.IncludeExecutionData).toBe(false);
         expect(
             flatten(
                 properties.LoggingConfiguration.Destinations[0].CloudWatchLogsLogGroup.LogGroupArn

@@ -42,7 +42,7 @@ po = base.po
 GIB = 1024 ** 3
 # A real execution id: the ingestion model validates workflowExecutionId as a GUID, and the
 # ingestion batch must equal it.
-EXEC = "0123456789abcdef0123456789abcdef"
+EXEC = "0123456789abcdef0123456789abcdef"  # pragma: allowlist secret - test fixture, a hash or id, not a secret
 # The output asset's database (the ingestion model requires at least 4 characters).
 DB = "dbase-1"
 FILES_PREFIX = f"pipelines/p1/JOB/output/{EXEC}/files/"

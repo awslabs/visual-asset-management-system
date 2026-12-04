@@ -293,6 +293,12 @@ def create_workflow_definition(
 # can still push a multi-step workflow over the limit.
 MAX_STATE_MACHINE_DEFINITION_BYTES = 1024 * 1024
 
+# Workflow state machines log every state transition (level ALL) but never the state input and output.
+# Execution data would put values such as the pipeline callback token into CloudWatch Logs. Every VAMS
+# state machine follows this rule (CDK machines through infra/lib/helper/stateMachineLogging.ts); there
+# is deliberately no setting to turn it back on.
+STATE_MACHINE_LOGGING_INCLUDE_EXECUTION_DATA = False
+
 
 def serialize_definition(definition: Dict[str, Any]) -> str:
     """Serialize an ASL definition for create/update, rejecting one over the definition quota.
@@ -341,7 +347,7 @@ def create_state_machine(
         type=state_machine_type,
         loggingConfiguration={
             'level': 'ALL',
-            'includeExecutionData': True,
+            'includeExecutionData': STATE_MACHINE_LOGGING_INCLUDE_EXECUTION_DATA,
             'destinations': [{
                 'cloudWatchLogsLogGroup': {
                     'logGroupArn': log_group_arn
@@ -390,7 +396,7 @@ def update_state_machine(
         roleArn=role_arn,
         loggingConfiguration={
             'level': 'ALL',
-            'includeExecutionData': True,
+            'includeExecutionData': STATE_MACHINE_LOGGING_INCLUDE_EXECUTION_DATA,
             'destinations': [{
                 'cloudWatchLogsLogGroup': {
                     'logGroupArn': log_group_arn

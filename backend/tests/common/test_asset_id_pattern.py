@@ -48,3 +48,28 @@ def test_the_read_path_validator_still_accepts_a_stored_id_ending_in_hash():
     valid, message = validate_asset_id("assetId", "part#")
 
     assert valid, message
+
+
+# Two dots in a row anywhere in the id: the shared rule admits them, so an earlier
+# release could create these assets; a new id refuses them, also after a line break,
+# which bucket sync can receive in a folder name.
+CONSECUTIVE_DOT_IDS = ["..vp2089", "a..b", "...x", "part..2.glb", "a\n..b"]
+
+
+@pytest.mark.parametrize("value", CONSECUTIVE_DOT_IDS)
+def test_the_existing_asset_id_rule_still_accepts_two_dots_in_a_row(value):
+    from common.validators import validate_asset_id
+
+    valid, message = validate_asset_id("assetId", value)
+
+    assert valid, message
+
+
+@pytest.mark.parametrize("value", CONSECUTIVE_DOT_IDS)
+def test_the_new_asset_id_rule_refuses_two_dots_in_a_row(value):
+    assert new_asset_id_regex.fullmatch(value) is None
+
+
+@pytest.mark.parametrize("value", [".vp2089", "a.b", "a.b.c", "v1.2.3"])
+def test_the_new_asset_id_rule_accepts_single_dots(value):
+    assert new_asset_id_regex.fullmatch(value) is not None

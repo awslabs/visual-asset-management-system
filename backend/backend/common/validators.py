@@ -29,11 +29,15 @@ email_pattern = r'^[\w\-\.\+]+@([\w-]+\.)+[\w-]{2,4}$'
 file_type_pattern = '^[\\.]([a-zA-Z0-9]){1,7}$'
 filename_pattern = r'^(?!.*[<>:"\/\\|?*])(?!.*[.\s]$)[\w\s.,\'-]{1,254}[^.\s]$'
 # A NEW asset id must use the same character set in every position: its last
-# character is not the broader [^.\s] the shared pattern keeps. The shared
+# character is not the broader [^.\s] the shared pattern keeps. It also holds no
+# two dots in a row, so the asset's location never carries a '..' sequence that
+# the location-key checks and the file-path validators refuse. The shared
 # pattern is still used by ASSET_ID on every read path, so an id an earlier
-# release stored (for example one ending in '#') stays addressable; this
-# pattern is used only where a caller or bucket sync names a new asset.
-new_asset_id_pattern = r'^(?!.*[<>:"\/\\|?*])(?!.*[.\s]$)[\w\s.,\'-]{1,254}[\w.,\'-]$'
+# release stored (for example one ending in '#', or '..x') stays addressable;
+# this pattern is used only where a caller or bucket sync names a new asset.
+# The two-dot lookahead uses [\s\S], not '.', so a line break before the dots
+# does not hide them.
+new_asset_id_pattern = r'^(?![\s\S]*\.\.)(?!.*[<>:"\/\\|?*])(?!.*[.\s]$)[\w\s.,\'-]{1,254}[\w.,\'-]$'
 
 relative_file_path_pattern = r'^\/.*$'
 bucket_existing_key_pattern = r'^[a-zA-Z0-9._\-/]{1,1024}$'
@@ -215,7 +219,8 @@ def validate_download_key_array(name, values):
     Accepts both asset-relative keys (leading '/', e.g. '/dir/file.txt') and
     full asset-prefixed keys (e.g. 'assetId/dir/file.txt'), matching the forms
     the single-file download key accepts. Rejects empty keys, non-strings,
-    '..' path traversal, and a key over the S3 object key byte limit.
+    any '..' (two dots in a row anywhere, not only a '..' path segment), and a
+    key over the S3 object key byte limit.
     """
     if not isinstance(values, list):
         return (False, name + " must be an array of file keys")
@@ -223,7 +228,7 @@ def validate_download_key_array(name, values):
         if not isinstance(value, str) or not value.strip():
             return (False, name + " entries must be non-empty strings")
         if '..' in value:
-            return (False, name + " is invalid. Cannot contain '..' path segments.")
+            return (False, name + " is invalid. Cannot contain '..'.")
         if exceeds_s3_object_key_limit(value):
             return (False, _s3_object_key_limit_message(name))
     return (True, '')

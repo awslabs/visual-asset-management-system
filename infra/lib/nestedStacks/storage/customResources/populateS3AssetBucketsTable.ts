@@ -587,6 +587,22 @@ def lambda_handler(event, context):
         deployment_account_id = resource_properties.get('deploymentAccountId')
         request_type = event.get('RequestType')
 
+        # A Delete (stack delete, or the cleanup after a failed Create) leaves the table as it is. It reads
+        # no bucket and writes no row, so a bucket whose versioning setting cannot be read (a revoked
+        # grant, a bucket that is gone) never blocks the deletion of the stack.
+        if request_type == 'Delete':
+            logger.info("Delete: the table is left as it is")
+            return {
+                'PhysicalResourceId': event.get('PhysicalResourceId') or 'S3AssetBucketsTablePopulator',
+                'Data': {
+                    'Message': 'Delete: nothing to do',
+                    'RetiredRegistrations': '',
+                    'DuplicateRegistrations': '',
+                    'StoredOverlaps': '',
+                    'LayoutWarnings': 'none',
+                }
+            }
+
         # A registration is matched on its bucket name and canonical prefix, read from the stored
         # rows, so a prefix whose spelling changed ('assets' to 'assets/') keeps its bucketId.
         logger.info(f"Scanning table {table_name} for existing entries...")

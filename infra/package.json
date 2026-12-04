@@ -54,7 +54,16 @@
         },
         "minimatch@>=7.0.0 <11.0.1": "^11.0.9",
         "test-exclude": {
-            "glob": "^13.0.7"
+            "glob": "^14.0.6"
+        },
+        "@jest/reporters": {
+            "glob": "^14.0.6"
+        },
+        "jest-config": {
+            "glob": "^14.0.6"
+        },
+        "jest-runtime": {
+            "glob": "^14.0.6"
         }
     },
     "optionalDependencies": {

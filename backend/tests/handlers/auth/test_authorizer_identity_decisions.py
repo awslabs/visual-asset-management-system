@@ -193,7 +193,7 @@ class TestDecisionsUseTheUsernameClaim:
     def test_the_enforcer_and_the_audit_actor_name_the_username_claim(self, external_idp, decide):
         event = _handler_event(_token(CALLER, **{"vams:tokens": json.dumps([OTHER_USER]),
                                                  "vams:authMethod": "apiKey",
-                                                 "vams:apiKeyId": "key-of-another-user"}))
+                                                 "vams:apiKeyId": "key-of-another-user"}))  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
         assert decide(event).service_object._user_id == CALLER
         claims_and_roles = request_to_claims(event)

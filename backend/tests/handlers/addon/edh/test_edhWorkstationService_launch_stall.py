@@ -23,7 +23,7 @@ def _stalled_launch(**fields):
     created = (datetime.now(timezone.utc) - timedelta(hours=4)).isoformat()
     return own_row(state="CREATING", edhState="pending", connectionAvailable=False, lastError="LAUNCH_STALLED",
                    startFailure=dict(FAILURE), createdAt=created, apiKeyId="key-2",
-                   secretName="vams/edh-session/x", **fields)
+                   secretName="vams/edh-session/x", **fields)  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
 
 def _edh_calls(fakes, wrapper):
@@ -42,7 +42,7 @@ class TestAStopOfAStalledLaunch:
         assert not _edh_calls(fakes, "stop_desktop")
         stored = fakes.stored.item
         assert stored["state"] == "CREATING" and stored["lastError"] == "LAUNCH_STALLED"
-        assert stored["apiKeyId"] == "key-2"
+        assert stored["apiKeyId"] == "key-2"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         assert not fakes.revoked
 
     def test_the_refusal_names_no_identifier(self, monkeypatch):

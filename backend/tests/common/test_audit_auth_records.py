@@ -44,7 +44,7 @@ def _viewer():
     return importlib.import_module("common.auth.viewerAddress")
 
 
-BODY_SECRET = "body-secret-value-123"
+BODY_SECRET = "body-secret-value-123"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
 
 @pytest.fixture
@@ -116,23 +116,23 @@ AUTH_RECORD_CASES = [
                                    "constraintIds": ["c1", "c2"]}},
      "constraintTemplateImport", {"type": "constraint"}),
     ("log_auth_changes", "apiKeyCreate", "/auth/api-keys", "POST", {},
-     {"apiKeyId": "k1", "apiKeyName": "n", "userId": "bob", "expiresAt": "", "operation": "create"},
+     {"apiKeyId": "k1", "apiKeyName": "n", "userId": "bob", "expiresAt": "", "operation": "create"},  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
      {"entity_id": "k1", "ids": {"targetUserId": "bob"},
       "changes": {"apiKeyName": "n", "userId": "bob", "description": "d", "expiresAt": None}},
      "apiKeyCreate", {"type": "apiKey", "id": "k1"}),
     ("log_auth_changes", "apiKeyCreate", "/auth/user/api-keys", "POST", {},
-     {"apiKeyId": "k2", "apiKeyName": "n", "userId": "alice", "expiresAt": "2027-01-01T00:00:00Z",
+     {"apiKeyId": "k2", "apiKeyName": "n", "userId": "alice", "expiresAt": "2027-01-01T00:00:00Z",  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
       "operation": "create", "scope": "user"},
      {"entity_id": "k2", "ids": {"targetUserId": "alice"},
       "changes": {"apiKeyName": "n", "userId": "alice", "description": "d", "expiresAt": "2027-01-01T00:00:00Z"}},
      "apiKeyCreate", {"type": "apiKey", "id": "k2"}),
-    ("log_auth_changes", "apiKeyUpdate", "/auth/api-keys/k1", "PUT", {"apiKeyId": "k1"},
-     {"apiKeyId": "k1", "updatedFields": ["updatedAt", "isActive"], "operation": "update"},
+    ("log_auth_changes", "apiKeyUpdate", "/auth/api-keys/k1", "PUT", {"apiKeyId": "k1"},  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
+     {"apiKeyId": "k1", "updatedFields": ["updatedAt", "isActive"], "operation": "update"},  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
      {"entity_id": "k1", "ids": {"targetUserId": "bob"}, "changes": {"isActive": False},
       "previous": {"isActive": True}},
      "apiKeyUpdate", {"type": "apiKey", "id": "k1"}),
-    ("log_auth_changes", "apiKeyDelete", "/auth/user/api-keys/k2", "DELETE", {"apiKeyId": "k2"},
-     {"apiKeyId": "k2", "apiKeyName": "n", "userId": "alice", "operation": "delete"},
+    ("log_auth_changes", "apiKeyDelete", "/auth/user/api-keys/k2", "DELETE", {"apiKeyId": "k2"},  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
+     {"apiKeyId": "k2", "apiKeyName": "n", "userId": "alice", "operation": "delete"},  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
      {"entity_id": "k2", "ids": {"targetUserId": "alice"}, "previous": {"apiKeyName": "n", "isActive": True}},
      "apiKeyDelete", {"type": "apiKey", "id": "k2"}),
     ("log_auth_changes", "cognitoUserCreate", "/user/cognito", "POST", {},
@@ -256,7 +256,7 @@ class TestAuthRouteFailures:
         ("/roles", "POST", {}, "auditAuthChanges", "roleCreate", "roleCreate"),
         ("/auth/constraints/c1", "PUT", {"constraintId": "c1"}, "auditAuthChanges", "constraintCreateUpdate",
          "constraintUpdate"),
-        ("/auth/api-keys/k1", "DELETE", {"apiKeyId": "k1"}, "auditAuthChanges", "apiKeyDelete", "apiKeyDelete"),
+        ("/auth/api-keys/k1", "DELETE", {"apiKeyId": "k1"}, "auditAuthChanges", "apiKeyDelete", "apiKeyDelete"),  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         ("/user/cognito/carol", "PUT", {"userId": "carol"}, "auditAuthChanges", "cognitoUserUpdate",
          "cognitoUserUpdate"),
         ("/auth/constraints", "GET", {}, "auditAuthOther", "constraintList", "constraintList"),
@@ -359,7 +359,7 @@ class TestAuthRecordEcho:
     def test_a_read_record_echoes_the_short_request(self, clients):
         event = _route_event("/auth/api-keys/k1", "GET", {"apiKeyId": "k1"}, "/auth/api-keys/{apiKeyId}")
         with auditLogging.audit_request(event, LAMBDA_CONTEXT):
-            auditLogging.log_action(event, "apiKeyGet", item_count=1, apiKeyId="k1")
+            auditLogging.log_action(event, "apiKeyGet", item_count=1, apiKeyId="k1")  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         _, _, echo = _only(clients, "auditAuthOther")
         assert _echo_json(echo) == _expected_short_echo(event)
 
@@ -421,7 +421,7 @@ class TestEntityIdFromRolePathAndUserPath:
 
 AUTH_READS = [
     ("apiKeyList", "/auth/api-keys", "GET", {}),
-    ("apiKeyGet", "/auth/api-keys/k1", "GET", {"apiKeyId": "k1"}),
+    ("apiKeyGet", "/auth/api-keys/k1", "GET", {"apiKeyId": "k1"}),  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
     ("cognitoUserList", "/user/cognito", "GET", {}),
     ("constraintGet", "/auth/constraints/c1", "GET", {"constraintId": "c1"}),
     ("constraintList", "/auth/constraints", "GET", {}),

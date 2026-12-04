@@ -618,7 +618,7 @@ Nested stack: `infra/lib/nestedStacks/staticWebApp/staticWebBuilder-nestedStack.
 | `app.useAlb.usePublicSubnet`            | boolean | `false`                       | Places the ALB in public subnets. **Warning:** This exposes the web application to the public internet.                                                                                                                                                                                                                         |
 | `app.useAlb.addAlbS3SpecialVpcEndpoint` | boolean | `true`                        | Creates the Amazon S3 VPC interface endpoint required by the ALB to serve static web files. With `false`, VAMS creates no endpoint and the operator adds and wires one; see the ALB Amazon S3 interface endpoint note in [Networking](../architecture/networking.md#conditional-interface-endpoints).                           |
 | `app.useAlb.domainHost`                 | string  | _(required when ALB enabled)_ | Domain name for the ALB and static website Amazon S3 bucket (for example, `vams.example.com`). VAMS names the web app bucket after it and the access-logs bucket `<domainHost>-webappaccesslogs`, so it must be 3 to 46 characters of lowercase letters, digits, dots and hyphens, beginning and ending with a letter or digit. |
-| `app.useAlb.certificateArn`             | string  | _(required when ALB enabled)_ | ARN of the ACM certificate for HTTPS. Must be in the same Region as the deployment.                                                                                                                                                                                                                                             |
+| `app.useAlb.certificateArn`             | string  | _(required when ALB enabled)_ | ARN of the ACM certificate for HTTPS. Must be an ACM certificate ARN in the deployment's partition and Region; configuration validation refuses a value that still holds the template's `<REGION>`, `<ACCOUNTID>` and `<CERTIFICATEID>` placeholders.                                                                           |
 | `app.useAlb.optionalHostedZoneId`       | string  | `null`                        | Amazon Route 53 hosted zone ID for automatic DNS alias creation. If not provided, configure DNS manually.                                                                                                                                                                                                                       |
 
 ### Amazon CloudFront (`app.useCloudFront`)
@@ -1889,6 +1889,14 @@ When `useCustomVamsStackRoles` is `true`, VAMS calls `iam.Role.customizeRoles` a
 
 :::warning[Map every role]
 With `generateReportOnly` set to `false`, synthesis fails if any role the constructs need is not present in `precreatedRoles`. Re-run the report whenever you enable a new VAMS feature or pipeline, since new features introduce new roles.
+:::
+
+:::note[Deploy-time custom resources and instance profiles]
+The deploy-time AWS SDK calls of a stack (the feature switch rows, Isaac Lab's cluster settings, the Cognito app client update and, with provisioned search, the OpenSearch service-linked role) run as one VAMS role per stack, `VamsAwsCustomResourceRole`. It is in the report like every other role, with the statements those calls need, and VAMS attaches no policy to it at deploy time.
+
+With provisioned Amazon OpenSearch Service, the AWS CDK domain construct adds two custom resources of its own (the CloudWatch Logs resource policy and the access policy). They take no role, so each attaches a policy to that stack's `VamsAwsCustomResourceRole` at deploy time. Their statements are in the report; the deploy role needs `iam:PutRolePolicy` and `iam:DeleteRolePolicy` on that one role, or the domain must be created with serverless search.
+
+The GPU Batch pipelines (Cosmos Predict, Reason, Transfer and 3, GR00T fine-tuning, Image to 3D, Splat Toolbox and the shared GPU compute environment) create an EC2 instance profile for the mapped instance role. An instance profile is not a policy on your role, but creating it needs `iam:CreateInstanceProfile`, `iam:AddRoleToInstanceProfile` and `iam:PassRole` on the mapped instance role for the deploy role (and the matching delete actions on teardown).
 :::
 
 :::danger[Never deploy the discovery synth]

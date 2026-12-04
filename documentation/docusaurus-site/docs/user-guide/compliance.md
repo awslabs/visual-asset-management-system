@@ -286,7 +286,7 @@ A schema registered by the system (`isSystem: true`) is updated or deleted only 
 
 ### Deleting a schema
 
-A schema that no database or asset is bound to can be deleted through the API or the CLI (`vamscli compliance schema delete`); every version is removed and a `schema_deleted` entry is written to the audit log. Remove the schema's bindings first — the request is refused while a binding remains.
+A schema that no database or asset is bound to can be deleted through the API or the CLI (`vamscli compliance schema delete`); every version is removed and a `schema_deleted` entry is written to the audit log. Remove the schema's bindings first — the request is refused while a binding remains. A deleted database's binding does not count: once its compliance data has moved, a `GLOBAL` schema that only deleted databases were bound to can be deleted, and the deleted database's history keeps the schema's name (see [Deleted databases](../concepts/compliance.md#deleted-databases)).
 
 ```bash
 DELETE /compliance/schemas/{schemaName}

@@ -270,6 +270,20 @@ class AssetLocationInUseError(VAMSGeneralErrorResponse):
         self.owner = owner
 
 
+class BucketNotConnectedError(VAMSGeneralErrorResponse):
+    """The storage bucket registration of an asset or database is not connected to this deployment
+    (`common.bucketRegistrations.require_connected`). Raised after Tier 1 and Tier 2 authorization, never
+    before, and answered as one 409 so the caller learns nothing beyond the state of its own asset."""
+
+    def __init__(self, message):
+        super().__init__(message, status_code=409)
+
+
+def bucket_not_connected_error(error, event=None):
+    """The one 409 answer for a BucketNotConnectedError (message only, nothing about other records)."""
+    return general_error(status_code=409, body={'message': error.user_message}, event=event)
+
+
 class VAMSAuthorizationDeniedResponse(VAMSGeneralErrorResponse):
     """An object-level (Tier 2) authorization refusal.
 
