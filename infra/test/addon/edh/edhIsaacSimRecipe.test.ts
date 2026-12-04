@@ -83,7 +83,7 @@ const REVOKED_SECRET_VALUE = REVOKED_SECRET_LITERAL
     : "";
 
 /** The session secret prefix getConfig() gives a deployment that configures none. */
-const DEFAULT_SECRET_PREFIX = "vams/edh-session/";
+const DEFAULT_SECRET_PREFIX = "vams/edh-session/"; // pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 const DEFAULT_DEPLOYMENT = { sessionSecretPrefix: DEFAULT_SECRET_PREFIX };
 
 /**
@@ -188,7 +188,7 @@ describe("the shipped Isaac Sim recipe", () => {
             isaacSimVersion: "6.2.0",
             isaacSimDownloadUrl:
                 "https://downloads.isaacsim.nvidia.com/isaac-sim-standalone-6.2.0-linux-x86_64.zip",
-            isaacSimSha256: "aac4f9065f36d56f56a6523931710fad3ea9c3e5eeb067b781fa53098fcf19f2",
+            isaacSimSha256: "aac4f9065f36d56f56a6523931710fad3ea9c3e5eeb067b781fa53098fcf19f2", // pragma: allowlist secret - test fixture, a hash or id, not a secret
             isaacSimLauncher: "isaac-sim.sh",
             nvidiaDriverMinMajor: "595",
             // Optional, and empty in the shipped recipe: the image then names no Nucleus server.
@@ -455,7 +455,7 @@ const OTHER_INSTANCE_ID = "i-0fedcba9876543210";
 const HOST = `.vams/hosts/${INSTANCE_ID}`;
 const BOOT_ID = "6f1c2a4e-0b7d-4e55-9a51-3c2f8e1d9b70";
 const EARLIER_BOOT_ID = "0d9e8f7a-6b5c-4d3e-2f1a-0b9c8d7e6f5a";
-const API_KEY = "vams_fixturekey";
+const API_KEY = "vams_fixturekey"; // pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 /** The uid this suite runs as, which names the refresher's lock. */
 const DESKTOP_UID = spawnSync("bash", ["-c", "id -u"], { encoding: "utf8" }).stdout.trim();
 const SECRET = {
@@ -904,7 +904,7 @@ function seededScript(component: string, tag: string, prelude: string[]): string
 }
 
 describe("the sign-in refresher", () => {
-    const RENEWED = { ...SECRET, expiresAt: "2026-09-28T08:00:00Z", apiKey: "vams_renewedkey" };
+    const RENEWED = { ...SECRET, expiresAt: "2026-09-28T08:00:00Z", apiKey: "vams_renewedkey" }; // pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
     /**
      * Runs the retry wrapper with the real sign-in, against the sign-in's stub commands, through the
@@ -1017,7 +1017,7 @@ describe("the instance id helper", () => {
  * document as the backend's json.dumps writes it, and a string as it is.
  */
 function signInStubs({
-    jobName = "0123456789abcdef0123456789abcdef",
+    jobName = "0123456789abcdef0123456789abcdef", // pragma: allowlist secret - test fixture, a hash or id, not a secret
     secrets = [SECRET],
     logoutExit = 0,
     loginExit = 0,
@@ -1189,10 +1189,10 @@ describe("the session sign-in", () => {
     // the image is built; VAMS_SESSION_SECRET_PREFIX in the environment still takes precedence.
     const secretPrefixes: [string, SignIn, string][] = [
         ["the default prefix", {}, "vams/edh-session/"],
-        ["a configured prefix", { secretPrefix: "team-a/edh-session/" }, "team-a/edh-session/"],
+        ["a configured prefix", { secretPrefix: "team-a/edh-session/" }, "team-a/edh-session/"], // pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         [
             "the environment's prefix over the configured one",
-            { secretPrefix: "team-a/edh-session/", prefixOverride: "break-glass/" },
+            { secretPrefix: "team-a/edh-session/", prefixOverride: "break-glass/" }, // pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
             "break-glass/",
         ],
     ];

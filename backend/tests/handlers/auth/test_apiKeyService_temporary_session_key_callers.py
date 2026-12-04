@@ -38,8 +38,8 @@ TARGET_KEY_ID = "33333333-3333-4333-8333-333333333333"
 UNKNOWN_KEY_ID = "44444444-4444-4444-8444-444444444444"
 # A temporary session key as a component would mint it: the reserved prefix, then a part of its own.
 PROBE_SESSION_KEY_NAME = f"{TEMPORARY_SESSION_KEY_NAME_PREFIX}probe-3f2a9c1e4b7d4e0a9d2b6c1f8a7e5b30"
-CREATE_BODY = {"apiKeyName": "forever", "userId": USER, "description": "x"}
-USER_CREATE_BODY = {"apiKeyName": "mine", "description": "x", "expiresAt": "2027-01-01T00:00:00Z"}
+CREATE_BODY = {"apiKeyName": "forever", "userId": USER, "description": "x"}  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
+USER_CREATE_BODY = {"apiKeyName": "mine", "description": "x", "expiresAt": "2027-01-01T00:00:00Z"}  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 UPDATE_BODY = {"description": "changed"}
 REFUSAL = "API keys cannot be created or updated with a temporary session key"
 # The refusal every API-key caller gets on a create (issue #433, test_apiKeyService_api_key_callers.py).
@@ -293,4 +293,4 @@ class TestThePrefix:
         imported = {(node.module, alias.name) for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
                     for alias in node.names}
         assert ("handlers.auth", "AUTH_METHOD_API_KEY") in imported
-        assert auth_module.AUTH_METHOD_API_KEY == "apiKey"
+        assert auth_module.AUTH_METHOD_API_KEY == "apiKey"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential

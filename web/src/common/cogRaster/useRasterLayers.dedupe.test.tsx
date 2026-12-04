@@ -37,7 +37,7 @@ const ROOT = "xa1b2c3/";
 const SOURCE: RasterFileRef = { databaseId: "db", assetId: "a", key: `${ROOT}s.tif` };
 const COG_KEY = "/s.tif.cog.tif";
 const COG_STORED_KEY = `${ROOT}s.tif.cog.tif`;
-const LATEST = "B7Kq93hHxDUx04QeOjJZ5vmFjokD2lHz";
+const LATEST = "B7Kq93hHxDUx04QeOjJZ5vmFjokD2lHz"; // pragma: allowlist secret - test fixture, an id or placeholder, not a credential
 const relativePathOf = (key: string) => `/${key.replace(/^\/+/, "").replace(ROOT, "")}`;
 
 function fakeMap(): MapLike {

@@ -176,7 +176,7 @@ RESULTS_AB = [
 
 @pytest.mark.unit
 def test_the_entry_records_the_live_descendants_by_id_and_keeps_its_counts():
-    assert summaries.LIVE_BY_DATABASE_KEY == "liveNodesByDatabase"
+    assert summaries.LIVE_BY_DATABASE_KEY == "liveNodesByDatabase"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
     details = summaries.completion_details(RESULTS_AB, "db-a")
     assert details[summaries.LIVE_BY_DATABASE_KEY] == {
         "db-a": {"compliant": ["1"], "quarantined": ["2"], "skipped_not_authorized": ["3"]},

@@ -61,12 +61,6 @@ export function buildCreateAssetFunction(
     vpc: ec2.IVpc,
     subnets: ec2.ISubnet[]
 ): lambda.Function {
-    // Per-asset subscription topics are named AssetTopic<assetId> and created at runtime, so the
-    // exact ARN is not known at synthesis. The account and Region ARE known, and wildcarding them
-    // made this a publish grant against any account's topics of that name.
-    const assetTopicWildcardArn = cdk.Fn.sub(
-        `arn:${Service.Partition()}:sns:${config.env.region}:${config.env.account}:AssetTopic*`
-    );
     const name = "createAsset";
     const fun = new lambda.Function(scope, name, {
         code: lambda.Code.fromAsset(path.join(__dirname, `../../../backend/backend`)),
@@ -101,12 +95,8 @@ export function buildCreateAssetFunction(
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);
 
-    fun.addToRolePolicy(
-        new iam.PolicyStatement({
-            actions: ["sns:CreateTopic"],
-            resources: [assetTopicWildcardArn],
-        })
-    );
+    // No SNS grant: asset create makes no topic. An asset gets its email-notification topic on its first
+    // subscription (subscriptionService), so creating assets does not count against the SNS topic quota.
 
     // An asset created on a bucketExistingKey asks bucket sync to import the files already there: one
     // message to the created-events queue of the asset's own registration. One statement naming the
@@ -192,7 +182,8 @@ export function buildAssetService(
 
     fun.addToRolePolicy(
         new iam.PolicyStatement({
-            actions: ["sns:CreateTopic", "sns:DeleteTopic"],
+            // The topic is created by subscriptionService; a permanent delete only removes it
+            actions: ["sns:DeleteTopic"],
             resources: [assetTopicWildcardArn],
         })
     );
@@ -1591,7 +1582,7 @@ function buildCopyPartsStateMachine(
             destination: stateMachineLogGroup(
                 scope,
                 "LargeObjectCopyPartsStateMachineLogGroup",
-                "/aws/vendedlogs/VAMSStateMachine-LargeObjectCopyParts",
+                "/aws/vendedlogs/VAMSStateMachine-LargeObjectCopyParts", // pragma: allowlist secret - constant, a log group name, not a secret
                 storage,
                 config
             ),
@@ -1799,7 +1790,7 @@ function buildCopyStateMachine(
     const logGroup = stateMachineLogGroup(
         scope,
         "LargeObjectCopyStateMachineLogGroup",
-        "/aws/vendedlogs/VAMSStateMachine-LargeObjectCopy",
+        "/aws/vendedlogs/VAMSStateMachine-LargeObjectCopy", // pragma: allowlist secret - constant, a log group name, not a secret
         storage,
         config
     );

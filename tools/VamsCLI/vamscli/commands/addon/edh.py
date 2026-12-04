@@ -606,7 +606,7 @@ def format_start_accepted(result: Dict[str, Any]) -> str:
 
 # The Password line of the desktop sign-in for each credential that is not a password to print.
 SIGN_IN_PASSWORD_TEXT = {
-    'directoryPassword': 'sign in with your directory password',
+    'directoryPassword': 'sign in with your directory password',  # pragma: allowlist secret - constant, sign-in text shown to the user
     'none': 'none needed: Amazon DCV signs the session in',
 }
 # The sign-in steps for each credential; the service sends none.

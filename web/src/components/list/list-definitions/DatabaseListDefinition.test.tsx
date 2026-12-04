@@ -57,6 +57,27 @@ describe("DatabaseListDefinition", () => {
     });
 });
 
+describe("a database whose bucket registration is disconnected (#1769)", () => {
+    const bucketCell = (item: any) => {
+        const definition: any = createDatabaseListDefinition();
+        const Cell = definition.columnDefinitions.find(
+            (c: any) => c.id === "bucketName"
+        ).CellWrapper;
+        return render(<Cell item={item}>{item.bucketName}</Cell>);
+    };
+
+    it("marks the bucket name from the API's bucketStatus", () => {
+        bucketCell({ bucketName: "gone-bucket", bucketStatus: "disconnected" });
+        expect(screen.getByText("gone-bucket")).toBeTruthy();
+        expect(screen.getByText("Disconnected")).toBeTruthy();
+    });
+
+    it.each([[{ bucketStatus: "active" }], [{}]])("shows no mark for %j", (extra) => {
+        bucketCell({ bucketName: "live-bucket", ...extra });
+        expect(screen.queryByText("Disconnected")).toBeNull();
+    });
+});
+
 describe("the Databases list's compliance link", () => {
     it("is beneath the database name, with no Compliance column", () => {
         const definition: any = createDatabaseListDefinition({ showCompliance: true });

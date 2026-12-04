@@ -20,6 +20,7 @@ import { AssetDetailContext } from "../../../context/AssetDetailContext";
 import type { FileManagerState, FileTree } from "../types/FileManagerTypes";
 import * as APIService from "../../../services/APIService";
 import * as FileOperationsService from "../../../services/FileOperationsService";
+import { NETWORK_FAILURE_MESSAGE } from "../../../services/networkFailure";
 import { __resetCache } from "../../../features/orchestration/permissions/useAllowedRoutes";
 import {
     ADMIN_ROUTES,
@@ -243,6 +244,38 @@ describe("FileDetailsPanel — Delete preview file by role (#2259)", () => {
 
         expect(await within(dialog).findByText("Delete failed: Not Authorized")).toBeTruthy();
         expect(FileOperationsService.deleteAssetPreview).toHaveBeenCalledWith("db1", "a1");
+    });
+
+    it("says a file's preview is archived and can be restored", async () => {
+        renderAs(ADMIN_ROUTES, fileWithPreview);
+        fireEvent.click(await screen.findByRole("button", { name: DELETE_PREVIEW }));
+        const dialog = await screen.findByRole("dialog");
+
+        expect(within(dialog).getByText(/is archived and can be restored/)).toBeTruthy();
+        expect(within(dialog).queryByText(/cannot be undone/)).toBeNull();
+    });
+
+    it("says deleting the asset's preview cannot be undone", async () => {
+        renderAs(ADMIN_ROUTES, root);
+        fireEvent.click(await screen.findByRole("button", { name: DELETE_PREVIEW }));
+        const dialog = await screen.findByRole("dialog");
+
+        expect(within(dialog).getByText(/preview\? This action cannot be undone\./)).toBeTruthy();
+        expect(within(dialog).queryByText(/can be restored/)).toBeNull();
+    });
+
+    it("shows the shared network message when the delete never reached the service", async () => {
+        (FileOperationsService.archiveFile as jest.Mock).mockRejectedValue(
+            new TypeError(NETWORK_FAILURE_MESSAGE)
+        );
+        renderAs(ADMIN_ROUTES, fileWithPreview);
+        fireEvent.click(await screen.findByRole("button", { name: DELETE_PREVIEW }));
+        const dialog = await screen.findByRole("dialog");
+        fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+
+        expect(
+            await within(dialog).findByText(`Delete failed: ${NETWORK_FAILURE_MESSAGE}`)
+        ).toBeTruthy();
     });
 
     it("clears the earlier failure when the dialog is opened again", async () => {

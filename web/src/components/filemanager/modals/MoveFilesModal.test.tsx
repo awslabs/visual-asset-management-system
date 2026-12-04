@@ -72,3 +72,44 @@ describe("MoveFilesModal results", () => {
         expect(screen.queryByText(/copyd/)).toBeNull();
     });
 });
+
+describe("MoveFilesModal operations the role may call", () => {
+    const renderModal = (canMove: boolean, canCopy: boolean) =>
+        render(
+            <MoveFilesModal
+                visible={true}
+                onDismiss={jest.fn()}
+                selectedFiles={[node("a.glb"), node("b.glb")]}
+                currentAssetId="a1"
+                databaseId="db1"
+                fileTreeData={root}
+                onSuccess={jest.fn()}
+                canMove={canMove}
+                canCopy={canCopy}
+            />
+        );
+
+    it("opens on Copy with Move greyed for a role that may copy but not move", () => {
+        renderModal(false, true);
+
+        expect(screen.getByTestId("move")).toHaveAttribute("aria-disabled", "true");
+        expect(screen.getByTestId("copy")).toHaveAttribute("aria-pressed", "true");
+        expect(screen.getByText(/does not allow moving files/)).toBeInTheDocument();
+        fireEvent.click(screen.getByTestId("move"));
+        expect(screen.getByTestId("copy")).toHaveAttribute("aria-pressed", "true");
+    });
+
+    it("greys Copy for a role that may move but not copy", () => {
+        renderModal(true, false);
+
+        expect(screen.getByTestId("move")).toHaveAttribute("aria-pressed", "true");
+        expect(screen.getByTestId("copy")).toHaveAttribute("aria-disabled", "true");
+    });
+
+    it("[control] offers both to a role that may move and copy", () => {
+        renderModal(true, true);
+
+        expect(screen.getByTestId("move")).not.toHaveAttribute("aria-disabled");
+        expect(screen.getByTestId("copy")).not.toHaveAttribute("aria-disabled");
+    });
+});
