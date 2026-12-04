@@ -4,6 +4,7 @@ Copyright 2024 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 SPDX-License-Identifier: Apache-2.0
 """
 
+from common.indexing.valueCopies import ATTRIBUTE_VALUES_FIELD, METADATA_VALUES_FIELD, lowercase_value_copy
 from typing import Dict, List, Optional, Any, Union, Literal
 from pydantic import Field
 from aws_lambda_powertools.utilities.parser import BaseModel, root_validator
@@ -127,6 +128,8 @@ class FileDocumentModel(BaseModel, extra='allow'):
         else:
             # No existing metadata, set directly
             setattr(self, "MD_", metadata)
+        # The lower-cased copy that case-insensitive "contains" search reads (#1302)
+        setattr(self, METADATA_VALUES_FIELD, lowercase_value_copy(getattr(self, "MD_", {})))
     
     def add_attribute_fields(self, attributes: Dict[str, Any]) -> None:
         """
@@ -147,6 +150,7 @@ class FileDocumentModel(BaseModel, extra='allow'):
         else:
             # No existing attributes, set directly
             setattr(self, "AB_", attributes)
+        setattr(self, ATTRIBUTE_VALUES_FIELD, lowercase_value_copy(getattr(self, "AB_", {})))
 
 class FileIndexRequest(BaseModel, extra='ignore'):
     """Request model for file index operations"""
@@ -245,6 +249,8 @@ class AssetDocumentModel(BaseModel, extra='allow'):
         else:
             # No existing metadata, set directly
             setattr(self, "MD_", metadata)
+        # The lower-cased copy that case-insensitive "contains" search reads (#1302)
+        setattr(self, METADATA_VALUES_FIELD, lowercase_value_copy(getattr(self, "MD_", {})))
     
     def add_attribute_fields(self, attributes: Dict[str, Any]) -> None:
         """

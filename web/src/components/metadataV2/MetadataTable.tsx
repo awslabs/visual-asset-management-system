@@ -380,7 +380,13 @@ export const MetadataTable: React.FC<MetadataTableProps> = React.memo(
                             </SpaceBetween>
                         </Box>
                     ) : (
-                        <div style={{ overflowX: "auto" }}>
+                        // A scrolling region the keyboard can reach and a screen reader can name.
+                        <div
+                            style={{ overflowX: "auto" }}
+                            role="region"
+                            tabIndex={0}
+                            aria-label={`${terminology} table`}
+                        >
                             <table
                                 style={{
                                     width: "100%",

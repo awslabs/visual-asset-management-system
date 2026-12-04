@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import Synonyms from "../../synonyms";
 import React, { useEffect, useRef } from "react";
 import Alert from "@cloudscape-design/components/alert";
 import Box from "@cloudscape-design/components/box";
@@ -148,8 +149,8 @@ export const AuditDetailPanel: React.FC<AuditDetailPanelProps> = ({
                             ? `${text(row.entity?.type)} ${text(row.entity?.id)}`
                             : "-"}
                     </Field>
-                    <Field label="Database">{text(row.databaseId)}</Field>
-                    <Field label="Asset">
+                    <Field label={Synonyms.Database}>{text(row.databaseId)}</Field>
+                    <Field label={Synonyms.Asset}>
                         {href ? <Link href={href}>{text(row.assetId)}</Link> : text(row.assetId)}
                     </Field>
                     <Field label="File path">{text(row.filePath)}</Field>

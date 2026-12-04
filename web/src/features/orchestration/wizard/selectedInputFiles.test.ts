@@ -73,12 +73,39 @@ describe("summarizeInputFiles", () => {
             { databaseId: "db1", assetId: "b", count: 2 },
             { databaseId: "db1", assetId: "a", count: 2 },
         ]);
-        expect(describeInputFiles(summary)).toBe("4 files across 2 assets");
+        expect(describeInputFiles(summary)).toBe(
+            "3 files, 1 whole asset (all files) across 2 assets"
+        );
     });
 
     it("uses the singular forms", () => {
         expect(describeInputFiles(summarizeInputFiles([file("a", "/x")]))).toBe(
             "1 file across 1 asset"
+        );
+    });
+
+    it("names a whole-asset selection instead of counting it as one file", () => {
+        const summary = summarizeInputFiles([file("a", "/")]);
+        expect(summary.wholeAssetCount).toBe(1);
+        expect(summary.fileCount).toBe(0);
+        expect(describeInputFiles(summary)).toBe("1 whole asset (all files) across 1 asset");
+    });
+
+    it("names a folder selection instead of counting it as one file", () => {
+        const summary = summarizeInputFiles([file("a", "/docs/")]);
+        expect(summary.folderCount).toBe(1);
+        expect(describeInputFiles(summary)).toBe("1 folder across 1 asset");
+    });
+
+    it("lists files, whole assets and folders together", () => {
+        const summary = summarizeInputFiles([
+            file("a", "/x.glb"),
+            file("a", "/y.glb"),
+            file("b", "/"),
+            file("c", "/d/"),
+        ]);
+        expect(describeInputFiles(summary)).toBe(
+            "2 files, 1 whole asset (all files), 1 folder across 3 assets"
         );
     });
 });

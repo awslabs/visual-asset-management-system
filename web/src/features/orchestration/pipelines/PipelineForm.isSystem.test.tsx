@@ -70,6 +70,21 @@ describe("PipelineForm for a system pipeline", () => {
         expect(screen.getByLabelText("Enabled")).not.toBeDisabled();
     });
 
+    it("dims every locked fieldset of a system pipeline and no fieldset of an ordinary one", () => {
+        const { unmount } = renderEdit(systemPipeline);
+        // The dialog renders in a portal, so the fieldsets are read from the document.
+        const fieldsets = Array.from(document.querySelectorAll("fieldset"));
+        expect(fieldsets.length).toBeGreaterThanOrEqual(3);
+        for (const fieldset of fieldsets) {
+            expect(fieldset.className).toContain("[&_:disabled]:opacity-50");
+        }
+        unmount();
+        renderEdit({ ...systemPipeline, isSystem: false });
+        for (const fieldset of Array.from(document.querySelectorAll("fieldset"))) {
+            expect(fieldset.className).not.toContain("[&_:disabled]:opacity-50");
+        }
+    });
+
     it("saves only the enabled flag", async () => {
         const user = userEvent.setup();
         renderEdit(systemPipeline);

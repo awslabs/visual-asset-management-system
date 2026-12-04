@@ -92,6 +92,10 @@ describe("MetadataTable column widths", () => {
 
         const table = screen.getByRole("table");
         expect(table.parentElement).toHaveStyle({ overflowX: "auto" });
+        // The scrolling region is focusable and named, so a keyboard user can scroll it sideways.
+        expect(table.parentElement).toHaveAttribute("tabindex", "0");
+        expect(table.parentElement).toHaveAttribute("role", "region");
+        expect(table.parentElement).toHaveAttribute("aria-label");
 
         const [key, type, value, actions] = Array.from(table.querySelectorAll("col"));
         expect(value.style.width).toBe("");

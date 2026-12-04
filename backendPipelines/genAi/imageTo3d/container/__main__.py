@@ -234,6 +234,33 @@ def download_input_image(input_file: dict, local_subdir: str = "") -> Path:
     return local_path
 
 
+def input_asset_path(object_key: str, definition: dict) -> str:
+    """An input file's path in its asset (``/inputs/photo.png``), for messages about that file.
+
+    A failed input check is read by the person who started the run, who knows the file by where it sits in
+    the asset and not by the local download under ``INPUT_DIR``. The primary input's manifest
+    ``relativePath`` is that path as given. Any other view is placed by the asset root's key
+    (``inputAssetRootS3Key``), or failing that by the ``assetId`` segment of its key. Every segment below
+    the root is kept, so ``<root>/x.png`` (an empty folder name) reads ``//x.png``. A key none of these
+    place (a direct container invocation, a chained step's input) is named by its file name alone.
+    """
+    key = str(object_key or "")
+    primary = (definition.get("inputFile") or {}).get("objectKey", "")
+    relative = str(definition.get("inputRelativePath") or "")
+    if relative and key == primary:
+        return relative if relative.startswith("/") else "/" + relative
+    root = str(definition.get("inputAssetRootS3Key") or "")
+    if root:
+        root = root if root.endswith("/") else root + "/"
+        if key.startswith(root) and len(key) > len(root):
+            return "/" + key[len(root):]
+    asset_id = str(definition.get("assetId") or "")
+    parts = key.split("/")
+    if asset_id and asset_id in parts[:-1]:
+        return "/" + "/".join(parts[parts.index(asset_id) + 1:])
+    return parts[-1]
+
+
 def select_starting_meshes(meshes: list) -> list:
     """The meshes that count as starting points: one per stem, preferring the glTF.
 
@@ -252,8 +279,11 @@ def select_starting_meshes(meshes: list) -> list:
     return [by_stem[stem] for stem in sorted(by_stem)]
 
 
-def download_input_images(definition: dict) -> list:
+def download_input_images(definition: dict, asset_paths: dict = None) -> list:
     """Every view of the subject, primary first, as local paths.
+
+    ``asset_paths``, when given, is filled with each local path's path in the asset
+    (``input_asset_path``), for the messages of the input checks that follow.
 
     A model that reconstructs from several views reads all of them; every other model reads the first and
     the rest are refused by its adapter rather than ignored. The definition's ``inputFiles`` list is
@@ -291,6 +321,8 @@ def download_input_images(definition: dict) -> list:
         local_subdir = str(index) if name in local_names else ""
         local_names.add(name)
         paths.append(download_input_image(entry, local_subdir=local_subdir))
+        if asset_paths is not None:
+            asset_paths[str(paths[-1])] = input_asset_path(key, definition)
     if len(paths) > 1:
         logger.info(f"Downloaded {len(paths)} views: "
                     f"{', '.join(Path(path).name for path in paths)}")
@@ -789,7 +821,9 @@ def run() -> None:
             fetch_rembg_session(*session, home=rembg_home, seed_from=image_rembg_home)
 
     with timer.stage("inputDownload"):
-        input_files = download_input_images(definition)
+        # Each download's path in the asset, which a failed input check names in place of the local path.
+        input_asset_paths = {}
+        input_files = download_input_images(definition, input_asset_paths)
         # A run's input files are photographs, plus -- for the one model that can refine an existing
         # model -- at most one mesh. They are told apart by extension here, once, so the image pipeline
         # below never sees a mesh and the model receives each kind by name.
@@ -828,7 +862,7 @@ def run() -> None:
                 str(input_image), str(WORK_DIR), settings.get("BACKGROUND_REMOVAL", "rembg"),
                 # A backend with options of its own reads them from the run's settings; SAM takes its
                 # prompt from there.
-                settings)
+                settings, asset_path=input_asset_paths.get(str(input_image), ""))
         else:
             prepared_image, image_info = None, {"source": "none", "startingMesh": Path(starting_mesh).name}
         # Each further view goes through the SAME preprocessing, because a model conditioned on several
@@ -837,7 +871,8 @@ def run() -> None:
         prepared_views = [prepared_image] if prepared_image else []
         for extra in input_images[1:]:
             prepared_extra, _ = preprocess.prepare_input_image(
-                str(extra), str(WORK_DIR), settings.get("BACKGROUND_REMOVAL", "rembg"), settings)
+                str(extra), str(WORK_DIR), settings.get("BACKGROUND_REMOVAL", "rembg"), settings,
+                asset_path=input_asset_paths.get(str(extra), ""))
             prepared_views.append(prepared_extra)
 
     with timer.stage("generate"):

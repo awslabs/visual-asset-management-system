@@ -21,6 +21,7 @@ interface FileVersionsModalProps {
     currentVersionId?: string; // For ViewFile context
     onVersionRevert?: () => void; // Refresh callback
     assetVersionId?: string; // Current asset version context for highlighting
+    isDistributable?: boolean; // False disables Download in the table (see FileVersionsTable)
 }
 
 interface RevertConfirmationModalProps {
@@ -87,6 +88,7 @@ export const FileVersionsModal: React.FC<FileVersionsModalProps> = ({
     currentVersionId,
     onVersionRevert,
     assetVersionId,
+    isDistributable,
 }) => {
     const navigate = useNavigate();
 
@@ -116,6 +118,7 @@ export const FileVersionsModal: React.FC<FileVersionsModalProps> = ({
                 visible={visible}
                 assetVersionId={assetVersionId}
                 onNavigateAway={onDismiss}
+                isDistributable={isDistributable}
             />
         </Modal>
     );

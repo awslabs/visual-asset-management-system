@@ -105,6 +105,19 @@ describe("asset page when the asset cannot be loaded", () => {
         expect(mockMounted).toEqual([]);
     });
 
+    it("says to try again for a server error, not that the response was invalid", async () => {
+        mockGet.mockRejectedValue(new ApiError("Bad Gateway", 502, { message: "Bad Gateway" }));
+        renderPage();
+
+        expect(
+            await screen.findByText(
+                `The service had a problem loading this ${Synonyms.asset}. Try again in a moment.`
+            )
+        ).toBeInTheDocument();
+        expect(screen.queryByText(/invalid response/)).not.toBeInTheDocument();
+        expect(mockMounted).toEqual([]);
+    });
+
     it("shows a blocked request's message and request ID, not a permission denial", async () => {
         mockGet.mockRejectedValue(
             new ApiError(

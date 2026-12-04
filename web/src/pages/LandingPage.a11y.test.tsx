@@ -22,7 +22,7 @@
 import fs from "fs";
 import path from "path";
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import LandingPage from "./LandingPage";
@@ -110,6 +110,12 @@ describe("LandingPage carousel keyboard access (#1573)", () => {
         });
     });
 
+    it("groups the slide controls under the carousel's name", () => {
+        renderPage();
+        const group = screen.getByRole("radiogroup", { name: "How it works" });
+        expect(within(group).getAllByRole("radio")).toHaveLength(SLIDE_NAMES.length);
+    });
+
     it("changes the slide with the arrow keys, as a radio group does", async () => {
         const user = userEvent.setup();
         renderPage();
@@ -162,6 +168,8 @@ describe("LandingPage carousel keyboard access (#1573)", () => {
                     `.carousel input#img-${n}:focus-visible ~ .carousel-dots label#img-dot-${n}`
                 );
                 expect(focusRule.outline).toMatch(/^2px solid /);
+                // A second tone just outside the ring, so it stays visible on any slide image.
+                expect(focusRule["box-shadow"]).toMatch(/0 0 0 4px/);
             });
         });
     });
