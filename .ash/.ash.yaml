@@ -37,7 +37,9 @@ reporters:
 # trailing comment off the flagged line, and grype reports a workflow action without a line.
 # checkov reads a `checkov:skip` comment in an OpenAPI file as a skip for the whole file, so a
 # checkov finding there takes ASH's own `# ash-ignore: <rule> <reason>` at the end of the flagged
-# line instead. Each entry names the rule, the file and the line, and states why the value
+# line instead. A prose line of a developer guide (a `CLAUDE.md` or steering file, not on the
+# documentation site) takes `<!-- pragma: allowlist secret -->` at its end, so the suppression
+# moves with the line. Each entry names the rule, the file and the line, and states why the value
 # is not a secret or why the finding does not apply. ASH lists an entry that no longer matches a
 # finding in `reports/ash.unused-suppressions.md`, so a line that moves shows up there, and
 # `infra/test/ci/ciWorkflow.test.ts` fails when a pinned line no longer holds a value of the kind its
@@ -1843,21 +1845,6 @@ global_settings:
 
         # Documentation and steering text: field names, placeholders, example ARNs (example account) and
         # name prefixes.
-        - rule_id: SECRET-SECRET-KEYWORD
-          path: .kiro/steering/CLI_DEVELOPMENT_WORKFLOW.md
-          line_start: 2083
-          line_end: 2083
-          reason: field name, credential field names in steering text
-        - rule_id: SECRET-SECRET-KEYWORD
-          path: backend/CLAUDE.md
-          line_start: 510
-          line_end: 510
-          reason: field name, credential field names in developer guidance
-        - rule_id: SECRET-SECRET-KEYWORD
-          path: backend/CLAUDE.md
-          line_start: 1452
-          line_end: 1452
-          reason: field name, credential field names in developer guidance
         - rule_id: SECRET-SECRET-KEYWORD
           path: documentation/docusaurus-site/docs/developer/audit-logging.md
           line_start: 159
