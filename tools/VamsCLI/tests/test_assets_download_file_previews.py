@@ -130,3 +130,14 @@ def test_a_preview_that_cannot_be_presigned_is_reported_not_swallowed(cli_runner
     document = json.loads(result.output[result.output.index('{'):])
     assert document['skipped_previews'][0]['relative_key'] == '/model.glb'
     assert 'not distributable' in document['skipped_previews'][0]['reason']
+
+
+@pytest.mark.parametrize("preview_path", ["/dir/", "/", "/dir/.."])
+def test_a_preview_path_that_names_no_file_is_skipped_not_a_crash(cli_runner, assets_command_mocks, tmp_path, preview_path):  # noqa: F811
+    with assets_command_mocks as mocks:
+        mocks['api_client'].get_file_info.return_value = {'previewFile': preview_path}
+        _urls(mocks)
+        result = _download(cli_runner, mocks, tmp_path, '--file-key', '/model.glb', '--file-previews')
+    assert [f.relative_key for f in _FakeManager.recorded] == ['/model.glb']
+    document = json.loads(result.output[result.output.index('{'):])
+    assert document['skipped_previews'] == [{'relative_key': '/model.glb', 'reason': 'the preview path names no file'}]

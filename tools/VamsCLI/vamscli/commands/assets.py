@@ -94,8 +94,14 @@ def _fetch_preview_download(api_client, database: str, asset: str, preview_path,
         skipped_previews.append({'relative_key': file_key, 'reason': 'no download URL for the preview'})
         output_warning(f"Skipping the preview of {file_key}: no download URL", json_output)
         return None
-    # Beside the file, under the preview's own file name (a base name: no separators to escape the target)
-    preview_local_path = file_local_path.with_name(Path(str(preview_path)).name)
+    # Beside the file, under the preview's own file name (a base name: no separators to escape the target).
+    # A name that is empty or a dot segment (a trailing-slash `previewFile`) names no file.
+    preview_name = Path(str(preview_path)).name
+    if preview_name in ('', '.', '..') or str(preview_path).endswith('/'):
+        skipped_previews.append({'relative_key': file_key, 'reason': 'the preview path names no file'})
+        output_warning(f"Skipping the preview of {file_key}: the preview path names no file", json_output)
+        return None
+    preview_local_path = file_local_path.with_name(preview_name)
     return DownloadFileInfo(
         relative_key=preview_path,
         local_path=preview_local_path,
