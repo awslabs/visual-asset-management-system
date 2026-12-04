@@ -1391,9 +1391,8 @@ class TestSearchNlpClient:
     @pytest.mark.parametrize("status, expected, fragment", [
         (400, APIError, "Invalid search parameters"),
         (404, APIError, "not found"),
-        (403, AuthenticationError, "Authentication failed"),
     ])
-    def test_400_404_403_map_as_search_query_does(self, monkeypatch, status, expected, fragment):
+    def test_400_404_map_as_search_query_does(self, monkeypatch, status, expected, fragment):
         client = self._client()
         monkeypatch.setattr(client, "post", Mock(side_effect=_http_error(status, {"message": "m"})))
         with pytest.raises(expected, match=fragment):

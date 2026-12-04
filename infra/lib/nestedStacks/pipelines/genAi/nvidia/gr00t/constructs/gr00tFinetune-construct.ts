@@ -50,6 +50,7 @@ import {
 import { requireHuggingFaceTokenSecret } from "../../customResources/huggingFaceTokenSecret";
 import { NVIDIA_BATCH_ATTEMPT_DURATION, NVIDIA_HF_CACHE_STALE_ENV } from "../../hfCacheStale";
 import { DockerImageAsset, Platform } from "aws-cdk-lib/aws-ecr-assets";
+import { stateMachineLogs } from "../../../../../../helper/stateMachineLogging";
 
 export interface Gr00tFinetuneConstructProps extends cdk.StackProps {
     config: Config.Config;
@@ -91,7 +92,7 @@ export class Gr00tFinetuneConstruct extends Construct {
          * synthesized CloudFormation template.
          */
         const hfToken = requireHuggingFaceTokenSecret(this, "useNvidiaGr00t", {
-            secretId: "Gr00tHfTokenSecret",
+            secretId: "Gr00tHfTokenSecret", // pragma: allowlist secret - constant, a CDK construct id, not a secret
             populateId: "Gr00tHfTokenSecretPopulate",
             description: "HuggingFace API token for downloading NVIDIA Gr00t models",
             literalToken: gr00tConfig.huggingFaceToken,
@@ -642,11 +643,7 @@ chown -R 10000:10000 /mnt/efs/gr00t-models
             // job reaches its own failure path — and the task-token callback — rather than
             // being cut short by the state machine.
             timeout: Duration.hours(9),
-            logs: {
-                destination: stateMachineLogGroup,
-                includeExecutionData: true,
-                level: sfn.LogLevel.ALL,
-            },
+            logs: stateMachineLogs(stateMachineLogGroup),
             tracingEnabled: true,
         });
 

@@ -38,7 +38,7 @@ describe("albLoadBalancerName", () => {
         "x",
         "prod-us-gov-west-1",
         "sandbox-us-gov-west-1",
-        "abcdefghijklmnopqrstuvwxyz-eu-west-1",
+        "abcdefghijklmnopqrstuvwxyz-eu-west-1", // pragma: allowlist secret - test fixture, an id or placeholder, not a credential
         "a-b-c-d-e-f-g-h-i-j-k-l-m-n-o-p",
     ])("%s gives a valid load balancer name", (base) => {
         const name = albLoadBalancerName("vams", base);

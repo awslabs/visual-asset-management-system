@@ -70,8 +70,8 @@ CONNECTION_UNAVAILABLE_REASONS = ('DISPLAY_SESSION_ENDED', 'DESKTOP_ERROR')
 # What the owner signs in to a desktop's operating system with: the password EDH generated for a Windows local
 # account, the user's own directory password for a Windows directory account, or nothing (Amazon DCV signs a Linux
 # session in).
-OS_SIGN_IN_DESKTOP_PASSWORD = 'desktopPassword'
-OS_SIGN_IN_DIRECTORY_PASSWORD = 'directoryPassword'
+OS_SIGN_IN_DESKTOP_PASSWORD = 'desktopPassword'  # pragma: allowlist secret - constant, a sign-in method name, not a password
+OS_SIGN_IN_DIRECTORY_PASSWORD = 'directoryPassword'  # pragma: allowlist secret - constant, a sign-in method name, not a password
 OS_SIGN_IN_NONE = 'none'
 OS_SIGN_IN_CREDENTIALS = (OS_SIGN_IN_DESKTOP_PASSWORD, OS_SIGN_IN_DIRECTORY_PASSWORD, OS_SIGN_IN_NONE)
 

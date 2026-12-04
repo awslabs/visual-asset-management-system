@@ -32,40 +32,40 @@ import functools
 # ``zhengpeng7/BiRefNet``, the hub's own spelling is ``ZhengPeng7/BiRefNet``, and both are one repository.
 HF_REVISIONS = {
     # TripoSR, and the DINO configuration its image tokenizer downloads.
-    "stabilityai/TripoSR": "5b521936b01fbe1890f6f9baed0254ab6351c04a",
-    "facebook/dino-vitb16": "f205d5d8e640a89a2b8ef0369670dfc37cc07fc2",
+    "stabilityai/TripoSR": "5b521936b01fbe1890f6f9baed0254ab6351c04a",  # pragma: allowlist secret - hash or commit pin, a model revision
+    "facebook/dino-vitb16": "f205d5d8e640a89a2b8ef0369670dfc37cc07fc2",  # pragma: allowlist secret - hash or commit pin, a model revision
     # Hunyuan3D-2: shape and paint models, and the multi-view shape model.
-    "tencent/Hunyuan3D-2": "9cd649ba6913f7a852e3286bad86bfa9a2d83dcf",
-    "tencent/Hunyuan3D-2mv": "3a761b539b29fe4ff64714813aa9560fd66f5de0",
+    "tencent/Hunyuan3D-2": "9cd649ba6913f7a852e3286bad86bfa9a2d83dcf",  # pragma: allowlist secret - hash or commit pin, a model revision
+    "tencent/Hunyuan3D-2mv": "3a761b539b29fe4ff64714813aa9560fd66f5de0",  # pragma: allowlist secret - hash or commit pin, a model revision
     # The super-resolution model the Hunyuan3D-2 paint stack can load.
-    "stabilityai/stable-diffusion-x4-upscaler": "572c99286543a273bfd17fac263db5a77be12c4c",
+    "stabilityai/stable-diffusion-x4-upscaler": "572c99286543a273bfd17fac263db5a77be12c4c",  # pragma: allowlist secret - hash or commit pin, a model revision
     # SAM 3D Objects (gated) and the MoGe depth model its pipeline configuration names.
-    "facebook/sam-3d-objects": "2e73555018d2741ccd486e56c24fac41155a1dc6",
-    "Ruicheng/moge-vitl": "ad326bfb61facd6c52b5a825bc1e34d7c97d9672",
+    "facebook/sam-3d-objects": "2e73555018d2741ccd486e56c24fac41155a1dc6",  # pragma: allowlist secret - hash or commit pin, a model revision
+    "Ruicheng/moge-vitl": "ad326bfb61facd6c52b5a825bc1e34d7c97d9672",  # pragma: allowlist secret - hash or commit pin, a model revision
     # The Blender agent's MoGe-2 refit model.
-    "Ruicheng/moge-2-vitl-normal": "cb0e8bbd6b1e243589717c78e750b1ba4c093acf",
+    "Ruicheng/moge-2-vitl-normal": "cb0e8bbd6b1e243589717c78e750b1ba4c093acf",  # pragma: allowlist secret - hash or commit pin, a model revision
     # Stable3DGen: geometry, normal predictor, and BiRefNet (also TRELLIS.2's and Step1X-3D's own
     # background remover). BiRefNet is loaded with trust_remote_code, so its code runs at this commit.
-    "Stable-X/trellis-normal-v0-1": "fdfac1d0e0cb3f86adcac69239c1abdd82228e17",
-    "Stable-X/yoso-normal-v1-8-1": "4dd7d000d76febb68254ebe27251c2cb79dc1c2a",
-    "ZhengPeng7/BiRefNet": "e2bf8e4460fc8fa32bba5ea4d94b3233d367b0e4",
+    "Stable-X/trellis-normal-v0-1": "fdfac1d0e0cb3f86adcac69239c1abdd82228e17",  # pragma: allowlist secret - hash or commit pin, a model revision
+    "Stable-X/yoso-normal-v1-8-1": "4dd7d000d76febb68254ebe27251c2cb79dc1c2a",  # pragma: allowlist secret - hash or commit pin, a model revision
+    "ZhengPeng7/BiRefNet": "e2bf8e4460fc8fa32bba5ea4d94b3233d367b0e4",  # pragma: allowlist secret - hash or commit pin, a model revision
     # Step1X-3D, the encoder configurations its geometry stage downloads, and the SDXL base model and
     # VAE its texture stage loads.
-    "stepfun-ai/Step1X-3D": "bf7084495b3a72222f36549b7942948aa4d9daa7",
-    "facebook/dinov2-with-registers-large": "e4c89a4e05589de9b3e188688a303d0f3c04d0f3",
-    "openai/clip-vit-large-patch14": "32bd64288804d66eefd0ccbe215aa642df71cc41",
-    "stabilityai/stable-diffusion-xl-base-1.0": "462165984030d82259a11f4367a4eed129e94a7b",
-    "madebyollin/sdxl-vae-fp16-fix": "207b116dae70ace3637169f1ddd2434b91b3a8cd",
+    "stepfun-ai/Step1X-3D": "bf7084495b3a72222f36549b7942948aa4d9daa7",  # pragma: allowlist secret - hash or commit pin, a model revision
+    "facebook/dinov2-with-registers-large": "e4c89a4e05589de9b3e188688a303d0f3c04d0f3",  # pragma: allowlist secret - hash or commit pin, a model revision
+    "openai/clip-vit-large-patch14": "32bd64288804d66eefd0ccbe215aa642df71cc41",  # pragma: allowlist secret - hash or commit pin, a model revision
+    "stabilityai/stable-diffusion-xl-base-1.0": "462165984030d82259a11f4367a4eed129e94a7b",  # pragma: allowlist secret - hash or commit pin, a model revision
+    "madebyollin/sdxl-vae-fp16-fix": "207b116dae70ace3637169f1ddd2434b91b3a8cd",  # pragma: allowlist secret - hash or commit pin, a model revision
     # TRELLIS.2, its DINOv3 encoder (gated), and the TRELLIS decoder its pipeline.json names.
-    "microsoft/TRELLIS.2-4B": "af44b45f2e35a493886929c6d786e563ec68364d",
-    "facebook/dinov3-vitl16-pretrain-lvd1689m": "ea8dc2863c51be0a264bab82070e3e8836b02d51",
-    "microsoft/TRELLIS-image-large": "25e0d31ffbebe4b5a97464dd851910efc3002d96",
+    "microsoft/TRELLIS.2-4B": "af44b45f2e35a493886929c6d786e563ec68364d",  # pragma: allowlist secret - hash or commit pin, a model revision
+    "facebook/dinov3-vitl16-pretrain-lvd1689m": "ea8dc2863c51be0a264bab82070e3e8836b02d51",  # pragma: allowlist secret - hash or commit pin, a model revision
+    "microsoft/TRELLIS-image-large": "25e0d31ffbebe4b5a97464dd851910efc3002d96",  # pragma: allowlist secret - hash or commit pin, a model revision
     # Background-removal backends: the SAM checkpoints SAM_MODEL_REPO may name, and RMBG-2.0 (gated,
     # loaded with trust_remote_code).
-    "facebook/sam-vit-huge": "87aecf0df4ce6b30cd7de76e87673c49644bdf67",
-    "facebook/sam-vit-large": "6851e0441005b0fb96f2cc4dfac472f3d1b14af1",
-    "facebook/sam-vit-base": "70c1a07f894ebb5b307fd9eaaee97b9dfc16068f",
-    "briaai/RMBG-2.0": "6a88d6a65119856a743be87ec1e6bee6f08e1f93",
+    "facebook/sam-vit-huge": "87aecf0df4ce6b30cd7de76e87673c49644bdf67",  # pragma: allowlist secret - hash or commit pin, a model revision
+    "facebook/sam-vit-large": "6851e0441005b0fb96f2cc4dfac472f3d1b14af1",  # pragma: allowlist secret - hash or commit pin, a model revision
+    "facebook/sam-vit-base": "70c1a07f894ebb5b307fd9eaaee97b9dfc16068f",  # pragma: allowlist secret - hash or commit pin, a model revision
+    "briaai/RMBG-2.0": "6a88d6a65119856a743be87ec1e6bee6f08e1f93",  # pragma: allowlist secret - hash or commit pin, a model revision
 }
 
 _BY_LOWER = {repo.lower(): revision for repo, revision in HF_REVISIONS.items()}

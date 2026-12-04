@@ -68,7 +68,7 @@ const DISABLED_BLOCK = {
     sessionBootstrap: {
         enabled: false,
         sessionKeyTtlMinutes: 480,
-        secretNamePrefix: "vams/edh-session/",
+        secretNamePrefix: "vams/edh-session/", // pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         workstationInstanceRoleArns: [],
         launchManifest: false,
     },
@@ -141,8 +141,13 @@ const templateFor = (base: unknown, region: string) => {
     config.app.baseStackName = "vamstest";
     if (config.app.useAlb?.enabled) {
         config.app.useAlb.domainHost = "vams.example.com";
-        config.app.useAlb.certificateArn =
-            "arn:aws:acm:us-east-1:123456789012:certificate/11111111-2222-3333-4444-555555555555";
+        config.app.useAlb.certificateArn = `arn:${
+            config.env.region.startsWith("us-gov")
+                ? "aws-us-gov"
+                : config.env.region.startsWith("eusc")
+                ? "aws-eusc"
+                : "aws"
+        }:acm:${config.env.region}:123456789012:certificate/11111111-2222-3333-4444-555555555555`;
     }
     return config;
 };
@@ -1096,14 +1101,14 @@ describe("sessionBootstrap", () => {
                         "arn:aws:iam::123456789012:role/EdhDesktopInstanceRole",
                     ];
                     edh.edhAdminApiKeySecretArn = secretArn("aws");
-                    edh.sessionBootstrap.secretNamePrefix = "vams/";
+                    edh.sessionBootstrap.secretNamePrefix = "vams/"; // pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
                 })
             ).toThrow(/must not cover the edhAdminApiKeySecretArn secret/);
         }
         expect(
             withEdh((edh) => {
                 edh.edhAdminApiKeySecretArn = secretArn("aws");
-                edh.sessionBootstrap.secretNamePrefix = "vams/edh-session/";
+                edh.sessionBootstrap.secretNamePrefix = "vams/edh-session/"; // pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
             })
         ).not.toThrow();
     });
@@ -1125,7 +1130,7 @@ describe("sessionBootstrap", () => {
             /sessionBootstrap.secretNamePrefix must be a Secrets Manager name prefix/
         );
         expect(
-            withBootstrap((b) => (b.secretNamePrefix = "team-a/vams_edh.sessions/"))
+            withBootstrap((b) => (b.secretNamePrefix = "team-a/vams_edh.sessions/")) // pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         ).not.toThrow();
     });
 

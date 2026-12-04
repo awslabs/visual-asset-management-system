@@ -140,6 +140,6 @@ export const RESOURCE_PARAM_KEYS = {
         deployedUrl: "web/deployedUrl",
     },
     location: {
-        apiKeyArn: "location/apiKeyArn",
+        apiKeyArn: "location/apiKeyArn", // pragma: allowlist secret - constant, a parameter name, not a value
     },
 } as const;

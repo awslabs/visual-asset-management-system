@@ -32,12 +32,17 @@ function resolve(base: unknown, mutate: (c: any) => void): () => Config.Config {
     const config = JSON.parse(JSON.stringify(base));
     config.env.account = "123456789012";
     config.app.baseStackName = "vamstest";
+    mutate(config);
     if (config.app.useAlb?.enabled) {
         config.app.useAlb.domainHost = "vams.example.com";
-        config.app.useAlb.certificateArn =
-            "arn:aws:acm:us-east-1:123456789012:certificate/11111111-2222-3333-4444-555555555555";
+        config.app.useAlb.certificateArn = `arn:${
+            config.env.region.startsWith("us-gov")
+                ? "aws-us-gov"
+                : config.env.region.startsWith("eusc")
+                ? "aws-eusc"
+                : "aws"
+        }:acm:${config.env.region}:123456789012:certificate/11111111-2222-3333-4444-555555555555`;
     }
-    mutate(config);
     (fs.readFileSync as unknown as jest.Mock).mockImplementation(
         (p: string, ...rest: unknown[]) => {
             if (typeof p === "string" && p.endsWith("config.json")) return JSON.stringify(config);

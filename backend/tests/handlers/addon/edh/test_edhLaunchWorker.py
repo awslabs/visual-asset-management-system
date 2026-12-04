@@ -183,7 +183,7 @@ def _launch_finding(desktop_record):
 
 def _provisioned_row(**overrides):
     """A CREATING row whose launch minted a session credential."""
-    return creating_row(apiKeyId="key-1", secretName=SECRET_NAME, secretArn=SECRET_ARN,
+    return creating_row(apiKeyId="key-1", secretName=SECRET_NAME, secretArn=SECRET_ARN,  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
                         keyExpiresAt="2026-09-08T20:00:00Z", **overrides)
 
 

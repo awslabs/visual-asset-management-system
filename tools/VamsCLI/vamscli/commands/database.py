@@ -141,7 +141,7 @@ def database():
 
 
 @database.command()
-@click.option('--show-deleted', is_flag=True, help='Include deleted databases')
+@click.option('--show-deleted', is_flag=True, help='List only deleted databases (active ones are not listed)')
 @click.option('--page-size', type=int, help='Number of items per page')
 @click.option('--max-items', type=int, help='Maximum total items to fetch (only with --auto-paginate, default: 10000)')
 @click.option('--starting-token', help='Token for pagination (manual pagination)')
@@ -174,7 +174,7 @@ def list(ctx: click.Context, show_deleted: bool, page_size: Optional[int], max_i
         vamscli database list --page-size 200
         vamscli database list --starting-token "token123" --page-size 200
         
-        # With filters
+        # Only the deleted databases (active ones are not listed)
         vamscli database list --show-deleted
         vamscli database list --json-output
     """

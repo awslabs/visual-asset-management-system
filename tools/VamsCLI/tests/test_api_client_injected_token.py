@@ -30,8 +30,8 @@ from vamscli.utils.api_client import (
 from vamscli.utils.exceptions import AuthenticationError, PermissionDeniedError
 
 BASE = "https://abc123.execute-api.us-west-2.amazonaws.com/api"
-TOKEN_A = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyLWEifQ.c2lnbmF0dXJlLWE"
-TOKEN_B = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyLWIifQ.c2lnbmF0dXJlLWI"
+TOKEN_A = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyLWEifQ.c2lnbmF0dXJlLWE"  # pragma: allowlist secret - test fixture, a token stub with no valid signature
+TOKEN_B = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyLWIifQ.c2lnbmF0dXJlLWI"  # pragma: allowlist secret - test fixture, a token stub with no valid signature
 AUTHORIZER_DENY = {"Message": "User is not authorized to access this resource with an explicit deny"}
 
 

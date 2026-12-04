@@ -57,7 +57,7 @@ _auth_mock.request_to_claims = _mock_request_to_claims
 # test module that first imports auditLogging after this stub is installed
 # fails at collection (test_physna_auth_stub_surface.py).
 _auth_mock.AUTH_METHOD_JWT = "jwt"
-_auth_mock.AUTH_METHOD_API_KEY = "apiKey"
+_auth_mock.AUTH_METHOD_API_KEY = "apiKey"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 sys.modules["handlers.auth"] = _auth_mock
 
 

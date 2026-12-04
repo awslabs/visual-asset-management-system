@@ -69,6 +69,10 @@ MSG_FILE_NOT_FOUND = "File not found in S3"
 MSG_VERSION_ARCHIVED = "File version has been archived and cannot be downloaded"
 MSG_FILE_CHECK_FAILED = "Error checking file in S3"
 MSG_FILE_TYPE_NOT_ALLOWED = "Unallowed file extension or content type in asset file"
+# The answer (400) for a requested key that names a folder (#1186): one URL can only name one object, and the
+# folder's own marker object is empty. Refused before any S3 call.
+MSG_FOLDER_KEY = ("A folder cannot be downloaded with downloadType assetFile; list the folder and download each "
+                  "file, or use Download as Zip.")
 
 # Status code for a requested version that is a delete marker.
 STATUS_VERSION_ARCHIVED = 410
@@ -350,10 +354,10 @@ def check_file_eligibility(database_id: str, asset_id: str, s3_client, asset_buc
     """Run every per-file check for one requested key and return what to sign.
 
     Order (each step refuses before the next runs): key containment and length, the per-key
-    quarantine block when one is passed, asset-version pin resolution, then for a prefix (key
-    ending in ``/``) the blocklist over every object and
-    the prefix's own existence, or for a single file one HeadObject of the requested version
-    covering existence, delete marker and blocklist.
+    folder refusal (a key ending in ``/`` answers 400 MSG_FOLDER_KEY, #1186), quarantine block when one is
+    passed, asset-version pin resolution, then one HeadObject of the requested version covering existence,
+    delete marker and blocklist. `max_workers`, `list_objects` and `object_exists` are kept for callers and
+    no longer used here (the whole-prefix check went with the folder download).
 
     Args:
         version_id: per-file S3 version (None = latest); replaced by the pin's version when an
@@ -388,6 +392,11 @@ def check_file_eligibility(database_id: str, asset_id: str, s3_client, asset_buc
     if nested is not None and nested.holder(final_key) is not None:
         raise VAMSGeneralErrorResponse(MSG_FILE_NOT_FOUND)
 
+    # A key that names a folder (the asset's own folder included) is refused before any S3 call (#1186). It used to
+    # answer "File not found" (no marker object) or sign the empty marker object.
+    if final_key.endswith('/'):
+        raise VAMSGeneralErrorResponse(MSG_FOLDER_KEY)
+
     if check_key_quarantine is not None:
         check_key_quarantine(final_key, bool(version_id or asset_version_id or asset_version_alias))
 
@@ -402,34 +411,24 @@ def check_file_eligibility(database_id: str, asset_id: str, s3_client, asset_buc
             resolve_file_version=resolve_file_version,
             resolve_alias=resolve_alias)
 
-    if final_key.endswith('/'):
-        # Prefix download (asset base location): validate every object under it
-        if not validate_prefix_content_types(s3_client, asset_bucket, final_key,
-                                             max_workers=max_workers,
-                                             list_objects=list_objects,
-                                             is_allowed=is_allowed):
-            raise VAMSGeneralErrorResponse(MSG_FILE_TYPE_NOT_ALLOWED)
-        if not object_exists(asset_bucket, final_key):
+    # Single file: one HeadObject covers existence and the blocklist - critical for bulk
+    # requests, where per-key round trips bound the whole request's latency. A requested
+    # version is headed itself, so an older version stays downloadable when the latest is a
+    # delete marker.
+    head_params = {'Bucket': asset_bucket, 'Key': final_key}
+    if version_id:
+        head_params['VersionId'] = version_id
+    try:
+        head = s3_client.head_object(**head_params)
+    except ClientError as e:
+        if e.response['Error']['Code'] in ('404', 'NoSuchKey'):
             raise VAMSGeneralErrorResponse(MSG_FILE_NOT_FOUND)
-    else:
-        # Single file: one HeadObject covers existence and the blocklist - critical for bulk
-        # requests, where per-key round trips bound the whole request's latency. A requested
-        # version is headed itself, so an older version stays downloadable when the latest is a
-        # delete marker.
-        head_params = {'Bucket': asset_bucket, 'Key': final_key}
-        if version_id:
-            head_params['VersionId'] = version_id
-        try:
-            head = s3_client.head_object(**head_params)
-        except ClientError as e:
-            if e.response['Error']['Code'] in ('404', 'NoSuchKey'):
-                raise VAMSGeneralErrorResponse(MSG_FILE_NOT_FOUND)
-            if e.response['Error']['Code'] in ('405', 'MethodNotAllowed'):
-                # This version is a delete marker
-                raise VAMSGeneralErrorResponse(MSG_VERSION_ARCHIVED, status_code=STATUS_VERSION_ARCHIVED)
-            logger.exception(f"Error checking file: {e}")
-            raise VAMSGeneralErrorResponse(MSG_FILE_CHECK_FAILED)
-        if not is_allowed(final_key, head.get('ContentType', '')):
-            raise VAMSGeneralErrorResponse(MSG_FILE_TYPE_NOT_ALLOWED)
+        if e.response['Error']['Code'] in ('405', 'MethodNotAllowed'):
+            # This version is a delete marker
+            raise VAMSGeneralErrorResponse(MSG_VERSION_ARCHIVED, status_code=STATUS_VERSION_ARCHIVED)
+        logger.exception(f"Error checking file: {e}")
+        raise VAMSGeneralErrorResponse(MSG_FILE_CHECK_FAILED)
+    if not is_allowed(final_key, head.get('ContentType', '')):
+        raise VAMSGeneralErrorResponse(MSG_FILE_TYPE_NOT_ALLOWED)
 
     return final_key, version_id

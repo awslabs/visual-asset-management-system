@@ -565,7 +565,7 @@ function synthFresh(
 
     // Construct id MUST equal stackName — see the header note on Nag suppression paths.
     const stack = new Infra.CoreVAMSStack(app, stackName, {
-        env: { account: ACCOUNT, region: t.region },
+        env: { account: config.env.account, region: t.region },
         stackName,
         ssmWafArnRegional: wafArns?.regional ?? "",
         ssmWafArnCloudfront: wafArns?.cloudfront ?? "",

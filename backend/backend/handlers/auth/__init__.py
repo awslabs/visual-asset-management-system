@@ -12,7 +12,7 @@ logger = safeLogger()
 #'apiKey'; everything else -- a JWT (Cognito or external IDP), which sets nothing, and a Lambda
 #cross-call, which has no authorizer -- reads as 'jwt'.
 AUTH_METHOD_JWT = "jwt"
-AUTH_METHOD_API_KEY = "apiKey"
+AUTH_METHOD_API_KEY = "apiKey"  # pragma: allowlist secret - constant, an auth method name, not a key
 
 #Set to True on the claims when customAuthClaimsCheckOverride raised. CasbinEnforcer refuses every
 #check for claims that carry it (handlers/authz), so the request is denied.
