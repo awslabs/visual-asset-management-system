@@ -658,9 +658,9 @@ class TestExecutionFailureReason:
     def test_credentials_are_redacted_as_the_execution_routes_redact_them(self):
         reason = engine.execution_failure_reason(
             "Error: request failed with SessionToken=probe-session-value and "
-            "AKIAIOSFODNN7EXAMPLE")
+            "AKIAIOSFODNN7EXAMPLE")  # pragma: allowlist secret - test fixture, an example key id, not a credential
         assert "probe-session-value" not in reason
-        assert "AKIAIOSFODNN7EXAMPLE" not in reason
+        assert "AKIAIOSFODNN7EXAMPLE" not in reason  # pragma: allowlist secret - test fixture, an example key id, not a credential
         assert reason.startswith("Error: request failed with SessionToken=")
 
     @pytest.mark.parametrize("error", [None, "", "   \n\t\n", 42, {"Error": "x"}])

@@ -1591,7 +1591,7 @@ function buildCopyPartsStateMachine(
             destination: stateMachineLogGroup(
                 scope,
                 "LargeObjectCopyPartsStateMachineLogGroup",
-                "/aws/vendedlogs/VAMSStateMachine-LargeObjectCopyParts",
+                "/aws/vendedlogs/VAMSStateMachine-LargeObjectCopyParts", // pragma: allowlist secret - constant, a log group name, not a secret
                 storage,
                 config
             ),
@@ -1799,7 +1799,7 @@ function buildCopyStateMachine(
     const logGroup = stateMachineLogGroup(
         scope,
         "LargeObjectCopyStateMachineLogGroup",
-        "/aws/vendedlogs/VAMSStateMachine-LargeObjectCopy",
+        "/aws/vendedlogs/VAMSStateMachine-LargeObjectCopy", // pragma: allowlist secret - constant, a log group name, not a secret
         storage,
         config
     );

@@ -31,7 +31,7 @@ from backend.backend.handlers.assets import sqsUploadFileLarge as sq  # noqa: E4
 
 ASSET_BUCKET = {'bucketId': 'reg-asset', 'bucketName': 'asset-bucket', 'baseAssetsPrefix': '',
                 'bucketRegion': 'us-east-1'}
-EXEC = "0123456789abcdef0123456789abcdef"
+EXEC = "0123456789abcdef0123456789abcdef"  # pragma: allowlist secret - test fixture, a hash or id, not a secret
 RUN_BUCKET = {'bucketId': 'reg-run', 'bucketName': 'run-bucket', 'baseAssetsPrefix': 'vams/'}
 
 

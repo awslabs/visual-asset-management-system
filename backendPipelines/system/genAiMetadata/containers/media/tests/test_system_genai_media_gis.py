@@ -408,10 +408,10 @@ class TestLayerFile:
                      "PASSWORD=semi;colonVALUE;PWD=pwdVALUE;API_KEY=apikeyVALUE;APIKEY=apikey2VALUE;KEY=keyVALUE;"
                      "ACCESS_KEY=akVALUE;CREDENTIAL=credVALUE;AUTH=authVALUE;SIG=sigVALUE;TOKEN=tokVALUE;"
                      "VERSION=sde.DEFAULT;AUTHENTICATION_MODE=DBMS;"
-                     "URL=https://urlUSER:urlPASS@maps.example.com:6443/arcgis/rest?token=urlTOKEN#frag")
+                     "URL=https://urlUSER:urlPASS@maps.example.com:6443/arcgis/rest?token=urlTOKEN#frag")  # pragma: allowlist secret - test fixture, example URL credentials
         document = lyrx_dict(workspace=workspace, workspace_factory="SDE")
         document["layerDefinitions"][0]["featureTable"]["dataConnection"]["url"] = (
-            "https://fieldUSER:fieldPASS@services.example.com/arcgis/rest/services/Parcels/FeatureServer/0"
+            "https://fieldUSER:fieldPASS@services.example.com/arcgis/rest/services/Parcels/FeatureServer/0"  # pragma: allowlist secret - test fixture, example URL credentials
             "?token=fieldTOKEN&f=json")
         path, ctx = _lyrx(tmp_path, document)
         result = gis.extract_lyrx(path, ctx)

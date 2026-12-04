@@ -86,7 +86,7 @@ REVOKED_SECRET_VALUE = json.dumps({"revoked": True})
 _SECRET_GONE_CODES = ("ResourceNotFoundException", "InvalidRequestException")
 # Secrets Manager's answer when the key a secret is encrypted under cannot encrypt: disabled, pending
 # deletion or gone. The value cannot be replaced then; the container can still be removed.
-_SECRET_KEY_UNUSABLE_CODE = "EncryptionFailure"
+_SECRET_KEY_UNUSABLE_CODE = "EncryptionFailure"  # pragma: allowlist secret - constant, an error code name, not a value
 # Row attributes cleared by a revoke; the secret attributes, the instance binding among them, are
 # cleared only when the container goes.
 CLEARED_KEY_ATTRIBUTES = {"apiKeyId": "", "keyExpiresAt": ""}

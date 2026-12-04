@@ -425,7 +425,7 @@ class TestGuardrail:
         written to execution.status.json, the window's .failed.json and the log carries each filter's policy,
         type, action and confidence and nothing of the match."""
         s3 = _seed(FakeS3())
-        secret = "ACCOUNT 4111-1111-1111-1111 belongs to Jane Q. Public"
+        secret = "ACCOUNT 4111-1111-1111-1111 belongs to Jane Q. Public"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         blocked = converse_response("Blocked by the guardrail.", stop_reason="guardrail_intervened",
                                     trace={"guardrail": {"inputAssessment": {"gr-abc123": {
                                         "sensitiveInformationPolicy": {"piiEntities": [
@@ -700,8 +700,8 @@ class TestFrameFallbacks:
         assert s3.downloads == []
 
 
-_SIGNATURE = "8f3a0c2b9d1e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a"
-_SESSION_TOKEN = "IQoJb3JpZ2luX2VjEBQaCXVzLWVhc3QtMSJHMEUCIQD0zEXAMPLESESSIONTOKEN"
+_SIGNATURE = "8f3a0c2b9d1e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a"  # pragma: allowlist secret - test fixture, a hash or id, not a secret
+_SESSION_TOKEN = "IQoJb3JpZ2luX2VjEBQaCXVzLWVhc3QtMSJHMEUCIQD0zEXAMPLESESSIONTOKEN"  # pragma: allowlist secret - test fixture, an id or placeholder, not a credential
 _SIGNED_QUERY = (f"?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAEXAMPLE%2F20260914%2Fus-east-1%2Fs3%2Faws4_request"
                  f"&X-Amz-Date=20260914T000000Z&X-Amz-Expires=900&X-Amz-Security-Token={_SESSION_TOKEN}"
                  f"&X-Amz-SignedHeaders=host&X-Amz-Signature={_SIGNATURE}")
