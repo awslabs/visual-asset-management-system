@@ -148,17 +148,21 @@ class TestMetadataSearchModes:
         clause = _query_builder(search_module)._build_metadata_search_query("x OR y", "value", "asset")
         should = clause["bool"]["should"]
         assert clause["bool"]["minimum_should_match"] == 1
-        assert [entry["query_string"]["query"] for entry in should] == ["*x*", "*y*"]
-        # The fields each engine answers a wildcard value search on (#1285; field names per engine in
-        # tests/handlers/authz/test_search_metadata_exact_and_prefix_values.py)
-        values = search_module.FieldClassifier.flat_object_value_fields("asset", wildcard=True)
-        assert all(entry["query_string"]["fields"] == values for entry in should)
+        # A contains search matches the lower-cased value copy and, beside it, the case-sensitive `_value`
+        # query_string, which keeps today's matches until the documents carry the copy (#1302)
+        def expected(word):
+            return {"bool": {"minimum_should_match": 1, "should": [
+                {"wildcard": {"txt_md_values": {"value": word}}},
+                {"query_string": {"query": word, "fields": ["MD_._value"], "default_operator": "OR",
+                                  "analyze_wildcard": True, "lenient": True}},
+            ]}}
+        assert should == [expected("*x*"), expected("*y*")]
 
     def test_value_mode_term_with_colon_is_a_value(self, search_module):
         clause = _query_builder(search_module)._build_metadata_search_query("12:30", "value", "asset")
-        assert clause["query_string"]["fields"] == search_module.FieldClassifier.flat_object_value_fields(
-            "asset", wildcard=True)
-        assert clause["query_string"]["query"] == "*12\\:30*"
+        assert clause["bool"]["should"][0] == {"wildcard": {"txt_md_values": {"value": "*12:30*"}}}
+        assert clause["bool"]["should"][1]["query_string"]["query"] == "*12\\:30*"
+        assert clause["bool"]["should"][1]["query_string"]["fields"] == ["MD_._value"]
 
     def test_both_mode_still_parses_field_value_pairs(self, search_module):
         clause = _query_builder(search_module)._build_metadata_search_query(

@@ -392,8 +392,11 @@ code {
 .carousel input#img-3:focus-visible ~ .carousel-dots label#img-dot-3,
 .carousel input#img-4:focus-visible ~ .carousel-dots label#img-dot-4 {
     opacity: 1;
+    /* Two tones, so the ring keeps 3:1 against both the slide image and the page: a 2px ring in the
+       focus colour with a 2px halo in the surface colour just outside it. */
     outline: 2px solid var(--vams-border-selected);
-    outline-offset: 2px;
+    outline-offset: 0;
+    box-shadow: 0 0 0 4px var(--vams-bg-primary);
 }
 
 .carousel input:checked + .slide-container .nav label {

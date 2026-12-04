@@ -11,7 +11,6 @@ The trigger's pending check is covered in test_complianceTrigger.py
 (TestOnePendingCascadePerTriggerAsset). Run against a DynamoDB double built from the CDK table
 definition, so the condition expressions are evaluated rather than asserted as strings."""
 
-from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
 import boto3
@@ -48,10 +47,6 @@ OTHER_ID = "5b1e2c3d-0000-4000-8000-000000000002"
 ID_PARAMS = {"cascadeId": CASCADE_ID}
 
 
-def _iso(delta):
-    return (datetime.now(timezone.utc) + delta).isoformat()
-
-
 def _pending(cascade_id=CASCADE_ID, timeout=None, created="2026-10-20T10:00:00+00:00"):
     row = {"cascadeId": cascade_id, "state": "pending_approval", "triggeredByDatabaseId": DB,
            "triggeredByAssetId": ASSET, "createdAt": created, "requireApproval": True,
@@ -62,8 +57,10 @@ def _pending(cascade_id=CASCADE_ID, timeout=None, created="2026-10-20T10:00:00+0
     return row
 
 
-EXPIRED = _iso(timedelta(minutes=-1))
-CURRENT = _iso(timedelta(hours=1))
+# Fixed instants far on either side of any test run: a timestamp taken from the clock at import goes
+# stale when a worker reaches this file long after collecting it (#1876).
+EXPIRED = "2000-01-01T00:00:00+00:00"
+CURRENT = "2999-01-01T00:00:00+00:00"
 
 
 def _run(event, *rows):

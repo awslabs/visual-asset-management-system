@@ -1316,12 +1316,36 @@ Mirrors `backend/CLAUDE.md` "Workflow Execution Input Metadata: Opt-in Sections"
     domains do not offer the same document versioning. A test that stubs the file write also patches
     `reconcile_written_file_document`.
 -   **A query keeps each word in its field.** Never put a raw value with spaces into
-    `query_string` text. The general keyword query uses `FieldClassifier.any_word_anywhere_query`
-    (any word, anywhere inside a value); a field filter with wildcards on an analyzed text field
-    `every_word_in_field_query`; a wildcard pattern on a keyword-typed field `whole_value_pattern`;
-    a contains search of metadata values `every_word_anywhere_in_values_query`. A value the caller
+    `query_string` text. The general keyword query uses `FieldClassifier.keyword_search_clause`
+    over the terms `common.searchTerms.parse_search_terms` reads (a word, or a phrase in one pair of
+    double quotes; any term, anywhere inside a value, ignoring case, #1302 and #1309; more than
+    `MAX_SEARCH_TERMS` (40; about 24 clauses a term on the file index against the engine's 1,024) distinct terms is a 400 from the request model). Analyzed text fields
+    take one escaped `query_string`; each `.keyword` subfield takes a case-insensitive `wildcard`
+    clause per term (`common.searchTerms.keyword_contains_clause`; `KEYWORD_CASE_FORM` switches it to
+    `regexp`). A metadata or attribute value is NEVER matched with a case-insensitive `wildcard` or
+    `regexp` on `MD_._value` / `AB_._value`: that matches nothing on OpenSearch 3.x (provisioned 3.5
+    and Serverless NEXTGEN; measured in #2310). The indexers write each document's lower-cased leaf
+    values into the plain keyword arrays `txt_md_values` (both indexes) and `txt_ab_values` (file
+    index) (`common/indexing/valueCopies.py`, set in `add_metadata_fields` / `add_attribute_fields` of
+    `models/indexing.py`; mapping in `deployschema.ts` `getValueCopyProperties`, added to an existing
+    index by put-mapping on every deploy), and `FieldClassifier.flat_value_contains_clauses` matches
+    the lower-cased term there plus the old case-sensitive `_value` query_string beside it, so a
+    partly re-indexed index loses no match until the `searchValueCopies` migration step has run. A field filter with wildcards on an analyzed text
+    field uses `every_word_in_field_query`; a wildcard pattern on a keyword-typed field
+    `whole_value_pattern`; a contains search of metadata values `every_word_anywhere_in_values_clause`
+    (every word, ignoring case; an exact `=`, quoted or wildcard value stays case-sensitive). A value the caller
     wrapped in one pair of double quotes is that exact value: `FieldClassifier.quoted_exact_value`,
     `exact_phrase` and `split_metadata_query`; never escape the caller's quotes into the searched value.
+-   **Without OpenSearch a natural-language hit's location is read from the metadata table
+    (#1738).** `vectorSearchService._metadata_location_step` runs after `_authorize`, only when
+    `OPENSEARCH_DISABLED` and `enrich`: one paged Query of the metadata table's
+    `DatabaseIdAssetIdFilePathIndex` per hit of the answer page (at most `MAX_SIZE`, on
+    `SEARCH_WORKERS` threads, within `LOCATION_STEP_SECONDS`), through
+    `common/indexing/metadataRecords.py` (the indexers' record rules; the drift test
+    `tests/common/test_metadataRecords_drift.py` pins its `normalize_metadata_value` to both
+    indexers' copies) and `common/indexing/geoLocation.py`. Only the location keys reach the
+    answer, and a failed read adds the `location:unavailable` warning. The Lambda has
+    `dynamodb:Query` on that one index, only without OpenSearch (`buildVectorSearchFunction`).
 -   **Flat-object value fields depend on the query, not the engine.** For an exact or prefix term
     name only the root (`MD_`, `AB_`) or a key (`MD_.<key>`). Neither engine rewrites any other
     wildcard pattern, so it names `<root>._value` (a value) or `<root>._valueAndPath` (one key's

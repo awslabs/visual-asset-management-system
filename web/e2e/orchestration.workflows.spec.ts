@@ -18,6 +18,7 @@ import {
     searchBox,
     VIEWPORTS,
 } from "./support/fixtures";
+import { denyApiRoutes } from "./support/routeDecision";
 
 /**
  * Workflows page — permanent smoke coverage. Environment-agnostic: derives a workflow from whatever
@@ -42,6 +43,9 @@ const WORKFLOW_ACTION_ROUTES: Record<
     executions: ["GET", "/workflows/executions"],
     archive: ["DELETE", "/database/{databaseId}/workflows/{workflowId}"],
 };
+
+/** The read route behind View on an ordinary workflow (WorkflowsPage's `mayRead`). */
+const WORKFLOW_READ_ROUTE = "/database/{databaseId}/workflows/{workflowId}";
 
 function mayUse(routes: AllowedApiRoute[], action: keyof typeof WORKFLOW_ACTION_ROUTES): boolean {
     const [method, path] = WORKFLOW_ACTION_ROUTES[action];
@@ -83,7 +87,7 @@ test.describe("Workflows page", () => {
         await expect(searchBox(page)).toBeVisible();
     });
 
-    test("a workflow card's actions menu offers Edit / Execute / View Executions / Archive", async ({
+    test("a workflow card's actions menu offers Edit or View / Execute / View Executions / Archive", async ({
         page,
     }) => {
         const name = await firstCardName(page, { system: false });
@@ -92,7 +96,8 @@ test.describe("Workflows page", () => {
         test.skip(!routes, "The role's allowed API routes could not be read (no API context)");
         const actions = Object.keys(LABELS) as (keyof typeof LABELS)[];
         test.skip(
-            !actions.some((action) => mayUse(routes!, action)),
+            !actions.some((action) => mayUse(routes!, action)) &&
+                !routeAllowed(routes!, "GET", WORKFLOW_READ_ROUTE),
             "This role may use none of a workflow card's actions, so its menu is empty"
         );
         await openCardMenu(page, name!);
@@ -105,7 +110,13 @@ test.describe("Workflows page", () => {
                 await expect(item, `${LABELS[action]} hidden from this role`).toHaveCount(0);
             }
         }
-        await expect(menuItem(page, "View")).toHaveCount(0);
+        // View exactly when the role may read the workflow but not update it (#1176, D3).
+        const mayRead = routeAllowed(routes!, "GET", WORKFLOW_READ_ROUTE);
+        if (mayRead && !mayUse(routes!, "edit")) {
+            await expect(menuItem(page, "View"), "View for a read-only role").toBeVisible();
+        } else {
+            await expect(menuItem(page, "View"), "no View beside Edit").toHaveCount(0);
+        }
         await page.keyboard.press("Escape");
     });
 
@@ -382,3 +393,37 @@ for (const [name, viewport] of [
         });
     });
 }
+
+test.describe("Workflow builder — read-only without the update route (#1176)", () => {
+    test("an ordinary workflow opens as View Workflow, locked, with no template 403s", async ({
+        page,
+    }) => {
+        // The decision withdraws PUT on the workflow route, the way a role without it sees the list.
+        await denyApiRoutes(page, [
+            { method: "PUT", path: "/database/{databaseId}/workflows/{workflowId}" },
+        ]);
+        const forbidden: string[] = [];
+        page.on("response", (response) => {
+            if (response.status() === 403 && /\/templates(\?|$)/.test(response.url())) {
+                forbidden.push(response.url());
+            }
+        });
+        await gotoOrchestration(page, "workflows", "Workflows");
+        const id = await firstCardName(page, { system: false });
+        test.skip(!id, "No ordinary workflow in this environment");
+        const items = await openCardMenu(page, id!);
+        // With the update route withdrawn the card offers View (the role may still read it), not Edit.
+        const view = items.filter({ hasText: /^View$/ });
+        await expect(view).toHaveCount(1);
+        await expect(items.filter({ hasText: /^Edit$/ })).toHaveCount(0);
+        await view.click();
+        await expect(page.getByRole("heading", { name: "View Workflow", level: 1 })).toBeVisible({
+            timeout: 30_000,
+        });
+        await expect(page.getByLabel("Workflow Name")).toBeDisabled();
+        await page.getByRole("button", { name: "Next" }).click();
+        await page.getByRole("button", { name: "Next" }).click();
+        await expect(page.getByText("Errors (blocking save)")).toHaveCount(0);
+        expect(forbidden).toEqual([]);
+    });
+});

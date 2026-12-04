@@ -3,14 +3,15 @@
 
 """A keyword query of several words finds a record by its metadata (#1273).
 
-The general query is a query_string. query_string splits its text at unescaped whitespace into terms
-and, with default_operator OR, a value matches when any term does. A metadata or attribute value (the
-flat-object ``_value`` subfield) and every ``.keyword`` subfield are keyword-typed: the whole value,
-a sentence included, is one term, and a wildcard term must match all of it. Wrapping the whole query
-(``*maintenance log*``) therefore asked for a value ending in ``maintenance`` or starting with ``log``,
-and found the file whose keywords read "..., maintenance log, ..." by neither word. Each word is now
-wrapped on its own. The model below applies those query_string rules to keyword values; the values are
-the ones a test deployment's pipeline wrote on a file that each word alone found and the phrase did not.
+The general query's analyzed text fields take one query_string: query_string splits its text at unescaped
+whitespace into terms and, with default_operator OR, a value matches when any term does. A metadata or
+attribute value (the flat-object ``_value`` subfield) and every ``.keyword`` subfield are keyword-typed:
+the whole value, a sentence included, is one term, and a wildcard term must match all of it. Wrapping the
+whole query (``*maintenance log*``) therefore asked for a value ending in ``maintenance`` or starting with
+``log``. Each word is wrapped on its own in the query_string, and each term gets its own case-insensitive
+wildcard clause on the keyword-typed fields (#1302). The model below applies those rules to keyword values;
+the values are the ones a test deployment's pipeline wrote on a file that each word alone found and the
+phrase did not.
 """
 
 import re
@@ -50,35 +51,38 @@ def _terms(text):
     return terms
 
 
-def _wildcard(term):
+def _wildcard(term, lower=False):
     out, i = [], 0
     while i < len(term):
         ch = term[i]
         if ch == "\\" and i + 1 < len(term):
-            out.append(re.escape(term[i + 1]))
+            out.append(re.escape(term[i + 1].lower() if lower else term[i + 1]))
             i += 2
             continue
-        out.append("(?s:.*)" if ch == "*" else "(?s:.)" if ch == "?" else re.escape(ch))
+        out.append("(?s:.*)" if ch == "*" else "(?s:.)" if ch == "?" else re.escape(ch.lower() if lower else ch))
         i += 1
     return re.compile("".join(out))
 
 
-def _matches_keyword_value(clause, value):
-    """Whether a query_string clause with default_operator OR matches one keyword-typed value."""
-    assert clause["default_operator"] == "OR"
-    return any(_wildcard(term).fullmatch(value) for term in _terms(clause["query"]))
-
-
-def _general_clauses(module, query, index_type="file", simple=False):
+def _general(module, query, index_type="file", simple=False):
     if simple:
         builder = module.SimpleSearchQueryBuilder(module.DatabaseAccessManager())
         request = module.SimpleSearchRequestModel(query=query)
-        clause = builder._build_simple_query_clause(request, ["db1"], index_type)
-        general = clause["bool"]["must"][0]
-    else:
-        builder = module.DualIndexQueryBuilder(module.DatabaseAccessManager())
-        general = builder._build_general_search_query(query, True, index_type)
-    return [entry["query_string"] for entry in general["bool"]["should"]]
+        return builder._build_simple_query_clause(request, ["db1"], index_type)["bool"]["must"][0]
+    builder = module.DualIndexQueryBuilder(module.DatabaseAccessManager())
+    return builder._build_general_search_query(query, True, index_type)
+
+
+def _matches_keyword_value(general, value):
+    """Whether the wildcard clauses of a general query on the `.keyword` fields (``case_insensitive``) and on
+    the lower-cased value copies (a plain keyword, the term lower-cased) match one whole keyword value."""
+    clauses = [c["wildcard"] for c in general["bool"]["should"] if "wildcard" in c]
+    assert clauses
+    for clause in clauses:
+        (field, spec), = clause.items()
+        assert spec.get("case_insensitive", False) is (not field.startswith("txt_"))
+    return any(_wildcard(spec["value"], lower=True).fullmatch(value.lower())
+               for clause in clauses for spec in clause.values())
 
 
 @pytest.mark.unit
@@ -90,40 +94,49 @@ class TestAPhraseFindsTheValueItsWordsFind:
         ("night conveyor", KEYWORDS),
     ])
     def test_the_phrase_matches(self, search_module, simple, query, value):
-        clauses = _general_clauses(search_module, query, simple=simple)
         # each word alone matches, so the phrase must too
         for word in query.split():
-            assert all(_matches_keyword_value(c, value) for c in _general_clauses(search_module, word, simple=simple))
-        assert all(_matches_keyword_value(c, value) for c in clauses), [c["query"] for c in clauses]
+            assert _matches_keyword_value(_general(search_module, word, simple=simple), value)
+        assert _matches_keyword_value(_general(search_module, query, simple=simple), value)
 
     @pytest.mark.parametrize("simple", [False, True])
     def test_a_record_matching_any_one_word_is_found(self, search_module, simple):
-        """The words are alternatives (default_operator OR): one matching word is enough."""
-        clauses = _general_clauses(search_module, "zzz-not-there gearbox", simple=simple)
-        assert all(_matches_keyword_value(c, KEYWORDS) for c in clauses)
-        assert not any(_matches_keyword_value(c, KEYWORDS) for c in _general_clauses(search_module, "zzz qqq"))
+        """The words are alternatives: one matching word is enough."""
+        assert _matches_keyword_value(_general(search_module, "zzz-not-there gearbox", simple=simple), KEYWORDS)
+        assert not _matches_keyword_value(_general(search_module, "zzz qqq"), KEYWORDS)
 
     def test_each_word_is_wrapped_on_its_own(self, search_module):
         for simple in (False, True):
             for index_type in ("asset", "file"):
-                for clause in _general_clauses(search_module, "maintenance  log", index_type, simple=simple):
-                    assert clause["query"] == "*maintenance* *log*"
-                    assert clause["default_operator"] == "OR"
+                general = _general(search_module, "maintenance  log", index_type, simple=simple)
+                text = general["bool"]["should"][0]["query_string"]
+                assert text["query"] == "*maintenance* *log*"
+                assert text["default_operator"] == "OR"
+                values = {c["wildcard"]["str_assetname.keyword"]["value"] for c in general["bool"]["should"]
+                          if "wildcard" in c and "str_assetname.keyword" in c["wildcard"]}
+                assert values == {"*maintenance*", "*log*"}
 
 
 @pytest.mark.unit
 class TestTheWordsStayLiteral:
+    def _terms_of(self, search_module, query):
+        general = _general(search_module, query)
+        return (general["bool"]["should"][0]["query_string"]["query"],
+                [c["wildcard"]["str_assetname.keyword"]["value"] for c in general["bool"]["should"]
+                 if "wildcard" in c and "str_assetname.keyword" in c["wildcard"]])
+
     def test_a_single_word_is_unchanged(self, search_module):
-        assert search_module.FieldClassifier.any_word_anywhere_query("pump") == "*pump*"
+        assert self._terms_of(search_module, "pump") == ("*pump*", ["*pump*"])
 
     def test_wildcards_and_operators_are_literal(self, search_module):
-        text = search_module.FieldClassifier.any_word_anywhere_query("a*b c? (x) AND")
+        text, wildcards = self._terms_of(search_module, "a*b c? (x) AND")
         assert text == "*a\\*b* *c\\?* *\\(x\\)* *AND*"
-        assert not _wildcard(_terms(text)[0]).fullmatch("aXXb")
-        assert _wildcard(_terms(text)[0]).fullmatch("xa*by")
+        assert wildcards == ["*a\\*b*", "*c\\?*", "*(x)*", "*AND*"]
+        assert not _wildcard(wildcards[0]).fullmatch("aXXb")
+        assert _wildcard(wildcards[0]).fullmatch("xa*by")
 
     def test_a_repeated_word_is_asked_once(self, search_module):
-        assert search_module.FieldClassifier.any_word_anywhere_query("log log  pump log") == "*log* *pump*"
+        assert self._terms_of(search_module, "log log  pump log") == ("*log* *pump*", ["*log*", "*pump*"])
 
     def test_a_blank_query_matches_any_value_as_before(self, search_module):
-        assert search_module.FieldClassifier.any_word_anywhere_query("   ") == "*"
+        assert _general(search_module, "   ")["query_string"]["query"] == "*"
