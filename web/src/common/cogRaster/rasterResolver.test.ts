@@ -29,6 +29,7 @@ import {
     attributeFacts,
     clearRasterAttributeCache,
     cogKeyFor,
+    convertedCogFor,
     fileIdentity,
     isCogFileName,
     isStaleCog,
@@ -323,11 +324,102 @@ describe("prefer the converted COG", () => {
 
     it("does not look for a COG when a COG is opened directly", async () => {
         const direct = { ...FILE, key: COG_KEY };
-        attributesByKey({ [COG_KEY]: { cog_link_cogFile: "/other.cog.tif" } });
+        attributesByKey({
+            [COG_KEY]: {
+                cog_link_cogFile: "/other.cog.tif",
+                cog_link_cogOf: FILE.key,
+                cog_link_outputCrs: "EPSG:3857",
+            },
+        });
         headers({ [COG_KEY]: "cog-3857.tif" });
         const result: any = await prepareRaster(direct);
         expect(result.file.key).toBe(COG_KEY);
         expect(result.usedCog).toBe(false);
+    });
+
+    // #2323: the COG pipeline converts a user's own non-3857 `*.cog.tif` and links its output.
+    describe("a source that is itself named *.cog.tif", () => {
+        const NAMED = { ...FILE, key: "/maps/ortho.cog.tif" };
+        const NAMED_COG = "/maps/ortho.cog.tif.cog.tif";
+
+        it("draws its converted COG when cog_link_cogFile is recorded", async () => {
+            attributesByKey({
+                [NAMED.key]: {
+                    ext_is_cog: true,
+                    ext_crs: "EPSG:26917",
+                    ext_georeferenced: true,
+                    cog_link_cogFile: NAMED_COG,
+                },
+                [NAMED_COG]: {
+                    ext_is_cog: true,
+                    ext_crs: "EPSG:3857",
+                    ext_georeferenced: true,
+                    cog_link_cogOf: NAMED.key,
+                    cog_link_cogOfVersionId: "v2",
+                    cog_link_outputCrs: "EPSG:3857",
+                },
+            });
+            headers({ [NAMED_COG]: "cog-3857.tif" });
+            (fetchFileInfo as jest.Mock).mockResolvedValue([
+                true,
+                { versions: [{ versionId: "v2", isLatest: true }] },
+            ]);
+            const result: any = await prepareRaster(NAMED);
+            expect(result).toMatchObject({
+                mode: "tile",
+                usedCog: true,
+                staleCog: false,
+                sourceKey: NAMED.key,
+            });
+            expect(result.file.key).toBe(NAMED_COG);
+        });
+
+        it("is drawn itself when no COG is recorded", async () => {
+            attributesByKey({ [NAMED.key]: { ext_is_cog: true, ext_crs: "EPSG:3857" } });
+            headers({ [NAMED.key]: "cog-3857.tif" });
+            const result: any = await prepareRaster(NAMED);
+            expect(result).toMatchObject({ mode: "tile", usedCog: false });
+            expect(result.file.key).toBe(NAMED.key);
+            expect(requestPresignedUrl).not.toHaveBeenCalledWith(
+                expect.objectContaining({ key: NAMED_COG })
+            );
+        });
+
+        it("is drawn itself when the caller switches the COG off", async () => {
+            attributesByKey({
+                [NAMED.key]: { ext_crs: "EPSG:3857", cog_link_cogFile: NAMED_COG },
+            });
+            headers({ [NAMED.key]: "cog-3857.tif" });
+            const result: any = await prepareRaster(NAMED, { preferCog: false });
+            expect(result.usedCog).toBe(false);
+            expect(result.file.key).toBe(NAMED.key);
+        });
+
+        it("decides from the link and the output marks, not from the name", () => {
+            // The link is followed for a non-3857 source, whatever its name.
+            expect(convertedCogFor(NAMED.key, { crs: "EPSG:26917", cogFile: NAMED_COG })).toBe(
+                NAMED_COG
+            );
+            expect(convertedCogFor(FILE.key, { cogFile: COG_KEY })).toBe(COG_KEY);
+            // No link: nothing to switch to.
+            expect(convertedCogFor(NAMED.key, { crs: "EPSG:26917" })).toBeUndefined();
+            // A conversion output is shown itself, even if a link was written on it.
+            expect(
+                convertedCogFor(NAMED_COG, { cogOf: NAMED.key, cogFile: "/other.cog.tif" })
+            ).toBeUndefined();
+            expect(
+                convertedCogFor(NAMED_COG, { cogOfVersionId: "v2", cogFile: "/other.cog.tif" })
+            ).toBeUndefined();
+            expect(
+                convertedCogFor(NAMED_COG, { crs: "EPSG:3857", cogFile: "/other.cog.tif" })
+            ).toBeUndefined();
+            expect(
+                convertedCogFor(NAMED_COG, { cogOutputCrs: "EPSG:3857", cogFile: "/other.cog.tif" })
+            ).toBeUndefined();
+            // A link never sends a file to itself, with or without the leading slash.
+            expect(convertedCogFor(NAMED.key, { cogFile: "maps/ortho.cog.tif" })).toBeUndefined();
+            expect(convertedCogFor(FILE.key, { cogFile: FILE.key })).toBeUndefined();
+        });
     });
 
     it("can be switched off", async () => {
