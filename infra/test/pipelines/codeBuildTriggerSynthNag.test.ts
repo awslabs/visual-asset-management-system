@@ -75,7 +75,7 @@ function everyPipelineAndAddon(c: any): void {
     pipelines.useRapidPipeline.useEks.ecrContainerImageURI = image("rapid-eks");
     pipelines.useModelOps.ecrContainerImageURI = image("modelops");
     pipelines.useIsaacLabTraining.acceptNvidiaEula = true;
-    const tokenSecret = `arn:${c.env.partition}:secretsmanager:${c.env.region}:${ACCOUNT}:secret:placeholder-hf-AbCdEf`;
+    const tokenSecret = `arn:${c.env.partition}:secretsmanager:${c.env.region}:${ACCOUNT}:secret:placeholder-hf-AbCdEf`; // pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
     for (const name of ["useNvidiaCosmos", "useNvidiaCosmos3", "useNvidiaGr00t", "useImageTo3d"]) {
         pipelines[name].huggingFaceToken = "";
         pipelines[name].huggingFaceTokenSecretArn = tokenSecret;
@@ -105,7 +105,7 @@ function everyPipelineAndAddon(c: any): void {
     const physna = c.app.addons.usePhysnaSync;
     physna.enabled = true;
     physna.tenantId = "11111111-2222-3333-4444-555555555555";
-    physna.credentialsSecretArn = `arn:${c.env.partition}:secretsmanager:${c.env.region}:${ACCOUNT}:secret:physna-AbCdEf`;
+    physna.credentialsSecretArn = `arn:${c.env.partition}:secretsmanager:${c.env.region}:${ACCOUNT}:secret:physna-AbCdEf`; // pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
     const garnet = c.app.addons.useGarnetFramework;
     garnet.enabled = true;
     garnet.garnetApiEndpoint = "https://garnet.example.com";

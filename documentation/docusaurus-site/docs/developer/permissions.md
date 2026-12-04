@@ -690,7 +690,7 @@ Key differences between the template format and the constraint creation API form
 -   Variable placeholders (`{{VARIABLE}}`) are replaced with values from `variableValues`.
 
 :::note[Templates create constraints only]
-The template import API creates constraints but does not create roles or assign users to roles. You must create the role and assign users separately using the `/roles` and `/user-roles` API endpoints.
+The template import API creates constraints but does not create roles or assign users to roles. Create the role first, then import the template: an import whose `ROLE_NAME` does not exist is refused with a `400` that names the role, and no constraint is written. Assign users separately using the `/user-roles` API endpoint.
 :::
 
 ---

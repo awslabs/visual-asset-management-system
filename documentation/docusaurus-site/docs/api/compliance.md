@@ -372,7 +372,7 @@ A move to another scope is refused with `400` when the new scope is a database a
 
 ## Delete a compliance schema
 
-Deletes every version of a schema that no database or asset is bound to, and records a `schema_deleted` audit entry. Remove the schema's bindings first — the delete is refused while any database or asset compliance record still names it.
+Deletes every version of a schema that no database or asset is bound to, and records a `schema_deleted` audit entry. Remove the schema's bindings first — the delete is refused while a database binds the schema or an asset compliance record under a database id names it, an archived asset's record included. A deleted database's row and records (`<databaseId>#deleted`) do not count, and the delete does not change them.
 
 ```
 DELETE /compliance/schemas/{schemaName}
@@ -396,11 +396,11 @@ DELETE /compliance/schemas/{schemaName}
 
 ### Error responses
 
-| Status | Description                                                                                                                                                   |
-| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | Invalid `schemaName`, the schema does not exist, the schema is bound to a database or asset, or the schema belongs to a deleted database (or one being moved) |
-| `403`  | Not authorized                                                                                                                                                |
-| `500`  | Internal server error                                                                                                                                         |
+| Status | Description                                                                                                                                                                                                 |
+| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid `schemaName`, the schema does not exist, the schema is bound to a database or asset (a deleted database's binding does not count), or the schema belongs to a deleted database (or one being moved) |
+| `403`  | Not authorized                                                                                                                                                                                              |
+| `500`  | Internal server error                                                                                                                                                                                       |
 
 ---
 

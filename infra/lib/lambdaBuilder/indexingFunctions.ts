@@ -126,7 +126,8 @@ export function buildSqsBucketSyncFunction(
 
     fun.addToRolePolicy(
         new iam.PolicyStatement({
-            actions: ["sns:CreateTopic", "sns:DeleteTopic"],
+            // Bucket sync creates no topic (an asset gets one on its first subscription); it only removes one
+            actions: ["sns:DeleteTopic"],
             resources: [assetTopicWildcardArn],
         })
     );

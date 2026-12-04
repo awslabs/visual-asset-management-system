@@ -320,10 +320,10 @@ class TestValueSectionsAndCaps:
 
     def test_sensitive_and_content_keys_are_redacted_in_every_section(self, clients):
         auditLogging.log_action(api_event(), "pipelineTemplateUpdate",
-                                changes={"configBody": "PROMPT", "password": "p4ss"},
+                                changes={"configBody": "PROMPT", "password": "p4ss"},  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
                                 previous={"configBody": "OLD"},
                                 request_parameters={"sessionToken": "t0k"},
-                                details={"secretAccessKey": "AKIA"})
+                                details={"secretAccessKey": "AKIA"})  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         message = clients.module.messages()[0]
         for value in ("PROMPT", "p4ss", "OLD", "t0k", "AKIA"):
             assert value not in message
@@ -441,7 +441,7 @@ class TestActor:
 
     def test_api_key(self, clients):
         actor = self._actor(clients, api_event(api_key_id="key-123"))
-        assert actor == {"userId": "alice", "authMethod": "apiKey", "apiKeyId": "key-123"}
+        assert actor == {"userId": "alice", "authMethod": "apiKey", "apiKeyId": "key-123"}  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
     def test_cross_call_for_a_user(self, clients):
         event = {"lambdaCrossCall": {"userName": "bob"},
@@ -907,7 +907,7 @@ class TestCredentialFieldRedaction:
 
     def test_fields_that_only_contain_the_word_stay_readable(self, clients):
         # Control: whole-name matching, so ordinary fields are not hidden.
-        ordinary = {"passwordPolicy": "strong", "secretArn": "arn:aws:secretsmanager:x", "accessTokenExpiry": 3600,
+        ordinary = {"passwordPolicy": "strong", "secretArn": "arn:aws:secretsmanager:x", "accessTokenExpiry": 3600,  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
                     "clientSecretRotatedOn": "2026-11-12", "privateKeyFingerprint": "ab:cd"}
         auditLogging.log_action(api_event(), "assetUpdate", changes=ordinary)
         _, payload, _ = parse(clients.module.messages()[0])

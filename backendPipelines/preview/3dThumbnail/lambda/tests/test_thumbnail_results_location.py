@@ -47,7 +47,7 @@ import legacy_parse as legacy  # noqa: E402
 
 # The image's utils/pipeline/objects.py at development 8cddbe3f6 (`git ls-tree 8cddbe3f6 <path>`).
 PRE1415_OBJECTS = os.path.join(_FIXTURES, "pre1415", "thumbnail_objects.py")
-PRE1415_BLOB = "0f4a1eeb89874f2903e87679297d97becf9af1c5"
+PRE1415_BLOB = "0f4a1eeb89874f2903e87679297d97becf9af1c5"  # pragma: allowlist secret - test fixture, a hash or id, not a secret
 
 RESULTS_PREFIX = "pipelines/p1/MJOB/output/E1/results/"
 RESULTS_URI = "s3://out-bkt/" + RESULTS_PREFIX

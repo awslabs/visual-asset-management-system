@@ -23,7 +23,7 @@ SESSION_A = "9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b"
 SESSION_B = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
 # Credential-shaped values EDH renders beside the events; none may come back or reach a log line.
 TOKEN = "tok-" + "z" * 24
-PASSWORD = "pw-" + "q" * 16
+PASSWORD = "pw-" + "q" * 16  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 CAPACITY_TEXT = ("An error occurred (InsufficientInstanceCapacity) when calling the CreateCapacityReservation "
                  "operation (reached max retries: 4): Insufficient capacity.")
 CAPACITY_FAILURE = {"event": "placement_failed", "errorCode": "InsufficientInstanceCapacity",
@@ -39,7 +39,7 @@ def _record(session_id=SESSION_A, owner=UID, events=(), **fields):
     """A desktop as EDH's per-user listing renders it, credentials included."""
     record = {
         "session_uuid": session_id, "session_owner": owner, "session_state": "error",
-        "session_name": "3f2a9c1e4b7d4e0a9d2b6c1f8a7e5b30",
+        "session_name": "3f2a9c1e4b7d4e0a9d2b6c1f8a7e5b30",  # pragma: allowlist secret - test fixture, a hash or id, not a secret
         "connection_string": "https://dcv.example.internal/host/?authToken=" + TOKEN + "#" + session_id,
         "authentication_token": TOKEN, "session_token": TOKEN, "broker_session_id": TOKEN,
         "session_local_admin_password": PASSWORD, "last_event_type": "placement_failed",

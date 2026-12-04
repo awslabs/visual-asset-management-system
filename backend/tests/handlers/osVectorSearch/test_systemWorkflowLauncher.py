@@ -30,7 +30,7 @@ from botocore.exceptions import (
 from tests.handlers.osVectorSearch.vectorsearch_support import load_handler
 
 MESSAGE = {"databaseId": "db1", "assetId": "a1", "relativeFileKey": "/part.glb", "versionId": "",
-           "reindexRunId": "abc123def456", "chunk": 3}
+           "reindexRunId": "abc123def456", "chunk": 3}  # pragma: allowlist secret - test fixture, a hash or id, not a secret
 TRIGGER_ROW = {
     "workflowDatabaseId:workflowId": "GLOBAL:system-genai-metadata", "triggerType": "fileUpload",
     "triggerBaseType": "fileUpload", "enabled": True,

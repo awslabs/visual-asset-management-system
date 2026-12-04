@@ -42,7 +42,7 @@ class TestAuthMethod:
 
     def test_an_api_key_caller_carries_the_id_of_its_key(self):
         out = request_to_claims(_rest_event(**{"vams:authMethod": "apiKey", "vams:apiKeyId": "k-1"}))
-        assert out["apiKeyId"] == "k-1"
+        assert out["apiKeyId"] == "k-1"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
     def test_a_jwt_caller_carries_no_key_id(self):
         assert request_to_claims(_rest_event())["apiKeyId"] is None
@@ -100,4 +100,4 @@ class TestAuthMethod:
         with open(os.path.abspath(_AUTHORIZER_CORE), "r", encoding="utf-8") as handle:
             source = handle.read()
         assert "'vams:authMethod': 'apiKey'" in source
-        assert auth_module.AUTH_METHOD_API_KEY == "apiKey"
+        assert auth_module.AUTH_METHOD_API_KEY == "apiKey"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential

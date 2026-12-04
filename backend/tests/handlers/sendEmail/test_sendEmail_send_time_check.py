@@ -29,7 +29,7 @@ recipients = sys.modules.get("common.notificationRecipients")
 
 ASSET_ID = "turbine-blade"
 DATABASE_ID = "db1"
-TOPIC_ARN = "arn:aws:sns:us-east-1:123456789012:AssetTopicdb1-turbine-blade-0123456789abcdef"
+TOPIC_ARN = "arn:aws:sns:us-east-1:123456789012:AssetTopicdb1-turbine-blade-0123456789abcdef"  # pragma: allowlist secret - test fixture, an SNS topic ARN with an example account
 SUBSCRIPTION_SORT = f"Asset:{DATABASE_ID}:{ASSET_ID}"
 
 ASSET_TABLE = "assetStorageTable"

@@ -24,7 +24,7 @@ os.environ.setdefault("PRESIGNED_URL_TIMEOUT_SECONDS", "3600")
 from backend.backend.handlers.assets import uploadFile  # noqa: F401,E402
 
 GIB = 1024 ** 3
-EXEC = "0123456789abcdef0123456789abcdef"
+EXEC = "0123456789abcdef0123456789abcdef"  # pragma: allowlist secret - test fixture, a hash or id, not a secret
 TEMP_PREFIX = f"pipelines/p/j/output/{EXEC}/files/"
 SIZES = {"small.glb": 1024, "big.e57": 3 * GIB, "edge.bin": GIB}
 

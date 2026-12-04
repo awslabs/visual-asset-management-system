@@ -132,6 +132,11 @@ def status_for(error):
     # listing of an asset that does not exist. Missing and denied answer alike, so no response says which ids exist.
     if name == "APIError" and ("(404)" in str(error) or "(403)" in str(error)):
         return grpc.StatusCode.NOT_FOUND
+    # A download of a file that does not exist. The API answers a 400 "File not found in S3", which the CLI
+    # reports as "Invalid download request: File not found in S3"; a 404 it maps itself reads "File not found: ...".
+    if name == "APIError" and (str(error).startswith("File not found")
+                               or str(error).startswith("Invalid download request: File not found")):
+        return grpc.StatusCode.NOT_FOUND
     return grpc.StatusCode.UNAVAILABLE
 
 

@@ -33,7 +33,7 @@ def _context(remaining_ms):
 
 def _continuation(invocations, clear_start_key=None, deleted=0):
     return {"operation": "clear", "continuation": {
-        "runId": "abc123def456", "phase": "clear", "clearStartKey": clear_start_key, "startAfter": None,
+        "runId": "abc123def456", "phase": "clear", "clearStartKey": clear_start_key, "startAfter": None,  # pragma: allowlist secret - test fixture, a hash or id, not a secret
         "chunk": 0, "enqueued": 0, "deleted": deleted, "invocations": invocations}}
 
 
@@ -58,7 +58,7 @@ class TestInvocationCap:
             reindexer.lambda_handler(_continuation(CAP - 1), _context(60000))
         reindexer.lambda_client.invoke.assert_not_called()
         failure = json.loads(str(excinfo.value))
-        assert failure["reindexRunId"] == "abc123def456" and failure["phase"] == "clear"
+        assert failure["reindexRunId"] == "abc123def456" and failure["phase"] == "clear"  # pragma: allowlist secret - test fixture, a hash or id, not a secret
         assert failure["error"].startswith("ReindexHopLimitReached: the run reached 200 invocations")
         resumed = failure["resumePayload"]["continuation"]
         # The work this invocation did is kept, and the resumed run gets a fresh invocation budget.
@@ -87,7 +87,7 @@ class TestInvocationCap:
             reindexer.lambda_handler(_continuation(CAP - 1), _context(60000))
         resume = json.loads(str(excinfo.value))["resumePayload"]
         body = json.loads(reindexer.lambda_handler(resume, _context(600000))["body"])
-        assert body["reindexRunId"] == "abc123def456"
+        assert body["reindexRunId"] == "abc123def456"  # pragma: allowlist secret - test fixture, a hash or id, not a secret
         assert body["phase"] == "done"
         assert body["deleted"] == 3
         assert body["invocations"] == 1

@@ -107,9 +107,9 @@ TASKS_WITHOUT_PHYSICS_PRESETS = frozenset((
     "IsaacContrib-Open-Drawer-OpenArm", "IsaacContrib-Cartpole-Camera-Showcase-Direct",
     "IsaacContrib-Deploy-GearAssembly-Rizon4s-Grav",
     "IsaacContrib-Deploy-GearAssembly-Rizon4s-Grav-ROS-Inference",
-    "IsaacContrib-Deploy-GearAssembly-UR10e-2F140", "IsaacContrib-Deploy-GearAssembly-UR10e-2F85",
-    "IsaacContrib-Deploy-GearAssembly-UR10e-2F140-ROS-Inference",
-    "IsaacContrib-Deploy-GearAssembly-UR10e-2F85-ROS-Inference",
+    "IsaacContrib-Deploy-GearAssembly-UR10e-2F140", "IsaacContrib-Deploy-GearAssembly-UR10e-2F85",  # pragma: allowlist secret - constant, an Isaac Lab task name
+    "IsaacContrib-Deploy-GearAssembly-UR10e-2F140-ROS-Inference",  # pragma: allowlist secret - constant, an Isaac Lab task name
+    "IsaacContrib-Deploy-GearAssembly-UR10e-2F85-ROS-Inference",  # pragma: allowlist secret - constant, an Isaac Lab task name
     "IsaacContrib-Deploy-Reach-Rizon4s", "IsaacContrib-Deploy-Reach-Rizon4s-ROS-Inference",
     "IsaacContrib-Deploy-Reach-UR10e", "IsaacContrib-Deploy-Reach-UR10e-ROS-Inference",
     "IsaacContrib-Navigation-3DObstacles-ARL-Robot-1",
@@ -121,9 +121,9 @@ TASKS_WITHOUT_PHYSICS_PRESETS = frozenset((
     "IsaacContrib-Humanoid-AMP-Walk-Direct", "IsaacContrib-Lift-Cube-Franka",
     "IsaacContrib-Lift-Cube-Franka-IK-Abs", "IsaacContrib-Lift-Cube-Franka-IK-Rel",
     "IsaacContrib-Lift-Cube-OpenArm", "IsaacContrib-PickPlace-Locomanipulation-G1-Abs",
-    "IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs", "IsaacContrib-Multitask-Manipulation",
+    "IsaacContrib-PickPlace-FixedBaseUpperBodyIK-G1-Abs", "IsaacContrib-Multitask-Manipulation",  # pragma: allowlist secret - constant, an Isaac Lab task name
     "IsaacContrib-Navigation-Flat-AnymalC", "IsaacContrib-PickPlace-GR1T2-Abs",
-    "IsaacContrib-NutPour-GR1T2-Pink-IK-Abs", "IsaacContrib-ExhaustPipe-GR1T2-Pink-IK-Abs",
+    "IsaacContrib-NutPour-GR1T2-Pink-IK-Abs", "IsaacContrib-ExhaustPipe-GR1T2-Pink-IK-Abs",  # pragma: allowlist secret - constant, an Isaac Lab task name
     "IsaacContrib-PickPlace-GR1T2-WaistEnabled-Abs", "IsaacContrib-PickPlace-G1-InspireFTP-Abs",
     "IsaacContrib-Reach-OpenArmBi", "IsaacContrib-Reach-OpenArm",
     "IsaacContrib-Stack-Cube-Instance-Randomize-Franka",

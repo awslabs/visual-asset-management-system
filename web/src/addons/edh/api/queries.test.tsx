@@ -440,7 +440,7 @@ describe("useOsSignIn", () => {
         username: "vabcdefghij23456",
         osFamily: "windows",
         credential: "desktopPassword",
-        password: "winpw-" + "x".repeat(12),
+        password: "winpw-" + "x".repeat(12), // pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
     };
 
     beforeEach(() => {
@@ -533,7 +533,7 @@ describe("useOsSignIn", () => {
 
         // The same workstation again, answering another password: a per-session cache would show the
         // earlier one while this call is pending.
-        const later = { ...SIGN_IN, password: "winpw-" + "y".repeat(12) };
+        const later = { ...SIGN_IN, password: "winpw-" + "y".repeat(12) }; // pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         let resolve: (value: [boolean, typeof SIGN_IN]) => void = () => undefined;
         (workstationService.getOsSignIn as jest.Mock).mockReturnValue(
             new Promise<[boolean, typeof SIGN_IN]>((settle) => {

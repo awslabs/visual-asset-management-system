@@ -66,7 +66,7 @@ class TestTheWorkerEnvironment:
         mod = _load()
         body = ("json.dump(dict(os.environ), open(os.path.join(os.path.dirname(job_path), 'env.json'), 'w'))\n"
                 "json.dump({'ok': True}, open(result_path, 'w'))\n")
-        secrets = {"AWS_ACCESS_KEY_ID": "AKIAEXAMPLE", "AWS_SECRET_ACCESS_KEY": "secret",
+        secrets = {"AWS_ACCESS_KEY_ID": "AKIAEXAMPLE", "AWS_SECRET_ACCESS_KEY": "secret",  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
                    "AWS_SESSION_TOKEN": "token", "AWS_LAMBDA_RUNTIME_API": "127.0.0.1:9001"}
         with patch.dict(os.environ, secrets):
             _run(mod, tmp_path, body)

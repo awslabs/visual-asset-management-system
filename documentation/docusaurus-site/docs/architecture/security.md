@@ -313,6 +313,14 @@ Audit log search authorizes twice: the `/audit` route, then the `auditLog` objec
 
 The free-text terms an auditor types into a search are restricted-charset text (letters, digits and a few punctuation marks, at most 128 characters each). The search must apply them again to every page, so they are stored in the search's handle row in the KMS-encrypted `AuditLogQueriesStorageTable`, readable only by the search function. The row expires `app.auditLogging.search.handleRetentionMinutes` (default 60) after its last use, a row past its expiry is treated as not found before DynamoDB deletes it, and the terms are removed as soon as the search is stopped, fails, times out or its export is complete. Audit records and function logs of the search hold only the term count, total length and a SHA-256 digest. Do not put secrets in search terms; the terms are not redacted in the handle row.
 
+### Workflow state machine logging
+
+Every AWS Step Functions state machine VAMS creates, in a stack or at run time for a saved workflow, writes every state transition to Amazon CloudWatch Logs and never the state input and output (`includeExecutionData` is `false`). The state input carries values such as the workflow's task token, which must not be stored in a log group. There is no setting that turns it back on. The execution view in the web app, `vamscli workflow execution logs` and the MCP execution log tool keep working: the status, error and cause come from Step Functions, the state timeline from the execution history, and the container and Lambda logs are unchanged.
+
+To see the full input and output of one run, read the execution in the Step Functions console or with `aws stepfunctions get-execution-history`. That needs `states:GetExecutionHistory`, a separate permission, and Step Functions keeps the history of a Standard state machine for 90 days.
+
+Log events written by VAMS 2.6.x keep their content until the log group's retention (one year by default) removes them. To remove them earlier, shorten the log group's retention or delete its log streams. A workflow saved by VAMS 2.6.x is updated by the `workflowStateMachineLogging` step of the v2.6 to v2.7 migration (see [Update the solution](../deployment/update-the-solution.md)).
+
 ### MFA-Aware Roles
 
 Roles can require MFA verification. When a role has `mfaRequired=True`, it is only active when the user's authentication claims include `mfaEnabled=True`. This provides an additional security layer for privileged operations.
