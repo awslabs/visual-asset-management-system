@@ -206,7 +206,7 @@ A workflow opens read-only, titled **View Workflow**, when your role may not upd
 
 ![Workflows page showing two built-in workflows](/img/workflows_page_20261109_v2.7.png)
 
-Each entry's **⋮** actions menu holds **Edit**, **Execute**, **View Executions**, and **Archive**, limited to the actions your permissions allow. A system workflow, marked **System**, offers **View** in place of **Edit**, where only **Enabled** can change when your role may update workflows (otherwise **Enabled** and **Save** are disabled with the reason), and lists **Archive** disabled with the reason shown on hover or focus; in its trigger list **Add** and **Delete** are disabled the same way, and **Edit** switches a trigger on or off.
+Each entry's **⋮** actions menu holds **Edit**, **Execute**, **View Executions**, and **Archive**, limited to the actions your permissions allow. A workflow your role may read but not update offers **View** in place of **Edit** and opens as **View Workflow**. A system workflow, marked **System**, offers **View** in place of **Edit**, where only **Enabled** can change when your role may update workflows (otherwise **Enabled** and **Save** are disabled with the reason), and lists **Archive** disabled with the reason shown on hover or focus; in its trigger list **Add** and **Delete** are disabled the same way, and **Edit** switches a trigger on or off.
 
 ## Creating a workflow
 
