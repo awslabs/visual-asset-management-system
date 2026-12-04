@@ -5,19 +5,26 @@
 
 import React, { useState, Suspense } from "react";
 import ButtonDropdown from "@cloudscape-design/components/button-dropdown";
+import ErrorBoundary from "../../common/ErrorBoundary";
+import { lazyWithRetry } from "../../../utils/chunkLoadRecovery";
 import type { ExecuteInputFile } from "../../../features/orchestration/types";
 import { useAllowedRoutes } from "../../../features/orchestration/permissions/useAllowedRoutes";
 import { routeDisabledReason } from "../../../features/orchestration/permissions/routeDisabledReason";
-import { lazyWithRetry } from "../../../utils/chunkLoadRecovery";
-import ErrorBoundary from "../../common/ErrorBoundary";
 
 const EXECUTE_WORKFLOW_API_ROUTE = "/workflows/{workflowDatabaseId}/{workflowId}/execute";
 
 // The execute modal belongs to the orchestration module (Tailwind + Radix). It is lazy-loaded so the
 // Cloudscape file-manager bundle does not pull in that module — and its React tree, which mounts under
 // `.orchestration-root`, keeps Tailwind's utilities scoped away from the surrounding Cloudscape page.
+// It loads the way a route page does (lazyWithRetry), with one difference: a chunk that fails to
+// download is retried once, and a failure that survives the retry is caught by the boundary below
+// instead of reloading the page. A reload is right for a route page, which is the whole screen;
+// here it would replace the asset page, with whatever the user had open in the file manager,
+// without a word. No storage is passed, which is how `lazyWithRetry` is told not to reload: the
+// boundary's Reload button leaves the choice to the user (#2207).
 const ExecuteWorkflowModal = lazyWithRetry(
-    () => import("../../../features/orchestration/executions/ExecuteWorkflowModal")
+    () => import("../../../features/orchestration/executions/ExecuteWorkflowModal"),
+    { storage: null }
 );
 
 export interface AutomationActionsProps {
@@ -79,20 +86,19 @@ const AutomationActions: React.FC<AutomationActionsProps> = ({
 
             {/* Mounted only once opened: until then the orchestration chunk is never fetched. */}
             {modalOpen && (
-                <ErrorBoundary
-                    componentName="The workflow dialog"
-                    onReset={() => setModalOpen(false)}
-                >
-                    <Suspense fallback={null}>
-                        <ExecuteWorkflowModal
-                            open={modalOpen}
-                            onClose={() => setModalOpen(false)}
-                            databaseId={databaseId}
-                            assetId={assetId}
-                            presetInputFiles={inputFiles}
-                        />
-                    </Suspense>
-                </ErrorBoundary>
+                <div className="automation-load-status">
+                    <ErrorBoundary componentName="Execute Workflow">
+                        <Suspense fallback={null}>
+                            <ExecuteWorkflowModal
+                                open={modalOpen}
+                                onClose={() => setModalOpen(false)}
+                                databaseId={databaseId}
+                                assetId={assetId}
+                                presetInputFiles={inputFiles}
+                            />
+                        </Suspense>
+                    </ErrorBoundary>
+                </div>
             )}
         </>
     );
