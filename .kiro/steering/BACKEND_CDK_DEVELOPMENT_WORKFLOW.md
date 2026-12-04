@@ -1313,12 +1313,30 @@ Mirrors `backend/CLAUDE.md` "Workflow Execution Input Metadata: Opt-in Sections"
     domains do not offer the same document versioning. A test that stubs the file write also patches
     `reconcile_written_file_document`.
 -   **A query keeps each word in its field.** Never put a raw value with spaces into
-    `query_string` text. The general keyword query uses `FieldClassifier.any_word_anywhere_query`
-    (any word, anywhere inside a value); a field filter with wildcards on an analyzed text field
-    `every_word_in_field_query`; a wildcard pattern on a keyword-typed field `whole_value_pattern`;
-    a contains search of metadata values `every_word_anywhere_in_values_query`. A value the caller
+    `query_string` text. The general keyword query uses `FieldClassifier.keyword_search_clause`
+    over the terms `common.searchTerms.parse_search_terms` reads (a word, or a phrase in one pair of
+    double quotes; any term, anywhere inside a value, ignoring case, #1302 and #1309; more than
+    `MAX_SEARCH_TERMS` (64) distinct terms is a 400 from the request model). Analyzed text fields
+    take one escaped `query_string`; every keyword-typed field (each `.keyword` subfield and the
+    flat-object `<root>._value`) takes a case-insensitive `wildcard` clause per term, built only by
+    `common.searchTerms.keyword_contains_clause`, whose `KEYWORD_CASE_FORM` constant is the one place
+    that switches to the `regexp` form. Never send a case-sensitive `query_string` wildcard to a
+    keyword-typed field for a contains search. A field filter with wildcards on an analyzed text
+    field uses `every_word_in_field_query`; a wildcard pattern on a keyword-typed field
+    `whole_value_pattern`; a contains search of metadata values `every_word_anywhere_in_values_clause`
+    (every word, ignoring case; an exact `=`, quoted or wildcard value stays case-sensitive). A value the caller
     wrapped in one pair of double quotes is that exact value: `FieldClassifier.quoted_exact_value`,
     `exact_phrase` and `split_metadata_query`; never escape the caller's quotes into the searched value.
+-   **Without OpenSearch a natural-language hit's location is read from the metadata table
+    (#1738).** `vectorSearchService._metadata_location_step` runs after `_authorize`, only when
+    `OPENSEARCH_DISABLED` and `enrich`: one paged Query of the metadata table's
+    `DatabaseIdAssetIdFilePathIndex` per hit of the answer page (at most `MAX_SIZE`, on
+    `SEARCH_WORKERS` threads, within `LOCATION_STEP_SECONDS`), through
+    `common/indexing/metadataRecords.py` (the indexers' record rules; the drift test
+    `tests/common/test_metadataRecords_drift.py` pins its `normalize_metadata_value` to both
+    indexers' copies) and `common/indexing/geoLocation.py`. Only the location keys reach the
+    answer, and a failed read adds the `location:unavailable` warning. The Lambda has
+    `dynamodb:Query` on that one index, only without OpenSearch (`buildVectorSearchFunction`).
 -   **Flat-object value fields depend on the query, not the engine.** For an exact or prefix term
     name only the root (`MD_`, `AB_`) or a key (`MD_.<key>`). Neither engine rewrites any other
     wildcard pattern, so it names `<root>._value` (a value) or `<root>._valueAndPath` (one key's
