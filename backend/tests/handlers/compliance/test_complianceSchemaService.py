@@ -4,7 +4,7 @@
 """complianceSchemaService: route dispatch, both authorization tiers, input validation, and the
 schema registry's write semantics (new version per write; DELETE refuses a schema a live database
 or asset is bound to and removes every version of an unbound one). A deleted database's row and
-records (`<databaseId>#deleted`) do not keep a schema bound (#2216)."""
+records (`<databaseId>#deleted`) do not keep a schema bound."""
 
 import json
 from types import SimpleNamespace
@@ -609,7 +609,7 @@ class TestDeleteSchema:
 
 
 #######################
-# A deleted database does not keep a schema bound (#2216)
+# A deleted database does not keep a schema bound
 #######################
 
 BOUND_MESSAGE = "Schema is bound to a database or asset and cannot be deleted"
