@@ -1,0 +1,142 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * Core spec for the controls the asset page offers by route decision (#1642, #1886, #2146, #1162,
+ * #1037, #2207).
+ *
+ * Every allow or deny the page shows comes from `GET /auth/routes/api/allowed` through
+ * `useAllowedRoutes`; the API still authorizes each call. Each case reads the real decision first and
+ * expects the control to follow it, then withdraws one route from the answer (`denyApiRoutes`) and
+ * expects the control disabled with its reason. Run the suite as the administrator, a
+ * `database-readonly` role and a `database-user` role: the first half then follows each role's own
+ * decision, with no second sign-in needed for the second half.
+ *
+ * Data (Rule 1): the asset comes from `findAssetsWithFiles`; a case skips with the reason when the
+ * environment holds none. Nothing is created or changed (Rule 2): dialogs are opened and dismissed.
+ */
+
+import { test, expect, type Page } from "@playwright/test";
+import {
+    actionDisabledReason,
+    allowedApiRoutes,
+    findAssetsWithFiles,
+    openFileManager,
+    routeAllowed,
+    type AssetFileRef,
+} from "./support/fixtures";
+import { denyApiRoutes } from "./support/routeDecision";
+
+const ASSET_ROUTE = "/database/{databaseId}/assets/{assetId}";
+const EXECUTE_ROUTE = "/workflows/{workflowDatabaseId}/{workflowId}/execute";
+const FILE_METADATA_ROUTE = "/database/{databaseId}/assets/{assetId}/metadata/file";
+const REVERT_ROUTE = "/database/{databaseId}/assets/{assetId}/revertFileVersion/{versionId}";
+const DOWNLOAD_ROUTE = "/database/{databaseId}/assets/{assetId}/download";
+
+async function someAsset(page: Page): Promise<AssetFileRef> {
+    const assets = await findAssetsWithFiles(page, 1);
+    test.skip(
+        !assets || assets.length === 0,
+        "No distributable asset with a file in this environment"
+    );
+    return assets![0];
+}
+
+async function openAssetPage(page: Page, asset: AssetFileRef): Promise<void> {
+    await page.goto(`/#/databases/${asset.databaseId}/assets/${asset.assetId}`, {
+        waitUntil: "domcontentloaded",
+    });
+    await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible({ timeout: 60_000 });
+}
+
+test.describe("Asset page: Edit follows the update route (#1642)", () => {
+    test("Edit is enabled exactly when the role's decision allows PUT on the asset route", async ({
+        page,
+    }) => {
+        const asset = await someAsset(page);
+        const routes = await allowedApiRoutes(page);
+        test.skip(!routes, "No API context to read the route decision with");
+        await openAssetPage(page, asset);
+        const edit = page.getByRole("button", { name: "Edit", exact: true });
+        await expect(edit).toBeVisible({ timeout: 30_000 });
+        const reason = await actionDisabledReason(edit);
+        if (routeAllowed(routes!, "PUT", ASSET_ROUTE)) expect(reason).toBe("");
+        else expect(reason).toMatch(/does not allow editing/i);
+    });
+
+    test("Edit is disabled, with its reason, when the decision withdraws the route", async ({
+        page,
+    }) => {
+        const asset = await someAsset(page);
+        await denyApiRoutes(page, [{ method: "PUT", path: ASSET_ROUTE }]);
+        await openAssetPage(page, asset);
+        const edit = page.getByRole("button", { name: "Edit", exact: true });
+        await expect(edit).toBeVisible({ timeout: 30_000 });
+        expect(await actionDisabledReason(edit)).toMatch(/does not allow editing/i);
+    });
+});
+
+test.describe("File manager: Execute Workflow follows the execute route (#1037)", () => {
+    test("Execute Workflow is disabled, with its reason, when the decision withdraws the route", async ({
+        page,
+    }) => {
+        const asset = await someAsset(page);
+        await denyApiRoutes(page, [{ method: "POST", path: EXECUTE_ROUTE }]);
+        await openFileManager(page, asset.databaseId, asset.assetId);
+        await page.getByText(asset.key.replace(/^\//, ""), { exact: true }).first().click();
+        const automation = page.getByRole("button", { name: /^Automation/ });
+        test.skip((await automation.count()) === 0, "The Automation group is not offered here");
+        await automation.first().click();
+        const item = page.getByRole("menuitem", { name: /Execute Workflow/ });
+        await expect(item).toBeVisible();
+        await expect(item).toHaveAttribute("aria-disabled", "true");
+        await page.keyboard.press("Escape");
+    });
+});
+
+test.describe("File metadata is read-only without a write route (#1886)", () => {
+    test("no Add or Commit control when the decision withdraws POST and PUT", async ({ page }) => {
+        const asset = await someAsset(page);
+        await denyApiRoutes(page, [
+            { method: "POST", path: FILE_METADATA_ROUTE },
+            { method: "PUT", path: FILE_METADATA_ROUTE },
+        ]);
+        await openFileManager(page, asset.databaseId, asset.assetId);
+        await page.getByText(asset.key.replace(/^\//, ""), { exact: true }).first().click();
+        const panel = page.getByRole("region", { name: "File metadata" });
+        test.skip((await panel.count()) === 0, "The file metadata panel is not shown here");
+        await expect(panel.getByRole("button", { name: /^(Add|Commit)/ })).toHaveCount(0);
+    });
+});
+
+test.describe("File versions: Revert To and Download follow their routes (#2146, #1162)", () => {
+    test("both are disabled, with a reason, when the decision withdraws their routes", async ({
+        page,
+    }) => {
+        const asset = await someAsset(page);
+        await denyApiRoutes(page, [
+            { method: "POST", path: REVERT_ROUTE },
+            { method: "POST", path: DOWNLOAD_ROUTE },
+        ]);
+        const key = encodeURIComponent(asset.key);
+        await page.goto(`/#/databases/${asset.databaseId}/assets/${asset.assetId}/file/${key}`, {
+            waitUntil: "domcontentloaded",
+        });
+        const download = page.getByRole("button", { name: "Download", exact: true });
+        test.skip(
+            (await download.count()) === 0 &&
+                (await page.getByText(/File Versions|Versions/).count()) === 0,
+            "The file page shows no version table here"
+        );
+        await expect(download.first()).toBeVisible({ timeout: 60_000 });
+        for (const button of await download.all()) {
+            expect(await actionDisabledReason(button)).not.toBe("");
+        }
+        const revert = page.getByRole("button", { name: "Revert To" });
+        for (const button of await revert.all()) {
+            expect(await actionDisabledReason(button)).toMatch(/does not allow reverting/i);
+        }
+    });
+});

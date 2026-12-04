@@ -18,6 +18,7 @@ import {
     searchBox,
     VIEWPORTS,
 } from "./support/fixtures";
+import { denyApiRoutes } from "./support/routeDecision";
 
 /**
  * Workflows page — permanent smoke coverage. Environment-agnostic: derives a workflow from whatever
@@ -382,3 +383,36 @@ for (const [name, viewport] of [
         });
     });
 }
+
+test.describe("Workflow builder — read-only without the update route (#1176)", () => {
+    test("an ordinary workflow opens as View Workflow, locked, with no template 403s", async ({
+        page,
+    }) => {
+        // The decision withdraws PUT on the workflow route, the way a role without it sees the list.
+        await denyApiRoutes(page, [
+            { method: "PUT", path: "/database/{databaseId}/workflows/{workflowId}" },
+        ]);
+        const forbidden: string[] = [];
+        page.on("response", (response) => {
+            if (response.status() === 403 && /\/templates(\?|$)/.test(response.url())) {
+                forbidden.push(response.url());
+            }
+        });
+        await gotoOrchestration(page, "workflows", "Workflows");
+        const id = await firstCardName(page, { system: false });
+        test.skip(!id, "No ordinary workflow in this environment");
+        const items = await openCardMenu(page, id!);
+        // With the update route withdrawn the card offers View, not Edit.
+        const open = items.filter({ hasText: /^(Edit|View)$/ });
+        test.skip((await open.count()) === 0, "The card offers neither Edit nor View here");
+        await open.first().click();
+        await expect(page.getByRole("heading", { name: "View Workflow", level: 1 })).toBeVisible({
+            timeout: 30_000,
+        });
+        await expect(page.getByLabel("Workflow Name")).toBeDisabled();
+        await page.getByRole("button", { name: "Next" }).click();
+        await page.getByRole("button", { name: "Next" }).click();
+        await expect(page.getByText("Errors (blocking save)")).toHaveCount(0);
+        expect(forbidden).toEqual([]);
+    });
+});
