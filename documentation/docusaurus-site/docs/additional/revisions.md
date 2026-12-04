@@ -744,6 +744,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Bucket sync fallback database created by two workers at once** — When two sync workers create the fallback database of an `{assetId}` bucket registration at the same moment, the worker whose create finds the database already there reads it again and creates its asset in it, instead of dropping the record. (issue #2211)
 -   **Preview restored after a repeated archive** — Archiving an asset whose preview is already archived leaves the preview's delete marker as it is, so unarchiving the asset with its files restores the preview. (issue #2194)
 -   **EDH Workstations synth without an account** — A `cdk synth` with the EDH Workstations add-on on and no account completes instead of stopping on CDK Nag `AwsSolutions-IAM5` errors for the add-on's roles. (issue #2215)
+-   **Resource name lookup after a slow SSM client build** — The time a function spends building its SSM client the first time no longer counts against the 4-second resource name read budget, so a build slowed past it (by a garbage collection, for one) no longer fails the lookup with `Resource name read did not finish within 4.0s` before the first Parameter Store call. Calls that outlast the budget still time out as before. (issue #2286)
 
 **Documentation:**
 
