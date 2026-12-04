@@ -518,6 +518,21 @@ export const fetchAssetWithStatus = async ({
     }
 };
 /**
+ * Reads one database and answers with the HTTP status of a refusal, so a page can tell a database
+ * the role cannot read (403) or that is not there (404) from a failure that may pass.
+ * @returns `[true, database]`, or `[false, message, status?]`
+ */
+export const fetchDatabaseWithStatus = async ({
+    databaseId,
+}: any): Promise<[boolean, any, number?]> => {
+    try {
+        const response = await apiClient.get(`database/${encodeURIComponent(databaseId)}`, {});
+        return [true, response?.message ?? response];
+    } catch (error: any) {
+        return [false, error?.message, isRequestBlocked(error) ? undefined : error?.status];
+    }
+};
+/**
  * Returns the database that the current user can access for the given databaseId, or false if error.
  * @returns {Promise<boolean|{message}|any>}
  */

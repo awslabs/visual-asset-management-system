@@ -1197,13 +1197,16 @@ function SearchPageListView({
                                 title="No matches"
                                 subtitle="We can't find a match."
                                 action={
-                                    <Button
-                                        onClick={() => {
-                                            dispatch({ type: "query-criteria-cleared" });
-                                        }}
-                                    >
-                                        Clear filter
-                                    </Button>
+                                    // With no filter set there is nothing to clear.
+                                    state?.hasActiveFilters === false ? undefined : (
+                                        <Button
+                                            onClick={() => {
+                                                dispatch({ type: "query-criteria-cleared" });
+                                            }}
+                                        >
+                                            Clear filter
+                                        </Button>
+                                    )
                                 }
                             />
                         )
