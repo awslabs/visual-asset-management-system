@@ -278,3 +278,37 @@ class TestTermCap:
             one = leaves(_general(search_module, "word", index_type))
             assert one <= per_term_max, (index_type, one)
             assert one * 40 + 64 <= 1024, (index_type, one)
+
+
+@pytest.mark.unit
+class TestHighlightsAndExplanationsNameValueMatches:
+    """D4 of the #2310 round 2 review: a metadata or attribute match is found on the lower-cased copy field, so
+    the copy is highlighted and the explanation names it in plain words."""
+
+    def test_both_highlight_configs_ask_for_the_copies(self, search_module):
+        dual = search_module.DualIndexQueryBuilder(search_module.DatabaseAccessManager())
+        simple = search_module.SimpleSearchQueryBuilder(search_module.DatabaseAccessManager())
+        for build in (dual._build_highlight_config, simple._build_simple_highlight_config):
+            assert "txt_md_values" in build("asset")["fields"]
+            assert "txt_ab_values" not in build("asset")["fields"]
+            assert {"txt_md_values", "txt_ab_values"} <= set(build("file")["fields"])
+
+    def test_the_explanation_names_a_metadata_and_an_attribute_match(self, search_module):
+        processor = search_module.DualIndexResponseProcessor(search_module.DatabaseAccessManager())
+        hit = {"_index_type": "file", "_source": {}, "_score": 1.0,
+               "highlight": {"txt_md_values": ["operator notes"], "txt_ab_values": ["night notes"],
+                             "str_key": ["notes"]}}
+        request = search_module.SearchRequestModel(query="notes", explainResults=True)
+        explanation = processor._add_search_explanation(hit, request)["explanation"]
+        assert explanation["matched_fields"] == ["metadata value", "attribute value", "str_key"]
+        assert explanation["match_reasons"]["metadata value"] == "Matched a metadata value"
+        assert explanation["match_reasons"]["attribute value"] == "Matched an attribute value"
+        assert "txt_md_values" not in str(explanation) and "txt_ab_values" not in str(explanation)
+
+    def test_a_core_field_match_is_explained_as_before(self, search_module):
+        processor = search_module.DualIndexResponseProcessor.__new__(search_module.DualIndexResponseProcessor)
+        processor.field_classifier = search_module.FieldClassifier()
+        hit = {"_index_type": "file", "_source": {}, "highlight": {"str_key": ["notes"]}}
+        explanation = processor._add_search_explanation(
+            hit, search_module.SearchRequestModel(query="notes", explainResults=True))["explanation"]
+        assert explanation["match_reasons"] == {"str_key": "Matched core file field 'str_key'"}

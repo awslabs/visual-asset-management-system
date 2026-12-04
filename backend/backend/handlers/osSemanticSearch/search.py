@@ -29,6 +29,9 @@ from common.searchTerms import (
     value_copy_contains_clause,
 )
 from common.indexing.valueCopies import ATTRIBUTE_VALUES_FIELD, METADATA_VALUES_FIELD
+
+# What the explanations call the lower-cased value copy fields
+VALUE_COPY_LABELS = {METADATA_VALUES_FIELD: "metadata value", ATTRIBUTE_VALUES_FIELD: "attribute value"}
 from common.dynamodb import validate_pagination_info, batch_get_items
 from common.searchAuthzFilter import (
     ASSET_INDEX, FILE_INDEX, MATCH_ALL, MATCH_NONE, SearchAuthzFilter, build_asset_search_authz_filters,
@@ -1530,12 +1533,16 @@ class SimpleSearchQueryBuilder:
         fields = {
             "str_*": {},
             "MD_*": {},
-            "list_*": {}
+            "list_*": {},
+            # A metadata value is matched on its lower-cased copy (common/indexing/valueCopies.py), so the
+            # copy is highlighted too; the explanations name it a metadata or attribute value
+            METADATA_VALUES_FIELD: {},
         }
         
         # Add AB_* only for file index
         if index_type == "file":
             fields["AB_*"] = {}
+            fields[ATTRIBUTE_VALUES_FIELD] = {}
         
         return {
             "pre_tags": ["@opensearch-dashboards-highlighted-field@"],
@@ -2032,12 +2039,16 @@ class DualIndexQueryBuilder:
         fields = {
             "str_*": {},
             "MD_*": {},
-            "list_*": {}
+            "list_*": {},
+            # A metadata value is matched on its lower-cased copy (common/indexing/valueCopies.py), so the
+            # copy is highlighted too; the explanations name it a metadata or attribute value
+            METADATA_VALUES_FIELD: {},
         }
         
         # Add AB_* only for file index
         if index_type == "file":
             fields["AB_*"] = {}
+            fields[ATTRIBUTE_VALUES_FIELD] = {}
         
         return {
             "pre_tags": ["@opensearch-dashboards-highlighted-field@"],
@@ -2352,7 +2363,9 @@ class DualIndexResponseProcessor:
                 query_type = "metadata"
             
             # Extract matched fields from highlights
-            matched_fields = list(highlight.keys()) if highlight else []
+            # (a value copy field is named for what it holds: a metadata or attribute value)
+            matched_fields = list(dict.fromkeys(
+                VALUE_COPY_LABELS.get(field, field) for field in highlight)) if highlight else []
             
             # Build match reasons
             match_reasons = {}
@@ -2360,7 +2373,10 @@ class DualIndexResponseProcessor:
             # Process highlights to build match reasons
             for field, highlights in highlight.items():
                 if highlights:
-                    if self.field_classifier.is_core_field(field, index_type):
+                    if field in VALUE_COPY_LABELS:
+                        label = VALUE_COPY_LABELS[field]
+                        match_reasons[label] = f"Matched {'an' if label[0] in 'aeiou' else 'a'} {label}"
+                    elif self.field_classifier.is_core_field(field, index_type):
                         match_reasons[field] = f"Matched core {index_type} field '{field}'"
                     elif self.field_classifier.is_metadata_field(field):
                         match_reasons[field] = f"Matched metadata field '{field}'"
