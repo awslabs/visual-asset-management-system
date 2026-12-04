@@ -402,10 +402,11 @@ test.describe("Workflow builder — read-only without the update route (#1176)",
         const id = await firstCardName(page, { system: false });
         test.skip(!id, "No ordinary workflow in this environment");
         const items = await openCardMenu(page, id!);
-        // With the update route withdrawn the card offers View, not Edit.
-        const open = items.filter({ hasText: /^(Edit|View)$/ });
-        test.skip((await open.count()) === 0, "The card offers neither Edit nor View here");
-        await open.first().click();
+        // With the update route withdrawn the card offers View (the role may still read it), not Edit.
+        const view = items.filter({ hasText: /^View$/ });
+        await expect(view).toHaveCount(1);
+        await expect(items.filter({ hasText: /^Edit$/ })).toHaveCount(0);
+        await view.click();
         await expect(page.getByRole("heading", { name: "View Workflow", level: 1 })).toBeVisible({
             timeout: 30_000,
         });
