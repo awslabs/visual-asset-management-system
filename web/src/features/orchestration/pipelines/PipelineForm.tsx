@@ -192,6 +192,27 @@ const LAST_PIPELINE_STEP = PIPELINE_STEPS[PIPELINE_STEPS.length - 1].id;
 const errorStep = (key: string) =>
     key.startsWith("executionConfig.") ? "execution" : key === "_form" ? null : "basic";
 
+const createDefaults = (): Partial<Pipeline> => ({
+    pipelineName: "",
+    category: "",
+    description: "",
+    enabled: true,
+    executionConfig: {
+        executionType: "Lambda",
+        waitForCallback: "Disabled",
+    },
+    systemConfig: {
+        inputFileArity: "one",
+        // Seeded with all four keys so the create default is the same explicit declaration a
+        // save persists, rather than an empty map the backend reads as declaring nothing.
+        assetScope: completeAssetScope(undefined),
+        metadataInputs: {},
+        requireTemplate: false,
+        allowCustomTemplateOverride: false,
+        inputFileFilters: { allow: [], exclude: [] },
+    },
+});
+
 interface PipelineFormProps {
     mode: "create" | "edit";
     databaseId: string;
@@ -272,26 +293,7 @@ const PipelineForm: React.FC<PipelineFormProps> = ({
     } = useForm<Partial<Pipeline>>({
         // A stored pipeline without waitForCallback is seeded with the mode it runs with, so the
         // select neither shows nor saves its first option (Enabled) for it.
-        defaultValues: withStoredWaitForCallback(initial) || {
-            pipelineName: "",
-            category: "",
-            description: "",
-            enabled: true,
-            executionConfig: {
-                executionType: "Lambda",
-                waitForCallback: "Disabled",
-            },
-            systemConfig: {
-                inputFileArity: "one",
-                // Seeded with all four keys so the create default is the same explicit declaration a
-                // save persists, rather than an empty map the backend reads as declaring nothing.
-                assetScope: completeAssetScope(undefined),
-                metadataInputs: {},
-                requireTemplate: false,
-                allowCustomTemplateOverride: false,
-                inputFileFilters: { allow: [], exclude: [] },
-            },
-        },
+        defaultValues: withStoredWaitForCallback(initial) || createDefaults(),
     });
 
     const executionType = watch("executionConfig.executionType");
@@ -323,16 +325,20 @@ const PipelineForm: React.FC<PipelineFormProps> = ({
     // the prop without remounting the form, so every field is re-seeded when the pipeline identity
     // changes — otherwise the previous pipeline's values would be saved onto the new one.
     const seededPipelineId = React.useRef(initial?.pipelineId);
+    const seededMode = React.useRef(mode);
     React.useEffect(() => {
         const nextId = initial?.pipelineId;
-        if (nextId === seededPipelineId.current) return;
+        if (nextId === seededPipelineId.current && mode === seededMode.current) return;
         seededPipelineId.current = nextId;
-        reset(withStoredWaitForCallback(initial));
+        seededMode.current = mode;
+        reset(withStoredWaitForCallback(initial) || createDefaults());
         setAllowFilters(initial?.systemConfig?.inputFileFilters?.allow || []);
         setExcludeFilters(initial?.systemConfig?.inputFileFilters?.exclude || []);
         setValidationErrors({});
         setSaveWarnings([]);
-    }, [initial, reset]);
+        // A different target starts on the first step, not on the step the previous one was left on.
+        setWizardStep("basic");
+    }, [initial, mode, reset]);
 
     const onSubmit = async (data: Partial<Pipeline>) => {
         // A save that returned warnings leaves the form open on the acknowledge banner; the entity
