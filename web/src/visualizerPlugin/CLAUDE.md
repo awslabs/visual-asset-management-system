@@ -441,6 +441,12 @@ scene). A viewer with a side panel takes each such element's `zIndex` from it an
 its own; at an equal z-index the element later in the document is drawn above. The scale mirrors
 `features/orchestration/components/zLayers.ts`.
 
+-   **Bottom offset of a fixed panel (#1163).** A panel takes `bottom: PANEL_BOTTOM` (`core/viewerLayers.ts`),
+    never a literal `20px`. `PANEL_BOTTOM` is `calc(20px + var(--vams-viewer-footer-reserve, 0px))`;
+    `styles/index.scss` makes `.visualizer-container` a size container and sets the variable to 48px on
+    `.visualizer-container-canvases` when the container is under 480px, so the panel ends above the host's
+    wide and fullscreen buttons. Wider containers keep 20px.
+
 -   **Local to the viewer.** `DynamicViewer` mounts every viewer inside `.visualizer-container-canvases`,
     whose `transform` (`web/src/styles/index.scss`) makes it a stacking context and the containing block
     of a panel's `position: fixed`. The values order one viewer's elements only: they cannot rise above

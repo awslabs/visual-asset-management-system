@@ -243,6 +243,18 @@ code {
     width: 35px !important;
 }
 
+/* #1163: below 480px a viewer's side panel reaches the wide/fullscreen buttons (.visualizer-footer: 15px
+   bottom + 44px high). The panels end above them via PANEL_BOTTOM (visualizerPlugin/core/viewerLayers.ts). */
+.visualizer-container {
+    container-type: inline-size;
+}
+
+@container (max-width: 479px) {
+    .visualizer-container-canvases {
+        --vams-viewer-footer-reserve: 48px;
+    }
+}
+
 .visualizer-container-canvas {
     width: 100%;
     height: 100%;
