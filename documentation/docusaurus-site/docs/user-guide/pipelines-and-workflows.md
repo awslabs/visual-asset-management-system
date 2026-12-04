@@ -334,8 +334,6 @@ Each opens the same dialog. A step rail on its left lists every step: **Workflow
 workflow still has to be chosen — the workflow card's action skips it), **Inputs**, one step for
 each pipeline in the workflow, then **Review**. A completed step in the rail can be clicked to go back.
 
-![Execute a workflow dialog on its Workflow step, listing workflows with their compatibility](/img/execute_dialog_workflow_step_20261204_v2.7.png)
-
 #### Workflow
 
 A searchable list of the workflows you can run. Each row shows the categories of the workflow's pipelines
