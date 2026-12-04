@@ -415,6 +415,136 @@ def gaussian_cap_cause(value):
     return f"NUM_GAUSSIANS must be a positive whole number of Gaussians, not {text[:40]!r}"
 
 
+# What a plain capture holds: images or videos and nothing a run can resume or export from. Files an
+# operating system adds to an archive are not counted either way.
+CAPTURE_VIDEO_EXTENSIONS = ('.mov', '.mp4')
+CAPTURE_IMAGE_EXTENSIONS = ('.jpg', '.jpeg', '.png', '.tif', '.tiff', '.bmp', '.webp', '.heic')
+_ARCHIVE_NOISE_NAMES = ('thumbs.db', 'desktop.ini')
+
+# Bounds on reading an input archive's listing: the bytes fetched per request and the requests made.
+ARCHIVE_LISTING_RANGE_BYTES = 1024 * 1024
+ARCHIVE_LISTING_MAX_REQUESTS = 64
+
+
+def switch_is_off(value) -> bool:
+    """True when a RUN_RECON / RUN_TRAIN setting turns the step off, as `main.py` reads it."""
+    return value is not None and str(value).strip().lower() == 'false'
+
+
+def is_plain_capture(filename: str, archive_names=None) -> bool:
+    """True only when the input is certainly a fresh capture: a video, or an archive of images and videos.
+
+    `archive_names` is the listing of a `.zip` input, or None when it could not be read. Anything this
+    cannot classify — an unreadable listing, an archive with any other file (a COLMAP reconstruction,
+    a model archive) — is not a plain capture, so the run goes ahead as it would have.
+    """
+    name = (filename or '').lower()
+    if name.endswith(CAPTURE_VIDEO_EXTENSIONS):
+        return True
+    if not name.endswith('.zip') or archive_names is None:
+        return False
+    capture_files = 0
+    for entry in archive_names:
+        entry = entry.replace('\\', '/')
+        if entry.endswith('/'):
+            continue
+        segments = entry.lower().split('/')
+        base = segments[-1]
+        if '__macosx' in segments or base.startswith('.') or base in _ARCHIVE_NOISE_NAMES:
+            continue
+        if not base.endswith(CAPTURE_IMAGE_EXTENSIONS + CAPTURE_VIDEO_EXTENSIONS):
+            return False
+        capture_files += 1
+    return capture_files > 0
+
+
+def both_steps_off_cause(run_recon, run_train, filename: str, archive_names=None):
+    """Why a run with camera reconstruction and splat training both off cannot run, or None when it can.
+
+    With both off `main.py` only exports, from a COLMAP reconstruction or model archive in the input.
+    On a plain capture it never ends: its component loop repeats `VideoToImages` without advancing.
+    """
+    if not (switch_is_off(run_recon) and switch_is_off(run_train)):
+        return None
+    if not is_plain_capture(filename, archive_names):
+        return None
+    return ("RUN_RECON and RUN_TRAIN are both off and the input holds only images or video, so there is "
+            "nothing to export. Turn on at least one of them, or use an input with an earlier run's "
+            "archive.")
+
+
+class _S3RangeReader:
+    """A read-only, seekable view of one S3 object that fetches bounded byte ranges on demand."""
+
+    def __init__(self, s3_client, bucket_name, object_key, version_id=''):
+        self._client = s3_client
+        self._location = {'Bucket': bucket_name, 'Key': object_key}
+        if version_id:
+            self._location['VersionId'] = version_id
+        self._size = int(s3_client.head_object(**self._location)['ContentLength'])
+        self._position = 0
+        self._buffer_start = 0
+        self._buffer = b''
+        self._requests = 0
+
+    def seekable(self):
+        return True
+
+    def readable(self):
+        return True
+
+    def tell(self):
+        return self._position
+
+    def seek(self, offset, whence=os.SEEK_SET):
+        if whence == os.SEEK_CUR:
+            offset += self._position
+        elif whence == os.SEEK_END:
+            offset += self._size
+        self._position = max(0, offset)
+        return self._position
+
+    def _fetch(self, start, end):
+        if self._requests >= ARCHIVE_LISTING_MAX_REQUESTS:
+            raise OSError("too many range requests while listing the input archive")
+        self._requests += 1
+        return self._client.get_object(Range=f"bytes={start}-{end - 1}", **self._location)['Body'].read()
+
+    def read(self, size=-1):
+        end = self._size if size is None or size < 0 else min(self._size, self._position + size)
+        if end <= self._position:
+            return b''
+        buffered_end = self._buffer_start + len(self._buffer)
+        if not (self._buffer_start <= self._position and end <= buffered_end):
+            # A zip listing is read from its end, so a miss also fetches the bytes before the request.
+            start = max(0, min(self._position, end - ARCHIVE_LISTING_RANGE_BYTES))
+            self._buffer = self._fetch(start, max(end, min(self._size, start + ARCHIVE_LISTING_RANGE_BYTES)))
+            self._buffer_start = start
+        offset = self._position - self._buffer_start
+        data = self._buffer[offset:offset + (end - self._position)]
+        self._position += len(data)
+        return data
+
+
+def input_archive_names(bucket_name: str, object_key: str, version_id: str = '', s3_client=None):
+    """The entry names of a `.zip` input, read from its central directory by range requests.
+
+    None when the object is not a `.zip`, or its listing cannot be read; the caller then makes no
+    decision from it.
+    """
+    if not (object_key or '').lower().endswith('.zip'):
+        return None
+    import zipfile
+    try:
+        reader = _S3RangeReader(s3_client or vams_s3.client_for_bucket(bucket_name),
+                                bucket_name, object_key, version_id)
+        with zipfile.ZipFile(reader) as archive:
+            return archive.namelist()
+    except Exception as e:
+        print(f"Could not list the input archive ({type(e).__name__}); continuing without its listing")
+        return None
+
+
 # `main.py` extracts the input archive through `zipfile.ZipFile.extractall`, at more than one site and
 # entirely inside the upstream-synced source tree. It runs as a child process, so the child installs
 # the limits around that method before executing the script: the wrapper is what applies
@@ -707,6 +837,21 @@ def main():
                                          error='Pipeline Failure',
                                          cause=missing_version_cause[:FAILURE_CAUSE_MAX_LENGTH])
         sys.exit(1)
+
+    # With both steps off main.py only exports; on a plain capture it would loop until the job timeout.
+    if switch_is_off(os.environ.get('RUN_RECON')) and switch_is_off(os.environ.get('RUN_TRAIN')):
+        steps_off_failure = both_steps_off_cause(
+            os.environ.get('RUN_RECON'), os.environ.get('RUN_TRAIN'), input_file['objectKey'],
+            input_archive_names(input_file['bucketName'], input_file['objectKey'], input_version_id))
+        if steps_off_failure:
+            print(steps_off_failure)
+            if pipeline_def.get('externalSfnTaskToken'):
+                sfn_client = boto3.client('stepfunctions', region_name=os.environ['AWS_REGION'],
+                                          config=retry_config)
+                sfn_client.send_task_failure(taskToken=pipeline_def['externalSfnTaskToken'],
+                                             error='Pipeline Failure',
+                                             cause=steps_off_failure[:FAILURE_CAUSE_MAX_LENGTH])
+            sys.exit(1)
 
     # Set environment variables that main.py expects
     os.environ['S3_INPUT'] = f"s3://{input_file['bucketName']}/{input_file['objectKey']}"

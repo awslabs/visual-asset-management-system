@@ -132,6 +132,10 @@ Clearing `RUN_RECON` reuses camera poses from an earlier run, and clearing `RUN_
 already-trained model. Both read that run's archive from the input, so neither applies to a fresh
 capture.
 
+A run with both cleared only exports. On an input that holds only images or video (a video file, or a
+`.zip` of images and videos) it fails before the job starts any processing, with a message that both
+steps are off and the input holds nothing to export.
+
 ### Template configuration body
 
 The **Objects (standard capture)** template's body. Each placeholder is resolved from its form field at

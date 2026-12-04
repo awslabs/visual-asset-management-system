@@ -71,7 +71,8 @@ reported on the container's log and otherwise ignored.
 tags on both shipped templates, so each is a field on the execute form. The rest are set by editing a
 template's configuration body.
 
-`__main__.py` refuses a `NUM_GAUSSIANS` that is not a positive whole number before it starts `main.py`,
+`__main__.py` refuses a `NUM_GAUSSIANS` that is not a positive whole number and a run with `RUN_RECON` and `RUN_TRAIN`
+both off on an input that holds only images or video, before it starts `main.py`,
 and reports a run whose output shows a GPU out-of-memory error with a failure cause that says so.
 
 ## AWS Resources
