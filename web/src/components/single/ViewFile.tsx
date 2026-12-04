@@ -1365,6 +1365,11 @@ function ViewFileForAsset() {
                                                     visible={true}
                                                     assetVersionId={effectiveAssetVersionId}
                                                     previewFile={singleFileInfo.previewFile}
+                                                    isDistributable={
+                                                        asset?.assetId
+                                                            ? !isNotDistributable
+                                                            : undefined
+                                                    }
                                                 />
                                             )}
                                     </SpaceBetween>

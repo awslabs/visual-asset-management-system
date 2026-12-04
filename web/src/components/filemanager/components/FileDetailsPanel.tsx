@@ -1314,6 +1314,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                         linkFilePath={selectedItem.relativePath}
                         fileName={selectedItem.name}
                         currentVersionId={selectedItem.versionId}
+                        isDistributable={asset?.assetId ? !isNotDistributable : undefined}
                         onVersionRevert={() => {
                             // Refresh file list after successful revert
                             dispatch({ type: "REFRESH_FILES", payload: null });
