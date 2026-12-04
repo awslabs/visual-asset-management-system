@@ -12,9 +12,11 @@ def _is_json_output() -> bool:
 
 def _global_error_data(error_type: str, error_message: str, additional_info=None, exc=None) -> dict:
     """The --json-output document of a global error, the same under pytest and in production."""
+    from . import exceptions as _exceptions  # a module import: the handler's own import list names its cases
+
     error_data = {"error": f"{error_type}: {error_message}"}
     if exc is not None:
-        error_data["error_type"] = type(exc).__name__
+        error_data["error_type"] = _exceptions.error_type_name(exc)
         # Machine-readable fields an exception names of its own; they never replace the two above.
         fields = getattr(exc, "json_fields", None)
         if isinstance(fields, dict):

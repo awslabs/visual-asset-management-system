@@ -70,6 +70,7 @@ from .custom_tools import register_custom_tools  # noqa: E402
 # The CLI's own audit filter building, so a tool and `vamscli audit search` send the same body.
 from vamscli.constants import AUDIT_SEARCH_DISABLED_MESSAGE, FEATURE_AUDITLOGSEARCH  # noqa: E402
 from vamscli.utils import audit_search  # noqa: E402
+from vamscli.utils.exceptions import error_type_name  # noqa: E402
 
 # The CLI's own selection parsing, so a tool and `vamscli zip-download create` build the same body.
 from vamscli.utils.zip_downloads import (  # noqa: E402
@@ -284,7 +285,7 @@ def tool_result(fn: Callable[..., Any]) -> Callable[..., Any]:
             _SIGN_IN_FAILURE = (reason, sign_in_marker(CONFIG))
             return _not_authenticated(reason, login_step_for(CONFIG))
         except Exception as exc:  # noqa: BLE001 - surface any failure cleanly
-            result = {"error": str(exc), "error_type": type(exc).__name__}
+            result = {"error": str(exc), "error_type": error_type_name(exc)}
             # Machine-readable facts the exception carries (for example blockedBy and requestId), as
             # the CLI's --json-output carries them.
             fields = getattr(exc, "json_fields", None)
@@ -345,7 +346,7 @@ def _run_remote_body(fn: Callable[..., Any], args: Tuple[Any, ...], kwargs: Dict
             # may be narrowed and retried, while a non-read call may still have been carried out by the
             # API, so its outcome is unknown and no retry is invited.
             return _remote_timeout(fn.__name__)
-        result = {"error": _scrub(str(exc)), "error_type": type(exc).__name__}
+        result = {"error": _scrub(str(exc)), "error_type": error_type_name(exc)}
         fields = getattr(exc, "json_fields", None)
         if isinstance(fields, dict):
             for key, value in fields.items():

@@ -262,6 +262,29 @@ def api_version_too_old_message(api_version, profile_name) -> str:
     )
 
 
+def _json_as_api_error(http_error: "requests.exceptions.HTTPError", error: Exception) -> Exception:
+    """Finish a typed error a method raises for a status code it maps.
+
+    `--json-output` and the MCP tools report its `error_type` as `APIError`, which is what the generic
+    error reported before the methods mapped those statuses (`error_type_name`; owner decision 45: only
+    the message gets specific). The class stays typed, so commands keep their `except` clauses.
+
+    A 404 also carries the server's own message after the CLI's wording ("Asset 'a' not found in database
+    'd': <server message>"), because a 404 can name a missing database or route as well as the asset.
+    The wording alone is kept when the body has no message or says the same.
+    """
+    error.json_error_type = "APIError"
+    try:
+        if http_error.response is not None and http_error.response.status_code == 404:
+            server_message = _api_error_message(http_error.response, "")
+            text = str(error)
+            if server_message and server_message.lower() not in text.lower():
+                error.args = (f"{text}: {server_message}",)
+    except Exception:
+        pass
+    return error
+
+
 def _generic_api_error(e: "requests.exceptions.HTTPError", prefix: str = "") -> Exception:
     """The error `_make_request` raises for a non-2xx response nothing mapped more specifically.
 
@@ -1289,12 +1312,12 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'already exists' in error_message.lower():
-                    raise AssetAlreadyExistsError(f"Asset already exists: {error_message}")
+                    raise _json_as_api_error(e, AssetAlreadyExistsError(f"Asset already exists: {error_message}"))
                 else:
-                    raise InvalidAssetDataError(f"Invalid asset data: {error_message}")
+                    raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid asset data: {error_message}"))
                     
             elif e.response.status_code == 404:
-                raise DatabaseNotFoundError("Database not found")
+                raise _json_as_api_error(e, DatabaseNotFoundError("Database not found"))
             else:
                 raise _generic_api_error(e, "Failed to create asset: ")
                 
@@ -1330,15 +1353,15 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetDataError(f"Invalid update data: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid update data: {error_message}"))
                 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                     
             else:
                 raise _generic_api_error(e, "Failed to update asset: ")
@@ -1380,9 +1403,9 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                     
             else:
                 raise _generic_api_error(e, "Failed to get asset: ")
@@ -1412,10 +1435,10 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetDataError(f"Invalid upload data: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid upload data: {error_message}"))
                 
             elif e.response.status_code == 404:
-                raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                 
             else:
                 raise _generic_api_error(e, "Failed to initialize upload: ")
@@ -1460,14 +1483,14 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 
             elif e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetDataError(f"Invalid completion data: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid completion data: {error_message}"))
                 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 if 'upload' in error_message.lower():
-                    raise FileUploadError(f"Upload '{upload_id}' not found")
+                    raise _json_as_api_error(e, FileUploadError(f"Upload '{upload_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                 
             elif e.response.status_code == 409:
                 # Some files failed but others may have succeeded
@@ -1495,10 +1518,10 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetDataError(f"Invalid folder data: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid folder data: {error_message}"))
                 
             elif e.response.status_code == 404:
-                raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                 
             else:
                 raise _generic_api_error(e, "Failed to create folder: ")
@@ -1518,7 +1541,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                 
             else:
                 raise _generic_api_error(e, "Failed to list asset files: ")
@@ -1550,13 +1573,13 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
 
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise UploadStatusNotFoundError(
+                raise _json_as_api_error(e, UploadStatusNotFoundError(
                     f"Upload '{upload_id}' not found for asset '{asset_id}' in database "
                     f"'{database_id}' (an upload whose files all landed at completion "
-                    f"keeps no status)")
+                    f"keeps no status)"))
             elif e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetDataError(f"Invalid upload status request: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid upload status request: {error_message}"))
             else:
                 raise _generic_api_error(e, "Failed to get upload status: ")
 
@@ -1583,7 +1606,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 if 'file' in error_message.lower():
                     raise APIError(f"File not found: {error_message}")
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                 
             else:
                 raise _generic_api_error(e, "Failed to get file information: ")
@@ -1604,14 +1627,14 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetDataError(f"Invalid move operation: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid move operation: {error_message}"))
                 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 if 'file' in error_message.lower():
                     raise APIError(f"File not found: {error_message}")
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                 
             else:
                 raise _generic_api_error(e, "Failed to move file: ")
@@ -1632,14 +1655,14 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetDataError(f"Invalid copy operation: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid copy operation: {error_message}"))
                 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 if 'file' in error_message.lower():
                     raise APIError(f"File not found: {error_message}")
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                 
             else:
                 raise _generic_api_error(e, "Failed to copy file: ")
@@ -1660,14 +1683,14 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetDataError(f"Invalid archive operation: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid archive operation: {error_message}"))
                 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 if 'file' in error_message.lower():
                     raise APIError(f"File not found: {error_message}")
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                 
             else:
                 raise _generic_api_error(e, "Failed to archive file: ")
@@ -1688,14 +1711,14 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetDataError(f"Invalid unarchive operation: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid unarchive operation: {error_message}"))
                 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 if 'file' in error_message.lower():
                     raise APIError(f"File not found: {error_message}")
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                 
             else:
                 raise _generic_api_error(e, "Failed to unarchive file: ")
@@ -1719,7 +1742,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 if 'preview' in error_message.lower():
                     raise APIError(f"Asset preview not found: {error_message}")
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                 
             else:
                 raise _generic_api_error(e, "Failed to delete asset preview: ")
@@ -1740,14 +1763,14 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetDataError(f"Invalid delete operation: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid delete operation: {error_message}"))
                 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 if 'auxiliary' in error_message.lower() or 'preview' in error_message.lower():
                     raise APIError(f"Auxiliary files not found: {error_message}")
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                 
             else:
                 raise _generic_api_error(e, "Failed to delete auxiliary preview files: ")
@@ -1770,14 +1793,14 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetDataError(f"Invalid delete operation: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid delete operation: {error_message}"))
                 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 if 'file' in error_message.lower():
                     raise APIError(f"File not found: {error_message}")
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                 
             else:
                 raise _generic_api_error(e, "Failed to delete file: ")
@@ -1799,14 +1822,14 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetDataError(f"Invalid revert operation: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid revert operation: {error_message}"))
                 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 if 'version' in error_message.lower() or 'file' in error_message.lower():
                     raise APIError(f"File or version not found: {error_message}")
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                 
             else:
                 raise _generic_api_error(e, "Failed to revert file version: ")
@@ -1827,14 +1850,14 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetDataError(f"Invalid primary file operation: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid primary file operation: {error_message}"))
                 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 if 'file' in error_message.lower():
                     raise APIError(f"File not found: {error_message}")
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                 
             else:
                 raise _generic_api_error(e, "Failed to set primary file: ")
@@ -1881,17 +1904,17 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'already archived' in error_message.lower():
-                    raise AssetAlreadyArchivedError(f"Asset is already archived: {error_message}")
+                    raise _json_as_api_error(e, AssetAlreadyArchivedError(f"Asset is already archived: {error_message}"))
                 else:
-                    raise InvalidAssetDataError(f"Invalid archive operation: {error_message}")
+                    raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid archive operation: {error_message}"))
                     
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                     
             else:
                 raise _generic_api_error(e, "Failed to archive asset: ")
@@ -1944,17 +1967,17 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
 
                 if 'not archived' in error_message.lower() or 'not in a valid archived state' in error_message.lower():
-                    raise AssetNotArchivedError(f"Asset is not archived: {error_message}")
+                    raise _json_as_api_error(e, AssetNotArchivedError(f"Asset is not archived: {error_message}"))
                 else:
-                    raise InvalidAssetDataError(f"Invalid unarchive operation: {error_message}")
+                    raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid unarchive operation: {error_message}"))
 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
 
             else:
                 raise _generic_api_error(e, "Failed to unarchive asset: ")
@@ -2002,17 +2025,17 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'confirmation' in error_message.lower() or 'confirm' in error_message.lower():
-                    raise AssetDeletionError(f"Deletion confirmation required: {error_message}")
+                    raise _json_as_api_error(e, AssetDeletionError(f"Deletion confirmation required: {error_message}"))
                 else:
-                    raise InvalidAssetDataError(f"Invalid delete operation: {error_message}")
+                    raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid delete operation: {error_message}"))
                     
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                     
             else:
                 raise _generic_api_error(e, "Failed to delete asset: ")
@@ -2050,11 +2073,11 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'already exists' in error_message.lower():
-                    raise DatabaseAlreadyExistsError(f"Database already exists: {error_message}")
+                    raise _json_as_api_error(e, DatabaseAlreadyExistsError(f"Database already exists: {error_message}"))
                 elif 'bucket' in error_message.lower() and 'not found' in error_message.lower():
-                    raise BucketNotFoundError(f"Bucket not found: {error_message}")
+                    raise _json_as_api_error(e, BucketNotFoundError(f"Bucket not found: {error_message}"))
                 else:
-                    raise InvalidDatabaseDataError(f"Invalid database data: {error_message}")
+                    raise _json_as_api_error(e, InvalidDatabaseDataError(f"Invalid database data: {error_message}"))
                     
             else:
                 raise _generic_api_error(e, "Failed to create database: ")
@@ -2104,12 +2127,12 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'bucket' in error_message.lower() and 'not found' in error_message.lower():
-                    raise BucketNotFoundError(f"Bucket not found: {error_message}")
+                    raise _json_as_api_error(e, BucketNotFoundError(f"Bucket not found: {error_message}"))
                 else:
-                    raise InvalidDatabaseDataError(f"Invalid database data: {error_message}")
+                    raise _json_as_api_error(e, InvalidDatabaseDataError(f"Invalid database data: {error_message}"))
                     
             elif e.response.status_code == 404:
-                raise DatabaseNotFoundError("Database not found")
+                raise _json_as_api_error(e, DatabaseNotFoundError("Database not found"))
             else:
                 raise _generic_api_error(e, "Failed to update database: ")
                 
@@ -2145,7 +2168,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
             else:
                 raise _generic_api_error(e, "Failed to get database: ")
                 
@@ -2209,10 +2232,10 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise DatabaseDeletionError(f"Database deletion failed: {error_message}")
+                raise _json_as_api_error(e, DatabaseDeletionError(f"Database deletion failed: {error_message}"))
                 
             elif e.response.status_code == 404:
-                raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
             else:
                 raise _generic_api_error(e, "Failed to delete database: ")
                 
@@ -2310,11 +2333,11 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'already exists' in error_message.lower():
-                    raise TagAlreadyExistsError(f"Tag already exists: {error_message}")
+                    raise _json_as_api_error(e, TagAlreadyExistsError(f"Tag already exists: {error_message}"))
                 elif 'tagtype' in error_message.lower() and "doesn't exist" in error_message.lower():
-                    raise TagTypeNotFoundError(f"Tag type not found: {error_message}")
+                    raise _json_as_api_error(e, TagTypeNotFoundError(f"Tag type not found: {error_message}"))
                 else:
-                    raise InvalidTagDataError(f"Invalid tag data: {error_message}")
+                    raise _json_as_api_error(e, InvalidTagDataError(f"Invalid tag data: {error_message}"))
                     
             else:
                 raise _generic_api_error(e, "Failed to create tags: ")
@@ -2351,11 +2374,11 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 
                 if 'tagname or tagtype' in error_message.lower() and "don't exist" in error_message.lower():
                     if 'tagtype' in error_message.lower():
-                        raise TagTypeNotFoundError(f"Tag type not found: {error_message}")
+                        raise _json_as_api_error(e, TagTypeNotFoundError(f"Tag type not found: {error_message}"))
                     else:
-                        raise TagNotFoundError(f"Tag not found: {error_message}")
+                        raise _json_as_api_error(e, TagNotFoundError(f"Tag not found: {error_message}"))
                 else:
-                    raise InvalidTagDataError(f"Invalid tag data: {error_message}")
+                    raise _json_as_api_error(e, InvalidTagDataError(f"Invalid tag data: {error_message}"))
                     
             else:
                 raise _generic_api_error(e, "Failed to update tags: ")
@@ -2392,10 +2415,10 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidTagDataError(f"Invalid tag deletion: {error_message}")
+                raise _json_as_api_error(e, InvalidTagDataError(f"Invalid tag deletion: {error_message}"))
                 
             elif e.response.status_code == 404:
-                raise TagNotFoundError(f"Tag '{tag_id}' not found")
+                raise _json_as_api_error(e, TagNotFoundError(f"Tag '{tag_id}' not found"))
             else:
                 raise _generic_api_error(e, "Failed to delete tag: ")
                 
@@ -2463,9 +2486,9 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'already exists' in error_message.lower():
-                    raise TagTypeAlreadyExistsError(f"Tag type already exists: {error_message}")
+                    raise _json_as_api_error(e, TagTypeAlreadyExistsError(f"Tag type already exists: {error_message}"))
                 else:
-                    raise InvalidTagTypeDataError(f"Invalid tag type data: {error_message}")
+                    raise _json_as_api_error(e, InvalidTagTypeDataError(f"Invalid tag type data: {error_message}"))
                     
             else:
                 raise _generic_api_error(e, "Failed to create tag types: ")
@@ -2498,10 +2521,10 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidTagTypeDataError(f"Invalid tag type data: {error_message}")
+                raise _json_as_api_error(e, InvalidTagTypeDataError(f"Invalid tag type data: {error_message}"))
                 
             elif e.response.status_code == 404:
-                raise TagTypeNotFoundError("Tag type not found")
+                raise _json_as_api_error(e, TagTypeNotFoundError("Tag type not found"))
             else:
                 raise _generic_api_error(e, "Failed to update tag types: ")
                 
@@ -2540,12 +2563,12 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'currently in use' in error_message.lower() or 'cannot delete' in error_message.lower():
-                    raise TagTypeInUseError(f"Tag type is in use: {error_message}")
+                    raise _json_as_api_error(e, TagTypeInUseError(f"Tag type is in use: {error_message}"))
                 else:
-                    raise InvalidTagTypeDataError(f"Invalid tag type deletion: {error_message}")
+                    raise _json_as_api_error(e, InvalidTagTypeDataError(f"Invalid tag type deletion: {error_message}"))
                 
             elif e.response.status_code == 404:
-                raise TagTypeNotFoundError(f"Tag type '{tag_type_id}' not found")
+                raise _json_as_api_error(e, TagTypeNotFoundError(f"Tag type '{tag_type_id}' not found"))
             else:
                 raise _generic_api_error(e, "Failed to delete tag type: ")
                 
@@ -2584,15 +2607,15 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetVersionDataError(f"Invalid version data: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetVersionDataError(f"Invalid version data: {error_message}"))
                 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                     
             else:
                 raise _generic_api_error(e, "Failed to create asset version: ")
@@ -2637,17 +2660,17 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetVersionDataError(f"Invalid revert data: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetVersionDataError(f"Invalid revert data: {error_message}"))
                 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 elif 'version' in error_message.lower():
-                    raise AssetVersionNotFoundError(f"Asset version '{asset_version_id}' not found")
+                    raise _json_as_api_error(e, AssetVersionNotFoundError(f"Asset version '{asset_version_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                     
             else:
                 raise _generic_api_error(e, "Failed to revert asset version: ")
@@ -2686,9 +2709,9 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                     
             else:
                 raise _generic_api_error(e, "Failed to get asset versions: ")
@@ -2728,9 +2751,9 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
 
             else:
                 raise _generic_api_error(e, "Failed to get asset history: ")
@@ -2779,11 +2802,11 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 elif 'version' in error_message.lower():
-                    raise AssetVersionNotFoundError(f"Asset version '{asset_version_id}' not found")
+                    raise _json_as_api_error(e, AssetVersionNotFoundError(f"Asset version '{asset_version_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                     
             else:
                 raise _generic_api_error(e, "Failed to get asset version: ")
@@ -2828,17 +2851,17 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetVersionDataError(f"Invalid update data: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetVersionDataError(f"Invalid update data: {error_message}"))
 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 elif 'version' in error_message.lower():
-                    raise AssetVersionNotFoundError(f"Asset version '{asset_version_id}' not found")
+                    raise _json_as_api_error(e, AssetVersionNotFoundError(f"Asset version '{asset_version_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
 
             else:
                 raise _generic_api_error(e, "Failed to update asset version: ")
@@ -2881,17 +2904,17 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise AssetVersionArchiveError(f"Archive failed: {error_message}")
+                raise _json_as_api_error(e, AssetVersionArchiveError(f"Archive failed: {error_message}"))
 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 elif 'version' in error_message.lower():
-                    raise AssetVersionNotFoundError(f"Asset version '{asset_version_id}' not found")
+                    raise _json_as_api_error(e, AssetVersionNotFoundError(f"Asset version '{asset_version_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
 
             else:
                 raise _generic_api_error(e, "Failed to archive asset version: ")
@@ -2934,17 +2957,17 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise AssetVersionArchiveError(f"Unarchive failed: {error_message}")
+                raise _json_as_api_error(e, AssetVersionArchiveError(f"Unarchive failed: {error_message}"))
 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 elif 'version' in error_message.lower():
-                    raise AssetVersionNotFoundError(f"Asset version '{asset_version_id}' not found")
+                    raise _json_as_api_error(e, AssetVersionNotFoundError(f"Asset version '{asset_version_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
 
             else:
                 raise _generic_api_error(e, "Failed to unarchive asset version: ")
@@ -2984,13 +3007,13 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'already exists' in error_message.lower():
-                    raise AssetLinkAlreadyExistsError(f"Asset link already exists: {error_message}")
+                    raise _json_as_api_error(e, AssetLinkAlreadyExistsError(f"Asset link already exists: {error_message}"))
                 elif 'cycle' in error_message.lower():
-                    raise CycleDetectionError(f"Creating link would create cycle: {error_message}")
+                    raise _json_as_api_error(e, CycleDetectionError(f"Creating link would create cycle: {error_message}"))
                 elif 'not exist' in error_message.lower() or 'not found' in error_message.lower():
-                    raise AssetNotFoundError(f"Asset not found: {error_message}")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset not found: {error_message}"))
                 else:
-                    raise AssetLinkValidationError(f"Invalid asset link data: {error_message}")
+                    raise _json_as_api_error(e, AssetLinkValidationError(f"Invalid asset link data: {error_message}"))
                     
             else:
                 raise _generic_api_error(e, "Failed to create asset link: ")
@@ -3023,7 +3046,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise AssetLinkNotFoundError(f"Asset link '{asset_link_id}' not found")
+                raise _json_as_api_error(e, AssetLinkNotFoundError(f"Asset link '{asset_link_id}' not found"))
             else:
                 raise _generic_api_error(e, "Failed to get asset link: ")
                 
@@ -3058,10 +3081,10 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise AssetLinkValidationError(f"Invalid update data: {error_message}")
+                raise _json_as_api_error(e, AssetLinkValidationError(f"Invalid update data: {error_message}"))
                 
             elif e.response.status_code == 404:
-                raise AssetLinkNotFoundError(f"Asset link '{asset_link_id}' not found")
+                raise _json_as_api_error(e, AssetLinkNotFoundError(f"Asset link '{asset_link_id}' not found"))
             else:
                 raise _generic_api_error(e, "Failed to update asset link: ")
                 
@@ -3093,7 +3116,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise AssetLinkNotFoundError(f"Asset link '{asset_link_id}' not found")
+                raise _json_as_api_error(e, AssetLinkNotFoundError(f"Asset link '{asset_link_id}' not found"))
             else:
                 raise _generic_api_error(e, "Failed to delete asset link: ")
                 
@@ -3137,15 +3160,15 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise AssetLinkValidationError(f"Invalid parameters: {error_message}")
+                raise _json_as_api_error(e, AssetLinkValidationError(f"Invalid parameters: {error_message}"))
                 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                     
             else:
                 raise _generic_api_error(e, "Failed to get asset links for asset: ")
@@ -3198,9 +3221,9 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                     
             else:
                 raise _generic_api_error(e, "Failed to get asset metadata: ")
@@ -3244,15 +3267,15 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetDataError(f"Invalid metadata data: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid metadata data: {error_message}"))
                 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                     
             else:
                 raise _generic_api_error(e, "Failed to update asset metadata: ")
@@ -3293,9 +3316,9 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                     
             else:
                 raise _generic_api_error(e, "Failed to delete asset metadata: ")
@@ -3353,11 +3376,11 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 elif 'file' in error_message.lower():
                     raise APIError(f"File not found: {error_message}")
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                     
             else:
                 raise _generic_api_error(e, "Failed to get file metadata: ")
@@ -3406,17 +3429,17 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetDataError(f"Invalid metadata data: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid metadata data: {error_message}"))
                 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 elif 'file' in error_message.lower():
                     raise APIError(f"File not found: {error_message}")
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                     
             else:
                 raise _generic_api_error(e, "Failed to update file metadata: ")
@@ -3463,11 +3486,11 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 elif 'file' in error_message.lower():
                     raise APIError(f"File not found: {error_message}")
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                     
             else:
                 raise _generic_api_error(e, "Failed to delete file metadata: ")
@@ -3511,7 +3534,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise AssetLinkNotFoundError(f"Asset link '{asset_link_id}' not found")
+                raise _json_as_api_error(e, AssetLinkNotFoundError(f"Asset link '{asset_link_id}' not found"))
             else:
                 raise _generic_api_error(e, "Failed to get asset link metadata: ")
                 
@@ -3553,10 +3576,10 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise AssetLinkValidationError(f"Invalid metadata data: {error_message}")
+                raise _json_as_api_error(e, AssetLinkValidationError(f"Invalid metadata data: {error_message}"))
                 
             elif e.response.status_code == 404:
-                raise AssetLinkNotFoundError(f"Asset link '{asset_link_id}' not found")
+                raise _json_as_api_error(e, AssetLinkNotFoundError(f"Asset link '{asset_link_id}' not found"))
             else:
                 raise _generic_api_error(e, "Failed to update asset link metadata: ")
                 
@@ -3592,7 +3615,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise AssetLinkNotFoundError(f"Asset link '{asset_link_id}' not found")
+                raise _json_as_api_error(e, AssetLinkNotFoundError(f"Asset link '{asset_link_id}' not found"))
             else:
                 raise _generic_api_error(e, "Failed to delete asset link metadata: ")
                 
@@ -3630,7 +3653,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
             else:
                 raise _generic_api_error(e, "Failed to get database metadata: ")
                 
@@ -3671,10 +3694,10 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidDatabaseDataError(f"Invalid metadata data: {error_message}")
+                raise _json_as_api_error(e, InvalidDatabaseDataError(f"Invalid metadata data: {error_message}"))
                 
             elif e.response.status_code == 404:
-                raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
             else:
                 raise _generic_api_error(e, "Failed to update database metadata: ")
                 
@@ -3709,7 +3732,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
             else:
                 raise _generic_api_error(e, "Failed to delete database metadata: ")
                 
@@ -3761,7 +3784,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
-                raise DatabaseNotFoundError(f"Database '{database_id}' not found: {error_message}")
+                raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found: {error_message}"))
                 
             else:
                 raise _generic_api_error(e, "Failed to get metadata schema: ")
@@ -3823,7 +3846,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 if database_id and 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found: {error_message}")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found: {error_message}"))
                 else:
                     raise APIError(f"Metadata schemas not found: {error_message}")
                 
@@ -3866,7 +3889,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found: {error_message}")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found: {error_message}"))
                 else:
                     raise APIError(f"Metadata schema '{metadata_schema_id}' not found: {error_message}")
                 
@@ -3914,9 +3937,9 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
                 if 'database' in error_message.lower() and 'not exist' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database not found: {error_message}")
-                raise InvalidMetadataSchemaDataError(
-                    f"Metadata schema creation failed: {error_message}")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database not found: {error_message}"))
+                raise _json_as_api_error(e, InvalidMetadataSchemaDataError(
+                    f"Metadata schema creation failed: {error_message}"))
 
             else:
                 raise _generic_api_error(e, "Failed to create metadata schema: ")
@@ -3962,16 +3985,16 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
 
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise MetadataSchemaNotFoundError(
-                    f"Metadata schema '{metadata_schema_id}' not found")
+                raise _json_as_api_error(e, MetadataSchemaNotFoundError(
+                    f"Metadata schema '{metadata_schema_id}' not found"))
 
             elif e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
                 if 'not found' in error_message.lower():
-                    raise MetadataSchemaNotFoundError(
-                        f"Metadata schema '{metadata_schema_id}' not found: {error_message}")
-                raise InvalidMetadataSchemaDataError(
-                    f"Metadata schema update failed: {error_message}")
+                    raise _json_as_api_error(e, MetadataSchemaNotFoundError(
+                        f"Metadata schema '{metadata_schema_id}' not found: {error_message}"))
+                raise _json_as_api_error(e, InvalidMetadataSchemaDataError(
+                    f"Metadata schema update failed: {error_message}"))
 
             else:
                 raise _generic_api_error(e, "Failed to update metadata schema: ")
@@ -4018,16 +4041,16 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
 
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise MetadataSchemaNotFoundError(
-                    f"Metadata schema '{metadata_schema_id}' not found")
+                raise _json_as_api_error(e, MetadataSchemaNotFoundError(
+                    f"Metadata schema '{metadata_schema_id}' not found"))
 
             elif e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
                 if 'not found' in error_message.lower():
-                    raise MetadataSchemaNotFoundError(
-                        f"Metadata schema '{metadata_schema_id}' not found: {error_message}")
-                raise MetadataSchemaDeletionError(
-                    f"Metadata schema deletion failed: {error_message}")
+                    raise _json_as_api_error(e, MetadataSchemaNotFoundError(
+                        f"Metadata schema '{metadata_schema_id}' not found: {error_message}"))
+                raise _json_as_api_error(e, MetadataSchemaDeletionError(
+                    f"Metadata schema deletion failed: {error_message}"))
 
             else:
                 raise _generic_api_error(e, "Failed to delete metadata schema: ")
@@ -4088,11 +4111,11 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 elif 'file' in error_message.lower():
                     raise APIError(f"File not found: {error_message}")
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                     
             elif e.response.status_code == 410:
                 # File version archived/deleted
@@ -4154,9 +4177,9 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
             else:
                 raise _generic_api_error(e, "Failed to generate bulk download URLs: ")
 
@@ -4201,11 +4224,11 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 elif 'preview' in error_message.lower():
                     raise APIError(f"Asset preview not found: {error_message}")
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                     
             else:
                 raise _generic_api_error(e, "Failed to download asset preview: ")
@@ -4329,15 +4352,15 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidAssetDataError(f"Invalid export parameters: {error_message}")
+                raise _json_as_api_error(e, InvalidAssetDataError(f"Invalid export parameters: {error_message}"))
                 
             elif e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'database' in error_message.lower():
-                    raise DatabaseNotFoundError(f"Database '{database_id}' not found")
+                    raise _json_as_api_error(e, DatabaseNotFoundError(f"Database '{database_id}' not found"))
                 else:
-                    raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                    raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
                     
             else:
                 raise _generic_api_error(e, "Failed to export asset: ")
@@ -5469,7 +5492,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                     raise APIError(f"Search endpoint not found: {error_message}")
                     
             elif e.response.status_code == 503:
-                raise SearchUnavailableError(_api_error_message(e.response, str(e)))
+                raise _json_as_api_error(e, SearchUnavailableError(_api_error_message(e.response, str(e))))
 
             else:
                 raise _generic_api_error(e, "Failed to execute search query: ")
@@ -5520,7 +5543,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                                f"(is the VECTORSEARCH feature enabled?): {error_message}")
 
             elif e.response.status_code == 503:
-                raise SearchUnavailableError(_api_error_message(e.response, str(e)))
+                raise _json_as_api_error(e, SearchUnavailableError(_api_error_message(e.response, str(e))))
 
             else:
                 raise _generic_api_error(e, "Failed to execute natural-language search: ")
@@ -5582,7 +5605,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                     raise APIError(f"Search endpoint not found: {error_message}")
                     
             elif e.response.status_code == 503:
-                raise SearchUnavailableError(_api_error_message(e.response, str(e)))
+                raise _json_as_api_error(e, SearchUnavailableError(_api_error_message(e.response, str(e))))
 
             else:
                 raise _generic_api_error(e, "Failed to execute simple search query: ")
@@ -5691,9 +5714,9 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'already exists' in error_message.lower():
-                    raise RoleAlreadyExistsError(f"Role already exists: {error_message}")
+                    raise _json_as_api_error(e, RoleAlreadyExistsError(f"Role already exists: {error_message}"))
                 else:
-                    raise InvalidRoleDataError(f"Invalid role data: {error_message}")
+                    raise _json_as_api_error(e, InvalidRoleDataError(f"Invalid role data: {error_message}"))
                     
             else:
                 raise _generic_api_error(e, "Failed to create role: ")
@@ -5740,12 +5763,12 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'does not exist' in error_message.lower() or 'not found' in error_message.lower():
-                    raise RoleNotFoundError(f"Role not found: {error_message}")
+                    raise _json_as_api_error(e, RoleNotFoundError(f"Role not found: {error_message}"))
                 else:
-                    raise InvalidRoleDataError(f"Invalid role data: {error_message}")
+                    raise _json_as_api_error(e, InvalidRoleDataError(f"Invalid role data: {error_message}"))
                     
             elif e.response.status_code == 404:
-                raise RoleNotFoundError("Role not found")
+                raise _json_as_api_error(e, RoleNotFoundError("Role not found"))
             else:
                 raise _generic_api_error(e, "Failed to update role: ")
                 
@@ -5782,10 +5805,10 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise RoleDeletionError(f"Role deletion failed: {error_message}")
+                raise _json_as_api_error(e, RoleDeletionError(f"Role deletion failed: {error_message}"))
                 
             elif e.response.status_code == 404:
-                raise RoleNotFoundError(f"Role '{role_name}' not found")
+                raise _json_as_api_error(e, RoleNotFoundError(f"Role '{role_name}' not found"))
             else:
                 raise _generic_api_error(e, "Failed to delete role: ")
                 
@@ -5825,8 +5848,8 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
                 if _is_cognito_unavailable(error_message):
-                    raise CognitoUserOperationError(f"Cognito not enabled: {error_message}")
-                raise CognitoUserOperationError(f"Invalid list parameters: {error_message}")
+                    raise _json_as_api_error(e, CognitoUserOperationError(f"Cognito not enabled: {error_message}"))
+                raise _json_as_api_error(e, CognitoUserOperationError(f"Invalid list parameters: {error_message}"))
                 
             else:
                 raise _generic_api_error(e, "Failed to list Cognito users: ")
@@ -5871,12 +5894,12 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
                 if _is_cognito_unavailable(error_message):
-                    raise CognitoUserOperationError(f"Cognito not enabled: {error_message}")
+                    raise _json_as_api_error(e, CognitoUserOperationError(f"Cognito not enabled: {error_message}"))
                 
                 if 'already exists' in error_message.lower() or 'user exists' in error_message.lower():
-                    raise CognitoUserAlreadyExistsError(f"User already exists: {error_message}")
+                    raise _json_as_api_error(e, CognitoUserAlreadyExistsError(f"User already exists: {error_message}"))
                 else:
-                    raise InvalidCognitoUserDataError(f"Invalid user data: {error_message}")
+                    raise _json_as_api_error(e, InvalidCognitoUserDataError(f"Invalid user data: {error_message}"))
                     
             else:
                 raise _generic_api_error(e, "Failed to create Cognito user: ")
@@ -5921,13 +5944,13 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
                 if _is_cognito_unavailable(error_message):
-                    raise CognitoUserOperationError(f"Cognito not enabled: {error_message}")
+                    raise _json_as_api_error(e, CognitoUserOperationError(f"Cognito not enabled: {error_message}"))
                 if 'user not found' in error_message.lower():
-                    raise CognitoUserNotFoundError(f"User '{user_id}' not found")
-                raise InvalidCognitoUserDataError(f"Invalid update data: {error_message}")
+                    raise _json_as_api_error(e, CognitoUserNotFoundError(f"User '{user_id}' not found"))
+                raise _json_as_api_error(e, InvalidCognitoUserDataError(f"Invalid update data: {error_message}"))
                 
             elif e.response.status_code == 404:
-                raise CognitoUserNotFoundError(f"User '{user_id}' not found")
+                raise _json_as_api_error(e, CognitoUserNotFoundError(f"User '{user_id}' not found"))
                 
             else:
                 raise _generic_api_error(e, "Failed to update Cognito user: ")
@@ -5966,13 +5989,13 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
                 if _is_cognito_unavailable(error_message):
-                    raise CognitoUserOperationError(f"Cognito not enabled: {error_message}")
+                    raise _json_as_api_error(e, CognitoUserOperationError(f"Cognito not enabled: {error_message}"))
                 if 'user not found' in error_message.lower():
-                    raise CognitoUserNotFoundError(f"User '{user_id}' not found")
-                raise CognitoUserOperationError(f"Invalid delete request: {error_message}")
+                    raise _json_as_api_error(e, CognitoUserNotFoundError(f"User '{user_id}' not found"))
+                raise _json_as_api_error(e, CognitoUserOperationError(f"Invalid delete request: {error_message}"))
 
             elif e.response.status_code == 404:
-                raise CognitoUserNotFoundError(f"User '{user_id}' not found")
+                raise _json_as_api_error(e, CognitoUserNotFoundError(f"User '{user_id}' not found"))
                 
             else:
                 raise _generic_api_error(e, "Failed to delete Cognito user: ")
@@ -6017,13 +6040,13 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
                 if _is_cognito_unavailable(error_message):
-                    raise CognitoUserOperationError(f"Cognito not enabled: {error_message}")
+                    raise _json_as_api_error(e, CognitoUserOperationError(f"Cognito not enabled: {error_message}"))
                 if 'user not found' in error_message.lower():
-                    raise CognitoUserNotFoundError(f"User '{user_id}' not found")
-                raise InvalidCognitoUserDataError(f"Invalid reset request: {error_message}")
+                    raise _json_as_api_error(e, CognitoUserNotFoundError(f"User '{user_id}' not found"))
+                raise _json_as_api_error(e, InvalidCognitoUserDataError(f"Invalid reset request: {error_message}"))
                 
             elif e.response.status_code == 404:
-                raise CognitoUserNotFoundError(f"User '{user_id}' not found")
+                raise _json_as_api_error(e, CognitoUserNotFoundError(f"User '{user_id}' not found"))
                 
             else:
                 raise _generic_api_error(e, "Failed to reset Cognito user password: ")
@@ -6199,7 +6222,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise ConstraintNotFoundError(f"Constraint '{constraint_id}' not found")
+                raise _json_as_api_error(e, ConstraintNotFoundError(f"Constraint '{constraint_id}' not found"))
             else:
                 raise _generic_api_error(e, "Failed to get constraint: ")
                 
@@ -6250,9 +6273,9 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'already exists' in error_message.lower():
-                    raise ConstraintAlreadyExistsError(f"Constraint already exists: {error_message}")
+                    raise _json_as_api_error(e, ConstraintAlreadyExistsError(f"Constraint already exists: {error_message}"))
                 else:
-                    raise InvalidConstraintDataError(f"Invalid constraint data: {error_message}")
+                    raise _json_as_api_error(e, InvalidConstraintDataError(f"Invalid constraint data: {error_message}"))
                     
             else:
                 raise _generic_api_error(e, "Failed to create constraint: ")
@@ -6297,12 +6320,12 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'does not exist' in error_message.lower() or 'not found' in error_message.lower():
-                    raise ConstraintNotFoundError(f"Constraint not found: {error_message}")
+                    raise _json_as_api_error(e, ConstraintNotFoundError(f"Constraint not found: {error_message}"))
                 else:
-                    raise InvalidConstraintDataError(f"Invalid constraint data: {error_message}")
+                    raise _json_as_api_error(e, InvalidConstraintDataError(f"Invalid constraint data: {error_message}"))
                     
             elif e.response.status_code == 404:
-                raise ConstraintNotFoundError(f"Constraint '{constraint_id}' not found")
+                raise _json_as_api_error(e, ConstraintNotFoundError(f"Constraint '{constraint_id}' not found"))
             else:
                 raise _generic_api_error(e, "Failed to update constraint: ")
                 
@@ -6339,10 +6362,10 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise ConstraintDeletionError(f"Constraint deletion failed: {error_message}")
+                raise _json_as_api_error(e, ConstraintDeletionError(f"Constraint deletion failed: {error_message}"))
                 
             elif e.response.status_code == 404:
-                raise ConstraintNotFoundError(f"Constraint '{constraint_id}' not found")
+                raise _json_as_api_error(e, ConstraintNotFoundError(f"Constraint '{constraint_id}' not found"))
             else:
                 raise _generic_api_error(e, "Failed to delete constraint: ")
                 
@@ -6388,7 +6411,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidConstraintDataError(f"Invalid template data: {error_message}")
+                raise _json_as_api_error(e, InvalidConstraintDataError(f"Invalid template data: {error_message}"))
             else:
                 raise _generic_api_error(e, "Failed to import constraints template: ")
 
@@ -6465,9 +6488,9 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'already exist' in error_message.lower():
-                    raise UserRoleAlreadyExistsError(f"User role already exists: {error_message}")
+                    raise _json_as_api_error(e, UserRoleAlreadyExistsError(f"User role already exists: {error_message}"))
                 else:
-                    raise InvalidUserRoleDataError(f"Invalid user role data: {error_message}")
+                    raise _json_as_api_error(e, InvalidUserRoleDataError(f"Invalid user role data: {error_message}"))
                     
             else:
                 raise _generic_api_error(e, "Failed to create user roles: ")
@@ -6508,12 +6531,12 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 error_message = _api_error_message(e.response, str(e))
                 
                 if 'does not exist' in error_message.lower() or 'not found' in error_message.lower():
-                    raise UserRoleNotFoundError(f"User role not found: {error_message}")
+                    raise _json_as_api_error(e, UserRoleNotFoundError(f"User role not found: {error_message}"))
                 else:
-                    raise InvalidUserRoleDataError(f"Invalid user role data: {error_message}")
+                    raise _json_as_api_error(e, InvalidUserRoleDataError(f"Invalid user role data: {error_message}"))
                     
             elif e.response.status_code == 404:
-                raise UserRoleNotFoundError("User role not found")
+                raise _json_as_api_error(e, UserRoleNotFoundError("User role not found"))
             else:
                 raise _generic_api_error(e, "Failed to update user roles: ")
                 
@@ -6550,10 +6573,10 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise UserRoleDeletionError(f"User role deletion failed: {error_message}")
+                raise _json_as_api_error(e, UserRoleDeletionError(f"User role deletion failed: {error_message}"))
                 
             elif e.response.status_code == 404:
-                raise UserRoleNotFoundError(f"User roles for '{user_id}' not found")
+                raise _json_as_api_error(e, UserRoleNotFoundError(f"User roles for '{user_id}' not found"))
             else:
                 raise _generic_api_error(e, "Failed to delete user roles: ")
                 
@@ -6643,14 +6666,14 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
 
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise ApiKeyNotFoundError(f"API key '{api_key_id}' not found")
+                raise _json_as_api_error(e, ApiKeyNotFoundError(f"API key '{api_key_id}' not found"))
 
             elif e.response.status_code == 400:
                 # A missing key is answered with 400, not 404: the handler reports it through
                 # general_error so it cannot be told apart from a rejected apiKeyId by status alone.
                 error_message = _api_error_message(e.response, str(e))
                 if 'not found' in error_message.lower():
-                    raise ApiKeyNotFoundError(f"API key '{api_key_id}' not found")
+                    raise _json_as_api_error(e, ApiKeyNotFoundError(f"API key '{api_key_id}' not found"))
                 raise APIError(f"Invalid request (400): {error_message}")
 
             else:
@@ -6690,7 +6713,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise ApiKeyCreationError(f"API key creation failed: {error_message}")
+                raise _json_as_api_error(e, ApiKeyCreationError(f"API key creation failed: {error_message}"))
 
             else:
                 raise _generic_api_error(e, "Failed to create API key: ")
@@ -6730,11 +6753,11 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
 
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise ApiKeyNotFoundError(f"API key '{api_key_id}' not found")
+                raise _json_as_api_error(e, ApiKeyNotFoundError(f"API key '{api_key_id}' not found"))
 
             elif e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise ApiKeyUpdateError(f"API key update failed: {error_message}")
+                raise _json_as_api_error(e, ApiKeyUpdateError(f"API key update failed: {error_message}"))
 
             else:
                 raise _generic_api_error(e, "Failed to update API key: ")
@@ -6771,11 +6794,11 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
 
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise ApiKeyNotFoundError(f"API key '{api_key_id}' not found")
+                raise _json_as_api_error(e, ApiKeyNotFoundError(f"API key '{api_key_id}' not found"))
 
             elif e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise ApiKeyDeletionError(f"API key deletion failed: {error_message}")
+                raise _json_as_api_error(e, ApiKeyDeletionError(f"API key deletion failed: {error_message}"))
 
             else:
                 raise _generic_api_error(e, "Failed to delete API key: ")
@@ -6853,12 +6876,12 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
 
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise ApiKeyNotFoundError(f"API key '{api_key_id}' not found")
+                raise _json_as_api_error(e, ApiKeyNotFoundError(f"API key '{api_key_id}' not found"))
 
             elif e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
                 if 'not found' in error_message.lower():
-                    raise ApiKeyNotFoundError(f"API key '{api_key_id}' not found")
+                    raise _json_as_api_error(e, ApiKeyNotFoundError(f"API key '{api_key_id}' not found"))
                 raise APIError(f"Invalid request (400): {error_message}")
 
             else:
@@ -6901,7 +6924,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise ApiKeyCreationError(f"API key creation failed: {error_message}")
+                raise _json_as_api_error(e, ApiKeyCreationError(f"API key creation failed: {error_message}"))
 
             else:
                 raise _generic_api_error(e, "Failed to create user API key: ")
@@ -6945,11 +6968,11 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
 
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise ApiKeyNotFoundError(f"API key '{api_key_id}' not found")
+                raise _json_as_api_error(e, ApiKeyNotFoundError(f"API key '{api_key_id}' not found"))
 
             elif e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise ApiKeyUpdateError(f"API key update failed: {error_message}")
+                raise _json_as_api_error(e, ApiKeyUpdateError(f"API key update failed: {error_message}"))
 
             else:
                 raise _generic_api_error(e, "Failed to update user API key: ")
@@ -6988,11 +7011,11 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
 
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise ApiKeyNotFoundError(f"API key '{api_key_id}' not found")
+                raise _json_as_api_error(e, ApiKeyNotFoundError(f"API key '{api_key_id}' not found"))
 
             elif e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise ApiKeyDeletionError(f"API key deletion failed: {error_message}")
+                raise _json_as_api_error(e, ApiKeyDeletionError(f"API key deletion failed: {error_message}"))
 
             else:
                 raise _generic_api_error(e, "Failed to delete user API key: ")
@@ -7071,7 +7094,7 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
 
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
             else:
                 raise _generic_api_error(e, "Failed to list comments: ")
 
@@ -7144,10 +7167,10 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
 
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
             elif e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidCommentDataError(f"Comment could not be read: {error_message}")
+                raise _json_as_api_error(e, InvalidCommentDataError(f"Comment could not be read: {error_message}"))
             else:
                 raise _generic_api_error(e, "Failed to get comment: ")
 
@@ -7196,10 +7219,10 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
 
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'")
+                raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found in database '{database_id}'"))
             elif e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidCommentDataError(f"Comment could not be added: {error_message}")
+                raise _json_as_api_error(e, InvalidCommentDataError(f"Comment could not be added: {error_message}"))
             else:
                 raise _generic_api_error(e, "Failed to add comment: ")
 
@@ -7247,10 +7270,10 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 # The endpoint reports both a missing comment ("Record not found") and a missing
                 # asset ("Asset not found") as 404, so its message is carried through.
                 error_message = _api_error_message(e.response, str(e))
-                raise CommentNotFoundError(f"Comment could not be updated: {error_message}")
+                raise _json_as_api_error(e, CommentNotFoundError(f"Comment could not be updated: {error_message}"))
             elif e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidCommentDataError(f"Comment could not be updated: {error_message}")
+                raise _json_as_api_error(e, InvalidCommentDataError(f"Comment could not be updated: {error_message}"))
             else:
                 raise _generic_api_error(e, "Failed to update comment: ")
 
@@ -7294,10 +7317,10 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
                 error_message = _api_error_message(e.response, str(e))
-                raise CommentNotFoundError(f"Comment could not be deleted: {error_message}")
+                raise _json_as_api_error(e, CommentNotFoundError(f"Comment could not be deleted: {error_message}"))
             elif e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidCommentDataError(f"Comment could not be deleted: {error_message}")
+                raise _json_as_api_error(e, InvalidCommentDataError(f"Comment could not be deleted: {error_message}"))
             else:
                 raise _generic_api_error(e, "Failed to delete comment: ")
 
@@ -7409,13 +7432,13 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
 
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise AssetNotFoundError(f"Asset '{entity_id}' not found")
+                raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{entity_id}' not found"))
             elif e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
                 if 'already exists' in error_message.lower():
-                    raise SubscriptionAlreadyExistsError(error_message)
-                raise InvalidSubscriptionDataError(
-                    f"Subscription could not be created: {error_message}")
+                    raise _json_as_api_error(e, SubscriptionAlreadyExistsError(error_message))
+                raise _json_as_api_error(e, InvalidSubscriptionDataError(
+                    f"Subscription could not be created: {error_message}"))
             else:
                 raise _generic_api_error(e, "Failed to create subscription: ")
 
@@ -7460,13 +7483,13 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
 
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise AssetNotFoundError(f"Asset '{entity_id}' not found")
+                raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{entity_id}' not found"))
             elif e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
                 if 'not exist' in error_message.lower() or 'not found' in error_message.lower():
-                    raise SubscriptionNotFoundError(error_message)
-                raise InvalidSubscriptionDataError(
-                    f"Subscription could not be updated: {error_message}")
+                    raise _json_as_api_error(e, SubscriptionNotFoundError(error_message))
+                raise _json_as_api_error(e, InvalidSubscriptionDataError(
+                    f"Subscription could not be updated: {error_message}"))
             else:
                 raise _generic_api_error(e, "Failed to update subscription: ")
 
@@ -7510,13 +7533,13 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
 
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise AssetNotFoundError(f"Asset '{entity_id}' not found")
+                raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{entity_id}' not found"))
             elif e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
                 if 'not exist' in error_message.lower() or 'not found' in error_message.lower():
-                    raise SubscriptionNotFoundError(error_message)
-                raise InvalidSubscriptionDataError(
-                    f"Subscription could not be deleted: {error_message}")
+                    raise _json_as_api_error(e, SubscriptionNotFoundError(error_message))
+                raise _json_as_api_error(e, InvalidSubscriptionDataError(
+                    f"Subscription could not be deleted: {error_message}"))
             else:
                 raise _generic_api_error(e, "Failed to delete subscription: ")
 
@@ -7561,12 +7584,12 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
 
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise AssetNotFoundError(f"Asset '{entity_id}' not found")
+                raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{entity_id}' not found"))
             elif e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
                 if 'not exist' in error_message.lower() or 'not found' in error_message.lower():
-                    raise SubscriptionNotFoundError(error_message)
-                raise InvalidSubscriptionDataError(f"Unsubscribe failed: {error_message}")
+                    raise _json_as_api_error(e, SubscriptionNotFoundError(error_message))
+                raise _json_as_api_error(e, InvalidSubscriptionDataError(f"Unsubscribe failed: {error_message}"))
             else:
                 raise _generic_api_error(e, "Failed to unsubscribe: ")
 
@@ -7611,11 +7634,11 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
 
         except requests.exceptions.HTTPError as e:
             if e.response.status_code == 404:
-                raise AssetNotFoundError(f"Asset '{asset_id}' not found")
+                raise _json_as_api_error(e, AssetNotFoundError(f"Asset '{asset_id}' not found"))
             elif e.response.status_code == 400:
                 error_message = _api_error_message(e.response, str(e))
-                raise InvalidSubscriptionDataError(
-                    f"Subscription check failed: {error_message}")
+                raise _json_as_api_error(e, InvalidSubscriptionDataError(
+                    f"Subscription check failed: {error_message}"))
             else:
                 raise _generic_api_error(e, "Failed to check subscription: ")
 
