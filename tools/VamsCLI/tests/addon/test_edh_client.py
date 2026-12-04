@@ -371,7 +371,7 @@ class TestWorkstationMethods:
 
     @pytest.mark.parametrize("body", [
         {"sessionId": "s-1", "osFamily": "windows", "username": "vabcdefghij23456",
-         "credential": "desktopPassword", "password": "winpw-" + "x" * 12},
+         "credential": "desktopPassword", "password": "winpw-" + "x" * 12},  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         {"sessionId": "s-1", "osFamily": "linux", "username": "vabcdefghij23456", "credential": "none",
          "password": None},
     ], ids=["windows", "linux"])

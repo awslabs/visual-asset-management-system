@@ -1221,6 +1221,9 @@ class AssetResponseModel(BaseModel, extra='ignore'):
     status: Optional[str] = "active" #Used for determining archived vs non-archived (active)
     bucketId: str = None
     bucketName: str = None
+    # "active", or "disconnected" when the registration of the asset's bucket left the configuration (its
+    # file and workflow actions answer 409). Absent when the bucket row could not be read.
+    bucketStatus: Optional[str] = None
     currentVersion: Optional[CurrentVersionModel] = None
     assetLocation: Optional[AssetLocationModel] = None
     previewLocation: Optional[AssetPreviewLocationModel] = None

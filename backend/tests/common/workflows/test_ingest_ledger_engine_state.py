@@ -11,7 +11,7 @@ from moto import mock_aws
 from backend.backend.common.workflows import executionOutputs as eo
 
 TABLE = "t-of-engine-ledger"
-RUN = "0123456789abcdef0123456789abcdef"
+RUN = "0123456789abcdef0123456789abcdef"  # pragma: allowlist secret - test fixture, a hash or id, not a secret
 D = {"fileType": "file", "relativeFilePath": "big.e57", "s3Bucket": "run", "s3Key": "files/big.e57",
      "fileSize": 200, "contentType": "", "s3VersionId": "v1"}
 NOW = 1_800_000_000

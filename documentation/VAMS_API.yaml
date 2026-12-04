@@ -206,6 +206,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -1809,7 +1811,7 @@ paths:
     /buckets:
         get:
             summary: "List the S3 bucket configurations the caller may read."
-            description: "Lists the bucket configurations that are not retired and that the caller may GET through a `bucket` permission constraint (fields bucketId, bucketName, bucketRegion, source). A role without a `bucket` constraint gets an empty list. A page can hold fewer items than its size; follow NextToken until it is absent."
+            description: "Lists the active bucket configurations (and, with showDisconnected=true, the disconnected ones) that the caller may GET through a `bucket` permission constraint (fields bucketId, bucketName, bucketRegion, source). A role without a `bucket` constraint gets an empty list. A page can hold fewer items than its size; follow NextToken until it is absent."
             responses:
                 "200":
                     description: OK
@@ -1853,6 +1855,12 @@ paths:
                     maximum: 10000
                     default: 3000
               - $ref: "#/components/parameters/startingTokenParam"
+              - name: showDisconnected
+                in: query
+                description: "When true, also list the bucket configurations that left the deployment's configuration, with status disconnected. Each row is still listed only when the caller may GET it through a `bucket` permission constraint. Default false."
+                schema:
+                    type: boolean
+                    default: false
             security:
               - DefaultCognitoAuthorizer: []
     /database/{databaseId}/assets:
@@ -2031,7 +2039,7 @@ paths:
     /database/{databaseId}/assets/{assetId}/download:
         post:
             summary: "Generate presigned url(s) for downloading the given or latest version of an asset"
-            description: "Generate presigned url(s) for downloading the given or latest version of an asset. Provide an optional key to specify a single file within the asset, or keys to generate URLs for multiple files of the same asset in one request (max 1500 keys per request; assetFile only; key and keys are mutually exclusive). Each keys entry is either a relative-path string (latest version) or an object {key, versionId} pinning that file to a specific S3 version; per-file versionIds are mutually exclusive with a request-level assetVersionId/assetVersionIdAlias. Version resolution per file: assetVersionId/assetVersionIdAlias pins ALL files to that asset version snapshot; otherwise a per-file versionId (or the single versionId for a single key) selects that S3 version; with no version specified the latest file version is returned. Only one of versionId, assetVersionId, or assetVersionIdAlias can be specified; versionId cannot be combined with keys (put versions on individual keys instead). Version parameters are not allowed for assetPreview downloads. An assetPreview download signs the preview the asset record stores, so a key sent with it is ignored. A key or keys entry that contains two dots in a row ('..') anywhere is refused; name a file of an asset whose id contains '..' by its path in the asset (leading '/'). Bulk requests skip file paths that do not exist or are not downloadable (reported per file with success=false and a warning in the message) and fail only when no URL can be generated. Every assetFile URL downloads its file as an attachment (Content-Disposition attachment), so opening it saves the file whatever content type or download name the file was stored with. A file URL names the file by the last segment of its key, with filename and an RFC 8187 filename*, always sent together. A folder URL carries attachment alone, as does a file whose named header would exceed 640 characters once percent-encoded in the URL (every name of up to 255 ASCII letters, digits and -._~ is named; a name in three-byte characters, such as Chinese, up to about 35 characters); the browser then names the file from the URL path, which ends in the same name. The assetPreview URL is served inline."
+            description: "Generate presigned url(s) for downloading the given or latest version of an asset. Provide an optional key to specify a single file within the asset, or keys to generate URLs for multiple files of the same asset in one request (max 1500 keys per request; assetFile only; key and keys are mutually exclusive). Each keys entry is either a relative-path string (latest version) or an object {key, versionId} pinning that file to a specific S3 version; per-file versionIds are mutually exclusive with a request-level assetVersionId/assetVersionIdAlias. Version resolution per file: assetVersionId/assetVersionIdAlias pins ALL files to that asset version snapshot; otherwise a per-file versionId (or the single versionId for a single key) selects that S3 version; with no version specified the latest file version is returned. Only one of versionId, assetVersionId, or assetVersionIdAlias can be specified; versionId cannot be combined with keys (put versions on individual keys instead). Version parameters are not allowed for assetPreview downloads. An assetPreview download signs the preview the asset record stores, so a key sent with it is ignored. A key or keys entry that contains two dots in a row ('..') anywhere is refused; name a file of an asset whose id contains '..' by its path in the asset (leading '/'). Bulk requests skip file paths that do not exist or are not downloadable (reported per file with success=false and a warning in the message) and fail only when no URL can be generated. Every assetFile URL downloads its file as an attachment (Content-Disposition attachment), so opening it saves the file whatever content type or download name the file was stored with. A file URL names the file by the last segment of its key, with filename and an RFC 8187 filename*, always sent together. A folder URL carries attachment alone, as does a file whose named header would exceed 640 characters once percent-encoded in the URL (every name of up to 255 ASCII letters, digits and -._~ is named; a name in three-byte characters, such as Chinese, up to about 35 characters); the browser then names the file from the URL path, which ends in the same name. The assetPreview URL is served inline. A key that names a folder (ending in `/`, `/` for the asset's own folder, or no key on a folder asset) answers `400` with `A folder cannot be downloaded with downloadType assetFile; list the folder and download each file, or use Download as Zip.` before any Amazon S3 call. In a bulk request it is that key's failure."
             requestBody:
                 required: true
                 content:
@@ -2148,6 +2156,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -2224,6 +2234,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: "Error processing request, or the archive job could not be started for another reason ('The archive job could not be started'; a run may exist, so the job is recorded as FAILED)."
                     content:
@@ -2651,7 +2663,7 @@ paths:
                                                     type: boolean
                                                     description: "Whether the asset's files can be downloaded. When false, no file of this asset carries a presignedFileDownloadUrl regardless of generatePresignedUrls."
                                                 tags:
-                                                    type: array
+                                                    type: array # ash-ignore: CKV_OPENAPI_21 an asset holds any number of tags (the API checks each tag's length, not their count), so this response array has no bound to state
                                                     items:
                                                         type: string
                                                 asset_version_id:
@@ -2752,6 +2764,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing export request.
                     content:
@@ -2945,6 +2959,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -3361,6 +3377,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -3452,6 +3470,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -3516,6 +3536,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -3567,6 +3589,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -3617,6 +3641,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -3668,6 +3694,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -3718,6 +3746,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -3763,6 +3793,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -3864,6 +3896,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -3921,6 +3955,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -3971,6 +4007,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -4021,6 +4059,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -4366,6 +4406,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -4416,6 +4458,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -4509,6 +4553,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -4573,6 +4619,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -4821,6 +4869,9 @@ paths:
                                 $ref: '#/components/schemas/error'
                 "409":
                     description: >
+                        Also returned, with the message of the BucketNotConnected response, when the bucket
+                        registration of an input or output asset is not connected (removed from the
+                        configuration); no execution row or lock is written. Otherwise:
                         The workflow's state machine could not be brought up to date with its
                         pipelines' current execution settings, so no execution was started. A launch
                         whose workflow was deployed from different pipeline settings redeploys it first
@@ -5823,6 +5874,8 @@ Several triggers of one type are supported: address each with its own key ('<typ
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -6131,6 +6184,8 @@ Several triggers of one type are supported: address each with its own key ('<typ
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -6186,6 +6241,8 @@ Several triggers of one type are supported: address each with its own key ('<typ
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -8124,6 +8181,8 @@ Several triggers of one type are supported: address each with its own key ('<typ
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -8221,6 +8280,8 @@ Several triggers of one type are supported: address each with its own key ('<typ
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -13256,6 +13317,11 @@ components:
                     type: string
                     nullable: true
                     description: "Name of the S3 bucket that stores the asset's files."
+                bucketStatus:
+                    type: string
+                    enum: [active, disconnected]
+                    nullable: true
+                    description: "Whether the bucket registration that stores the asset's files is connected. disconnected: the registration was removed from the deployment's configuration; the asset's records still answer, and file, upload, download, workflow and archive actions answer 409 until an administrator adds the bucket back. Absent when the registration row could not be read."
                 currentVersion:
                     type: object
                     nullable: true
@@ -13965,6 +14031,12 @@ components:
                     type: integer
                     readOnly: true
                     description: "Number of active (non-archived) assets in the database. Not filtered by permissions, so it can exceed the assets the caller can list or open."
+                bucketStatus:
+                    type: string
+                    enum: [active, disconnected]
+                    nullable: true
+                    readOnly: true
+                    description: "Whether the bucket registration of the database's default bucket is connected; disconnected when it was removed from the deployment's configuration. Absent when the database has no bucket or the row could not be read."
                 complianceSchemaName:
                     type: string
                     nullable: true
@@ -19465,8 +19537,8 @@ components:
                     default: static
                 status:
                     type: string
-                    enum: [active, retired, pending, disabled]
-                    description: "The state of the configuration. Only active configurations are listed, so the value is active; retired ones, and buckets registered at run time that are pending or disabled, are left out."
+                    enum: [active, disconnected, pending, disabled]
+                    description: "The state of the configuration. The default listing holds active configurations only, so the value is active. With showDisconnected=true the configurations that left the deployment's configuration are listed too, with status disconnected (stored as retired). Buckets registered at run time that are pending or disabled are never listed."
                     default: active
                 assetLayout:
                     type: string
@@ -23521,6 +23593,12 @@ components:
                 - entries
 
     responses:
+        BucketNotConnected:
+            description: "The storage bucket registration of the asset is not connected to this deployment: it was removed from the configuration (`bucketStatus: disconnected`), or it is a bucket registered at run time that is not active. Returned after authorization, so a caller who may not use the asset gets the usual 403 or 404 instead. Records-only actions (asset get and list, asset metadata, tags, links, comments, subscriptions) keep working. An administrator reconnects the bucket by adding it back to the configuration with the same bucket and prefix; see 'Disconnected bucket registrations' in the external bucket guide."
+            content:
+                application/json:
+                    schema:
+                        $ref: "#/components/schemas/error"
         RequestBlocked:
             description: "The deployment's AWS WAF web ACL blocked the request at the API Gateway stage before it reached VAMS. Any operation can return it while app.useWaf is enabled; signing in again does not change the result."
             content:

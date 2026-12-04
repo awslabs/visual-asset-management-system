@@ -91,7 +91,7 @@ export class Gr00tFinetuneConstruct extends Construct {
          * synthesized CloudFormation template.
          */
         const hfToken = requireHuggingFaceTokenSecret(this, "useNvidiaGr00t", {
-            secretId: "Gr00tHfTokenSecret",
+            secretId: "Gr00tHfTokenSecret", // pragma: allowlist secret - constant, a CDK construct id, not a secret
             populateId: "Gr00tHfTokenSecretPopulate",
             description: "HuggingFace API token for downloading NVIDIA Gr00t models",
             literalToken: gr00tConfig.huggingFaceToken,

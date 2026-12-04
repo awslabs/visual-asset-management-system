@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 
 from botocore.exceptions import ClientError
 
-SECRET_ARN_PREFIX = "arn:aws:secretsmanager:us-east-1:123456789012:secret:"
+SECRET_ARN_PREFIX = "arn:aws:secretsmanager:us-east-1:123456789012:secret:"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
 
 def _answer(status_code, body):

@@ -33,7 +33,7 @@ from backend.tests.handlers.addon.edh.edhServiceTestSupport import (
 )
 
 INSTANCE_ID = "i-0abc123def4567890"
-SECRET_NAME = "vams/edh-session/" + BOOTSTRAP_OWN
+SECRET_NAME = "vams/edh-session/" + BOOTSTRAP_OWN  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 # A connection string carrying no credential: the connect case asserts on the response key, never on
 # the value EDH reports.
 CONNECTION_STRING = "https://dcv.example.internal/?authToken=abc&username=vabc#" + SESSION_OWN

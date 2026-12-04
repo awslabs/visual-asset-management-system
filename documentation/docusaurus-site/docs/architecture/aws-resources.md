@@ -316,6 +316,7 @@ Deployed when `authProvider.useCognito.enabled = true`:
 | **DatabaseIndexerSnsTopic**           | Routes DynamoDB Stream events to database indexer                                                                                   |
 | **S3ObjectCreatedTopic** (per bucket) | Amazon S3 object creation events per asset bucket                                                                                   |
 | **S3ObjectRemovedTopic** (per bucket) | Amazon S3 object deletion events per asset bucket                                                                                   |
+| **AssetTopic…** (per asset)           | Email notifications of one asset, created on the asset's first subscription                                                         |
 
 All Amazon SNS topics enforce SSL and use optional AWS KMS encryption.
 

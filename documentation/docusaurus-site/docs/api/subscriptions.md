@@ -94,7 +94,7 @@ POST /subscriptions
 ```
 
 :::note[Subscriber email resolution]
-VAMS subscribes the email address on the caller's user profile. If the profile has no email, the user ID itself is used when it is in email format; otherwise the request is rejected. Amazon SNS sends a confirmation request to each new address. A caller whose token carries no email claim, such as an API key, sets its profile email with [`POST /auth/loginProfile/{userId}`](authentication.md#update-user-login-profile).
+VAMS subscribes the email address on the caller's user profile. If the profile has no email and the deployment uses Amazon Cognito with its Lambda functions outside the VPC, VAMS uses the `email` attribute of the caller's Amazon Cognito user, so a user created with `vamscli user cognito create` can subscribe before signing in anywhere. With every Lambda function in the VPC (`useGlobalVpc.useForAllLambdas`) this lookup is skipped, because VAMS creates no Amazon Cognito VPC endpoint. If neither has an email, the user ID itself is used when it is in email format; otherwise the request is rejected. Amazon SNS sends a confirmation request to each new address. A caller whose token carries no email claim, such as an API key, sets its profile email with [`POST /auth/loginProfile/{userId}`](authentication.md#update-user-login-profile).
 :::
 
 ### Response
