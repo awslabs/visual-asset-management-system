@@ -92,6 +92,8 @@ class RouteNotDeployedError(APIError):
     (APIError("Resource not found (404): Asset not found"), "NOT_FOUND"),
     (APIError("Access denied (403): Not Authorized"), "NOT_FOUND"),
     (APIError("File not found: The file does not exist"), "NOT_FOUND"),
+    (APIError("Invalid download request: File not found in S3"), "NOT_FOUND"),
+    (APIError("Invalid download request: File is not distributable"), "UNAVAILABLE"),
     (APIError("Server error (500): boom"), "UNAVAILABLE"),
     (RouteNotDeployedError("Resource not found (404): route"), "UNAVAILABLE"),
     (RuntimeError("boom"), "UNAVAILABLE"),
