@@ -10768,7 +10768,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/error"
                 "409":
-                    description: "EDH no longer lists the session; deactivate it instead."
+                    description: "EDH no longer lists the session, or it is a new launch EDH has not placed on an instance yet (`This workstation has not been placed yet. Deactivate it instead.`); deactivate it instead. Nothing reaches EDH and the record is unchanged."
                     content:
                         application/json:
                             schema:

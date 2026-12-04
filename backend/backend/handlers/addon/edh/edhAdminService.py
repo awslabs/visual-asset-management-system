@@ -76,7 +76,7 @@ from .common import edhSessionBootstrap as bootstrap
 from .common.edhLeasePolicy import LeaseValidationError, read_lease_policy, write_lease_policy
 from .common.edhSessionState import (
     ACTIVITY_FIELD, CAPACITY_RESERVATION_FALLBACK_REASON_FIELD, CONNECTION_UNAVAILABLE_REASON_FIELD,
-    EDH_SESSION_STATE_FIELD,
+    EDH_FIELD_INSTANCE_ID, EDH_SESSION_STATE_FIELD, START_ACCEPTED_FIELD, START_STALL_EDH_STATES,
     EXPIRES_AT_FIELD, IMAGE_NAME_FIELD, START_FAILURE_FIELD, STATE_CREATING, STATE_DELETED, STATE_ORPHANED,
     STATE_STOPPED, STOP_REQUESTED_FIELD, capacity_reservation_fallback_reason, capacity_reservation_named,
     connection_verdict, deleted_row_expiry,
@@ -1029,6 +1029,15 @@ def act_on_instance(event, action):
     if action == "stop":
         if record is None or not session_id:
             return general_error(status_code=409, body={'message': "Session is not running in EDH"}, event=event)
+        if (str(record.get(EDH_FIELD_SESSION_STATE) or "") in START_STALL_EDH_STATES
+                and not record.get(EDH_FIELD_INSTANCE_ID)
+                # A resume EDH accepted is pending again on a desktop that has run: its stop is EDH's to
+                # carry out, so only a launch EDH never placed is refused here.
+                and not (row or {}).get(START_ACCEPTED_FIELD)):
+            # EDH has not placed the desktop on an instance: it never ran and EDH refuses to stop it, so
+            # the way out is Deactivate (the same answer the owner's stop gets for a stalled launch).
+            return general_error(status_code=409, body={
+                'message': "This workstation has not been placed yet. Deactivate it instead."}, event=event)
         # EDH filters stop on the session owner for every caller, the root key included.
         _call_edh(event, client, "stop_desktop", operation, item["owner"], item["owner"], session_id)
         new_state = STATE_STOPPED
