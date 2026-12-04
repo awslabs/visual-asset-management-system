@@ -380,7 +380,19 @@ def _long_folder_keys(char, count):
 class TestBulkResponseOverTheBudgetIsRefused:
     """A bulk response the Lambda limit could not carry is refused with a message, not sent (#2056)."""
 
-    @pytest.mark.parametrize("char", ["a", "\u4e2d"], ids=["ascii-folder", "3-byte-folder"])
+    def test_a_full_request_of_the_longest_ascii_keys_is_signed(self, bulk_download):
+        from models.assetsV3 import MAX_DOWNLOAD_RESPONSE_BYTES, MAX_KEYS_PER_DOWNLOAD_REQUEST
+        keys = _long_folder_keys("a", MAX_KEYS_PER_DOWNLOAD_REQUEST)
+        response = bulk_download.download_asset_files_bulk(
+            "db1", "asset1", _parse_download({"downloadType": "assetFile", "keys": keys}))
+        assert len(response.files) == MAX_KEYS_PER_DOWNLOAD_REQUEST
+        assert all(f.success for f in response.files)
+        # Over 5 MiB, so a smaller budget would refuse a request that fits the Lambda limit
+        assert 5 * 1024 * 1024 < bulk_download.bulk_response_bytes(response) <= MAX_DOWNLOAD_RESPONSE_BYTES
+        envelope = json.dumps(bulk_download.success(body=response.dict()))
+        assert len(envelope.encode()) <= LAMBDA_RESPONSE_LIMIT
+
+    @pytest.mark.parametrize("char", ["\u4e2d"], ids=["3-byte-folder"])
     def test_a_full_request_of_long_folder_keys_is_refused(self, bulk_download, char):
         from models.assetsV3 import MAX_KEYS_PER_DOWNLOAD_REQUEST
         from models.common import VAMSGeneralErrorResponse
@@ -413,7 +425,7 @@ class TestBulkResponseOverTheBudgetIsRefused:
 
     def test_the_budget_leaves_headroom_under_the_lambda_limit(self):
         from models.assetsV3 import MAX_DOWNLOAD_RESPONSE_BYTES
-        assert MAX_DOWNLOAD_RESPONSE_BYTES <= LAMBDA_RESPONSE_LIMIT - 512 * 1024
+        assert MAX_DOWNLOAD_RESPONSE_BYTES <= LAMBDA_RESPONSE_LIMIT - 64 * 1024
 
 
 @pytest.mark.unit

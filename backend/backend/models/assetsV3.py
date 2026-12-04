@@ -92,10 +92,11 @@ UPLOAD_RESPONSE_BASE_OVERHEAD_BYTES = 2048
 MAX_KEYS_PER_DOWNLOAD_REQUEST = 1500
 
 # Budget for the serialized bulk download response, counted as sent: the JSON body
-# escaped once more inside the Lambda proxy envelope. It leaves about 1 MB of
-# headroom under the 6 MB Lambda response limit for the envelope and its headers,
-# the same budget as MAX_UPLOAD_INITIALIZE_RESPONSE_BYTES.
-MAX_DOWNLOAD_RESPONSE_BYTES = 5 * 1024 * 1024
+# escaped once more inside the Lambda proxy envelope. It leaves 64 KiB of headroom
+# under the 6 MiB Lambda response limit for the envelope's status code and headers,
+# which add a few hundred bytes, so 1,500 keys of letters and digits at the
+# 1,024-byte S3 key limit still fit.
+MAX_DOWNLOAD_RESPONSE_BYTES = 6 * 1024 * 1024 - 64 * 1024
 
 # S3 caps an object key at 1024 UTF-8 bytes. An asset-relative path is combined
 # with the asset base prefix to build that key, so it is bounded by the same
