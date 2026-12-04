@@ -21,7 +21,7 @@ from common.dynamoDbMetadataKeys import is_excluded_metadata_record, is_internal
 from customLogging.logger import safeLogger
 
 # normalize_metadata_value (copied from the indexers) logs through this name, as they do
-logger = safeLogger(service_name="MetadataRecords")
+logger = safeLogger()
 
 # The metadata table's global secondary index of one asset's or file's records, and its key attribute
 METADATA_INDEX_NAME = "DatabaseIdAssetIdFilePathIndex"
