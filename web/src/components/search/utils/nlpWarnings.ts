@@ -25,6 +25,8 @@ const RARE_WARNING_TEXT: Record<string, () => string> = {
     // and could not have it applied fails with a 503 instead, shown as "Search failed".
     "opensearch:enrichment_failed": () =>
         "Some result details couldn't be loaded. The matches are still shown.",
+    // Sent without OpenSearch when a hit's location could not be read from the metadata table (#1738)
+    "location:unavailable": () => "Some locations couldn't be loaded. The matches are still shown.",
     "opensearch:fields_ignored": () =>
         "Some filters aren't available for natural-language search in this deployment and weren't applied.",
     "truncated:targets": () =>
