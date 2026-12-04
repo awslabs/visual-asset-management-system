@@ -727,6 +727,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Archive fails when S3 does** — Archiving an asset whose files cannot be archived in S3 answers an error and leaves the asset active with its files unchanged, instead of moving the record to the archived state. (issue #2204)
 -   **Companion file named like a single-file asset's file** — In a single-file asset, a companion file stored under the file's key with the file's own name resolves to its own path in the asset, as the backend lists it: the Physna viewer shows that file instead of the asset's own file, the Three.js and Needle USD viewers resolve its referenced files from that path, and a workflow execution's input file shows its path in the asset. (issue #2212)
 -   **Multi-file view offered only when a viewer can show it** — With several files selected, the file manager offers View Asset Files only when an enabled viewer can show every selected file together, as the File Viewer icon does, instead of opening a page that answers `No compatible multi-file viewers found`. (issue #2232)
+-   **No false Three.js load error** — The Three.js viewer no longer logs `ThreeJS bundle not loaded` for a file load it had already cancelled, such as when it is given other files while a file is still being read. (issue #2233)
 
 **Documentation:**
 
