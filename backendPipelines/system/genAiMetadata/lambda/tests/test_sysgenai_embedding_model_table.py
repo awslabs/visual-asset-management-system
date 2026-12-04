@@ -26,7 +26,7 @@ _COPIES = (
 
 def _digest(path):
     with open(path, "rb") as handle:
-        return hashlib.md5(handle.read()).hexdigest()
+        return hashlib.md5(handle.read(), usedforsecurity=False).hexdigest()
 
 
 @pytest.mark.unit

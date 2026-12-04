@@ -85,6 +85,12 @@ The v2.7 release introduces:
      run-time row is read as ``{assetId}`` without it). The ``bucketRegistrationLayouts`` step (module
      ``bucket_registration_layouts.py``) reports every registration with its layout and stamps ``{assetId}``
      where it is missing, conditional on it still being absent. A check, not a required action.
+  8. Workflow state machine logging (#345): from v2.7 no state machine writes execution data (state input and
+     output) to CloudWatch Logs. The workflow state machines VAMS builds at run time are not in any stack, so a
+     workflow last saved by v2.6 keeps logging it until saved again. The ``workflowStateMachineLogging`` step
+     (module ``workflow_state_machine_logging.py``) turns the setting off on each workflow's state machine and
+     on the published version its executions start on, and points the workflow record at that version. Safe to
+     repeat; a second real run finds nothing to change.
 
 Configuration: set ``resource_names_ssm_param_prefix`` (from the core stack output
 ``ResourceNamesSSMParamPrefixOutput``); every table and function name is then resolved from SSM
@@ -144,13 +150,15 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(_HERE, "..", "..", "tools"))
 from ssm_resource_lookup import ResourceParamKeys, SsmResourceLookup  # noqa: E402
 
-# The assetLocationFileToFolder, fileVersionHistoryBackfill, bucketRegistrationLayouts and bucketReadConstraints
-# steps live in their own modules beside this script.
+# The assetLocationFileToFolder, fileVersionHistoryBackfill, bucketRegistrationLayouts, bucketReadConstraints and
+# workflowStateMachineLogging steps live in their own modules beside this script.
 sys.path.insert(0, _HERE)
 import asset_location_file_to_folder as file_to_folder  # noqa: E402
 import bucket_registration_layouts  # noqa: E402
+import buckets_asset_lifecycle_report  # noqa: E402
 import bucket_read_constraints  # noqa: E402
 import file_version_history_backfill as history_backfill  # noqa: E402
+import workflow_state_machine_logging  # noqa: E402
 
 logging.basicConfig(
     level=logging.INFO,
@@ -1397,6 +1405,60 @@ def run_bucket_registration_layouts_step(config: dict, args, base_param_prefix, 
 
 
 #######################
+# STEP: bucketsAndAssetLifecycleReport
+#######################
+
+def run_buckets_asset_lifecycle_report_step(config: dict, args, base_param_prefix, profile, region, dry_run) -> int:
+    """List the records that need a decision after the upgrade (disconnected bucket registrations, Lambda
+    functions VAMS created for pipelines, empty assets bucket sync made for root files, asset IDs with control
+    characters, and with report_orphan_folders the folders left by failed asset creates). Report only: it writes
+    no row and no object, in a dry run and in a real run alike. Returns 0 unless a read failed."""
+    step = buckets_asset_lifecycle_report.STEP
+    try:
+        resolve = make_resolver(config, base_param_prefix, profile, region)
+        tables = {
+            'buckets': resolve('s3_asset_buckets_storage_table_name',
+                               ResourceParamKeys.S3_ASSET_BUCKETS_STORAGE_TABLE),
+            'databases': resolve('database_storage_table_name', ResourceParamKeys.DATABASE_STORAGE_TABLE),
+            'assets': resolve('asset_storage_table_name', ResourceParamKeys.ASSET_STORAGE_TABLE),
+            'pipelines': resolve('pipeline_storage_table_name_v2', ResourceParamKeys.PIPELINE_STORAGE_TABLE_V2),
+        }
+    except Exception as e:
+        logger.error(f"Failed resolving table names for the {step} step: {e}")
+        return 1
+    output_dir = config.get('buckets_asset_lifecycle_report_output_dir') or os.getcwd()
+    report_orphans = bool(config.get('report_orphan_folders', False)) or bool(getattr(args, 'report_orphan_folders', False))
+    max_keys = int(config.get('buckets_asset_lifecycle_report_max_keys') or buckets_asset_lifecycle_report.DEFAULT_MAX_KEYS)
+    session = _session(profile, region)
+    dynamodb_client = session.client('dynamodb', config=_DYNAMODB_CLIENT_CONFIG)
+    lambda_client = session.client('lambda')
+    s3_client_for = buckets_asset_lifecycle_report.s3_client_factory(session, region)
+
+    logger.info("=" * 80)
+    logger.info("VAMS v2.6 -> v2.7 BUCKETS AND ASSET LIFECYCLE REPORT (reads only)")
+    for name, table in tables.items():
+        logger.info(f"{name} table: {table}")
+    logger.info(f"Output dir:             {output_dir}")
+    logger.info(f"Report orphan folders:  {report_orphans} (max keys {max_keys})")
+    logger.info("=" * 80)
+
+    start = datetime.now(timezone.utc)
+    try:
+        result = buckets_asset_lifecycle_report.run_report(
+            dynamodb_client, s3_client_for, lambda_client, tables, output_dir,
+            report_orphan_folders=report_orphans, max_keys=max_keys, log=logger.info, now=start)
+    except Exception as e:
+        logger.error(f"{step} step failed: {e}. It changes nothing; run it again.")
+        return 1
+    logger.info("=" * 80)
+    logger.info("BUCKETS AND ASSET LIFECYCLE REPORT SUMMARY")
+    for line in buckets_asset_lifecycle_report.summary_lines(result):
+        logger.info(f"  {line}")
+    logger.info("=" * 80)
+    return buckets_asset_lifecycle_report.exit_status(result)
+
+
+#######################
 # STEP: bucketReadConstraints
 #######################
 
@@ -1441,6 +1503,53 @@ def run_bucket_read_constraints_step(config: dict, args, base_param_prefix, prof
         logger.info(f"  {line}")
     logger.info("=" * 80)
     return bucket_read_constraints.exit_status(result)
+
+
+#######################
+# STEP: workflowStateMachineLogging
+#######################
+
+def run_workflow_state_machine_logging_step(config: dict, args, base_param_prefix, profile, region,
+                                            dry_run) -> int:
+    """Turn execution data off on every run-time workflow state machine and on the version its executions
+    start on. Returns 0 unless a workflow failed or some were left for another run."""
+    step = workflow_state_machine_logging.STEP
+    try:
+        resolve = make_resolver(config, base_param_prefix, profile, region)
+        workflow_table = resolve('workflow_storage_table_name_v2', ResourceParamKeys.WORKFLOW_STORAGE_TABLE_V2)
+    except Exception as e:
+        logger.error(f"Failed resolving the workflow table name for the {step} step: {e}")
+        return 1
+    output_dir = config.get('workflow_state_machine_logging_output_dir') or os.getcwd()
+    limit = args.limit if args.limit is not None else config.get('limit')
+    session = _session(profile, region)
+    dynamodb_client = session.client('dynamodb', config=_DYNAMODB_CLIENT_CONFIG)
+    sfn_client = session.client('stepfunctions', config=Config(retries={'max_attempts': 10, 'mode': 'adaptive'}))
+
+    logger.info("=" * 80)
+    logger.info("VAMS v2.6 -> v2.7 WORKFLOW STATE MACHINE LOGGING")
+    logger.info(f"Workflow table: {workflow_table}")
+    logger.info(f"Output dir:     {output_dir}")
+    logger.info(f"Dry Run: {dry_run}   Limit: {limit}")
+    logger.info("=" * 80)
+
+    start = datetime.now(timezone.utc)
+    try:
+        result = workflow_state_machine_logging.run_workflow_state_machine_logging(
+            sfn_client, dynamodb_client, workflow_table, dry_run, output_dir, log=logger.info, now=start,
+            limit=limit)
+    except Exception as e:
+        logger.error(f"{step} step failed: {e}. Run it again; a state machine already changed is not changed twice.")
+        return 1
+    duration = (datetime.now(timezone.utc) - start).total_seconds()
+
+    logger.info("=" * 80)
+    logger.info("WORKFLOW STATE MACHINE LOGGING SUMMARY")
+    logger.info(f"  Duration: {duration:.1f}s   Dry Run: {dry_run}")
+    for line in workflow_state_machine_logging.summary_lines(result, dry_run):
+        logger.info(f"  {line}")
+    logger.info("=" * 80)
+    return workflow_state_machine_logging.exit_status(result)
 
 
 #######################
@@ -3567,14 +3676,16 @@ def run_comment_subscription_keys_step(config: dict, args, base_param_prefix, pr
 
 STEP_CHOICES = ('commentSubscriptionKeys', 'assetLocationFolderKeys', 'assetLocationFileToFolder',
                 'fileVersionHistoryBackfill', 'orphanedTriggers', 'bucketRegistrationLayouts', 'bucketReadConstraints',
-                'vectorBackfill', 'metadataBackfill', 'systemPipelineRetirement', 'assetLocationIndex', 'all')
+                'vectorBackfill', 'metadataBackfill', 'systemPipelineRetirement', 'workflowStateMachineLogging',
+                'bucketsAndAssetLifecycleReport', 'assetLocationIndex', 'all')
 
 
 def _gated_summary(deletes_triggers: bool, backfills_vectors: bool, clears_vectors: bool,
                    backfills_metadata: bool = False, fixes_locations: bool = False,
                    indexes_locations: bool = False, converts_locations: bool = False,
                    copies_comments: bool = False, adds_bucket_reads: bool = False,
-                   stamps_layouts: bool = False, backfills_history: bool = False) -> str:
+                   stamps_layouts: bool = False, backfills_history: bool = False,
+                   updates_logging: bool = False) -> str:
     """What a real run changes, deletes, bills or rewrites, phrased to follow "This run will"."""
     parts = []
     if fixes_locations:
@@ -3595,6 +3706,9 @@ def _gated_summary(deletes_triggers: bool, backfills_vectors: bool, clears_vecto
     if stamps_layouts:
         parts.append('record the layout {assetId} on each asset bucket registration that stores none '
                      '(bucketRegistrationLayouts)')
+    if updates_logging:
+        parts.append('turn execution data off on every workflow state machine and publish a new version of it '
+                     '(workflowStateMachineLogging)')
     if adds_bucket_reads:
         parts.append('add a bucket read constraint to each role allowed GET /buckets, POST /database or '
                      'PUT /database/{databaseId} that has no bucket constraint (bucketReadConstraints)')
@@ -3692,6 +3806,10 @@ Examples:
   # Give roles allowed the bucket routes the bucket read the shipped templates carry (writes constraints)
   python v2.6_to_v2.7_migration.py --config v2.6_to_v2.7_migration_config.json --execute --steps bucketReadConstraints
 
+  # Turn execution data off on the workflow state machines VAMS built at run time (#345)
+  python v2.6_to_v2.7_migration.py --config v2.6_to_v2.7_migration_config.json --execute \\
+      --steps workflowStateMachineLogging
+
   # Rebuild the vector index from scratch (clears every stored vector first)
   python v2.6_to_v2.7_migration.py --config v2.6_to_v2.7_migration_config.json --execute --steps vectorBackfill --clear-vectors
 
@@ -3786,6 +3904,23 @@ Notes:
     bucketRegistrationLayouts-<mode>-report-<UTC time>.jsonl in bucket_registration_layouts_output_dir; a
     repeat records nothing. It runs after orphanedTriggers under --steps all and does not wait for the
     location steps.
+  - workflowStateMachineLogging reads the workflow table (one paged Scan) and, for each workflow with a state
+    machine, the machine and the published version its record names. When either still includes execution
+    data it calls UpdateStateMachine with the logging configuration only (level and destination unchanged,
+    includeExecutionData false) and publishes a new version, then points the workflow record's
+    workflowVersionArn at it, conditional on the record still naming the version read. The definition, role and
+    tracing setting are not sent. A dry run lists what would change; a repeat changes nothing; a machine that
+    no longer exists is reported. At most 1000 machines are changed per run (re-run to resume). One line per
+    workflow goes to workflowStateMachineLogging-<mode>-report-<UTC time>.jsonl in
+    workflow_state_machine_logging_output_dir. It runs after bucketReadConstraints under --steps all.
+  - bucketsAndAssetLifecycleReport only reads (the S3 asset buckets, database, asset and pipeline tables, Amazon
+    S3 and AWS Lambda) and writes one report, bucketsAndAssetLifecycleReport-report-<UTC time>.jsonl in
+    buckets_asset_lifecycle_report_output_dir, so it needs no --execute and no confirmation, and a repeat gives
+    the same report. It lists the bucket registrations that left the configuration (with their databases and
+    asset counts), the Lambda functions VAMS created for pipelines, the empty assets bucket sync created for
+    files placed directly under a base prefix, asset IDs with control characters and, with
+    --report-orphan-folders, empty folders left by failed asset creates. It runs last of the bucket and workflow steps, after workflowStateMachineLogging, under
+    --steps all and does not wait for the location steps.
   - bucketReadConstraints reads the api and bucket constraints (two Query calls on the constraints table's
     ObjectTypeIndex) and the database ids (one Scan of the database table) and, for each role whose own
     constraints allow GET /buckets, POST /database or PUT /database/<id> for a database it holds, and that
@@ -3828,6 +3963,11 @@ Notes:
                         help='metadataBackfill: with the system pipeline on and vector search off, analyze '
                              'every existing latest live file with the system workflow for this run (sets '
                              'the config\'s generate_metadata_for_existing_files). Default: false.')
+    parser.add_argument('--report-orphan-folders', dest='report_orphan_folders', action='store_true',
+                        help='bucketsAndAssetLifecycleReport: also list the first-level folders under each '
+                             'active registration that hold only a folder marker and that no asset names '
+                             '(one listing per registration, bounded by buckets_asset_lifecycle_report_max_keys). '
+                             'Default: false.')
     parser.add_argument('--async', dest='async_invoke', action='store_true',
                         help='vectorBackfill: invoke the reindexer asynchronously and return at once '
                              '(recommended for very large deployments)')
@@ -3870,6 +4010,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     run_comment_subscription_keys = args.steps in ('commentSubscriptionKeys', 'all')
     run_bucket_registration_layouts = args.steps in ('bucketRegistrationLayouts', 'all')
     run_bucket_read_constraints = args.steps in ('bucketReadConstraints', 'all')
+    run_workflow_logging = args.steps in ('workflowStateMachineLogging', 'all')
+    # Report only: reads, writes nothing, so it is neither gated nor held by the location steps
+    run_lifecycle_report = args.steps in ('bucketsAndAssetLifecycleReport', 'all')
 
     # Dry run unless --execute was given (args.dry_run is False only then) AND the config does not
     # pin dry_run: true. Either source can force a dry run; neither can force a real one alone.
@@ -3921,6 +4064,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         step_plan.append('bucketRegistrationLayouts')
     if run_bucket_read_constraints:
         step_plan.append('bucketReadConstraints')
+    if run_workflow_logging:
+        step_plan.append('workflowStateMachineLogging')
+    if run_lifecycle_report:
+        step_plan.append('bucketsAndAssetLifecycleReport')
     if run_vector_backfill:
         if vector_plan.action == 'skip':
             step_plan.append(f"vectorBackfill ({VECTOR_BACKFILL_SKIPPED_OUTCOME})")
@@ -3963,7 +4110,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         args_dry_run=args.dry_run,
         gated=run_location_keys or run_file_to_folder or run_orphaned_triggers or backfills_vectors or backfills_metadata
         or run_asset_location_index or run_comment_subscription_keys or run_bucket_read_constraints
-        or run_bucket_registration_layouts or run_history_backfill,
+        or run_bucket_registration_layouts or run_workflow_logging or run_history_backfill,
         gated_summary=_gated_summary(run_orphaned_triggers, backfills_vectors, clears_vectors,
                                      backfills_metadata, fixes_locations=run_location_keys,
                                      indexes_locations=run_asset_location_index,
@@ -3971,7 +4118,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                                      copies_comments=run_comment_subscription_keys,
                                      adds_bucket_reads=run_bucket_read_constraints,
                                      stamps_layouts=run_bucket_registration_layouts,
-                                     backfills_history=run_history_backfill),
+                                     backfills_history=run_history_backfill,
+                                     updates_logging=run_workflow_logging),
         confirm_account=args.confirm_account,
         step_plan=step_plan,
     ):
@@ -4078,6 +4226,26 @@ def main(argv: Optional[List[str]] = None) -> int:
         logger.info("##### STEP: Bucket read constraints #####")
         rc = run_bucket_read_constraints_step(config, args, base_param_prefix, profile, region, dry_run)
         _record('bucketReadConstraints', rc)
+        if rc != 0:
+            exit_code = rc
+
+    # Reads the workflow table and writes only each record's version ARN, and Step Functions logging
+    # configurations; it does not depend on the location steps.
+    if run_workflow_logging:
+        logger.info("")
+        logger.info("##### STEP: Workflow state machine logging #####")
+        rc = run_workflow_state_machine_logging_step(config, args, base_param_prefix, profile, region, dry_run)
+        _record('workflowStateMachineLogging', rc)
+        if rc != 0:
+            exit_code = rc
+
+    # Reads only (the S3 asset buckets, database, asset and pipeline tables, Amazon S3 and AWS Lambda), so it needs
+    # no confirmation and nothing holds it back.
+    if run_lifecycle_report:
+        logger.info("")
+        logger.info("##### STEP: Buckets and asset lifecycle report #####")
+        rc = run_buckets_asset_lifecycle_report_step(config, args, base_param_prefix, profile, region, dry_run)
+        _record('bucketsAndAssetLifecycleReport', rc)
         if rc != 0:
             exit_code = rc
 

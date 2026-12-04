@@ -35,7 +35,7 @@ while [ $# -gt 0 ]; do
             EXTRA_ARGS+=("$1")
             shift
             ;;
-        --resume|--clear-vectors|--async|--generate-metadata-for-existing-files)
+        --resume|--clear-vectors|--async|--generate-metadata-for-existing-files|--report-orphan-folders)
             EXTRA_ARGS+=("$1")
             shift
             ;;
@@ -45,7 +45,7 @@ while [ $# -gt 0 ]; do
             ;;
         --*)
             echo "Error: unknown flag '$1'. Supported: --execute --resume --clear-vectors --async"
-            echo "       --generate-metadata-for-existing-files"
+            echo "       --generate-metadata-for-existing-files --report-orphan-folders"
             echo "       --steps --limit --profile --region --log-level --confirm-account"
             exit 1
             ;;
@@ -146,6 +146,7 @@ if [ "$MIGRATION_STATUS" -eq 0 ]; then
         echo "     that needs one"
         echo "  8. Read the bucketRegistrationLayouts report: each registration is listed with its layout; a row listed"
         echo "     'unknownLayout' stores a value this release does not write and is read as {assetId}"
+        echo "  9. Read the workflowStateMachineLogging report: a workflow listed 'failed' or 'deferred' needs the step run again"
     else
         echo "This was a dry run: no rows were deleted and no executions were launched."
         echo "Review the summaries above, then set \"dry_run\": false in the config and re-run with --execute to apply them."

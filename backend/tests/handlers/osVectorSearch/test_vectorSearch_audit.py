@@ -405,7 +405,7 @@ class TestQueueHandlersThroughTheContext:
     def test_the_launchers_batch_failures_come_back_unchanged(self, clients, monkeypatch):  # noqa: F811
         launcher = load_handler("systemWorkflowLauncher")
         message = {"databaseId": "db1", "assetId": "a1", "relativeFileKey": "/part.glb", "versionId": "",
-                   "reindexRunId": "abc123def456", "chunk": 0}
+                   "reindexRunId": "abc123def456", "chunk": 0}  # pragma: allowlist secret - test fixture, a hash or id, not a secret
         outcomes = {"m-ok": "launched", "m-bad": RuntimeError("executeWorkflow returned status 500")}
 
         def launch(parsed):

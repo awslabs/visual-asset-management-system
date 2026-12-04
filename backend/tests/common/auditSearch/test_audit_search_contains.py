@@ -173,7 +173,7 @@ class TestMatcher:
 
     def test_the_searched_strings_are_the_listed_fields(self):
         row = row_for(action="assetUpdate", legacyType="legacyT", user="alice", prefixUser="pfx", onBehalfOf="obo",
-                      apiKeyId="key-1", databaseId="db1", assetId="a1", filePath="dir/f.glb",
+                      apiKeyId="key-1", databaseId="db1", assetId="a1", filePath="dir/f.glb",  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
                       entity={"type": "asset", "id": "ent-9"}, ids={"workflowId": "wf-3"},
                       requestParameters={"nestedKey": {"inner": "rp-value"}}, details={"d": "det-value"},
                       changes={"c": "chg-value"}, previous={"p": "prev-value"})

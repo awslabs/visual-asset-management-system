@@ -34,6 +34,7 @@ import {
     buildOpenPipelineEKSFunction,
     buildVamsExecuteRapidPipelineEKSFunction,
 } from "../lambdaBuilder/rapidPipelineEKSFunctions";
+import { stateMachineLogs } from "../../../../../helper/stateMachineLogging";
 
 export interface RapidPipelineEKSConstructProps extends cdk.StackProps {
     config: Config.Config;
@@ -1147,11 +1148,7 @@ export class RapidPipelineEKSConstruct extends Construct {
             // The middle link of the timeout chain in config.ts: the longest run getConfig() accepts
             // fits inside it, and the registered pipeline's taskTimeout outlasts it.
             timeout: Duration.seconds(Config.RAPID_PIPELINE_EKS_STATE_MACHINE_TIMEOUT_SECONDS),
-            logs: {
-                destination: stateMachineLogGroup,
-                includeExecutionData: true,
-                level: sfn.LogLevel.ALL,
-            },
+            logs: stateMachineLogs(stateMachineLogGroup),
             tracingEnabled: true,
             stateMachineName: stateMachineName,
             comment: "Enhanced EKS Pipeline with comprehensive error handling and monitoring",

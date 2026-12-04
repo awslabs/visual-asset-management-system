@@ -322,7 +322,9 @@ export function grantMoveStoppedDesktopToOnDemand(
                 id: "AwsSolutions-IAM5",
                 reason: `ec2:ModifyInstanceCapacityReservationAttributes on the instances of this account and Region that carry EDH's desktop tags (${EDH_CLUSTER_TAG_KEY} = the configured edhClusterId and ${EDH_NODE_TYPE_TAG_KEY} = ${EDH_DESKTOP_NODE_TYPE}), which EDH puts on every desktop it launches; a desktop's instance id is known only once EDH has launched it. The worker sets only the open reservation preference, before the start of a stopped desktop whose capacity reservation has ended.`,
                 appliesTo: [
-                    { regex: "/^Resource::arn:<AWS::Partition>:ec2:[^:]+:[^:]+:instance\\/\\*$/g" },
+                    {
+                        regex: "/^Resource::arn:<AWS::Partition>:ec2:[^:]+:(?:[^:]+|<AWS::AccountId>):instance\\/\\*$/g",
+                    },
                 ],
             },
         ],
@@ -610,7 +612,7 @@ export function applySessionBootstrapEnvironmentAndPermissions(
             reason: "Session secrets are created at request time, one per EDH workstation launch, under the deployment's configured name prefix; the wildcard is bounded to that prefix and to the lifecycle actions of those secrets.",
             appliesTo: [
                 {
-                    regex: "/^Resource::arn:[a-z-]+:secretsmanager:[a-z0-9-]+:\\d{12}:secret:.*\\*$/g",
+                    regex: "/^Resource::arn:[a-z-]+:secretsmanager:[a-z0-9-]+:(?:\\d{12})?:secret:.*\\*$/g",
                 },
             ],
         });

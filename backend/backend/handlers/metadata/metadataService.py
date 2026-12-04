@@ -42,6 +42,8 @@ from common.metadataSchemaValidation import (
     keys_set_by_write,
     enrich_metadata_with_schema
 )
+from models.common import BucketNotConnectedError, bucket_not_connected_error
+from common.bucketRegistrations import require_connected
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, validation_error_message
 from handlers.assets.assetVersions import validate_asset_version_exists, get_asset_metadata_version
 from models.metadata import (
@@ -625,6 +627,7 @@ def get_bucket_details(bucket_id: str) -> dict:
             Limit=1
         )
         bucket = response.get("Items", [{}])[0] if response.get("Items") else {}
+        require_connected(bucket)
         bucket_name = bucket.get('bucketName')
         base_assets_prefix = bucket.get('baseAssetsPrefix', '/')
         
@@ -638,6 +641,8 @@ def get_bucket_details(bucket_id: str) -> dict:
             'baseAssetsPrefix': base_assets_prefix,
             **bucket_region_fields(bucket)
         }
+    except BucketNotConnectedError:
+        raise
     except Exception as e:
         logger.exception(f"Error getting bucket details: {e}")
         raise VAMSGeneralErrorResponse("Error retrieving bucket configuration")
@@ -4282,6 +4287,8 @@ def handle_file_metadata_get(event):
         return validation_error(body={'message': validation_error_message(v)}, event=event)
     except PermissionError as p:
         return authorization_error(body={'message': str(p)})
+    except BucketNotConnectedError as e:
+        return bucket_not_connected_error(e, event)
     except VAMSGeneralErrorResponse as e:
         return general_error(body={"message": str(e)}, event=event)
     except Exception as e:
@@ -4322,6 +4329,8 @@ def handle_file_metadata_post(event):
         return validation_error(body={'message': validation_error_message(v)}, event=event)
     except PermissionError as p:
         return authorization_error(body={'message': str(p)})
+    except BucketNotConnectedError as e:
+        return bucket_not_connected_error(e, event)
     except VAMSGeneralErrorResponse as e:
         return general_error(status_code=e.status_code, body={"message": str(e)}, event=event)
     except Exception as e:
@@ -4362,6 +4371,8 @@ def handle_file_metadata_put(event):
         return validation_error(body={'message': validation_error_message(v)}, event=event)
     except PermissionError as p:
         return authorization_error(body={'message': str(p)})
+    except BucketNotConnectedError as e:
+        return bucket_not_connected_error(e, event)
     except VAMSGeneralErrorResponse as e:
         return general_error(body={"message": str(e)}, event=event)
     except Exception as e:
@@ -4402,6 +4413,8 @@ def handle_file_metadata_delete(event):
         return validation_error(body={'message': validation_error_message(v)}, event=event)
     except PermissionError as p:
         return authorization_error(body={'message': str(p)})
+    except BucketNotConnectedError as e:
+        return bucket_not_connected_error(e, event)
     except VAMSGeneralErrorResponse as e:
         return general_error(body={"message": str(e)}, event=event)
     except Exception as e:
@@ -5370,6 +5383,8 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     except ValidationError as v:
         logger.exception(f"Validation error: {v}")
         return validation_error(body={'message': validation_error_message(v)}, event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)

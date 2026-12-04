@@ -7,8 +7,6 @@ status mapping runs, so the methods map only a 401, which stays a sign-in proble
 """
 
 import pytest
-import requests
-
 from vamscli.utils.exceptions import AuthenticationError, PermissionDeniedError
 
 from tests.test_api_403_classification import HANDLER_DENY, _client, _response, _Wire
@@ -21,11 +19,6 @@ CALLS = [
     pytest.param(lambda c: c.list_workflow_executions(DB, ASSET), id="asset-execution-list"),
     pytest.param(lambda c: c.list_workflow_executions(DB, ASSET, "wf-db", "wf1"), id="workflow-execution-list"),
 ]
-
-
-def _http_error(status, body):
-    response = _response(body, status=status)
-    return requests.exceptions.HTTPError(f"{status} Client Error", response=response)
 
 
 @pytest.mark.parametrize("call", CALLS)
@@ -41,13 +34,10 @@ def test_a_refused_asset_on_the_wire_is_a_permission_refusal(monkeypatch, call):
 
 
 @pytest.mark.parametrize("call", CALLS)
-def test_a_401_reaching_the_method_is_still_a_sign_in_problem(monkeypatch, call):
+def test_a_401_on_the_wire_is_a_sign_in_problem(monkeypatch, call):
+    # The request layer answers a 401 that no refresh cures itself, before the method's status mapping.
     client = _client()
-
-    def unauthenticated(*args, **kwargs):
-        raise _http_error(401, {"message": "Unauthorized"})
-
-    monkeypatch.setattr(client, "get", unauthenticated)
+    _Wire(monkeypatch, client, _response({"message": "Unauthorized"}, status=401), refreshes_succeed=False)
 
     with pytest.raises(AuthenticationError) as excinfo:
         call(client)

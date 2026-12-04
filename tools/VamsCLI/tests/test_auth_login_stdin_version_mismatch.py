@@ -29,7 +29,7 @@ def _password_reached(mocks, authenticator):
 
 
 def _new_password_reached(mocks, authenticator):
-    assert authenticator.authenticate.call_args.kwargs['new_password'] == 'pw55'
+    assert authenticator.authenticate.call_args.kwargs['new_password'] == 'pw55'  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
 
 def _token_reached(mocks, authenticator):

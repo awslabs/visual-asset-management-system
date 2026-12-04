@@ -535,35 +535,31 @@ class TestCheckFileEligibilityPin:
 
 
 @pytest.mark.unit
-class TestCheckFileEligibilityPrefix:
-    KEYS = [f"{SLASHED_BASE}f{i}.bin" for i in range(12)]
+class TestCheckFileEligibilityFolderKey:
+    """A key that names a folder answers one clear 400 before any S3 call (#1186). It used to list and head
+    every object under the folder and then sign the folder's empty marker object, or answer "File not found"
+    when the folder had no marker."""
 
-    def test_allowed_prefix_passes(self):
+    KEYS = [f"{SLASHED_BASE}f{i}.bin" for i in range(12)]
+    FOLDER_MESSAGE = ("A folder cannot be downloaded with downloadType assetFile; list the folder and "
+                      "download each file, or use Download as Zip.")
+
+    @pytest.mark.parametrize("raw_key", ['/', None, '', '/sub/', 'sub/'],
+                             ids=["root", "none", "empty", "subfolder", "subfolder-no-slash-lead"])
+    def test_a_folder_key_is_refused_before_any_s3_call(self, raw_key):
         client, listing = _prefix_client(self.KEYS)
         exists = MagicMock(return_value=True)
-        assert _check(client, '/', list_objects=listing, object_exists=exists) == (SLASHED_BASE, None)
-        exists.assert_called_once_with('bucket', SLASHED_BASE)
-        assert client.head_object.call_count == len(self.KEYS)
-
-    def test_one_blocked_object_refuses_the_whole_prefix(self):
-        client, listing = _prefix_client(self.KEYS, blocked={self.KEYS[-1]})
-        exists = MagicMock(return_value=True)
         with pytest.raises(VAMSGeneralErrorResponse) as e:
-            _check(client, '/', list_objects=listing, object_exists=exists)
-        assert str(e.value) == _msg("Unallowed file extension or content type in asset file")
+            _check(client, raw_key, list_objects=listing, object_exists=exists)
+        assert str(e.value) == _msg(self.FOLDER_MESSAGE)
+        assert e.value.status_code == 400
+        client.head_object.assert_not_called()
         exists.assert_not_called()
+        listing.assert_not_called()
 
-    def test_missing_prefix_refused(self):
-        client, listing = _prefix_client([])
-        with pytest.raises(VAMSGeneralErrorResponse) as e:
-            _check(client, '/', list_objects=listing, object_exists=MagicMock(return_value=False))
-        assert str(e.value) == _msg("File not found in S3")
-
-    def test_default_existence_check_uses_the_passed_client(self):
-        client, listing = _prefix_client([])
-        de.check_file_eligibility('db1', 'asset1', client, 'bucket', SLASHED_BASE, '/',
-                                  list_objects=listing, is_allowed=_allow_unless_blocked)
-        client.head_object.assert_called_once_with(Bucket='bucket', Key=SLASHED_BASE)
+    def test_a_file_key_is_still_headed_and_signed(self):
+        client, listing = _prefix_client(self.KEYS)
+        assert _check(client, '/f1.bin', list_objects=listing)[0] == SLASHED_BASE + 'f1.bin'
 
 
 @pytest.mark.unit

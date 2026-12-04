@@ -57,7 +57,7 @@ def _payload(status_code, body):
 
 def _created_key_payload():
     return _payload(200, {
-        "apiKeyId": "key-1", "apiKeyName": f"temporary-session-edh-{BOOTSTRAP_ID}", "userId": USER,
+        "apiKeyId": "key-1", "apiKeyName": f"temporary-session-edh-{BOOTSTRAP_ID}", "userId": USER,  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         "apiKey": RAW_KEY, "expiresAt": "2026-09-08T20:00:00Z", "isActive": "true"})
 
 
@@ -310,7 +310,7 @@ class TestMintSessionKey:
         assert audit.call_args.args[0] is EVENT
         assert audit.call_args.args[1] == "edhSessionApiKeyCreate"
         data = audit.call_args.args[2]
-        assert data["apiKeyId"] == "key-1"
+        assert data["apiKeyId"] == "key-1"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         assert data["bootstrapId"] == BOOTSTRAP_ID
         assert data["userId"] == USER
         assert data["operation"] == "create"
@@ -371,7 +371,7 @@ class TestStaleKeyRecovery:
         with patch.object(bootstrap, "lambda_client", client), \
                 patch.object(bootstrap, "log_auth_changes", audit):
             result = bootstrap.mint_session_key(EVENT, USER, BOOTSTRAP_ID, mfa_enabled=False)
-        assert result["apiKeyId"] == "key-1"
+        assert result["apiKeyId"] == "key-1"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         # Only the key of this session's name goes; the listing and the delete run as the system user.
         assert self._sent(client) == [
             ("POST", "/auth/api-keys", USER),
@@ -691,9 +691,9 @@ class TestMintSessionKeyUnderAGivenName:
         client.invoke.side_effect = [
             _payload(400, {"message": DUPLICATE_NAME}),
             _listing_payload([
-                {"apiKeyId": "stale-1", "apiKeyName": REISSUED_NAME, "userId": USER},
-                {"apiKeyId": "launch-key", "apiKeyName": f"temporary-session-edh-{BOOTSTRAP_ID}", "userId": USER},
-                {"apiKeyId": "older", "apiKeyName": f"temporary-session-edh-{BOOTSTRAP_ID}-r20260928090000", "userId": USER},
+                {"apiKeyId": "stale-1", "apiKeyName": REISSUED_NAME, "userId": USER},  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
+                {"apiKeyId": "launch-key", "apiKeyName": f"temporary-session-edh-{BOOTSTRAP_ID}", "userId": USER},  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
+                {"apiKeyId": "older", "apiKeyName": f"temporary-session-edh-{BOOTSTRAP_ID}-r20260928090000", "userId": USER},  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
             ]),
             _payload(200, {"message": "deleted"}),
             _created_key_payload(),
@@ -715,7 +715,7 @@ class TestMintSessionKeyUnderAGivenName:
         client = MagicMock()
         client.invoke.side_effect = [
             _payload(400, {"message": DUPLICATE_NAME}),
-            _listing_payload([{"apiKeyId": "key-current", "apiKeyName": REISSUED_NAME, "userId": USER}]),
+            _listing_payload([{"apiKeyId": "key-current", "apiKeyName": REISSUED_NAME, "userId": USER}]),  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
             _payload(400, {"message": DUPLICATE_NAME}),
         ]
         with patch.object(bootstrap, "lambda_client", client), \
@@ -795,7 +795,7 @@ class TestMintReissueKey:
         assert self._run(self._patched(client, log_auth_changes=MagicMock())) == ("skipped", None)
 
     @pytest.mark.parametrize("answer", [(500, {"message": "Internal Server Error"}), (400, {"message": "no"}),
-                                        (200, {"apiKeyId": "key-1"})],
+                                        (200, {"apiKeyId": "key-1"})],  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
                              ids=["5xx", "other 400", "no plaintext"])
     def test_a_mint_that_fails_is_unavailable(self, answer):
         client = MagicMock()
@@ -840,9 +840,9 @@ class TestMintReissueKey:
         client = MagicMock()
         client.invoke.side_effect = [
             _payload(400, {"message": DUPLICATE_NAME}),
-            _listing_payload([{"apiKeyId": "key-current", "apiKeyName": REISSUED_NAME, "userId": USER},
-                              {"apiKeyId": "stale-1", "apiKeyName": REISSUED_NAME, "userId": USER},
-                              {"apiKeyId": "stale-2", "apiKeyName": REISSUED_NAME, "userId": USER}]),
+            _listing_payload([{"apiKeyId": "key-current", "apiKeyName": REISSUED_NAME, "userId": USER},  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
+                              {"apiKeyId": "stale-1", "apiKeyName": REISSUED_NAME, "userId": USER},  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
+                              {"apiKeyId": "stale-2", "apiKeyName": REISSUED_NAME, "userId": USER}]),  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
             _payload(200, {"message": "deleted"}),
             _payload(200, {"message": "deleted"}),
             _created_key_payload(),
