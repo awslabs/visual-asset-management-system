@@ -45,4 +45,51 @@ describe("InfoTooltip body height", () => {
         const body = await openTooltip(long);
         expect(body.textContent).toBe("first paragraphlast paragraph");
     });
+
+    describe("a long explanation", () => {
+        const sizes = (scrollHeight: number, clientHeight: number) => {
+            Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+                configurable: true,
+                get: () => scrollHeight,
+            });
+            Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+                configurable: true,
+                get: () => clientHeight,
+            });
+        };
+        afterEach(() => {
+            delete (HTMLElement.prototype as any).scrollHeight;
+            delete (HTMLElement.prototype as any).clientHeight;
+        });
+
+        it("is a labelled, focusable region when it overflows", async () => {
+            sizes(400, 100);
+            const body = await openTooltip("long text");
+            expect(body).toHaveAttribute("tabindex", "0");
+            expect(body).toHaveAttribute("role", "region");
+            expect(body).toHaveAttribute("aria-label", "About this field text");
+        });
+
+        it("stays plain text when it fits", async () => {
+            sizes(100, 100);
+            const body = await openTooltip("short text");
+            expect(body).not.toHaveAttribute("tabindex");
+            expect(body).not.toHaveAttribute("role");
+        });
+
+        it("scrolls on End and PageDown from the trigger without closing, and Escape closes it", async () => {
+            sizes(400, 100);
+            const body = await openTooltip("long text");
+            const trigger = screen.getByLabelText("About this field");
+            trigger.focus();
+            body.scrollTop = 0;
+            await userEvent.keyboard("{PageDown}");
+            expect(body.scrollTop).toBeGreaterThan(0);
+            await userEvent.keyboard("{End}");
+            expect(body.scrollTop).toBe(400);
+            expect(screen.getAllByTestId("info-tooltip-body").length).toBeGreaterThan(0);
+            await userEvent.keyboard("{Escape}");
+            expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+        });
+    });
 });
