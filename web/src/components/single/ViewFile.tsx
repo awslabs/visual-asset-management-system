@@ -1222,6 +1222,17 @@ function ViewFileForAsset() {
                                                         : `Visualizer is not available because this ${Synonyms.asset}'s details could not be loaded.`}
                                                 </Box>
                                             </Container>
+                                        ) : !assetDetailsLoaded ? (
+                                            // The viewer waits for the first asset lookup: mounting it
+                                            // before the answer and again after it started its
+                                            // downloads twice.
+                                            <Container>
+                                                <Box padding="m" textAlign="center">
+                                                    <StatusIndicator type="loading">
+                                                        Loading
+                                                    </StatusIndicator>
+                                                </Box>
+                                            </Container>
                                         ) : (
                                             <>
                                                 {showOlderVersionPreviewNotice && (
@@ -1255,7 +1266,7 @@ function ViewFileForAsset() {
                                                         }}
                                                     >
                                                         <DynamicViewer
-                                                            key={`${viewType}-${effectiveFileViewMode}-${assetId}-${
+                                                            key={`${effectiveFileViewMode}-${assetId}-${
                                                                 singleFileInfo?.key || "no-file"
                                                             }-${
                                                                 effectiveAssetVersionId ||
