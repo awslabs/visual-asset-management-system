@@ -1765,7 +1765,7 @@ PotreeConverter cannot read through the PDAL stage. For a format it reads, a sec
 VLR block (to the point data offset, capped at 64 KiB) and an Extra Bytes descriptor whose 32-byte name
 or description has no NUL, which PotreeConverter reads past (#783), or whose data type byte is 0 or above 30, for which the chunker's attribute handler is an empty `std::function` (`std::bad_function_call`, #1222), is routed the same way (the state-machine field keeps its #783 name, `inputLasUnterminatedExtraBytes`). The read is
 advisory: any failure leaves the field out and keeps the extension route, so an unreadable header or VLR
-block never fails a launch and an execution started before the field behaves as before.
+block never fails a launch and an execution started before the field behaves as before. A `.ply` input's header is read the same way (`preview/pcPotreeViewer/lambda/plyHeader.py`, one ranged GET of its first 64 KiB): a header that declares faces is a mesh, which `openPipeline` refuses before the state machine starts with a message that says so (#2230); a header that cannot be read starts the run.
 
 **A suite that reads configuration from the process environment must restore it.**
 `splatToolbox/lambda/tests/test_extension_gate.py` does `os.environ.setdefault` at import and then calls

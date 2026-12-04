@@ -9,6 +9,7 @@ import uuid
 from customLogging.logger import safeLogger
 import manifestHelper
 import lasHeader
+import plyHeader
 from botocore.config import Config
 
 # Adaptive retry with client-side rate limiting, per backendPipelines/CLAUDE.md. A pipeline lambda
@@ -90,6 +91,18 @@ def input_las_routing_facts(input_s3_uri, bucket_region="", version_id=""):
     bucket_name, object_key = input_s3_uri[len("s3://"):].split("/", 1)
     return lasHeader.read_routing_facts(
         s3_client_for_region(bucket_region), bucket_name, object_key, version_id)
+
+def input_ply_is_mesh(input_s3_uri, bucket_region="", version_id=""):
+    """True when a .ply input's header declares faces (plyHeader.read_is_mesh), False when it declares
+    none, None for another file type or when the header cannot be read."""
+    if os.path.splitext(input_s3_uri)[1].lower() not in plyHeader.PLY_INPUT_EXTENSIONS:
+        return None
+    if not input_s3_uri.startswith("s3://") or "/" not in input_s3_uri[len("s3://"):]:
+        return None
+    bucket_name, object_key = input_s3_uri[len("s3://"):].split("/", 1)
+    return plyHeader.read_is_mesh(
+        s3_client_for_region(bucket_region), bucket_name, object_key, version_id)
+
 
 def abort_external_workflow(error, task_token):
     if (task_token != None and task_token != ""):
@@ -224,6 +237,25 @@ def lambda_handler(event, context):
             'statusCode': 400,
             'body': {
                 "message": "Pipeline cannot process file type provided"
+            }
+        }
+
+    # A .ply that holds a mesh is refused here, before the state machine and its Batch jobs start
+    # (#2230). The header read is advisory: only a header that was read and declares faces refuses
+    # the run, so an unreadable header starts the run as before.
+    try:
+        ply_is_mesh = input_ply_is_mesh(
+            input_s3_asset_files_uri, event.get("inputBucketRegion", ""), event.get("inputVersionId", ""))
+    except Exception as e:  # nosec B110 - advisory read; the run starts as it did without the check
+        logger.warning(f"PLY header read skipped: {e}")
+        ply_is_mesh = None
+    if ply_is_mesh is True:
+        logger.info("Input PLY declares faces; refusing the mesh")
+        abort_external_workflow(plyHeader.MESH_REFUSAL_MESSAGE, external_sfn_task_token)
+        return {
+            'statusCode': 400,
+            'body': {
+                "message": plyHeader.MESH_REFUSAL_MESSAGE
             }
         }
 
