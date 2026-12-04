@@ -11,7 +11,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   Redesigned upload control: add files and folders, one drop zone, preview before upload
 -   Redesigned Assets and Files page with combined keyword and natural-language search (where enabled)
 -   Compare mode: view files and versions side by side, including a text diff
--   New viewers: TIFF/TGA, BMP/WebP, MDL materials, robotics data (MCAP, ROS bags, PX4 logs)
+-   New viewers: TIFF/TGA, the GeoTIFF Map Viewer (georeferenced TIFFs as a raster overlay on the map) and robotics data (MCAP, ROS bags, PX4 logs); the Image Viewer adds BMP/WebP, and MDL materials open as text
 -   Map view shows georeferenced TIFF files (GeoTIFF and COG) as raster overlays, and a new GeoTIFF Map Viewer opens them on a map
 -   USD files open in the updated Three.js viewer, and the splat viewers open more Gaussian splat formats
 -   New pages for Compliance, Audit Log Search, Download as Zip and EDH Workstations
@@ -53,7 +53,7 @@ All notable changes to this project will be documented in this file. See [standa
 **New and upgraded pipelines**
 
 -   GenAI CAD STEP agent: create or modify a CAD part from a prompt
--   Image to 3D: turn one photo into a print-ready mesh (six models or a Blender agent)
+-   Image to 3D: turn one photo into a printable mesh, with optional print-readiness steps (six models or a Blender agent)
 -   Video SOP/BOM extraction: procedures and bills of materials from narrated videos
 -   COG conversion: turns georeferenced TIFFs into Cloud Optimized GeoTIFFs for map display
 -   3D Basic Conversion: adds OpenUSD, COLLADA, 3MF, OFF and FBX, unit and up-axis options, and an optional tier for models about 12x larger
@@ -80,7 +80,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 **MCP server**
 
--   Rebuilt for agents, with more tools and tool sets
+-   Reworked for agents, with more tools and tool sets
 -   Remote hosting for HTTP clients such as Amazon Quick, with each call made as the signed-in user
 
 ### Major Change Summary:
