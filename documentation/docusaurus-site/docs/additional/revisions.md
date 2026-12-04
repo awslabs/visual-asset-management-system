@@ -745,6 +745,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Preview restored after a repeated archive** — Archiving an asset whose preview is already archived leaves the preview's delete marker as it is, so unarchiving the asset with its files restores the preview. (issue #2194)
 -   **EDH Workstations synth without an account** — A `cdk synth` with the EDH Workstations add-on on and no account completes instead of stopping on CDK Nag `AwsSolutions-IAM5` errors for the add-on's roles. (issue #2215)
 -   **Resource name lookup after a slow SSM client build** — The time a function spends building its SSM client the first time no longer counts against the 4-second resource name read budget, so a build slowed past it (by a garbage collection, for one) no longer fails the lookup with `Resource name read did not finish within 4.0s` before the first Parameter Store call. Calls that outlast the budget still time out as before. (issue #2286)
+-   **Permanent delete of an asset stored at `/`** — A permanent delete of an asset whose stored location key holds only slashes deletes nothing in the auxiliary bucket, instead of the previews, thumbnails and pipeline outputs of every asset in the database. (issue #2304)
 
 **Documentation:**
 
