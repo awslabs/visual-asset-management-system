@@ -35,7 +35,14 @@ s3_client = boto3.client("s3", config=retry_config)
 events_client = boto3.client("events", config=retry_config)
 
 
-def register_sub_execution(orchestration_event_prefix, sub_execution_arn):
+def run_mode(training_config):
+    """'evaluation' when the rendered trainingConfig asks for it, else 'training'. The training and
+    evaluation pipelines share this function, so the mode is what names their sub-processes."""
+    mode = training_config.get("mode") if isinstance(training_config, dict) else ""
+    return "evaluation" if str(mode or "").strip().lower().startswith("eval") else "training"
+
+
+def register_sub_execution(orchestration_event_prefix, sub_execution_arn, mode="training"):
     """Best-effort: report the internal SFN execution + log group to the orchestration bus."""
     if not ORCHESTRATION_BUS_NAME or not orchestration_event_prefix:
         logger.info("Orchestration bus/prefix not configured; skipping sub-process registration")
@@ -50,6 +57,7 @@ def register_sub_execution(orchestration_event_prefix, sub_execution_arn):
         "subExecution": {
             "stateMachineArn": STATE_MACHINE_ARN,
             "executionArn": sub_execution_arn or "",
+            "label": f"Isaac Lab {mode} processing",
         },
     }
     if STATE_MACHINE_LOG_GROUP_NAME or STATE_MACHINE_LOG_GROUP_ARN:
@@ -57,6 +65,8 @@ def register_sub_execution(orchestration_event_prefix, sub_execution_arn):
             "logGroupArn": STATE_MACHINE_LOG_GROUP_ARN,
             "logGroupName": STATE_MACHINE_LOG_GROUP_NAME,
             "logStreamName": "",
+            "sourceType": "stateMachine",
+            "label": f"Isaac Lab {mode} state machine",
         }]
     try:
         events_client.put_events(Entries=[{
@@ -87,7 +97,7 @@ def abort_external_workflow(error, task_token):
 
 
 def lambda_handler(event, context):
-    logger.info(f"Event: {event}")
+    logger.info("Event", event=event)
 
     external_task_token = None
 
@@ -138,10 +148,13 @@ def lambda_handler(event, context):
 
         # The asset-files root (bucket + base location key) used by openPipeline to resolve
         # relative paths (checkpointPath, customEnvironmentPath). It comes from the manifest's
-        # first resolved input file: its own bucket + assetRootS3Key (a bucket-relative asset
-        # root key), falling back to the legacy payload fields for non-manifest invocations.
+        # first resolved input file: the asset root's own bucket (assetRootBucket; an entry an
+        # earlier step's output shadows is read from the run bucket, so its `bucket` is not the
+        # root's) + assetRootS3Key (a bucket-relative asset root key), falling back to the entry's
+        # bucket and then to the legacy payload fields for non-manifest invocations.
         first_input_file = (resolved.get("inputFiles") or [{}])[0]
-        asset_bucket = first_input_file.get("bucket", "") or data.get("workflowExecutionS3InputOutputBucket", "")
+        asset_bucket = (first_input_file.get("assetRootBucket", "") or first_input_file.get("bucket", "")
+                        or data.get("workflowExecutionS3InputOutputBucket", ""))
         asset_location_key = first_input_file.get("assetRootS3Key", "") or data.get("inputAssetLocationKey", "")
         input_asset_file_key = first_input_file.get("key", "") or data.get("inputAssetFileKey", "")
 
@@ -166,6 +179,14 @@ def lambda_handler(event, context):
             # Metadata + config S3 locations only; container reads from S3 if needed
             "inputMetadataS3Location": resolved["inputMetadataS3Location"],
             "inputConfigurationS3Location": resolved["inputConfigurationS3Location"],
+            # The Regions of the input and output asset buckets, from the manifest (empty when a bucket
+            # is in the deployment Region), so the Batch container signs its requests for each bucket
+            # with a client for that bucket's Region.
+            "inputBucketRegion": resolved["inputBucketRegion"],
+            # The S3 version of the input file the run reads, from the manifest (empty reads the current
+            # object).
+            "inputVersionId": resolved["inputVersionId"],
+            "outputBucketRegion": resolved["outputBucketRegion"],
             "orchestrationEventPrefix": resolved["orchestrationEventPrefix"],
             "externalSfnTaskToken": external_task_token,
             "executingUserName": executing_userName,
@@ -185,7 +206,8 @@ def lambda_handler(event, context):
         logger.info(f"SFN execution started: {sfn_response['executionArn']}")
 
         # Best-effort: register this internal SFN execution with the VAMS execution
-        register_sub_execution(resolved["orchestrationEventPrefix"], sfn_response["executionArn"])
+        register_sub_execution(resolved["orchestrationEventPrefix"], sfn_response["executionArn"],
+                               run_mode(sfn_input.get("trainingConfig")))
 
         return {
             "statusCode": 200,

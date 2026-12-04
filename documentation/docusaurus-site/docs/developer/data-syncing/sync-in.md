@@ -115,7 +115,7 @@ profile once, then log in with the key:
 
 ```bash
 vamscli setup https://your-vams-api-url --skip-version-check
-vamscli auth login --user-id sync-bot@example.com --token-override "$VAMS_API_KEY"
+printenv VAMS_API_KEY | vamscli auth login --user-id sync-bot@example.com --token-override-stdin
 ```
 
 `--user-id` is the VAMS user the key was issued for. Unlike a Cognito password login, an
@@ -264,8 +264,9 @@ Amazon S3 through presigned URLs, not through API Gateway:
    `{ relativeKey, file_size, num_parts }`. The response returns an `uploadId` and, per
    file, an `uploadIdS3` and a list of presigned `partUploadUrls`.
 2. **Upload parts** — `HTTP PUT` each part's bytes to its presigned `UploadUrl` and
-   capture the returned `ETag`. Send at most 200 parts per request; a zero-byte file has
-   no parts.
+   capture the returned `ETag`. Keep each request within the backend's
+   [upload request size limits](../../troubleshooting/known-limitations.md#upload-request-size-limits);
+   a zero-byte file has no parts.
 3. **Complete** — `POST /uploads/{uploadId}/complete` with a `files` array of
    `{ relativeKey, uploadIdS3, parts: [{ PartNumber, ETag }] }`.
 
@@ -442,7 +443,7 @@ vamscli() { command vamscli --profile "$VAMS_PROFILE" "$@"; }
 
 # Authenticate with the integration's API key (injected as a secret)
 vamscli setup "$VAMS_URL" --skip-version-check
-vamscli auth login --user-id sync-bot@example.com --token-override "$VAMS_API_KEY"
+printenv VAMS_API_KEY | vamscli auth login --user-id sync-bot@example.com --token-override-stdin
 
 # 1. Pull the latest from the external source into the staging directory
 #    (implement fetch_from_source for your system: rsync, S3 copy, API download, ...)

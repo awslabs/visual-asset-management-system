@@ -1,6 +1,7 @@
 """Unified metadata management commands for VamsCLI - All entity types."""
 
 import json
+import sys
 import click
 from typing import Dict, Any, Optional, List
 from pathlib import Path
@@ -154,6 +155,31 @@ def format_bulk_operation_result(result: Dict[str, Any], operation: str) -> str:
     return '\n'.join(lines)
 
 
+def output_delete_result(result: Dict[str, Any], json_output: bool, success_message: str,
+                         cli_formatter) -> None:
+    """Print a bulk metadata delete result and exit non-zero when any item failed.
+
+    With --json-output the body is the API response as returned. In text mode, when any item failed,
+    the success banner is left out and a closing line counts the failed items. The process exits 1
+    when any item failed, so scripts can detect a partial or total failure, as `file upload` does.
+    """
+    failed = (result or {}).get('failureCount', 0) if isinstance(result, dict) else 0
+    try:
+        failed = int(failed or 0)
+    except (TypeError, ValueError):
+        failed = 0
+    output_result(
+        result,
+        json_output,
+        success_message=None if failed > 0 else success_message,
+        cli_formatter=cli_formatter,
+    )
+    if failed > 0:
+        if not json_output:
+            output_status(f"{failed} metadata item(s) could not be deleted.", json_output)
+        sys.exit(1)
+
+
 #######################
 # Main Metadata Group
 #######################
@@ -178,12 +204,14 @@ def asset():
 @click.option('-d', '--database-id', required=True, help='Database ID')
 @click.option('-a', '--asset-id', required=True, help='Asset ID')
 @click.option('--asset-version-id', help='Filter metadata by a specific asset version')
+@click.option('--show-archived', is_flag=True, help='Also find an archived asset')
 @click.option('--page-size', default=100, type=int, help='Page size for pagination (default: 100, maximum 1000)')
 @click.option('--starting-token', help='Token for pagination')
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
 @requires_setup_and_auth
-def list(ctx: click.Context, database_id: str, asset_id: str, asset_version_id: str, page_size: int, starting_token: str, json_output: bool):
+def list(ctx: click.Context, database_id: str, asset_id: str, asset_version_id: str, show_archived: bool,
+         page_size: int, starting_token: str, json_output: bool):
     """
     List all metadata for an asset.
 
@@ -192,6 +220,7 @@ def list(ctx: click.Context, database_id: str, asset_id: str, asset_version_id: 
         vamscli metadata asset list -d my-db -a my-asset --json-output
         vamscli metadata asset list -d my-db -a my-asset --page-size 100
         vamscli metadata asset list -d my-db -a my-asset --asset-version-id ver123
+        vamscli metadata asset list -d my-db -a my-archived-asset --show-archived
     """
     profile_manager = get_profile_manager_from_context(ctx)
     config = profile_manager.load_config()
@@ -201,7 +230,8 @@ def list(ctx: click.Context, database_id: str, asset_id: str, asset_version_id: 
         output_status("Retrieving asset metadata...", json_output)
 
         result = fetch_all_metadata_pages(
-            lambda ps, token: api_client.get_asset_metadata_v2(database_id, asset_id, ps, token, asset_version_id),
+            lambda ps, token: api_client.get_asset_metadata_v2(database_id, asset_id, ps, token, asset_version_id,
+                                                               show_archived=show_archived),
             page_size, starting_token
         )
 
@@ -227,7 +257,8 @@ def list(ctx: click.Context, database_id: str, asset_id: str, asset_version_id: 
 @click.option('-a', '--asset-id', required=True, help='Asset ID')
 @click.option('--json-input', required=True, help='JSON input file (with @ prefix) or JSON string')
 @click.option('--update-type', type=click.Choice(['update', 'replace_all']), default='update',
-              help='Update type: update (upsert) or replace_all (replace all metadata)')
+              help='Update type: update (upsert) or replace_all (replace all metadata; removing stored '
+                   'keys also needs the DELETE permission on the route, or the request is refused with 403)')
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
 @requires_setup_and_auth
@@ -248,7 +279,8 @@ def update(ctx: click.Context, database_id: str, asset_id: str, json_input: str,
     
     Update Types:
         - update: Upsert provided metadata (create or update, keep unlisted keys)
-        - replace_all: Replace ALL metadata (delete unlisted keys, upsert provided)
+        - replace_all: Replace ALL metadata (delete unlisted keys, upsert provided); removing stored
+          keys also needs the DELETE permission on the route, or the request is refused with 403
     
     Examples:
         # Update metadata (upsert mode)
@@ -343,12 +375,7 @@ def delete(ctx: click.Context, database_id: str, asset_id: str, json_input: str,
         def format_delete_output(data):
             return format_bulk_operation_result(data, 'deleted')
         
-        output_result(
-            result,
-            json_output,
-            success_message="✓ Asset metadata deleted successfully!",
-            cli_formatter=format_delete_output
-        )
+        output_delete_result(result, json_output, "✓ Asset metadata deleted successfully!", format_delete_output)
         
         return result
         
@@ -379,13 +406,14 @@ def file():
 @click.option('--type', 'metadata_type', type=click.Choice(['metadata', 'attribute']), required=True,
               help='Type: metadata or attribute')
 @click.option('--asset-version-id', help='Filter metadata by a specific asset version')
+@click.option('--show-archived', is_flag=True, help='Also find an archived asset')
 @click.option('--page-size', default=100, type=int, help='Page size for pagination (default: 100, maximum 1000)')
 @click.option('--starting-token', help='Token for pagination')
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
 @requires_setup_and_auth
 def list(ctx: click.Context, database_id: str, asset_id: str, file_path: str, metadata_type: str,
-         asset_version_id: str, page_size: int, starting_token: str, json_output: bool):
+         asset_version_id: str, show_archived: bool, page_size: int, starting_token: str, json_output: bool):
     """
     List all metadata or attributes for a file.
 
@@ -393,6 +421,7 @@ def list(ctx: click.Context, database_id: str, asset_id: str, file_path: str, me
         vamscli metadata file list -d my-db -a my-asset --file-path "models/file.gltf" --type metadata
         vamscli metadata file list -d my-db -a my-asset --file-path "models/file.gltf" --type attribute --json-output
         vamscli metadata file list -d my-db -a my-asset --file-path "models/file.gltf" --type metadata --asset-version-id ver123
+        vamscli metadata file list -d my-db -a my-archived-asset --file-path "models/file.gltf" --type metadata --show-archived
     """
     profile_manager = get_profile_manager_from_context(ctx)
     config = profile_manager.load_config()
@@ -402,7 +431,8 @@ def list(ctx: click.Context, database_id: str, asset_id: str, file_path: str, me
         output_status(f"Retrieving file {metadata_type}...", json_output)
 
         result = fetch_all_metadata_pages(
-            lambda ps, token: api_client.get_file_metadata_v2(database_id, asset_id, file_path, metadata_type, ps, token, asset_version_id),
+            lambda ps, token: api_client.get_file_metadata_v2(database_id, asset_id, file_path, metadata_type, ps, token,
+                                                              asset_version_id, show_archived=show_archived),
             page_size, starting_token
         )
         
@@ -431,7 +461,8 @@ def list(ctx: click.Context, database_id: str, asset_id: str, file_path: str, me
               help='Type: metadata or attribute')
 @click.option('--json-input', required=True, help='JSON input file (with @ prefix) or JSON string')
 @click.option('--update-type', type=click.Choice(['update', 'replace_all']), default='update',
-              help='Update type: update (upsert) or replace_all (replace all metadata)')
+              help='Update type: update (upsert) or replace_all (replace all metadata; removing stored '
+                   'keys also needs the DELETE permission on the route, or the request is refused with 403)')
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
 @requires_setup_and_auth
@@ -544,12 +575,7 @@ def delete(ctx: click.Context, database_id: str, asset_id: str, file_path: str, 
         def format_delete_output(data):
             return format_bulk_operation_result(data, 'deleted')
         
-        output_result(
-            result,
-            json_output,
-            success_message=f"✓ File {metadata_type} deleted successfully!",
-            cli_formatter=format_delete_output
-        )
+        output_delete_result(result, json_output, f"✓ File {metadata_type} deleted successfully!", format_delete_output)
         
         return result
         
@@ -575,18 +601,21 @@ def asset_link():
 
 @asset_link.command()
 @click.option('--asset-link-id', required=True, help='Asset link ID')
+@click.option('--show-archived', is_flag=True, help='Also find a linked asset that is archived')
 @click.option('--page-size', default=100, type=int, help='Page size for pagination (default: 100, maximum 1000)')
 @click.option('--starting-token', help='Token for pagination')
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
 @requires_setup_and_auth
-def list(ctx: click.Context, asset_link_id: str, page_size: int, starting_token: str, json_output: bool):
+def list(ctx: click.Context, asset_link_id: str, show_archived: bool, page_size: int, starting_token: str,
+         json_output: bool):
     """
     List all metadata for an asset link.
     
     Examples:
         vamscli metadata asset-link list --asset-link-id abc123-def456-ghi789
         vamscli metadata asset-link list --asset-link-id abc123-def456-ghi789 --json-output
+        vamscli metadata asset-link list --asset-link-id abc123-def456-ghi789 --show-archived
     """
     profile_manager = get_profile_manager_from_context(ctx)
     config = profile_manager.load_config()
@@ -596,7 +625,8 @@ def list(ctx: click.Context, asset_link_id: str, page_size: int, starting_token:
         output_status("Retrieving asset link metadata...", json_output)
 
         result = fetch_all_metadata_pages(
-            lambda ps, token: api_client.get_asset_link_metadata_v2(asset_link_id, ps, token),
+            lambda ps, token: api_client.get_asset_link_metadata_v2(asset_link_id, ps, token,
+                                                                    show_archived=show_archived),
             page_size, starting_token
         )
         
@@ -621,7 +651,8 @@ def list(ctx: click.Context, asset_link_id: str, page_size: int, starting_token:
 @click.option('--asset-link-id', required=True, help='Asset link ID')
 @click.option('--json-input', required=True, help='JSON input file (with @ prefix) or JSON string')
 @click.option('--update-type', type=click.Choice(['update', 'replace_all']), default='update',
-              help='Update type: update (upsert) or replace_all (replace all metadata)')
+              help='Update type: update (upsert) or replace_all (replace all metadata; removing stored '
+                   'keys also needs the DELETE permission on the route, or the request is refused with 403)')
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
 @requires_setup_and_auth
@@ -726,12 +757,7 @@ def delete(ctx: click.Context, asset_link_id: str, json_input: str, json_output:
         def format_delete_output(data):
             return format_bulk_operation_result(data, 'deleted')
         
-        output_result(
-            result,
-            json_output,
-            success_message="✓ Asset link metadata deleted successfully!",
-            cli_formatter=format_delete_output
-        )
+        output_delete_result(result, json_output, "✓ Asset link metadata deleted successfully!", format_delete_output)
         
         return result
         
@@ -803,7 +829,8 @@ def list(ctx: click.Context, database_id: str, page_size: int, starting_token: s
 @click.option('-d', '--database-id', required=True, help='Database ID')
 @click.option('--json-input', required=True, help='JSON input file (with @ prefix) or JSON string')
 @click.option('--update-type', type=click.Choice(['update', 'replace_all']), default='update',
-              help='Update type: update (upsert) or replace_all (replace all metadata)')
+              help='Update type: update (upsert) or replace_all (replace all metadata; removing stored '
+                   'keys also needs the DELETE permission on the route, or the request is refused with 403)')
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
 @requires_setup_and_auth
@@ -908,12 +935,7 @@ def delete(ctx: click.Context, database_id: str, json_input: str, json_output: b
         def format_delete_output(data):
             return format_bulk_operation_result(data, 'deleted')
         
-        output_result(
-            result,
-            json_output,
-            success_message="✓ Database metadata deleted successfully!",
-            cli_formatter=format_delete_output
-        )
+        output_delete_result(result, json_output, "✓ Database metadata deleted successfully!", format_delete_output)
         
         return result
         

@@ -23,6 +23,7 @@ from aws_lambda_powertools.utilities.typing import LambdaContext
 from aws_lambda_powertools.utilities.parser import parse, ValidationError
 from common.resourceNames import get_table_name, ResourceKeys
 from customLogging.logger import safeLogger
+from customLogging.auditLogging import audited_handler, current_audit_context, log_action
 from common.batchItemFailures import (
     all_batch_item_failures,
     batch_item_identifier,
@@ -38,14 +39,20 @@ from common.syncTracking import (
     write_outbound_sync_record,
 )
 from common.validators import validate
+from common.eventLogSummary import event_log_summary
 from common.dynamodb import query_all_items
 from common.s3MetadataKeys import (
-    ASSET_ID_METADATA_KEY,
-    DATABASE_ID_METADATA_KEY,
     SEARCHABLE_VAMS_METADATA_KEYS,
     is_system_metadata_key,
+    VAMS_CHANGE_SOURCE_METADATA_KEY,
+    VAMS_CHANGE_SOURCE_RELOCATION_VALUES,
 )
+from common.s3 import S3_VERSIONS_PAGE_SIZE, is_object_version_archived, list_all_object_versions, region_routing_s3_client, bucket_region_fields
 from common.s3PathPatterns import RESERVED_S3_PREFIX_FOLDERS, EXCLUDED_FILE_PATH_PATTERNS
+from common.assetLocations import normalize_base_prefix, object_key_for_path
+from common.fileAttribution import AMBIGUOUS, attribute_object, binding_of, stored_location
+from common.bucketRegistrations import REGISTRATION_DUPLICATE_OF_FIELD
+from common.indexerEvents import carry_bucket_id_stamp, stamped_bucket_id
 from common.dynamoDbMetadataKeys import is_excluded_metadata_record
 from models.common import VAMSGeneralErrorResponse
 
@@ -65,7 +72,7 @@ retry_config = Config(
 )
 
 dynamodb = boto3.resource('dynamodb', config=retry_config)
-s3_client = boto3.client('s3', config=retry_config)
+s3_client = region_routing_s3_client()
 sqs = boto3.client('sqs', config=retry_config)
 logger = safeLogger(service_name="GarnetFileIndexer")
 
@@ -99,8 +106,14 @@ def _sync_action_for_s3_event(event_name: str) -> str:
 
 def _record_sync(object_type, action, success, database_id, asset_id=None,
                  file_path=None, s3_version_id=None, entity_id=None):
-    """Best-effort outbound sync tracking record. Success means the entity was
-    queued onto the Garnet ingestion queue; broker delivery is asynchronous."""
+    """Best-effort outbound sync tracking record, and the audit record of this one entity. Success
+    means the entity was queued onto the Garnet ingestion queue; broker delivery is asynchronous."""
+    ctx = current_audit_context()
+    if ctx is not None:
+        log_action(ctx.event, "garnetFileSync", outcome="success" if success else "failed",
+                   reason=None if success else "internal", database_id=database_id, asset_id=asset_id,
+                   file_path=file_path, details={"operation": action, "objectType": object_type,
+                                                 "entityId": entity_id})
     write_outbound_sync_record(
         object_type,
         database_id,
@@ -119,6 +132,10 @@ def _record_sync(object_type, action, success, database_id, asset_id=None,
 # Excluded patterns or prefixes from file paths to exclude
 excluded_prefixes = RESERVED_S3_PREFIX_FOLDERS
 excluded_patterns = EXCLUDED_FILE_PATH_PATTERNS
+
+# HeadObject error codes for a key or version that does not exist. A HeadObject error
+# carries no body, so botocore reports the HTTP status as the code.
+S3_NOT_FOUND_ERROR_CODES = ('NoSuchKey', '404', 'NotFound')
 
 try:
     asset_storage_table_name = get_table_name(ResourceKeys.ASSET_STORAGE_TABLE)
@@ -199,25 +216,22 @@ def get_bucket_details(bucket_id: str) -> Optional[Dict[str, Any]]:
             
         bucket = items[0]
         bucket_name = bucket.get('bucketName')
-        base_assets_prefix = bucket.get('baseAssetsPrefix', '/')
-        
+        base_assets_prefix = normalize_base_prefix(bucket.get('baseAssetsPrefix', '/'))
+
         if not bucket_name:
             logger.error(f"Bucket name missing for bucketId: {bucket_id}")
             return None
-        
-        # Ensure prefix ends with slash
-        if not base_assets_prefix.endswith('/'):
-            base_assets_prefix += '/'
-        
-        # Remove leading slash
-        if base_assets_prefix.startswith('/'):
-            base_assets_prefix = base_assets_prefix[1:]
-        
-        return {
+
+        details = {
             'bucketId': bucket_id,
             'bucketName': bucket_name,
-            'baseAssetsPrefix': base_assets_prefix
+            'baseAssetsPrefix': base_assets_prefix,
+            **bucket_region_fields(bucket)
         }
+        # The registration this row duplicates, so the attribution check treats both as one.
+        if bucket.get(REGISTRATION_DUPLICATE_OF_FIELD):
+            details[REGISTRATION_DUPLICATE_OF_FIELD] = bucket[REGISTRATION_DUPLICATE_OF_FIELD]
+        return details
     except Exception as e:
         logger.exception(f"Error getting bucket details for {bucket_id}: {e}")
         return None
@@ -240,6 +254,30 @@ def get_asset_details(database_id: str, asset_id: str) -> Optional[Dict[str, Any
     except Exception as e:
         logger.exception(f"Error getting asset details for {database_id}/{asset_id}: {e}")
         return None
+
+def get_asset_details_any_state(database_id: str, asset_id: str) -> Optional[Dict[str, Any]]:
+    """Get asset details from the live partition, falling back to the archived one.
+
+    Archiving an asset moves its record to the `{databaseId}#deleted` partition, while
+    its files keep the live database id in their S3 metadata.
+    """
+    asset_details = get_asset_details(database_id, asset_id)
+    if asset_details or database_id.endswith('#deleted'):
+        return asset_details
+    return get_asset_details(f"{database_id}#deleted", asset_id)
+
+def _asset_row_for_attribution(database_id: str, asset_id: str, include_archived: bool):
+    """(row, archived) for `common.fileAttribution`: the live row, else (when asked) the archived one."""
+    live = get_asset_details(database_id, asset_id)
+    if live and live.get('status') != 'archived':
+        return live, False
+    if include_archived:
+        archived = get_asset_details(f"{database_id}#deleted", asset_id)
+        if archived:
+            return archived, True
+        if live:
+            return live, True
+    return None, False
 
 def get_file_metadata(database_id: str, asset_id: str, file_path: str) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """
@@ -302,75 +340,72 @@ def get_file_metadata(database_id: str, asset_id: str, file_path: str) -> Tuple[
         logger.exception(f"Error getting file metadata for {database_id}/{asset_id}/{file_path}: {e}")
         return {}, {}
 
+def file_info_from_head(response: Dict[str, Any]) -> Dict[str, Any]:
+    """File information carried on a HeadObject response"""
+    file_info = {
+        'size': response.get('ContentLength'),
+        'lastModified': response.get('LastModified').isoformat() if response.get('LastModified') else None,
+        'etag': response.get('ETag', '').strip('"'),
+        'versionId': response.get('VersionId', 'null'),
+        'contentType': response.get('ContentType')
+    }
+
+    # Extract additional metadata from S3 object metadata
+    s3_metadata = response.get('Metadata', {})
+    for key, value in s3_metadata.items():
+        if not is_system_metadata_key(key):
+            file_info[f"s3_{key}"] = value
+        if key in SEARCHABLE_VAMS_METADATA_KEYS:
+            file_info[f"s3_{key}"] = value
+
+    return file_info
+
+def get_s3_object_head(bucket_name: str, s3_key: str) -> Tuple[Optional[Dict[str, Any]], bool]:
+    """Get the HeadObject response that describes a key, and whether the key is archived.
+
+    A live key is described by its current version. A key whose current version is a
+    delete marker is archived and is described by its newest remaining version
+    (ListObjectVersions lists a key's versions newest first). Only the first page of that
+    listing is read; the key's own entries lead it, ahead of any longer sibling key. A key
+    with no remaining version returns (None, False). A HeadObject error other than
+    not-found is raised. The archive check (is_object_version_archived) is best-effort, so
+    an error inside it reads as a key with no remaining version.
+    """
+    try:
+        return s3_client.head_object(Bucket=bucket_name, Key=s3_key), False
+    except ClientError as e:
+        if e.response.get('Error', {}).get('Code') not in S3_NOT_FOUND_ERROR_CODES:
+            raise
+
+    if not is_object_version_archived(bucket_name, s3_key, client=s3_client):
+        return None, False
+
+    versions = list_all_object_versions(
+        bucket_name, s3_key, client=s3_client, max_keys=S3_VERSIONS_PAGE_SIZE
+    ).get('Versions', [])
+    newest = next((version for version in versions if version.get('Key') == s3_key), None)
+    if newest is None:
+        return None, False
+
+    try:
+        return s3_client.head_object(
+            Bucket=bucket_name, Key=s3_key, VersionId=newest['VersionId']), True
+    except ClientError as e:
+        if e.response.get('Error', {}).get('Code') not in S3_NOT_FOUND_ERROR_CODES:
+            raise
+        return None, False
+
 def get_s3_file_info(bucket_name: str, s3_key: str) -> Tuple[Optional[Dict[str, Any]], bool]:
     """Get S3 file information and archive status"""
     try:
-        # Try to get current object
-        try:
-            response = s3_client.head_object(Bucket=bucket_name, Key=s3_key)
-            
-            file_info = {
-                'size': response.get('ContentLength'),
-                'lastModified': response.get('LastModified').isoformat() if response.get('LastModified') else None,
-                'etag': response.get('ETag', '').strip('"'),
-                'versionId': response.get('VersionId', 'null'),
-                'contentType': response.get('ContentType')
-            }
-            
-            # Extract additional metadata from S3 object metadata
-            s3_metadata = response.get('Metadata', {})
-            for key, value in s3_metadata.items():
-                if not is_system_metadata_key(key):
-                    file_info[f"s3_{key}"] = value
-                if key in SEARCHABLE_VAMS_METADATA_KEYS:
-                    file_info[f"s3_{key}"] = value
-            
-            return file_info, False  # Not archived
-            
-        except ClientError as e:
-            if e.response['Error']['Code'] == 'NoSuchKey':
-                # File might be archived, check for delete markers
-                try:
-                    versions_response = s3_client.list_object_versions(
-                        Bucket=bucket_name,
-                        Prefix=s3_key,
-                        MaxKeys=10
-                    )
-                    
-                    delete_markers = versions_response.get('DeleteMarkers', [])
-                    versions = versions_response.get('Versions', [])
-                    
-                    has_delete_marker = any(marker['Key'] == s3_key for marker in delete_markers)
-                    
-                    if has_delete_marker:
-                        # File is archived, try to get info from latest version
-                        latest_version = None
-                        for version in versions:
-                            if version['Key'] == s3_key:
-                                if latest_version is None or version['LastModified'] > latest_version['LastModified']:
-                                    latest_version = version
-                        
-                        if latest_version:
-                            file_info = {
-                                'size': latest_version.get('Size'),
-                                'lastModified': latest_version.get('LastModified').isoformat() if latest_version.get('LastModified') else None,
-                                'etag': latest_version.get('ETag', '').strip('"'),
-                                'versionId': latest_version.get('VersionId', 'null'),
-                                'contentType': None
-                            }
-                            return file_info, True  # Archived
-                    
-                    return None, False  # File doesn't exist
-                    
-                except Exception as inner_e:
-                    logger.warning(f"Error checking versions for {s3_key}: {inner_e}")
-                    return None, False
-            else:
-                raise e
-                
+        head_response, is_archived = get_s3_object_head(bucket_name, s3_key)
     except Exception as e:
         logger.exception(f"Error getting S3 file info for {bucket_name}/{s3_key}: {e}")
         return None, False
+
+    if head_response is None:
+        return None, False
+    return file_info_from_head(head_response), is_archived
 
 #######################
 # NGSI-LD Conversion Functions
@@ -390,7 +425,7 @@ def convert_file_to_ngsi_ld(
     """
     Convert VAMS file data to NGSI-LD format for Garnet Framework.
     
-    NGSI-LD Reference: https://garnet-framework.dev/docs/getting-started/ngsi-ld
+    NGSI-LD Reference: https://garnet-framework.tech/docs/getting-started/ngsi-ld
     
     Args:
         database_id: The database ID
@@ -493,10 +528,11 @@ def convert_file_to_ngsi_ld(
                     "value": bucket_details['bucketName']
                 }
             
-            # Calculate full S3 key
-            asset_location = asset_data.get('assetLocation', {})
-            asset_base_key = asset_location.get('Key', f"{bucket_details['baseAssetsPrefix']}{asset_id}/")
-            s3_key = asset_base_key + file_path.lstrip('/')
+            # Calculate full S3 key. The path is the one relative_path_in gives the key, so the key is that
+            # function's inverse, which drops exactly one leading slash: in the folder A1/, /x names A1/x and
+            # //x names A1//x, another file (#2128).
+            s3_key = object_key_for_path(stored_location({**asset_data, 'assetId': asset_id}, bucket_details),
+                                         file_path) or ''
             
             ngsi_ld_entity["s3Key"] = {
                 "type": "Property",
@@ -623,8 +659,11 @@ def send_to_garnet_ingestion_queue(ngsi_ld_entity: Dict[str, Any]) -> bool:
         True if successful, False otherwise
     """
     try:
-        # Log the entity being sent (use decimal_to_number for logging)
-        logger.info(f"Sending NGSI-LD entity to Garnet ingestion queue: {json.dumps(ngsi_ld_entity, indent=2, default=decimal_to_number)}")
+        # Name the entity, never its attribute values: they are the asset's field and metadata values
+        logger.info(
+            f"Sending NGSI-LD entity {ngsi_ld_entity.get('id')} ({ngsi_ld_entity.get('type')}, "
+            f"{len(ngsi_ld_entity)} field(s)) to Garnet ingestion queue"
+        )
         
         # Send NGSI-LD entity directly to SQS queue (use decimal_to_number for serialization)
         response = sqs.send_message(
@@ -701,52 +740,65 @@ def handle_s3_notification(event_record: Dict[str, Any]) -> bool:
 
         logger.info(f"Processing S3 event: {event_name} for {s3_key}")
         
-        # Get S3 object metadata to extract asset/database IDs
+        # Resolve the key from S3 rather than from the event: the current version of a
+        # live key, or the newest remaining version of a key whose current version is a
+        # delete marker. A key with no remaining version was permanently deleted, and the
+        # ingestion queue cannot delete an entity, so the record is acknowledged unchanged.
         try:
-            s3_response = s3_client.head_object(Bucket=bucket_name, Key=s3_key)
-            s3_metadata = s3_response.get('Metadata', {})
-            
-            asset_id = s3_metadata.get(ASSET_ID_METADATA_KEY)
-            database_id = s3_metadata.get(DATABASE_ID_METADATA_KEY)
-
-            if not asset_id or not database_id:
-                logger.warning(f"Missing asset/database ID in S3 metadata for {s3_key}")
-                return True  # Skip, not an error
-            
+            s3_response, is_archived = get_s3_object_head(bucket_name, s3_key)
         except ClientError as e:
-            logger.warning(f"Error getting S3 object metadata: {e}")
+            logger.warning(f"Error getting S3 object metadata for {s3_key}: {e}")
+            return False
+
+        if s3_response is None:
+            logger.info(f"No version of {s3_key} remains; Garnet entity left unchanged")
+            return True
+
+        # The asset (live or archived) whose stored location holds the key in this bucket: the
+        # record's binding, the location index, then before the index is ready the stamp and the
+        # first folder, each checked against the bucket and the location.
+        attribution = attribute_object(
+            bucket_name, s3_key,
+            asset_table=asset_storage_table,
+            buckets_table=s3_asset_buckets_table,
+            binding=binding_of(event_record),
+            include_archived=True,
+            read_stamp=lambda: s3_response.get('Metadata', {}),
+            asset_table_name=asset_storage_table_name,
+            get_row=_asset_row_for_attribution,
+            get_registration=lambda bucket_id: get_bucket_details(bucket_id),
+            registration_bucket_id=stamped_bucket_id(event_record),
+        )
+        if not attribution.attributed:
+            reason = 'claimed by several assets' if attribution.status == AMBIGUOUS else 'in no asset location'
+            logger.warning(f"S3 file {s3_key} is {reason}; skipping")
             return True  # Skip, not an error
-        
-        # Get asset details
-        asset_details = get_asset_details(database_id, asset_id)
-        if not asset_details:
-            logger.warning(f"Asset not found for S3 file: {database_id}/{asset_id}")
-            return True  # Skip, not an error
-        
+        database_id = attribution.database_id
+        asset_id = attribution.asset_id
+        asset_details = attribution.asset_row
+        relative_path = attribution.relative_path
+
+        change_source = (s3_response.get('Metadata') or {}).get(VAMS_CHANGE_SOURCE_METADATA_KEY)
+        if event_name.startswith('ObjectCreated') and change_source in VAMS_CHANGE_SOURCE_RELOCATION_VALUES:
+            # A relocation (the upgrade step that moves a single-file asset's file into its own folder) copies
+            # every version the file held to a new key at the same asset path. The entity is keyed by that
+            # path; the step's search re-index of the path, through the file metadata stream, sends it once
+            # with the new key and the newest version, so no entity is sent per copied version here.
+            logger.info(f"Not sending {database_id}/{asset_id}{relative_path} to Garnet: the object was "
+                        f"written by '{change_source}', which relocates a stored version")
+            return True
+
         # Get bucket details
         bucket_details = get_bucket_details(asset_details.get('bucketId'))
         if not bucket_details:
             logger.warning(f"Bucket details not found for asset: {asset_id}")
             return True  # Skip, not an error
         
-        # Calculate relative path
-        asset_location = asset_details.get('assetLocation', {})
-        asset_base_key = asset_location.get('Key', f"{bucket_details['baseAssetsPrefix']}{asset_id}/")
-        
-        if s3_key.startswith(asset_base_key):
-            relative_path = s3_key[len(asset_base_key):]
-        else:
-            relative_path = s3_key
-        
-        # Ensure relative path starts with a slash
-        if not relative_path.startswith('/'):
-            relative_path = '/' + relative_path
-        
         # Get file metadata and attributes
         file_metadata, file_attributes = get_file_metadata(database_id, asset_id, relative_path)
         
-        # Get S3 file information
-        s3_file_info, is_archived = get_s3_file_info(bucket_name, s3_key)
+        # S3 file information from the version resolved above
+        s3_file_info = file_info_from_head(s3_response)
         
         # Convert to NGSI-LD format
         ngsi_ld_entity = convert_file_to_ngsi_ld(
@@ -849,10 +901,12 @@ def handle_file_metadata_stream(event_record: Dict[str, Any]) -> bool:
         # Get file metadata and attributes
         file_metadata, file_attributes = get_file_metadata(database_id, asset_id, file_path)
         
-        # Get S3 file information
-        asset_location = asset_details.get('assetLocation', {})
-        asset_base_key = asset_location.get('Key', f"{bucket_details['baseAssetsPrefix']}{asset_id}/")
-        s3_key = asset_base_key + file_path.lstrip('/')
+        # Get S3 file information, from the key of the record's path (relative_path_in's inverse, as above)
+        s3_key = object_key_for_path(stored_location({**asset_details, 'assetId': asset_id}, bucket_details),
+                                     file_path)
+        if not s3_key:
+            logger.warning(f"File path {file_path} names no single file of asset {database_id}/{asset_id}")
+            return True  # Skip, not an error
         
         s3_file_info = None
         is_archived = False
@@ -895,6 +949,8 @@ def handle_file_metadata_stream(event_record: Dict[str, Any]) -> bool:
 # Lambda Handler
 #######################
 
+
+@audited_handler
 def lambda_handler(event, context: LambdaContext) -> Dict[str, Any]:
     """
     Lambda handler for Garnet Framework file indexing.
@@ -903,7 +959,7 @@ def lambda_handler(event, context: LambdaContext) -> Dict[str, Any]:
     Handles both DynamoDB metadata streams AND S3 bucket sync events.
     """
     try:
-        logger.info(f"Processing file indexing event: {json.dumps(event, default=str)}")
+        logger.info(f"Processing file indexing event: {event_log_summary(event)}")
         
         successful_records = 0
         failed_records = 0
@@ -956,6 +1012,7 @@ def lambda_handler(event, context: LambdaContext) -> Dict[str, Any]:
                                         if asset_bucket_name:
                                             inner_record['ASSET_BUCKET_NAME'] = asset_bucket_name
                                             inner_record['ASSET_BUCKET_PREFIX'] = asset_bucket_prefix
+                                        carry_bucket_id_stamp(inner_record, sns_message, event)
                                         success = handle_s3_notification(inner_record)
                                         if success:
                                             successful_records += 1
@@ -984,6 +1041,7 @@ def lambda_handler(event, context: LambdaContext) -> Dict[str, Any]:
                                                             if nested_bucket_name:
                                                                 s3_record['ASSET_BUCKET_NAME'] = nested_bucket_name
                                                                 s3_record['ASSET_BUCKET_PREFIX'] = nested_bucket_prefix
+                                                            carry_bucket_id_stamp(s3_record, inner_sns_message, sns_message, event)
                                                             
                                                             success = handle_s3_notification(s3_record)
                                                             if success:

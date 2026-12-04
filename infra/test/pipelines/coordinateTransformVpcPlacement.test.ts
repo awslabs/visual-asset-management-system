@@ -14,14 +14,14 @@
  * ENIs never occupy. It was also in `needsEcsPrivate`, placing the ECS control-plane endpoint in those
  * same unused subnets (~$15/month more).
  *
- * The code followed the documented rule literally: both `backendPipelines/CLAUDE.md` step 9 and
+ * The code followed the documented rule literally: both `backendPipelines/CLAUDE.md` step 10 and
  * `infra/lib/nestedStacks/pipelines/CLAUDE.md` said every Batch/ECS/Fargate pipeline goes into all three
  * VPC blocks. The rule was the defect — it did not distinguish isolated-subnet pipelines. Five peers
  * (3dBasic, CAD/mesh metadata extraction, Potree, 3D thumbnail, GenAI metadata labeling) run in isolated
  * subnets and appear in NEITHER block, so the pipeline was the sole inconsistency.
  *
  * Two of those peers are live proof the arrangement works: `preview-3d-thumbnail` and
- * `metadata-extraction-cad-mesh` executions completed successfully on a deployment with no public subnet,
+ * `conversion-3d-basic` executions completed successfully on a deployment with no public subnet,
  * no NAT gateway and no private ECS endpoint. That is why removing the flag is safe rather than merely
  * plausible — Fargate tasks need ECR, Amazon S3 and CloudWatch Logs, which the isolated-subnet endpoint
  * block supplies, not the ECS control-plane endpoint.

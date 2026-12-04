@@ -12,6 +12,7 @@
 
 import React from "react";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import InstructionsPanel, { fitsInline } from "./InstructionsPanel";
 
 const SHORT = "Select the source model as the input file.";
@@ -43,6 +44,24 @@ describe("InstructionsPanel", () => {
         expect(
             screen.getByRole("button", { name: /Instructions for this template \(20 lines\)/ })
         ).toBeInTheDocument();
+    });
+
+    it("names the trigger by the text it shows, starting with the title (#1592)", () => {
+        // The info icon is an image, not a letter: the text a speech-input user reads on the
+        // trigger is the title and the line count, and the trigger is named by exactly that.
+        render(<InstructionsPanel text={LONG} title="Instructions for this template" />);
+        const trigger = screen.getByTestId("instructions-tooltip-trigger");
+        // Every text node, aria-hidden or not, with a space between elements (flex items).
+        const text = (node: Node): string =>
+            node.nodeType === Node.TEXT_NODE
+                ? node.textContent || ""
+                : ` ${Array.from(node.childNodes).map(text).join("")} `;
+        const shown = text(trigger).replace(/\s+/g, " ").trim();
+        expect(shown).toBe("Instructions for this template (20 lines)");
+        expect(trigger).toHaveAccessibleName("Instructions for this template (20 lines)");
+        expect(trigger).not.toHaveAttribute("aria-label");
+        expect(screen.getByTestId("instructions-info-icon")).toHaveAttribute("aria-hidden", "true");
+        expect(screen.getByTestId("instructions-info-icon").textContent).toBe("");
     });
 
     it("renders nothing at all when there are no instructions", () => {
@@ -99,5 +118,41 @@ describe("fitsInline", () => {
     it("is inclusive at the limits", () => {
         expect(fitsInline("a\nb\nc", 3, 10)).toBe(true);
         expect(fitsInline("a\nb\nc\nd", 3, 10)).toBe(false);
+    });
+});
+
+/**
+ * On the execute dialog's pipeline step the instructions sit directly under the template picker, so
+ * a hover tooltip there hides the guidance one step away from where it is needed. The inline variant
+ * keeps long text on the surface but folded, and the fold says how much it hides.
+ */
+describe("InstructionsPanel inline", () => {
+    it("renders long text as a collapsed inline section with a Show all control", () => {
+        render(<InstructionsPanel inline text={LONG} title="Instructions for this template" />);
+        const box = screen.getByTestId("instructions-collapsible");
+        expect(box).toHaveTextContent("Instructions for this template");
+        expect(box).toHaveTextContent("(20 lines)");
+        // Folded: the body is not in the DOM until asked for.
+        expect(screen.queryByText(/KEY_0 does a thing/)).not.toBeInTheDocument();
+        expect(screen.queryByTestId("instructions-tooltip-trigger")).not.toBeInTheDocument();
+        expect(screen.queryByTestId("instructions-inline")).not.toBeInTheDocument();
+        const toggle = screen.getByRole("button", { name: "Show all" });
+        expect(toggle).toHaveAttribute("aria-expanded", "false");
+    });
+
+    it("expands and collapses in place", async () => {
+        render(<InstructionsPanel inline text={LONG} />);
+        await userEvent.click(screen.getByRole("button", { name: "Show all" }));
+        expect(screen.getByText(/KEY_0 does a thing/)).toBeInTheDocument();
+        const toggle = screen.getByRole("button", { name: "Show less" });
+        expect(toggle).toHaveAttribute("aria-expanded", "true");
+        await userEvent.click(toggle);
+        expect(screen.queryByText(/KEY_0 does a thing/)).not.toBeInTheDocument();
+    });
+
+    it("still renders short text inline without a fold", () => {
+        render(<InstructionsPanel inline text={SHORT} />);
+        expect(screen.getByTestId("instructions-inline")).toBeInTheDocument();
+        expect(screen.queryByTestId("instructions-collapsible")).not.toBeInTheDocument();
     });
 });

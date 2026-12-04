@@ -322,3 +322,29 @@ export function assertRecordedPinPosture(content: string): void {
         );
     }
 }
+
+/**
+ * The upstream COLMAP build fetches an ONNX Runtime release archive from the onnxruntime GitHub releases while
+ * cmake configures (COLMAP's `ONNX_ENABLED` and `FETCH_ONNX` default to on, version and hash pinned in COLMAP's
+ * own cmake files). That download no longer resolves (HTTP 404), so the COLMAP step, and with it the whole
+ * image build, fails. The pipeline runs COLMAP's classic SIFT feature path and uses none of COLMAP's ONNX-based
+ * learned features, so the sync turns the option off for the COLMAP configure step.
+ *
+ * Idempotent. Throws when the COLMAP build step is not found, so a changed upstream Dockerfile fails the synth
+ * instead of building an image that cannot be produced.
+ */
+export function disableColmapOnnxFetch(dockerfile: string): string {
+    const colmapConfigure =
+        /(colmap\/colmap\/archive\/refs\/tags\/\$\{COLMAP_VERSION\}\.zip[\s\S]*?cmake \.\.)( -GNinja)/;
+    const match = colmapConfigure.exec(dockerfile);
+    if (!match) {
+        throw new Error(
+            "could not locate the COLMAP 'cmake .. -GNinja' configure step in the upstream Dockerfile " +
+                "to disable the ONNX Runtime download. The image build would fail on a download that no longer resolves."
+        );
+    }
+    if (/-DONNX_ENABLED=/.test(match[0])) {
+        return dockerfile;
+    }
+    return dockerfile.replace(colmapConfigure, "$1 -DONNX_ENABLED=OFF$2");
+}

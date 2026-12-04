@@ -20,6 +20,11 @@ interface InstructionsPanelProps {
     inlineLineLimit?: number;
     /** Character count that also forces tooltip mode — a few very long lines are as bad as many. */
     inlineCharLimit?: number;
+    /**
+     * Render long text as an inline fold ("Show all") instead of a hover tooltip. For surfaces where
+     * the instructions sit next to the controls they explain and a tooltip would hide them.
+     */
+    inline?: boolean;
 }
 
 /** Whether the text is short enough to show inline without dominating the surface. */
@@ -46,11 +51,14 @@ const InstructionsPanel: React.FC<InstructionsPanelProps> = ({
     title = "Instructions",
     inlineLineLimit = 6,
     inlineCharLimit = 400,
+    inline = false,
 }) => {
+    // Declared before the early return: a hook after it would run on some renders and not others.
+    const [expanded, setExpanded] = React.useState(false);
     const value = (text || "").trim();
     if (!value) return null;
 
-    // Shared by both modes so the two never drift apart visually.
+    // Shared by every mode so they never drift apart visually.
     const body = <div className="whitespace-pre-wrap break-words font-sans">{value}</div>;
 
     if (fitsInline(value, inlineLineLimit, inlineCharLimit)) {
@@ -66,26 +74,61 @@ const InstructionsPanel: React.FC<InstructionsPanelProps> = ({
     }
 
     const lineCount = value.split("\n").length;
+
+    if (inline) {
+        return (
+            <div
+                className="orch-outline rounded border border-border-default bg-surface-secondary px-3 py-2 text-sm text-text-secondary"
+                data-testid="instructions-collapsible"
+            >
+                <div className="flex items-center justify-between gap-2">
+                    <span className="font-medium text-text-primary">
+                        {title}{" "}
+                        <span className="font-normal text-text-secondary">({lineCount} lines)</span>
+                    </span>
+                    <button
+                        type="button"
+                        aria-expanded={expanded}
+                        onClick={() => setExpanded((o) => !o)}
+                        className="shrink-0 text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
+                    >
+                        {expanded ? "Show less" : "Show all"}
+                    </button>
+                </div>
+                {/* Bounded and scrollable when open, so a very long list still leaves the form visible. */}
+                {expanded && <div className="mt-2 max-h-[40vh] overflow-y-auto">{body}</div>}
+            </div>
+        );
+    }
+
     return (
         <Tooltip.Provider delayDuration={150}>
             <Tooltip.Root>
                 <Tooltip.Trigger asChild>
+                    {/* Focusable, not hover-only: a keyboard or touch user has to be able to reach
+                        content that is otherwise invisible. The button is named by the text it shows,
+                        the title and the line count (Label in Name, #1592); the info icon is an
+                        image, not a letter, so the text starts with the title. */}
                     <button
                         type="button"
-                        // Focusable, not hover-only: a keyboard or touch user has to be able to
-                        // reach content that is otherwise invisible.
-                        aria-label={`${title} (${lineCount} lines)`}
                         data-testid="instructions-tooltip-trigger"
                         className="orch-outline inline-flex items-center gap-1.5 rounded border border-border-default bg-surface-secondary px-3 py-1.5 text-sm text-text-primary hover:bg-surface-hover focus:outline-none focus:ring-2 focus:ring-blue-500"
                     >
-                        <span
+                        <svg
                             aria-hidden="true"
-                            className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-text-secondary text-[10px] leading-none text-text-secondary"
+                            focusable="false"
+                            data-testid="instructions-info-icon"
+                            className="h-4 w-4 shrink-0 text-text-secondary"
+                            viewBox="0 0 16 16"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.25"
                         >
-                            i
-                        </span>
-                        {title}
-                        <span className="text-text-secondary">({lineCount} lines)</span>
+                            <circle cx="8" cy="8" r="7" />
+                            <path d="M8 7v4.5" strokeLinecap="round" />
+                            <circle cx="8" cy="4.75" r="0.75" fill="currentColor" stroke="none" />
+                        </svg>
+                        {title} <span className="text-text-secondary">({lineCount} lines)</span>
                     </button>
                 </Tooltip.Trigger>
                 <Tooltip.Portal>

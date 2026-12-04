@@ -49,7 +49,7 @@ for _k, _v in {
 
 import consolidated_handler as ch  # noqa: E402
 
-SUBDIR = "parts/housing"
+SUBDIR = "parts/housing/"
 
 
 @pytest.mark.unit
@@ -57,7 +57,7 @@ class TestSameFormatGuardIgnoresExtensionSpelling:
     @pytest.mark.parametrize("output_spelling", ["obj", ".obj", "OBJ", ".OBJ"])
     def test_every_spelling_of_the_same_format_takes_the_folder(self, output_spelling):
         result = ch.output_relative_subdir(SUBDIR, ".obj", output_spelling)
-        assert result == f"{SUBDIR}/{ch.SAME_FORMAT_OUTPUT_SUBDIR}", (
+        assert result == f"{SUBDIR}{ch.SAME_FORMAT_OUTPUT_SUBDIR}/", (
             f"outputType={output_spelling!r} skipped the folder, so the write-back resolves onto "
             f"the input's own key"
         )
@@ -67,7 +67,7 @@ class TestSameFormatGuardIgnoresExtensionSpelling:
         """An all-formats run always emits an object at the input's own name, so it needs the folder
         whatever the input extension is."""
         result = ch.output_relative_subdir(SUBDIR, ".obj", output_spelling)
-        assert result == f"{SUBDIR}/{ch.SAME_FORMAT_OUTPUT_SUBDIR}", (
+        assert result == f"{SUBDIR}{ch.SAME_FORMAT_OUTPUT_SUBDIR}/", (
             f"outputType={output_spelling!r} skipped the folder"
         )
 
@@ -80,4 +80,4 @@ class TestSameFormatGuardIgnoresExtensionSpelling:
     def test_an_input_at_the_asset_root_still_gains_the_folder(self):
         """An empty subdirectory is the case where the folder is the ONLY separation between the
         output and its source, so it must not collapse to an empty path."""
-        assert ch.output_relative_subdir("", ".obj", "obj") == ch.SAME_FORMAT_OUTPUT_SUBDIR
+        assert ch.output_relative_subdir("", ".obj", "obj") == f"{ch.SAME_FORMAT_OUTPUT_SUBDIR}/"

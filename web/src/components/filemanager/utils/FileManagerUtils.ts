@@ -1,3 +1,4 @@
+import { assetFilePath } from "../../../utils/assetFilePath";
 import { FileKey, FileTree } from "../types/FileManagerTypes";
 import { downloadAsset } from "../../../services/APIService";
 
@@ -52,6 +53,78 @@ export function getRootByPath(root: FileTree | null, path: string): FileTree | n
         }
     }
     return null;
+}
+
+/**
+ * The tree form of an asset-relative path: a leading "/" added when it has none. A path stored without
+ * its leading slash (a workflow output row's relativeFilePath, for example) and the tree's own
+ * relativePath map to the same string. Repeated slashes are kept: "//x" is the file whose key has an
+ * empty segment right after the asset's location, listed at "//x", and "/x" is another file (#1977).
+ */
+export function normalizeFileManagerPath(path: string): string {
+    return assetFilePath(path);
+}
+
+/** The name the tree shows for a path segment: an empty segment is shown as "/", as the Amazon S3
+ *  console shows it, so a key "A1//x" is the file "x" in a folder named "/" (#1977). */
+export function segmentDisplayName(name: string): string {
+    return name === "" ? "/" : name;
+}
+
+/**
+ * The tree node a deep-link path names, or null when the asset has no such file or folder. The
+ * path matches with or without its leading slash, and a folder also matches without its trailing
+ * "/". A path that begins with the asset's S3 root key (the tree root's keyPrefix, which the
+ * listing's root entry sets) matches as well, as the rest of the path: the execution page names an
+ * input file by that full stored key. The path is read as asset-relative first, the form the URL
+ * write-back uses, so a reload of a written-back URL selects the same node.
+ */
+export function resolveFileManagerPath(root: FileTree | null, path: string): FileTree | null {
+    if (!root) {
+        return null;
+    }
+    const node = findByAssetRelativePath(root, path);
+    if (node) {
+        return node;
+    }
+    const withinAsset = stripAssetRootKey(root.keyPrefix, path);
+    if (withinAsset === null) {
+        return null;
+    }
+    return withinAsset === "/" ? root : findByAssetRelativePath(root, withinAsset);
+}
+
+function findByAssetRelativePath(root: FileTree, path: string): FileTree | null {
+    const normalized = normalizeFileManagerPath(path);
+    const candidates = [path, normalized];
+    if (!normalized.endsWith("/")) {
+        candidates.push(`${normalized}/`);
+    }
+    for (const candidate of candidates) {
+        const node = getRootByPath(root, candidate);
+        if (node) {
+            return node;
+        }
+    }
+    return null;
+}
+
+/**
+ * `path` in tree form with the asset's S3 root key removed ("/" for the root key itself), or null
+ * when the path does not begin with that key at a "/" boundary. The root key may be stored with or
+ * without its trailing slash. An unknown root key strips nothing: the tree root keeps its "/"
+ * placeholder when the listing had no root entry.
+ */
+function stripAssetRootKey(rootKey: string | undefined, path: string): string | null {
+    const root = normalizeFileManagerPath(rootKey || "").replace(/\/+$/, "");
+    if (!root) {
+        return null;
+    }
+    const normalized = normalizeFileManagerPath(path);
+    if (normalized === root || normalized === `${root}/`) {
+        return "/";
+    }
+    return normalized.startsWith(`${root}/`) ? normalized.slice(root.length) : null;
 }
 
 // Helper function to extract all parent folder paths from a file path
@@ -117,7 +190,7 @@ function addDirectories(root: FileTree, directories: string): FileTree {
         if (subTree == null) {
             subTree = {
                 name: part,
-                displayName: part,
+                displayName: segmentDisplayName(part),
                 relativePath: parts.slice(0, i + 1).join("/") + "/",
                 keyPrefix: part,
                 level: currentRoot.level + 1,
@@ -254,6 +327,16 @@ export function mergeFiles(
                         update.changeUserId !== undefined
                             ? update.changeUserId
                             : newNode.changeUserId;
+                    newNode.changeWorkflowId =
+                        update.changeWorkflowId !== undefined
+                            ? update.changeWorkflowId
+                            : newNode.changeWorkflowId;
+                    newNode.changeWorkflowExecutionId =
+                        update.changeWorkflowExecutionId !== undefined
+                            ? update.changeWorkflowExecutionId
+                            : newNode.changeWorkflowExecutionId;
+                    newNode.relocatedBy =
+                        update.relocatedBy !== undefined ? update.relocatedBy : newNode.relocatedBy;
                 }
             }
 
@@ -294,15 +377,9 @@ export function addFiles(fileKeys: FileKey[], root: FileTree, expandedFolders?: 
     };
 
     try {
-        // Filter out problematic entries
-        const filteredFileKeys = fileKeys.filter((fileKey) => {
-            // Skip entries with double slashes in the key (these are artifacts)
-            if (fileKey.key.includes("//")) {
-                return false;
-            }
-
-            return true;
-        });
+        // Every listed entry is shown. A key with an empty segment ("A1//x") is a file of its own, listed
+        // at "//x", and appears in a folder named "/" (#1977).
+        const filteredFileKeys = fileKeys;
 
         // Track all created paths to avoid duplicates
         const createdPaths = new Set<string>();
@@ -411,6 +488,9 @@ export function addFiles(fileKeys: FileKey[], root: FileTree, expandedFolders?: 
                     previewFile: fileKey.previewFile,
                     changeSource: fileKey.changeSource,
                     changeUserId: fileKey.changeUserId,
+                    changeWorkflowId: fileKey.changeWorkflowId,
+                    changeWorkflowExecutionId: fileKey.changeWorkflowExecutionId,
+                    relocatedBy: fileKey.relocatedBy,
                 });
             } else {
                 // For nested files, find or create parent directories
@@ -426,17 +506,17 @@ export function addFiles(fileKeys: FileKey[], root: FileTree, expandedFolders?: 
 
                 for (let i = 0; i < pathParts.length - 1; i++) {
                     const part = pathParts[i];
-                    if (!part) continue; // Skip empty parts
 
-                    // Update the current path
-                    currentPath = currentPath ? `${currentPath}/${part}` : part;
+                    // Update the current path. An empty segment is a folder of its own ("//" for the
+                    // key "A1//x"), shown as "/" (segmentDisplayName), never merged into its parent.
+                    currentPath = pathParts.slice(0, i + 1).join("/");
                     const folderPath = `/${currentPath}/`;
 
                     // Check if this folder already exists
                     let folderNode = currentNode.subTree.find(
                         (item) =>
                             item.relativePath === folderPath ||
-                            (item.name === part && item.isFolder)
+                            (part !== "" && item.name === part && item.isFolder)
                     );
 
                     if (!folderNode) {
@@ -448,7 +528,7 @@ export function addFiles(fileKeys: FileKey[], root: FileTree, expandedFolders?: 
                         // Create the folder node
                         folderNode = {
                             name: part,
-                            displayName: part,
+                            displayName: segmentDisplayName(part),
                             relativePath: folderPath,
                             keyPrefix: part,
                             level: currentNode.level + 1,
@@ -488,6 +568,9 @@ export function addFiles(fileKeys: FileKey[], root: FileTree, expandedFolders?: 
                     previewFile: fileKey.previewFile,
                     changeSource: fileKey.changeSource,
                     changeUserId: fileKey.changeUserId,
+                    changeWorkflowId: fileKey.changeWorkflowId,
+                    changeWorkflowExecutionId: fileKey.changeWorkflowExecutionId,
+                    relocatedBy: fileKey.relocatedBy,
                 });
             }
 
@@ -523,20 +606,20 @@ export function addFiles(fileKeys: FileKey[], root: FileTree, expandedFolders?: 
                 continue;
             }
 
-            // Extract folder name from path or use fileName
+            // Extract folder name from path or use fileName. The segments keep empty ones: "//" is a
+            // folder named "" (shown as "/") directly under the root (#1977).
+            const folderSegments = normalizedPath.slice(1, -1).split("/");
             let folderName = folderKey.fileName;
             if (!folderName || folderName.trim() === "") {
-                // Extract the folder name from the path
-                const pathParts = normalizedPath.split("/").filter(Boolean);
-                folderName = pathParts[pathParts.length - 1] || "";
+                folderName = folderSegments[folderSegments.length - 1] || "";
             }
 
             // For root level folders (directly under the root)
-            if (normalizedPath.split("/").filter(Boolean).length === 1) {
+            if (folderSegments.length === 1) {
                 // Create node for root level folder
                 root.subTree.push({
                     name: folderName,
-                    displayName: folderName,
+                    displayName: segmentDisplayName(folderName),
                     relativePath: normalizedPath,
                     keyPrefix: folderKey.key,
                     level: 1,
@@ -578,7 +661,7 @@ export function addFiles(fileKeys: FileKey[], root: FileTree, expandedFolders?: 
                     // Add the folder to its parent
                     parentNode.subTree.push({
                         name: folderName,
-                        displayName: folderName,
+                        displayName: segmentDisplayName(folderName),
                         relativePath: normalizedPath,
                         keyPrefix: folderKey.key,
                         level: parentNode.level + 1,
@@ -681,13 +764,20 @@ export function toggleExpanded(fileTree: FileTree, relativePath: string): FileTr
     };
 }
 
+export interface DownloadFileResult {
+    ok: boolean;
+    message?: string;
+    // HTTP status of a rejected download request, when known
+    status?: number;
+}
+
 export async function downloadFile(
     assetId: string,
     databaseId: string,
     keyPrefix: string,
     versionId = "",
     assetVersionId?: string
-) {
+): Promise<DownloadFileResult> {
     try {
         const response = await downloadAsset({
             assetId: assetId,
@@ -701,18 +791,22 @@ export async function downloadFile(
         if (response !== false && Array.isArray(response)) {
             if (response[0] === false) {
                 console.error("API Error with downloading file");
-                return false;
+                return {
+                    ok: false,
+                    message: response[1] || "Unknown error",
+                    status: response[2],
+                };
             } else {
                 const link = document.createElement("a");
                 link.href = response[1];
                 link.click();
-                return true;
+                return { ok: true };
             }
         }
-        return false;
-    } catch (error) {
+        return { ok: false, message: "No download URL was returned" };
+    } catch (error: any) {
         console.error(error);
-        return false;
+        return { ok: false, message: error?.message || "Unknown error" };
     }
 }
 

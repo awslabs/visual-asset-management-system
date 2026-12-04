@@ -4,8 +4,8 @@
  */
 
 /**
- * Browsing files inside one asset version does not remount DynamicViewer, so the
- * compatibility effect is the only thing that can notice the file changed. It used
+ * A host that keeps DynamicViewer mounted while its files change leaves the
+ * compatibility effect as the only thing that can notice the file changed. It used
  * to touch the selection only when nothing was selected, which left the previously
  * chosen viewer mounted against a file it cannot render, and left a resolved "no
  * compatible viewers" error on screen as the only visible state.
@@ -13,6 +13,7 @@
 
 import React from "react";
 import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { DynamicViewer } from "./DynamicViewer";
 
 // Built inside the factory (which is hoisted) and read back through require().
@@ -28,15 +29,16 @@ jest.mock("../core/PluginRegistry", () => {
     };
     return {
         PluginRegistry: { getInstance: () => instance },
+        // The real rule lives in the pure extensionMatching module (the registry itself needs Vite).
         getFileExtensions: (files: any[]) =>
             Array.from(
                 new Set(
                     files
                         .filter((file: any) => !file.isDirectory)
                         .map((file: any) =>
-                            String(file.filename)
-                                .slice(String(file.filename).lastIndexOf("."))
-                                .toLowerCase()
+                            jest
+                                .requireActual("../core/extensionMatching")
+                                .extensionToken(String(file.filename))
                         )
                 )
             ),
@@ -176,5 +178,62 @@ describe("DynamicViewer", () => {
         rerender(view([file("model.glb")]));
 
         await waitFor(() => expect(screen.queryByText(/No compatible viewers found/)).toBeNull());
+    });
+
+    it("names a file without an extension in words, never by its matching token (#1198)", async () => {
+        registry().getCompatibleViewers.mockReturnValue([]);
+        render(view([file("Makefile")]));
+        await waitFor(() =>
+            expect(
+                screen.getByText(/No compatible viewers found for file types: no extension/)
+            ).toBeInTheDocument()
+        );
+        expect(screen.queryByText(/\(none\)/)).toBeNull();
+        // The registry was asked with the token itself.
+        expect(registry().getCompatibleViewers).toHaveBeenCalledWith(["(none)"], false, false);
+    });
+});
+
+describe("DynamicViewer mode controls", () => {
+    const FULLSCREEN_THREEJS = {
+        ...THREEJS,
+        config: { ...THREEJS.config, canFullscreen: true },
+    };
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        registry().isInitialized.mockReturnValue(true);
+        registry().getCurrentlyLoadedPlugin.mockReturnValue(null);
+        registry().loadPluginDependencies.mockResolvedValue(undefined);
+        registry().getCompatibleViewers.mockReturnValue([FULLSCREEN_THREEJS]);
+        registry().switchToPlugin.mockImplementation(async () => ({
+            config: FULLSCREEN_THREEJS.config,
+            component: () => <div>viewer:threejs-viewer</div>,
+            isLoaded: true,
+        }));
+    });
+
+    it("are keyboard-operable buttons that report the current mode", async () => {
+        const onViewerModeChange = jest.fn();
+        render(
+            <DynamicViewer
+                files={[file("model.glb")] as any}
+                assetId="a1"
+                databaseId="d1"
+                viewerMode="fullscreen"
+                onViewerModeChange={onViewerModeChange}
+            />
+        );
+
+        const wide = await screen.findByRole("button", { name: /view wide/i });
+        const fullscreen = screen.getByRole("button", { name: /view fullscreen/i });
+        expect(wide).toHaveAttribute("aria-pressed", "false");
+        expect(fullscreen).toHaveAttribute("aria-pressed", "true");
+        expect(wide.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+
+        wide.focus();
+        expect(wide).toHaveFocus();
+        await userEvent.keyboard("{Enter}");
+        expect(onViewerModeChange).toHaveBeenCalledWith("wide");
     });
 });

@@ -9,6 +9,7 @@ from aws_lambda_powertools.utilities.parser import BaseModel, root_validator, va
 from enum import Enum
 import json
 from customLogging.logger import safeLogger
+from common.validators import trim_name
 from models.metadata import (
     MetadataValueType,
     validate_metadata_value_common,
@@ -17,7 +18,7 @@ from models.metadata import (
     MAX_PAGINATION_TOKEN_LENGTH,
 )
 
-logger = safeLogger(service_name="MetadataSchemaModels")
+logger = safeLogger()
 
 #######################
 # Request Bounds
@@ -40,6 +41,36 @@ MAX_FILE_KEY_TYPE_RESTRICTION_LENGTH = 1024
 # match the shared ceilings in common/dynamodb.py so a request one layer accepts the other accepts.
 MAX_SCHEMA_LIST_MAX_ITEMS = 30000
 MAX_SCHEMA_LIST_PAGE_SIZE = 10000
+
+
+def _validate_file_extension_list(value):
+    """Check each entry of a comma-delimited fileKeyTypeRestriction list.
+
+    A restricted schema applies to a file when one entry, stripped and lowercased, equals the
+    extension common.metadataSchemaValidation.extract_file_extension reads from the file's name: the
+    text after its last dot, with that dot. An entry is therefore accepted only in a form that can
+    equal such a value, or as '.all', which applies the schema to every file. The field's
+    max_length bounds the list; no entry has a length limit of its own.
+
+    Messages describe the rule and never repeat the entry.
+    """
+    for extension in (entry.strip() for entry in value.split(',')):
+        if not extension:
+            raise ValueError("Each file extension must be non-empty")
+        if extension.lower() == '.all':
+            continue
+        if not extension.startswith('.'):
+            raise ValueError("Each file extension must start with a dot (e.g., '.glb')")
+        if len(extension) < 2:
+            raise ValueError("Each file extension must have at least one character after the dot")
+        if '.' in extension[1:]:
+            raise ValueError(
+                "Each file extension may contain only one dot; a file is matched by the text "
+                "after the last dot in its name"
+            )
+        if '/' in extension or '\\' in extension:
+            raise ValueError("File extensions may not contain a path separator")
+
 
 #######################
 # Metadata Schema Entity Types
@@ -207,6 +238,9 @@ class CreateMetadataSchemaRequestModel(BaseModel, extra='ignore'):
     fields: MetadataSchemaFieldsModel = Field(..., description="Field definitions")
     enabled: bool = Field(default=True, description="Whether schema is enabled")
 
+    # Trimmed before validation, so 'Name' and 'Name ' are one name for the uniqueness check.
+    _trim_names = validator('schemaName', pre=True, allow_reuse=True)(trim_name)
+
     @validator('metadataSchemaEntityType', pre=True)
     def normalize_entity_type(cls, v):
         """Accept case-insensitive input and map to correct camelCase enum value"""
@@ -261,14 +295,16 @@ class CreateMetadataSchemaRequestModel(BaseModel, extra='ignore'):
                 raise ValueError("fileKeyTypeRestriction can only be set for fileMetadata or fileAttribute entity types")
             
             # Validate format (comma-delimited extensions)
-            extensions = [ext.strip() for ext in values.get('fileKeyTypeRestriction').split(',')]
-            for ext in extensions:
-                if not ext or len(ext) > 10:
-                    raise ValueError("Each file extension must be non-empty and at most 10 characters")
+            _validate_file_extension_list(values.get('fileKeyTypeRestriction'))
         
-        # For fileAttribute entity type, validate that all fields are STRING type
+        # For fileAttribute entity type, validate that all fields are STRING type.
+        # Guard None: when `fields` fails nested validation, pydantic v1 still runs
+        # this root_validator with fields=None and would otherwise raise AttributeError → 500.
         if values.get('metadataSchemaEntityType') == MetadataSchemaEntityType.FILE_ATTRIBUTE:
-            for field in values.get('fields').fields:
+            fields_model = values.get('fields')
+            if fields_model is None:
+                raise ValueError("fields is required")
+            for field in fields_model.fields:
                 if field.metadataFieldValueType != MetadataValueType.STRING:
                     raise ValueError("fileAttribute schemas support only the 'string' metadataFieldValueType")
         
@@ -282,6 +318,9 @@ class UpdateMetadataSchemaRequestModel(BaseModel, extra='ignore'):
     fileKeyTypeRestriction: Optional[str] = Field(None, max_length=MAX_FILE_KEY_TYPE_RESTRICTION_LENGTH, description="Comma-delimited file extensions")
     fields: Optional[MetadataSchemaFieldsModel] = Field(None, description="Field definitions")
     enabled: Optional[bool] = Field(None, description="Whether schema is enabled")
+
+    # Trimmed before validation, as on create.
+    _trim_names = validator('schemaName', pre=True, allow_reuse=True)(trim_name)
 
     @root_validator
     def validate_fields(cls, values):
@@ -311,6 +350,11 @@ class UpdateMetadataSchemaRequestModel(BaseModel, extra='ignore'):
                 logger.error(message)
                 raise ValueError(message)
         
+        # Validate fileKeyTypeRestriction format if provided; a blank value clears it
+        file_key_type_restriction = values.get('fileKeyTypeRestriction')
+        if file_key_type_restriction is not None and file_key_type_restriction.strip():
+            _validate_file_extension_list(file_key_type_restriction)
+
         # Ensure at least one field is provided for update
         if not any([values.get('schemaName'), values.get('fileKeyTypeRestriction'), values.get('fields'), values.get('enabled') is not None]):
             raise ValueError("At least one field must be provided for update")

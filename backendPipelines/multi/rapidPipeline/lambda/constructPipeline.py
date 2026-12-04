@@ -60,7 +60,7 @@ def lambda_handler(event, context):
     # {"includeAllAssetFileHierarchyFiles": "True", "seedMetadataGenerationWithInputMetadata": "True" }
     #################
 
-    logger.info(f"Event: {event}")
+    logger.info("Event", event=event)
     logger.info(f"Context: {context}")
 
     # The token is captured BEFORE the work, so a raise inside definition construction can still be
@@ -89,17 +89,20 @@ def lambda_handler(event, context):
 
 
 def relative_subdir_from_manifest_path(relative_path):
-    """The input file's subdirectory within the asset, derived from its asset-relative manifest
-    path ('/parts/housing/model.obj' -> 'parts/housing'). A file at the asset root yields ''."""
-    trimmed = (relative_path or "").strip("/")
+    """The input file's folder within the asset as a key prefix, derived from its asset-relative
+    manifest path ('/parts/housing/model.obj' -> 'parts/housing/'). A file at the asset root yields ''.
+    Only the path's first '/' is removed and empty segments are kept: '//model.obj' is its own file in
+    the empty-named folder ('/'), not '/model.obj'."""
+    trimmed = (relative_path or "")
+    trimmed = (trimmed[1:] if trimmed.startswith("/") else trimmed).rstrip("/")
     if "/" not in trimmed:
         return ""
-    return trimmed.rsplit("/", 1)[0]
+    return trimmed.rsplit("/", 1)[0] + "/"
 
 
 def relative_subdir_from_asset_id(input_s3_asset_file_key, asset_id):
-    """The input file's subdirectory within the asset, located by the threaded assetId within the
-    file's full S3 key ('base/xidM/parts/housing/model.obj' + 'xidM' -> 'parts/housing'). Yields ''
+    """The input file's folder within the asset as a key prefix, located by the threaded assetId within
+    the file's full S3 key ('base/xidM/parts/housing/model.obj' + 'xidM' -> 'parts/housing/'). Yields ''
     when the assetId names no segment of the key, so an asset whose base location key does not
     contain it writes at the output root rather than at a guessed depth."""
     if not asset_id:
@@ -107,7 +110,7 @@ def relative_subdir_from_asset_id(input_s3_asset_file_key, asset_id):
     segments = (input_s3_asset_file_key or "").split("/")
     if asset_id not in segments:
         return ""
-    return "/".join(segments[segments.index(asset_id) + 1:-1])
+    return "".join(segment + "/" for segment in segments[segments.index(asset_id) + 1:-1])
 
 
 def input_relative_subdir(event, input_s3_asset_file_key):
@@ -160,8 +163,13 @@ def output_relative_subdir(relative_subdir, input_extension, output_extension):
     two relative paths — coincide. A format-changing conversion still lands directly beside its
     source, and the folder is constant per format, so it separates the output from the input rather
     than separating runs from each other (the workflow's own output path extension does that).
+
+    Both the input's and the returned subdirectory are key prefixes ('' at the root, else ending in
+    '/'); a leading or doubled '/' is an empty-named folder and is kept.
     """
-    subdir = (relative_subdir or "").strip("/")
+    subdir = relative_subdir or ""
+    if subdir and not subdir.endswith("/"):
+        subdir += "/"
     # Compared without the leading dot and case-folded: the input's extension is derived from the S3
     # key while the output's is whatever `outputType` carries, and that is caller data - the shipped
     # templates write ".glb", a caller may write "glb". A raw comparison reads those as a format
@@ -169,7 +177,7 @@ def output_relative_subdir(relative_subdir, input_extension, output_extension):
     # object, which is the outcome this function exists to prevent.
     if (input_extension or "").lstrip(".").lower() != (output_extension or "").lstrip(".").lower():
         return subdir
-    return f"{subdir}/{SAME_FORMAT_OUTPUT_SUBDIR}" if subdir else SAME_FORMAT_OUTPUT_SUBDIR
+    return f"{subdir}{SAME_FORMAT_OUTPUT_SUBDIR}/"
 
 
 def output_object_prefix(output_s3_asset_files_key, relative_subdir):
@@ -179,14 +187,17 @@ def output_object_prefix(output_s3_asset_files_key, relative_subdir):
 
     `aws s3 cp` takes the source file's own name for a destination ending in '/', which is what
     keeps the output name unchanged; a destination NOT ending in '/' would write a single object
-    named after the prefix instead. Exactly one separator joins the two parts, so a prefix that
-    already ends in '/' and a file at the asset root both compose without an empty segment.
+    named after the prefix instead. The subdirectory is a key prefix ('' at the root, else ending in
+    '/') appended as it is, so a prefix that already ends in '/' and a file at the asset root compose
+    without an extra separator, while an empty-named folder ('/' for '//model.obj') is kept.
     """
     prefix = output_s3_asset_files_key or ""
     if prefix and not prefix.endswith("/"):
         prefix += "/"
-    subdir = (relative_subdir or "").strip("/")
-    return f"{prefix}{subdir}/" if subdir else prefix
+    subdir = relative_subdir or ""
+    if subdir and not subdir.endswith("/"):
+        subdir += "/"
+    return f"{prefix}{subdir}"
 
 
 def auxiliary_object_key(auxiliary_files_key, object_name):
@@ -201,6 +212,20 @@ def auxiliary_object_key(auxiliary_files_key, object_name):
     """
     prefix = (auxiliary_files_key or "").strip("/")
     return f"{prefix}/{object_name}" if prefix else object_name
+
+
+def input_fetch_command(bucket, key, local_name, version_id=""):
+    """The shell step that downloads the input file into the task's working directory.
+
+    With a version it reads that exact version (`aws s3 cp` cannot take one), writing to the name
+    `aws s3 cp <object> .` would have chosen, the key's last segment, so the rpdx step that follows
+    reads the same file either way. Without one it is the plain copy of the current object. Every
+    value is shell-quoted.
+    """
+    if version_id:
+        return (f"aws s3api get-object --bucket {shlex.quote(bucket)} --key {shlex.quote(key)} "
+                f"--version-id {shlex.quote(version_id)} {shlex.quote(local_name)} > /dev/null")
+    return f"aws s3 cp {shlex.quote(f's3://{bucket}/{key}')} ."
 
 
 def construct_rapidPipeline_definition(event) -> dict:
@@ -240,18 +265,19 @@ def construct_rapidPipeline_definition(event) -> dict:
     # injection (e.g. a filename containing $(...), backticks, or ';').
     input_file = f"{input_s3_asset_file_filename}{input_s3_asset_extension}"
     output_s3_asset_file_filename = input_s3_asset_file_filename + output_s3_asset_extension
-    input_object = f"s3://{input_s3_asset_file_bucket}/{input_s3_asset_file_key}"
     output_object = (f"s3://{output_s3_asset_files_bucket}/"
                      f"{output_object_prefix(output_s3_asset_files_key, relative_subdir)}")
 
-    q_input_object = shlex.quote(input_object)
+    # The input is read at the version the run recorded at launch; "" reads the current object.
+    fetch_input = input_fetch_command(input_s3_asset_file_bucket, input_s3_asset_file_key,
+                                      input_file, event.get("inputVersionId") or "")
     q_input_file = shlex.quote(input_file)
     q_output_file = shlex.quote(output_s3_asset_file_filename)
     q_output_object = shlex.quote(output_object)
 
     # format standard RapidPipeline command string
-    standard_command_with_config = f"aws s3 cp {q_input_object} . && /rpdx/rpdx --read_config rp_config.json -i {q_input_file} -c -e {q_output_file} && aws s3 cp {q_output_file} {q_output_object}"
-    standard_command_no_config = f"aws s3 cp {q_input_object} . && /rpdx/rpdx -i {q_input_file} -c -e {q_output_file} && aws s3 cp {q_output_file} {q_output_object}"
+    standard_command_with_config = f"{fetch_input} && /rpdx/rpdx --read_config rp_config.json -i {q_input_file} -c -e {q_output_file} && aws s3 cp {q_output_file} {q_output_object}"
+    standard_command_no_config = f"{fetch_input} && /rpdx/rpdx -i {q_input_file} -c -e {q_output_file} && aws s3 cp {q_output_file} {q_output_object}"
 
     # Handle custom configurations using the input configuration read from S3 above.
     if config:

@@ -36,7 +36,7 @@ REGISTER_DETAIL_TYPE = "pipeline.execution.register"
 
 def abort_external_workflow(error, task_token):
     if (task_token != None and task_token != ""):
-        logger.error(f"Aborting external task: {task_token}")
+        logger.error("Aborting external task")
         sfn.send_task_failure(
             taskToken=task_token,
             error='Pipeline Failure: ' + error,
@@ -60,6 +60,7 @@ def register_sub_execution(orchestration_bus_name, orchestration_event_prefix,
         "subExecution": {
             "stateMachineArn": state_machine_arn or "",
             "executionArn": sub_execution_arn or "",
+            "label": "Coordinate transform processing",
         },
     }
     if STATE_MACHINE_LOG_GROUP_NAME or STATE_MACHINE_LOG_GROUP_ARN:
@@ -67,6 +68,8 @@ def register_sub_execution(orchestration_bus_name, orchestration_event_prefix,
             "logGroupArn": STATE_MACHINE_LOG_GROUP_ARN,
             "logGroupName": STATE_MACHINE_LOG_GROUP_NAME,
             "logStreamName": "",
+            "sourceType": "stateMachine",
+            "label": "Coordinate transform state machine",
         }]
     try:
         events_client.put_events(Entries=[{
@@ -86,7 +89,7 @@ def lambda_handler(event, context):
     Starts StepFunctions State Machine for coordinate transformation processing.
     """
 
-    logger.info(f"Event: {event}")
+    logger.info("Event", event=event)
 
     # Get the input metadata + input-configuration S3 locations
     input_metadata_s3_location = event.get('inputMetadataS3Location', '')
@@ -141,6 +144,17 @@ def lambda_handler(event, context):
         # Metadata + config S3 locations only; consumers read content from S3
         "inputMetadataS3Location": input_metadata_s3_location,
         "inputConfigurationS3Location": input_configuration_s3_location,
+        # Regions of the input and output asset buckets (empty = deployment Region); constructPipeline
+        # hands them to the container, which signs each bucket's requests for its Region.
+        "inputBucketRegion": event.get("inputBucketRegion", ""),
+        "outputBucketRegion": event.get("outputBucketRegion", ""),
+        # The S3 version of the input the run reads (empty reads the current object).
+        "inputVersionId": event.get("inputVersionId", ""),
+        # Where the input sits in its asset (manifest relativePath, assetRootS3Key, assetRootBucket);
+        # empty from an older Lambda or without a manifest.
+        "inputRelativePath": event.get("inputRelativePath", ""),
+        "inputAssetRootS3Key": event.get("inputAssetRootS3Key", ""),
+        "inputAssetRootBucket": event.get("inputAssetRootBucket", ""),
         "externalSfnTaskToken": external_sfn_task_token,
         # Carried through the state machine so executeBatchJob can register the Batch job itself as
         # abortable. Stopping this sub-state-machine does not stop the job — it is submitted from a

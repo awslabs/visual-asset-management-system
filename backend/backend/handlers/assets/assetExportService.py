@@ -7,7 +7,7 @@ import json
 import base64
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime
+from common.timestamps import utc_now
 from typing import Dict, List, Optional, Tuple, Any
 from boto3.dynamodb.conditions import Key
 from boto3.dynamodb.types import TypeDeserializer
@@ -17,15 +17,27 @@ from aws_lambda_powertools.utilities.typing import LambdaContext
 from aws_lambda_powertools.utilities.parser import parse, ValidationError
 from common.constants import STANDARD_JSON_RESPONSE
 from common.s3MetadataKeys import VAMS_PRIMARY_TYPE_METADATA_KEY
-from common.s3PathPatterns import PREVIEW_FILE_PATTERN, ALLOWED_PREVIEW_FILE_EXTENSIONS
+from common.s3PathPatterns import (
+    PREVIEW_FILE_PATTERN,
+    ALLOWED_PREVIEW_FILE_EXTENSIONS,
+    select_newest_preview_file,
+)
 from common.apiRoutes import API_ASSET_EXPORT
 from common.dynamoDbMetadataKeys import HIDDEN_FIELD_PREFIX
-from common.dynamodb import query_all_items
+from common.dynamodb import query_all_items, batch_get_items
+from common.assetLocations import contains, is_folder_location, normalize_base_prefix, relative_path_in
+from common.s3 import validateUnallowedFileExtensionAndContentType
 from common.validators import validate
+from common.s3 import region_routing_s3_client, bucket_region_fields, presigned_get_object_params
+from common.compliance.quarantineGuard import (
+    QuarantineBlockedResponse, check_quarantine_block, quarantine_refusal,
+)
 from handlers.authz import CasbinEnforcer
 from handlers.auth import request_to_claims
 from customLogging.logger import safeLogger
+from customLogging.auditLogging import audited_handler, log_action, log_file_download_bulk
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, commonHeaders, validation_error_message
+from models.common import VAMSAuthorizationDeniedResponse, VAMSAssetNotFoundResponse
 from models.assetExport import (
     AssetExportRequestModel,
     AssetExportResponseModel,
@@ -39,9 +51,6 @@ from models.assetExport import (
 # Configure AWS clients with retry configuration
 region = os.environ.get('AWS_REGION', 'us-east-1')
 
-# Set environment variable for S3 client configuration
-os.environ["AWS_S3_US_EAST_1_REGIONAL_ENDPOINT"] = "regional"
-
 # Standardized retry configuration for all AWS clients
 retry_config = Config(
     retries={
@@ -50,8 +59,7 @@ retry_config = Config(
     }
 )
 
-s3_config = Config(signature_version='s3v4', s3={'addressing_style': 'path'}, retries={'max_attempts': 5, 'mode': 'adaptive'})
-s3_client = boto3.client('s3', region_name=region, config=s3_config)
+s3_client = region_routing_s3_client()
 dynamodb = boto3.resource('dynamodb', config=retry_config)
 dynamodb_client = boto3.client('dynamodb', config=retry_config)
 lambda_client = boto3.client('lambda', config=retry_config)
@@ -96,10 +104,12 @@ buckets_table = dynamodb.Table(s3_asset_buckets_table_name)
 # carrying isBase64Encoded as literal text, so a compressed base64 body is not readable by a
 # client, and an inline body is additionally bounded by the 6 MB Lambda response limit.
 INLINE_RESPONSE_MAX_BYTES = 102400  # 100KB
-# Auxiliary-bucket prefix holding staged export payloads. The function's S3 put/get grant is
-# scoped to this prefix (ASSET_EXPORT_STAGING_PREFIX in
-# infra/lib/lambdaBuilder/assetFunctions.ts), so the two values move together.
-EXPORT_STAGING_PREFIX = "assetExports/"
+# Auxiliary-bucket prefix holding staged export payloads. The function's S3 put/get grant and the
+# bucket's lifecycle expiry for staged payloads are scoped to this prefix
+# (ASSET_EXPORT_STAGING_PREFIX in infra/config/config.ts), so the two values move together. The
+# bucket's preview and viewer data sits under {databaseId}/, and the dot is a character no database
+# ID can contain, so the expiry on this prefix never reaches a database's auxiliary data.
+EXPORT_STAGING_PREFIX = "vams.assetExports/"
 ALLOWED_PREVIEW_EXTENSIONS = ALLOWED_PREVIEW_FILE_EXTENSIONS
 # Concurrency cap for parallel per-asset export work. Bounds Lambda memory; not a data cap.
 MAX_PARALLEL_EXPORT_WORKERS = 10
@@ -141,16 +151,13 @@ def get_default_bucket_details(bucketId: str) -> Dict:
         if not bucket_name or not base_assets_prefix:
             raise VAMSGeneralErrorResponse("Database configuration invalid")
         
-        if not base_assets_prefix.endswith('/'):
-            base_assets_prefix += '/'
-
-        if base_assets_prefix.startswith('/'):
-            base_assets_prefix = base_assets_prefix[1:]
+        base_assets_prefix = normalize_base_prefix(base_assets_prefix)
 
         bucket_details = {
             'bucketId': bucket_id,
             'bucketName': bucket_name,
-            'baseAssetsPrefix': base_assets_prefix
+            'baseAssetsPrefix': base_assets_prefix,
+            **bucket_region_fields(bucket)
         }
         
         # Cache the result
@@ -165,24 +172,32 @@ def get_default_bucket_details(bucketId: str) -> Dict:
         raise VAMSGeneralErrorResponse("Error retrieving bucket configuration")
 
 def get_asset_with_permissions(databaseId: str, assetId: str, operation: str, claims_and_roles: Dict) -> Dict:
-    """Get asset and verify permissions for the specified operation"""
+    """Get asset and verify permissions for the specified operation.
+
+    Authorization is decided before existence, so a refused caller gets the same answer for a
+    missing asset as for an existing one; for a missing one the request's identifiers stand in.
+    """
     try:
         response = asset_table.get_item(Key={'databaseId': databaseId, 'assetId': assetId})
         asset = response.get('Item', {})
         
-        if not asset:
-            raise VAMSGeneralErrorResponse("Asset not found")
-        
-        asset["object__type"] = "asset"
-
         # Fail closed: with no authenticated identity no authorization can be
         # evaluated, so deny rather than return the asset.
         if len(claims_and_roles["tokens"]) == 0:
-            raise VAMSGeneralErrorResponse("Not Authorized to access asset")
+            raise VAMSAuthorizationDeniedResponse("Not Authorized to access asset")
+
+        if asset:
+            asset["object__type"] = "asset"
+            authorization_object = asset
+        else:
+            authorization_object = {'databaseId': databaseId, 'assetId': assetId, 'object__type': 'asset'}
 
         casbin_enforcer = CasbinEnforcer(claims_and_roles)
-        if not casbin_enforcer.enforce(asset, operation):
-            raise VAMSGeneralErrorResponse("Not Authorized to access asset")
+        if not casbin_enforcer.enforce(authorization_object, operation):
+            raise VAMSAuthorizationDeniedResponse("Not Authorized to access asset")
+
+        if not asset:
+            raise VAMSAssetNotFoundResponse("Asset not found")
 
         return asset
     except VAMSGeneralErrorResponse as e:
@@ -204,7 +219,7 @@ def create_pagination_token(last_index: int, asset_tree: List[Dict],
     token_data = {
         'lastAssetIndex': last_index,
         'assetTree': asset_tree,
-        'timestamp': datetime.utcnow().isoformat()
+        'timestamp': utc_now().isoformat()
     }
     if file_resume_after_key:
         token_data['fileResumeAfterKey'] = file_resume_after_key
@@ -401,47 +416,53 @@ def flatten_tree_to_list(tree_data: Dict, root_asset_id: str, root_database_id: 
 #######################
 
 def batch_get_assets(asset_identifiers: List[Dict]) -> Dict[str, Dict]:
-    """Batch get asset details for multiple assets"""
+    """Batch get asset details for multiple assets.
+
+    Keys the batch read leaves unresolved after its retry budget are read individually, so a
+    throttled batch degrades to slower reads rather than to an export missing those assets.
+    """
     asset_details = {}
-    
-    # Process in batches of 100 (DynamoDB batch_get_item limit)
-    batch_size = 100
-    for i in range(0, len(asset_identifiers), batch_size):
-        batch = asset_identifiers[i:i + batch_size]
-        
+
+    keys = [
+        {
+            'databaseId': item['databaseId'],
+            'assetId': item['assetId']
+        }
+        for item in asset_identifiers
+    ]
+
+    try:
+        rows, unresolved_keys = batch_get_items(dynamodb, asset_storage_table_name, keys)
+
+        for item in rows:
+            key = f"{item['databaseId']}:{item['assetId']}"
+            asset_details[key] = item
+
+        if unresolved_keys:
+            logger.warning(
+                f"{len(unresolved_keys)} asset keys unretrieved by batch get; reading them individually")
+            asset_details.update(_get_assets_individually(unresolved_keys))
+
+    except Exception as e:
+        logger.exception(f"Error in batch get assets: {e}")
+        # Fall back to individual gets
+        asset_details.update(_get_assets_individually(keys))
+
+    return asset_details
+
+
+def _get_assets_individually(keys: List[Dict]) -> Dict[str, Dict]:
+    """One get_item per key, keyed by ``databaseId:assetId``; a failed read is logged and skipped."""
+    asset_details = {}
+    for key in keys:
         try:
-            request_items = {
-                asset_storage_table_name: {
-                    'Keys': [
-                        {
-                            'databaseId': item['databaseId'],
-                            'assetId': item['assetId']
-                        }
-                        for item in batch
-                    ]
-                }
-            }
-            
-            response = dynamodb.batch_get_item(RequestItems=request_items)
-            
-            for item in response.get('Responses', {}).get(asset_storage_table_name, []):
-                key = f"{item['databaseId']}:{item['assetId']}"
-                asset_details[key] = item
-                
-        except Exception as e:
-            logger.exception(f"Error in batch get assets: {e}")
-            # Fall back to individual gets for this batch
-            for item in batch:
-                try:
-                    response = asset_table.get_item(
-                        Key={'databaseId': item['databaseId'], 'assetId': item['assetId']}
-                    )
-                    if 'Item' in response:
-                        key = f"{item['databaseId']}:{item['assetId']}"
-                        asset_details[key] = response['Item']
-                except Exception as inner_e:
-                    logger.warning(f"Error getting asset {item['assetId']}: {inner_e}")
-    
+            response = asset_table.get_item(
+                Key={'databaseId': key['databaseId'], 'assetId': key['assetId']}
+            )
+            if 'Item' in response:
+                asset_details[f"{key['databaseId']}:{key['assetId']}"] = response['Item']
+        except Exception as inner_e:
+            logger.warning(f"Error getting asset {key['assetId']}: {inner_e}")
     return asset_details
 
 # How many metadata keys one aggregated log line names. Rule 9: a metadata key is an identifier,
@@ -761,6 +782,45 @@ def get_asset_version_info(databaseId: str, assetId: str, versionId: str) -> Opt
         logger.warning(f"Error getting version info for {databaseId}:{assetId} version {versionId}: {e}")
         return None
 
+def version_entry_key(file_key) -> str:
+    """The key a version entry is compared and deduplicated by: its path with exactly one leading '/'
+    removed, the key's part after the asset's location. The same rule as assetVersions.version_entry_key:
+    'x' and the legacy '/x' name one file, '//x' names the key with an empty segment after the location."""
+    file_key = str(file_key or '')
+    return file_key[1:] if file_key.startswith('/') else file_key
+
+
+def stored_version_entry_key(file_key) -> str:
+    """The form a version entry is stored and handed out in ('x', or '//x' for a key whose first segment
+    after the location is empty), as assetVersions.stored_version_entry_key."""
+    key = version_entry_key(file_key)
+    return '/' + key if key.startswith('/') else key
+
+
+def names_no_file(file_key) -> bool:
+    """Whether a version entry's key is made only of '/' (or is empty): the asset root, not a file."""
+    return not str(file_key or '').strip('/')
+
+
+def collapse_version_entries(items: List[Dict]) -> List[Dict]:
+    """The rows of an asset version's files, one per file, keyed by version_entry_key.
+
+    A version a file list created before #1795 can name one file both as '/a.txt' and 'a.txt' (D1),
+    and can hold a '/' row that names no file. The row stored in the current form
+    (stored_version_entry_key) wins, the first one read otherwise, and a row that names no file is
+    left out. '//a.txt' is another file and stays its own entry.
+    """
+    chosen: Dict[str, Dict] = {}
+    for item in items:
+        stored_key = str(item.get('fileKey') or '')
+        if names_no_file(stored_key):
+            continue
+        relative_key = version_entry_key(stored_key)
+        if relative_key not in chosen or stored_key == stored_version_entry_key(stored_key):
+            chosen[relative_key] = item
+    return list(chosen.values())
+
+
 def get_asset_file_versions(databaseId: str, assetId: str, assetVersionId: str) -> Optional[Dict]:
     """Get file versions for a specific asset version using the table PK (databaseId:assetId:assetVersionId is now the table PK)
 
@@ -786,10 +846,12 @@ def get_asset_file_versions(databaseId: str, assetId: str, assetVersionId: str) 
         if not items:
             return None
 
+        # The key is handed out in the form new entries are stored in (stored_version_entry_key), once
+        # per file; an entry stored before #1795 can carry a leading slash ('/x' for 'x').
         files = []
-        for item in items:
+        for item in collapse_version_entries(items):
             file_info = {
-                'relativeKey': item.get('fileKey'),
+                'relativeKey': stored_version_entry_key(item.get('fileKey')),
                 'versionId': item.get('versionId'),
                 'size': item.get('size'),
                 'lastModified': item.get('lastModified'),
@@ -801,7 +863,7 @@ def get_asset_file_versions(databaseId: str, assetId: str, assetVersionId: str) 
             'assetId': assetId,
             'assetVersionId': assetVersionId,
             'files': files,
-            'createdAt': items[0].get('createdAt') if items else datetime.utcnow().isoformat()
+            'createdAt': items[0].get('createdAt') if items else utc_now().isoformat()
         }
         
     except Exception as e:
@@ -838,8 +900,10 @@ def list_s3_files(bucket: str, prefix: str, max_objects: Optional[int] = None,
     files = []
 
     try:
-        if not prefix.endswith('/'):
-            prefix = prefix + '/'
+        # The listing prefix is the location key itself; a single-file location also matches keys
+        # that only share its characters, so each listed key is kept only when the location holds it
+        location = prefix
+        single_file = not is_folder_location(location)
 
         list_kwargs = {'Bucket': bucket, 'Prefix': prefix, 'MaxKeys': S3_LISTING_PAGE_SIZE}
         if start_after_key:
@@ -865,6 +929,9 @@ def list_s3_files(bucket: str, prefix: str, max_objects: Optional[int] = None,
                 if start_after_key and key <= start_after_key:
                     continue
 
+                if single_file and not contains(location, key):
+                    continue
+
                 is_folder = key.endswith('/')
 
                 # Dropped before the row is built, so it is neither returned nor counted against
@@ -873,10 +940,12 @@ def list_s3_files(bucket: str, prefix: str, max_objects: Optional[int] = None,
                     continue
 
                 relative_path = key
-                if relative_path.startswith(prefix):
-                    relative_path = relative_path[len(prefix):]
-                    if not relative_path.startswith('/'):
-                        relative_path = '/' + relative_path
+                if single_file:
+                    relative_path = relative_path_in(location, key)
+                elif relative_path.startswith(prefix):
+                    # One '/' added after the folder, so a key with an empty segment right after it is
+                    # '//x', the path that names it (#1977)
+                    relative_path = relative_path_in(location, relative_path) or '/' + relative_path[len(prefix):]
 
                 item = {
                     'fileName': os.path.basename(key),
@@ -920,8 +989,9 @@ def enrich_files_with_primary_type(bucket: str, files: List[Dict]) -> None:
     """Fill in each listed file's primaryType from its S3 object metadata
 
     primaryType is stored in the object's user metadata, which no listing returns, so it takes
-    one HeadObject per file -- the only per-file S3 call the export makes. The calls run through
-    a bounded pool. Folder markers carry no primary type and are skipped.
+    one HeadObject per file -- one of the two per-file S3 calls the export makes, the other being
+    the blocklist head a file about to be signed pays. The calls run through a bounded pool.
+    Folder markers carry no primary type and are skipped.
     """
     targets = [file for file in files if not file['isFolder']]
     if not targets:
@@ -941,6 +1011,71 @@ def enrich_files_with_primary_type(bucket: str, files: List[Dict]) -> None:
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         list(executor.map(_read_primary_type, targets))
 
+def file_type_allowed_for_download(bucket: str, key: str, version_id: str,
+                                   database_id: str, asset_id: str) -> bool:
+    """Whether a file about to receive an export download URL passes the executable blocklist.
+
+    The check `downloadAsset.py` makes before it signs: one HeadObject on the version
+    `generate_presigned_url` pins (an unversioned bucket lists 'null', which is not a VersionId),
+    then `validateUnallowedFileExtensionAndContentType` on the key and the reported ContentType.
+    False withholds the URL -- for a blocklisted file, and for a file whose head failed, so a
+    type that cannot be verified is never read as a pass. Both are logged with identifiers and
+    the file's extension only, never the key or file name. A failed head withholds this file
+    alone, whatever raised: the pass over the asset continues, the way the primaryType read's does.
+    """
+    params = {
+        'Bucket': bucket,
+        'Key': key
+    }
+
+    if version_id and version_id != 'null':
+        params['VersionId'] = version_id
+
+    try:
+        head = s3_client.head_object(**params)
+    except Exception as e:
+        # An S3 error is named by its code, anything else -- a botocore timeout or connection
+        # error that outlived the retries -- by its class. Neither carries the key; the message
+        # of a transport error names the request URL, which does.
+        reason = (e.response.get('Error', {}).get('Code', 'ClientError')
+                  if isinstance(e, ClientError) else type(e).__name__)
+        logger.warning(
+            f"Export did not sign a file of asset {asset_id} in database {database_id}: "
+            f"HeadObject failed with {reason}")
+        return False
+
+    if validateUnallowedFileExtensionAndContentType(key, head.get('ContentType', '')):
+        return True
+
+    logger.warning(
+        f"Export withheld download URL for blocklisted file type: asset {asset_id} in database "
+        f"{database_id}, extension '{os.path.splitext(key)[1].lower()}'")
+    return False
+
+def mark_files_allowed_for_download(bucket: str, files: List[Dict],
+                                    database_id: str, asset_id: str) -> None:
+    """Set each live file's downloadAllowed from the executable blocklist, through a bounded pool.
+
+    The HeadObject behind `file_type_allowed_for_download` is paid once per file the signing
+    loop will consider -- a non-folder, non-archived file -- and the calls run through the same
+    pool as the primaryType read, the way `downloadAsset.py` fans the identical head out for a
+    bulk download: an asset holds thousands of files and serial round trips exceed the API
+    Gateway integration timeout. A file the pass does not visit carries no flag, which the loop
+    reads as not allowed, so a file is signed only when its own head and check passed.
+    """
+    targets = [file for file in files
+               if not file['isFolder'] and not file.get('isArchived', False)]
+    if not targets:
+        return
+
+    def _mark(file_item):
+        file_item['downloadAllowed'] = file_type_allowed_for_download(
+            bucket, file_item['key'], file_item['versionId'], database_id, asset_id)
+
+    max_workers = min(MAX_PARALLEL_FILE_WORKERS, len(targets))
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        list(executor.map(_mark, targets))
+
 def generate_presigned_url(bucket: str, key: str, version_id: str) -> Optional[str]:
     """Generate presigned URL for file download"""
     try:
@@ -951,10 +1086,12 @@ def generate_presigned_url(bucket: str, key: str, version_id: str) -> Optional[s
         
         if version_id and version_id != 'null':
             params['VersionId'] = version_id
-            
+
+        # A download URL saves the file under its own name (an attachment disposition); SVG keys
+        # also get the image/svg+xml type (common.s3)
         url = s3_client.generate_presigned_url(
             'get_object',
-            Params=params,
+            Params=presigned_get_object_params(params, attachment=True),
             ExpiresIn=int(presigned_url_timeout)
         )
         
@@ -1011,29 +1148,6 @@ def is_allowed_preview_extension(file_path: str) -> bool:
         extension = '.' + file_path.split(PREVIEW_FILE_PATTERN)[1]
         return extension.lower() in ALLOWED_PREVIEW_EXTENSIONS
     return False
-
-def get_top_preview_file(preview_files: List[str], filter_extensions: bool = True) -> Optional[str]:
-    """Get the top preview file from a list of preview files
-    
-    Args:
-        preview_files: List of preview file keys
-        filter_extensions: Whether to filter by allowed extensions
-        
-    Returns:
-        The top preview file key or None if no valid preview files
-    """
-    if not preview_files:
-        return None
-    
-    if filter_extensions:
-        # Filter by allowed extensions
-        allowed_files = [f for f in preview_files if is_allowed_preview_extension(f)]
-        if allowed_files:
-            return allowed_files[0]  # Return the first allowed file
-        return None
-    else:
-        # Return the first file without filtering
-        return preview_files[0]
 
 def spends_file_budget(file: Dict, include_folders: bool = False) -> bool:
     """Whether a listed row costs the caller one unit of `maxFiles`.
@@ -1148,6 +1262,7 @@ def process_asset_batch(
     asset_identifiers: List[Dict],
     request_model: AssetExportRequestModel,
     claims_and_roles: Dict,
+    event: Dict,
     file_budget: Optional[int] = None,
     start_after_key: Optional[str] = None
 ) -> Tuple[List[Dict], Dict]:
@@ -1158,10 +1273,17 @@ def process_asset_batch(
     holding more files than the budget is exported across successive pages: its entry reports
     files_truncated, and the returned page state names the key its listing resumes after.
 
+    Presigned download URLs are issued only for a distributable asset's files, only for a file
+    whose extension and content type pass the executable blocklist, and every URL issued is
+    written to the file download audit log -- the controls the dedicated download routes apply.
+    A non-distributable asset is still exported, with its files carrying no URL and its entry
+    reporting isdistributable false; a blocklisted file stays in the listing with no URL.
+
     Args:
         asset_identifiers: The assets to process, in tree order
         request_model: The parsed export request
         claims_and_roles: The caller's claims
+        event: The API Gateway event, which the download audit entries attribute to the caller
         file_budget: Maximum files this page may export across the whole batch. None exports
             every file of every asset in the batch.
 
@@ -1215,6 +1337,12 @@ def process_asset_batch(
         asset["object__type"] = "asset"
         # Default deny: only authorize if enforcer exists AND grants access
         if casbin_enforcer and casbin_enforcer.enforce(asset, "GET"):
+            # Single choke point for the quarantine block: every asset whose files are about to
+            # be signed passes here once, after its Tier-2 check. A quarantined asset without a
+            # granted exception fails the whole export before any presigned GET URL is minted.
+            # An export that mints no file URLs delivers no file bytes and is not blocked.
+            if request_model.generatePresignedUrls:
+                check_quarantine_block(asset_info['databaseId'], asset_info['assetId'])
             authorized_assets[position] = (asset_info, asset)
         else:
             logger.warning(f"Permission denied for asset {asset_info['assetId']}")
@@ -1355,6 +1483,12 @@ def process_asset_batch(
 
             asset_location_key = asset.get('assetLocation', {}).get('Key', '')
 
+            # Download URLs are issued only for a distributable asset, the same check the
+            # dedicated download routes make before signing anything.
+            distributable = bool(asset.get('isDistributable', False))
+            sign_files = request_model.generatePresignedUrls and distributable
+            signed_files = []
+
             # Filter on what the listing carries, read the survivors' primaryType, then apply
             # the one filter that selects on it. primaryType lives only in the object's own
             # metadata, so a file another filter drops costs no read.
@@ -1382,13 +1516,26 @@ def process_asset_batch(
                 else:
                     base_files_list.append(file)
 
-            # Create lookup for preview files by base file key
+            # Preview candidates by base file key: (key, lastModified, isArchived), so the export
+            # attaches the same preview as the file listings (select_newest_preview_file).
             preview_lookup = {}
             for preview_file in preview_files_list:
                 base_key = get_base_file_for_preview(preview_file['key'])
-                if base_key not in preview_lookup:
-                    preview_lookup[base_key] = []
-                preview_lookup[base_key].append(preview_file['key'])
+                preview_lookup.setdefault(base_key, []).append((
+                    preview_file['key'],
+                    preview_file.get('dateCreatedCurrentVersion'),
+                    preview_file.get('isArchived', False),
+                ))
+
+            # The executable blocklist check the download and stream routes make before they
+            # hand out content, run on the version about to be signed for every file the loop
+            # below would sign. One pooled pass per asset, so the loop itself stays free of S3
+            # calls; nothing is read when no file would be signed. A blocklisted file, or one
+            # whose type cannot be verified, stays in the listing with no URL and no download
+            # audit entry.
+            if sign_files:
+                mark_files_allowed_for_download(
+                    bucket_name, base_files_list, asset['databaseId'], asset['assetId'])
 
             # One asset-wide read each for metadata and attributes, keyed by file path, so the
             # per-file blocks below are in-memory lookups rather than two queries per file. None
@@ -1454,25 +1601,30 @@ def process_asset_batch(
                                     'value': None if value is None else str(value)
                                 }
 
-                # Generate presigned URL if requested (skip for archived files)
+                # Generate presigned URL if requested (skip for non-distributable assets, folders and archived files)
                 presigned_url = None
                 presigned_expires = None
-                if request_model.generatePresignedUrls and not file['isFolder'] and not file.get('isArchived', False):
-                    presigned_url = generate_presigned_url(
-                        bucket_name,
-                        file['key'],
-                        file['versionId']
-                    )
+                if sign_files and not file['isFolder'] and not file.get('isArchived', False):
+                    # downloadAllowed is the pre-pass verdict for this file; a file it did not
+                    # visit, or that it withheld, carries no truthy flag and is not signed.
+                    if file.get('downloadAllowed', False):
+                        presigned_url = generate_presigned_url(
+                            bucket_name,
+                            file['key'],
+                            file['versionId']
+                        )
                     if presigned_url:
                         presigned_expires = int(presigned_url_timeout)
+                        signed_files.append({"filePath": file['key'], "versionId": file['versionId']})
 
                 # Find preview file for this base file
                 preview_file_path = ''
                 if not file['isFolder']:
                     base_file_key = file['key']
-                    preview_files_for_base = preview_lookup.get(base_file_key, [])
-                    top_preview = get_top_preview_file(preview_files_for_base, filter_extensions=True)
-                    if top_preview:
+                    top_preview = select_newest_preview_file(preview_lookup.get(base_file_key, []))
+                    if top_preview and not is_folder_location(asset_location_key):
+                        preview_file_path = relative_path_in(asset_location_key, top_preview) or ''
+                    elif top_preview:
                         if top_preview.startswith(asset_location_key):
                             preview_relative = top_preview[len(asset_location_key):]
                             if not preview_relative.startswith('/'):
@@ -1499,6 +1651,28 @@ def process_asset_batch(
                 }
                 export_files.append(export_file)
 
+            # The refusal is recorded once per asset so the attempt has a server-side trace, the
+            # way the dedicated download route's refusal does. Identifiers and a count only: the
+            # line carries no file key and no payload value.
+            if request_model.generatePresignedUrls and not distributable:
+                withheld_count = sum(
+                    1 for file in base_files_list
+                    if not file['isFolder'] and not file.get('isArchived', False))
+                logger.info(
+                    f"Presigned URLs withheld for non-distributable asset {asset['assetId']} "
+                    f"in database {asset['databaseId']}: {withheld_count} file(s) not signed")
+
+            # AUDIT LOG: File download - one entry per file that received a download URL, in a
+            # single batched CloudWatch write per asset.
+            if signed_files:
+                log_file_download_bulk(
+                    event,
+                    asset['databaseId'],
+                    asset['assetId'],
+                    signed_files,
+                    {"downloadType": "export"}
+                )
+
             # Build export asset model
             return {
                 'is_root_lookup_asset': asset_info.get('isRoot', False),
@@ -1511,7 +1685,7 @@ def process_asset_batch(
                 'bucketprefix': bucket_prefix,
                 'assettype': asset.get('assetType', 'none'),
                 'description': asset.get('description', ''),
-                'isdistributable': asset.get('isDistributable', False),
+                'isdistributable': distributable,
                 'tags': asset.get('tags', []),
                 'asset_version_id': current_version_id,
                 'asset_version_createdate': version_info.get('dateCreated', '') if version_info else '',
@@ -1584,6 +1758,7 @@ def export_assets(
             asset_tree,
             request_model,
             claims_and_roles,
+            event,
             file_budget=request_model.maxFiles,
             start_after_key=resume_after_key
         )
@@ -1686,6 +1861,7 @@ def export_assets(
         batch_asset_ids,
         request_model,
         claims_and_roles,
+        event,
         file_budget=request_model.maxFiles,
         start_after_key=resume_after_key
     )
@@ -1725,6 +1901,12 @@ def export_assets(
 #######################
 # Request Handlers
 #######################
+
+
+def _exported_files(asset) -> List:
+    files = asset.get('files') if isinstance(asset, dict) else getattr(asset, 'files', None)
+    return files if isinstance(files, list) else []
+
 
 def handle_post_export(event, context) -> APIGatewayProxyResponseV2:
     """Handle POST /export requests"""
@@ -1791,6 +1973,12 @@ def handle_post_export(event, context) -> APIGatewayProxyResponseV2:
             event
         )
         
+        exported = response_data.get('assets') or []
+        log_action(event, "assetExport", database_id=path_params['databaseId'], asset_id=path_params['assetId'],
+                   item_count=len(exported),
+                   file_count=sum(len(_exported_files(asset)) for asset in exported),
+                   request_parameters=request_model.dict(exclude_none=True))
+
         # Deliver inline, or redirect to a presigned URL when the payload is too large
         return build_export_response(
             response_data,
@@ -1801,6 +1989,13 @@ def handle_post_export(event, context) -> APIGatewayProxyResponseV2:
     except ValidationError as v:
         logger.exception(f"Validation error: {v}")
         return validation_error(body={'message': validation_error_message(v)}, event=event)
+    except VAMSAuthorizationDeniedResponse:
+        return authorization_error(event=event)
+    except VAMSAssetNotFoundResponse:
+        return general_error(status_code=404, body={'message': 'Asset not found'}, event=event)
+    except QuarantineBlockedResponse as refusal:
+        # An expected refusal: one INFO line, no traceback (D174).
+        return quarantine_refusal(refusal, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -1812,6 +2007,8 @@ def handle_post_export(event, context) -> APIGatewayProxyResponseV2:
 # Lambda Handler
 #######################
 
+
+@audited_handler
 def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     """Lambda handler for asset export operations"""
     global claims_and_roles, bucket_cache
@@ -1844,6 +2041,9 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     except ValidationError as v:
         logger.exception(f"Validation error: {v}")
         return validation_error(body={'message': validation_error_message(v)}, event=event)
+    except QuarantineBlockedResponse as refusal:
+        # An expected refusal: one INFO line, no traceback (D174).
+        return quarantine_refusal(refusal, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)

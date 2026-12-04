@@ -8,6 +8,7 @@ import datetime
 import uuid
 from customLogging.logger import safeLogger
 import manifestHelper
+import lasHeader
 from botocore.config import Config
 
 # Adaptive retry with client-side rate limiting, per backendPipelines/CLAUDE.md. A pipeline lambda
@@ -35,11 +36,64 @@ ALLOWED_INPUT_FILEEXTENSIONS = os.environ["ALLOWED_INPUT_FILEEXTENSIONS"]
 ORCHESTRATION_BUS_NAME = os.environ.get("ORCHESTRATION_BUS_NAME", "")
 STATE_MACHINE_LOG_GROUP_NAME = os.environ.get("STATE_MACHINE_LOG_GROUP_NAME", "")
 STATE_MACHINE_LOG_GROUP_ARN = os.environ.get("STATE_MACHINE_LOG_GROUP_ARN", "")
+# Each converter job definition writes its container output to its own VAMS-owned vended log group
+# (`/aws/vendedlogs/Pipelines/PcPotreeViewer{PDAL,Potree}<hash>`); a container log source is
+# registered only when that job's group and job definition name are both configured.
+PDAL_JOB_LOG_GROUP_NAME = os.environ.get("PDAL_JOB_LOG_GROUP_NAME", "")
+PDAL_JOB_LOG_GROUP_ARN = os.environ.get("PDAL_JOB_LOG_GROUP_ARN", "")
+PDAL_JOB_DEFINITION_NAME = os.environ.get("PDAL_JOB_DEFINITION_NAME", "")
+POTREE_JOB_LOG_GROUP_NAME = os.environ.get("POTREE_JOB_LOG_GROUP_NAME", "")
+POTREE_JOB_LOG_GROUP_ARN = os.environ.get("POTREE_JOB_LOG_GROUP_ARN", "")
+POTREE_JOB_DEFINITION_NAME = os.environ.get("POTREE_JOB_DEFINITION_NAME", "")
+# The two Batch states of this pipeline's state machine (their CDK construct ids).
+PDAL_BATCH_STATE_NAME = "PdalConverterBatchJob"
+POTREE_BATCH_STATE_NAME = "PotreeConverterBatchJob"
 REGISTER_DETAIL_TYPE = "pipeline.execution.register"
+
+# The LAS header read is one or two small ranged GETs whose failure only keeps the direct path, so it
+# gets short timeouts and few attempts rather than the adaptive retries above: an unreachable
+# endpoint must not hold the launch for minutes. The regional us-east-1 endpoint is used for the same
+# reason the container uses it (an interface endpoint's private DNS covers it).
+_header_read_config = Config(connect_timeout=5, read_timeout=10,
+                             retries={'max_attempts': 2, 'mode': 'standard'},
+                             s3={'us_east_1_regional_endpoint': 'regional'})
+_s3_clients_by_region = {}
+
+# State-machine input field naming the LAS/LAZ input's point data record format, read from its header
+# here; constructPipeline sends a format PotreeConverter cannot read through the PDAL stage. Absent
+# (an E57/PLY input, an unreadable header, or an execution started before the field) keeps the route
+# chosen by extension.
+INPUT_LAS_POINT_FORMAT_KEY = "inputLasPointFormat"
+# True when an Extra Bytes descriptor's name or description has no NUL, which PotreeConverter reads
+# past (#783); constructPipeline sends such a file through PDAL. Absent keeps the route as above.
+INPUT_LAS_UNTERMINATED_EXTRA_BYTES_KEY = "inputLasUnterminatedExtraBytes"
+
+
+def s3_client_for_region(region):
+    """An S3 client for ``region`` (empty is the deployment Region), created once per Region."""
+    region = region or os.environ["AWS_REGION"]
+    client = _s3_clients_by_region.get(region)
+    if client is None:
+        client = boto3.client('s3', region_name=region, config=_header_read_config)
+        _s3_clients_by_region[region] = client
+    return client
+
+
+def input_las_routing_facts(input_s3_uri, bucket_region="", version_id=""):
+    """The routing facts of a .las/.laz input from its header (lasHeader.read_routing_facts:
+    ``pointFormat``, ``unterminatedExtraBytes``); empty for another file type or when the header
+    cannot be read."""
+    if os.path.splitext(input_s3_uri)[1].lower() not in lasHeader.LAS_INPUT_EXTENSIONS:
+        return {}
+    if not input_s3_uri.startswith("s3://") or "/" not in input_s3_uri[len("s3://"):]:
+        return {}
+    bucket_name, object_key = input_s3_uri[len("s3://"):].split("/", 1)
+    return lasHeader.read_routing_facts(
+        s3_client_for_region(bucket_region), bucket_name, object_key, version_id)
 
 def abort_external_workflow(error, task_token):
     if (task_token != None and task_token != ""):
-        logger.error(f"Aborting external task: {task_token}")
+        logger.error("Aborting external task")
         sfn.send_task_failure(
             taskToken=task_token,
             error='Pipeline Failure: ' + error,
@@ -47,9 +101,26 @@ def abort_external_workflow(error, task_token):
         )
 
 
+def batch_container_log_entry(log_group_name, log_group_arn, job_definition_name, state_name):
+    """The log source for one Batch state's container: that job's vended group, streamed under
+    `<jobDefinitionName>/default/` (the job definition's awslogs stream prefix is its own name).
+    None when the group or the job definition is not configured."""
+    if not (log_group_name or log_group_arn) or not job_definition_name:
+        return None
+    return {
+        "logGroupArn": log_group_arn,
+        "logGroupName": log_group_name,
+        "logStreamName": "",
+        "logStreamPrefix": f"{job_definition_name}/default/",
+        "stageName": state_name,
+        "sourceType": "batch",
+        "label": f"{state_name} container",
+    }
+
+
 def register_sub_execution(orchestration_bus_name, orchestration_event_prefix,
                            sub_execution_arn, state_machine_arn):
-    """Best-effort: register this sub-SFN execution with the orchestration bus; failures are swallowed."""
+    """Best-effort: register this sub-SFN execution + its log sources with the orchestration bus; failures are swallowed."""
     if not orchestration_bus_name or not orchestration_event_prefix:
         logger.info("Orchestration bus/prefix not configured; skipping sub-process registration")
         return
@@ -63,14 +134,29 @@ def register_sub_execution(orchestration_bus_name, orchestration_event_prefix,
         "subExecution": {
             "stateMachineArn": state_machine_arn or "",
             "executionArn": sub_execution_arn or "",
+            "label": "Potree viewer processing",
         },
     }
+    logs = []
     if STATE_MACHINE_LOG_GROUP_NAME or STATE_MACHINE_LOG_GROUP_ARN:
-        detail["logs"] = [{
+        logs.append({
             "logGroupArn": STATE_MACHINE_LOG_GROUP_ARN,
             "logGroupName": STATE_MACHINE_LOG_GROUP_NAME,
             "logStreamName": "",
-        }]
+            "sourceType": "stateMachine",
+            "label": "Potree viewer state machine",
+        })
+    for log_group_name, log_group_arn, job_definition_name, state_name in (
+            (PDAL_JOB_LOG_GROUP_NAME, PDAL_JOB_LOG_GROUP_ARN,
+             PDAL_JOB_DEFINITION_NAME, PDAL_BATCH_STATE_NAME),
+            (POTREE_JOB_LOG_GROUP_NAME, POTREE_JOB_LOG_GROUP_ARN,
+             POTREE_JOB_DEFINITION_NAME, POTREE_BATCH_STATE_NAME)):
+        container_log = batch_container_log_entry(
+            log_group_name, log_group_arn, job_definition_name, state_name)
+        if container_log:
+            logs.append(container_log)
+    if logs:
+        detail["logs"] = logs
     try:
         events_client.put_events(Entries=[{
             "EventBusName": orchestration_bus_name,
@@ -88,7 +174,7 @@ def lambda_handler(event, context):
     Starts StepFunctions State Machine for processing 
     """
 
-    logger.info(f"Event: {event}")
+    logger.info("Event", event=event)
     logger.info(f"Context: {context}")
 
     responses = []
@@ -154,8 +240,30 @@ def lambda_handler(event, context):
         "inputOutputS3AssetAuxiliaryFilesPath": inputOutput_s3_assetAuxiliary_files_uri,
         "inputMetadataS3Location": input_metadata_s3_location,
         "inputConfigurationS3Location": input_configuration_s3_location,
+        # Regions of the input and output asset buckets (empty = deployment Region); constructPipeline
+        # hands them to the container, which signs each bucket's requests for its Region.
+        "inputBucketRegion": event.get("inputBucketRegion", ""),
+        "outputBucketRegion": event.get("outputBucketRegion", ""),
+        # The S3 version of the input the run reads (empty reads the current object).
+        "inputVersionId": event.get("inputVersionId", ""),
         "externalSfnTaskToken": external_sfn_task_token
     }
+
+    # A LAS/LAZ input's point data record format, from its header. Added only when it was read, so an
+    # input whose header cannot be read starts exactly as it did before the field existed.
+    # The same holds for the Extra Bytes check (#783): the flag is added only when it was established.
+    try:
+        facts = input_las_routing_facts(
+            input_s3_asset_files_uri, event.get("inputBucketRegion", ""), event.get("inputVersionId", ""))
+    except Exception as e:  # nosec B110 - advisory read; the run keeps the route chosen by extension
+        logger.warning(f"LAS header read skipped: {e}")
+        facts = {}
+    if facts.get("pointFormat") is not None:
+        logger.info(f"Input LAS point data record format: {facts['pointFormat']}")
+        sfn_input[INPUT_LAS_POINT_FORMAT_KEY] = facts["pointFormat"]
+    if facts.get("unterminatedExtraBytes") is True:
+        logger.info("Input LAS Extra Bytes descriptor has an unterminated name or description")
+        sfn_input[INPUT_LAS_UNTERMINATED_EXTRA_BYTES_KEY] = True
 
     try:
         # Start the Step Functions state machine with the bucket key and name

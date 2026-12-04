@@ -14,8 +14,9 @@
  * `secretsmanager:GetSecretValue` + `kms:Decrypt` the secret itself requires. The same
  * plaintext also lands in the CDK assets bucket, where content-addressed assets are never
  * garbage collected, so a rotated token stays readable there. An operator who needs the
- * credential to be reachable ONLY through Secrets Manager should create the secret out of
- * band and reference it, rather than passing a value through synth.
+ * credential to be reachable ONLY through Secrets Manager creates the secret out of
+ * band and sets `huggingFaceTokenSecretArn` (see huggingFaceTokenSecret.ts), which skips this
+ * custom resource, rather than passing a value through synth.
  *
  * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
  * SPDX-License-Identifier: Apache-2.0

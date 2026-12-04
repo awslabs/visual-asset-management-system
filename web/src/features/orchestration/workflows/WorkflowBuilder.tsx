@@ -3,8 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useReducer, useEffect, useCallback, useState, Suspense } from "react";
-import { useNavigate } from "react-router-dom";
+import React, { useReducer, useEffect, useCallback, useRef, useState, Suspense } from "react";
+import { useNavigate, useLocation } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import {
     useAllPipelines,
     useWorkflow,
@@ -19,10 +20,21 @@ import TriggersEditor from "./TriggersEditor";
 import Breadcrumb from "../components/Breadcrumb";
 import Stepper from "../components/Stepper";
 import { btnPrimary, btnSecondary } from "../components/controlStyles";
+import { BusyButton } from "../components/BusyControls";
+import { DisabledReasonButton, DisabledReasonTooltip } from "../components/DisabledReason";
+import { routeDisabledReason } from "../permissions/routeDisabledReason";
+import { useFocusHandOff } from "../components/useFocusHandOff";
 import { validateWorkflow, allPipelineRefsSelected } from "./workflowValidation";
+import TriggerDraftsEditor from "./TriggerDraftsEditor";
+import { TRIGGER_ROUTE, withCurrentPipelineTemplates } from "./triggerDraft";
+import type { PendingTrigger } from "./triggerDraft";
+import { setTrigger } from "../api/workflows";
+import { invalidateTriggerQueries, seedWorkflowCache } from "../api/triggerCache";
+import { useAllowedRoutes } from "../permissions/useAllowedRoutes";
 import type {
     Workflow,
     WorkflowCreateRequest,
+    WorkflowTrigger,
     SpecifiedPipelineRef,
     InputFileArity,
     ConcurrencyRestriction,
@@ -37,6 +49,13 @@ interface WorkflowBuilderProps {
     mode: "create" | "edit";
     databaseId: string;
     workflowId?: string;
+}
+
+/** What the create flow hands the edit route once the workflow exists. */
+interface BuilderHopState {
+    step?: string;
+    pendingTriggers?: PendingTrigger[];
+    backendWarnings?: string[];
 }
 
 interface WorkflowFormState {
@@ -57,6 +76,8 @@ interface WorkflowFormState {
     allowWorkflowTriggerChaining: boolean;
     defaultOutputPathPrefix: string;
     specifiedPipelines: SpecifiedPipelineRef[];
+    /** Triggers drafted before the workflow exists; written after the create POST. */
+    triggerDrafts: WorkflowTrigger[];
     templatesByPipeline: Record<string, Template[]>;
     validationErrors: string[];
     validationWarnings: string[];
@@ -73,6 +94,7 @@ type WorkflowFormAction =
     | { type: "SET_FIELD"; field: keyof WorkflowFormState; value: any; authored?: boolean }
     | { type: "LOAD_WORKFLOW"; workflow: Workflow }
     | { type: "SET_TEMPLATES"; key: string; templates: Template[] }
+    | { type: "SET_TRIGGER_DRAFTS"; drafts: WorkflowTrigger[] }
     | { type: "SET_VALIDATION"; errors: string[]; warnings: string[] }
     | { type: "SET_SAVING"; saving: boolean }
     | { type: "SET_SAVE_ERROR"; error: string | null }
@@ -97,6 +119,7 @@ const initialState: WorkflowFormState = {
     allowWorkflowTriggerChaining: false,
     defaultOutputPathPrefix: "",
     specifiedPipelines: [],
+    triggerDrafts: [],
     templatesByPipeline: {},
     validationErrors: [],
     validationWarnings: [],
@@ -150,6 +173,8 @@ function workflowFormReducer(
                     [action.key]: action.templates,
                 },
             };
+        case "SET_TRIGGER_DRAFTS":
+            return { ...state, triggerDrafts: action.drafts, dirty: true };
         case "SET_VALIDATION":
             return {
                 ...state,
@@ -219,13 +244,42 @@ const WorkflowBuilder: React.FC<WorkflowBuilderProps> = ({ mode, databaseId, wor
         });
     }, [isGlobalWorkflow, dbPipelines, globalPipelines]);
     const { data: workflow } = useWorkflow(databaseId, workflowId || "");
+    // A system workflow (shipped by a vamsSchema bundle) accepts only `enabled` on update; every other
+    // field is locked and the save sends nothing else, so the unsent body is not validated either.
+    const isSystemWorkflow = mode === "edit" && !!workflow?.isSystem;
     const { createWorkflow, updateWorkflow } = useWorkflowMutations();
+    const location = useLocation();
+    const queryClient = useQueryClient();
+    // Trigger writes go to their own endpoint with their own Tier-1 grant, so a role may create a
+    // workflow yet be unable to set a trigger on it.
+    const { loading: permissionsLoading, failed: permissionsFailed, can } = useAllowedRoutes();
+    const canSetTriggers = can("PUT", TRIGGER_ROUTE);
+    // The View page of a system workflow is open to every role that may read it; Enabled and Save
+    // change the workflow, so they follow the role's update route (web/CLAUDE.md 6.4: the route
+    // check runs first). An ordinary workflow's Edit is only offered with that route.
+    const systemChangeDeniedReason = isSystemWorkflow
+        ? routeDisabledReason(
+              permissionsLoading,
+              !!permissionsFailed,
+              can("PUT", "/database/{databaseId}/workflows/{workflowId}"),
+              "Your role does not allow changing this workflow."
+          )
+        : undefined;
 
     const [state, dispatch] = useReducer(workflowFormReducer, initialState);
     const [wizardStep, setWizardStep] = useState<string>("basic");
     // Set once the save succeeded but the backend returned non-fatal warnings. The builder stays
     // mounted so the warning list is readable, and navigation waits for an explicit acknowledgement.
     const [savedWithWarnings, setSavedWithWarnings] = useState(false);
+    // Drafts the create flow could not write, handed to this route for the live editor. The editor
+    // hands the list back as drafts are written, so what remains here is what Cancel would discard.
+    const [pendingTriggers, setPendingTriggers] = useState<PendingTrigger[]>([]);
+    // Asks the editor to open the first pending draft; cleared once it has, so revisiting the step
+    // lists the rest without reopening a form.
+    const [openPendingTrigger, setOpenPendingTrigger] = useState(false);
+    const handlePendingOpened = useCallback(() => setOpenPendingTrigger(false), []);
+    // Whether this route was reached from the create flow's hand-off, whose history entry it replaced.
+    const hopLandedRef = useRef(false);
 
     const handleTemplatesLoaded = useCallback((key: string, templates: Template[]) => {
         dispatch({ type: "SET_TEMPLATES", key, templates });
@@ -253,7 +307,33 @@ const WorkflowBuilder: React.FC<WorkflowBuilderProps> = ({ mode, databaseId, wor
     // values instead of showing them until the new query resolves.
     useEffect(() => {
         dispatch({ type: "RESET" });
+        setPendingTriggers([]);
+        setOpenPendingTrigger(false);
+        hopLandedRef.current = false;
     }, [databaseId, workflowId]);
+
+    // The create flow hands off to this route once the workflow exists, carrying the step to show
+    // and anything it could not finish. That hand-off is a prop change on this same element, never
+    // a mount, so the state is read here; it is then cleared from history so a reload or Back does
+    // not replay it.
+    useEffect(() => {
+        const hop = location.state as BuilderHopState | null;
+        if (!hop || typeof hop !== "object") return;
+        if (typeof hop.step === "string") setWizardStep(hop.step);
+        const pending = Array.isArray(hop.pendingTriggers) ? hop.pendingTriggers : [];
+        setPendingTriggers(pending);
+        setOpenPendingTrigger(pending.length > 0);
+        hopLandedRef.current = true;
+        dispatch({
+            type: "SET_BACKEND_WARNINGS",
+            warnings: Array.isArray(hop.backendWarnings) ? hop.backendWarnings : [],
+        });
+        setSavedWithWarnings(false);
+        navigate(location.pathname, { replace: true, state: null });
+        // Keyed on the history entry: the same state must not be consumed twice, and the values
+        // read here all belong to that entry.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [databaseId, workflowId, location.key]);
 
     useEffect(() => {
         if (mode === "edit" && workflow) {
@@ -343,37 +423,128 @@ const WorkflowBuilder: React.FC<WorkflowBuilderProps> = ({ mode, databaseId, wor
         dispatch({ type: "SET_VALIDATION", errors: result.errors, warnings: result.warnings });
     }, [assembleWorkflow, pipelines, pipelinesLoaded]);
 
+    // Create is two phases: the workflow POST, then one trigger PUT per draft against the returned
+    // id (the trigger endpoint needs the stored row, and its sibling checks are order-dependent, so
+    // the PUTs run one at a time). Every branch after the POST leaves create mode — a second Save
+    // here would create a second workflow.
+    const createWorkflowWithTriggers = async (body: WorkflowCreateRequest) => {
+        const result = await createWorkflow.mutateAsync(body);
+        const newId: string = typeof result?.workflowId === "string" ? result.workflowId : "";
+        const warnings: string[] = Array.isArray(result?.warnings) ? result.warnings : [];
+        const drafts = state.triggerDrafts;
+        const listRoute = `/databases/${databaseId}/workflows`;
+        const editRoute = `/databases/${databaseId}/workflows/${newId}`;
+        const triggerCount = (n: number) => `${n} trigger${n === 1 ? "" : "s"}`;
+
+        if (!newId) {
+            // Without the id neither a trigger PUT nor the edit route can be addressed, so the
+            // outcome is reported the way a create without drafts always has been.
+            dispatch({ type: "SET_BACKEND_WARNINGS", warnings });
+            if (drafts.length > 0) {
+                toast.warning(`Workflow created; ${triggerCount(drafts.length)} not saved`, {
+                    description: "The response did not include the workflow id.",
+                });
+            }
+            if (warnings.length > 0) {
+                setSavedWithWarnings(true);
+                toast.warning("Workflow created", { description: warnings[0] });
+                return;
+            }
+            toast.success("Workflow created", { description: state.workflowName || undefined });
+            navigate(listRoute);
+            return;
+        }
+
+        seedWorkflowCache(queryClient, databaseId, newId, result);
+
+        const failed: PendingTrigger[] = [];
+        for (const draft of drafts) {
+            // Only pipelines in the saved body count: one may have been removed after drafting.
+            const triggerBody = withCurrentPipelineTemplates(draft, body.specifiedPipelines);
+            const [ok, data] = await setTrigger(databaseId, newId, draft.triggerType, triggerBody);
+            if (ok) {
+                invalidateTriggerQueries(queryClient, databaseId, newId);
+            } else {
+                failed.push({
+                    draft: triggerBody,
+                    error: typeof data === "string" ? data : "Failed to set trigger",
+                });
+            }
+        }
+
+        // The hop replaces the create entry in history: the workflow exists now, so Back from the
+        // edit route must not land on a blank create form for it.
+        if (failed.length > 0) {
+            toast.warning(`Workflow created; ${triggerCount(failed.length)} not saved`, {
+                description: failed[0].error,
+            });
+            navigate(editRoute, {
+                replace: true,
+                state: { step: "triggers", pendingTriggers: failed, backendWarnings: warnings },
+            });
+            return;
+        }
+        if (warnings.length > 0) {
+            toast.warning("Workflow created", { description: warnings[0] });
+            navigate(editRoute, {
+                replace: true,
+                state: { step: "review", backendWarnings: warnings },
+            });
+            return;
+        }
+        // Navigating away removes the form, so the toast carries the confirmation.
+        toast.success("Workflow created", {
+            description:
+                drafts.length > 0
+                    ? `${state.workflowName} · ${triggerCount(drafts.length)} saved`
+                    : state.workflowName || undefined,
+        });
+        navigate(listRoute);
+    };
+
     const handleSave = async () => {
-        if (state.validationErrors.length > 0) return;
+        if (!isSystemWorkflow && state.validationErrors.length > 0) return;
+        if (systemChangeDeniedReason) return;
 
         dispatch({ type: "SET_SAVING", saving: true });
         dispatch({ type: "SET_SAVE_ERROR", error: null });
         try {
+            const targetWorkflowId = workflowId || state.workflowIdValue;
+
+            if (isSystemWorkflow) {
+                await updateWorkflow.mutateAsync({
+                    databaseId,
+                    workflowId: targetWorkflowId,
+                    body: { enabled: state.enabled },
+                });
+                toast.success("Workflow saved", { description: state.workflowName || undefined });
+                navigate(`/databases/${databaseId}/workflows`);
+                return;
+            }
+
             const body = assembleWorkflow();
 
-            const result =
-                mode === "create"
-                    ? await createWorkflow.mutateAsync(body)
-                    : await updateWorkflow.mutateAsync({
-                          databaseId,
-                          // The route param is authoritative; reducer state lags a workflowId change.
-                          workflowId: workflowId || state.workflowIdValue,
-                          body: { ...body, workflowId: workflowId || state.workflowIdValue },
-                      });
+            if (mode === "create") {
+                await createWorkflowWithTriggers(body);
+                return;
+            }
+
+            const result = await updateWorkflow.mutateAsync({
+                databaseId,
+                // The route param is authoritative; reducer state lags a workflowId change.
+                workflowId: targetWorkflowId,
+                body: { ...body, workflowId: targetWorkflowId },
+            });
 
             const warnings: string[] = Array.isArray(result?.warnings) ? result.warnings : [];
             dispatch({ type: "SET_BACKEND_WARNINGS", warnings });
             if (warnings.length > 0) {
                 // Keep the author on the form so the warnings are read before leaving.
                 setSavedWithWarnings(true);
-                toast.warning(mode === "create" ? "Workflow created" : "Workflow saved", {
-                    description: warnings[0],
-                });
+                toast.warning("Workflow saved", { description: warnings[0] });
             } else {
                 // Navigating away removes the form, so the toast carries the confirmation.
-                toast.success(mode === "create" ? "Workflow created" : "Workflow saved", {
-                    description: state.workflowName || undefined,
-                });
+                toast.success("Workflow saved", { description: state.workflowName || undefined });
                 navigate(`/databases/${databaseId}/workflows`);
             }
         } catch (err) {
@@ -388,16 +559,22 @@ const WorkflowBuilder: React.FC<WorkflowBuilderProps> = ({ mode, databaseId, wor
         }
     };
 
-    const isSaveDisabled = state.validationErrors.length > 0 || state.saving;
+    // Unavailable for a reason other than a save in flight; a save in flight keeps Save focusable,
+    // reading "Saving...".
+    const isSaveDisabled = !isSystemWorkflow && state.validationErrors.length > 0;
+    // A create answered with warnings and no workflow id withdraws Save and offers Continue; focus
+    // Save held moves there.
+    const continueRef = useRef<HTMLButtonElement>(null);
+    const saveRef = useFocusHandOff<HTMLButtonElement>(() => continueRef.current);
 
-    // Wizard steps. Each section is one step; Review is last. The optional Triggers step is only
-    // shown when editing — triggers are set through a separate endpoint keyed by an existing
-    // workflow, so a not-yet-created workflow has nothing to attach them to.
+    // Wizard steps. Each section is one step; Review is last. Triggers are optional in both modes:
+    // when editing they are written live; when creating they are drafted and written once the
+    // workflow exists, since the trigger endpoint is keyed by a stored workflow.
     const WIZARD_STEPS = [
         { id: "basic", label: "Basic information" },
         { id: "execution", label: "Execution settings" },
         { id: "pipelines", label: "Pipelines" },
-        ...(mode === "edit" ? [{ id: "triggers", label: "Triggers (optional)" }] : []),
+        { id: "triggers", label: "Triggers (optional)" },
         { id: "review", label: "Review" },
     ];
     const stepIndex = WIZARD_STEPS.findIndex((s) => s.id === wizardStep);
@@ -418,17 +595,30 @@ const WorkflowBuilder: React.FC<WorkflowBuilderProps> = ({ mode, databaseId, wor
     const goBack = () => setWizardStep(WIZARD_STEPS[Math.max(stepIndex - 1, 0)].id);
 
     // Cancel leaves the wizard, discarding everything entered across its steps. A completed
-    // four-step definition is a lot to lose to one mis-click next to Back, so confirm while there is
-    // anything to lose. After a warned save the entered values are already persisted.
+    // definition is a lot to lose to one mis-click next to Back, so confirm while there is
+    // anything to lose. After a warned save the entered values are already persisted. Trigger
+    // drafts still waiting to be written are not part of the workflow body, so `dirty` does not
+    // cover them: they get their own confirmation. A route reached from the create flow's hand-off
+    // has no create form behind it to return to, so Cancel leaves to the list.
     const handleCancel = () => {
-        if (
+        const unsaved = pendingTriggers.length;
+        if (unsaved > 0) {
+            const message = `${unsaved} unsaved trigger${
+                unsaved === 1 ? "" : "s"
+            } will be discarded. Leave anyway?`;
+            if (!confirm(message)) return;
+        } else if (
             state.dirty &&
             !savedWithWarnings &&
             !confirm("Discard this workflow and leave without saving?")
         ) {
             return;
         }
-        navigate(-1);
+        if (hopLandedRef.current) {
+            navigate(`/databases/${databaseId}/workflows`);
+        } else {
+            navigate(-1);
+        }
     };
 
     return (
@@ -448,131 +638,160 @@ const WorkflowBuilder: React.FC<WorkflowBuilderProps> = ({ mode, databaseId, wor
                     ]}
                 />
                 <h1 className="text-text-primary">
-                    {mode === "create" ? "Create Workflow" : "Edit Workflow"}
+                    {mode === "create"
+                        ? "Create Workflow"
+                        : isSystemWorkflow
+                        ? "View Workflow"
+                        : "Edit Workflow"}
                 </h1>
             </div>
+
+            {isSystemWorkflow && (
+                <div className="p-3 bg-blue-100 dark:bg-blue-900/20 text-blue-800 dark:text-blue-300 rounded">
+                    <strong>System workflow:</strong> shipped with the deployment and read-only
+                    here. Only <em>Enabled</em> can be changed, and a redeploy re-asserts the
+                    shipped values.
+                </div>
+            )}
 
             <Stepper steps={WIZARD_STEPS} current={wizardStep} />
 
             {wizardStep === "basic" && (
                 <div className="space-y-4">
-                    {/* Workflow ID is auto-generated by the backend on create (prevents collisions);
-                        it is not a user-entered field on the web. It is shown read-only when editing.
-                        The CLI keeps it as an optional override for CDK auto-registration. */}
-                    {mode === "edit" && (
+                    <fieldset
+                        disabled={isSystemWorkflow}
+                        className="m-0 p-0 border-0 min-w-0 space-y-4"
+                    >
+                        {/* Workflow ID is auto-generated by the backend on create (prevents collisions);
+                            it is not a user-entered field on the web. It is shown read-only when editing.
+                            The CLI keeps it as an optional override for CDK auto-registration. */}
+                        {mode === "edit" && (
+                            <div>
+                                <label
+                                    htmlFor="workflowId"
+                                    className="block text-sm font-medium mb-1 text-text-primary"
+                                >
+                                    Workflow ID
+                                </label>
+                                <input
+                                    id="workflowId"
+                                    type="text"
+                                    value={state.workflowIdValue}
+                                    disabled
+                                    className="orch-outline w-full px-3 py-2 border border-border-input rounded bg-surface-secondary text-text-primary opacity-50"
+                                />
+                            </div>
+                        )}
                         <div>
                             <label
-                                htmlFor="workflowId"
+                                htmlFor="workflowName"
                                 className="block text-sm font-medium mb-1 text-text-primary"
                             >
-                                Workflow ID
+                                Workflow Name
                             </label>
                             <input
-                                id="workflowId"
+                                id="workflowName"
                                 type="text"
-                                value={state.workflowIdValue}
-                                disabled
-                                className="orch-outline w-full px-3 py-2 border border-border-input rounded bg-surface-secondary text-text-primary opacity-50"
-                            />
-                        </div>
-                    )}
-                    <div>
-                        <label
-                            htmlFor="workflowName"
-                            className="block text-sm font-medium mb-1 text-text-primary"
-                        >
-                            Workflow Name
-                        </label>
-                        <input
-                            id="workflowName"
-                            type="text"
-                            value={state.workflowName}
-                            onChange={(e) =>
-                                dispatch({
-                                    type: "SET_FIELD",
-                                    field: "workflowName",
-                                    value: e.target.value,
-                                })
-                            }
-                            className="orch-outline w-full px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary"
-                        />
-                    </div>
-                    <div>
-                        <label
-                            htmlFor="category"
-                            className="block text-sm font-medium mb-1 text-text-primary"
-                        >
-                            Category (optional)
-                        </label>
-                        <input
-                            id="category"
-                            type="text"
-                            value={state.category}
-                            onChange={(e) =>
-                                dispatch({
-                                    type: "SET_FIELD",
-                                    field: "category",
-                                    value: e.target.value,
-                                })
-                            }
-                            className="orch-outline w-full px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary"
-                        />
-                    </div>
-                    <div>
-                        <label
-                            htmlFor="description"
-                            className="block text-sm font-medium mb-1 text-text-primary"
-                        >
-                            Description (optional)
-                        </label>
-                        <textarea
-                            id="description"
-                            value={state.description}
-                            onChange={(e) =>
-                                dispatch({
-                                    type: "SET_FIELD",
-                                    field: "description",
-                                    value: e.target.value,
-                                })
-                            }
-                            rows={3}
-                            className="orch-outline w-full px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary"
-                        />
-                    </div>
-                    <div>
-                        <label
-                            htmlFor="subDashboardUrl"
-                            className="block text-sm font-medium mb-1 text-text-primary"
-                        >
-                            Sub-Dashboard URL (optional)
-                        </label>
-                        <input
-                            id="subDashboardUrl"
-                            type="text"
-                            value={state.subDashboardUrl}
-                            onChange={(e) =>
-                                dispatch({
-                                    type: "SET_FIELD",
-                                    field: "subDashboardUrl",
-                                    value: e.target.value,
-                                })
-                            }
-                            className="orch-outline w-full px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary"
-                        />
-                    </div>
-                    <div>
-                        <label className="flex items-center gap-2">
-                            <input
-                                type="checkbox"
-                                checked={state.enabled}
+                                value={state.workflowName}
                                 onChange={(e) =>
                                     dispatch({
                                         type: "SET_FIELD",
-                                        field: "enabled",
-                                        value: e.target.checked,
+                                        field: "workflowName",
+                                        value: e.target.value,
                                     })
                                 }
+                                className="orch-outline w-full px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary disabled:opacity-50"
                             />
+                        </div>
+                        <div>
+                            <label
+                                htmlFor="category"
+                                className="block text-sm font-medium mb-1 text-text-primary"
+                            >
+                                Category (optional)
+                            </label>
+                            <input
+                                id="category"
+                                type="text"
+                                value={state.category}
+                                onChange={(e) =>
+                                    dispatch({
+                                        type: "SET_FIELD",
+                                        field: "category",
+                                        value: e.target.value,
+                                    })
+                                }
+                                className="orch-outline w-full px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary disabled:opacity-50"
+                            />
+                        </div>
+                        <div>
+                            <label
+                                htmlFor="description"
+                                className="block text-sm font-medium mb-1 text-text-primary"
+                            >
+                                Description (optional)
+                            </label>
+                            <textarea
+                                id="description"
+                                value={state.description}
+                                onChange={(e) =>
+                                    dispatch({
+                                        type: "SET_FIELD",
+                                        field: "description",
+                                        value: e.target.value,
+                                    })
+                                }
+                                rows={3}
+                                className="orch-outline w-full px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary disabled:opacity-50"
+                            />
+                        </div>
+                        <div>
+                            <label
+                                htmlFor="subDashboardUrl"
+                                className="block text-sm font-medium mb-1 text-text-primary"
+                            >
+                                Sub-Dashboard URL (optional)
+                            </label>
+                            <input
+                                id="subDashboardUrl"
+                                type="text"
+                                value={state.subDashboardUrl}
+                                onChange={(e) =>
+                                    dispatch({
+                                        type: "SET_FIELD",
+                                        field: "subDashboardUrl",
+                                        value: e.target.value,
+                                    })
+                                }
+                                className="orch-outline w-full px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary disabled:opacity-50"
+                            />
+                        </div>
+                    </fieldset>
+                    <div>
+                        <label className="flex items-center gap-2">
+                            <DisabledReasonTooltip reason={systemChangeDeniedReason}>
+                                <input
+                                    type="checkbox"
+                                    checked={state.enabled}
+                                    aria-disabled={systemChangeDeniedReason ? true : undefined}
+                                    aria-description={systemChangeDeniedReason}
+                                    className={
+                                        systemChangeDeniedReason
+                                            ? "opacity-50 cursor-not-allowed"
+                                            : undefined
+                                    }
+                                    onChange={(e) => {
+                                        // A denied change keeps the box focusable with its reason;
+                                        // the box is controlled, so ignoring the change keeps its value.
+                                        if (systemChangeDeniedReason) return;
+                                        dispatch({
+                                            type: "SET_FIELD",
+                                            field: "enabled",
+                                            value: e.target.checked,
+                                        });
+                                    }}
+                                />
+                            </DisabledReasonTooltip>
                             <span className="text-sm font-medium text-text-primary">
                                 {state.enabled ? "Enabled" : "Disabled"}
                             </span>
@@ -582,96 +801,144 @@ const WorkflowBuilder: React.FC<WorkflowBuilderProps> = ({ mode, databaseId, wor
             )}
 
             {wizardStep === "execution" && (
-                <WorkflowSystemConfigFields
-                    inputFileArity={state.inputFileArity}
-                    assetScope={state.assetScope}
-                    metadataInputs={state.metadataInputs}
-                    allowFilters={state.allowFilters}
-                    excludeFilters={state.excludeFilters}
-                    concurrencyRestriction={state.concurrencyRestriction}
-                    locationType={state.locationType}
-                    allowOverride={state.allowOverride}
-                    allowWorkflowTriggerChaining={state.allowWorkflowTriggerChaining}
-                    defaultOutputPathPrefix={state.defaultOutputPathPrefix}
-                    onInputFileArityChange={(value) =>
-                        dispatch({ type: "SET_FIELD", field: "inputFileArity", value })
-                    }
-                    onAssetScopeChange={(value) =>
-                        dispatch({ type: "SET_FIELD", field: "assetScope", value })
-                    }
-                    onMetadataInputsChange={(value) =>
-                        dispatch({ type: "SET_FIELD", field: "metadataInputs", value })
-                    }
-                    onAllowFiltersChange={(value) =>
-                        dispatch({ type: "SET_FIELD", field: "allowFilters", value })
-                    }
-                    onExcludeFiltersChange={(value) =>
-                        dispatch({ type: "SET_FIELD", field: "excludeFilters", value })
-                    }
-                    onConcurrencyRestrictionChange={(value) =>
-                        dispatch({ type: "SET_FIELD", field: "concurrencyRestriction", value })
-                    }
-                    onLocationTypeChange={(value) =>
-                        dispatch({ type: "SET_FIELD", field: "locationType", value })
-                    }
-                    onAllowOverrideChange={(value) =>
-                        dispatch({ type: "SET_FIELD", field: "allowOverride", value })
-                    }
-                    onAllowWorkflowTriggerChainingChange={(value) =>
-                        dispatch({
-                            type: "SET_FIELD",
-                            field: "allowWorkflowTriggerChaining",
-                            value,
-                        })
-                    }
-                    onDefaultOutputPathPrefixChange={(value) =>
-                        dispatch({ type: "SET_FIELD", field: "defaultOutputPathPrefix", value })
-                    }
-                />
+                <fieldset
+                    disabled={isSystemWorkflow}
+                    className={`m-0 p-0 border-0 min-w-0 space-y-4${
+                        isSystemWorkflow ? " [&_:disabled]:opacity-50" : ""
+                    }`}
+                >
+                    <WorkflowSystemConfigFields
+                        inputFileArity={state.inputFileArity}
+                        assetScope={state.assetScope}
+                        metadataInputs={state.metadataInputs}
+                        allowFilters={state.allowFilters}
+                        excludeFilters={state.excludeFilters}
+                        concurrencyRestriction={state.concurrencyRestriction}
+                        locationType={state.locationType}
+                        allowOverride={state.allowOverride}
+                        allowWorkflowTriggerChaining={state.allowWorkflowTriggerChaining}
+                        defaultOutputPathPrefix={state.defaultOutputPathPrefix}
+                        onInputFileArityChange={(value) =>
+                            dispatch({ type: "SET_FIELD", field: "inputFileArity", value })
+                        }
+                        onAssetScopeChange={(value) =>
+                            dispatch({ type: "SET_FIELD", field: "assetScope", value })
+                        }
+                        onMetadataInputsChange={(value) =>
+                            dispatch({ type: "SET_FIELD", field: "metadataInputs", value })
+                        }
+                        onAllowFiltersChange={(value) =>
+                            dispatch({ type: "SET_FIELD", field: "allowFilters", value })
+                        }
+                        onExcludeFiltersChange={(value) =>
+                            dispatch({ type: "SET_FIELD", field: "excludeFilters", value })
+                        }
+                        onConcurrencyRestrictionChange={(value) =>
+                            dispatch({ type: "SET_FIELD", field: "concurrencyRestriction", value })
+                        }
+                        onLocationTypeChange={(value) =>
+                            dispatch({ type: "SET_FIELD", field: "locationType", value })
+                        }
+                        onAllowOverrideChange={(value) =>
+                            dispatch({ type: "SET_FIELD", field: "allowOverride", value })
+                        }
+                        onAllowWorkflowTriggerChainingChange={(value) =>
+                            dispatch({
+                                type: "SET_FIELD",
+                                field: "allowWorkflowTriggerChaining",
+                                value,
+                            })
+                        }
+                        onDefaultOutputPathPrefixChange={(value) =>
+                            dispatch({ type: "SET_FIELD", field: "defaultOutputPathPrefix", value })
+                        }
+                    />
+                </fieldset>
             )}
 
             {wizardStep === "pipelines" && (
                 <div className="space-y-4">
-                    {state.specifiedPipelines.map((ref, idx) => {
-                        if (!ref.pipelineId || !ref.pipelineDatabaseId) return null;
-                        return (
-                            <TemplatesFetcher
-                                key={`${ref.pipelineDatabaseId}:${ref.pipelineId}-${idx}`}
-                                pipelineDatabaseId={ref.pipelineDatabaseId}
-                                pipelineId={ref.pipelineId}
-                                onTemplatesLoaded={handleTemplatesLoaded}
-                            />
-                        );
-                    })}
-                    <PipelineOrderList
-                        value={state.specifiedPipelines}
-                        pipelineOptions={pipelines}
-                        templatesByPipeline={state.templatesByPipeline}
-                        onChange={(value) =>
-                            dispatch({ type: "SET_FIELD", field: "specifiedPipelines", value })
-                        }
-                    />
-                    {state.specifiedPipelines.length > 0 && (
-                        <Suspense
-                            fallback={
-                                <div className="text-sm text-text-secondary">
-                                    Loading preview...
-                                </div>
+                    <fieldset
+                        disabled={isSystemWorkflow}
+                        className={`m-0 p-0 border-0 min-w-0 space-y-4${
+                            isSystemWorkflow ? " [&_:disabled]:opacity-50" : ""
+                        }`}
+                    >
+                        {state.specifiedPipelines.map((ref, idx) => {
+                            if (!ref.pipelineId || !ref.pipelineDatabaseId) return null;
+                            return (
+                                <TemplatesFetcher
+                                    key={`${ref.pipelineDatabaseId}:${ref.pipelineId}-${idx}`}
+                                    pipelineDatabaseId={ref.pipelineDatabaseId}
+                                    pipelineId={ref.pipelineId}
+                                    onTemplatesLoaded={handleTemplatesLoaded}
+                                />
+                            );
+                        })}
+                        <PipelineOrderList
+                            value={state.specifiedPipelines}
+                            pipelineOptions={pipelines}
+                            templatesByPipeline={state.templatesByPipeline}
+                            onChange={(value) =>
+                                dispatch({ type: "SET_FIELD", field: "specifiedPipelines", value })
                             }
-                        >
-                            <DagPreview refs={state.specifiedPipelines} />
-                        </Suspense>
-                    )}
+                            disabled={isSystemWorkflow}
+                        />
+                        {state.specifiedPipelines.length > 0 && (
+                            <Suspense
+                                fallback={
+                                    <div className="text-sm text-text-secondary">
+                                        Loading preview...
+                                    </div>
+                                }
+                            >
+                                <DagPreview refs={state.specifiedPipelines} />
+                            </Suspense>
+                        )}
+                    </fieldset>
                 </div>
             )}
 
             {wizardStep === "triggers" && mode === "edit" && (
                 <TriggersEditor
                     databaseId={databaseId}
-                    workflowId={state.workflowIdValue}
+                    workflowId={workflowId || ""}
                     pipelineRefs={state.specifiedPipelines}
+                    systemLocked={isSystemWorkflow}
+                    pendingTriggers={pendingTriggers}
+                    onPendingTriggersChange={setPendingTriggers}
+                    openFirstPending={openPendingTrigger}
+                    onPendingOpened={handlePendingOpened}
                 />
             )}
+
+            {wizardStep === "triggers" &&
+                mode === "create" &&
+                (permissionsLoading ? (
+                    <div
+                        data-testid="triggers-permission-skeleton"
+                        aria-busy="true"
+                        className="orch-outline border border-border-default rounded p-6 bg-surface-container space-y-3"
+                    >
+                        <h2 className="text-xl font-semibold text-text-primary">Triggers</h2>
+                        <div className="h-4 w-1/2 rounded bg-surface-secondary animate-pulse" />
+                        <div className="h-4 w-1/3 rounded bg-surface-secondary animate-pulse" />
+                    </div>
+                ) : canSetTriggers ? (
+                    <TriggerDraftsEditor
+                        drafts={state.triggerDrafts}
+                        onChange={(drafts) => dispatch({ type: "SET_TRIGGER_DRAFTS", drafts })}
+                        pipelineRefs={state.specifiedPipelines}
+                    />
+                ) : (
+                    <div className="orch-outline border border-border-default rounded p-6 bg-surface-container space-y-2">
+                        <h2 className="text-xl font-semibold text-text-primary">Triggers</h2>
+                        <p className="text-sm text-text-secondary">
+                            Your role can create workflows but cannot set triggers; a workflow
+                            administrator can add them later.
+                        </p>
+                    </div>
+                ))}
 
             {wizardStep === "review" && (
                 <div className="space-y-4">
@@ -683,7 +950,8 @@ const WorkflowBuilder: React.FC<WorkflowBuilderProps> = ({ mode, databaseId, wor
                                 {state.workflowName || "—"}
                             </div>
                             <div>
-                                <span className="text-text-secondary">Database:</span> {databaseId}
+                                <span className="text-text-secondary">Database:</span>{" "}
+                                {databaseId === "GLOBAL" ? "🌐 GLOBAL" : databaseId}
                             </div>
                             <div>
                                 <span className="text-text-secondary">Input file count:</span>{" "}
@@ -699,7 +967,40 @@ const WorkflowBuilder: React.FC<WorkflowBuilderProps> = ({ mode, databaseId, wor
                                 <span className="text-text-secondary">Pipelines:</span>{" "}
                                 {state.specifiedPipelines.length}
                             </div>
+                            {mode === "create" && (
+                                <div>
+                                    <span className="text-text-secondary">Triggers:</span>{" "}
+                                    {state.triggerDrafts.length}
+                                </div>
+                            )}
                         </div>
+                        {mode === "create" && state.triggerDrafts.length > 0 && (
+                            <ul
+                                aria-label="Trigger drafts"
+                                className="text-sm text-text-primary list-disc list-inside"
+                            >
+                                {state.triggerDrafts.map((draft) => {
+                                    const allow = draft.inputFileFilters?.allow || [];
+                                    const exclude = draft.inputFileFilters?.exclude || [];
+                                    // Counted from what Save sends: a template chosen for a
+                                    // pipeline since removed from the workflow is not in the body.
+                                    const templates = Object.values(
+                                        withCurrentPipelineTemplates(
+                                            draft,
+                                            state.specifiedPipelines
+                                        ).defaultTemplateIds || {}
+                                    ).filter(Boolean).length;
+                                    return (
+                                        <li key={draft.triggerType}>
+                                            {draft.triggerType} —{" "}
+                                            {draft.enabled ? "enabled" : "disabled"}, {allow.length}{" "}
+                                            allow / {exclude.length} exclude, {templates} default
+                                            template{templates === 1 ? "" : "s"}
+                                        </li>
+                                    );
+                                })}
+                            </ul>
+                        )}
                     </div>
                 </div>
             )}
@@ -723,14 +1024,14 @@ const WorkflowBuilder: React.FC<WorkflowBuilderProps> = ({ mode, databaseId, wor
 
             {/* Wizard navigation. Save is only on the final (Review) step. */}
             <div className="flex justify-between gap-2">
-                <button onClick={handleCancel} className={btnSecondary}>
+                <BusyButton busy={state.saving} onClick={handleCancel} className={btnSecondary}>
                     Cancel
-                </button>
+                </BusyButton>
                 <div className="flex gap-2">
                     {stepIndex > 0 && (
-                        <button onClick={goBack} className={btnSecondary}>
+                        <BusyButton busy={state.saving} onClick={goBack} className={btnSecondary}>
                             Back
-                        </button>
+                        </BusyButton>
                     )}
                     {stepIndex < WIZARD_STEPS.length - 1 && (
                         <button onClick={goNext} disabled={!stepValid} className={btnPrimary}>
@@ -743,17 +1044,30 @@ const WorkflowBuilder: React.FC<WorkflowBuilderProps> = ({ mode, databaseId, wor
                                 idempotent) so further edits remain saveable, but is withdrawn on
                                 the create path where a second submit would create a second
                                 workflow. Continue only leaves the form. */}
-                            {(!savedWithWarnings || mode === "edit") && (
-                                <button
-                                    onClick={handleSave}
-                                    disabled={isSaveDisabled}
+                            {systemChangeDeniedReason ? (
+                                <DisabledReasonButton
+                                    disabledReason={systemChangeDeniedReason}
                                     className={btnPrimary}
                                 >
-                                    {state.saving ? "Saving..." : "Save"}
-                                </button>
+                                    Save
+                                </DisabledReasonButton>
+                            ) : (
+                                (!savedWithWarnings || mode === "edit") && (
+                                    <BusyButton
+                                        ref={saveRef}
+                                        onClick={handleSave}
+                                        busy={state.saving}
+                                        busyLabel="Saving..."
+                                        disabled={isSaveDisabled}
+                                        className={btnPrimary}
+                                    >
+                                        Save
+                                    </BusyButton>
+                                )
                             )}
                             {savedWithWarnings && (
                                 <button
+                                    ref={continueRef}
                                     onClick={() => navigate(`/databases/${databaseId}/workflows`)}
                                     className={mode === "edit" ? btnSecondary : btnPrimary}
                                 >

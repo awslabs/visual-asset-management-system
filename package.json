@@ -3,10 +3,8 @@
     "version": "2.7.0",
     "license": "Apache-2.0",
     "engines": {
-        "node": ">=22.0.0"
-    },
-    "engines": {
-        "node": ">=22.0.0"
+        "node": ">=22.0.0",
+        "npm": ">=11.10.0 <12"
     },
     "scripts": {
         "buildanddeploy.dev": "npm run build && npm run deploy.dev",
@@ -27,7 +25,7 @@
         "standard-version": "^9.3.2"
     },
     "dependencies": {
-        "@types/sanitize-html": "^2.9.0",
+        "@types/sanitize-html": "^2.16.2",
         "minimist": "^1.2.7"
     }
 }

@@ -36,7 +36,7 @@ because "denied" alone is satisfied by a handler that denies everything.
 import json
 
 import pytest
-from unittest.mock import MagicMock, patch
+from unittest.mock import DEFAULT, MagicMock, patch
 
 from backend.backend.handlers.metadataschema import metadataSchemaService as svc
 
@@ -152,6 +152,9 @@ def schema_table():
     """The module-level table, replaced for the duration of one test."""
     table = MagicMock()
     table.query.return_value = {"Items": [_stored_schema()]}
+    # The name-uniqueness check reads the database + entity type index, where no other schema
+    # carries the name; every other query answers the stored schema.
+    table.query.side_effect = lambda **kw: {"Items": []} if kw.get("IndexName") else DEFAULT
     with patch.object(svc, "metadata_schema_table", table):
         yield table
 
@@ -321,14 +324,15 @@ class TestUpdateMetadataSchema:
         result = svc.update_metadata_schema(SCHEMA_ID, {"enabled": False}, AUTHENTICATED)
 
         assert isinstance(result, MetadataSchemaOperationResponseModel)
-        schema_table.put_item.assert_called_once()
+        schema_table.update_item.assert_called_once()
+        schema_table.put_item.assert_not_called()
         assert _decision("POST") in spy.decisions()
 
     def test_empty_tokens_denies_without_consulting_casbin(self, spy, schema_table):
         response = svc.update_metadata_schema(SCHEMA_ID, {"enabled": False}, NO_IDENTITY)
 
         assert _status(response) == 403
-        schema_table.put_item.assert_not_called()
+        schema_table.update_item.assert_not_called()
         assert spy.constructions == []
         assert spy.calls == []
 
@@ -337,7 +341,7 @@ class TestUpdateMetadataSchema:
         response = svc.update_metadata_schema(SCHEMA_ID, {"enabled": False}, AUTHENTICATED)
 
         assert _status(response) == 403
-        schema_table.put_item.assert_not_called()
+        schema_table.update_item.assert_not_called()
 
 
 @pytest.mark.unit

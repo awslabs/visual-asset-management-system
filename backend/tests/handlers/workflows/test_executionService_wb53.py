@@ -35,15 +35,20 @@ MOD = "backend.backend.handlers.workflows.executionService"
 
 @pytest.fixture(autouse=True)
 def _clear_asset_cache():
-    # The per-request asset memo and the decision memo are module-level; clear both between tests so a
-    # cached row or authorization decision from one test cannot leak into another (mirrors the
-    # per-invocation clear in the real handlers). Clearing the decision memo here is what makes a future
-    # memo-scoping regression fail loudly in these tests rather than leak silently between them.
+    # The per-request asset memo, the decision memo, the state-machine describe memo and the Batch
+    # job describe memo are module-level; clear all four between tests so a cached row, authorization
+    # decision or description from one test cannot leak into another (mirrors the per-invocation clear
+    # in the real handlers). Clearing the decision memo here is what makes a future memo-scoping
+    # regression fail loudly in these tests rather than leak silently between them.
     le._asset_details_cache.clear()
     le._authz_decision_cache.clear()
+    le._state_machine_describe_cache.clear()
+    le._batch_job_describe_cache.clear()
     yield
     le._asset_details_cache.clear()
     le._authz_decision_cache.clear()
+    le._state_machine_describe_cache.clear()
+    le._batch_job_describe_cache.clear()
 
 
 @pytest.fixture(autouse=True)
@@ -312,6 +317,23 @@ class TestRerunReconstruction:
         assert le._to_asset_relative_key("/custom/root/f.txt", "custom/root/") == "/f.txt"
         assert le._to_asset_relative_key("/x.glb", "") == "/x.glb"        # no root -> unchanged
 
+    @pytest.mark.parametrize("full_key,root,expected", [
+        # A subfolder named like the asset: its path, which the execute request reads back to the same key
+        ("/a1/a1/x.glb", "a1/", "/a1/x.glb"),
+        ("/vams/b1/vams/b1/x.glb", "vams/b1/", "/vams/b1/x.glb"),
+        # A single-file asset: the object, its own preview and a companion entry named like its file
+        ("/p/model.glb", "p/model.glb", "/"),
+        ("/p/model.glb.previewFile.png", "p/model.glb", "/model.glb.previewFile.png"),
+        ("/p/model.glb/model.glb", "p/model.glb", "/model.glb/model.glb"),
+        ("/p/model.glb/sub/x.obj", "p/model.glb", "/sub/x.obj"),
+    ])
+    def test_a_rerun_names_each_input_by_the_path_that_reads_back_to_its_key(self, full_key, root, expected):
+        """#1943: a re-run sends each input's path in the asset, never '/' followed by a full key."""
+        assert le._to_asset_relative_key(full_key, root) == expected
+        if expected != "/":
+            from common.assetLocations import object_key_for_request
+            assert object_key_for_request(root, expected) == full_key.lstrip("/")
+
     def test_reconstructs_template_less_override(self):
         # A template-less override run: no templateId; re-run must carry the raw (untruncated) override.
         with patch(f"{MOD}._query_all", side_effect=[
@@ -484,6 +506,7 @@ class TestAbortGroup:
             {"workflowExecutionId": "e2000000000000000000000000000002", "executionStatus": "RUNNING", "executionStopDate": ""},
             {"workflowExecutionId": "e3000000000000000000000000000003", "executionStatus": "RUNNING", "executionStopDate": ""},
         ]
+
         def _authz(execution_id, main_item):
             return (execution_id != "e3000000000000000000000000000003", "")
         with patch(f"{MOD}._executions_in_group", return_value=executions), \
@@ -497,6 +520,91 @@ class TestAbortGroup:
         assert results["e2000000000000000000000000000002"] == "aborted"
         assert "e3000000000000000000000000000003" not in results  # inaccessible member's id is not leaked
         assert message["skippedInaccessibleCount"] == 1
+
+    def test_member_abort_warnings_are_visible_without_leaking_inaccessible_members(self):
+        members = [
+            {"workflowExecutionId": "e1", "executionStatus": "RUNNING"},
+            {"workflowExecutionId": "e2", "executionStatus": "RUNNING"},
+            {"workflowExecutionId": "secret", "executionStatus": "RUNNING"},
+        ]
+
+        def _abort(_event, execution_id):
+            body = ({"message": "Execution aborted", "warnings": ["Sub-process may still be running"]}
+                    if execution_id == "e1" else {"message": "Execution aborted"})
+            return {"statusCode": 200, "body": json.dumps(body)}
+
+        with patch(f"{MOD}._executions_in_group", return_value=members), \
+             patch(f"{MOD}.authorize_abort", side_effect=lambda eid, _: (eid != "secret", "")), \
+             patch(f"{MOD}.abort_execution", side_effect=_abort):
+            resp = le.abort_group({}, "g1")
+
+        payload = json.loads(resp["body"])
+        assert payload["warnings"] == ["e1: Sub-process may still be running"]
+        assert "secret" not in resp["body"]
+        assert payload["message"]["skippedInaccessibleCount"] == 1
+        assert [r["status"] for r in payload["message"]["results"]] == ["aborted", "aborted"]
+
+    @staticmethod
+    def _group_abort(member_bodies):
+        """Abort a group whose members' own abort responses are `member_bodies` (execution id ->
+        response body). A member named "secret" is inaccessible to the caller."""
+        members = [{"workflowExecutionId": eid, "executionStatus": "RUNNING"} for eid in member_bodies]
+
+        def _abort(_event, execution_id):
+            return {"statusCode": 200, "body": json.dumps(member_bodies[execution_id])}
+
+        with patch(f"{MOD}._executions_in_group", return_value=members), \
+             patch(f"{MOD}.authorize_abort", side_effect=lambda eid, _: (eid != "secret", "")), \
+             patch(f"{MOD}.abort_execution", side_effect=_abort):
+            resp = le.abort_group({}, "g1")
+        assert resp["statusCode"] == 200
+        return resp
+
+    SLURM_ENTRY = {"resourceType": "slurmJob", "label": "Mock Slurm job", "stageName": "MockTrain",
+                   "locator": "slurm-00001"}
+
+    def test_member_not_abortable_entries_carry_the_member_execution_id(self):
+        resp = self._group_abort({
+            "e1": {"message": "Execution aborted", "notAbortable": [dict(self.SLURM_ENTRY)]},
+            "e2": {"message": "Execution aborted"},
+            "secret": {"message": "Execution aborted", "notAbortable": [dict(self.SLURM_ENTRY)]},
+        })
+        payload = json.loads(resp["body"])
+        assert payload["notAbortable"] == [{"executionId": "e1", **self.SLURM_ENTRY}]
+        assert "warnings" not in payload
+        assert "secret" not in resp["body"]  # an inaccessible member is never aborted or reported
+
+    def test_mixed_group_reports_warnings_and_not_abortable_each_attributed_to_its_member(self):
+        resp = self._group_abort({
+            "e1": {"message": "Execution aborted", "warnings": ["Sub-process may still be running"]},
+            "e2": {"message": "Execution aborted", "notAbortable": [dict(self.SLURM_ENTRY)],
+                   "warnings": ["Sub-process of type 'slurmJob' (slurm-00001) could not be aborted"]},
+        })
+        payload = json.loads(resp["body"])
+        assert payload["warnings"] == [
+            "e1: Sub-process may still be running",
+            "e2: Sub-process of type 'slurmJob' (slurm-00001) could not be aborted",
+        ]
+        assert payload["notAbortable"] == [{"executionId": "e2", **self.SLURM_ENTRY}]
+        assert [r["status"] for r in payload["message"]["results"]] == ["aborted", "aborted"]
+
+    def test_clean_group_abort_carries_neither_array(self):
+        resp = self._group_abort({
+            "e1": {"message": "Execution aborted"},
+            "e2": {"message": "Execution aborted"},
+        })
+        payload = json.loads(resp["body"])
+        assert set(payload) == {"message"}
+
+    def test_a_failed_member_abort_contributes_no_entries(self):
+        members = [{"workflowExecutionId": "e1", "executionStatus": "RUNNING"}]
+        with patch(f"{MOD}._executions_in_group", return_value=members), \
+             patch(f"{MOD}.authorize_abort", return_value=(True, "")), \
+             patch(f"{MOD}.abort_execution", return_value={
+                 "statusCode": 500, "body": json.dumps({"notAbortable": [dict(self.SLURM_ENTRY)]})}):
+            payload = json.loads(le.abort_group({}, "g1")["body"])
+        assert set(payload) == {"message"}
+        assert payload["message"]["results"] == [{"executionId": "e1", "status": "error"}]
 
     def test_empty_group_404(self):
         with patch(f"{MOD}._executions_in_group", return_value=[]):
@@ -631,18 +739,22 @@ class TestGetExecutionLogsLiveFallback:
         assert "live line" in body["executionLog"]
         fls.assert_called_once()
 
-    def test_whole_execution_uses_stored_when_present(self):
+    def test_whole_execution_uses_stored_when_the_live_read_is_empty(self):
+        # The stored copy is served when the live read has nothing (e.g. the log group's retention
+        # has dropped the run's events); the live read is still made, since a stored copy taken as
+        # the run ended can hold less than CloudWatch does now.
         le.claims_and_roles = {"tokens": ["u1"]}
         main = {"workflowId": "wf", "workflowDatabaseId": "db", "executionLog": "stored text",
                 "executionError": "", "executionLogGroupArn": "arn:...:log-group:/g:*"}
         with patch(f"{MOD}.get_execution_main_row", return_value=main), \
              patch(f"{MOD}.authorize_execution_access", return_value=(True, "")), \
-             patch(f"{MOD}._full_log_search") as fls:
+             patch(f"{MOD}._full_log_search",
+                   return_value={"events": [], "nextToken": None}) as fls:
             resp = le.get_execution_logs({}, "e1000000000000000000000000000001", self._q(mode="truncated"))
         body = json.loads(resp["body"])["message"]
         assert body["logsSource"] == "stored"
         assert body["executionLog"] == "stored text"
-        fls.assert_not_called()
+        fls.assert_called_once()
 
     def test_pipeline_scope_falls_back_to_live_when_stored_empty(self):
         le.claims_and_roles = {"tokens": ["u1"]}
@@ -710,7 +822,7 @@ class TestGetExecutionLogsLiveFallback:
                 "pipelineExecutionType": "Lambda", "pipelineResourceArn": "vams-vamsExecuteConv"}
         with patch(f"{MOD}.get_execution_main_row", return_value=main),              patch(f"{MOD}.authorize_execution_access", return_value=(True, "")),              patch(f"{MOD}.get_pipeline_execution_rows", return_value=[prow]),              patch(f"{MOD}._full_log_search", return_value={"events": [], "nextToken": None}),              patch(f"{MOD}._sfn_execution_history_events",
                    return_value={"events": [], "nextToken": None}),              patch(f"{MOD}._fetch_registered_log_events",
-                   return_value=(True, [{"timestamp": 5, "message": "START RequestId: abc"}])) as fetch:
+                   return_value=(True, [{"timestamp": 5, "message": "START RequestId: abc"}], None)) as fetch:
             resp = le.get_execution_logs(
                 {}, "e1000000000000000000000000000001", self._q(mode="full", pipelineExecutionId="pe-1"))
         assert resp["statusCode"] == 200
@@ -723,19 +835,21 @@ class TestGetExecutionLogsLiveFallback:
 
     def test_full_mode_scopes_the_invocation_log_to_this_execution(self):
         # A lambda's log group is shared across every execution of that pipeline, so the read MUST be
-        # filtered to this execution (and step) or one run's view leaks another's events.
+        # filtered to this execution or one run's view leaks another's events. It is scoped to the
+        # execution alone: the function logs the invoke body, which carries the workflow execution id
+        # but not the pipeline execution id, so requiring both read every plain Lambda step as empty.
         le.claims_and_roles = {"tokens": ["u1"]}
         main = {"workflowId": "wf", "workflowDatabaseId": "db",
                 "executionLogGroupArn": "arn:aws:logs:us-west-2:1:log-group:/g:*"}
         prow = {"pipelineExecutionId": "pe-1", "registeredLogs": [], "registeredSubExecutions": [],
                 "pipelineExecutionType": "Lambda", "pipelineResourceArn": "vams-fn"}
         with patch(f"{MOD}.get_execution_main_row", return_value=main),              patch(f"{MOD}.authorize_execution_access", return_value=(True, "")),              patch(f"{MOD}.get_pipeline_execution_rows", return_value=[prow]),              patch(f"{MOD}._full_log_search", return_value={"events": [], "nextToken": None}),              patch(f"{MOD}._sfn_execution_history_events",
-                   return_value={"events": [], "nextToken": None}),              patch(f"{MOD}._fetch_registered_log_events", return_value=(True, [])) as fetch:
+                   return_value={"events": [], "nextToken": None}),              patch(f"{MOD}._fetch_registered_log_events", return_value=(True, [], None)) as fetch:
             le.get_execution_logs({}, "e1000000000000000000000000000001", self._q(mode="full", pipelineExecutionId="pe-1"))
         call = next(c for c in fetch.call_args_list
                     if "/aws/lambda/vams-fn" in c.args[0])
         scope = call.kwargs.get("scope_terms") or []
-        assert "e1000000000000000000000000000001" in scope and "pe-1" in scope
+        assert scope == ["e1000000000000000000000000000001"]
 
     @pytest.mark.parametrize("execution_type,resource", [
         ("SQS", "https://sqs.us-west-2.amazonaws.com/1/q"),
@@ -752,7 +866,7 @@ class TestGetExecutionLogsLiveFallback:
         prow = {"pipelineExecutionId": "pe-1", "registeredLogs": [], "registeredSubExecutions": [],
                 "pipelineExecutionType": execution_type, "pipelineResourceArn": resource}
         with patch(f"{MOD}.get_execution_main_row", return_value=main),              patch(f"{MOD}.authorize_execution_access", return_value=(True, "")),              patch(f"{MOD}.get_pipeline_execution_rows", return_value=[prow]),              patch(f"{MOD}._full_log_search", return_value={"events": [], "nextToken": None}),              patch(f"{MOD}._sfn_execution_history_events",
-                   return_value={"events": [], "nextToken": None}),              patch(f"{MOD}._fetch_registered_log_events", return_value=(True, [])) as fetch:
+                   return_value={"events": [], "nextToken": None}),              patch(f"{MOD}._fetch_registered_log_events", return_value=(True, [], None)) as fetch:
             resp = le.get_execution_logs(
                 {}, "e1000000000000000000000000000001", self._q(mode="full", pipelineExecutionId="pe-1"))
         assert resp["statusCode"] == 200
@@ -769,7 +883,7 @@ class TestGetExecutionLogsLiveFallback:
                 "pipelineExecutionType": "Lambda", "pipelineResourceArn": "vams-fn"}
         with patch(f"{MOD}.get_execution_main_row", return_value=main),              patch(f"{MOD}.authorize_execution_access", return_value=(True, "")),              patch(f"{MOD}.get_pipeline_execution_rows", return_value=[prow]),              patch(f"{MOD}._full_log_search", return_value={"events": [], "nextToken": None}),              patch(f"{MOD}._sfn_execution_history_events",
                    return_value={"events": [], "nextToken": None}),              patch(f"{MOD}._fetch_registered_log_events",
-                   return_value=(False, "AccessDeniedException")):
+                   return_value=(False, "AccessDeniedException", None)):
             resp = le.get_execution_logs(
                 {}, "e1000000000000000000000000000001", self._q(mode="full", pipelineExecutionId="pe-1"))
         assert resp["statusCode"] == 200
@@ -799,7 +913,7 @@ class TestGetExecutionLogsLiveFallback:
                    return_value="arn:aws:logs:us-west-2:1:log-group:/aws/vendedlogs/sub") as resolve, \
              patch(f"{MOD}._fetch_registered_log_events",
                    return_value=(True, [{"timestamp": 3, "message": "sub log line",
-                                         "logGroupArn": "arn:...:/aws/vendedlogs/sub"}])) as fetch:
+                                         "logGroupArn": "arn:...:/aws/vendedlogs/sub"}], None)) as fetch:
             resp = le.get_execution_logs(
                 {}, "e1000000000000000000000000000001", self._q(mode="full", pipelineExecutionId="pe-1"))
         body = json.loads(resp["body"])["message"]
@@ -832,7 +946,7 @@ class TestGetExecutionLogsLiveFallback:
                    return_value={"events": [], "nextToken": None}), \
              patch(f"{MOD}._resolve_sfn_log_group_arn", return_value=shared), \
              patch(f"{MOD}._fetch_registered_log_events",
-                   return_value=(True, [])) as fetch:
+                   return_value=(True, [], None)) as fetch:
             le.get_execution_logs({}, "e1000000000000000000000000000001", self._q(mode="full", pipelineExecutionId="pe-1"))
         # The shared group is read exactly once (from registeredLogs), not again after resolution.
         assert fetch.call_count == 1
@@ -889,6 +1003,178 @@ class TestSfnHistoryFormatting:
         with patch.object(le, "sfn") as m_sfn:
             m_sfn.describe_state_machine.return_value = {"loggingConfiguration": {"destinations": []}}
             assert le._resolve_sfn_log_group_arn("arn:sm") == ""
+
+    def test_the_cloudwatch_next_token_is_never_handed_to_step_functions(self):
+        with patch.object(le, "sfn") as m_sfn:
+            m_sfn.get_execution_history.return_value = {"events": []}
+            le._sfn_execution_history_events("arn:exec", {"nextToken": "cloudwatch-token", "limit": "50"})
+        kwargs = m_sfn.get_execution_history.call_args.kwargs
+        assert "nextToken" not in kwargs
+        assert kwargs["maxResults"] == 50
+
+    def test_a_stage_name_restricts_the_history_to_that_state(self):
+        import datetime
+        ts = datetime.datetime(2026, 1, 2, 3, 4, 5, tzinfo=datetime.timezone.utc)
+        fake = {"events": [
+            {"id": 1, "previousEventId": 0, "type": "TaskStateEntered", "timestamp": ts,
+             "stateEnteredEventDetails": {"name": "Prepare"}},
+            {"id": 2, "previousEventId": 1, "type": "TaskStateExited", "timestamp": ts,
+             "stateExitedEventDetails": {"name": "Prepare"}},
+            {"id": 3, "previousEventId": 2, "type": "TaskStateEntered", "timestamp": ts,
+             "stateEnteredEventDetails": {"name": "Batch"}},
+            {"id": 4, "previousEventId": 3, "type": "TaskFailed", "timestamp": ts,
+             "taskFailedEventDetails": {"resourceType": "batch", "error": "E", "cause": "boom"}},
+            {"id": 5, "previousEventId": 4, "type": "TaskStateExited", "timestamp": ts,
+             "stateExitedEventDetails": {"name": "Batch"}},
+        ]}
+        with patch.object(le, "sfn") as m_sfn:
+            m_sfn.get_execution_history.return_value = fake
+            out = le._sfn_execution_history_events("arn:exec", {}, stage_name="Batch")
+        # The slice is Batch's Entered..Exited range: every line names that state or its task, none
+        # names Prepare, and the failure line carries the error and cause.
+        msgs = [e["message"] for e in out["events"]]
+        assert msgs and all("Batch" in m or "batch" in m for m in msgs)
+        assert not any("Prepare" in m for m in msgs)
+        assert any("TaskFailed" in m and "E" in m and "boom" in m for m in msgs)
+
+    def test_the_registered_log_reader_pages_and_returns_the_token(self):
+        with patch.object(le, "logs_client") as m_logs:
+            m_logs.filter_log_events.return_value = {
+                "events": [{"timestamp": 1, "message": "m"}], "nextToken": "page-2"}
+            ok, events, token = le._fetch_registered_log_events(
+                "arn:aws:logs:us-west-2:1:log-group:/g:*", "stream-1", {"limit": "10"},
+                next_token="page-1")
+        assert ok is True and token == "page-2"
+        assert events == [{"timestamp": 1, "message": "m", "logGroupName": "/g"}]
+        kwargs = m_logs.filter_log_events.call_args.kwargs
+        assert kwargs["nextToken"] == "page-1" and kwargs["logStreamNames"] == ["stream-1"]
+        assert "filterPattern" not in kwargs
+
+    def test_the_registered_log_reader_reports_failures_as_a_triple(self):
+        with patch.object(le, "logs_client") as m_logs:
+            m_logs.filter_log_events.side_effect = botocore.exceptions.ClientError(
+                {"Error": {"Code": "ResourceNotFoundException"}}, "FilterLogEvents")
+            assert le._fetch_registered_log_events("arn:aws:logs:us-west-2:1:log-group:/g", "", {}) == (
+                False, "ResourceNotFoundException", None)
+        # A location that is not a log-group ARN fails the same triple shape before any AWS call.
+        ok, reason, token = le._fetch_registered_log_events("not-an-arn", "", {})
+        assert ok is False and token is None and "ARN" in reason
+
+
+@pytest.mark.unit
+class TestStateMachineDescribeMemo:
+    """One DescribeStateMachine per state machine per invocation: the details view asks for each
+    registered sub-state-machine's log destination and definition, and a multi-step workflow registers
+    the same machine several times."""
+
+    SM = "arn:aws:states:us-west-2:1:stateMachine:sub"
+
+    def _details_event(self, execution_id="e0000000000000000000000000000001"):
+        return {
+            "requestContext": {"http": {"method": "GET",
+                                        "path": f"/workflows/executions/{execution_id}/details"},
+                               "authorizer": {}},
+            "pathParameters": {"executionId": execution_id},
+            "queryStringParameters": {},
+            "headers": {"authorization": "Bearer t"},
+        }
+
+    def test_one_describe_per_arn_serves_definition_name_and_log_group(self):
+        with patch.object(le, "sfn") as m_sfn:
+            m_sfn.describe_state_machine.return_value = {
+                "name": "sub",
+                "definition": json.dumps({"StartAt": "A", "States": {"A": {"Type": "Pass", "End": True}}}),
+                "loggingConfiguration": {"destinations": [
+                    {"cloudWatchLogsLogGroup": {"logGroupArn": "arn:aws:logs:us-west-2:1:log-group:/g:*"}}]}}
+            first = le._describe_state_machine_cached(self.SM)
+            second = le._describe_state_machine_cached(self.SM)
+            resolved = le._resolve_sfn_log_group_arn(self.SM)
+        assert m_sfn.describe_state_machine.call_count == 1
+        assert first is second
+        assert first["name"] == "sub" and first["definition"]["StartAt"] == "A"
+        assert resolved == "arn:aws:logs:us-west-2:1:log-group:/g:*"
+
+    def test_a_failed_describe_is_empty_named_by_arn_tail_and_memoised(self):
+        with patch.object(le, "sfn") as m_sfn:
+            m_sfn.describe_state_machine.side_effect = botocore.exceptions.ClientError(
+                {"Error": {"Code": "ThrottlingException"}}, "DescribeStateMachine")
+            out = le._describe_state_machine_cached(self.SM)
+            le._describe_state_machine_cached(self.SM)
+        assert out == {"definition": None, "logGroupArn": "", "name": "sub"}
+        assert m_sfn.describe_state_machine.call_count == 1
+
+    def test_an_oversized_or_invalid_definition_is_left_unparsed(self):
+        with patch.object(le, "sfn") as m_sfn:
+            m_sfn.describe_state_machine.return_value = {
+                "definition": "x" * (le.MAX_SUB_STATE_MACHINE_DEFINITION_BYTES + 1)}
+            assert le._describe_state_machine_cached(self.SM)["definition"] is None
+            le._state_machine_describe_cache.clear()
+            m_sfn.describe_state_machine.return_value = {"definition": "{not json"}
+            assert le._describe_state_machine_cached(self.SM)["definition"] is None
+            le._state_machine_describe_cache.clear()
+            m_sfn.describe_state_machine.return_value = {"definition": json.dumps(["a list"])}
+            assert le._describe_state_machine_cached(self.SM)["definition"] is None
+
+    def test_an_empty_arn_is_not_described(self):
+        with patch.object(le, "sfn") as m_sfn:
+            assert le._describe_state_machine_cached("") == {"definition": None, "logGroupArn": "", "name": ""}
+        m_sfn.describe_state_machine.assert_not_called()
+
+    def test_lambda_handler_clears_the_memos(self):
+        le._state_machine_describe_cache["arn:stale"] = {"definition": None, "logGroupArn": "x", "name": "n"}
+        le._batch_job_describe_cache["job-stale"] = ({"jobId": "job-stale", "status": "SUCCEEDED"}, "")
+        with patch(f"{MOD}.request_to_claims", return_value={"tokens": []}), \
+             patch(f"{MOD}.CasbinEnforcer", return_value=_allow_all()), \
+             patch(f"{MOD}.get_execution_main_row", return_value=None):
+            le.lambda_handler(self._details_event(), MagicMock())
+        assert le._state_machine_describe_cache == {}
+        assert le._batch_job_describe_cache == {}
+
+    def test_the_constants_hold_the_documented_values(self):
+        assert le.MAX_SUB_STATE_MACHINE_DEFINITION_BYTES == 256 * 1024
+        assert le.MAX_SUB_STAGES_REPORTED == 50 and le.MAX_SUB_STAGE_DEPTH == 3
+        assert le.MAX_SUB_STAGE_HISTORY_PAGES == 5 and le.MAX_SUB_STAGE_HISTORY_PAGES_PER_REQUEST == 20
+        assert le.MAX_SUB_STAGE_ERROR_CHARS == 256
+        assert le.MAX_REGISTERED_LOGS_INSPECTED == 20
+
+
+@pytest.mark.unit
+class TestBatchJobDescribeMemo:
+    """One DescribeJobs per Batch job id per invocation. The built-in machines discard the SubmitJob
+    result (verified live on prod5), so every Batch stage's container log stream is resolved through this call, and a
+    step's details and logs views may ask about the same job more than once within one request."""
+
+    def test_one_describe_per_job_id_returns_the_job(self):
+        job = {"jobId": "job-1", "status": "SUCCEEDED", "container": {"logStreamName": "jd/default/t1"}}
+        with patch.object(le, "batch_client") as m_batch:
+            m_batch.describe_jobs.return_value = {"jobs": [job]}
+            first = le._describe_batch_job_cached("job-1")
+            second = le._describe_batch_job_cached("job-1")
+        m_batch.describe_jobs.assert_called_once_with(jobs=["job-1"])
+        assert first == (job, "")
+        assert second is first
+
+    def test_a_job_batch_no_longer_lists_is_none_without_an_error_code_and_memoised(self):
+        # Batch keeps terminal jobs for about seven days; afterwards DescribeJobs answers jobs: [].
+        with patch.object(le, "batch_client") as m_batch:
+            m_batch.describe_jobs.return_value = {"jobs": []}
+            assert le._describe_batch_job_cached("job-old") == (None, "")
+            assert le._describe_batch_job_cached("job-old") == (None, "")
+        assert m_batch.describe_jobs.call_count == 1
+
+    def test_a_failed_describe_is_none_with_the_error_code_and_memoised(self):
+        with patch.object(le, "batch_client") as m_batch:
+            m_batch.describe_jobs.side_effect = botocore.exceptions.ClientError(
+                {"Error": {"Code": "AccessDeniedException"}}, "DescribeJobs")
+            assert le._describe_batch_job_cached("job-1") == (None, "AccessDeniedException")
+            le._describe_batch_job_cached("job-1")
+        assert m_batch.describe_jobs.call_count == 1
+
+    def test_an_empty_job_id_is_not_described(self):
+        with patch.object(le, "batch_client") as m_batch:
+            assert le._describe_batch_job_cached("") == (None, "")
+            assert le._describe_batch_job_cached(None) == (None, "")
+        m_batch.describe_jobs.assert_not_called()
 
 
 @pytest.mark.unit
@@ -1046,6 +1332,64 @@ class TestPermanentDeleteExpiredHistory:
         assert resp["statusCode"] == 400
         assert "in progress" in json.loads(resp["body"])["message"].lower()
 
+    def _delete_with_failed_lookup(self, lookup_error):
+        """Permanent delete of a non-terminal row whose DescribeExecution raises lookup_error, with the
+        handler's logger and the row deletes spied on."""
+        le.claims_and_roles = {"tokens": ["u1"]}
+        with patch(f"{MOD}.get_execution_main_row", return_value=self._main_row()), \
+             patch(f"{MOD}.authorize_abort", return_value=(True, "")), \
+             patch(f"{MOD}._delete_all_rows") as m_delete_rows, \
+             patch(f"{MOD}.dynamodb") as m_dynamo, \
+             patch(f"{MOD}.logger") as m_logger, \
+             patch(f"{MOD}.sfn") as m_sfn:
+            m_sfn.describe_execution.side_effect = lookup_error
+            resp = le.permanent_delete_execution({}, "e1000000000000000000000000000001")
+        return resp, m_logger, m_delete_rows, m_dynamo
+
+    @pytest.mark.parametrize("code", ["ThrottlingException", "AccessDeniedException"])
+    def test_failed_lookup_logs_at_error_with_its_code(self, code):
+        # #1440: validation_error() logs the 400 at WARNING, so the handler's own line must be the
+        # ERROR an alarm or a log search for errors finds, and it names the Step Functions error code.
+        resp, m_logger, m_delete_rows, m_dynamo = self._delete_with_failed_lookup(self._client_error(code))
+        assert resp["statusCode"] == 400
+        assert json.loads(resp["body"]) == {
+            "message": "Execution is in progress; abort it before permanent delete."}
+        assert m_logger.error.call_count == 1
+        logged = m_logger.error.call_args.args[0]
+        assert code in logged
+        assert "e1000000000000000000000000000001" in logged
+        m_logger.info.assert_not_called()
+        m_delete_rows.assert_not_called()
+        m_dynamo.Table.return_value.delete_item.assert_not_called()
+
+    def test_unexpected_lookup_failure_logs_at_error_with_its_trace(self):
+        resp, m_logger, m_delete_rows, m_dynamo = self._delete_with_failed_lookup(RuntimeError("boom"))
+        assert resp["statusCode"] == 400
+        assert json.loads(resp["body"]) == {
+            "message": "Execution is in progress; abort it before permanent delete."}
+        assert m_logger.exception.call_count == 1
+        assert "e1000000000000000000000000000001" in m_logger.exception.call_args.args[0]
+        m_logger.info.assert_not_called()
+        m_delete_rows.assert_not_called()
+        m_dynamo.Table.return_value.delete_item.assert_not_called()
+
+    def test_expired_history_logs_no_error(self):
+        # The benign case (the execution's history is gone) stays at INFO and the delete goes ahead.
+        le.claims_and_roles = {"tokens": ["u1"]}
+        with patch(f"{MOD}.get_execution_main_row", return_value=self._main_row()), \
+             patch(f"{MOD}.authorize_abort", return_value=(True, "")), \
+             patch(f"{MOD}.get_pipeline_execution_rows", return_value=[]), \
+             patch(f"{MOD}._delete_all_rows"), \
+             patch(f"{MOD}.dynamodb") as m_dynamo, \
+             patch(f"{MOD}.logger") as m_logger, \
+             patch(f"{MOD}.sfn") as m_sfn:
+            m_dynamo.Table.return_value = MagicMock()
+            m_sfn.describe_execution.side_effect = self._client_error("ExecutionDoesNotExist")
+            resp = le.permanent_delete_execution({}, "e1000000000000000000000000000001")
+        assert resp["statusCode"] == 200
+        m_logger.error.assert_not_called()
+        m_logger.exception.assert_not_called()
+
 
 @pytest.mark.unit
 class TestRerunEnforcesExecuteRoute:
@@ -1199,7 +1543,8 @@ class TestDetailsInputMetadataScopes:
         ])
         assert details["inputDatabaseMetadata"] == [
             {"databaseId": "src-db", "assetId": "", "filePath": "/", "scope": "database",
-             "metadata": {"program": "apollo"}, "attributes": {}, "pipelineId": "p1"}]
+             "metadata": {"program": "apollo"}, "attributes": {}, "expanded": False,
+             "pipelineId": "p1"}]
         # The asset row stays where a client already reads it, and the database row is NOT duplicated.
         assert [md["assetId"] for md in details["inputMetadata"]] == ["a1"]
 

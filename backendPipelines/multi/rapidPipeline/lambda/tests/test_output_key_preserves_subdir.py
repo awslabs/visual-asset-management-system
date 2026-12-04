@@ -315,6 +315,29 @@ class TestSubdirectoryStaysShellInert:
 
 
 @pytest.mark.unit
+class TestEmptySegmentPaths:
+    """``//model.obj`` is its own file (an empty segment after the asset's folder), so its output is staged
+    at ``files//model.glb``, which the workflow's output step writes beside it; ``files/model.glb`` would
+    land beside the other file ``/model.obj``."""
+
+    @pytest.mark.parametrize("relative_path, staged", [
+        ("/model.obj", "model.glb"),
+        ("//model.obj", "/model.glb"),
+        ("///model.obj", "//model.glb"),
+        ("/a//model.obj", "a//model.glb"),
+        ("/sub/model.obj", "sub/model.glb"),
+    ])
+    def test_the_output_is_staged_at_the_inputs_own_folder(self, relative_path, staged):
+        assert _uploaded_key(_run(relative_path)) == FILES_PREFIX + staged
+
+    def test_a_same_format_double_slash_output_keeps_its_folder(self):
+        assert _uploaded_key(_run("//model.glb")) == FILES_PREFIX + "/optimized/model.glb"
+
+    def test_a_double_slash_file_beside_its_single_slash_neighbour_keeps_apart(self):
+        assert _uploaded_key(_run("//model.obj")) != _uploaded_key(_run("/model.obj"))
+
+
+@pytest.mark.unit
 class TestOutputObjectPrefixSeparators:
     """The prefix/subdirectory join, asserted directly — one separator, never two, never none."""
 
@@ -323,7 +346,10 @@ class TestOutputObjectPrefixSeparators:
         ("a/files/", "sub/dir", "a/files/sub/dir/"),
         ("a/files", "sub/dir", "a/files/sub/dir/"),
         ("a/files", "", "a/files/"),
-        ("a/files/", "/sub/dir/", "a/files/sub/dir/"),
+        ("a/files/", "sub/dir/", "a/files/sub/dir/"),
+        # A leading '/' is an empty-named folder ('//sub/dir/model.obj'), so it is kept.
+        ("a/files/", "/sub/dir/", "a/files//sub/dir/"),
+        ("a/files/", "/", "a/files//"),
         ("a/files/", None, "a/files/"),
         ("", "sub", "sub/"),
         ("", "", ""),
@@ -334,8 +360,11 @@ class TestOutputObjectPrefixSeparators:
     @pytest.mark.parametrize("relative_path,expected", [
         ("/model.obj", ""),
         ("model.obj", ""),
-        ("/sub/model.obj", "sub"),
-        ("/sub/dir/model.obj", "sub/dir"),
+        ("/sub/model.obj", "sub/"),
+        ("/sub/dir/model.obj", "sub/dir/"),
+        ("//model.obj", "/"),
+        ("///model.obj", "//"),
+        ("/a//model.obj", "a//"),
         ("", ""),
         (None, ""),
     ])

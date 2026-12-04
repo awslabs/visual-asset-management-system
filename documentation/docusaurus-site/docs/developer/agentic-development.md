@@ -37,7 +37,7 @@ The root `CLAUDE.md` file provides project-wide context that applies across all 
 
 ### Layer 2: Component-Specific Steering
 
-Each major component directory contains its own `CLAUDE.md` with patterns specific to that component. These documents cover directory structure, coding standards, key files, anti-patterns, and component-specific checklists.
+Each major component directory contains its own `CLAUDE.md` with patterns specific to that component, and so do four subdirectories with conventions of their own: the backend test suite, the Playwright end-to-end tests, the viewer plugin system, and the pipeline nested stacks. These documents cover directory structure, coding standards, key files, anti-patterns, and component-specific checklists.
 
 ### Layer 3: Workflow Documents
 
@@ -47,15 +47,20 @@ The `.kiro/steering/` directory contains detailed development workflow guides. T
 
 ### CLAUDE.md Files
 
-| File                      | Scope                  | Key Topics                                                                                                  |
-| ------------------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `CLAUDE.md`               | Project-wide           | Architecture overview, cross-component patterns, critical rules, gold standard references, deployment modes |
-| `web/CLAUDE.md`           | React frontend         | Cloudscape components, HashRouter, Synonyms system, service-layer pattern, viewer plugins, feature switches |
-| `backend/CLAUDE.md`       | Python Lambda backend  | Pydantic v1 models, Casbin authorization, DynamoDB patterns, Lambda handler structure, logging and testing  |
-| `infra/CLAUDE.md`         | AWS CDK infrastructure | Nested stacks, Lambda builders, security helpers, configuration system, multi-partition support             |
-| `tools/VamsCLI/CLAUDE.md` | Python CLI tool        | Click framework, profile management, command groups, constants pattern, JSON output mode                    |
-| `tools/VamsMCP/CLAUDE.md` | MCP server             | Tool definitions and gating tiers, pagination and response shapes, stdout discipline, CLI reuse rules       |
-| `documentation/CLAUDE.md` | Documentation site     | Docusaurus conventions, writing style, sidebar configuration, cross-reference sources                       |
+| File                                         | Scope                       | Key Topics                                                                                                                                                                    |
+| -------------------------------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CLAUDE.md`                                  | Project-wide                | Architecture overview, cross-component patterns, critical rules, gold standard references, deployment modes                                                                   |
+| `web/CLAUDE.md`                              | React frontend              | Cloudscape components, HashRouter, Synonyms system, service-layer pattern, viewer plugins, feature switches                                                                   |
+| `web/e2e/CLAUDE.md`                          | Playwright end-to-end tests | Tracked core specs versus untracked ad-hoc specs, environment-independent and non-mutating specs, shared harness, running the suite                                           |
+| `web/src/visualizerPlugin/CLAUDE.md`         | Viewer plugin system        | Plugin architecture, current viewers, adding a viewer plugin, plugin config fields, CSP and `unsafe-eval`, signed URLs in framed viewers                                      |
+| `backend/CLAUDE.md`                          | Python Lambda backend       | Pydantic v1 models, Casbin authorization, DynamoDB patterns, Lambda handler structure, logging and testing                                                                    |
+| `backend/tests/CLAUDE.md`                    | Backend test suite          | pytest configuration, mock module hierarchy, per-handler `conftest.py` patterns, event-shape coverage, `xfail` and `temporary` markers                                        |
+| `backendPipelines/CLAUDE.md`                 | Processing pipelines        | Execution types, S3 output paths, `assetId` threading, vamsSchema registration, sub-process and log registration, new-pipeline checklist                                      |
+| `infra/CLAUDE.md`                            | AWS CDK infrastructure      | Nested stacks, Lambda builders, security helpers, configuration system, multi-partition support                                                                               |
+| `infra/lib/nestedStacks/pipelines/CLAUDE.md` | Pipeline nested stacks      | Pipeline nested stack pattern, Lambda package layout, VPC builder wiring, sub-process and log registration wiring, S3 output paths                                            |
+| `tools/VamsCLI/CLAUDE.md`                    | Python CLI tool             | Click framework, profile management, command groups, constants pattern, JSON output mode                                                                                      |
+| `tools/VamsMCP/CLAUDE.md`                    | MCP server                  | Tool definitions and gating tiers, agent-facing descriptions and their budget, annotations, typed results, pagination and response shapes, stdout discipline, CLI reuse rules |
+| `documentation/CLAUDE.md`                    | Documentation site          | Docusaurus conventions, writing style, sidebar configuration, cross-reference sources                                                                                         |
 
 ### Workflow Documents
 
@@ -78,20 +83,22 @@ The steering documents enforce consistent patterns across the codebase. The foll
 
 Adding a new API endpoint in VAMS requires coordinated changes across as many as ten files, spanning the backend, infrastructure, front end, client tooling, and documentation. The root `CLAUDE.md` defines this pattern explicitly:
 
-| Step | File                                                          | Action                                                           |
-| ---- | ------------------------------------------------------------- | ---------------------------------------------------------------- |
-| 1    | `backend/backend/common/apiRoutes.py`                         | Define the route constant and add it to its category group array |
-| 2    | `backend/backend/handlers/{domain}/{handler}.py`              | Implement Lambda handler with Casbin enforcement                 |
-| 3    | `backend/backend/models/{domain}.py`                          | Define request/response models (Pydantic v1)                     |
-| 4    | `infra/lib/lambdaBuilder/{domain}Functions.ts`                | Build Lambda with environment variables, permissions, VPC config |
-| 5    | `infra/lib/nestedStacks/apiLambda/apiBuilder2-nestedStack.ts` | Attach Lambda to API Gateway route                               |
-| 6    | `web/src/services/APIService.ts`                              | Add API call method                                              |
-| 7    | `tools/VamsCLI/vamscli/commands/{group}.py`                   | Add CLI command, and the endpoint path to `constants.py`         |
-| 8    | `tools/VamsMCP/vams_mcp/server.py`                            | Expose as an MCP tool if agents should reach it                  |
-| 9    | `documentation/VAMS_API.yaml`                                 | Add the path and its component schemas to the OpenAPI spec       |
-| 10   | `documentation/docusaurus-site/docs/api/{domain}.md`          | Add the human-readable endpoint reference                        |
+| Step | File                                                          | Action                                                                                                                    |
+| ---- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| 1    | `backend/backend/common/apiRoutes.py`                         | Define the route constant and add it to its category group array                                                          |
+| 2    | `backend/backend/handlers/{domain}/{handler}.py`              | Implement Lambda handler with Casbin enforcement                                                                          |
+| 3    | `backend/backend/models/{domain}.py`                          | Define request/response models (Pydantic v1)                                                                              |
+| 4    | `infra/lib/lambdaBuilder/{domain}Functions.ts`                | Build Lambda with environment variables, permissions, VPC config                                                          |
+| 5    | `infra/lib/nestedStacks/apiLambda/apiBuilder2-nestedStack.ts` | Attach Lambda to API Gateway route (`apiBuilder3-nestedStack.ts` when the template size guard says `apiBuilder2` is full) |
+| 6    | `web/src/services/APIService.ts`                              | Add API call method                                                                                                       |
+| 7    | `tools/VamsCLI/vamscli/commands/{group}.py`                   | Add CLI command, and the endpoint path to `constants.py`                                                                  |
+| 8    | `tools/VamsMCP/vams_mcp/server.py`                            | Expose as an MCP tool if agents should reach it, and record the CLI method in `tools/VamsMCP/tests/api_coverage.py`       |
+| 9    | `documentation/VAMS_API.yaml`                                 | Add the path and its component schemas to the OpenAPI spec                                                                |
+| 10   | `documentation/docusaurus-site/docs/api/{domain}.md`          | Add the human-readable endpoint reference                                                                                 |
 
 Without steering documents, an AI agent might create a handler without the corresponding API Gateway route (resulting in dead code), add a route without a handler (resulting in 500 errors), or stop at the backend and leave the client tooling and documentation describing an API that no longer matches the deployment.
+
+In a fork of VAMS, the same ten steps target the fork extension points instead of the core files, so the fork merges upstream releases without conflicts; the `/add-api-endpoint` skill has a fork mode for this. See [Extending VAMS in a Fork](customizing-vams.md).
 
 ### Example 2: Synonyms System for Customizable Display Names
 
@@ -105,7 +112,7 @@ The frontend steering document (`web/CLAUDE.md`) enforces the use of VAMS Synony
 // CORRECT - use Synonyms for customizable display names
 import Synonyms from "../../synonyms";
 <Header>{Synonyms.Assets}</Header>
-<p>Select a {Synonyms.Database}</p>
+<p>{`Select the ${Synonyms.database} to continue`}</p>
 ```
 
 The steering document specifies that Synonyms must be used in headers, labels, descriptions, placeholders, alt text, error messages, success messages, button text, modal titles, and empty state text. It also specifies that Synonyms must not be used in API request body values, variable names, route paths, or log messages.
@@ -162,30 +169,26 @@ These commands encode the cross-component patterns from the steering documents i
 
 The steering documents above guide agents that **write VAMS code**. VAMS also ships two components for agents that **operate a running VAMS deployment** — searching, inspecting, and managing assets on a user's behalf. Both authenticate through the user's existing VAMS credentials and inherit exactly that user's two-tier (RBAC/ABAC) permissions, so an agent can never reach data the user could not reach through the web application or the CLI.
 
-| Component        | Location                        | Interface                         | Use when                                                                   |
-| :--------------- | :------------------------------ | :-------------------------------- | :------------------------------------------------------------------------- |
-| VAMS MCP server  | `tools/VamsMCP/`                | Model Context Protocol over stdio | The agent host supports MCP and you want typed, structured tools           |
-| VAMS agent skill | `tools/VamsAgentSkill/SKILL.md` | Shell commands via `vamscli`      | The host has no MCP support, or you want the agent to use the CLI directly |
+| Component        | Location                        | Interface                                                                  | Use when                                                                   |
+| :--------------- | :------------------------------ | :------------------------------------------------------------------------- | :------------------------------------------------------------------------- |
+| VAMS MCP server  | `tools/VamsMCP/`                | Model Context Protocol over stdio, or streamable HTTP when hosted remotely | The agent host supports MCP and you want typed, structured tools           |
+| VAMS agent skill | `tools/VamsAgentSkill/SKILL.md` | Shell commands via `vamscli`                                               | The host has no MCP support, or you want the agent to use the CLI directly |
 
 ### VAMS MCP Server
 
 The MCP server exposes the VAMS API as agent-callable tools for any MCP-capable host (Kiro, Claude Desktop, Amazon Bedrock agents, or an internal orchestrator). It is built on the `mcp` SDK and reuses the VamsCLI `APIClient`, inheriting its retries, throttling backoff, typed errors, and automatic token refresh.
 
-The server stores no keys, tokens, or URLs. It reads the API Gateway URL and authentication from the local `vamscli` profile, so the MCP host configuration contains no secrets and every user runs the server against their own account:
+The server stores no keys, tokens, or URLs. It reads the API Gateway URL and authentication from the local `vamscli` profile, so the MCP host configuration contains no secrets and every user runs the server against their own account. Installation, client registration, configuration, upgrading and troubleshooting are covered in [MCP Server](../mcp/mcp-server.md).
 
-```bash
-pip install ./tools/VamsCLI
-vamscli setup https://<your-api-id>.execute-api.<region>.amazonaws.com
-vamscli auth login -u you@example.com
-```
+An operator can also host the server remotely over streamable HTTP for clients that support only remote servers, such as Amazon Quick. It then reads no profile: it verifies each request's OAuth access token itself and calls the API with that token for that request only, so every call still runs as its own user. Tool sets (`VAMS_MCP_TOOLSETS`) keep each connection within a client's tool limit. See [Remote MCP Server](../mcp/remote-mcp-server.md).
 
 Tools are organized into three tiers, gated by environment variable:
 
-| Tier            | Environment variable                                 | Contents                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| --------------- | ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Read and search | Always available                                     | Databases, assets, files, metadata, versions, history, asset links, tags, metadata schemas, full-text and geospatial search, allowed API routes; pipelines, pipeline templates and their tag schemas, workflows and their triggers, executions with details and logs; Adds comments on an asset version and the two comment listings, subscriptions and their subscription check, and API key reads and listings (administrative and self-service) |
-| Write           | `VAMS_ENABLE_WRITES=true`                            | Create databases, assets, folders, and version snapshots; update assets and metadata; create and update pipelines, pipeline templates, workflows, and workflow triggers; execute workflows, re-run and abort executions; Adds add and update a comment, create and update a subscription, and create and update a metadata schema; create API keys (administrative or self-service) and update their description, expiry and enabled state         |
-| Destructive     | `VAMS_ENABLE_DESTRUCTIVE=true` (plus writes enabled) | Archive, unarchive, and permanently delete assets; delete databases; archive and unarchive pipelines and workflows; delete pipeline templates and workflow triggers; permanently delete executions; Adds delete a comment, delete a subscription, unsubscribe a single subscriber, and delete a metadata schema; delete API keys                                                                                                                   |
+| Tier            | Environment variable                                 | Contents                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| --------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Read and search | Always available                                     | Databases, assets, files, metadata, versions, history, asset links, tags, metadata schemas, full-text, geospatial, and natural-language (`search_nlp`) search, allowed API routes; pipelines, pipeline templates and their tag schemas, workflows and their triggers, executions with details and logs; comments on an asset version and the two comment listings, subscriptions and their subscription check, and API key reads and listings (administrative and self-service) |
+| Write           | `VAMS_ENABLE_WRITES=true`                            | Create databases, assets, folders, and version snapshots; update assets and metadata; create and update pipelines, pipeline templates, workflows, and workflow triggers; execute workflows, re-run and abort executions; add and update a comment, create a subscription (an update is refused with `403` for every caller), and create and update a metadata schema; create API keys (administrative or self-service) and update their description, expiry and enabled state   |
+| Destructive     | `VAMS_ENABLE_DESTRUCTIVE=true` (plus writes enabled) | Archive, unarchive, and permanently delete assets; delete databases; archive and unarchive pipelines and workflows; delete pipeline templates and workflow triggers; permanently delete executions; delete a comment, unsubscribe the user's own entry (a subscription delete is refused with `403` for every caller), and delete a metadata schema; delete API keys                                                                                                            |
 
 Both mutation tiers are **off by default**, and a gated tool is not registered with the host at all — an agent cannot invoke a tool it never receives. Keep destructive tools out of the host's auto-approve list.
 
@@ -193,14 +196,26 @@ Executing a workflow or re-running an execution launches the pipelines it refere
 
 Four tool behaviours are worth knowing before an agent is allowed to call them, because each reads more narrowly than its name suggests:
 
--   **`delete_subscription` removes the subscription record and, for an asset, the asset's notification topic**, so every subscriber is unsubscribed. It takes a `subscribers` argument because the API requires one, and that argument plays no part in selecting what is removed. `unsubscribe` is the separate tool that removes one subscriber and leaves the subscription in place.
+-   **The subscription tools act only for the authenticated user, and `update_subscription` and `delete_subscription` are refused.** `create_subscription` and `unsubscribe` take exactly one subscriber, the user's own user ID, and `list_subscriptions` and `check_subscription` report only the user's own entries. `update_subscription` and `delete_subscription` receive `403` for every user, administrators included, so neither changes or removes a subscription; `unsubscribe` is the tool that removes the user's own entry and leaves the other subscribers in place.
 -   **The two comment listings are bounded rather than paged.** They apply `max_items` and `page_size` and then discard the continuation token the API returns, so a result cannot be continued from its own output. Each reports `truncated` when it reached the bound in force — the `max_items` supplied, else `page_size`, else the deployment default of 10000 — which makes the count a floor rather than a total. Raise `max_items` rather than reporting the count as complete.
 -   **`delete_metadata_schema` takes no confirmation argument.** The API's required-true `confirmDelete` field is supplied inside the `APIClient`, and the tool is gated behind `VAMS_ENABLE_DESTRUCTIVE` instead, so the destructive tier is the single interlock rather than one of two. Deleting a schema stops the fields being validated on later writes and leaves metadata already stored untouched.
 -   **The API key read tools return key inventory; the two create tools return the key itself.** `get_api_key`, `get_user_api_key`, `list_api_keys` and `list_user_api_keys` report that a key exists and who it acts as; no key value or hash is returned, and the self-service tools report another user's key as not found. `create_api_key` and `create_user_api_key` (write tier) are different: their response carries the one-time key value, a bearer credential with the acting user's permissions, which is recorded wherever the host records tool output. Keep every API key tool out of the auto-approve sample in `tools/VamsMCP/README.md`, and reach for `update_api_key` / `update_user_api_key` with `is_active=False` — the reversible revoke — before the permanent `delete_*_api_key` tools.
 
-The `list_allowed_api_routes` tool reports the routes the authenticated user is authorized to call. Calling it at the start of a session lets an agent scope its plan to what the user can actually do rather than discovering an authorization failure mid-task.
+The `list_allowed_api_routes` tool reports the routes the authenticated user is authorized to call. Calling it at the start of a session lets an agent scope its plan to what the user can actually do rather than discovering an authorization failure mid-task. The listing checks each `{param}` path segment as the placeholder `vams:any`, so when the user's `api` constraints name a concrete value in a parameter position, a route can be left out although it is allowed on those concrete paths, or listed although it is refused there (see [List allowed API routes](../api/auth.md#list-allowed-api-routes)).
 
-See `tools/VamsMCP/README.md` for installation, host registration, and the full tool list.
+See [MCP Server](../mcp/mcp-server.md) for installation and host registration, and `tools/VamsMCP/README.md` for the full tool list.
+
+#### Making the Server's Tools the Agent's First Choice
+
+When the VAMS MCP server is connected, agents should use its tools, and `vamscli` covers only what the server does not expose (file uploads, sync, and user, role and constraint administration). The server is built so that this is the easy path:
+
+-   **Usage instructions.** On connection the server sends the client a short guide (the MCP `instructions` field): how VAMS identifies assets and files, where to start (`search_assets` or `list_databases`, then `get_asset`, `list_asset_files` and `generate_download_url`), what a bounded result means, and that the agent uses these tools rather than a shell, the CLI or the source code, saying so when no tool covers a request.
+-   **Agent-facing descriptions.** Each tool's description starts with when to use it, then the parameters that matter, then what the result means for a conclusion, within a size budget.
+-   **Titles and annotations.** Every tool has a title and the MCP annotations of its tier: reads are `readOnlyHint`, destructive tools `destructiveHint`, and the tools that start or stop billed compute `openWorldHint`. The hints are advice to the client, not a control; the tiers and the user's permissions stay the controls. A client that approves every read-only tool automatically also approves the presigned-URL tools, so use the README's `autoApprove` list instead, which covers every read except those that return a credential, a presigned URL or other users' identifiers.
+-   **Typed results.** The most-used reads (databases, assets, files, versions, metadata, search, executions, download URLs) publish an `outputSchema` and return structured content, with the same JSON as before.
+-   **A start without a sign-in.** When the `vamscli` profile is not set up, nobody is signed in, or the sign-in expires, the server still starts and every tool returns a `NotAuthenticated` error that asks the agent to have the user sign in; the `user_action` field names the command the user runs. `vams_status` always answers with the profile, the API URL, the signed-in user, the deployment's feature switches, the enabled tool tiers and the server and CLI versions.
+
+`tools/VamsMCP/evals/agent-scenarios.md` holds a small scenario set (find an asset, read its metadata, get a download URL, find the last failed run, a signed-out session) with pass criteria: each task is done with MCP tools only, with no shell and no source reads. It runs against a test deployment in Kiro and Claude Code before a release that changes the tools, their descriptions or the instructions.
 
 ### VAMS Agent Skill
 
@@ -256,15 +271,20 @@ VAMS maintains two parallel families of steering documents — `CLAUDE.md` files
 
 ### CLAUDE.md to Kiro Steering Mapping
 
-| `CLAUDE.md` file          | Corresponding Kiro steering document(s)                                                         |
-| :------------------------ | :---------------------------------------------------------------------------------------------- |
-| `CLAUDE.md` (root)        | The workflow document(s) for the changed area; cross-cutting rules go in all affected documents |
-| `web/CLAUDE.md`           | `WEB_DEVELOPMENT_WORKFLOW.md`, `WEB_FRONTEND.md`                                                |
-| `backend/CLAUDE.md`       | `BACKEND_CDK_DEVELOPMENT_WORKFLOW.md`                                                           |
-| `infra/CLAUDE.md`         | `CDK_DEVELOPMENT_WORKFLOW.md`, `BACKEND_CDK_DEVELOPMENT_WORKFLOW.md`                            |
-| `tools/VamsCLI/CLAUDE.md` | `CLI_DEVELOPMENT_WORKFLOW.md`                                                                   |
-| `tools/VamsMCP/CLAUDE.md` | `CLI_DEVELOPMENT_WORKFLOW.md` (MCP propagation section)                                         |
-| `documentation/CLAUDE.md` | `DOCUMENTATION_WORKFLOW.md`                                                                     |
+| `CLAUDE.md` file                             | Corresponding Kiro steering document(s)                                                         |
+| :------------------------------------------- | :---------------------------------------------------------------------------------------------- |
+| `CLAUDE.md` (root)                           | The workflow document(s) for the changed area; cross-cutting rules go in all affected documents |
+| `web/CLAUDE.md`                              | `WEB_DEVELOPMENT_WORKFLOW.md`, `WEB_FRONTEND.md`                                                |
+| `web/e2e/CLAUDE.md`                          | `WEB_DEVELOPMENT_WORKFLOW.md` (testing section)                                                 |
+| `web/src/visualizerPlugin/CLAUDE.md`         | `WEB_FRONTEND.md` (viewer plugin section)                                                       |
+| `backend/CLAUDE.md`                          | `BACKEND_CDK_DEVELOPMENT_WORKFLOW.md`                                                           |
+| `backend/tests/CLAUDE.md`                    | `BACKEND_CDK_DEVELOPMENT_WORKFLOW.md` (testing section)                                         |
+| `backendPipelines/CLAUDE.md`                 | `CDK_DEVELOPMENT_WORKFLOW.md` (pipeline development section)                                    |
+| `infra/CLAUDE.md`                            | `CDK_DEVELOPMENT_WORKFLOW.md`, `BACKEND_CDK_DEVELOPMENT_WORKFLOW.md`                            |
+| `infra/lib/nestedStacks/pipelines/CLAUDE.md` | `CDK_DEVELOPMENT_WORKFLOW.md` (pipeline development section)                                    |
+| `tools/VamsCLI/CLAUDE.md`                    | `CLI_DEVELOPMENT_WORKFLOW.md`                                                                   |
+| `tools/VamsMCP/CLAUDE.md`                    | `CLI_DEVELOPMENT_WORKFLOW.md` (MCP propagation section)                                         |
+| `documentation/CLAUDE.md`                    | `DOCUMENTATION_WORKFLOW.md`                                                                     |
 
 Because the MCP server is downstream of the CLI, the CLI and MCP steering documents share a single Kiro workflow document rather than each having their own. A change to the CLI-to-MCP propagation rules therefore has four destinations, listed in [Keeping the CLI, MCP Server, and Skill Aligned](#keeping-the-cli-mcp-server-and-skill-aligned).
 

@@ -108,6 +108,7 @@ function buildMasterLookup(json: any): ServiceLookup {
             // "es" is published as OpenSearch: principal/hostname use opensearchservice prefix,
             // ARN keeps the es service token.
             let principalPrefix = serviceKey;
+            // pragma: allowlist nextline secret
             if (serviceKey === "es") principalPrefix = "opensearchservice";
 
             perPartition[partitionName][serviceKey] = {
@@ -157,8 +158,11 @@ function readExistingLookup(): ServiceLookup {
         }
     }
     const objText = ts.slice(braceStart, end + 1);
+    // Build-time generator (infra/gen, never deployed) evaluating the object literal it previously
+    // wrote into the repo-owned const.ts; anyone able to alter that input can alter this script
+    // too. ESLint carries the matching disable below.
     // eslint-disable-next-line no-eval
-    return eval("(" + objText + ")") as ServiceLookup;
+    return eval("(" + objText + ")") as ServiceLookup; // nosemgrep: javascript.browser.security.eval-detected.eval-detected
 }
 
 interface MergeReport {
@@ -241,6 +245,7 @@ function mergeLookups(
         for (const serviceKey of Object.keys(merged)) {
             const entry = merged[serviceKey][partitionName];
             if (!entry) continue;
+            // pragma: allowlist nextline secret
             const prefix = serviceKey === "es" ? "opensearchservice" : serviceKey;
             const expected = `${prefix}.${suffix}`;
             if (entry.principal !== expected) {

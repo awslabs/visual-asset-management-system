@@ -20,8 +20,10 @@ from botocore.exceptions import ClientError
 from botocore.config import Config
 from aws_lambda_powertools.utilities.typing import LambdaContext
 from aws_lambda_powertools.utilities.parser import parse, ValidationError
+from common.assetLocations import normalize_base_prefix
 from common.resourceNames import get_table_name, ResourceKeys
 from customLogging.logger import safeLogger
+from customLogging.auditLogging import audited_handler, current_audit_context, log_action
 from common.batchItemFailures import (
     all_batch_item_failures,
     batch_item_identifier,
@@ -37,6 +39,7 @@ from common.syncTracking import (
     write_outbound_sync_record,
 )
 from common.validators import validate
+from common.eventLogSummary import event_log_summary
 from common.dynamodb import query_all_items
 from models.common import VAMSGeneralErrorResponse
 
@@ -62,11 +65,25 @@ logger = safeLogger(service_name="GarnetDatabaseIndexer")
 # System type identifier for outbound sync tracking records.
 SYNC_SYSTEM_TYPE = "garnetFramework"
 
+# Deleting a database rewrites its record under the `{databaseId}#deleted` partition key.
+ARCHIVED_DATABASE_SUFFIX = '#deleted'
+
+
+def live_database_id(database_id: str) -> str:
+    """Database id of a database record without the archived-partition suffix."""
+    return database_id.replace(ARCHIVED_DATABASE_SUFFIX, '')
+
 
 def _record_sync(object_type, action, success, database_id, asset_id=None,
                  file_path=None, s3_version_id=None, entity_id=None):
-    """Best-effort outbound sync tracking record. Success means the entity was
-    queued onto the Garnet ingestion queue; broker delivery is asynchronous."""
+    """Best-effort outbound sync tracking record, and the audit record of this one entity. Success
+    means the entity was queued onto the Garnet ingestion queue; broker delivery is asynchronous."""
+    ctx = current_audit_context()
+    if ctx is not None:
+        log_action(ctx.event, "garnetDatabaseSync", outcome="success" if success else "failed",
+                   reason=None if success else "internal", database_id=database_id, asset_id=asset_id,
+                   file_path=file_path, details={"operation": action, "objectType": object_type,
+                                                 "entityId": entity_id})
     write_outbound_sync_record(
         object_type,
         database_id,
@@ -110,7 +127,7 @@ def get_database_metadata(database_id: str) -> Dict[str, Any]:
         items = query_all_items(
             database_metadata_table,
             IndexName='DatabaseIdIndex',
-            KeyConditionExpression=Key('databaseId').eq(database_id)
+            KeyConditionExpression=Key('databaseId').eq(live_database_id(database_id))
         )
 
         all_metadata = {}
@@ -138,7 +155,7 @@ def convert_database_to_ngsi_ld(database_data: Dict[str, Any], bucket_details: O
     """
     Convert VAMS database data to NGSI-LD format for Garnet Framework.
     
-    NGSI-LD Reference: https://garnet-framework.dev/docs/getting-started/ngsi-ld
+    NGSI-LD Reference: https://garnet-framework.tech/docs/getting-started/ngsi-ld
     
     Args:
         database_data: Database record from DynamoDB
@@ -149,7 +166,10 @@ def convert_database_to_ngsi_ld(database_data: Dict[str, Any], bucket_details: O
         NGSI-LD formatted entity
     """
     try:
-        database_id = database_data.get('databaseId', '')
+        stored_database_id = database_data.get('databaseId', '')
+        # A deleted database's record keeps the live database id in the entity id, scope and
+        # databaseId
+        database_id = live_database_id(stored_database_id)
         
         # Create base NGSI-LD entity
         ngsi_ld_entity = {
@@ -257,8 +277,8 @@ def convert_database_to_ngsi_ld(database_data: Dict[str, Any], bucket_details: O
                 }
             }
         
-        # Check if database is archived (contains #deleted)
-        is_archived = '#deleted' in database_id
+        # Check if database is archived (record stored under the #deleted partition key)
+        is_archived = ARCHIVED_DATABASE_SUFFIX in stored_database_id
         ngsi_ld_entity["isArchived"] = {
             "type": "Property",
             "value": is_archived
@@ -392,13 +412,7 @@ def get_bucket_details(bucket_id: str) -> Optional[Dict[str, Any]]:
             logger.error(f"Bucket name missing for bucketId: {bucket_id}")
             return None
         
-        # Ensure prefix ends with slash
-        if not base_assets_prefix.endswith('/'):
-            base_assets_prefix += '/'
-        
-        # Remove leading slash
-        if base_assets_prefix.startswith('/'):
-            base_assets_prefix = base_assets_prefix[1:]
+        base_assets_prefix = normalize_base_prefix(base_assets_prefix)
         
         logger.info(f"Bucket details (processed) - baseAssetsPrefix: {base_assets_prefix}")
         
@@ -429,8 +443,11 @@ def send_to_garnet_ingestion_queue(ngsi_ld_entity: Dict[str, Any]) -> bool:
         True if successful, False otherwise
     """
     try:
-        # Log the entity being sent (use decimal_to_number for logging)
-        logger.info(f"Sending NGSI-LD entity to Garnet ingestion queue: {json.dumps(ngsi_ld_entity, indent=2, default=decimal_to_number)}")
+        # Name the entity, never its attribute values: they are the asset's field and metadata values
+        logger.info(
+            f"Sending NGSI-LD entity {ngsi_ld_entity.get('id')} ({ngsi_ld_entity.get('type')}, "
+            f"{len(ngsi_ld_entity)} field(s)) to Garnet ingestion queue"
+        )
         
         # Send NGSI-LD entity directly to SQS queue (use decimal_to_number for serialization)
         response = sqs.send_message(
@@ -485,9 +502,11 @@ def handle_database_stream(event_record: Dict[str, Any]) -> bool:
             
             logger.info(f"Processing REMOVE event for database: {database_id}")
             
-            # For delete operations, create a minimal NGSI-LD entity for deletion
+            # A minimal entity: the ingestion queue upserts with options=update, so it changes no
+            # attribute of an existing entity. Deleting a database removes the live record after
+            # writing it under the #deleted partition key, and both keys name one entity.
             ngsi_ld_entity = {
-                "id": f"urn:vams:database:{database_id}",
+                "id": f"urn:vams:database:{live_database_id(database_id)}",
                 "type": "VAMSDatabase"
             }
             
@@ -618,6 +637,8 @@ def handle_database_metadata_stream(event_record: Dict[str, Any]) -> bool:
 # Lambda Handler
 #######################
 
+
+@audited_handler
 def lambda_handler(event, context: LambdaContext) -> Dict[str, Any]:
     """
     Lambda handler for Garnet Framework database indexing.
@@ -626,7 +647,7 @@ def lambda_handler(event, context: LambdaContext) -> Dict[str, Any]:
     Processes SQS events containing SNS messages with DynamoDB stream records.
     """
     try:
-        logger.info(f"Processing database indexing event: {json.dumps(event, default=str)}")
+        logger.info(f"Processing database indexing event: {event_log_summary(event)}")
         
         successful_records = 0
         failed_records = 0

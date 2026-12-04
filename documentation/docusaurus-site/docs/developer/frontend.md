@@ -24,16 +24,20 @@ The app mounts with `createRoot` from `react-dom/client`, so React 18 APIs such 
 
 ```
 web/src/
-  App.tsx                 # Root shell, HashRouter, TopNavigation
-  routes.tsx              # Centralized route table with React.lazy
+  App.tsx                 # Root shell, HashRouter, TopNavigation (Settings menu, profile menu)
+  routes.tsx              # Centralized route table with lazyWithRetry (core + add-on + custom)
   config.ts               # Static config (APP_TITLE, APP_TITLE_PREFIX, DEV_API_ENDPOINT)
   synonyms.tsx            # Customizable display names (Asset, Database, Comment)
   index.tsx               # Entry point (createRoot)
 
   FedAuth/Auth.tsx        # Dual-mode authentication orchestrator
 
+  addons/                 # Add-on web routes and navigation (addonRoutes.tsx, addonNavigation.ts)
+  custom/                 # FORK EXTENSION POINT: a fork's routes, navigation, pages and services
+
   services/               # API and data services (ONLY place to import apiClient)
     APIService.ts         # Main API service (~40+ exports)
+    addons/               # Add-on API calls (physnaAPIService.ts)
     apiClient.ts          # Custom fetch wrapper (internal only)
     appCache.ts           # localStorage cache (replaces Amplify Cache)
     AssetUploadService.ts
@@ -50,7 +54,9 @@ web/src/
   pages/                  # Thin page wrappers (lazy-loaded)
   components/             # Domain/feature components
   visualizerPlugin/       # 3D/media viewer plugin system (viewers)
-  layout/Navigation.tsx   # Left sidebar navigation
+  layout/navigationRegistry.ts  # The one navigation registry: core + add-on + custom entries, placements
+  layout/Navigation.tsx   # Left sidebar navigation (side entries)
+  layout/useProfileMenuItems.ts # Top-bar profile menu items (profile entries, current page checked, then Sign out)
   styles/theme.css        # CSS custom properties for dark/light theme
   utils/authTokenUtils.ts # Dual-mode token utilities
 
@@ -58,7 +64,6 @@ web/src/
     fileFormats.ts        # Preview file formats and .previewFile. pattern
     featuresEnabled.ts    # Feature flag name constants
     actions.ts            # Action name constants
-    permissionConstraintTypes.ts  # Permission constraint type constants
   constants/
     uploadLimits.ts       # Upload limits (part sizes, file counts, preview size)
 ```
@@ -96,6 +101,8 @@ The following service files are the only files that may import `apiClient`:
 
 Always import Cloudscape components from their individual subpaths. Barrel imports cause the entire library to be bundled.
 
+This applies to new imports. A new file, or a Cloudscape component newly imported into an existing file, uses a subpath import, even in a file that already imports from the barrel. Existing barrel imports stay as they are; do not convert them.
+
 ```typescript
 // CORRECT -- tree-shakeable individual imports
 import Button from "@cloudscape-design/components/button";
@@ -131,11 +138,11 @@ File paths must be URL-encoded (`encodeURIComponent`). Version parameters: `?ver
 
 ### Rule 4: Lazy Load All Pages
 
-Every page component in `routes.tsx` must be lazy-loaded for route-level code splitting.
+Every page component in `routes.tsx` must be lazy-loaded for route-level code splitting, through `lazyWithRetry` from `src/utils/chunkLoadRecovery.ts`. It retries a page chunk that failed to download, then reloads the page once; if the chunk still cannot be downloaded, the page shows "This page could not be downloaded" with a Reload button.
 
 ```typescript
 // CORRECT
-const MyPage = React.lazy(() => import("./pages/MyPage"));
+const MyPage = lazyWithRetry(() => import("./pages/MyPage"));
 
 // WRONG -- defeats code splitting
 import MyPage from "./pages/MyPage";
@@ -183,25 +190,16 @@ Under an ALB deployment the front does **not** proxy `/api/*` — it issues an H
 
 ### The Return Tuple Pattern
 
-Most `APIService.ts` functions return `[boolean, data/errorMessage]` tuples:
+Most `APIService.ts` functions return `[boolean, data/errorMessage]` tuples. Failure is decided by the backend's `success` flag or by the request throwing (a non-2xx status), never by searching the response message for words such as "error": a success message can echo caller-chosen text, such as an asset ID.
 
 ```typescript
 export const fetchSomething = async ({ databaseId }: { databaseId: string }) => {
     try {
         const response = await apiClient.get(`database/${databaseId}/something`);
-        if (response.message) {
-            if (
-                response.message.indexOf("error") !== -1 ||
-                response.message.indexOf("Error") !== -1
-            ) {
-                console.log(response.message);
-                return [false, response.message];
-            } else {
-                return [true, response.message];
-            }
-        } else {
-            return response;
+        if (response?.success === false) {
+            return [false, response?.message ?? response];
         }
+        return [true, response?.message ?? response];
     } catch (error: any) {
         console.log(error);
         return [false, error?.message];
@@ -467,7 +465,7 @@ import Synonyms from "../../synonyms";
 <FormField label={`${Synonyms.Asset} Name`}>
 
 // Descriptions and inline text -- use lowercase synonyms
-<p>{`Select a ${Synonyms.database} to continue`}</p>
+<p>{`Select the ${Synonyms.database} to continue`}</p>
 placeholder={`Search ${Synonyms.assets} and files...`}
 
 // Error messages
@@ -532,7 +530,7 @@ The preview file pattern and allowed preview extensions are mirrored in the back
 2. Add the lazy import and route in `src/routes.tsx`:
 
     ```typescript
-    const MyPage = React.lazy(() => import("./pages/MyPage"));
+    const MyPage = lazyWithRetry(() => import("./pages/MyPage"));
 
     // In routeTable array:
     {
@@ -542,9 +540,11 @@ The preview file pattern and allowed preview extensions are mirrored in the back
     },
     ```
 
-3. Add a navigation item in `src/layout/Navigation.tsx` if needed.
+3. Add a navigation entry in `src/layout/navigationRegistry.ts` if needed. An entry renders in the side navigation by default; `placement: "profile"` puts a page that belongs to the signed-in user (such as API Key Management) in the top-bar profile menu instead.
 
 The route is automatically permission-filtered via the `webRoutes()` API call. The backend must also allow the route in the Casbin policy.
+
+The route table and the navigation are composed in the order core, add-on, custom: `routes.tsx` appends `addonRouteTable` (`src/addons/addonRoutes.tsx`) and then `customRouteTable` (`src/custom/customRoutes.tsx`) to its core routes. `layout/navigationRegistry.ts` places the two add-on lists from `src/addons/addonNavigation.ts` among its core entries, `addonNavMainSections` in the main menu after **Orchestrate & Automate** and `addonNavAdminSections` in the admin area after the core **Admin - ...** sections, and `customNavSections` (`src/custom/customNavigation.ts`) after everything. Each placement keeps that order: the side navigation renders the `side` entries (the default) and the top-bar profile menu the `profile` entries, both filtered by the same batched `web`-route check. A link may also set `requiresApiRoute: { method, path }`, which shows it only when the API's allowed-routes listing allows that route; the link is hidden while the listing is unknown, and the API still enforces every call. See [Navigation placement](customizing-vams.md#navigation-placement). The custom lane ships empty. An add-on page is declared in the add-on files, and a fork's in the custom files ([Extending VAMS in a Fork](customizing-vams.md)), so neither edits the core files. Their routes and links pass through the same `web`-constraint filter as core ones, and a path that repeats an earlier route's path never replaces the core page, because the earlier route matches first. A route or navigation entry can carry `featuresEnabledRestriction`, the feature switches that must all be enabled for it to exist: `routeTableFor()` in `routes.tsx` keeps only the routes whose switches the deployment meets; `AppRoutes` mounts those, sends them to the web-route check, runs the check again when the switches arrive after sign-in or on Retry, and uses only the latest check's answer. The navigation registry drops entries the same way, and the side navigation and profile menu check again when the switches arrive. `useFeaturesEnabled()` (`src/context/RuntimeConfigContext.ts`) gives a component the deployment's switches and updates when they change.
 
 ### Component Template
 
@@ -593,20 +593,21 @@ export default MyComponent;
 
 ## Content Security Policy and Inline Scripts
 
-The VAMS web app ships with a Content Security Policy generated at deploy time by `infra/lib/helper/security.ts` and embedded in the static-web nested stack's response headers. The policy is permissive enough to accommodate external viewer plugins whose inline `<script>` blocks we cannot pre-hash, while remaining restrictive elsewhere (`default-src 'none'`, `object-src 'none'`, `frame-ancestors 'self'` for same-origin framing only, HTTPS upgrades, etc.).
+The VAMS web app ships with a Content Security Policy generated at deploy time by `infra/lib/helper/security.ts` and embedded in the static-web nested stack's response headers. The policy allows the inline `<script>` blocks in `web/index.html` by SHA-256 hash and is restrictive elsewhere (`default-src 'none'`, `object-src 'none'`, `frame-ancestors 'self'` for same-origin framing only, HTTPS upgrades, etc.).
 
-### `script-src` uses `'unsafe-inline'`
+### `script-src` allows inline scripts by hash
 
-`script-src` includes `'unsafe-inline'` to allow add-on viewers (such as Physna's hosted viewer, which embeds inline `<script>` blocks inside its iframe HTML) to run without requiring VAMS to maintain a rolling per-version SHA allowlist. Maintaining hashes or a CSP nonce per external-viewer release is not sustainable because:
+`script-src` carries a SHA-256 hash for each inline `<script>` block in `web/index.html` and includes `'unsafe-inline'` in no configuration, so an injected inline script is blocked. A hash covers the exact text of its block, so editing or reformatting an inline block in `web/index.html` requires regenerating the hashes with `web/scripts/cspInlineScriptHashes.js` and updating `infra/lib/helper/cspInlineScriptHashes.ts` with its output; `infra/test/web/cspInlineScriptHashes.test.ts` fails on drift.
 
--   Viewer vendors rev their bundles frequently, which would break VAMS on every upstream publish until someone updated the allowlist.
--   Most add-on viewers inject inline scripts from a sandboxed iframe whose origin is not VAMS, and the browser will not forward a nonce across origins.
-
-Browsers ignore `'unsafe-inline'` whenever any hash or nonce source is also present, so the directive only actually takes effect in this deployment because neither is used.
+Browsers ignore `'unsafe-inline'` whenever a hash source is also present, so the keyword would permit nothing alongside the hashes, and a `scriptSrc` entry carrying it in `infra/config/csp/cspAdditionalConfig.json` is skipped with a warning at synth. An add-on viewer that frames a third-party origin, such as Physna's hosted viewer, loads under that origin's own policy and needs only the `frame-src` and `connect-src` entries described in [Add-on origins](#add-on-origins). See [Security Architecture](../architecture/security.md#content-security-policy-csp) for the full directive list.
 
 ### `app.webUi.allowUnsafeEvalFeatures`
 
 Controls whether `'unsafe-eval'` is added to `script-src`. Some viewer plugins depend on WebAssembly runtimes that compile JavaScript at runtime and require this relaxation — notably the Needle USD WASM viewer, the SuperSplat Editor, the ThatOpen IFC BIM viewer, and the Three.js CAD viewer for STEP/IGES/BREP files. When this flag is `false` (the default), those viewers will not initialize. Enable only if your security posture allows it.
+
+### `worker-src` and viewer web workers
+
+The base policy sets `worker-src 'self' blob: data:`. A viewer that decodes in a web worker ships the worker as a content-hashed file under the web app's own `assets/` path and creates it with `new Worker(new URL("./worker.ts", import.meta.url), { type: "module" })`, which `'self'` permits. The TIFF/TGA Image Viewer does this and needs no `cspAdditionalConfig.json` entry, no `blob:` script and no `allowUnsafeEvalFeatures`. See [Viewer Plugin Development](viewer-plugins.md#decoding-in-a-web-worker-optional).
 
 ### Add-on origins
 
@@ -619,7 +620,7 @@ When add-ons that embed external content are enabled, CSP is extended dynamicall
 | Import `apiClient` in components                   | Import from `APIService.ts` or other service files       |
 | Barrel import from `@cloudscape-design/components` | Use individual subpath imports                           |
 | Use `BrowserRouter`                                | Use `HashRouter`                                         |
-| Eagerly import page components                     | Use `React.lazy()` in `routes.tsx`                       |
+| Eagerly import page components                     | Use `lazyWithRetry()` in `routes.tsx`                    |
 | Add Redux, Zustand, or MobX                        | Use React Context + `useReducer`                         |
 | Use `Amplify Cache`                                | Use `appCache` from `src/services/appCache.ts`           |
 | Access Amplify Auth directly                       | Use `getDualValidAccessToken()` from `authTokenUtils.ts` |
@@ -631,3 +632,4 @@ When add-ons that embed external content are enabled, CSP is extended dynamicall
 -   [Viewer Plugin Development](viewer-plugins.md) -- Building custom file viewers
 -   [Backend Development](backend.md) -- API handler patterns
 -   [CDK Infrastructure](cdk.md) -- Frontend deployment configuration
+-   [Extending VAMS in a Fork](customizing-vams.md) -- Adding pages, routes and navigation in fork-owned files that upstream does not edit
