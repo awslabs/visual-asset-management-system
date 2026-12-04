@@ -302,6 +302,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 
 **Key fixes:**
 
+-   **Permission template import refuses a missing role** — Importing a permission template that names a role that does not exist is refused with a 400 that names the role, and nothing is written; create the role first. A roles lookup that fails returns a 500 instead of importing. (issue #432)
 -   **Database create names an unavailable bucket** — Database create names an unknown or unavailable bucket ("Bucket ID not found or not available") instead of a generic error, also when bucket sync creates the database. (issue #1906)
 -   **Folder key download answers a clear 400** — Downloading a folder key with downloadType assetFile answers a clear 400 instead of "File not found" or a link to an empty object; list the folder and download each file, or use Download as Zip. (issue #1186)
 -   **Pipeline Lambda functions are tagged** — Lambda functions VAMS creates for pipelines are tagged with their pipeline, database and stack, and the upgrade report lists every such function for cleanup; archiving a pipeline still keeps its function. (issue #1685)
@@ -730,6 +731,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Archive fails when S3 does** — Archiving an asset whose files cannot be archived in S3 answers an error and leaves the asset active with its files unchanged, instead of moving the record to the archived state. (issue #2204)
 -   **Companion file named like a single-file asset's file** — In a single-file asset, a companion file stored under the file's key with the file's own name resolves to its own path in the asset, as the backend lists it: the Physna viewer shows that file instead of the asset's own file, the Three.js and Needle USD viewers resolve its referenced files from that path, and a workflow execution's input file shows its path in the asset. (issue #2212)
 -   **Multi-file view offered only when a viewer can show it** — With several files selected, the file manager offers View Asset Files only when an enabled viewer can show every selected file together, as the File Viewer icon does, instead of opening a page that answers `No compatible multi-file viewers found`. (issue #2232)
+-   **No false Three.js load error** — The Three.js viewer no longer logs `ThreeJS bundle not loaded` for a file load it had already cancelled, such as when it is given other files while a file is still being read. (issue #2233)
 
 **Documentation:**
 
@@ -776,6 +778,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **`.vamsignore` gitignore-style matching** — The CLI matches `.vamsignore` with `pathspec.GitIgnoreSpec` instead of the deprecated `gitwildmatch` factory, so a directory re-include such as `!tmp/a/` no longer re-includes files `tmp/**` matches; `pathspec` is bounded below 2. (PR #1006)
 -   **Security scan suppressions re-pinned** — The ASH secret-scan suppressions for the workflow API, API overview and custom pipeline documentation examples point at the lines that hold the example values again, and an infra test fails when a line-pinned suppression no longer lands on a matching value. (issue #1014)
 -   **Security scan findings that are not secrets suppressed** — The ASH secret and checkov findings on field names, constants, hash and commit pins, secret-name prefixes and test fixtures are suppressed at each finding with a reason, and the local development servers' scan suppressions state theirs. (PR #2290)
+-   **Backend guide scan suppression re-pinned** — The ASH secret-scan suppression for the action-records paragraph of the backend developer guide points at that paragraph's line again, so the infra test of line-pinned suppressions passes. (issue #2312)
 -   **Documentation site built on every pull request** — Pull requests and pushes build the documentation site, so a broken link fails before a release. (issue #1687)
 -   **Shared download eligibility checks** — The checks a file passes before a download URL is issued (asset distributable, key inside the asset, asset-version pin, delete marker, file-type blocklist) are one shared backend module, `common/downloadEligibility.py`; download behaviour is unchanged. (issue #1124)
 -   **SuperSplat Editor v3.7.0** — The SuperSplat Editor is updated from v3.1.1 to v3.7.0. Its install removes the editor's new WebMCP tool registration, so the framed editor offers no editor tools to a browser agent. (issue #1174)
@@ -812,6 +815,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Backend test subsets with the metadata tests** — A test run that collects the metadata tests before another test imports the audit logging module, such as `tests/handlers/metadata` with `tests/common/test_logMasking.py`, no longer fails at collection. Only the test harness changes. (issue #2169)
 -   **Clock-independent Cesium presigned-read test** — The web test of image reads through presigned URLs compares the URL the image element receives with the one the mocked download returned, so it no longer fails when the clock crosses a second between two readings. Only the test harness changes. (issue #2241)
 -   **Load-independent process-output parallelism tests** — The backend tests that show the output step's S3 checks and staged-version deletes run in parallel use a barrier the calls must reach together instead of a wall-clock limit, so they no longer fail intermittently on a busy machine. Only the test harness changes. (issue #2242)
+-   **Audit Log Search e2e cases for any role** — The Audit Log Search end-to-end cases pass for any role, or skip with the reason where the role cannot open the Compliance page, instead of timing out for a read-only role. Only the test harness changes. (issue #2217)
 
 **Known issues:**
 

@@ -1245,6 +1245,8 @@ deliberately does **not** run on read: `ConstraintResponseModel` uses
 by an earlier release was never checked and a failing response model degrades the listing to the raw
 DynamoDB item shape.
 
+The importer also refuses the whole request with a 400 (`TemplateRoleNotFound`, message names the `ROLE_NAME` the caller sent and no other role) when that role is not in the roles table, before any constraint is written. `lookup_role_exists()` is three-state: a lookup that cannot complete raises `RoleLookupError`, which the handler returns as a 500; it is never read as present or absent. Authorization runs first, unchanged.
+
 ### Importing Regex Patterns for Pydantic Fields
 
 ```python
