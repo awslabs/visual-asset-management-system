@@ -2134,6 +2134,7 @@ paths:
                         - Only one of versionId, assetVersionId, or assetVersionIdAlias can be specified.
                         - Only one of key or keys can be specified; keys not allowed for assetPreview; versionId cannot be combined with keys.
                         - keys exceeds the maximum of 1500 entries.
+                        - The response for keys is over 6 MiB less 64 KiB (6,225,920 bytes), which is refused with "Download request too large; split the keys across several requests". Each URL carries its file's key, so long keys of non-ASCII or percent-encoded characters can reach this below 1500 entries.
                         - Version parameters are not allowed for assetPreview downloads.
                         - A key or keys entry contains '..'.
                         - No download URLs could be generated for the requested files (bulk request where every path was invalid).
