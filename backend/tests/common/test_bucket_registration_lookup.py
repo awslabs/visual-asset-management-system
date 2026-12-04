@@ -3,7 +3,7 @@
 
 """A registration's state, the registration an object belongs to, and its authorization object (#1978).
 
-- `registration_state`: `retired` for a retired row, a runtime row's stored `status` (`pending` when it is
+- `registration_state`: `disconnected` for a retired row, a runtime row's stored `status` (`pending` when it is
   missing or unknown), `active` otherwise.
 - `find_registration`: among the active rows of the event's bucket whose prefix holds the key, the
   longest prefix wins, and the row that answers for a location before a row that duplicates it.
@@ -32,8 +32,8 @@ class TestRegistrationState:
     @pytest.mark.parametrize('row, state', [
         ({}, 'active'),
         ({'source': 'static'}, 'active'),
-        ({'retired': True}, 'retired'),
-        ({'retired': True, 'source': 'runtime', 'status': 'active'}, 'retired'),
+        ({'retired': True}, 'disconnected'),
+        ({'retired': True, 'source': 'runtime', 'status': 'active'}, 'disconnected'),
         ({'source': 'runtime', 'status': 'active'}, 'active'),
         ({'source': 'runtime', 'status': 'pending'}, 'pending'),
         ({'source': 'runtime', 'status': 'disabled'}, 'disabled'),

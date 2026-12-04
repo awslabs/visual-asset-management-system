@@ -83,7 +83,7 @@ SKIPPED_ARCHIVED_STATUS = "skipped_archived"
 NOT_EVALUATED_STATUSES = frozenset({"skipped", "skipped_not_authorized", SKIPPED_ARCHIVED_STATUS,
                                     "superseded", "error"})
 # The `details` key that records those descendants per database.
-ARCHIVED_BY_DATABASE_KEY = "skippedArchivedByDatabase"
+ARCHIVED_BY_DATABASE_KEY = "skippedArchivedByDatabase"  # pragma: allowlist secret - constant, a summary key name, not a value
 # The `details` key that records the other descendants outside the parent's database, as a count
 # per status per database, and the key a reader is given instead of those it may not read.
 OTHER_DATABASES_KEY = "summaryByDatabase"
@@ -91,7 +91,7 @@ UNAUTHORIZED_NODES_KEY = "unauthorizedNodes"
 # The `details` key that records every descendant that was live when the cascade reached it (all
 # but the archived ones), by asset id per status per database, so that each is counted for a reader
 # who may see it (`details_for_reader`). The ids are never returned.
-LIVE_BY_DATABASE_KEY = "liveNodesByDatabase"
+LIVE_BY_DATABASE_KEY = "liveNodesByDatabase"  # pragma: allowlist secret - constant, a summary key name, not a value
 # The most bytes the live descendants' ids may take in an entry, as stored (JSON-encoded in
 # `details`). A DynamoDB item holds 400 KB; the rest of a `cascade_completed` entry is a few KB, and
 # the archived descendants' ids are bounded by the cascade's node bound. Over it the entry keeps

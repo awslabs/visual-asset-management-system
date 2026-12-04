@@ -373,6 +373,9 @@ def delete(ctx: click.Context, tag_type_name: str, confirm: bool, database_id: O
         
         return result
         
+    except InvalidTagTypeDataError as e:
+        output_error(e, json_output, error_type="Invalid Tag Type Data")
+        raise click.ClickException(str(e))
     except TagTypeNotFoundError as e:
         output_error(
             e,

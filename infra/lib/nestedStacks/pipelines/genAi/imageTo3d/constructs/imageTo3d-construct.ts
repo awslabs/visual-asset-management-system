@@ -49,6 +49,7 @@ import {
 } from "../../../constructs/stateTimeoutBatchSubmitJob";
 import { ImageTo3dModelImage } from "./imageTo3dCodeBuild-construct";
 import { huggingFaceTokenSecret } from "../../nvidia/customResources/huggingFaceTokenSecret";
+import { stateMachineLogs } from "../../../../../helper/stateMachineLogging";
 
 export interface ImageTo3dConstructProps extends cdk.StackProps {
     config: Config.Config;
@@ -268,7 +269,7 @@ export class ImageTo3dConstruct extends Construct {
          */
         // Undefined when no enabled model needs a token (only the Blender agent) and none is configured.
         const hfToken = huggingFaceTokenSecret(this, {
-            secretId: "ImageTo3dHfTokenSecret",
+            secretId: "ImageTo3dHfTokenSecret", // pragma: allowlist secret - constant, a CDK construct id, not a secret
             populateId: "ImageTo3dHfTokenSecretPopulate",
             description: "HuggingFace API token for downloading image-to-3D model weights",
             literalToken: imageTo3dConfig.huggingFaceToken,
@@ -1161,11 +1162,7 @@ aws s3 cp /var/log/imageto3d-efs-mount.log s3://${modelCacheBucket.bucketName}/m
             // states around it, so pipelineEnd always runs and closes the token; the pipeline's own
             // 4h task timeout in turn envelopes this.
             timeout: IMAGE_TO_3D_STATE_MACHINE_TIMEOUT,
-            logs: {
-                destination: stateMachineLogGroup,
-                includeExecutionData: true,
-                level: sfn.LogLevel.ALL,
-            },
+            logs: stateMachineLogs(stateMachineLogGroup),
             tracingEnabled: true,
         });
 

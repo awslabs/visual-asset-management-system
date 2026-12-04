@@ -191,7 +191,7 @@ MIB_PER_GIB = 1024
 
 # The Windows sign-in of a desktop as EDH lists it: the account's password, a credential this handler's desktop
 # sign-in alone reads, and the query field of the connection string that names the account.
-EDH_FIELD_LOCAL_ADMIN_PASSWORD = "session_local_admin_password"
+EDH_FIELD_LOCAL_ADMIN_PASSWORD = "session_local_admin_password"  # pragma: allowlist secret - field name, the EDH field the value goes in
 WINDOWS_USERNAME_QUERY_FIELD = "username"
 
 # The HTTP verb and EDH route behind each client wrapper this Lambda calls, recorded on the edhProxy

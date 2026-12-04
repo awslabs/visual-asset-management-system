@@ -120,7 +120,7 @@ def _bad_tokens(deployment):
         "no expiry": deployment.token(drop=("exp",)),
         "unknown kid": deployment.token(key=SigningKey("key-unknown")),
         "not a JWT": "not-a-token",
-        "alg none": "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJ1c2VybmFtZSI6ImFsaWNlIn0.",
+        "alg none": "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJ1c2VybmFtZSI6ImFsaWNlIn0.",  # pragma: allowlist secret - test fixture, a token stub with no valid signature
     }
 
 

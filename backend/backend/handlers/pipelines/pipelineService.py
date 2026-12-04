@@ -458,7 +458,36 @@ def _carry_over_provisioned_lambda(execution_config, prior_execution_config):
     return config
 
 
-def _provision_lambda_for_pipeline(execution_config, pipeline_id):
+# Tag keys the function VAMS creates for a pipeline carries, so an administrator can find it after the
+# pipeline is archived or the deployment is removed (#1685). VAMS never deletes the function: a re-create
+# of the pipeline reuses it and customers edit its code in the console.
+PIPELINE_FUNCTION_TAG_PIPELINE_ID = "VAMS:pipelineId"
+PIPELINE_FUNCTION_TAG_DATABASE_ID = "VAMS:databaseId"
+PIPELINE_FUNCTION_TAG_CREATED_BY = "VAMS:createdBy"
+PIPELINE_FUNCTION_TAG_STACK = "VAMS:stack"
+PIPELINE_FUNCTION_CREATED_BY = "VAMS pipeline"
+vams_stack_name = os.environ.get("VAMS_STACK_NAME", "")
+
+
+def _tag_value(value):
+    """A value a Lambda tag accepts: letters, digits, spaces and `_ . : / = + - @`, at most 256 characters."""
+    return "".join(c for c in str(value or "") if c.isalnum() or c in " _.:/=+-@")[:256]
+
+
+def pipeline_function_tags(pipeline_id, database_id=None):
+    """The tags of a Lambda function VAMS creates for a pipeline; the stack tag is left out when unknown."""
+    tags = {
+        PIPELINE_FUNCTION_TAG_PIPELINE_ID: _tag_value(pipeline_id),
+        PIPELINE_FUNCTION_TAG_CREATED_BY: PIPELINE_FUNCTION_CREATED_BY,
+    }
+    if database_id:
+        tags[PIPELINE_FUNCTION_TAG_DATABASE_ID] = _tag_value(database_id)
+    if vams_stack_name:
+        tags[PIPELINE_FUNCTION_TAG_STACK] = _tag_value(vams_stack_name)
+    return tags
+
+
+def _provision_lambda_for_pipeline(execution_config, pipeline_id, database_id=None):
     """For an API-created Lambda-type pipeline that does not already reference a function, provision a
     new Lambda (seeded from the sample pipeline package) and return the executionConfig with its
     `lambda.resourceId` set. Built-in pipelines inject their function name at import via
@@ -498,6 +527,7 @@ def _provision_lambda_for_pipeline(execution_config, pipeline_id):
         },
         "Handler": "lambda_function.lambda_handler",
         "Runtime": lambda_python_version,
+        "Tags": pipeline_function_tags(pipeline_id, database_id),
     }
     if subnet_ids and security_group_ids:
         create_params["VpcConfig"] = {
@@ -763,7 +793,7 @@ def create_pipeline(database_id, request, username, claims_and_roles, event=None
     # (after auth + duplicate check so a rejected request never creates a function). Built-ins arrive
     # with their function name already injected and are left untouched.
     record["executionConfig"] = _provision_lambda_for_pipeline(
-        record.get("executionConfig"), pipeline_id)
+        record.get("executionConfig"), pipeline_id, database_id)
 
     table.put_item(Item=record)
     # A create that restored an archived row in place may have changed what the workflows still
@@ -860,7 +890,7 @@ def update_pipeline(database_id, pipeline_id, request, username, claims_and_role
     # auto-create one, so the row is never saved pointing at an empty invoke target.
     if request.executionConfig is not None:
         item["executionConfig"] = _provision_lambda_for_pipeline(
-            item.get("executionConfig"), pipeline_id)
+            item.get("executionConfig"), pipeline_id, database_id)
 
     execution_config_changed = (request.executionConfig is not None
                                 and item.get("executionConfig") != stored_execution_config)

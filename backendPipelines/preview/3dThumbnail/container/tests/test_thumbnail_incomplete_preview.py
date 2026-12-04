@@ -794,8 +794,8 @@ class TestTheResultNamesNoLocation:
         ("s3://vams-other-bucket-example/xother/parts/part.usda", "part.usda"),
         ("http://internal-host.example:8080", ""),
         ("http://internal-host.example:8080/", ""),
-        ("https://user:secret@internal-host.example/a/Chair.usd", "Chair.usd"),
-        ("http://user:secret@internal-host.example", ""),
+        ("https://user:secret@internal-host.example/a/Chair.usd", "Chair.usd"),  # pragma: allowlist secret - test fixture, example URL credentials
+        ("http://user:secret@internal-host.example", ""),  # pragma: allowlist secret - test fixture, example URL credentials
         ("https://h.example/tex.png?X-Amz-Signature=abc#frag", "tex.png"),
         ("file:///etc/passwd", ""),
         ("file:///C:/Users/someone/tex.png", "tex.png"),

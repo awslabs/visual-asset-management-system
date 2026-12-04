@@ -14,6 +14,7 @@ from typing import Any, Dict, Optional, Callable
 import click
 
 # Import logging for file-only logging (not console)
+from .exceptions import error_type_name
 from .logging import log_debug, log_info, log_warning, log_error, redact_to_text
 
 # How many characters of a masked query value stay visible: enough to tell two keys apart.
@@ -154,7 +155,7 @@ def output_error(error: Exception, json_output: bool,
         # Pure JSON error output
         error_data = {
             "error": str(error),
-            "error_type": error.__class__.__name__
+            "error_type": error_type_name(error)
         }
         # Machine-readable fields an exception names of its own; they never replace the two above.
         fields = getattr(error, "json_fields", None)

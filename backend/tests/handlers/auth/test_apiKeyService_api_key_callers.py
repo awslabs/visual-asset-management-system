@@ -51,8 +51,8 @@ LATER = (_NOW + timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
 SOONER = (_NOW + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
 STORED_EXPIRY = (_NOW + timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-ADMIN_CREATE = ("/auth/api-keys", {"apiKeyName": "renewed", "userId": USER, "description": "x"})
-USER_CREATE = ("/auth/user/api-keys", {"apiKeyName": "renewed", "description": "x", "expiresAt": LATER})
+ADMIN_CREATE = ("/auth/api-keys", {"apiKeyName": "renewed", "userId": USER, "description": "x"})  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
+USER_CREATE = ("/auth/user/api-keys", {"apiKeyName": "renewed", "description": "x", "expiresAt": LATER})  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 CREATE_ROUTES = [ADMIN_CREATE, USER_CREATE]
 ADMIN_KEY = "/auth/api-keys/{id}"
 USER_KEY = "/auth/user/api-keys/{id}"
@@ -284,7 +284,7 @@ class TestAnIdentityProviderUserIsUnaffected:
     def test_it_creates_a_key(self, monkeypatch, authorizer, path, body):
         response, table, audit = _run(monkeypatch, authorizer, "POST", path, body)
         assert response["statusCode"] == 200
-        assert table.put_item.call_args.kwargs["Item"]["apiKeyName"] == "renewed"
+        assert table.put_item.call_args.kwargs["Item"]["apiKeyName"] == "renewed"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         assert audit.call_args.args[1] == "apiKeyCreate"
 
     @pytest.mark.parametrize("path", [ADMIN_KEY, USER_KEY], ids=SCOPES)

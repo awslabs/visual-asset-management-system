@@ -28,7 +28,7 @@ CONSTANT_PATHS = sorted(
 )
 
 # A path that addresses an API key's route once a dot segment in front of it is resolved.
-API_KEY = "auth/api-keys/k-1"
+API_KEY = "auth/api-keys/k-1"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
 
 def _client() -> APIClient:

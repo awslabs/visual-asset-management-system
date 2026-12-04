@@ -131,7 +131,7 @@ const caBundleArn = (s: SynthResult): string =>
 const EDH_TLS_SERVER_NAME = "EDH.DEFAULT.CREATE.YOUR.OWN.CERTIFICATE";
 const enableEdhWithCaBundle = (c: Parameters<typeof enableEdh>[0]): void => {
     enableEdh(c);
-    c.app.addons.useEdhWorkstations.edhApiCaBundleSecretArn = `arn:${c.env.partition}:secretsmanager:${c.env.region}:${ACCOUNT}:secret:edh-ca-bundle-GhIjKl`;
+    c.app.addons.useEdhWorkstations.edhApiCaBundleSecretArn = `arn:${c.env.partition}:secretsmanager:${c.env.region}:${ACCOUNT}:secret:edh-ca-bundle-GhIjKl`; // pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
     c.app.addons.useEdhWorkstations.edhApiTlsServerName = EDH_TLS_SERVER_NAME;
 };
 const edhCaBundleSynth = (): SynthResult =>
@@ -832,7 +832,7 @@ describe("EDH AMI builds", () => {
     const edhStackResources = (s: SynthResult) => s.resources.filter(inEdhStack);
 
     // Session bootstrap on, with a prefix other than the default; `withAmiBuilds` leaves it off.
-    const SESSION_SECRET_PREFIX = "team-a/edh-session/";
+    const SESSION_SECRET_PREFIX = "team-a/edh-session/"; // pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
     const withAmiBuildsSecretPrefix = synthTemplate("commercial", {
         mutate: (c: any) => {
             enableEdhAmiBuilds(c);

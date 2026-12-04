@@ -208,7 +208,7 @@ describe.each([false, true])("VectorIndexingConstruct (govCloud=%s)", (govCloud)
             byPrefix(template, "AWS::SQS::Queue", "VectorIndexingSystemWorkflowLaunchQueue")
         ).toHaveLength(1);
         expect(
-            byPrefix(template, "AWS::SQS::Queue", "VectorIndexingSystemWorkflowLaunchDLQ")
+            byPrefix(template, "AWS::SQS::Queue", "VectorIndexingSystemWorkflowLaunchDLQ") // pragma: allowlist secret - test fixture, an id or placeholder, not a credential
         ).toHaveLength(1);
         expect(
             byPrefix(template, "AWS::SQS::Queue", "VectorIndexingVectorReindexerAsyncDLQ")
@@ -460,7 +460,7 @@ describe.each([false, true])("VectorIndexingConstruct (govCloud=%s)", (govCloud)
         for (const prefix of [
             "VectorIndexingVectorIndexerDLQ",
             "VectorIndexingVectorEmbeddingReadyRuleDLQ",
-            "VectorIndexingSystemWorkflowLaunchDLQ",
+            "VectorIndexingSystemWorkflowLaunchDLQ", // pragma: allowlist secret - test fixture, an id or placeholder, not a credential
             "VectorIndexingVectorReindexerAsyncDLQ",
         ]) {
             const [, dlq] = byPrefix(template, "AWS::SQS::Queue", prefix)[0];

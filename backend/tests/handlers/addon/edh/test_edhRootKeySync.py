@@ -1263,10 +1263,10 @@ class TestTheOutcomeIsLoggedBeforeTheBookkeeping:
 class TestLoggingAndMetric:
     SCENARIOS = [
         ({}, "updated", 0),
-        ({"secrets": "same"}, "unchanged", 1),
+        ({"secrets": "same"}, "unchanged", 1),  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         ({"ssm": "bad key file"}, "invalid", 1),
         ({"ssm": "failed"}, "commandFailed", 1),
-        ({"secrets": "write refused"}, "secretWriteFailed", 1),
+        ({"secrets": "write refused"}, "secretWriteFailed", 1),  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         ({"table": "held"}, "rateLimited", 0),
     ]
 

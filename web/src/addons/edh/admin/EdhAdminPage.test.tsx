@@ -1331,7 +1331,7 @@ describe("EdhAdminPage", () => {
 
         // The search still reads the whole ids.
         const search = screen.getByRole("textbox", { name: "Search sessions" });
-        await user.type(search, "c1d2e3f4a5b6");
+        await user.type(search, "c1d2e3f4a5b6"); // pragma: allowlist secret - test fixture, a hash or id, not a secret
         expect(screen.getByText("cad-1")).toBeInTheDocument();
         expect(screen.queryByText("cad-2")).not.toBeInTheDocument();
         await user.clear(search);

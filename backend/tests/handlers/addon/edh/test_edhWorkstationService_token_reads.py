@@ -104,7 +104,7 @@ CONNECTABLE = {
     service.EDH_FIELD_SESSION_UUID: SESSION_OWN,
     service.EDH_FIELD_SESSION_STATE: "running",
     service.EDH_FIELD_CONNECTION_STRING: "https://dcv.example.internal/?authToken=abc&username=vabc",
-    service.EDH_FIELD_LOCAL_ADMIN_PASSWORD: "winpw-" + "x" * 12,
+    service.EDH_FIELD_LOCAL_ADMIN_PASSWORD: "winpw-" + "x" * 12,  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 }
 
 

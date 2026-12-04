@@ -39,6 +39,7 @@ import {
     kmsKeyPolicyStatementGenerator,
     suppressCdkNagEcrAuthTokenWildcard,
     addRoleDefaultPolicySuppressionsByPath,
+    addIamNagSuppressions,
 } from "../../../../../../helper/security";
 import { VamsSchemaRegistration } from "../../../../constructs/vamsSchemaRegistration-construct";
 import {
@@ -50,6 +51,7 @@ import {
 import { requireHuggingFaceTokenSecret } from "../../customResources/huggingFaceTokenSecret";
 import { NVIDIA_BATCH_ATTEMPT_DURATION, NVIDIA_HF_CACHE_STALE_ENV } from "../../hfCacheStale";
 import { DockerImageAsset, Platform } from "aws-cdk-lib/aws-ecr-assets";
+import { stateMachineLogs } from "../../../../../../helper/stateMachineLogging";
 
 export interface CosmosTransferConstructProps extends cdk.StackProps {
     config: Config.Config;
@@ -92,7 +94,7 @@ export class CosmosTransferConstruct extends Construct {
          * synthesized CloudFormation template.
          */
         const hfToken = requireHuggingFaceTokenSecret(this, "useNvidiaCosmos", {
-            secretId: "CosmosTransferHfTokenSecret",
+            secretId: "CosmosTransferHfTokenSecret", // pragma: allowlist secret - constant, a CDK construct id, not a secret
             populateId: "CosmosTransferHfTokenSecretPopulate",
             description: "HuggingFace API token for downloading NVIDIA Cosmos Transfer models",
             literalToken: cosmosConfig.huggingFaceToken,
@@ -665,11 +667,7 @@ chown -R 10000:10000 /mnt/efs/cosmos-models
                     // job reaches its own failure path — and the task-token callback — rather than
                     // being cut short by the state machine.
                     timeout: Duration.hours(9),
-                    logs: {
-                        destination: stateMachineLogGroup,
-                        includeExecutionData: true,
-                        level: sfn.LogLevel.ALL,
-                    },
+                    logs: stateMachineLogs(stateMachineLogGroup),
                     tracingEnabled: true,
                 }
             );
@@ -773,110 +771,73 @@ chown -R 10000:10000 /mnt/efs/cosmos-models
         const reason =
             "Intended Solution. The Cosmos Transfer pipeline lambda functions need appropriate access to S3 for reading asset files and model data.";
 
-        NagSuppressions.addResourceSuppressions(
-            this,
-            [
-                {
-                    id: "AwsSolutions-IAM5",
-                    reason: reason,
-                    appliesTo: [
-                        {
-                            regex: "/^Resource::.*openPipeline/ServiceRole/.*/g",
-                        },
-                    ],
-                },
-            ],
-            true
-        );
+        addIamNagSuppressions(this, [
+            {
+                id: "AwsSolutions-IAM5",
+                reason: reason,
+                appliesTo: [
+                    {
+                        regex: "/^Resource::.*openPipeline/ServiceRole/.*/g",
+                    },
+                ],
+            },
+            {
+                id: "AwsSolutions-IAM5",
+                reason: reason,
+                appliesTo: [
+                    {
+                        regex: "/^Resource::.*CosmosTransfer.*StateMachine/Role/.*/g",
+                    },
+                ],
+            },
+            {
+                id: "AwsSolutions-IAM5",
+                reason: reason,
+                appliesTo: [
+                    {
+                        regex: "/^Resource::.*pipelineEnd/ServiceRole/.*/g",
+                    },
+                ],
+            },
+            {
+                id: "AwsSolutions-IAM5",
+                reason: reason,
+                appliesTo: [
+                    {
+                        regex: "/^Resource::.*vamsExecuteCosmos.*Pipeline/ServiceRole/.*/g",
+                    },
+                ],
+            },
+        ]);
 
-        NagSuppressions.addResourceSuppressions(
-            this,
-            [
-                {
-                    id: "AwsSolutions-IAM5",
-                    reason: reason,
-                    appliesTo: [
-                        {
-                            regex: "/^Resource::.*CosmosTransfer.*StateMachine/Role/.*/g",
-                        },
-                    ],
-                },
-            ],
-            true
-        );
+        addIamNagSuppressions(containerExecutionRole, [
+            {
+                id: "AwsSolutions-IAM4",
+                reason: NAG_REASON_ECS_TASK_EXECUTION_MANAGED,
+            },
+            {
+                id: "AwsSolutions-IAM5",
+                reason: "ECS Containers require access to objects in asset buckets and model cache bucket for Cosmos inference",
+            },
+        ]);
 
-        NagSuppressions.addResourceSuppressions(
-            this,
-            [
-                {
-                    id: "AwsSolutions-IAM5",
-                    reason: reason,
-                    appliesTo: [
-                        {
-                            regex: "/^Resource::.*pipelineEnd/ServiceRole/.*/g",
-                        },
-                    ],
-                },
-            ],
-            true
-        );
+        addIamNagSuppressions(containerJobRole, [
+            {
+                id: "AwsSolutions-IAM4",
+                reason: NAG_REASON_ECS_TASK_EXECUTION_MANAGED,
+            },
+            {
+                id: "AwsSolutions-IAM5",
+                reason: "ECS Containers require access to objects in asset buckets, model cache, and EFS for Cosmos model weights",
+            },
+        ]);
 
-        NagSuppressions.addResourceSuppressions(
-            this,
-            [
-                {
-                    id: "AwsSolutions-IAM5",
-                    reason: reason,
-                    appliesTo: [
-                        {
-                            regex: "/^Resource::.*vamsExecuteCosmos.*Pipeline/ServiceRole/.*/g",
-                        },
-                    ],
-                },
-            ],
-            true
-        );
-
-        NagSuppressions.addResourceSuppressions(
-            containerExecutionRole,
-            [
-                {
-                    id: "AwsSolutions-IAM4",
-                    reason: NAG_REASON_ECS_TASK_EXECUTION_MANAGED,
-                },
-                {
-                    id: "AwsSolutions-IAM5",
-                    reason: "ECS Containers require access to objects in asset buckets and model cache bucket for Cosmos inference",
-                },
-            ],
-            true
-        );
-
-        NagSuppressions.addResourceSuppressions(
-            containerJobRole,
-            [
-                {
-                    id: "AwsSolutions-IAM4",
-                    reason: NAG_REASON_ECS_TASK_EXECUTION_MANAGED,
-                },
-                {
-                    id: "AwsSolutions-IAM5",
-                    reason: "ECS Containers require access to objects in asset buckets, model cache, and EFS for Cosmos model weights",
-                },
-            ],
-            true
-        );
-
-        NagSuppressions.addResourceSuppressions(
-            instanceRole,
-            [
-                {
-                    id: "AwsSolutions-IAM4",
-                    reason: "The ECS Instance Role for EC2 Batch Compute Environment requires AmazonEC2ContainerServiceforEC2Role managed policy",
-                },
-            ],
-            true
-        );
+        addIamNagSuppressions(instanceRole, [
+            {
+                id: "AwsSolutions-IAM4",
+                reason: "The ECS Instance Role for EC2 Batch Compute Environment requires AmazonEC2ContainerServiceforEC2Role managed policy",
+            },
+        ]);
 
         // State machine role suppressions
         if (transfer2BConfig.enabled) {
