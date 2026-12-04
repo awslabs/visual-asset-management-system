@@ -179,22 +179,28 @@ def find_unreplaced_variables(constraints_data):
     return unreplaced
 
 
-def validate_constraint_role_exists(group_id):
-    """Validate that a role/group exists in the roles table
+class RoleLookupError(Exception):
+    """The roles table could not be read, so the role's existence is unknown."""
 
-    Args:
-        group_id: The role/group ID to validate
 
-    Returns:
-        True only when the lookup succeeds and the role exists; False when the role
-        is absent or the lookup could not be completed
+class TemplateRoleNotFound(Exception):
+    """The role named by the template does not exist."""
+
+
+def lookup_role_exists(group_id):
+    """Look up a role. True if present, False if confirmed absent.
+
+    Raises RoleLookupError when the lookup could not be completed, so an unknown answer is never
+    reported as either "present" or "absent".
     """
+    if roles_table is None:
+        raise RoleLookupError("roles table is not available")
     try:
         role_response = roles_table.get_item(Key={'roleName': group_id})
-        return 'Item' in role_response
     except Exception as e:
         logger.exception(f"Could not validate groupId '{group_id}': {e}")
-        return False
+        raise RoleLookupError(str(e)) from e
+    return 'Item' in role_response
 
 
 def _transform_to_denormalized_format(constraint_data):
@@ -317,7 +323,7 @@ def import_template_constraints(template_data, claims_and_roles):
     1. Extract variableValues and ROLE_NAME
     2. Substitute variables in all constraint fields
     3. Check for unreplaced variables
-    4. Validate role exists (warn if not)
+    4. Validate the role exists (refuse with 400 if absent; nothing is written)
     5. For each constraint: build API payload, write to DynamoDB
     6. Return response with count and list of created constraintIds
 
@@ -359,12 +365,13 @@ def import_template_constraints(template_data, claims_and_roles):
     # Check the criteria values that are about to be stored, not the ones that were submitted
     validate_substituted_criteria_values(substituted_constraints)
 
-    # Validate role exists (warn but don't block). The check reports False both when the role
-    # is absent and when the lookup could not be completed, so the warning covers either.
-    role_exists = validate_constraint_role_exists(role_name)
-    if not role_exists:
-        logger.warning(f"Role '{role_name}' could not be confirmed in the roles table. "
-                       f"Constraints will be created but may not be effective until the role exists.")
+    # Validate the role exists before any write. An absent role refuses the whole import (400);
+    # a lookup that cannot be completed is an internal error, never a success.
+    if not lookup_role_exists(role_name):
+        logger.warning(f"Template import refused: role '{role_name}' does not exist")
+        raise TemplateRoleNotFound(
+            f"Role '{role_name}' does not exist. Create the role first, then import the template. "
+            f"No constraints were created.")
 
     # Create each constraint
     created_constraint_ids = []
@@ -475,6 +482,11 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     except ValidationError as v:
         logger.exception(f"Validation error: {v}")
         return validation_error(body={'message': validation_error_message(v)}, event=event)
+    except TemplateRoleNotFound as v:
+        logger.warning(f"Refusing template import: {v}")
+        return validation_error(body={'message': str(v)}, event=event)
+    except RoleLookupError:
+        return internal_error(event=event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
