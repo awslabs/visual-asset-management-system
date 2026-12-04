@@ -200,6 +200,8 @@ for the tag schema fields and the quoting rule in detail.
 
 A workflow opens read-only, titled **View Workflow**, when your role may not update it (the same view a system workflow has). Pipelines your role cannot read are not requested, and a pipeline reference that does not resolve is shown as a note instead of an error that blocks saving.
 
+![View Workflow for a role that may read but not update the workflow, with its fields locked](/img/workflow_view_readonly_20261204_v2.7.png)
+
 1. Navigate to **Workflows** from the left navigation menu.
 2. Select a database or view all workflows across databases.
 3. The workflow list displays each workflow's name and id, its database, category, and how many pipelines, executions and triggers it has — with the number of enabled triggers called out when some are switched off. The list can be filtered by status, by whether the workflow has an enabled trigger, and by database.
@@ -331,6 +333,8 @@ menu (in the file manager toolbar, beside **Export**), or from the **Execute** a
 Each opens the same dialog. A step rail on its left lists every step: **Workflow** (when the
 workflow still has to be chosen — the workflow card's action skips it), **Inputs**, one step for
 each pipeline in the workflow, then **Review**. A completed step in the rail can be clicked to go back.
+
+![Execute a workflow dialog on its Workflow step, listing workflows with their compatibility](/img/execute_dialog_workflow_step_20261204_v2.7.png)
 
 #### Workflow
 

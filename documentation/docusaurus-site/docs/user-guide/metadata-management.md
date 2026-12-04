@@ -70,6 +70,8 @@ The bulk operation response indicates how many items succeeded and failed, with 
 
 File metadata is read-only (no add, edit, bulk edit or commit) for a role whose permissions do not allow writing file metadata. Switching between the File Metadata and File Attributes tabs while a read is loading shows only the rows of the tab you are on. On a narrow screen the metadata table scrolls sideways inside its panel; it can be reached with the keyboard.
 
+![File Metadata tab for a read-only role, with no add, edit or bulk edit controls](/img/file_metadata_readonly_20261204_v2.7.png)
+
 VAMS supports two update modes for metadata:
 
 | Update mode          | Behavior                                                                                                                                                                                                                                                                                                          |

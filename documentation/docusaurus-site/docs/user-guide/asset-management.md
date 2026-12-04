@@ -202,6 +202,8 @@ The left panel displays a hierarchical directory tree:
 
 **Automation > Execute Workflow** is disabled, with the reason, when your role may not run workflows. When the asset's details cannot be loaded, the panel shows an error and hides the export actions, because it cannot tell whether the asset is distributable. The **Show archived files** and **Filter for non-included** toggles under the file tree wrap onto two lines in a narrow panel.
 
+![Automation menu with Execute Workflow disabled and the reason shown for a read-only role](/img/file_manager_automation_readonly_20261204_v2.7.png)
+
 When you select a file in the tree, the right panel displays:
 
 | Property           | Description                                                                                                                                                                                                                                                                                                                                                                                                 |
