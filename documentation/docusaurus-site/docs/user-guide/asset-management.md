@@ -134,7 +134,7 @@ Uploading or changing files never creates an asset version. A version is recorde
 To create a version:
 
 1. Select the **Versions** tab.
-2. Use the **Create Version** action to create a new version snapshot of the current asset state.
+2. Use the **Create New Version** action to create a new version snapshot of the current asset state.
 3. Optionally provide a **version alias** (a human-friendly label like "v2.0-final") and a **version comment** describing the changes.
 
 **Create New Version** is greyed out, with the reason, when your role may not create versions of the asset. When the API refuses a create, the dialog says that the version was not created and why.
@@ -245,7 +245,7 @@ You can also navigate to the dedicated upload page for the asset from the asset 
 
 ### Moving and Renaming Files
 
-The file details panel's **File Operations** menu greys out **Rename File**, **Move/Copy File** and **Delete File**, with the reason, when your role may not perform that action. In the move and copy dialog, an operation your role may not perform is greyed out the same way.
+The file details panel's **File Operations** menu greys out **Rename File**, **Move/Copy File** and **Delete File**, with the reason, when your role may not perform that action. **Delete File** stays available while your role may archive or permanently delete files; for a role that may only permanently delete, the dialog opens set to permanent deletion. In the move and copy dialog, an operation your role may not perform is greyed out the same way.
 
 To move or rename a file:
 
