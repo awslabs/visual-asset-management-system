@@ -43,7 +43,9 @@ Use the repository's pinned uv (`required-version` in each `pyproject.toml`) and
 
 5. Move `exclude-newer` in `pyproject.toml` (an absolute date, not "7 days") to the day of the build you froze in
    step 2, never earlier: an earlier date or a relative window rejects versions that build installed, and
-   `uv lock --check` then fails. Then `uv lock`, then the three exports above.
+   `uv lock --check` then fails. Keep the `# nosemgrep: ...uv-missing-dependency-cooldown...` line directly above
+   `exclude-newer`, with nothing between the two: the suppression covers only the line that follows it. Then
+   `uv lock`, then the three exports above.
 6. Build the image. The build runs both checks. Compare `pip freeze --all` of the new image with
    `frozen-set.txt`: the diff must be empty, or every difference must be one you meant.
 7. Run `python ../tools/check_resolvable.py .`: the exports must resolve together with the packages' own
