@@ -710,6 +710,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Pages of assets with `..` in their ID** — The page of an asset whose ID contains two dots in a row, which earlier releases accepted, shows its preview and files again instead of a raw validation error. The download route ignores a `key` sent with an asset preview download, and its refusal of `..` in a file key now reads `Cannot contain '..'.` (issue #2210)
 -   **Archive fails when S3 does** — Archiving an asset whose files cannot be archived in S3 answers an error and leaves the asset active with its files unchanged, instead of moving the record to the archived state. (issue #2204)
 -   **Companion file named like a single-file asset's file** — In a single-file asset, a companion file stored under the file's key with the file's own name resolves to its own path in the asset, as the backend lists it: the Physna viewer shows that file instead of the asset's own file, the Three.js and Needle USD viewers resolve its referenced files from that path, and a workflow execution's input file shows its path in the asset. (issue #2212)
+-   **Multi-file view offered only when a viewer can show it** — With several files selected, the file manager offers View Asset Files only when an enabled viewer can show every selected file together, as the File Viewer icon does, instead of opening a page that answers `No compatible multi-file viewers found`. (issue #2232)
 
 **Documentation:**
 

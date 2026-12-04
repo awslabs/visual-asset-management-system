@@ -884,15 +884,24 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                                     </ButtonDropdown>
                                                 )}
 
-                                                {!transfersUnavailable && (
-                                                    <Button
-                                                        iconName="external"
-                                                        variant={"primary"}
-                                                        onClick={handleMultiFileView}
-                                                    >
-                                                        {`View ${Synonyms.Asset} Files`}
-                                                    </Button>
-                                                )}
+                                                {/* Offered only when a visualize viewer renders every selected file together,
+                                                    the rule the eye icon below follows. The multi-file page has that viewer
+                                                    as its one tab's whole content, so without one it opens on "No compatible
+                                                    multi-file viewers found" (#2232). It waits for the registry, which reports
+                                                    nothing as viewable until it has initialized. */}
+                                                {!transfersUnavailable &&
+                                                    viewerRegistryReady &&
+                                                    areFilenamesViewableTogether(
+                                                        selectedItems.map((item) => item.name)
+                                                    ) && (
+                                                        <Button
+                                                            iconName="external"
+                                                            variant={"primary"}
+                                                            onClick={handleMultiFileView}
+                                                        >
+                                                            {`View ${Synonyms.Asset} Files`}
+                                                        </Button>
+                                                    )}
                                             </>
                                         )}
                                     </>
