@@ -42,7 +42,6 @@ def _wire_create(m):
     m.resolve_colocated_bucket_ids = MagicMock(return_value=["b1"])
     m.create_prefix_folder = MagicMock()
     m.create_initial_version_record = MagicMock(return_value="v0")
-    m.create_sns_topic_for_asset = MagicMock(return_value="arn:sns")
     m.save_asset_details = MagicMock()
     m.update_asset_count = MagicMock()
     m.validate_tags_exist = MagicMock(return_value=True)

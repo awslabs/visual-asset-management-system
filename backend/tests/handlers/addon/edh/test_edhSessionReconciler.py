@@ -100,11 +100,11 @@ _PACKAGE = "backend.backend.handlers.addon.edh"
 # overwrite the key would encrypt.
 BOOTSTRAP_OFF_ENV = {
     "EDH_SESSION_BOOTSTRAP_ENABLED": "false",
-    "EDH_SESSION_SECRET_PREFIX": "vams/edh-session/",
+    "EDH_SESSION_SECRET_PREFIX": "vams/edh-session/",  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
     "EDH_SESSION_KEY_TTL_MINUTES": "480",
     "EDH_WORKSTATION_INSTANCE_ROLE_ARNS": "[]",
     "EDH_SESSION_SECRET_KMS_KEY_ARN": "",
-    "API_KEY_SERVICE_LAMBDA_FUNCTION_NAME": "vams-apiKeyService",
+    "API_KEY_SERVICE_LAMBDA_FUNCTION_NAME": "vams-apiKeyService",  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
     "VAMS_BASE_URL": "ssm:/vams/web/deployedUrl",
 }
 
@@ -217,7 +217,7 @@ def _default_revoke(event, row, *, delete_secret, actor):
 
 
 def _run(rows, desktops, *, revoke=None, keys=None, delete=None, bootstrap_enabled=True, current=None,
-         persist=None, api_key_service="vams-apiKeyService", schedule_answer=None, context=_MOCK_CONTEXT,
+         persist=None, api_key_service="vams-apiKeyService", schedule_answer=None, context=_MOCK_CONTEXT,  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
          states=None, failure=None, instances=None):
     """One sweep with every collaborator replaced. ``keys`` is the session-key listing (a list, or the
     exception the listing raises); ``delete`` scripts the orphan-key deletion; ``current`` maps a bootstrap
@@ -829,7 +829,7 @@ class TestTheSweep:
     def test_a_deferred_rows_key_is_still_kept_from_the_orphan_sweep(self):
         row = _row("a", updatedAt=(NOW - timedelta(seconds=30)).isoformat())
         aged = (NOW - timedelta(hours=2)).isoformat()
-        keys = [{"apiKeyId": "key-a", "apiKeyName": "temporary-session-edh-a", "userId": "user@example.com",
+        keys = [{"apiKeyId": "key-a", "apiKeyName": "temporary-session-edh-a", "userId": "user@example.com",  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
                  "expiresAt": (NOW - timedelta(hours=1)).strftime(STAMP), "createdAt": aged}]
         _summary_, _revoke_fn, _persist, _pager, _client_factory, delete_fn = _run(
             [row], [_desktop("sess-a", "stopped")], keys=keys)
@@ -1013,7 +1013,7 @@ class TestCredentialWorkWithoutSessionBootstrap:
 
     def test_a_row_that_names_a_key_is_still_revoked_while_an_apikeyservice_is_named(self):
         _summary_, revoke_fn, persist, *_ = _run([_row("a")], [_desktop("sess-a", "stopped")],
-                                                bootstrap_enabled=False, api_key_service="vams-apiKeyService")
+                                                bootstrap_enabled=False, api_key_service="vams-apiKeyService")  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         assert {c.args[1]["bootstrapId"] for c in revoke_fn.call_args_list} == {"a"}
         assert _written_for(persist, "a") == {"state": rec.STATE_STOPPED, "edhState": "stopped",
                                               "connectionAvailable": False, **CLEARED_KEY,
@@ -1048,7 +1048,7 @@ class TestCredentialWorkWithoutSessionBootstrap:
                                               "credentialClaimedAt": None}
 
     def test_the_orphan_key_sweep_waits_for_the_feature(self):
-        keys = [{"apiKeyId": "lost-1", "apiKeyName": "temporary-session-edh-lost-1", "userId": "user@example.com",
+        keys = [{"apiKeyId": "lost-1", "apiKeyName": "temporary-session-edh-lost-1", "userId": "user@example.com",  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
                  "expiresAt": (NOW - timedelta(hours=1)).strftime(STAMP), "createdAt": (NOW - timedelta(hours=2)).isoformat()}]
         summary, _revoke_fn, _persist, _pager, _client_factory, delete_fn = _run([], [], keys=keys, bootstrap_enabled=False)
         delete_fn.assert_not_called()
@@ -1264,7 +1264,7 @@ class TestOrphanKeySweep:
 
     def test_a_failing_delete_does_not_stop_the_orphan_sweep(self):
         def delete(_event, key, _actor, *, operation):
-            if key["apiKeyId"] == "lost-1":
+            if key["apiKeyId"] == "lost-1":  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
                 raise bootstrap.SessionBootstrapError("down")
 
         keys = [self._key("lost-1", self.EXPIRED), self._key("lost-2", self.EXPIRED)]
@@ -1282,9 +1282,9 @@ class TestOrphanKeySweep:
                 patch.object(bootstrap, "log_auth_changes", audit):
             summary, *_ = _run([], [], keys=keys, delete=bootstrap.delete_orphan_key)
         assert {c.args[2]["apiKeyId"]: c.args[2] for c in audit.call_args_list} == {
-            "lost-1": {"bootstrapId": BOOTSTRAP, "apiKeyId": "lost-1", "userId": "user@example.com",
+            "lost-1": {"bootstrapId": BOOTSTRAP, "apiKeyId": "lost-1", "userId": "user@example.com",  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
                        "operation": bootstrap.AUDIT_OPERATION_EXPIRE},
-            "lost-2": {"bootstrapId": BOOTSTRAP, "apiKeyId": "lost-2", "userId": "user@example.com",
+            "lost-2": {"bootstrapId": BOOTSTRAP, "apiKeyId": "lost-2", "userId": "user@example.com",  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
                        "operation": bootstrap.AUDIT_OPERATION_REVOKE},
         }
         assert summary == _summary(orphanKeysDeleted=2)
@@ -1852,7 +1852,7 @@ class TestLeaseSweep:
 
         assert set(calls.deleted) == {(EDH_UID, "sess-b6")}
         assert row["state"] == rec.STATE_DELETED
-        assert row["apiKeyId"] == "key-b6"
+        assert row["apiKeyId"] == "key-b6"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         assert EXPIRES_AT_FIELD not in row
 
     def test_a_delete_is_refused_while_edh_lists_the_desktop_running(self, edh_session_table):
@@ -1991,7 +1991,7 @@ class TestLeaseSweep:
     def test_a_lease_stopped_desktop_that_has_run_is_revoked_while_edh_still_reports_error(self, edh_session_table):
         # The lease stop leaves the row STOPPED, a revoking state, whatever EDH reports next.
         calls = self._fake_edh_client()
-        keyed = self._expired("b10k", apiKeyId="key-b10k", secretName="vams/edh-session/b10k",
+        keyed = self._expired("b10k", apiKeyId="key-b10k", secretName="vams/edh-session/b10k",  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
                               keyExpiresAt=(NOW + timedelta(hours=6)).strftime(STAMP))
 
         _summary_, row = self._sweep(edh_session_table, keyed, _index(_desktop("sess-b10k", "error")), calls)
@@ -2436,7 +2436,7 @@ class TestAnUnlistedDesktopIsConfirmedGoneBeforeItsRowIsDeleted:
     def test_a_failed_session_state_read_leaves_every_unlisted_row_for_the_next_sweep(self):
         summary, revoke_fn, persist, _pager, client_factory, delete_fn = _run(
             [_row("a"), _row("b")], [], states=EdhUnavailableError("read timeout"),
-            keys=[{"apiKeyId": "key-a", "apiKeyName": "temporary-session-edh-a",
+            keys=[{"apiKeyId": "key-a", "apiKeyName": "temporary-session-edh-a",  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
                    "createdAt": (NOW - timedelta(days=2)).isoformat()}])
         persist.assert_not_called()
         revoke_fn.assert_not_called()

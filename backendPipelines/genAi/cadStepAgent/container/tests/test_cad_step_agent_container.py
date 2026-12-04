@@ -1657,7 +1657,7 @@ class TestRunJob:
         fake_openai.OpenAIModel = OpenAIModel
         with patch.dict(sys.modules, {"strands.models": fake_models, "strands.models.openai": fake_openai}):
             agent_module.build_model("bedrock", "global.model", region="us-east-1", guardrail=_FakeGuardrail())
-            agent_module.build_model("openai", "gpt-model", api_key="test-key")
+            agent_module.build_model("openai", "gpt-model", api_key="test-key")  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         assert "temperature" not in captured["bedrock"]
         assert captured["bedrock"]["max_tokens"] == agent_module.MAX_TOKENS
         assert captured["openai"]["params"] == {"max_tokens": agent_module.MAX_TOKENS}

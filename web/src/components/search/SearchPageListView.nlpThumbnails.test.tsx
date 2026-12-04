@@ -103,14 +103,34 @@ describe("a natural-language result's thumbnail", () => {
 
     it.each([
         ["file", nlpFileHit("a-refused-file"), "assetFile", "/pump.glb.previewFile.png"],
-        ["asset", nlpAssetHit("a-refused-asset"), "assetPreview", "previews/a1/thumb.png"],
+        // An asset preview names no file: the API serves the preview the asset stores
+        ["asset", nlpAssetHit("a-refused-asset"), "assetPreview", undefined],
     ])("of a %s shows the API's refusal reason", async (recordType, hit, downloadType, key) => {
         mockDownloadAsset.mockResolvedValue(QUARANTINE_REFUSED_DOWNLOAD);
         const { container } = renderNlp(recordType as "file" | "asset", hit);
         expect(await screen.findByText(QUARANTINE_REFUSAL_MESSAGE)).toBeInTheDocument();
         expect(container.querySelector(`[title="${QUARANTINE_REFUSAL_MESSAGE}"]`)).not.toBeNull();
         expect(mockDownloadAsset).toHaveBeenCalledWith(
-            expect.objectContaining({ databaseId: "db-a", key, downloadType })
+            expect.objectContaining({ databaseId: "db-a", downloadType })
+        );
+        expect(mockDownloadAsset.mock.calls[0][0].key).toBe(key);
+    });
+
+    it("names a file's preview by its path in the asset when the index stores its full key", async () => {
+        // The keyword file index stores the preview's full key; in an asset whose id holds two dots
+        // in a row the API refuses that key, and reads the preview's path in the asset
+        const hit = nlpFileHit("..pump");
+        hit._source.str_previewfilekey = "db-a/..pump/pump.glb.previewFile.png";
+        mockDownloadAsset.mockResolvedValue(QUARANTINE_REFUSED_DOWNLOAD);
+        renderNlp("file", hit);
+
+        expect(await screen.findByText(QUARANTINE_REFUSAL_MESSAGE)).toBeInTheDocument();
+        expect(mockDownloadAsset.mock.calls[0][0]).toEqual(
+            expect.objectContaining({
+                assetId: "..pump",
+                key: "/pump.glb.previewFile.png",
+                downloadType: "assetFile",
+            })
         );
     });
 

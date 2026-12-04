@@ -203,7 +203,7 @@ class TestPresignedParams:
         params = s3.presigned_get_object_params({"Bucket": "b", "Key": 'asset1/Grüße "x", y.txt'},
                                                 attachment=True)
         client = boto3.client("s3", region_name="us-east-1", aws_access_key_id="AKIDEXAMPLE",
-                              aws_secret_access_key="example-secret")
+                              aws_secret_access_key="example-secret")  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         url = client.generate_presigned_url("get_object", Params=params, ExpiresIn=60)
         query = parse_qs(urlsplit(url).query)
         assert query["response-content-disposition"] == [params["ResponseContentDisposition"]]
@@ -215,7 +215,7 @@ class TestPresignedParams:
         s3 = _shipped_s3()
         params = s3.presigned_get_object_params({"Bucket": "b", "Key": f"asset1/{name}"}, attachment=True)
         client = boto3.client("s3", region_name="us-east-1", aws_access_key_id="AKIDEXAMPLE",
-                              aws_secret_access_key="example-secret")
+                              aws_secret_access_key="example-secret")  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         url = client.generate_presigned_url("get_object", Params=params, ExpiresIn=60)
         raw = [p.split("=", 1)[1] for p in urlsplit(url).query.split("&")
                if p.startswith("response-content-disposition=")]
@@ -282,10 +282,12 @@ class TestDownloadAssetUrls:
         assert by_key["asset1/sub/drawing.svg"]["ResponseContentType"] == "image/svg+xml"
         assert "ResponseContentType" not in by_key["asset1/sub/photo.png"]
 
-    def test_a_folder_prefix_url_is_a_bare_attachment(self, download):
-        download.download_asset_file("db1", "asset1",
-                                     _parse_download({"downloadType": "assetFile", "key": "/okdir/"}))
-        assert _signed_params(download.s3)["ResponseContentDisposition"] == "attachment"
+    def test_a_folder_key_signs_no_url(self, download):
+        """#1186: a folder key answers 400 and nothing is signed."""
+        with pytest.raises(download.VAMSGeneralErrorResponse):
+            download.download_asset_file("db1", "asset1",
+                                         _parse_download({"downloadType": "assetFile", "key": "/okdir/"}))
+        download.s3.generate_presigned_url.assert_not_called()
 
     @pytest.mark.parametrize("preview_key", ["previews/asset1/thumb.png", "previews/asset1/thumb.jpg"])
     def test_the_asset_preview_url_stays_inline(self, download, preview_key):
@@ -337,8 +339,8 @@ def bulk_download(monkeypatch):
     monkeypatch.setattr(m, "presigned_get_object_params", _shipped_s3().presigned_get_object_params)
     token = base64.b64encode(random.Random(2026).randbytes(900)).decode()
     assert len(token) == 1200
-    client = boto3.client("s3", region_name="us-west-2", aws_access_key_id="ASIAEXAMPLEEXAMPLE00",
-                          aws_secret_access_key="example-secret", aws_session_token=token)
+    client = boto3.client("s3", region_name="us-west-2", aws_access_key_id="ASIAEXAMPLEEXAMPLE00",  # pragma: allowlist secret - test fixture, an example key id, not a credential
+                          aws_secret_access_key="example-secret", aws_session_token=token)  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
     m.s3.generate_presigned_url.side_effect = client.generate_presigned_url
     return m
 

@@ -40,7 +40,7 @@ from backend.tests.handlers.addon.edh.edhServiceTestSupport import (
 )
 import backend.backend.handlers.addon.edh.edhWorkstationService as service
 
-PASSWORD = "winpw-" + "x" * 12
+PASSWORD = "winpw-" + "x" * 12  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 CONNECTION_URL = "https://dcv.example.internal/?authToken=s3cr3t&username=vabc#" + SESSION_OWN
 
 # The record EDH answers when a test names none: the caller's running Windows desktop.
@@ -250,7 +250,7 @@ class TestWindowsDesktopSignIn:
 
     @pytest.mark.parametrize("password", ["missing", None, "", "   ", 123])
     def test_a_desktop_without_a_password_is_not_available_yet(self, monkeypatch, password):
-        if password == "missing":
+        if password == "missing":  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
             desktop = _desktop(drop=(service.EDH_FIELD_LOCAL_ADMIN_PASSWORD,))
         else:
             desktop = _desktop(password=password)

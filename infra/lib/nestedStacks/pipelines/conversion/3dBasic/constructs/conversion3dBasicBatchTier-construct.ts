@@ -45,6 +45,7 @@ import {
     buildSelectJobSizeFunction,
     buildVamsExecuteConversion3dBasicLauncherFunction,
 } from "../lambdaBuilder/conversion3dBasicLauncherFunctions";
+import { stateMachineLogs } from "../../../../../helper/stateMachineLogging";
 
 /**
  * Bounds of the Batch tier. A job's own attempt limit sits a little above the 4-hour bound the
@@ -461,15 +462,8 @@ export class Conversion3dBasicBatchTier extends Construct {
         this.stateMachine = new sfn.StateMachine(this, "Conversion3dBasicProcessing-StateMachine", {
             definitionBody: sfn.DefinitionBody.fromChainable(sfn.Chain.start(startChoice)),
             timeout: CONVERSION_3D_BASIC_STATE_MACHINE_TIMEOUT,
-            // ERROR level without execution data: the execution input carries the workflow's task
-            // token (externalSfnTaskToken), which every VAMS logger redacts and which must not persist in
-            // a log group. The run's stages and their errors are in the execution history and the
-            // launcher and container logs.
-            logs: {
-                destination: stateMachineLogGroup,
-                includeExecutionData: false,
-                level: sfn.LogLevel.ERROR,
-            },
+            // Level ALL without execution data (stateMachineLogs): the input carries the workflow's task token.
+            logs: stateMachineLogs(stateMachineLogGroup),
             tracingEnabled: true,
         });
         // Stopping the state machine cancels the .sync Batch task, which needs the job terminated; job
@@ -520,16 +514,6 @@ export class Conversion3dBasicBatchTier extends Construct {
         );
 
         suppressBatchJobTaggingNag(this.stateMachine);
-        NagSuppressions.addResourceSuppressions(this.stateMachine, [
-            {
-                id: "AwsSolutions-SF1",
-                reason:
-                    "The state machine logs errors, not every event, on purpose: its execution input carries the " +
-                    "workflow's task token (externalSfnTaskToken), which every VAMS logger redacts and which must " +
-                    "not persist in a log group, and ERROR level without execution data cannot store it. " +
-                    "The run's stages and errors are in the execution history and in the launcher and container logs.",
-            },
-        ]);
         this.addSuppressions();
     }
 

@@ -68,7 +68,7 @@ aws s3 sync s3://<AUXILIARY_BUCKET> s3://<BACKUP_BUCKET>/vams-backup/auxiliary-b
 ```
 
 :::note[External S3 buckets]
-External S3 buckets configured via `externalAssetBuckets` in `config.json` are not deleted by VAMS uninstall. Only the VAMS-managed bucket policies and event notifications are removed. Your data in external buckets remains intact.
+External S3 buckets configured via `externalAssetBuckets` in `config.json` are not deleted by VAMS uninstall. Only the VAMS-managed bucket policies and event notifications are removed. Your data in external buckets remains intact. Deleting the stack does not read the external buckets, so a revoked bucket grant or an unreadable versioning setting does not block the deletion.
 :::
 
 :::note[Transfer Acceleration on retained buckets]
@@ -134,6 +134,8 @@ while read -r FN; do
     aws logs delete-log-group --log-group-name "/aws/lambda/${FN}" || true
 done < vams-pipeline-functions.txt
 ```
+
+Functions VAMS creates from v2.7.0 also carry the tags `VAMS:pipelineId`, `VAMS:databaseId`, `VAMS:createdBy` (`VAMS pipeline`) and `VAMS:stack` (the core stack name), so they can be found by tag after the stack is gone, for example with `aws resourcegroupstaggingapi get-resources --resource-type-filters lambda:function --tag-filters Key=VAMS:createdBy,Values="VAMS pipeline"`. Functions created before v2.7.0 have no tags; the `bucketsAndAssetLifecycleReport` step of the v2.6 to v2.7 migration lists every function VAMS created for a pipeline, archived pipelines included, and whether it still exists. VAMS never deletes such a function itself: archiving a pipeline keeps it, so a pipeline created again with the same ID reuses it.
 
 ## Step 1: Destroy the CDK stack
 
@@ -568,6 +570,10 @@ for P in $(aws ssm get-parameters-by-path \
     aws ssm delete-parameter --name "${P}"
 done
 ```
+
+:::note[Turning OpenSearch off removes its parameters]
+When you turn Amazon OpenSearch Service off (`app.openSearch.useServerless.enabled` and `app.openSearch.useProvisioned.enabled` both `false`) and redeploy, VAMS deletes the OpenSearch endpoint and index-name parameters (`.../aos/endPoint`, `.../aos/assetIndexName` and `.../aos/fileIndexName`) as part of removing the schema-deploy resource. Parameters left by an earlier version that did not delete them stay until you delete them with the commands above, and so do the three parameters when you go from a pre-2.7.0 build straight to OpenSearch off in one deploy: deploy 2.7.0 first, then turn OpenSearch off in a later deploy.
+:::
 
 :::note[A leftover Amazon Location Service API key]
 When Amazon Location Service is enabled, VAMS creates an API key named

@@ -314,11 +314,11 @@ The request body is a permission template with a `variableValues` object added. 
 
 #### Error responses
 
-| Status | Description                                                                                                                                                                                         |
-| ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `400`  | Invalid template: missing `ROLE_NAME`, a required variable without a value, an unknown object type or criteria field, an object type of an add-on the deployment has not enabled, or no constraints |
-| `403`  | Not authorized                                                                                                                                                                                      |
-| `500`  | Internal server error                                                                                                                                                                               |
+| Status | Description                                                                                                                                                                                                                                                                                                                      |
+| ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid template: missing `ROLE_NAME`, a `ROLE_NAME` that is not an existing role (the message names the value sent and nothing is written; create the role first), a required variable without a value, an unknown object type or criteria field, an object type of an add-on the deployment has not enabled, or no constraints |
+| `403`  | Not authorized                                                                                                                                                                                                                                                                                                                   |
+| `500`  | Internal server error, including a roles lookup that could not be completed (nothing is written)                                                                                                                                                                                                                                 |
 
 ---
 

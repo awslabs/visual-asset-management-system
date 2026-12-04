@@ -75,7 +75,7 @@ class TestPipelineServiceV2:
         assert "DeadlineCloud" in json.loads(resp["body"])["message"]
         table.put_item.assert_not_called()
 
-    @patch(f"{MOD}._provision_lambda_for_pipeline", side_effect=lambda cfg, pid: cfg)
+    @patch(f"{MOD}._provision_lambda_for_pipeline", side_effect=lambda cfg, pid, *rest: cfg)
     @patch(f"{MOD}._pipeline_table")
     @patch(f"{MOD}.request_to_claims")
     @patch(f"{MOD}.CasbinEnforcer")
@@ -110,7 +110,7 @@ class TestPipelineServiceV2:
         assert obj["name"] == "P"
         assert obj["pipelineExecutionType"] == "SQS"
 
-    @patch(f"{MOD}._provision_lambda_for_pipeline", side_effect=lambda cfg, pid: cfg)
+    @patch(f"{MOD}._provision_lambda_for_pipeline", side_effect=lambda cfg, pid, *rest: cfg)
     @patch(f"{MOD}._pipeline_table")
     @patch(f"{MOD}.request_to_claims")
     @patch(f"{MOD}.CasbinEnforcer")
@@ -530,7 +530,7 @@ class TestGlobalScopeManagement:
         assert resp["statusCode"] == 403
         table.put_item.assert_not_called()
 
-    @patch(f"{MOD}._provision_lambda_for_pipeline", side_effect=lambda cfg, pid: cfg)
+    @patch(f"{MOD}._provision_lambda_for_pipeline", side_effect=lambda cfg, pid, *rest: cfg)
     @patch(f"{MOD}._pipeline_table")
     @patch(f"{MOD}.request_to_claims")
     @patch(f"{MOD}.CasbinEnforcer")
@@ -548,7 +548,7 @@ class TestGlobalScopeManagement:
         assert resp["statusCode"] == 200
         table.put_item.assert_called_once()
 
-    @patch(f"{MOD}._provision_lambda_for_pipeline", side_effect=lambda cfg, pid: cfg)
+    @patch(f"{MOD}._provision_lambda_for_pipeline", side_effect=lambda cfg, pid, *rest: cfg)
     @patch(f"{MOD}._pipeline_table")
     @patch(f"{MOD}.request_to_claims")
     @patch(f"{MOD}.CasbinEnforcer")
@@ -593,7 +593,7 @@ class TestUnarchiveRegistration:
         assert saved["archived"] is False and saved["enabled"] is True
         assert json.loads(resp["body"])["message"]["archived"] is False
 
-    @patch(f"{MOD}._provision_lambda_for_pipeline", side_effect=lambda cfg, pid: cfg)
+    @patch(f"{MOD}._provision_lambda_for_pipeline", side_effect=lambda cfg, pid, *rest: cfg)
     @patch(f"{MOD}._pipeline_table")
     @patch(f"{MOD}.request_to_claims")
     @patch(f"{MOD}.CasbinEnforcer")

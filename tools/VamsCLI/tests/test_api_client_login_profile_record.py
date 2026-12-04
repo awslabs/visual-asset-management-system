@@ -28,10 +28,10 @@ from vamscli.main import cli
 from vamscli.utils.api_client import APIClient
 
 BASE = "https://abc123.execute-api.us-west-2.amazonaws.com/api"
-ACCESS_TOKEN = "eyJhbGciOiJSUzI1NiJ9.eyJ0b2tlbl91c2UiOiJhY2Nlc3MifQ.c2lnLWFjY2Vzcw"
-ID_TOKEN = "eyJhbGciOiJSUzI1NiJ9.eyJ0b2tlbl91c2UiOiJpZCJ9.c2lnLWlk"
-OVERRIDE_TOKEN = "eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiJleHRlcm5hbCJ9.c2lnLWV4dA"
-API_KEY = "vams_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdEfGhIjKlMnOp"
+ACCESS_TOKEN = "eyJhbGciOiJSUzI1NiJ9.eyJ0b2tlbl91c2UiOiJhY2Nlc3MifQ.c2lnLWFjY2Vzcw"  # pragma: allowlist secret - token stub: one-claim payload, signature is a word
+ID_TOKEN = "eyJhbGciOiJSUzI1NiJ9.eyJ0b2tlbl91c2UiOiJpZCJ9.c2lnLWlk"  # pragma: allowlist secret - token stub: one-claim payload, signature is a word
+OVERRIDE_TOKEN = "eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiJleHRlcm5hbCJ9.c2lnLWV4dA"  # pragma: allowlist secret - token stub: one-claim payload, signature is a word
+API_KEY = "vams_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_AbCdEfGhIjKlMnOp"  # pragma: allowlist secret - placeholder key: the vams_ prefix and the alphabet in order
 PROFILE_PATH = "/api/auth/loginProfile/reviewer-1"
 
 

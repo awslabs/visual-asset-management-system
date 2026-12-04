@@ -46,6 +46,7 @@ import {
     VAMS_PIPELINE_TAG_VALUES,
 } from "../../../constructs/pipelineJobTags";
 import path = require("path");
+import { stateMachineLogs } from "../../../../../helper/stateMachineLogging";
 
 /** Identity of the zipArchive system pipeline and workflow (one each, database GLOBAL). */
 export const ZIP_ARCHIVE_PIPELINE_ID = "utility-zip-archive";
@@ -455,11 +456,7 @@ export class ZipArchiveConstruct extends Construct {
                 constructPipelineTask.next(archiveBatchJob)
             ),
             timeout: ZIP_ARCHIVE_STATE_MACHINE_TIMEOUT,
-            logs: {
-                destination: stateMachineLogGroup,
-                includeExecutionData: true,
-                level: sfn.LogLevel.ALL,
-            },
+            logs: stateMachineLogs(stateMachineLogGroup),
             tracingEnabled: true,
         });
 

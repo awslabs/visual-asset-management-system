@@ -23,7 +23,7 @@ vamscli database list [OPTIONS]
 
 | Option             | Type    | Required | Description                                                                |
 | ------------------ | ------- | -------- | -------------------------------------------------------------------------- |
-| `--show-deleted`   | Flag    | No       | Include deleted databases                                                  |
+| `--show-deleted`   | Flag    | No       | List only deleted databases (active ones are not listed)                   |
 | `--page-size`      | INTEGER | No       | Number of items per page                                                   |
 | `--max-items`      | INTEGER | No       | Maximum total items to fetch (only with `--auto-paginate`, default: 10000) |
 | `--starting-token` | TEXT    | No       | Token for manual pagination                                                |

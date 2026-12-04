@@ -12,9 +12,11 @@ def _is_json_output() -> bool:
 
 def _global_error_data(error_type: str, error_message: str, additional_info=None, exc=None) -> dict:
     """The --json-output document of a global error, the same under pytest and in production."""
+    from . import exceptions as _exceptions  # a module import: the handler's own import list names its cases
+
     error_data = {"error": f"{error_type}: {error_message}"}
     if exc is not None:
-        error_data["error_type"] = type(exc).__name__
+        error_data["error_type"] = _exceptions.error_type_name(exc)
         # Machine-readable fields an exception names of its own; they never replace the two above.
         fields = getattr(exc, "json_fields", None)
         if isinstance(fields, dict):
@@ -147,7 +149,7 @@ def handle_global_exceptions():
                     SetupRequiredError, AuthenticationError, APIUnavailableError, ProfileError,
                     InvalidProfileNameError, ConfigurationError, OverrideTokenError, VersionMismatchError,
                     RetryExhaustedError, RateLimitExceededError, TokenExpiredError, PermissionDeniedError,
-                    RequestBlockedError, APIError
+                    RequestBlockedError, APIError, BusinessLogicError
                 )
                 from ..constants import WAF_ADMIN_HINT, WAF_OR_STAGE_ADMIN_HINT
                 
@@ -188,6 +190,11 @@ def handle_global_exceptions():
                     _handle_global_error("Token Expired", str(e), "Your authentication token has expired. Run 'vamscli auth login' to re-authenticate.", exc=e)
                 elif isinstance(e, PermissionDeniedError):
                     _handle_global_error("Permission Denied", str(e), "You do not have permission to perform this action. Contact your administrator if you believe this is an error.", exc=e)
+                elif isinstance(e, BusinessLogicError):
+                    # A typed business error (not found, already exists, invalid input) that a command did
+                    # not catch: report its own message instead of "Unexpected error". Exit code 1, and
+                    # --json-output carries the class name as `error_type`.
+                    _handle_global_error("Error", str(e), exc=e)
                 elif isinstance(e, click.ClickException):
                     # Let Click handle its own exceptions
                     raise

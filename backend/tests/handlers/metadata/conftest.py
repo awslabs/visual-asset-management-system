@@ -75,7 +75,7 @@ def _install_real_common_and_logging():
     # AUTH_METHOD_API_KEY, so a test module that first imports auditLogging while this stub
     # is in place fails at collection without them (test_metadata_auth_stub_surface.py).
     auth_mod.AUTH_METHOD_JWT = "jwt"
-    auth_mod.AUTH_METHOD_API_KEY = "apiKey"
+    auth_mod.AUTH_METHOD_API_KEY = "apiKey"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
     sys.modules["handlers.auth"] = auth_mod
 
 

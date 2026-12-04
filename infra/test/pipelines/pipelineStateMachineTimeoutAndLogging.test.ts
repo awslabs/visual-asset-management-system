@@ -226,7 +226,7 @@ describe("Isaac Lab training state machine", () => {
     test("logs ALL execution data to its own vended log group, with tracing on", () => {
         const { properties } = getStateMachine(template);
         expect(properties.LoggingConfiguration.Level).toEqual("ALL");
-        expect(properties.LoggingConfiguration.IncludeExecutionData).toBe(true);
+        expect(properties.LoggingConfiguration.IncludeExecutionData).toBe(false);
         expect(properties.TracingConfiguration).toEqual({ Enabled: true });
 
         const logGroupLogicalId =
