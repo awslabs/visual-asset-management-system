@@ -729,6 +729,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Multi-file view offered only when a viewer can show it** — With several files selected, the file manager offers View Asset Files only when an enabled viewer can show every selected file together, as the File Viewer icon does, instead of opening a page that answers `No compatible multi-file viewers found`. (issue #2232)
 -   **No false Three.js load error** — The Three.js viewer no longer logs `ThreeJS bundle not loaded` for a file load it had already cancelled, such as when it is given other files while a file is still being read. (issue #2233)
 -   **Execute Workflow download failure** — A failed download of the Execute Workflow window no longer replaces the whole file manager with an error. The download is retried, and a download that keeps failing shows its error with a Reload button in the Automation group. (issue #2207)
+-   **Zip Archive run on a key with an empty path segment** — A Zip Archive run started as a workflow without a pinned asset version reads a file or folder stored under a key with an empty path segment after the asset's location (`//odd.txt`) at that key, as a pinned version does, instead of reporting it as not found or archiving the file beside it. (issue #2197)
 
 **Documentation:**
 
