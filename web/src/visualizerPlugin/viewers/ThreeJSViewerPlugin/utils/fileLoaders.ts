@@ -11,7 +11,6 @@
 import { createLoadingManager, isolatedUrlModifier } from "./assetDependencyResolver";
 import { checkZipSize, isUsdzBytes } from "./usdDependencies";
 import { isOcctNoGeometryError, loadOCCTFile } from "./occtLoader";
-import { ThreeJSDependencyManager } from "../dependencies";
 
 export interface LoaderResult {
     object: any; // THREE.Object3D or THREE.Group
@@ -487,12 +486,7 @@ export async function loadFile(
         }
     }
 
-    // Get the bundle from global window object. A load that has not finished (or a viewer cleanup
-    // that removed the bundle just before this file) is awaited through the shared load rather than
-    // failing on the empty global.
-    if (!(window as any).THREEBundle) {
-        await ThreeJSDependencyManager.loadThreeJS();
-    }
+    // Get the bundle from global window object
     const bundle = (window as any).THREEBundle;
 
     if (!bundle) {
