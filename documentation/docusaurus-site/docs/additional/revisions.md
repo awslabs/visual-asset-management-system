@@ -302,6 +302,20 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 
 **Key fixes:**
 
+-   **Workflow shown read-only without the update route** — A workflow opened by a role that may not update it is shown read-only, and the templates of pipelines the role cannot read are not requested. (issue #1176)
+-   **Execute dialog describes whole-asset and folder selections** — The execute dialog describes whole-asset and folder selections correctly and shows a loading state, with Retry on failure, for the workflow list. (issue #1144)
+-   **Pipeline form fields announce hints and errors** — Pipeline form fields announce their hint and validation message to screen readers. (issue #1142)
+-   **Code editor retries a failed download** — The code editor retries a failed download and shows an inline retry instead of replacing the page. (issue #1115)
+-   **Long help tooltip scrolls from the keyboard** — A long help tooltip scrolls from the keyboard. (issue #948)
+-   **Failed asset read no longer used as the asset** — Pages that read an asset's details show an error, instead of using the error text as the asset, when the read fails. (issue #1161)
+-   **File page loads its viewer once** — The file page loads its viewer once, after the asset's details arrive. (issue #1166)
+-   **Create Pipeline starts on its first step** — Create Pipeline always starts on its first step with default values, also after editing a pipeline. (issue #1086)
+-   **Route set during start-up renders** — A route changed while the app starts now renders that route. (issue #1640)
+-   **Databases page reads thumbnails for visible rows** — The Databases page reads map thumbnail locations only for rows on screen, four at a time. (issue #1279)
+-   **No-access message for an unreadable database** — A database the role cannot read shows a plain no-access message instead of "No matches", and Clear filter shows only when a filter is set. (issue #1300)
+-   **Multi-select delete names each refusal** — A multi-select delete or archive attempts every selected item and names each refused one. (issue #1902)
+-   **VEERUM multi-file selection streams each file from its asset** — The VEERUM viewer streams each file of a multi-file selection from its own asset and database. (issue #1944)
+-   **Archived toggle wraps on narrow panels** — The file tree's "Show archived files" toggle wraps on narrow panels instead of clipping. (issue #2117)
 -   **Asset Edit button follows the update route** — The asset page's Edit button is disabled, with the reason, for a role that may not update the asset. (issue #1642)
 -   **File Metadata read-only without write routes** — File Metadata is read-only for a role that may not write file metadata. (issue #1886)
 -   **File version Revert To and Download follow the role's routes** — File versions' Revert To and Download are disabled, with the reason, for a role whose routes do not allow them; Download is also disabled for an asset that is not distributable (issue #1162). (issue #2146)
