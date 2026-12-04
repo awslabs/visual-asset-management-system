@@ -192,6 +192,10 @@ const LAST_PIPELINE_STEP = PIPELINE_STEPS[PIPELINE_STEPS.length - 1].id;
 const errorStep = (key: string) =>
     key.startsWith("executionConfig.") ? "execution" : key === "_form" ? null : "basic";
 
+/** The `aria-describedby` value naming the hint and error paragraphs that are on screen. */
+const describedBy = (...ids: Array<string | false | undefined>): string | undefined =>
+    ids.filter(Boolean).join(" ") || undefined;
+
 const createDefaults = (): Partial<Pipeline> => ({
     pipelineName: "",
     category: "",
@@ -666,13 +670,17 @@ const PipelineForm: React.FC<PipelineFormProps> = ({
                             <input
                                 id="pipelineName"
                                 {...register("pipelineName")}
+                                aria-invalid={!!validationErrors.pipelineName}
+                                aria-describedby={describedBy(
+                                    validationErrors.pipelineName && "pipelineName-error"
+                                )}
                                 disabled={isDeadlineCloudDisabled}
                                 maxLength={256}
                                 className="orch-outline w-full px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary disabled:opacity-50"
                                 placeholder="Pipeline name"
                             />
                             {validationErrors.pipelineName && (
-                                <p className="text-vams-error text-sm mt-1">
+                                <p id="pipelineName-error" className="text-vams-error text-sm mt-1">
                                     {validationErrors.pipelineName}
                                 </p>
                             )}
@@ -685,13 +693,17 @@ const PipelineForm: React.FC<PipelineFormProps> = ({
                             <input
                                 id="category"
                                 {...register("category")}
+                                aria-invalid={!!validationErrors.category}
+                                aria-describedby={describedBy(
+                                    validationErrors.category && "category-error"
+                                )}
                                 disabled={isDeadlineCloudDisabled}
                                 maxLength={256}
                                 className="orch-outline w-full px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary disabled:opacity-50"
                                 placeholder="e.g. 3D, GenAI"
                             />
                             {validationErrors.category && (
-                                <p className="text-vams-error text-sm mt-1">
+                                <p id="category-error" className="text-vams-error text-sm mt-1">
                                     {validationErrors.category}
                                 </p>
                             )}
@@ -704,6 +716,10 @@ const PipelineForm: React.FC<PipelineFormProps> = ({
                             <textarea
                                 id="description"
                                 {...register("description")}
+                                aria-invalid={!!validationErrors.description}
+                                aria-describedby={describedBy(
+                                    validationErrors.description && "description-error"
+                                )}
                                 disabled={isDeadlineCloudDisabled}
                                 rows={3}
                                 maxLength={1024}
@@ -711,7 +727,7 @@ const PipelineForm: React.FC<PipelineFormProps> = ({
                                 placeholder="Pipeline description"
                             />
                             {validationErrors.description && (
-                                <p className="text-vams-error text-sm mt-1">
+                                <p id="description-error" className="text-vams-error text-sm mt-1">
                                     {validationErrors.description}
                                 </p>
                             )}
@@ -770,6 +786,11 @@ const PipelineForm: React.FC<PipelineFormProps> = ({
                             </label>
                             <select
                                 id="executionType"
+                                aria-invalid={!!validationErrors["executionConfig.executionType"]}
+                                aria-describedby={describedBy(
+                                    validationErrors["executionConfig.executionType"] &&
+                                        "executionType-error"
+                                )}
                                 {...register("executionConfig.executionType")}
                                 disabled={isDeadlineCloudDisabled}
                                 className="orch-outline w-full px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary disabled:opacity-50"
@@ -784,7 +805,10 @@ const PipelineForm: React.FC<PipelineFormProps> = ({
                                 )}
                             </select>
                             {validationErrors["executionConfig.executionType"] && (
-                                <p className="text-vams-error text-sm mt-1">
+                                <p
+                                    id="executionType-error"
+                                    className="text-vams-error text-sm mt-1"
+                                >
                                     {validationErrors["executionConfig.executionType"]}
                                 </p>
                             )}
@@ -800,18 +824,33 @@ const PipelineForm: React.FC<PipelineFormProps> = ({
                                 </label>
                                 <input
                                     id="lambdaResourceId"
+                                    aria-invalid={
+                                        !!validationErrors["executionConfig.lambda.resourceId"]
+                                    }
+                                    aria-describedby={describedBy(
+                                        !watch("executionConfig.lambda.resourceId") &&
+                                            "lambdaResourceId-hint",
+                                        validationErrors["executionConfig.lambda.resourceId"] &&
+                                            "lambdaResourceId-error"
+                                    )}
                                     {...register("executionConfig.lambda.resourceId")}
                                     disabled={isDeadlineCloudDisabled}
                                     className="orch-outline w-full px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary disabled:opacity-50"
                                     placeholder="Lambda function ARN or name"
                                 />
                                 {validationErrors["executionConfig.lambda.resourceId"] && (
-                                    <p className="text-vams-error text-sm mt-1">
+                                    <p
+                                        id="lambdaResourceId-error"
+                                        className="text-vams-error text-sm mt-1"
+                                    >
                                         {validationErrors["executionConfig.lambda.resourceId"]}
                                     </p>
                                 )}
                                 {!watch("executionConfig.lambda.resourceId") && (
-                                    <p className="text-text-secondary text-sm mt-1">
+                                    <p
+                                        id="lambdaResourceId-hint"
+                                        className="text-text-secondary text-sm mt-1"
+                                    >
                                         Leave blank to auto-provision a new Lambda
                                     </p>
                                 )}
@@ -828,13 +867,20 @@ const PipelineForm: React.FC<PipelineFormProps> = ({
                                 </label>
                                 <input
                                     id="queueUrl"
+                                    aria-invalid={
+                                        !!validationErrors["executionConfig.sqs.queueUrl"]
+                                    }
+                                    aria-describedby={describedBy(
+                                        validationErrors["executionConfig.sqs.queueUrl"] &&
+                                            "queueUrl-error"
+                                    )}
                                     {...register("executionConfig.sqs.queueUrl")}
                                     disabled={isDeadlineCloudDisabled}
                                     className="orch-outline w-full px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary disabled:opacity-50"
                                     placeholder="https://sqs.region.amazonaws.com/account/queue"
                                 />
                                 {validationErrors["executionConfig.sqs.queueUrl"] && (
-                                    <p className="text-vams-error text-sm mt-1">
+                                    <p id="queueUrl-error" className="text-vams-error text-sm mt-1">
                                         {validationErrors["executionConfig.sqs.queueUrl"]}
                                     </p>
                                 )}
@@ -852,18 +898,34 @@ const PipelineForm: React.FC<PipelineFormProps> = ({
                                     </label>
                                     <input
                                         id="busArn"
+                                        aria-invalid={
+                                            !!validationErrors["executionConfig.eventBridge.busArn"]
+                                        }
+                                        aria-describedby={describedBy(
+                                            !watch("executionConfig.eventBridge.busArn") &&
+                                                "busArn-hint",
+                                            validationErrors[
+                                                "executionConfig.eventBridge.busArn"
+                                            ] && "busArn-error"
+                                        )}
                                         {...register("executionConfig.eventBridge.busArn")}
                                         disabled={isDeadlineCloudDisabled}
                                         className="orch-outline w-full px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary disabled:opacity-50"
                                         placeholder="arn:aws:events:region:account:event-bus/name"
                                     />
                                     {validationErrors["executionConfig.eventBridge.busArn"] && (
-                                        <p className="text-vams-error text-sm mt-1">
+                                        <p
+                                            id="busArn-error"
+                                            className="text-vams-error text-sm mt-1"
+                                        >
                                             {validationErrors["executionConfig.eventBridge.busArn"]}
                                         </p>
                                     )}
                                     {!watch("executionConfig.eventBridge.busArn") && (
-                                        <p className="text-text-secondary text-sm mt-1">
+                                        <p
+                                            id="busArn-hint"
+                                            className="text-text-secondary text-sm mt-1"
+                                        >
                                             Leave empty to use the account&apos;s default event bus
                                         </p>
                                     )}
@@ -877,13 +939,24 @@ const PipelineForm: React.FC<PipelineFormProps> = ({
                                     </label>
                                     <input
                                         id="source"
+                                        aria-invalid={
+                                            !!validationErrors["executionConfig.eventBridge.source"]
+                                        }
+                                        aria-describedby={describedBy(
+                                            validationErrors[
+                                                "executionConfig.eventBridge.source"
+                                            ] && "source-error"
+                                        )}
                                         {...register("executionConfig.eventBridge.source")}
                                         disabled={isDeadlineCloudDisabled}
                                         className="orch-outline w-full px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary disabled:opacity-50"
                                         placeholder="e.g. vams.pipeline"
                                     />
                                     {validationErrors["executionConfig.eventBridge.source"] && (
-                                        <p className="text-vams-error text-sm mt-1">
+                                        <p
+                                            id="source-error"
+                                            className="text-vams-error text-sm mt-1"
+                                        >
                                             {validationErrors["executionConfig.eventBridge.source"]}
                                         </p>
                                     )}
@@ -897,13 +970,26 @@ const PipelineForm: React.FC<PipelineFormProps> = ({
                                     </label>
                                     <input
                                         id="detailType"
+                                        aria-invalid={
+                                            !!validationErrors[
+                                                "executionConfig.eventBridge.detailType"
+                                            ]
+                                        }
+                                        aria-describedby={describedBy(
+                                            validationErrors[
+                                                "executionConfig.eventBridge.detailType"
+                                            ] && "detailType-error"
+                                        )}
                                         {...register("executionConfig.eventBridge.detailType")}
                                         disabled={isDeadlineCloudDisabled}
                                         className="orch-outline w-full px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary disabled:opacity-50"
                                         placeholder="e.g. PipelineExecution"
                                     />
                                     {validationErrors["executionConfig.eventBridge.detailType"] && (
-                                        <p className="text-vams-error text-sm mt-1">
+                                        <p
+                                            id="detailType-error"
+                                            className="text-vams-error text-sm mt-1"
+                                        >
                                             {
                                                 validationErrors[
                                                     "executionConfig.eventBridge.detailType"
@@ -926,13 +1012,26 @@ const PipelineForm: React.FC<PipelineFormProps> = ({
                                     </label>
                                     <input
                                         id="farmId"
+                                        aria-invalid={
+                                            !!validationErrors[
+                                                "executionConfig.deadlineCloud.farmId"
+                                            ]
+                                        }
+                                        aria-describedby={describedBy(
+                                            validationErrors[
+                                                "executionConfig.deadlineCloud.farmId"
+                                            ] && "farmId-error"
+                                        )}
                                         {...register("executionConfig.deadlineCloud.farmId")}
                                         disabled={isDeadlineCloudDisabled}
                                         className="orch-outline w-full px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary disabled:opacity-50"
                                         placeholder="farm-..."
                                     />
                                     {validationErrors["executionConfig.deadlineCloud.farmId"] && (
-                                        <p className="text-vams-error text-sm mt-1">
+                                        <p
+                                            id="farmId-error"
+                                            className="text-vams-error text-sm mt-1"
+                                        >
                                             {
                                                 validationErrors[
                                                     "executionConfig.deadlineCloud.farmId"
@@ -950,13 +1049,26 @@ const PipelineForm: React.FC<PipelineFormProps> = ({
                                     </label>
                                     <input
                                         id="queueId"
+                                        aria-invalid={
+                                            !!validationErrors[
+                                                "executionConfig.deadlineCloud.queueId"
+                                            ]
+                                        }
+                                        aria-describedby={describedBy(
+                                            validationErrors[
+                                                "executionConfig.deadlineCloud.queueId"
+                                            ] && "queueId-error"
+                                        )}
                                         {...register("executionConfig.deadlineCloud.queueId")}
                                         disabled={isDeadlineCloudDisabled}
                                         className="orch-outline w-full px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary disabled:opacity-50"
                                         placeholder="queue-..."
                                     />
                                     {validationErrors["executionConfig.deadlineCloud.queueId"] && (
-                                        <p className="text-vams-error text-sm mt-1">
+                                        <p
+                                            id="queueId-error"
+                                            className="text-vams-error text-sm mt-1"
+                                        >
                                             {
                                                 validationErrors[
                                                     "executionConfig.deadlineCloud.queueId"
@@ -990,6 +1102,16 @@ const PipelineForm: React.FC<PipelineFormProps> = ({
                                     </label>
                                     <input
                                         id="dcPriority"
+                                        aria-invalid={
+                                            !!validationErrors[
+                                                "executionConfig.deadlineCloud.priority"
+                                            ]
+                                        }
+                                        aria-describedby={describedBy(
+                                            validationErrors[
+                                                "executionConfig.deadlineCloud.priority"
+                                            ] && "dcPriority-error"
+                                        )}
                                         {...register(
                                             "executionConfig.deadlineCloud.priority",
                                             optionalNumberField
@@ -1001,7 +1123,10 @@ const PipelineForm: React.FC<PipelineFormProps> = ({
                                         className="orch-outline w-full px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary disabled:opacity-50"
                                     />
                                     {validationErrors["executionConfig.deadlineCloud.priority"] && (
-                                        <p className="text-vams-error text-sm mt-1">
+                                        <p
+                                            id="dcPriority-error"
+                                            className="text-vams-error text-sm mt-1"
+                                        >
                                             {
                                                 validationErrors[
                                                     "executionConfig.deadlineCloud.priority"
@@ -1019,6 +1144,16 @@ const PipelineForm: React.FC<PipelineFormProps> = ({
                                     </label>
                                     <input
                                         id="dcMaxRetries"
+                                        aria-invalid={
+                                            !!validationErrors[
+                                                "executionConfig.deadlineCloud.maxRetriesPerTask"
+                                            ]
+                                        }
+                                        aria-describedby={describedBy(
+                                            validationErrors[
+                                                "executionConfig.deadlineCloud.maxRetriesPerTask"
+                                            ] && "dcMaxRetries-error"
+                                        )}
                                         {...register(
                                             "executionConfig.deadlineCloud.maxRetriesPerTask",
                                             optionalNumberField
@@ -1032,7 +1167,10 @@ const PipelineForm: React.FC<PipelineFormProps> = ({
                                     {validationErrors[
                                         "executionConfig.deadlineCloud.maxRetriesPerTask"
                                     ] && (
-                                        <p className="text-vams-error text-sm mt-1">
+                                        <p
+                                            id="dcMaxRetries-error"
+                                            className="text-vams-error text-sm mt-1"
+                                        >
                                             {
                                                 validationErrors[
                                                     "executionConfig.deadlineCloud.maxRetriesPerTask"
@@ -1050,6 +1188,16 @@ const PipelineForm: React.FC<PipelineFormProps> = ({
                                     </label>
                                     <input
                                         id="dcMaxFailed"
+                                        aria-invalid={
+                                            !!validationErrors[
+                                                "executionConfig.deadlineCloud.maxFailedTasksCount"
+                                            ]
+                                        }
+                                        aria-describedby={describedBy(
+                                            validationErrors[
+                                                "executionConfig.deadlineCloud.maxFailedTasksCount"
+                                            ] && "dcMaxFailed-error"
+                                        )}
                                         {...register(
                                             "executionConfig.deadlineCloud.maxFailedTasksCount",
                                             optionalNumberField
@@ -1063,7 +1211,10 @@ const PipelineForm: React.FC<PipelineFormProps> = ({
                                     {validationErrors[
                                         "executionConfig.deadlineCloud.maxFailedTasksCount"
                                     ] && (
-                                        <p className="text-vams-error text-sm mt-1">
+                                        <p
+                                            id="dcMaxFailed-error"
+                                            className="text-vams-error text-sm mt-1"
+                                        >
                                             {
                                                 validationErrors[
                                                     "executionConfig.deadlineCloud.maxFailedTasksCount"
@@ -1081,6 +1232,16 @@ const PipelineForm: React.FC<PipelineFormProps> = ({
                                     </label>
                                     <select
                                         id="dcTemplateType"
+                                        aria-invalid={
+                                            !!validationErrors[
+                                                "executionConfig.deadlineCloud.templateType"
+                                            ]
+                                        }
+                                        aria-describedby={describedBy(
+                                            validationErrors[
+                                                "executionConfig.deadlineCloud.templateType"
+                                            ] && "dcTemplateType-error"
+                                        )}
                                         {...register("executionConfig.deadlineCloud.templateType")}
                                         disabled={isDeadlineCloudDisabled}
                                         className="orch-outline w-full px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary disabled:opacity-50"
@@ -1094,7 +1255,10 @@ const PipelineForm: React.FC<PipelineFormProps> = ({
                                     {validationErrors[
                                         "executionConfig.deadlineCloud.templateType"
                                     ] && (
-                                        <p className="text-vams-error text-sm mt-1">
+                                        <p
+                                            id="dcTemplateType-error"
+                                            className="text-vams-error text-sm mt-1"
+                                        >
                                             {
                                                 validationErrors[
                                                     "executionConfig.deadlineCloud.templateType"
@@ -1110,6 +1274,16 @@ const PipelineForm: React.FC<PipelineFormProps> = ({
                                     </div>
                                     <textarea
                                         id="dcTemplate"
+                                        aria-invalid={
+                                            !!validationErrors[
+                                                "executionConfig.deadlineCloud.template"
+                                            ]
+                                        }
+                                        aria-describedby={describedBy(
+                                            validationErrors[
+                                                "executionConfig.deadlineCloud.template"
+                                            ] && "dcTemplate-error"
+                                        )}
                                         {...register("executionConfig.deadlineCloud.template")}
                                         disabled={isDeadlineCloudDisabled}
                                         rows={10}
@@ -1120,7 +1294,10 @@ const PipelineForm: React.FC<PipelineFormProps> = ({
                                         }
                                     />
                                     {validationErrors["executionConfig.deadlineCloud.template"] && (
-                                        <p className="text-vams-error text-sm mt-1">
+                                        <p
+                                            id="dcTemplate-error"
+                                            className="text-vams-error text-sm mt-1"
+                                        >
                                             {
                                                 validationErrors[
                                                     "executionConfig.deadlineCloud.template"
@@ -1141,6 +1318,12 @@ const PipelineForm: React.FC<PipelineFormProps> = ({
                             </label>
                             <select
                                 id="waitForCallback"
+                                aria-invalid={!!validationErrors["executionConfig.waitForCallback"]}
+                                aria-describedby={describedBy(
+                                    executionType === "DeadlineCloud" && "waitForCallback-hint",
+                                    validationErrors["executionConfig.waitForCallback"] &&
+                                        "waitForCallback-error"
+                                )}
                                 {...register("executionConfig.waitForCallback")}
                                 disabled={
                                     executionType === "DeadlineCloud" || isDeadlineCloudDisabled
@@ -1151,12 +1334,18 @@ const PipelineForm: React.FC<PipelineFormProps> = ({
                                 <option value="Disabled">Disabled</option>
                             </select>
                             {executionType === "DeadlineCloud" && (
-                                <p className="text-text-secondary text-sm mt-1">
+                                <p
+                                    id="waitForCallback-hint"
+                                    className="text-text-secondary text-sm mt-1"
+                                >
                                     Locked to Enabled for DeadlineCloud
                                 </p>
                             )}
                             {validationErrors["executionConfig.waitForCallback"] && (
-                                <p className="text-vams-error text-sm mt-1">
+                                <p
+                                    id="waitForCallback-error"
+                                    className="text-vams-error text-sm mt-1"
+                                >
                                     {validationErrors["executionConfig.waitForCallback"]}
                                 </p>
                             )}
@@ -1168,13 +1357,18 @@ const PipelineForm: React.FC<PipelineFormProps> = ({
                             </label>
                             <input
                                 id="taskTimeout"
+                                aria-invalid={!!validationErrors["executionConfig.taskTimeout"]}
+                                aria-describedby={describedBy(
+                                    validationErrors["executionConfig.taskTimeout"] &&
+                                        "taskTimeout-error"
+                                )}
                                 {...register("executionConfig.taskTimeout")}
                                 disabled={isDeadlineCloudDisabled}
                                 className="orch-outline w-full px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary disabled:opacity-50"
                                 placeholder="1-604800 (max 1 week)"
                             />
                             {validationErrors["executionConfig.taskTimeout"] && (
-                                <p className="text-vams-error text-sm mt-1">
+                                <p id="taskTimeout-error" className="text-vams-error text-sm mt-1">
                                     {validationErrors["executionConfig.taskTimeout"]}
                                 </p>
                             )}
@@ -1189,13 +1383,23 @@ const PipelineForm: React.FC<PipelineFormProps> = ({
                             </label>
                             <input
                                 id="taskHeartbeatTimeout"
+                                aria-invalid={
+                                    !!validationErrors["executionConfig.taskHeartbeatTimeout"]
+                                }
+                                aria-describedby={describedBy(
+                                    validationErrors["executionConfig.taskHeartbeatTimeout"] &&
+                                        "taskHeartbeatTimeout-error"
+                                )}
                                 {...register("executionConfig.taskHeartbeatTimeout")}
                                 disabled={isDeadlineCloudDisabled}
                                 className="orch-outline w-full px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary disabled:opacity-50"
                                 placeholder="1-604800 (max 1 week)"
                             />
                             {validationErrors["executionConfig.taskHeartbeatTimeout"] && (
-                                <p className="text-vams-error text-sm mt-1">
+                                <p
+                                    id="taskHeartbeatTimeout-error"
+                                    className="text-vams-error text-sm mt-1"
+                                >
                                     {validationErrors["executionConfig.taskHeartbeatTimeout"]}
                                 </p>
                             )}
