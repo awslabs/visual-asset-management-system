@@ -287,6 +287,9 @@ def delete(ctx: click.Context, database_id: str, entity_id: str, subscriber: Tup
             helpful_message="Use 'vamscli subscription list' to see existing subscriptions.",
         )
         raise click.ClickException(str(e))
+    except AssetNotFoundError as e:
+        output_error(e, json_output, error_type="Asset Not Found")
+        raise click.ClickException(str(e))
     except InvalidSubscriptionDataError as e:
         output_error(e, json_output, error_type="Invalid Subscription Data")
         raise click.ClickException(str(e))
@@ -356,6 +359,9 @@ def unsubscribe(ctx: click.Context, database_id: str, entity_id: str, subscriber
             error_type="Subscription Not Found",
             helpful_message="Use 'vamscli subscription list' to see who is subscribed.",
         )
+        raise click.ClickException(str(e))
+    except AssetNotFoundError as e:
+        output_error(e, json_output, error_type="Asset Not Found")
         raise click.ClickException(str(e))
     except InvalidSubscriptionDataError as e:
         output_error(e, json_output, error_type="Invalid Subscription Data")

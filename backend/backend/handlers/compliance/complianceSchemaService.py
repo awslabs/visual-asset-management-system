@@ -1107,7 +1107,14 @@ def update_schema(event, schema_name, request: UpdateSchemaRequestModel):
 
 
 def delete_schema(event, schema_name):
-    """Delete every version of a schema that no database or asset is bound to."""
+    """Delete every version of a schema that no live database or asset is bound to.
+
+    Refused while a live database row binds the schema or an asset-state record under a live
+    database id names it (`_schema_is_bound`), an archived asset's record included. A deleted
+    database's row and records (`<databaseId>#deleted`) are its history and do not keep the schema
+    in use, so a GLOBAL schema it was bound to can be deleted; that history is not changed and keeps
+    naming the schema. A schema scoped to a deleted database is part of that history and is refused
+    before the bound check."""
     (valid, message) = validate({"schemaName": {"value": schema_name, "validator": "ID"}})
     if not valid:
         return validation_error(body={"message": message}, event=event)
@@ -1157,23 +1164,34 @@ def delete_schema(event, schema_name):
     })
 
 
-def _bound_outside(schema_name, scope):
-    """Whether the schema is bound in a database other than `scope`: a database row binds it, or an
-    asset-state record of another database names it (the database binding it inherited or an asset
-    override). A deleted database's records (`<databaseId>#deleted`) are history and do not count.
-    Read for a move to a database scope only, so a save that keeps the scope costs nothing."""
-    deleted_marker = DELETED_DATABASE_MARKER
+def _bound_in_live_database(schema_name, outside_scope=None):
+    """Whether a live database binds the schema: a database row's `complianceSchemaName` names it,
+    or an asset-state record under a live database id names it (the database binding the asset
+    inherited, or an asset override; an archived asset's record stays under the live id and
+    counts). With `outside_scope`, the row and records of that database id are left out.
+
+    The one rule of the schema delete (`_schema_is_bound`) and of a move to a database scope
+    (`_bound_outside`). A deleted database's row and records (`<databaseId>#deleted`) are history
+    and never count: no route can remove that binding, and the history under the deleted id is read
+    only. `contains` matches only them, because a live database id cannot contain `#` (the `ID`
+    validator).
+
+    Both halves page to exhaustion: the asset-state half pages SchemaNameIndex past pages the filter
+    emptied (`query_has_match`), and the database table carries no index on the attribute, so that
+    half is a scan (empty `Items` with a `LastEvaluatedKey` means "keep paging", not "unbound")."""
+    live = ~Attr("databaseId").contains(DELETED_DATABASE_MARKER)
+    if outside_scope is not None:
+        live = Attr("databaseId").ne(outside_scope) & live
     if query_has_match(
         asset_state_table,
         IndexName="SchemaNameIndex",
         KeyConditionExpression=Key("schemaName").eq(schema_name),
-        FilterExpression=Attr("databaseId").ne(scope) & ~Attr("databaseId").contains(deleted_marker),
+        FilterExpression=live,
         ProjectionExpression="databaseId",
     ):
         return True
     scan_kwargs = {
-        "FilterExpression": Attr("complianceSchemaName").eq(schema_name) & Attr("databaseId").ne(scope)
-        & ~Attr("databaseId").contains(deleted_marker),
+        "FilterExpression": Attr("complianceSchemaName").eq(schema_name) & live,
         "ProjectionExpression": "databaseId",
     }
     while True:
@@ -1183,6 +1201,13 @@ def _bound_outside(schema_name, scope):
         if "LastEvaluatedKey" not in response:
             return False
         scan_kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
+
+
+def _bound_outside(schema_name, scope):
+    """Whether the schema is bound in a live database other than `scope`
+    (`_bound_in_live_database`). Read for a move to a database scope only, so a save that keeps
+    the scope costs nothing."""
+    return _bound_in_live_database(schema_name, outside_scope=scope)
 
 
 def _narrowing_refused(event, schema_name, current, new_scope):
@@ -1198,29 +1223,10 @@ def _narrowing_refused(event, schema_name, current, new_scope):
 
 
 def _schema_is_bound(schema_name):
-    """Whether any asset-state row (SchemaNameIndex) or any database row references the schema.
-
-    A database binding is the `complianceSchemaName` attribute on the database row, which the
-    database table carries no index on, so that half is a scan paged to exhaustion and filtered
-    to the attribute (empty `Items` with a `LastEvaluatedKey` means "keep paging", not "unbound").
-    """
-    if query_has_match(
-        asset_state_table,
-        IndexName="SchemaNameIndex",
-        KeyConditionExpression=Key("schemaName").eq(schema_name),
-    ):
-        return True
-    scan_kwargs = {
-        "FilterExpression": Attr("complianceSchemaName").eq(schema_name),
-        "ProjectionExpression": "databaseId",
-    }
-    while True:
-        response = database_table.scan(**scan_kwargs)
-        if response.get("Items"):
-            return True
-        if "LastEvaluatedKey" not in response:
-            return False
-        scan_kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
+    """Whether a live database binds the schema, so the delete is refused
+    (`_bound_in_live_database`): a live database row, or an asset-state record under a live database
+    id. A deleted database's row and records do not count."""
+    return _bound_in_live_database(schema_name)
 
 
 def _database_exists(database_id):

@@ -147,7 +147,7 @@ def _scan_source(source, relative_path):
         for argument in node.args + [keyword.value for keyword in node.keywords]:
             names += _content_names(argument)
         if names:
-            digest = hashlib.sha1(ast.unparse(node).encode()).hexdigest()[:8]
+            digest = hashlib.sha1(ast.unparse(node).encode(), usedforsecurity=False).hexdigest()[:8]
             found.append((relative_path, owner.get(node, "<module>"), digest, node.lineno, sorted(set(names))))
     return found
 

@@ -142,7 +142,7 @@ class ResourceParamKeys:
     OPENSEARCH_ASSET_INDEX_NAME = "openSearch/assetIndexName"
     OPENSEARCH_FILE_INDEX_NAME = "openSearch/fileIndexName"
     WEB_DEPLOYED_URL = "web/deployedUrl"
-    LOCATION_API_KEY_ARN = "location/apiKeyArn"
+    LOCATION_API_KEY_ARN = "location/apiKeyArn"  # pragma: allowlist secret - constant, a parameter name, not a value
 
 
 class SsmResourceLookup:

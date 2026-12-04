@@ -287,6 +287,17 @@ def format_operation_output(operation_data: Dict[str, Any], json_output: bool = 
     return '\n'.join(output_lines)
 
 
+def _require_comment(request_data) -> None:
+    """Refuse a version request whose comment is missing or empty, before any request is sent.
+
+    The API requires a non-empty comment. `--comment` is optional at the Click level so `--json-input` can
+    carry it; the body is checked here, whichever way it was built.
+    """
+    comment = request_data.get('comment') if isinstance(request_data, dict) else None
+    if not isinstance(comment, str) or not comment.strip():
+        raise click.UsageError("A comment is required: pass --comment, or include \"comment\" in --json-input")
+
+
 @click.group()
 def asset_version():
     """Asset version management commands."""
@@ -350,6 +361,8 @@ def create(ctx: click.Context, database: str, asset: str, comment: Optional[str]
             elif files and use_latest_files:
                 raise click.BadParameter("Cannot specify --files when --use-latest-files is true")
         
+        _require_comment(request_data)
+
         output_status(f"Creating new version for asset '{asset}' in database '{database}'...", json_output)
         
         # Create the version
@@ -433,6 +446,8 @@ def revert(ctx: click.Context, database: str, asset: str, version: str, comment:
             if revert_metadata:
                 request_data['revertMetadata'] = True
         
+        _require_comment(request_data)
+
         output_status(f"Reverting asset '{asset}' in database '{database}' to version '{version}'...", json_output)
         
         # Revert the version

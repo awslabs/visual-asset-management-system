@@ -285,7 +285,7 @@ export class ApiBuilder2NestedStack extends NestedStack {
         // Workflow / execution Step Functions lambdas + the execution service.
         // ---------------------------------------------------------------------------
         // Single shared CloudWatch log group for all workflow Step Functions executions. Every
-        // workflow state machine logs here (includeExecutionData enabled), so per-execution logs are
+        // workflow state machine logs here (state transitions only, no execution data), so per-execution logs are
         // isolated by execution ARN/name within this one group. Shared by the execution service, the
         // process-output / interim / error-handler lambdas, and the workflow-service SFN deploy.
         const workflowsLogGroup = new logs.LogGroup(this, "vamsPipelineWorkflows", {

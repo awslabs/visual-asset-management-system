@@ -450,9 +450,9 @@ describe("conversion/cogConvert registration environment and state machine loggi
         });
     });
 
-    test("the state machine logs errors only, without execution data (the input carries the task token)", () => {
+    test("the state machine logs every event without execution data (the input carries the task token)", () => {
         const configuration = singleStateMachine(template).LoggingConfiguration;
-        expect(configuration.Level).toBe("ERROR");
+        expect(configuration.Level).toBe("ALL");
         expect(configuration.IncludeExecutionData).toBe(false);
     });
 });

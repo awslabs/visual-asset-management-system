@@ -64,13 +64,19 @@ const assetFields = (asset: any) => ({
     tags: [...(asset?.tags || [])].sort(),
 });
 
+// An asset may hold more tags than a write now accepts (the API limits one write to 50). The save
+// sends the tag list only when the form changed it, so renaming such an asset does not send it back.
+const tagsChanged = (a: any, b: any): boolean =>
+    JSON.stringify(assetFields(a).tags) !== JSON.stringify(assetFields(b).tags);
+
 const assetFieldsChanged = (a: any, b: any): boolean =>
     JSON.stringify(assetFields(a)) !== JSON.stringify(assetFields(b));
 
 // Saves the asset and resolves with the outcome; a refusal is reported through setError.
 const update = async (
     updatedAsset: any,
-    setError: (error: { isError: boolean; message: string }) => void
+    setError: (error: { isError: boolean; message: string }) => void,
+    sendTags = true
 ): Promise<boolean> => {
     setError({ isError: false, message: "" });
     try {
@@ -81,7 +87,7 @@ const update = async (
             databaseId: updatedAsset.databaseId,
             description: updatedAsset.description,
             isDistributable: updatedAsset.isDistributable,
-            tags: updatedAsset.tags || [],
+            ...(sendTags ? { tags: updatedAsset.tags || [] } : {}),
             Comment: updatedAsset.currentVersion?.Comment || "",
         };
 
@@ -197,7 +203,7 @@ export const UpdateAsset = ({ asset, ...props }: UpdateAssetProps) => {
         setInProgress(true);
         setError({ isError: false, message: "" });
         if (sendSave) {
-            const saved = await update(assetDetail, setError);
+            const saved = await update(assetDetail, setError, tagsChanged(assetDetail, savedAsset));
             if (!saved) return;
             setSavedAsset(assetDetail);
             savedWhileOpen.current = true;

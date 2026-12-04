@@ -152,8 +152,8 @@ class TestBoundLogText:
 
 # --- The listed copy redacts only the newest window of the stored log -------------------------------
 
-_SECRET = "S3cr" + "Q9xZ" * 50
-_JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1MSIsInBhZCI6IiJ9." + "sIgN" * 40
+_SECRET = "S3cr" + "Q9xZ" * 50  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
+_JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1MSIsInBhZCI6IiJ9." + "sIgN" * 40  # pragma: allowlist secret - test fixture, a token stub with no valid signature
 
 # (pair as it appears in a log line, the secret the redactor must hide)
 SENSITIVE_PAIRS = [
@@ -166,7 +166,7 @@ SENSITIVE_PAIRS = [
     (f"Authorization: Bearer {_SECRET}", _SECRET),
     (f'"userArn": "arn:aws:iam::000000000000:user/{_SECRET}"', _SECRET),
     (f"jwt {_JWT} end", _JWT),
-    ("key AKIAABCDEFGHIJKLMNOP end", "AKIAABCDEFGHIJKLMNOP"),
+    ("key AKIAABCDEFGHIJKLMNOP end", "AKIAABCDEFGHIJKLMNOP"),  # pragma: allowlist secret - test fixture, an example key id, not a credential
 ]
 
 PAIR_IDS = ["json", "escaped-json", "double-escaped-json", "deadline-wrapped", "name-value", "bare",
@@ -362,7 +362,7 @@ class TestALineLongerThanTheWindow:
 
 SOUP_TOKENS = ['"', "'", "\\", "\\\\", "\\\\\\", ":", "=", ",", "{", "}", " ", "\n", "\n", "\t",
                "TaskToken", "authorization", "Bearer ", "userAgent", "Name", "Value", "VAMS_TASK_TOKEN",
-               "String", "apiKeyId", "x:apiKeyId", "AKIAABCDEFGHIJKLMNOP", "eyJa.eyJb.c", "abc", "é",
+               "String", "apiKeyId", "x:apiKeyId", "AKIAABCDEFGHIJKLMNOP", "eyJa.eyJb.c", "abc", "é",  # pragma: allowlist secret - test fixture, an example key id, not a credential
                "sourceIp", "SecretAccessKey"]
 
 

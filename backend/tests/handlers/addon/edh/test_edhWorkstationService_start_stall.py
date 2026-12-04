@@ -23,7 +23,7 @@ def _stalled(**fields):
     accepted = start_stamp(datetime.now(timezone.utc) - timedelta(hours=1))
     return own_row(state="CREATING", edhState="pending", connectionAvailable=False, activity="starting",
                    lastError="START_STALLED", startFailure=dict(FAILURE), startAcceptedAt=accepted,
-                   apiKeyId="key-2", secretName="vams/edh-session/x", **fields)
+                   apiKeyId="key-2", secretName="vams/edh-session/x", **fields)  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
 
 def _booting():

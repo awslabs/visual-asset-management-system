@@ -8,6 +8,18 @@ class VamsCLIError(Exception):
     pass
 
 
+def error_type_name(error: BaseException) -> str:
+    """The `error_type` a `--json-output` document or an MCP result carries for `error`.
+
+    It is the class name, except for an error that names a generic type of its own (`json_error_type`): a
+    typed error an API client method raises for a status code it maps (not found, already exists, invalid
+    input) reports `APIError`, as the generic error did before the methods mapped those statuses (owner
+    decision 45: the JSON `error_type` stays generic, only the message gets specific). The class stays
+    typed for the commands' `except` clauses.
+    """
+    return getattr(error, "json_error_type", None) or type(error).__name__
+
+
 # =============================================================================
 # GLOBAL INFRASTRUCTURE EXCEPTIONS
 # These are handled by the global exception handler in main.py

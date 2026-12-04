@@ -176,7 +176,9 @@ def _per_item_expected_body(m, items):
         if not item.get("bucketId"):
             continue
         enhanced = m.enhance_asset_with_version_info(item)
-        enhanced["bucketName"] = m.get_default_bucket_details(enhanced["bucketId"])["bucketName"]
+        details = m.get_default_bucket_details(enhanced["bucketId"], allow_disconnected=True)
+        enhanced["bucketName"] = details["bucketName"]
+        enhanced["bucketStatus"] = details.get("bucketStatus")
         try:
             formatted.append(m.AssetResponseModel(**enhanced).dict())
         except m.ValidationError:

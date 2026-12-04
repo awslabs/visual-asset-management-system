@@ -156,9 +156,9 @@ class TestSucceededPathCarriesNoPodLog:
     def test_the_success_return_body_carries_no_pod_log(self):
         """The same removal in the lambda's return value.
 
-        Both land in the same broadly readable record: this pipeline's state machine sets
-        `includeExecutionData: true` and registers its log group as an execution log source, so
-        `subProcessEvents` surfaces this body exactly as the parent surfaces the callback output.
+        Both land in the same broadly readable record: this pipeline's state machine logs no
+        execution data (`includeExecutionData: false`), but it registers its log group as an execution log
+        source, and `subProcessEvents` surfaces this body exactly as the parent surfaces the callback output.
         """
         run = _run("SUCCEEDED", None, _huge_log())
         body = run.result["body"]

@@ -58,7 +58,7 @@ from backend.backend.handlers.assets import uploadFile as uf  # noqa: E402
 po = base.po
 loc = po.loc
 REGION = "us-east-1"
-EXEC = "0123456789abcdef0123456789abcdef"
+EXEC = "0123456789abcdef0123456789abcdef"  # pragma: allowlist secret - test fixture, a hash or id, not a secret
 BASE_PREFIX = "pipelines/p1/JOB/output/"
 FILES_PREFIX = f"{BASE_PREFIX}{EXEC}/files/"
 DATABASE_ID = "db-01"

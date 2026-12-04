@@ -168,6 +168,6 @@ if __name__ == '__main__':
   app.secret_key = 'development'  # pragma: allowlist secret
   app.register_blueprint(oauth2_routes)
   # Local-development server only: run by hand under __main__, never packaged or deployed; 0.0.0.0
-  # and debug=True are intentional for the dev loop (bandit B201 already annotated).
-  # nosemgrep: python.flask.security.audit.app-run-param-config.avoid_app_run_with_bad_host, python.flask.security.audit.debug-enabled.debug-enabled
-  app.run(debug=True, port=9031, ssl_context='adhoc', host='0.0.0.0') # nosec B201
+  # and debug=True are intentional for the dev loop.
+  # nosemgrep: python.flask.security.audit.app-run-param-config.avoid_app_run_with_bad_host, python.flask.security.audit.debug-enabled.debug-enabled -- local mock sign-in server run by hand; 0.0.0.0 and debug=True are intended for the dev loop
+  app.run(debug=True, port=9031, ssl_context='adhoc', host='0.0.0.0') # nosec B201 - local mock sign-in server run by hand under __main__, never deployed

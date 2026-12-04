@@ -33,6 +33,7 @@ import {
     buildSummarizeAssetFunction,
     buildVamsExecuteSystemGenAiAssetSummaryFunction,
 } from "../lambdaBuilder/systemGenAiAssetSummaryFunctions";
+import { stateMachineLogs } from "../../../../../helper/stateMachineLogging";
 
 export interface SystemGenAiAssetSummaryConstructProps {
     config: Config.Config;
@@ -140,11 +141,7 @@ export class SystemGenAiAssetSummaryConstruct extends Construct {
         this.stateMachine = new sfn.StateMachine(this, "StateMachine", {
             definitionBody: sfn.DefinitionBody.fromChainable(sfn.Chain.start(summarizeTask)),
             timeout: ASSET_SUMMARY_STATE_MACHINE_TIMEOUT,
-            logs: {
-                destination: stateMachineLogGroup,
-                includeExecutionData: true,
-                level: sfn.LogLevel.ALL,
-            },
+            logs: stateMachineLogs(stateMachineLogGroup),
             tracingEnabled: true,
         });
 

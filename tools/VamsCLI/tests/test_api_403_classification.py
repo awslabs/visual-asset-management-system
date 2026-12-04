@@ -50,6 +50,7 @@ from vamscli.utils.api_client import (
 from vamscli.utils import global_exceptions
 from vamscli.utils.exceptions import (
     APIError,
+    BusinessLogicError,
     APIUnavailableError,
     AuthenticationError,
     ConfigurationError,
@@ -119,6 +120,7 @@ GLOBAL_ERRORS = [
     pytest.param(RateLimitExceededError, "Rate Limit Exceeded", id="RateLimitExceededError"),
     pytest.param(TokenExpiredError, "Token Expired", id="TokenExpiredError"),
     pytest.param(PermissionDeniedError, "Permission Denied", id="PermissionDeniedError"),
+    pytest.param(BusinessLogicError, "Error", id="BusinessLogicError"),
 ]
 
 
@@ -591,6 +593,16 @@ class TestGlobalHandler:
 
         assert document["error"] == f"{heading}: the message"
         assert document["error_type"] == error_class.__name__
+
+    def test_an_uncaught_typed_business_error_is_reported_with_its_own_class_name(self, monkeypatch):
+        """Issue #372: a typed error a command did not catch is an "Error", not "Unexpected error"."""
+        from vamscli.utils.exceptions import AssetNotFoundError
+
+        document = json.loads(_handled(monkeypatch, AssetNotFoundError("Asset 'a' not found"), json_mode=True))
+
+        assert document["error"] == "Error: Asset 'a' not found"
+        assert document["error_type"] == "AssetNotFoundError"
+        assert "Unexpected" not in document["error"]
 
     def test_the_cases_name_every_error_the_handler_names(self):
         """The handler's exception import lists the errors it has a branch for."""

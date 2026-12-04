@@ -63,7 +63,7 @@ from backend.backend.common import largeObjectCopy as loc  # noqa: E402
 REGION = "us-east-1"
 RUN_BUCKET = "run-io-bucket-1271"
 ASSET_BUCKET = "output-asset-bucket-1271"
-EXEC = "0123456789abcdef0123456789abcdef"
+EXEC = "0123456789abcdef0123456789abcdef"  # pragma: allowlist secret - test fixture, a hash or id, not a secret
 FILES_PREFIX = f"pipelines/p1/JOB/output/{EXEC}/files/"
 PREVIEW_PREFIX = f"pipelines/p1/JOB/output/{EXEC}/preview/"
 DATABASE_ID = "db-01"
@@ -86,6 +86,10 @@ def repeat_safe_copy_on(s3):
 
 class _Killed(BaseException):
     """The Lambda runtime ending an attempt at its timeout."""
+
+
+class _NeverStarted(BaseException):
+    """The harness waited for a move that never began (not an Exception: the handler would catch it)."""
 
 
 def _event(with_preview=False, attempt=0):
@@ -272,14 +276,27 @@ def _run(first_attempt, with_preview=False, with_large=False, old_code_first=Fal
                 uf.lambda_handler(json.loads(json.dumps(payload)), context)
         if attempt[0] == 0 and first_attempt == "mid_move":
             # The first output's copy lands; the attempt is killed before its staged source is deleted.
-            real_delete = uf.delete_s3_object
+            # The second output's move runs beside it and is under way before the kill: the pool
+            # cancels a move that has not started when another one raises, and a cancelled move
+            # leaves its output for the retry to ingest again.
+            real_delete, real_copy = uf.delete_s3_object, uf.copy_s3_object
+            second_move_started = threading.Event()
+
+            def copy_and_note(source_bucket, source_key, *args, **kwargs):
+                if source_key.endswith(SMALL[1]):
+                    second_move_started.set()
+                return real_copy(source_bucket, source_key, *args, **kwargs)
 
             def delete_then_die(bucket, key):
                 if key.endswith(SMALL[0]):
+                    if not second_move_started.wait(20):
+                        raise _NeverStarted()
                     raise _Killed()
                 return real_delete(bucket, key)
 
-            with patch.object(uf, "delete_s3_object", side_effect=delete_then_die):
+            with patch.object(uf, "delete_s3_object", side_effect=delete_then_die), \
+                    patch.object(uf, "copy_s3_object", side_effect=copy_and_note), \
+                    patch.object(uf, "MAX_PARALLEL_S3_WORKERS", len(SMALL)):
                 uf.lambda_handler(json.loads(json.dumps(payload)), context)
         response = uf.lambda_handler(json.loads(json.dumps(payload)), context)
         if (attempt[0] == 0 and first_attempt == "after_ingest") or kill_every_ingestion:
@@ -357,7 +374,7 @@ def _run(first_attempt, with_preview=False, with_large=False, old_code_first=Fal
         p(uf, "update_asset_attributes")
         p(uf, "s3", s3)
         p(uf, "copy_s3_object_repeat_safe", new=repeat_safe_copy_on(s3))
-        # One move at a time, so the mid-move kill lands on the first output deterministically.
+        # One move at a time (the mid-move attempt sets its own count, one per output).
         p(uf, "MAX_PARALLEL_S3_WORKERS", 1)
         p(uf, "LARGE_FILE_THRESHOLD_BYTES", THRESHOLD)
         p(uf, "queue_large_file_for_processing", side_effect=queue)

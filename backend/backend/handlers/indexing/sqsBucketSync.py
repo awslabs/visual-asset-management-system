@@ -1003,6 +1003,22 @@ def _update_asset_type_attribute(bucket_id: str, asset_id: str, database_id: str
             return False
         raise
 
+def _cached_asset_still_exists(cached: Dict, asset_id: str) -> bool:
+    """Whether the live row a cache entry holds still exists: one `GetItem` on its key, consistent, key only.
+    A read that fails answers False, so the caller reads the index instead of trusting the entry."""
+    database_id = cached.get('databaseId')
+    if not database_id:
+        return False
+    try:
+        response = dynamodb.Table(asset_table_name).get_item(
+            Key={'databaseId': database_id, 'assetId': asset_id},
+            ConsistentRead=True, ProjectionExpression='assetId')
+        return bool(response.get('Item'))
+    except Exception as e:
+        logger.warning(f"Could not confirm the cached asset {database_id}/{asset_id}; reading the index: {e}")
+        return False
+
+
 def lookup_asset(bucket_id: str, asset_id: str) -> Optional[Dict]:
     """
     Look up asset in DynamoDB
@@ -1018,8 +1034,14 @@ def lookup_asset(bucket_id: str, asset_id: str) -> Optional[Dict]:
     cache_key = f"{bucket_id}:{asset_id}"
     cached_result = asset_cache.get(cache_key)
     if cached_result is not None:
-        logger.info(f"Cache hit for asset {asset_id} in bucket {bucket_id}")
-        return cached_result
+        # A permanent delete runs in another function and cannot clear this container's cache, so a cached row
+        # is confirmed with one strongly consistent read of its key before it is trusted (#1999): a row that is
+        # gone is evicted and the lookup goes on to the index, so a new file is never attributed to an asset
+        # that was deleted a moment ago.
+        if _cached_asset_still_exists(cached_result, asset_id):
+            logger.info(f"Cache hit for asset {asset_id} in bucket {bucket_id}")
+            return cached_result
+        asset_cache.delete(cache_key)
     
     try:
         # Query the asset table using the GSI. The GSI matches records in BOTH
@@ -1393,8 +1415,22 @@ def _fallback_database(bucket_id: str, bucket_name: str, prefix: str, cache_key:
     # Cache the result if creation was successful
     if created_db_id:
         database_cache.set(cache_key, created_db_id)
-    
-    return created_db_id
+        return created_db_id
+
+    # The create did not land. When a concurrent sync worker created the database a moment earlier, read it
+    # again (by key, consistent) and use it, as the look before the create would have: the record is not
+    # dropped (#2211). A read that fails raises RecordRedrive (lookup_database_row).
+    live_db, archived = lookup_database_row(unique_db_id)
+    if live_db:
+        logger.info(f"Using database {unique_db_id}, created by a concurrent write, for bucket {bucket_name} "
+                    f"prefix {prefix}")
+        database_cache.set(db_cache_key, live_db)
+        database_cache.set(cache_key, unique_db_id)
+        return unique_db_id
+    if archived:
+        logger.info(f"Database {unique_db_id} is archived, skipping creation")
+        database_cache.set(cache_key, ARCHIVED_DATABASE_CACHE_VALUE)
+    return None
 
 # restore_archived_asset's outcome when the asset has neither an archived nor a live record any more
 # (it was permanently deleted after the caller looked it up). The caller handles the key like any other
@@ -1562,6 +1598,14 @@ def create_new_asset(bucket_id: str, database_id: str, asset_id: str,
         logger.warning(
             f"Bucket sync cannot create asset {asset_id!r}: a new asset ID ends with "
             "a letter, digit, underscore, comma, apostrophe or hyphen, and holds no two dots in a row"
+        )
+        return None
+    # A folder name with a control character (a tab, a newline) is refused as asset create refuses it; other
+    # characters the asset id rule admits, non-ASCII ones included, create as before (#2152)
+    if not asset_id.isprintable():
+        logger.warning(
+            f"Bucket sync cannot create asset {asset_id!r}: the folder name has a character that cannot be "
+            "printed (a control character)"
         )
         return None
     holders = database_asset_id_rows(database_id, asset_id)
@@ -1733,6 +1777,20 @@ def delete_s3_object(bucket_name: str, object_key: str, versioning_enabled: bool
     except Exception as e:
         logger.exception(f"Error deleting S3 object: {e}")
         return False
+
+def is_directly_under_prefix(object_key: str, prefix: str) -> bool:
+    """Whether the key is an object placed directly under the registration's base prefix (no folder between
+    the prefix and the object): `ext/root.glb` under `ext/`, or `root.glb` under the bucket root. A folder marker
+    (`ext/foo/`) is not: its first folder is an asset's. A key outside the prefix is not either."""
+    if not prefix or prefix == '/':
+        relative = object_key
+    else:
+        base = prefix if prefix.endswith('/') else prefix + '/'
+        if not object_key.startswith(base):
+            return False
+        relative = object_key[len(base):]
+    return bool(relative) and '/' not in relative
+
 
 def extract_asset_id_from_key(object_key: str, prefix: str) -> Optional[str]:
     """
@@ -2994,6 +3052,14 @@ def process_s3_record(record: Dict, binding_out: Optional[Dict] = None,
                 if not first_folder_valid or not new_asset_id_regex.fullmatch(asset_id):
                     logger.info(f"Asset ID {asset_id} is not valid, skipping processing but forwarding to indexers")
                     return False, True, f"Asset ID {asset_id} is not valid"
+                # A file directly under the base prefix is in no folder, so it names no asset: a folder is
+                # an asset's location, and an asset created for the file would hold nothing (#1986). Counted
+                # and forwarded to the indexers, never redriven.
+                if not database_layout and is_directly_under_prefix(object_key, prefix):
+                    logger.info(f"Not attributed: object {object_key} is not inside a folder under the "
+                                "registration prefix")
+                    emit_bucket_sync_count(UNATTRIBUTED_METRIC, "rootFile")
+                    return False, True, f"{object_key} is not inside a folder under the registration prefix"
                 folder_db = None
                 if database_layout:
                     # The first folder names the database (requirement 5's rules), decided before anything is

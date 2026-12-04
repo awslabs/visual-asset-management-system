@@ -43,6 +43,7 @@ import {
     suppressBatchJobTaggingNag,
     VAMS_PIPELINE_TAG_VALUES,
 } from "../../../constructs/pipelineJobTags";
+import { stateMachineLogs } from "../../../../../helper/stateMachineLogging";
 
 export interface Preview3dThumbnailConstructProps extends cdk.StackProps {
     config: Config.Config;
@@ -467,11 +468,7 @@ export class Preview3dThumbnailConstruct extends NestedStack {
             {
                 definitionBody: sfn.DefinitionBody.fromChainable(sfnPipelineDefinition),
                 timeout: PREVIEW_3D_THUMBNAIL_STATE_MACHINE_TIMEOUT,
-                logs: {
-                    destination: stateMachineLogGroup,
-                    includeExecutionData: true,
-                    level: sfn.LogLevel.ALL,
-                },
+                logs: stateMachineLogs(stateMachineLogGroup),
                 tracingEnabled: true,
             }
         );

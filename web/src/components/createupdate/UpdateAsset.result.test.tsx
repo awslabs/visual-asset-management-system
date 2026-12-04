@@ -152,6 +152,18 @@ describe("Update Asset outcome", () => {
         );
     });
 
+    it("does not send the tag list when the edit left the tags alone (#977)", async () => {
+        // An asset may hold more tags than one API write accepts; renaming it must not send them back.
+        updateAsset.mockResolvedValue([true, "Asset updated successfully"]);
+        const { onComplete } = mount();
+        editDescription("a revised model");
+        submit();
+        await waitFor(() => expect(onComplete).toHaveBeenCalled());
+        const sent = updateAsset.mock.calls[0][0].updateData;
+        expect(sent).not.toHaveProperty("tags");
+        expect(sent.description).toBe("a revised model");
+    });
+
     it("shows a rejected update's message and does not complete", async () => {
         updateAsset.mockResolvedValue([false, BLOCKED]);
         const { onComplete } = mount();

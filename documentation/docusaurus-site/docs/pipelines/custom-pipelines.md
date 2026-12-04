@@ -407,7 +407,11 @@ else:
 
 To read another file of the same asset, join its asset-relative path to the entry's `assetRootS3Key` in
 the bucket `assetRootBucket`, never in the entry's `bucket`: an input an earlier step rewrote is read
-from the run bucket while its asset root stays in the asset bucket.
+from the run bucket while its asset root stays in the asset bucket. `assetRootS3Key` is the asset's
+location as its keys start, with no leading `/`. For a folder asset it ends in `/`, and the path joins
+without its first `/` (`scans/` and `/sub/b.glb` name `scans/sub/b.glb`). For a single-file asset it is
+the object's own key, and the asset's other files are in its companion folder (`scans/model.glb` and
+`/extras/a.txt` name `scans/model.glb/extras/a.txt`).
 
 ## Threading assetId through the pipeline
 
@@ -520,7 +524,7 @@ Four behaviors are worth knowing:
 -   **Each `inputFiles` entry is self-locating.** It carries the file's asset-relative `relativePath`;
     its S3 location by bucket name (`bucket`, `key`, and `versionId` -- empty on an unversioned
     bucket); its asset identity (`databaseId`, `assetId`, and the asset's root folder,
-    `assetRootS3Key` in the bucket `assetRootBucket`); its auxiliary-bucket
+    `assetRootS3Key` in the bucket `assetRootBucket`, with no leading `/`); its auxiliary-bucket
     preview prefix (`auxPreviewPrefix`); `bucketId`, the asset bucket's registration id; and the
     bucket's placement -- `bucketRegion`, the Region the bucket is in (`""` for the deployment
     Region), and `bucketAccountId`, its owning account when that is not the deployment account
@@ -1896,6 +1900,7 @@ Use this checklist when building a new pipeline:
 -   [ ] Every nested `RequestResponse` invoke checked for `FunctionError`, not only `StatusCode` — a nested function that raised returns 200 with `FunctionError` set, which a status-only check reads as a successful launch
 -   [ ] `states:SendTaskFailure` granted on the **entry-point** Lambda builder specifically, not merely present somewhere in the builder file — see [Every failure route reports the token](#every-failure-route-reports-the-token)
 -   [ ] CDK nested stack created with Lambda builders, AWS Step Functions, and compute resources
+-   [ ] Every state machine takes `logs: stateMachineLogs(logGroup)` (`infra/lib/helper/stateMachineLogging.ts`): level ALL, execution data off, so the workflow task token in the state input never reaches CloudWatch Logs
 -   [ ] All Lambda builders follow the standard security pattern (4 required security calls)
 -   [ ] Configuration flag added to `ConfigPublic` with backward-compatibility defaults in `getConfig()`
 -   [ ] Validation added in `getConfig()` for any required sub-options

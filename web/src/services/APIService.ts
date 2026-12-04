@@ -3442,7 +3442,7 @@ export const archiveFile = async ({ databaseId, assetId, body }: any) => {
         return [true, response];
     } catch (error: any) {
         console.log(error);
-        return [false, error?.message];
+        return [false, requestFailureMessage(error, "Failed to archive file.")];
     }
 };
 
@@ -3465,7 +3465,7 @@ export const deleteFilePermanent = async ({ databaseId, assetId, body }: any) =>
         return [true, response];
     } catch (error: any) {
         console.log(error);
-        return [false, error?.message];
+        return [false, requestFailureMessage(error, "Failed to delete file.")];
     }
 };
 

@@ -110,7 +110,6 @@ class TestExistingKeyFolderWithoutMarker:
         m.check_s3_key_exists = MagicMock(return_value=head_hits)
         m.check_s3_folder_has_objects = MagicMock(return_value=folder_has_objects)
         m.create_initial_version_record = MagicMock(return_value="0")
-        m.create_sns_topic_for_asset = MagicMock(return_value="arn:sns")
         m.update_asset_count = MagicMock()
         m.write_asset_history_record = MagicMock()
         m.validate_tags_exist = MagicMock(return_value=True)
