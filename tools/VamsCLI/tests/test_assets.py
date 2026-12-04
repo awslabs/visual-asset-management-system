@@ -1541,6 +1541,8 @@ class TestAssetDownloadCommand:
                 ]
             }
             
+            # The server names the file's preview (issue #1310)
+            mocks['api_client'].get_file_info.return_value = {'previewFile': '/model.gltf.previewFile.png'}
             # Mock download URLs (main file + preview)
             mocks['api_client'].download_asset_file.side_effect = [
                 {'downloadUrl': 'https://s3.amazonaws.com/bucket/model.gltf', 'expiresIn': 86400},

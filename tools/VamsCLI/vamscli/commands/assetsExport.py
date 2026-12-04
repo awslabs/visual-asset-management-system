@@ -334,6 +334,12 @@ async def download_export_files(
             option for option, layout in (("--flatten-downloads", 'flatten'), ("--organize-by-asset", 'organize'))
             if layout_places_every_file(local_path, [(asset_id, file, layout_target(layout, asset_id, file))
                                                      for asset_id, file, _ in candidates]))
+        # With neither layout option offered, the export stays refused while the pair exists, so the refusal
+        # says how to download the rest (#2161)
+        no_layout_works = bool(refused_assets) and not nested and not options
+        rest_sentence = ("Neither --flatten-downloads nor --organize-by-asset gives every file its own local path. "
+                         "Download the other assets with `vamscli assets download`, and this asset's other folders "
+                         "with `--file-key <folder>/ --recursive`.")
         refusals: List[str] = []
         for asset_id, paths in refused_assets:
             def hint(file_path, folder, asset_id=asset_id):
@@ -356,6 +362,8 @@ async def download_export_files(
                             f"-a {shell_quote(asset_id)} --file-key")
                 sentence = (f"Export with {options}, or download the file or the folder on its own:"
                             if options and not several else "Download the file or the folder on its own:")
+                if no_layout_works and not several:
+                    sentence = f"{rest_sentence} {sentence}"
                 return hint_lines(sentence, f"{download} {shell_quote(file_path)}",
                                   f"{download} {shell_quote(folder)} --recursive")
             try:
@@ -367,7 +375,8 @@ async def download_export_files(
             if several and not nested:
                 way_out = (f"Export with {options}, or download" if options else "Download")
                 refusals.insert(0, "These assets each hold a file and a folder of the same name, which no local folder "
-                                   f"can hold both. {way_out} the file or the folder of each asset on its own:")
+                                   f"can hold both. {rest_sentence + ' ' if no_layout_works else ''}"
+                                   f"{way_out} the file or the folder of each asset on its own:")
             raise FileDownloadError("\n".join(refusals))
 
     # No two files share a local path (confined_local_paths): '/x' and '//x' of one asset, or two files of

@@ -9,7 +9,7 @@ method reports those two responses exactly as the `assets get` client does.
 
 import pytest
 
-from vamscli.utils.exceptions import APIError, PermissionDeniedError
+from vamscli.utils.exceptions import AssetNotFoundError, PermissionDeniedError
 
 from tests.test_api_403_classification import HANDLER_DENY, _client, _response, _Wire
 
@@ -49,7 +49,10 @@ def test_a_missing_asset_is_reported_as_not_found(monkeypatch, call):
     client = _client()
     _Wire(monkeypatch, client, _not_found())
 
-    with pytest.raises(APIError) as excinfo:
+    # The client's own 404 mapping answers (issue #372): a typed not-found error naming the asset, not
+    # the request layer's generic "Resource not found (404)" text.
+    with pytest.raises(AssetNotFoundError) as excinfo:
         call(client)
 
-    assert "Resource not found (404): Asset not found" in str(excinfo.value)
+    assert ASSET in str(excinfo.value)
+    assert "Resource not found (404)" not in str(excinfo.value)
