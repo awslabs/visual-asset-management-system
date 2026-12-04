@@ -22,6 +22,7 @@ import { test, expect, type Page } from "@playwright/test";
 import {
     actionDisabledReason,
     allowedApiRoutes,
+    apiContext,
     findAssetsWithFiles,
     openFileManager,
     routeAllowed,
@@ -111,32 +112,56 @@ test.describe("File metadata is read-only without a write route (#1886)", () => 
     });
 });
 
+/**
+ * A file with an older version, so its version table offers Revert To on a row; found among the first
+ * assets with files, or null when none of them has one.
+ */
+async function fileWithOlderVersion(page: Page): Promise<AssetFileRef | null> {
+    const assets = (await findAssetsWithFiles(page, 10)) ?? [];
+    const ctx = await apiContext(page);
+    if (!ctx) return null;
+    for (const asset of assets) {
+        const response = await page.request.get(
+            `${ctx.base}/database/${asset.databaseId}/assets/${asset.assetId}/fileInfo?` +
+                `filePath=${encodeURIComponent(asset.key)}&includeVersions=true`,
+            { headers: { Authorization: `Bearer ${ctx.token}` } }
+        );
+        if (!response.ok()) continue;
+        const body = await response.json().catch(() => null);
+        const versions = (body?.message ?? body)?.versions ?? [];
+        if (Array.isArray(versions) && versions.some((v: any) => v?.versionId && !v.isLatest)) {
+            return asset;
+        }
+    }
+    return null;
+}
+
 test.describe("File versions: Revert To and Download follow their routes (#2146, #1162)", () => {
     test("both are disabled, with a reason, when the decision withdraws their routes", async ({
         page,
     }) => {
-        const asset = await someAsset(page);
+        const asset = await fileWithOlderVersion(page);
+        test.skip(!asset, "No file with an older version in the first assets of this environment");
         await denyApiRoutes(page, [
             { method: "POST", path: REVERT_ROUTE },
             { method: "POST", path: DOWNLOAD_ROUTE },
         ]);
-        const key = encodeURIComponent(asset.key);
-        await page.goto(`/#/databases/${asset.databaseId}/assets/${asset.assetId}/file/${key}`, {
+        const key = encodeURIComponent(asset!.key);
+        await page.goto(`/#/databases/${asset!.databaseId}/assets/${asset!.assetId}/file/${key}`, {
             waitUntil: "domcontentloaded",
         });
-        const download = page.getByRole("button", { name: "Download", exact: true });
-        test.skip(
-            (await download.count()) === 0 &&
-                (await page.getByText(/File Versions|Versions/).count()) === 0,
-            "The file page shows no version table here"
-        );
-        await expect(download.first()).toBeVisible({ timeout: 60_000 });
-        for (const button of await download.all()) {
-            expect(await actionDisabledReason(button)).not.toBe("");
-        }
+        // The version table is the subject: wait for its header, then for its rows.
+        await expect(page.getByRole("heading", { name: /^Versions/ }).first()).toBeVisible({
+            timeout: 60_000,
+        });
         const revert = page.getByRole("button", { name: "Revert To" });
+        await expect(revert.first()).toBeVisible({ timeout: 30_000 });
         for (const button of await revert.all()) {
             expect(await actionDisabledReason(button)).toMatch(/does not allow reverting/i);
+        }
+        const download = page.getByRole("button", { name: "Download", exact: true });
+        for (const button of await download.all()) {
+            expect(await actionDisabledReason(button)).toMatch(/does not allow downloading/i);
         }
     });
 });

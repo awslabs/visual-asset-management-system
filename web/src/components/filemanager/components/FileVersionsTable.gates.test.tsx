@@ -75,6 +75,15 @@ async function renderTable(isDistributable?: boolean) {
     await screen.findAllByRole("button", { name: "Download" });
 }
 
+/** The reason a disabled control announces: the hidden text its aria-describedby names. */
+const describedReason = (el: HTMLElement) =>
+    (el.getAttribute("aria-describedby") ?? "")
+        .split(/\s+/)
+        .filter(Boolean)
+        .map((id) => document.getElementById(id)?.textContent ?? "")
+        .join(" ")
+        .trim();
+
 const isDisabled = (el: HTMLElement) =>
     el.getAttribute("aria-disabled") === "true" || (el as HTMLButtonElement).disabled;
 
@@ -90,10 +99,12 @@ describe("FileVersionsTable action gates", () => {
         }
     });
 
-    it("disables Revert To for a role without the revert route", async () => {
+    it("disables Revert To for a role without the revert route, and says why", async () => {
         mockState = allow(DOWNLOAD);
         await renderTable(true);
-        expect(isDisabled(screen.getByRole("button", { name: "Revert To" }))).toBe(true);
+        const revert = screen.getByRole("button", { name: "Revert To" });
+        expect(isDisabled(revert)).toBe(true);
+        expect(describedReason(revert)).toMatch(/does not allow reverting/);
     });
 
     it("disables Download for a role without the download route", async () => {
@@ -101,6 +112,7 @@ describe("FileVersionsTable action gates", () => {
         await renderTable(true);
         for (const b of screen.getAllByRole("button", { name: "Download" })) {
             expect(isDisabled(b)).toBe(true);
+            expect(describedReason(b)).toMatch(/does not allow downloading/);
         }
     });
 
@@ -109,6 +121,7 @@ describe("FileVersionsTable action gates", () => {
         await renderTable(false);
         for (const b of screen.getAllByRole("button", { name: "Download" })) {
             expect(isDisabled(b)).toBe(true);
+            expect(describedReason(b)).toMatch(/not distributable/);
         }
         expect(isDisabled(screen.getByRole("button", { name: "Revert To" }))).toBe(false);
     });

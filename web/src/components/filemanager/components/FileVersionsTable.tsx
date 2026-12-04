@@ -183,6 +183,9 @@ export const FileVersionsTable: React.FC<FileVersionsTableProps> = ({
                   canCallRoute("POST", DOWNLOAD_API_ROUTE),
                   `Your role does not allow downloading from this ${Synonyms.asset}.`
               );
+    // Cloudscape shows a disabled button's reason only on the normal, primary and icon variants, so a
+    // control refused for a reason is drawn as a normal button and the reason is read on hover or
+    // focus; an available control stays a link.
     const revertDisabledReason = routeDisabledReason(
         routesLoading,
         routesFailed,
@@ -550,7 +553,7 @@ export const FileVersionsTable: React.FC<FileVersionsTableProps> = ({
             cell: (item: FileVersion) => (
                 <SpaceBetween direction="horizontal" size="xs">
                     <Button
-                        variant="link"
+                        variant={!item.isArchived && downloadDisabledReason ? "normal" : "link"}
                         onClick={() => handleDownloadVersion(item.versionId)}
                         disabled={item.isArchived || !!downloadDisabledReason}
                         disabledReason={item.isArchived ? undefined : downloadDisabledReason}
@@ -568,7 +571,7 @@ export const FileVersionsTable: React.FC<FileVersionsTableProps> = ({
                     )}
                     {!item.isLatest && !item.isArchived && (
                         <Button
-                            variant="link"
+                            variant={revertDisabledReason ? "normal" : "link"}
                             onClick={() => handleRevertVersion(item.versionId)}
                             disabled={!!revertDisabledReason}
                             disabledReason={revertDisabledReason}
