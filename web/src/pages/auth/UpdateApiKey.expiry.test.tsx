@@ -24,7 +24,7 @@ const isoDaysAgo = (days: number) => new Date(Date.now() - days * DAY_MS).toISOS
 
 /** A self-service key created 400 days ago that expired 40 days ago. */
 const expiredUserKey = {
-    apiKeyId: "k1",
+    apiKeyId: "k1", // pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
     apiKeyName: "old-key", // pragma: allowlist secret
     description: "before",
     isActive: "true",
@@ -55,7 +55,7 @@ describe("UpdateApiKey expiration", () => {
 
         await waitFor(() => expect(updateUserApiKey).toHaveBeenCalledTimes(1));
         const body = (updateUserApiKey as jest.Mock).mock.calls[0][0];
-        expect(body).toEqual({ apiKeyId: "k1", description: "after", isActive: "true" });
+        expect(body).toEqual({ apiKeyId: "k1", description: "after", isActive: "true" }); // pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         expect(body).not.toHaveProperty("expiresAt");
     });
 

@@ -269,7 +269,7 @@ class _RolesTable:
 
 
 def _record(**overrides):
-    rec = {"apiKeyId": "k1", "isActive": "true", "userId": "svc-user",
+    rec = {"apiKeyId": "k1", "isActive": "true", "userId": "svc-user",  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
            "expiresAt": "2999-12-31T23:59:59Z"}
     rec.update(overrides)
     return rec

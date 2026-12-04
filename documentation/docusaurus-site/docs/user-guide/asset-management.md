@@ -137,6 +137,8 @@ To create a version:
 2. Use the **Create Version** action to create a new version snapshot of the current asset state.
 3. Optionally provide a **version alias** (a human-friendly label like "v2.0-final") and a **version comment** describing the changes.
 
+**Create New Version** is greyed out, with the reason, when your role may not create versions of the asset. When the API refuses a create, the dialog says that the version was not created and why.
+
 ### Editing Version Details
 
 To update a version's alias or comment:
@@ -243,6 +245,8 @@ You can also navigate to the dedicated upload page for the asset from the asset 
 
 ### Moving and Renaming Files
 
+The file details panel's **File Operations** menu greys out **Rename File**, **Move/Copy File** and **Delete File**, with the reason, when your role may not perform that action. In the move and copy dialog, an operation your role may not perform is greyed out the same way.
+
 To move or rename a file:
 
 1. Select the file in the directory tree.
@@ -281,6 +285,8 @@ To create a new folder in the asset's file structure:
 3. Enter the folder name.
 4. The new folder appears in the directory tree.
 
+**Create Sub-Folder** is greyed out, with the reason, when your role may not create folders in the asset.
+
 ### Archiving and Unarchiving Files
 
 Archiving a file moves it to lower-cost storage while retaining it in the file listing:
@@ -295,6 +301,8 @@ To unarchive:
 2. Select the archived file.
 3. Select the **Unarchive** action.
 4. Confirm the operation.
+
+**Unarchive File** and **Unarchive Files** are greyed out, with the reason, when your role may not unarchive files. A folder's **Delete Folder** is greyed out the same way when your role may neither archive nor permanently delete files; when it may only permanently delete, its dialog offers the permanent delete.
 
 ### Permanently Deleting Files
 
@@ -442,7 +450,7 @@ A role sees an archived asset only when its permission constraints match the arc
 ## Permanent Asset Deletion
 
 :::warning
-Permanent deletion is irreversible. The asset, all its files in Amazon S3, all version history, metadata, and relationships are permanently destroyed.
+Permanent deletion is irreversible. The asset, all its files in Amazon S3, all version history, metadata, and relationships are permanently destroyed, as are every user's [zip downloads](zip-downloads.md) of the asset.
 :::
 
 To permanently delete an asset:
@@ -456,6 +464,8 @@ To permanently delete an asset:
 An archived asset's page offers **Delete permanently** instead, which opens the same dialog already set to permanent deletion.
 
 The asset's files are deleted from Amazon S3 before any of its records. If Amazon S3 does not delete every file version, for example because VAMS is not allowed to delete objects in the asset's storage bucket or the objects are locked, the deletion modal shows an error and the asset stays, with the files that could not be deleted. Ask an administrator to check the bucket's permissions and object lock settings, then delete the asset again.
+
+The deletion also removes every user's zip downloads of the asset and stops one that is still being built. If they cannot all be removed, the deletion modal shows an error saying so and the asset stays. Delete the asset again.
 
 ---
 

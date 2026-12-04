@@ -23,6 +23,8 @@ from common.bucketRegistrations import (
     layout_of,
     names_database,
     STATE_ACTIVE,
+    STATE_DISCONNECTED,
+    bucket_status,
     registration_source,
     registration_state,
 )
@@ -180,6 +182,7 @@ def get_database(database_id, show_deleted=False, claims_and_roles=None):
                 # Get bucket information if defaultBucketId exists
                 bucket_name = None
                 base_assets_prefix = None
+                bucket_state = None
                 if database.get('defaultBucketId'):
                     buckets_table = dynamodb.Table(s3_asset_buckets_table)
                     bucket_response = buckets_table.query(
@@ -190,6 +193,7 @@ def get_database(database_id, show_deleted=False, claims_and_roles=None):
                     bucket = bucket_response.get("Items", [{}])[0] if bucket_response.get("Items") else {}
                     bucket_name = bucket.get('bucketName')
                     base_assets_prefix = bucket.get('baseAssetsPrefix')
+                    bucket_state = bucket_status(bucket) if bucket else None
                 
                 # Convert to model with bucket information and new config fields
                 return GetDatabaseResponseModel(
@@ -200,6 +204,7 @@ def get_database(database_id, show_deleted=False, claims_and_roles=None):
                     defaultBucketId=database.get('defaultBucketId'),
                     bucketName=bucket_name,
                     baseAssetsPrefix=base_assets_prefix,
+                    bucketStatus=bucket_state,
                     restrictMetadataOutsideSchemas=database.get('restrictMetadataOutsideSchemas', False),
                     restrictFileUploadsToExtensions=database.get('restrictFileUploadsToExtensions', ''),
                     complianceSchemaName=database.get('complianceSchemaName'),
@@ -267,6 +272,7 @@ def get_databases(query_params, show_deleted=False, claims_and_roles=None):
                     # Get bucket information if defaultBucketId exists
                     bucket_name = None
                     base_assets_prefix = None
+                    bucket_state = None
                     if deserialized_document.get('defaultBucketId'):
                         buckets_table = dynamodb.Table(s3_asset_buckets_table)
                         bucket_response = buckets_table.query(
@@ -277,6 +283,7 @@ def get_databases(query_params, show_deleted=False, claims_and_roles=None):
                         bucket = bucket_response.get("Items", [{}])[0] if bucket_response.get("Items") else {}
                         bucket_name = bucket.get('bucketName')
                         base_assets_prefix = bucket.get('baseAssetsPrefix')
+                        bucket_state = bucket_status(bucket) if bucket else None
                     
                     # Convert to model with bucket information and new config fields
                     database_model = GetDatabaseResponseModel(
@@ -287,6 +294,7 @@ def get_databases(query_params, show_deleted=False, claims_and_roles=None):
                         defaultBucketId=deserialized_document.get('defaultBucketId'),
                         bucketName=bucket_name,
                         baseAssetsPrefix=base_assets_prefix,
+                        bucketStatus=bucket_state,
                         restrictMetadataOutsideSchemas=deserialized_document.get('restrictMetadataOutsideSchemas', False),
                         restrictFileUploadsToExtensions=deserialized_document.get('restrictFileUploadsToExtensions', ''),
                         complianceSchemaName=deserialized_document.get('complianceSchemaName'),
@@ -680,7 +688,8 @@ def get_buckets(query_params, claims_and_roles=None):
         request_model = GetBucketsRequestModel(
             maxItems=int(query_params.get('maxItems', 10000)),
             pageSize=int(query_params.get('pageSize', BUCKETS_DEFAULT_PAGE_SIZE)),
-            startingToken=query_params.get('startingToken')
+            startingToken=query_params.get('startingToken'),
+            showDisconnected=str(query_params.get('showDisconnected', 'false')).strip().lower() == 'true'
         )
         
         # Build scan parameters
@@ -708,7 +717,9 @@ def get_buckets(query_params, claims_and_roles=None):
             # configuration (no bucket sync and no grants serve it; its row stays for the assets that
             # name its bucketId), and a runtime one that is pending or disabled is not connected. A page
             # can therefore hold fewer rows than its size; NextToken still continues the scan.
-            if registration_state(deserialized_document) != STATE_ACTIVE:
+            # With showDisconnected the registrations that left the configuration are listed too.
+            state = registration_state(deserialized_document)
+            if state != STATE_ACTIVE and not (request_model.showDisconnected and state == STATE_DISCONNECTED):
                 continue
 
             # Tier 2: the row is listed only when the caller may read the registration.

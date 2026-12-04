@@ -232,7 +232,6 @@ def _wire(m, bucket_records=None, owned_records=(), prefix_exists=False, key_exi
     m.check_s3_folder_has_objects = MagicMock(return_value=key_exists)
     m.create_prefix_folder = MagicMock(return_value=True)
     m.create_initial_version_record = MagicMock(return_value="v0")
-    m.create_sns_topic_for_asset = MagicMock(return_value="arn:sns")
     m.save_asset_details = MagicMock()
     m.update_asset_count = MagicMock()
     m.write_asset_history_record = MagicMock()
@@ -264,7 +263,6 @@ def _assert_nothing_persisted(m):
     m.save_asset_details.assert_not_called()
     m.create_prefix_folder.assert_not_called()
     m.create_initial_version_record.assert_not_called()
-    m.create_sns_topic_for_asset.assert_not_called()
 
 
 @pytest.mark.unit

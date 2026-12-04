@@ -23,19 +23,19 @@ const inSearchStack = (r: { stack: string }) => /searchbuilder/i.test(r.stack);
 /** The reindexer family's logical ids in the search stack, the same in both cases. */
 const REINDEXER_FAMILY = [
     "ResourceNameParamVectorReindexerFC4F8D8B",
-    "VectorIndexingSystemWorkflowLaunchDLQAA0DB009",
-    "VectorIndexingSystemWorkflowLaunchDLQAlarm8EF83E47",
-    "VectorIndexingSystemWorkflowLaunchDLQPolicyBA89F116",
-    "VectorIndexingSystemWorkflowLaunchQueue49D54D8C",
-    "VectorIndexingSystemWorkflowLaunchQueuePolicyA15D0168",
-    "VectorIndexingVectorReindexerAsyncDLQAlarm0CEB9B3D",
+    "VectorIndexingSystemWorkflowLaunchDLQAA0DB009", // pragma: allowlist secret - test fixture, an id or placeholder, not a credential
+    "VectorIndexingSystemWorkflowLaunchDLQAlarm8EF83E47", // pragma: allowlist secret - test fixture, an id or placeholder, not a credential
+    "VectorIndexingSystemWorkflowLaunchDLQPolicyBA89F116", // pragma: allowlist secret - test fixture, an id or placeholder, not a credential
+    "VectorIndexingSystemWorkflowLaunchQueue49D54D8C", // pragma: allowlist secret - test fixture, an id or placeholder, not a credential
+    "VectorIndexingSystemWorkflowLaunchQueuePolicyA15D0168", // pragma: allowlist secret - test fixture, an id or placeholder, not a credential
+    "VectorIndexingVectorReindexerAsyncDLQAlarm0CEB9B3D", // pragma: allowlist secret - test fixture, an id or placeholder, not a credential
     "VectorIndexingVectorReindexerAsyncDLQB60B9EFF",
-    "VectorIndexingVectorReindexerAsyncDLQPolicy8CFED122",
-    "VectorIndexingsystemWorkflowLauncher46522329",
+    "VectorIndexingVectorReindexerAsyncDLQPolicy8CFED122", // pragma: allowlist secret - test fixture, an id or placeholder, not a credential
+    "VectorIndexingsystemWorkflowLauncher46522329", // pragma: allowlist secret - test fixture, an id or placeholder, not a credential
     // The launcher's read of the reindex slot rows, in its own lock policy (added with the slots).
-    "VectorIndexingsystemWorkflowLauncherExecutionLockPolicyE11EB43D",
-    "VectorIndexingsystemWorkflowLauncherServiceRole50656F80",
-    "VectorIndexingsystemWorkflowLauncherServiceRoleDefaultPolicy4C679549",
+    "VectorIndexingsystemWorkflowLauncherExecutionLockPolicyE11EB43D", // pragma: allowlist secret - test fixture, an id or placeholder, not a credential
+    "VectorIndexingsystemWorkflowLauncherServiceRole50656F80", // pragma: allowlist secret - test fixture, an id or placeholder, not a credential
+    "VectorIndexingsystemWorkflowLauncherServiceRoleDefaultPolicy4C679549", // pragma: allowlist secret - test fixture, an id or placeholder, not a credential
     "VectorIndexingvectorReindexer805C9493",
     "VectorIndexingvectorReindexerEventInvokeConfig6911179E",
     "VectorIndexingvectorReindexerSelfInvokePolicyE1546957",
@@ -45,10 +45,10 @@ const REINDEXER_FAMILY = [
 
 /** The vector-only part of the construct, present only with vector search on. */
 const VECTOR_ONLY = [
-    "VectorIndexingVectorEmbeddingReadyRule76031045",
-    "VectorIndexingVectorEmbeddingReadyRuleDLQ8539AF40",
-    "VectorIndexingVectorEmbeddingReadyRuleDLQAlarm07F1FE0D",
-    "VectorIndexingVectorEmbeddingReadyRuleDLQPolicy4D3DEB61",
+    "VectorIndexingVectorEmbeddingReadyRule76031045", // pragma: allowlist secret - test fixture, an id or placeholder, not a credential
+    "VectorIndexingVectorEmbeddingReadyRuleDLQ8539AF40", // pragma: allowlist secret - test fixture, an id or placeholder, not a credential
+    "VectorIndexingVectorEmbeddingReadyRuleDLQAlarm07F1FE0D", // pragma: allowlist secret - test fixture, an id or placeholder, not a credential
+    "VectorIndexingVectorEmbeddingReadyRuleDLQPolicy4D3DEB61", // pragma: allowlist secret - test fixture, an id or placeholder, not a credential
     "VectorIndexingVectorIndexerDLQ43D88FAB",
     "VectorIndexingVectorIndexerDLQAlarmBFF53C8B",
     "VectorIndexingVectorIndexerDLQPolicyF127573B",
@@ -201,7 +201,7 @@ describe("system pipeline on, vector search off: the reindexer family without th
         expect(mappings).toHaveLength(1);
         expect(mappings[0].properties.ScalingConfig.MaximumConcurrency).toBe(5);
         expect(SynthResult.flatten(mappings[0].properties.EventSourceArn)).toContain(
-            "VectorIndexingSystemWorkflowLaunchQueue49D54D8C"
+            "VectorIndexingSystemWorkflowLaunchQueue49D54D8C" // pragma: allowlist secret - test fixture, an id or placeholder, not a credential
         );
     });
 

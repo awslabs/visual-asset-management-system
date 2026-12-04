@@ -22,7 +22,7 @@ import {
 } from "../../config/config";
 import { synthTemplate, SynthResult, TemplateName } from "../support/templateSynth";
 
-const SECRET_ARN = "arn:aws:secretsmanager:us-east-1:123456789012:secret:team/hf-token-AbC123";
+const SECRET_ARN = "arn:aws:secretsmanager:us-east-1:123456789012:secret:team/hf-token-AbC123"; // pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 const SECRET_ARN_BY_TEMPLATE: Record<TemplateName, string> = {
     commercial: SECRET_ARN,
     govcloud:

@@ -39,6 +39,7 @@ import {
     kmsKeyPolicyStatementGenerator,
     suppressCdkNagEcrAuthTokenWildcard,
     addRoleDefaultPolicySuppressionsByPath,
+    addIamNagSuppressions,
 } from "../../../../../../helper/security";
 import { VamsSchemaRegistration } from "../../../../constructs/vamsSchemaRegistration-construct";
 import {
@@ -110,7 +111,7 @@ export class CosmosReasonConstruct extends Construct {
          * CloudFormation template.
          */
         const hfToken = requireHuggingFaceTokenSecret(this, "useNvidiaCosmos", {
-            secretId: "CosmosReasonHfTokenSecret",
+            secretId: "CosmosReasonHfTokenSecret", // pragma: allowlist secret - constant, a CDK construct id, not a secret
             populateId: "CosmosReasonHfTokenSecretPopulate",
             description: "HuggingFace API token for downloading NVIDIA Cosmos Reason models",
             literalToken: cosmosConfig.huggingFaceToken,
@@ -857,110 +858,73 @@ chown -R 10000:10000 /mnt/efs/cosmos-models
         const nagReason =
             "Intended Solution. The Cosmos Reason pipeline lambda functions need appropriate access to S3 for reading asset files and model data.";
 
-        NagSuppressions.addResourceSuppressions(
-            this,
-            [
-                {
-                    id: "AwsSolutions-IAM5",
-                    reason: nagReason,
-                    appliesTo: [
-                        {
-                            regex: "/^Resource::.*openPipeline/ServiceRole/.*/g",
-                        },
-                    ],
-                },
-            ],
-            true
-        );
+        addIamNagSuppressions(this, [
+            {
+                id: "AwsSolutions-IAM5",
+                reason: nagReason,
+                appliesTo: [
+                    {
+                        regex: "/^Resource::.*openPipeline/ServiceRole/.*/g",
+                    },
+                ],
+            },
+            {
+                id: "AwsSolutions-IAM5",
+                reason: nagReason,
+                appliesTo: [
+                    {
+                        regex: "/^Resource::.*CosmosReason.*StateMachine/Role/.*/g",
+                    },
+                ],
+            },
+            {
+                id: "AwsSolutions-IAM5",
+                reason: nagReason,
+                appliesTo: [
+                    {
+                        regex: "/^Resource::.*pipelineEnd/ServiceRole/.*/g",
+                    },
+                ],
+            },
+            {
+                id: "AwsSolutions-IAM5",
+                reason: nagReason,
+                appliesTo: [
+                    {
+                        regex: "/^Resource::.*vamsExecuteCosmos.*Pipeline/ServiceRole/.*/g",
+                    },
+                ],
+            },
+        ]);
 
-        NagSuppressions.addResourceSuppressions(
-            this,
-            [
-                {
-                    id: "AwsSolutions-IAM5",
-                    reason: nagReason,
-                    appliesTo: [
-                        {
-                            regex: "/^Resource::.*CosmosReason.*StateMachine/Role/.*/g",
-                        },
-                    ],
-                },
-            ],
-            true
-        );
+        addIamNagSuppressions(containerExecutionRole, [
+            {
+                id: "AwsSolutions-IAM4",
+                reason: NAG_REASON_ECS_TASK_EXECUTION_MANAGED,
+            },
+            {
+                id: "AwsSolutions-IAM5",
+                reason: "ECS Containers require access to objects in asset buckets and model cache bucket for Cosmos Reason inference",
+            },
+        ]);
 
-        NagSuppressions.addResourceSuppressions(
-            this,
-            [
-                {
-                    id: "AwsSolutions-IAM5",
-                    reason: nagReason,
-                    appliesTo: [
-                        {
-                            regex: "/^Resource::.*pipelineEnd/ServiceRole/.*/g",
-                        },
-                    ],
-                },
-            ],
-            true
-        );
+        addIamNagSuppressions(containerJobRole, [
+            {
+                id: "AwsSolutions-IAM4",
+                reason: NAG_REASON_ECS_TASK_EXECUTION_MANAGED,
+            },
+            {
+                id: "AwsSolutions-IAM5",
+                reason: "ECS Containers require access to objects in asset buckets, model cache, and EFS for Cosmos Reason model weights",
+            },
+        ]);
 
-        NagSuppressions.addResourceSuppressions(
-            this,
-            [
-                {
-                    id: "AwsSolutions-IAM5",
-                    reason: nagReason,
-                    appliesTo: [
-                        {
-                            regex: "/^Resource::.*vamsExecuteCosmos.*Pipeline/ServiceRole/.*/g",
-                        },
-                    ],
-                },
-            ],
-            true
-        );
-
-        NagSuppressions.addResourceSuppressions(
-            containerExecutionRole,
-            [
-                {
-                    id: "AwsSolutions-IAM4",
-                    reason: NAG_REASON_ECS_TASK_EXECUTION_MANAGED,
-                },
-                {
-                    id: "AwsSolutions-IAM5",
-                    reason: "ECS Containers require access to objects in asset buckets and model cache bucket for Cosmos Reason inference",
-                },
-            ],
-            true
-        );
-
-        NagSuppressions.addResourceSuppressions(
-            containerJobRole,
-            [
-                {
-                    id: "AwsSolutions-IAM4",
-                    reason: NAG_REASON_ECS_TASK_EXECUTION_MANAGED,
-                },
-                {
-                    id: "AwsSolutions-IAM5",
-                    reason: "ECS Containers require access to objects in asset buckets, model cache, and EFS for Cosmos Reason model weights",
-                },
-            ],
-            true
-        );
-
-        NagSuppressions.addResourceSuppressions(
-            instanceRole,
-            [
-                {
-                    id: "AwsSolutions-IAM4",
-                    reason: "The ECS Instance Role for EC2 Batch Compute Environment requires AmazonEC2ContainerServiceforEC2Role managed policy",
-                },
-            ],
-            true
-        );
+        addIamNagSuppressions(instanceRole, [
+            {
+                id: "AwsSolutions-IAM4",
+                reason: "The ECS Instance Role for EC2 Batch Compute Environment requires AmazonEC2ContainerServiceforEC2Role managed policy",
+            },
+        ]);
 
         // State machine role suppressions for each enabled model
         const modelKeys = [];

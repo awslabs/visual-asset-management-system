@@ -46,7 +46,7 @@ ASSET_RECIPE = {
 }
 
 # The deployment values a document reaches as ``${DEPLOY_<key>}``.
-DEPLOYMENT = {"sessionSecretPrefix": "team-a/edh-session/"}
+DEPLOYMENT = {"sessionSecretPrefix": "team-a/edh-session/"}  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
 DEPLOY_RECIPE = {
     **RECIPE,
@@ -291,8 +291,8 @@ class TestContextFromEnv:
         assert unset.deployment_parameters == {"sessionSecretPrefix": ""}
         monkeypatch.setenv("EDH_SESSION_SECRET_PREFIX", "team-a/edh-session/")
         assert ib_mod.context_from_env(ib=MagicMock(), ec2=MagicMock()).deployment_parameters == (
-            {"sessionSecretPrefix": "team-a/edh-session/"})
-        assert ib_mod.deployment_parameters_from_env() == {"sessionSecretPrefix": "team-a/edh-session/"}
+            {"sessionSecretPrefix": "team-a/edh-session/"})  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
+        assert ib_mod.deployment_parameters_from_env() == {"sessionSecretPrefix": "team-a/edh-session/"}  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
     def test_the_lookup_clients_time_out_quickly_and_try_twice(self, monkeypatch):
         # A recipe save looks the architecture up within the API's deadline, or skips it.
@@ -592,11 +592,11 @@ class TestMaterialize:
 
     def test_a_recipe_naming_no_deployment_placeholder_hashes_as_before_whatever_the_values(self):
         # Literal digests: these hashes version the Image Builder objects a recipe has already built.
-        for deployment in [{}, DEPLOYMENT, {"sessionSecretPrefix": "team-b/edh-session/"}]:
+        for deployment in [{}, DEPLOYMENT, {"sessionSecretPrefix": "team-b/edh-session/"}]:  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
             c = ctx(artefacts_bucket="vams-artefacts", deployment_parameters=deployment)
             assert ib_mod.materialization_hash(RECIPE, c) == "ab" * 32
             assert ib_mod.materialization_hash(ASSET_RECIPE, c) == (
-                "c983ead1b4411e022860e162472c8d16182a0abc0567cda6bd8057e8c01e2d09")
+                "c983ead1b4411e022860e162472c8d16182a0abc0567cda6bd8057e8c01e2d09")  # pragma: allowlist secret - test fixture, a hash or id, not a secret
 
     def test_a_recipe_without_assets_keeps_its_version_whatever_the_bucket(self):
         c_a = ctx(artefacts_bucket="bucket-a")

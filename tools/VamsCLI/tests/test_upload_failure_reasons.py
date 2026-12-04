@@ -232,7 +232,7 @@ class TestAReasonIsSafeToPrint:
         logged = " ".join(str(c.args[0]) for c in log_debug.call_args_list)
         for secret in (FAKE_SESSION_TOKEN, "0123abcd", "CanonicalRequest", "50 55 54", "h0st"):
             assert secret not in logged, logged
-        assert "HTTP 403 (SignatureDoesNotMatch)" in logged and "ABC123DEF456" in logged
+        assert "HTTP 403 (SignatureDoesNotMatch)" in logged and "ABC123DEF456" in logged  # pragma: allowlist secret - test fixture, a hash or id, not a secret
 
     def test_a_percent_encoded_presigned_secret_is_masked(self):
         api_client = MagicMock()

@@ -69,7 +69,7 @@ Each job's actions are icon buttons in its **Actions** column, named for screen 
 
 ## Retention
 
-A zip download is available for 7 days after the job was created; the **Expires** column shows when. After that it is removed from the list and its archive can no longer be downloaded. The archive file itself is deleted automatically by an Amazon S3 lifecycle rule, usually within a day or two after the job expires. An archive of an asset that is later archived or permanently deleted can no longer be downloaded either, and is deleted the same way. Download the archive before it expires, or create a new zip download.
+A zip download is available for 7 days after the job was created; the **Expires** column shows when. After that it is removed from the list and its archive can no longer be downloaded. The archive file itself is deleted automatically by an Amazon S3 lifecycle rule, usually within a day or two after the job expires. An archive of an asset that is later archived can no longer be downloaded either, and is deleted the same way. When an asset is permanently deleted, every user's zip downloads of it are deleted with it, including one that is still being built. The Zip Archive run of such a job ends **Failed** on the **Executions** page (with **Show system runs**); this failure is expected and needs no action. Download the archive before it expires, or create a new zip download.
 
 ## Limits
 

@@ -217,10 +217,10 @@ export const EXECUTION_ROUTE_SET_DYNAMO_CALLS: Record<
     [EXECUTION_SERVICE_ROUTE_SET_SERVICE]: {
         ...EXECUTION_AUTHORIZATION_READS,
         workflowExecutionsStorageTableV2: ["Query", "UpdateItem"],
-        "workflowExecutionsStorageTableV2/index/WorkflowExecutionsByWorkflowGSI": ["Query"],
-        "workflowExecutionsStorageTableV2/index/WorkflowExecutionsByGroupGSI": ["Query"],
-        "workflowExecutionsStorageTableV2/index/WorkflowExecutionsByDateGSI": ["Query"],
-        "workflowExecutionInputsStorageTable/index/WorkflowExecInputsByAssetGSI": ["Query"],
+        "workflowExecutionsStorageTableV2/index/WorkflowExecutionsByWorkflowGSI": ["Query"], // pragma: allowlist secret - constant, a table and index name, not a secret
+        "workflowExecutionsStorageTableV2/index/WorkflowExecutionsByGroupGSI": ["Query"], // pragma: allowlist secret - constant, a table and index name, not a secret
+        "workflowExecutionsStorageTableV2/index/WorkflowExecutionsByDateGSI": ["Query"], // pragma: allowlist secret - constant, a table and index name, not a secret
+        "workflowExecutionInputsStorageTable/index/WorkflowExecInputsByAssetGSI": ["Query"], // pragma: allowlist secret - constant, a table and index name, not a secret
         // pragma: allowlist nextline secret
         "workflowExecutionConfigurationStorageTable/index/WorkflowExecConfigByOutputAssetGSI": [
             "Query",

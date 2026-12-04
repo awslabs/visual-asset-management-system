@@ -107,7 +107,7 @@ def _validated_bearer_token(token: Any) -> str:
 
 
 # The prefix of a VAMS API key; the API's authorizer tells an API key from a JWT by it.
-_API_KEY_PREFIX = 'vams_'
+_API_KEY_PREFIX = 'vams_'  # pragma: allowlist secret - constant, the API key prefix, not a key
 
 
 def _login_profile_email(response: Any) -> Optional[str]:

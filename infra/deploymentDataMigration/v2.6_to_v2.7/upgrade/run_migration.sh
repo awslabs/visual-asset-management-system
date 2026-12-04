@@ -35,7 +35,7 @@ while [ $# -gt 0 ]; do
             EXTRA_ARGS+=("$1")
             shift
             ;;
-        --resume|--clear-vectors|--async|--generate-metadata-for-existing-files)
+        --resume|--clear-vectors|--async|--generate-metadata-for-existing-files|--report-orphan-folders)
             EXTRA_ARGS+=("$1")
             shift
             ;;
@@ -45,7 +45,7 @@ while [ $# -gt 0 ]; do
             ;;
         --*)
             echo "Error: unknown flag '$1'. Supported: --execute --resume --clear-vectors --async"
-            echo "       --generate-metadata-for-existing-files"
+            echo "       --generate-metadata-for-existing-files --report-orphan-folders"
             echo "       --steps --limit --profile --region --log-level --confirm-account"
             exit 1
             ;;
