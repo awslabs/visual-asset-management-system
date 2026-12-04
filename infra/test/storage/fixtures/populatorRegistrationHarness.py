@@ -150,12 +150,15 @@ class FakeS3:
     ListObjectVersions raises for it. `calls` records every ListObjectVersions call, shared by every
     client the harness hands out."""
 
-    def __init__(self, listing=None, list_errors=None, calls=None):
+    def __init__(self, listing=None, list_errors=None, calls=None, versioning_error=None):
+        self.versioning_error = versioning_error
         self.listing = listing or {}
         self.list_errors = list_errors or {}
         self.calls = calls if calls is not None else []
 
     def get_bucket_versioning(self, Bucket):
+        if self.versioning_error:
+            raise ClientError({"Error": {"Code": self.versioning_error}}, "GetBucketVersioning")
         return {"Status": "Enabled"}
 
     def get_bucket_accelerate_configuration(self, Bucket):
@@ -200,8 +203,8 @@ def run_case(source, stored, buckets, request_type="Update", referenced=(), asse
              page_size=100, with_asset_table=True, timestamp=None, old_timestamp=None,
              stack_status="UPDATE_IN_PROGRESS", parent_status="UPDATE_IN_PROGRESS", stack_error=None,
              nested=True, with_stack_id=True, listing=None, list_errors=None,
-             deployment_account="111111111111"):
-    """`timestamp` / `old_timestamp`: the synth timestamps of ResourceProperties and OldResourceProperties.
+             deployment_account="111111111111", versioning_error=None):
+    """`versioning_error`: the error code GetBucketVersioning raises. `timestamp` / `old_timestamp`: the synth timestamps of ResourceProperties and OldResourceProperties.
     `stack_status` / `parent_status`: what DescribeStacks answers for the stack holding the resource and
     for its parent; `stack_error`: the error code every DescribeStacks call raises instead. `listing` and
     `list_errors`: what ListObjectVersions answers per bucket (FakeS3)."""
@@ -215,7 +218,7 @@ def run_case(source, stored, buckets, request_type="Update", referenced=(), asse
         if service == "cloudformation":
             client_configs.append({"service": service, "config": config.options if config else None})
             return cloudformation
-        return FakeS3(listing, list_errors, list_calls)
+        return FakeS3(listing, list_errors, list_calls, versioning_error)
 
     class FakeResource:
         def Table(self, name):
@@ -462,6 +465,13 @@ def main():
             [bucket("b", "a/", default=True)],
             request_type="Delete",
         ),
+        # #1927: an unreadable versioning setting never blocks a Delete, and a Delete reads and writes nothing.
+        "deleteVersioningDenied": run_case(
+            source, [row("id-a", "b", "a/", isDefault=True)], [bucket("b", "a/", default=True)],
+            request_type="Delete", versioning_error="AccessDenied"),
+        "updateVersioningDenied": run_case(
+            source, [row("id-a", "b", "a/", isDefault=True)], [bucket("b", "a/", default=True)],
+            request_type="Update", versioning_error="AccessDenied"),
         "emptyListRetiresNothing": run_case(source, [row("id-x", "c", "x/")], []),
         # Two rows for one registration (an earlier release minted id-b after the spelling change).
         "duplicatesOneReferenced": run_case(

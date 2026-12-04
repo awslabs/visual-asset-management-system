@@ -17,7 +17,7 @@ import { MaterialLibraryItem } from "./ThreeJSMaterialLibrary";
 import Alert from "@cloudscape-design/components/alert";
 import { isCadSupportError } from "./utils/fileLoaders";
 import { isOcctNoGeometryError } from "./utils/occtLoader";
-import { AssetDependencyResolver, isAbortError } from "./utils/assetDependencyResolver";
+import { AssetDependencyResolver } from "./utils/assetDependencyResolver";
 import { loadWithDependencies, USD_NO_GEOMETRY_MESSAGE } from "./utils/dependencyLoading";
 import { applySceneEnvironment, applySceneLighting, SceneEnvironment } from "./utils/sceneLighting";
 import { ApiRefusalError, isApiRefusalError } from "../../core/streamFailure";
@@ -314,8 +314,6 @@ const ThreeJSViewerComponent: React.FC<ViewerPluginProps> = ({
         // signal. An abort from this controller is the run's own cancellation, not a failure: it is
         // not logged or listed, and the rest of the load stops (#1643).
         const runAbort = new AbortController();
-        const cancelledByCleanup = (error: unknown) =>
-            runAbort.signal.aborted && isAbortError(error);
         // The renderer is created before any file loads, while viewerInstanceRef is set only once
         // the scene is ready, so this run's renderer is held here: cleanup releases it after a
         // load that failed or was cancelled too.
@@ -501,9 +499,14 @@ const ThreeJSViewerComponent: React.FC<ViewerPluginProps> = ({
 
                         console.log(`Successfully loaded ${fileName}`);
                     } catch (fileError: any) {
-                        // This run's cleanup aborted the download: a cancellation, so nothing is
-                        // logged or listed and the rest of this load stops.
-                        if (cancelledByCleanup(fileError)) return;
+                        // This run's cleanup stopped the load: a cancellation, so nothing is logged or
+                        // listed and the rest of this load stops. Cleanup sets `cancelled` before it
+                        // aborts the download, so the one flag covers both ways a stopped load fails: the
+                        // download's AbortError, and a parse that was still running and refuses with
+                        // "ThreeJS bundle not loaded" once cleanup has deleted window.THREEBundle (#1643,
+                        // #2233). A run that was not cancelled still reports every error, an AbortError
+                        // from a stopped download included.
+                        if (cancelled) return;
                         // Console logging only: a % specifier in the interpolated value can at most
                         // garble this one log line; nothing is executed, stored or returned from
                         // it.

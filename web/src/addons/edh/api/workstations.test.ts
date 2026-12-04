@@ -260,7 +260,7 @@ describe("workstations service", () => {
             username: "vabcdefghij23456",
             osFamily: "windows",
             credential: "desktopPassword",
-            password: "winpw-" + "x".repeat(12),
+            password: "winpw-" + "x".repeat(12), // pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         };
 
         it("reads addon/edh/workstations/{sessionId}/os-sign-in", async () => {

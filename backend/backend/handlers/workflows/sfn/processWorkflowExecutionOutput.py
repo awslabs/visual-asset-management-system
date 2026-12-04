@@ -43,7 +43,8 @@ from handlers.auth import request_to_claims
 from customLogging.logger import safeLogger
 from common.eventLogSummary import event_log_summary
 from customLogging.auditLogging import audited_handler, log_action
-from models.common import success, validation_error, VAMSGeneralErrorResponse
+from models.common import success, validation_error, VAMSGeneralErrorResponse, BucketNotConnectedError
+from common.bucketRegistrations import require_connected
 from common.s3 import validateUnallowedFileExtensionAndContentType, list_all_objects, region_routing_s3_client, region_routing_s3_resource, bucket_region_fields
 from models.assetsV3 import AssetUploadTableModel, MAX_FILES_PER_UPLOAD_REQUEST
 from common.workflows import executionRecords as er
@@ -376,6 +377,8 @@ def get_default_bucket_details(bucketId):
         )
         # Use the first item from the query results
         bucket = bucket_response.get("Items", [{}])[0] if bucket_response.get("Items") else {}
+        # A run that started before its asset's registration was disconnected fails here with the clear message
+        require_connected(bucket)
         bucket_id = bucket.get('bucketId')
         bucket_name = bucket.get('bucketName')
         base_assets_prefix = bucket.get('baseAssetsPrefix')
@@ -393,6 +396,8 @@ def get_default_bucket_details(bucketId):
             **layout_fields(bucket),
             **bucket_region_fields(bucket)
         }
+    except BucketNotConnectedError:
+        raise
     except Exception as e:
         logger.exception(f"Error getting bucket details: {e}")
         raise Exception(f"Error getting bucket details.")

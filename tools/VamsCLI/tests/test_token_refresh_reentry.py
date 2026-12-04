@@ -42,7 +42,7 @@ def _client_with_saved_credentials(monkeypatch):
     profile_manager.is_token_expired.return_value = False
     # No refresh token, so the refresh falls back to the saved credentials.
     profile_manager.load_auth_profile.return_value = {"access_token": "token-before"}
-    profile_manager.load_credentials.return_value = {"username": "alice", "password": "secret"}
+    profile_manager.load_credentials.return_value = {"username": "alice", "password": "secret"}  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
     profile_manager.load_config.return_value = {
         "amplify_config": {
             "region": "us-east-1",

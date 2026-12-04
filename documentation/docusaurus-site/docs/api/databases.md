@@ -97,7 +97,7 @@ Returns a single database object in the same format as the items in the list res
 
 ## Bucket configurations
 
-A database is created against a **bucket configuration** — a registered pairing of an Amazon S3 bucket and a base prefix. Bucket configurations are registered at deployment time from the `app.assetBuckets` deployment configuration, covering both the bucket the deployment creates and any external buckets it is given, and cannot be created, changed, or removed through the API. This endpoint lists them so you can obtain the `defaultBucketId` a database requires. A registration whose entry was removed from `app.assetBuckets` is kept as retired and is not listed, and neither is a bucket registered at run time that is pending or disabled. Only the configurations your role may read through a `bucket` permission constraint are listed.
+A database is created against a **bucket configuration** — a registered pairing of an Amazon S3 bucket and a base prefix. Bucket configurations are registered at deployment time from the `app.assetBuckets` deployment configuration, covering both the bucket the deployment creates and any external buckets it is given, and cannot be created, changed, or removed through the API. This endpoint lists them so you can obtain the `defaultBucketId` a database requires. A registration whose entry was removed from `app.assetBuckets` is kept and reported as `disconnected`; it is not listed unless you pass `showDisconnected=true`, and neither is a bucket registered at run time that is pending or disabled. Only the configurations your role may read through a `bucket` permission constraint are listed.
 
 ### List bucket configurations
 
@@ -107,11 +107,12 @@ GET /buckets
 
 #### Query parameters
 
-| Parameter       | Type   | Required | Default | Description                                             |
-| --------------- | ------ | -------- | ------- | ------------------------------------------------------- |
-| `maxItems`      | number | No       | `3000`  | Maximum number of items to return (up to `30000`)       |
-| `pageSize`      | number | No       | `3000`  | Number of items per page (up to `10000`)                |
-| `startingToken` | string | No       | `null`  | Pagination token from a previous response's `NextToken` |
+| Parameter          | Type    | Required | Default | Description                                                                                                                                                    |
+| ------------------ | ------- | -------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `maxItems`         | number  | No       | `3000`  | Maximum number of items to return (up to `30000`)                                                                                                              |
+| `pageSize`         | number  | No       | `3000`  | Number of items per page (up to `10000`)                                                                                                                       |
+| `startingToken`    | string  | No       | `null`  | Pagination token from a previous response's `NextToken`                                                                                                        |
+| `showDisconnected` | boolean | No       | `false` | Also list the configurations that left the deployment's configuration, with `status` `disconnected`. Each row is still listed only when your role may read it. |
 
 #### Response
 

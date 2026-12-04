@@ -197,10 +197,11 @@ const PreviewThumbnailCellInner: React.FC<PreviewThumbnailCellProps> = ({
 
                 // Cache miss - download the preview image
                 //console.log(`[Cache MISS] Preview image for ${assetId}`);
+                // Only a file is named; an asset preview is the one the asset stores
                 const response = await downloadAsset({
                     databaseId,
                     assetId,
-                    key: assetPreviewKey,
+                    ...(downloadType === "assetFile" ? { key: assetPreviewKey } : {}),
                     versionId: "",
                     downloadType: downloadType,
                 });
