@@ -301,6 +301,8 @@ Archiving a file moves it to lower-cost storage while retaining it in the file l
 2. Select the **Archive** action.
 3. Confirm the operation. The file is marked as archived and may not be downloadable until unarchived.
 
+Archiving several selected files works the same way as deleting them: every file is attempted, and the dialog names each one the API refused. See [Permanently Deleting Files](#permanently-deleting-files).
+
 To unarchive:
 
 1. Enable the **Show archived files** toggle at the bottom of the File Manager file tree to display archived files.
@@ -312,7 +314,7 @@ To unarchive:
 
 ### Permanently Deleting Files
 
-When you select several items, every item is attempted. If the API refuses some, the dialog stays open and lists each refused item with the API's message and how many were done; closing it refreshes the list.
+When you archive or delete several selected files, every file is attempted, even after one is refused. If the API refuses some, the dialog stays open and lists each refused item with the API's message and how many were done; closing it refreshes the list.
 
 :::warning
 Permanent deletion is irreversible. The file and all its versions are removed from Amazon S3.
