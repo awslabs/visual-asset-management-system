@@ -52,7 +52,9 @@ export const getAmplifyConfig = async () => {
             console.error("getAmplifyConfig: HTTP error", response.status, response.statusText);
             return {
                 _configError: true,
-                _errorMessage: `Unable to reach the API configuration endpoint. The server returned HTTP ${response.status} (${response.statusText}).`,
+                _errorMessage: `Unable to reach the API configuration endpoint. The server returned HTTP ${
+                    response.status
+                }${response.statusText ? ` (${response.statusText})` : ""}.`,
                 _attemptedUrl: amplifyConfigUrl.href,
             };
         }
