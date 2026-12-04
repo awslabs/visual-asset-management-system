@@ -765,6 +765,8 @@ by variable substitution because that is what gets stored — and deliberately n
 `ConstraintResponseModel` uses the rule-free `ConstraintCriteriaResponseModel` so a constraint stored
 by an earlier release keeps reading back as stored.
 
+The importer also refuses the whole request with a 400 (`TemplateRoleNotFound`, message names the `ROLE_NAME` the caller sent and no other role) when that role is not in the roles table, before any constraint is written. `lookup_role_exists()` is three-state: a lookup that cannot complete raises `RoleLookupError`, which the handler returns as a 500; it is never read as present or absent. Authorization runs first, unchanged.
+
 The policy builder writes each criterion value into its line's `obj_rule` as source escapes, one
 `\xNN` / `\uNNNN` / `\UNNNNNNNN` per character (`CasbinEnforcerService._escape_rule_value`), never as
 plain text: Casbin's policy reader splits lines on commas outside brackets, and pycasbin rewrites `p.` /
