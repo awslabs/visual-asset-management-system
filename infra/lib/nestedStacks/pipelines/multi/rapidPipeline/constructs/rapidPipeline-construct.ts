@@ -42,6 +42,7 @@ import {
 } from "../../../constructs/pipelineJobTags";
 
 import { LogGroup, RetentionDays } from "aws-cdk-lib/aws-logs"; // remove once ECS cluster is moved to VAMS vpc
+import { stateMachineLogs } from "../../../../../helper/stateMachineLogging";
 
 export interface RapidPipelineConstructProps extends cdk.StackProps {
     config: Config.Config;
@@ -636,11 +637,7 @@ export class RapidPipelineConstruct extends NestedStack {
                 // The middle link of the timeout chain in config.ts: the Fargate task bound and the
                 // two Lambda steps fit inside it, and the registered pipeline's taskTimeout outlasts it.
                 timeout: Duration.seconds(Config.RAPID_PIPELINE_ECS_STATE_MACHINE_TIMEOUT_SECONDS),
-                logs: {
-                    destination: stateMachineLogGroup,
-                    includeExecutionData: true,
-                    level: sfn.LogLevel.ALL,
-                },
+                logs: stateMachineLogs(stateMachineLogGroup),
                 tracingEnabled: true,
             }
         );

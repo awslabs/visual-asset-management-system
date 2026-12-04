@@ -2902,6 +2902,28 @@ const CORE_RULES: Rule[] = [
             "app.useAlb.domainHost names the ALB web app bucket and its '-webappaccesslogs' access-logs bucket, so it must be 3 to 46 characters of lowercase letters, digits, dots and hyphens, beginning and ending with a letter or digit.",
     },
 
+    {
+        id: "alb-certificate-arn",
+        severity: "error",
+        fieldPaths: ["app.useAlb.certificateArn"],
+        appliesWhen: (c) => {
+            const arn = g(c, "app.useAlb.certificateArn");
+            if (!g(c, "app.useAlb.enabled") || isUnset(arn)) return false;
+            const match = /^arn:(aws[a-z-]*):acm:([a-z0-9-]+):\d{12}:certificate\/[a-f0-9-]+$/.exec(
+                String(arn)
+            );
+            if (!match) return true;
+            const partition = g(c, "env.partition");
+            const region = g(c, "env.region");
+            return (
+                (!isUnset(partition) && match[1] !== partition) ||
+                (!isUnset(region) && match[2] !== region)
+            );
+        },
+        message:
+            "app.useAlb.certificateArn must be the ARN of an ACM certificate in the deployment's partition and Region. Replace any <...> placeholder from the configuration template with real values.",
+    },
+
     // ----- Stack name (config.ts: "app.baseStackName is required") -----
     // The builder has no CDK context or STACK_NAME environment to fall back to, so the field itself
     // must carry the value.

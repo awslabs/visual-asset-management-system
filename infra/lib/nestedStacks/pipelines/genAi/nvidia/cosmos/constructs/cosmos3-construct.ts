@@ -51,6 +51,7 @@ import {
 import { requireHuggingFaceTokenSecret } from "../../customResources/huggingFaceTokenSecret";
 import { NVIDIA_BATCH_ATTEMPT_DURATION, NVIDIA_HF_CACHE_STALE_ENV } from "../../hfCacheStale";
 import { DockerImageAsset, Platform } from "aws-cdk-lib/aws-ecr-assets";
+import { stateMachineLogs } from "../../../../../../helper/stateMachineLogging";
 
 export interface Cosmos3ConstructProps extends cdk.StackProps {
     config: Config.Config;
@@ -880,11 +881,7 @@ chown -R 10000:10000 /mnt/efs/cosmos-models
                     // task fail on its own terms and reach the callback. Matches the four sibling GPU
                     // pipelines, which all use 9 hours against the same 8-hour attempt.
                     timeout: Duration.hours(9),
-                    logs: {
-                        destination: stateMachineLogGroup,
-                        includeExecutionData: true,
-                        level: sfn.LogLevel.ALL,
-                    },
+                    logs: stateMachineLogs(stateMachineLogGroup),
                     tracingEnabled: true,
                 }
             );

@@ -185,3 +185,102 @@ class TestCreateNewDatabase:
         m.dynamodb.Table.return_value.get_item.return_value = {}
         with pytest.raises(m.RecordRedrive):
             m.get_or_create_database_for_bucket(BUCKET_UUID, "bucket", "")
+
+
+def _fallback_create_race(m, monkeypatch, restored, rows):
+    """An `{assetId}` registration with no database assigned, whose fallback database create answers "Database
+    already exists" (#2211). `rows` maps a database table key to the row the reads after the first look find;
+    the look before the create finds nothing. Returns (database create mock, fallback database id)."""
+    create_database = MagicMock(side_effect=_general_error(m, "Database already exists"))
+    _real_database_create(m, monkeypatch, restored, create_database)
+    m.lookup_databases = MagicMock(return_value=[])
+    m.lookup_archived_database = MagicMock(return_value=None)
+    monkeypatch.setattr(m, "default_sync_database_id", MagicMock(return_value="fallback"))
+    reads = []
+
+    def get_item(Key, **kwargs):
+        reads.append(Key["databaseId"])
+        if len(reads) == 1:
+            return {}
+        row = rows.get(Key["databaseId"])
+        return {"Item": row} if row else {}
+
+    m.dynamodb = MagicMock()
+    m.dynamodb.Table.return_value.get_item.side_effect = get_item
+    return create_database
+
+
+@pytest.mark.unit
+class TestAFallbackDatabaseAConcurrentWorkerCreated:
+    """#2211: on the `{assetId}` path, a fallback database create that finds the database already there (another
+    sync worker created it a moment earlier) reads the database again and uses it, instead of dropping the
+    record with "Could not get or create database"."""
+
+    def test_is_read_again_and_used(self, monkeypatch, _restore_module_attrs):  # noqa: F811
+        m = _load()
+        rows = {}
+        create_database = _fallback_create_race(m, monkeypatch, _restore_module_attrs, rows)
+
+        def created_by_the_other_worker(request_model):
+            rows[request_model.databaseId] = {"databaseId": request_model.databaseId,
+                                              "defaultBucketId": BUCKET_UUID}
+            raise _general_error(m, "Database already exists")
+
+        create_database.side_effect = created_by_the_other_worker
+        database_id = m.get_or_create_database_for_bucket(BUCKET_UUID, "bucket", "")
+        [call] = create_database.call_args_list
+        assert database_id == call.args[0].databaseId and database_id.startswith("fallback-")
+        # The next record of the registration is served from the cache: no second create
+        assert m.get_or_create_database_for_bucket(BUCKET_UUID, "bucket", "") == database_id
+        assert create_database.call_count == 1
+
+    def test_the_fallback_database_of_a_database_layout_is_read_again_too(self, monkeypatch,
+                                                                          _restore_module_attrs):  # noqa: F811
+        m = _load()
+        rows = {}
+        create_database = _fallback_create_race(m, monkeypatch, _restore_module_attrs, rows)
+
+        def created_by_the_other_worker(request_model):
+            rows[request_model.databaseId] = {"databaseId": request_model.databaseId,
+                                              "defaultBucketId": BUCKET_UUID}
+            raise _general_error(m, "Database already exists")
+
+        create_database.side_effect = created_by_the_other_worker
+        database_id = m.get_or_create_fallback_database(BUCKET_UUID, "bucket", "")
+        assert database_id == create_database.call_args.args[0].databaseId
+
+    def test_archived_in_the_meantime_is_not_used(self, monkeypatch, _restore_module_attrs):  # noqa: F811
+        m = _load()
+        rows = {}
+        create_database = _fallback_create_race(m, monkeypatch, _restore_module_attrs, rows)
+
+        def archived_by_then(request_model):
+            rows[f"{request_model.databaseId}#deleted"] = {"databaseId": f"{request_model.databaseId}#deleted"}
+            raise _general_error(m, "Database already exists")
+
+        create_database.side_effect = archived_by_then
+        assert m.get_or_create_database_for_bucket(BUCKET_UUID, "bucket", "") is None
+        # Cached as archived: the next record does not try the create again
+        assert m.get_or_create_database_for_bucket(BUCKET_UUID, "bucket", "") is None
+        assert create_database.call_count == 1
+
+    def test_a_create_the_rules_refuse_still_answers_none(self, monkeypatch, _restore_module_attrs):  # noqa: F811
+        # No database row after a create that did not land (the create model refused the request): no database
+        m = _load()
+        _fallback_create_race(m, monkeypatch, _restore_module_attrs, {})
+        assert m.get_or_create_database_for_bucket(BUCKET_UUID, "bucket", "") is None
+
+    def test_a_second_read_that_fails_redrives_the_record(self, monkeypatch, _restore_module_attrs):  # noqa: F811
+        m = _load()
+        _fallback_create_race(m, monkeypatch, _restore_module_attrs, {})
+        reads = []
+
+        def get_item(Key, **kwargs):
+            reads.append(Key)
+            if len(reads) == 1:
+                return {}
+            raise RuntimeError("timeout")
+
+        m.dynamodb.Table.return_value.get_item.side_effect = get_item
+        with pytest.raises(m.RecordRedrive):
+            m.get_or_create_database_for_bucket(BUCKET_UUID, "bucket", "")

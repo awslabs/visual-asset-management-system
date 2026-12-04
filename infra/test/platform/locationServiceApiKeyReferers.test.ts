@@ -77,8 +77,15 @@ describe("Location Service API key referer restriction", () => {
                 c.app.useCloudFront.enabled = false;
                 c.app.useAlb.enabled = true;
                 c.app.useAlb.domainHost = ALB_DOMAIN_HOST;
-                c.app.useAlb.certificateArn =
-                    "arn:aws:acm:us-east-1:123456789012:certificate/11111111-2222-3333-4444-555555555555";
+                c.app.useAlb.certificateArn = `arn:${
+                    c.env.region.startsWith("us-gov")
+                        ? "aws-us-gov"
+                        : c.env.region.startsWith("eusc")
+                        ? "aws-eusc"
+                        : "aws"
+                }:acm:${
+                    c.env.region
+                }:123456789012:certificate/11111111-2222-3333-4444-555555555555`;
                 c.app.useAlb.optionalHostedZoneId = "";
             },
             mutateKey: "location-referers-alb",
