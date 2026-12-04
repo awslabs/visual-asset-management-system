@@ -817,9 +817,8 @@ def _expand_asset_selections(order, grouped, asset_records):
     truncated = []
     for key in order:
         items = grouped[key]
-        selections = _collapse_selections(
-            [item["relativeFileKey"] for item in items if _is_expansion_selection(item["relativeFileKey"])])
-        if not selections:
+        requested = [item["relativeFileKey"] for item in items if _is_expansion_selection(item["relativeFileKey"])]
+        if not requested:
             continue
         database_id, asset_id = key
         explicit = {er.normalize_file_key(item["relativeFileKey"]) for item in items
@@ -841,10 +840,12 @@ def _expand_asset_selections(order, grouped, asset_records):
             continue
         root_prefix = root.rstrip("/") + "/"
         if not is_folder_location(root):
-            # A single-file asset's whole-asset selection is its object, not a folder to expand
-            selections = [selection for selection in selections if selection not in ("", "/")]
-            if not selections:
-                continue
+            # A single-file asset's whole-asset selection is its object, not a folder to expand, so it covers
+            # none of its companion folder's selections
+            requested = [selection for selection in requested if selection not in ("", "/")]
+        selections = _collapse_selections(requested)
+        if not selections:
+            continue
         expansion = {"selections": selections, "files": [], "omitted": 0, "exact": True}
         for selection in selections:
             # {database}:{asset}:{selection}, so the asset id and the selection read apart.

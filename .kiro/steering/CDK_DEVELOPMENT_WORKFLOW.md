@@ -664,8 +664,9 @@ NagSuppressions.addResourceSuppressions(myResource, [
 ]);
 
 // ❌ INCORRECT - applyToChildren copies an IAM suppression onto every resource under the scope
-// (the function, its security group, its permissions), which cdk-nag never reads there and which
-// counts against the 1,000,000-byte template limit (#1647)
+// (the function, its security group, its permissions; for a pipeline construct every function, job
+// definition and log group), which cdk-nag never reads there and which counts against the
+// 1,000,000-byte template limit (#1647, #2229)
 NagSuppressions.addResourceSuppressions(myFunction, [iamSuppression], true);
 
 // ✅ CORRECT - a role's default policy, by path, goes through addRoleDefaultPolicySuppressionsByPath,
@@ -3674,7 +3675,7 @@ import * as cdk from "aws-cdk-lib";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as iam from "aws-cdk-lib/aws-iam";
 import { Construct } from "constructs";
-import { NagSuppressions } from "cdk-nag";
+import { addIamNagSuppressions } from "../../helper/security";
 import * as Config from "../../config/config";
 
 export interface [FeatureName]Resources {
@@ -3742,17 +3743,15 @@ export class [FeatureName]NestedStack extends cdk.NestedStack {
     }
 
     private addNagSuppressions(): void {
-        // Add justified CDK Nag suppressions
-        NagSuppressions.addResourceSuppressions(
-            this,
-            [
-                {
-                    id: "AwsSolutions-IAM4",
-                    reason: "Using AWS managed policy for Lambda basic execution role as recommended by AWS best practices.",
-                },
-            ],
-            true
-        );
+        // Add justified, scoped CDK Nag suppressions. IAM4/IAM5 go through addIamNagSuppressions, which writes
+        // them on the IAM resources each rule reads instead of on every resource under the scope.
+        addIamNagSuppressions(this, [
+            {
+                id: "AwsSolutions-IAM4",
+                reason: "The Lambda execution role uses the AWS managed basic execution policy for CloudWatch logging.",
+                appliesTo: ["Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"],
+            },
+        ]);
     }
 }
 ```

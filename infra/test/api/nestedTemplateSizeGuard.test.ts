@@ -31,7 +31,11 @@ import { nestedTemplateKeyFor } from "../support/iamPolicySize";
  * key (a KMS grant statement on every role), the global VPC (a VpcConfig block on the VPC-bound
  * functions), Download as Zip and, on the commercial partition only, the Deadline Cloud execution type
  * (each adds Lambdas to ApiBuilder2).
- * Commercial also runs the worst cell with a 20-character `app.baseStackName` (30 characters with the Region).
+ * Commercial also runs the worst cell with a 20-character `app.baseStackName` (30 characters with the Region),
+ * and the NVIDIA Cosmos cell: every Cosmos and Cosmos 3 model (they share one nested stack), image builds on
+ * CodeBuild (larger than a local build), a customer managed key and the global VPC, at the longest base name a
+ * us-east-1 deployment accepts (`LONGEST_BASE_NAME`). Its Cosmos template is the largest pipeline template:
+ * about 80% of the limit, with the Cosmos IAM suppressions written on IAM resources only (#2229).
  *
  * NOT GUARDED: `useGlobalVpc.useForAllLambdas`. That option puts a VpcConfig block and a security group
  * on EVERY function and makes ApiBuilder2 the largest template by far (651,446 bytes, 65.1% of the
@@ -43,7 +47,8 @@ import { nestedTemplateKeyFor } from "../support/iamPolicySize";
  * raising the metadata they stamp on each resource, before a deploy is refused. STANDARD_THRESHOLD_BYTES
  * (940,000) and LONG_NAME_THRESHOLD_BYTES (960,000) sit 6% and 4% below the limit. A template over it fails here, in the pull request that crossed it, with the table
  * printed below. The remedy is to build the new functions in a new nested stack (ApiBuilder3NestedStack
- * already exists, `infra/CLAUDE.md` "API Stack Ceilings"), not to raise the number.
+ * already exists, `infra/CLAUDE.md` "API Stack Ceilings"), not to raise the number. For the Cosmos cell,
+ * check first that no suppression is stamped on resources cdk-nag does not read, then split the stack.
  */
 jest.setTimeout(900_000);
 
@@ -54,7 +59,8 @@ const CFN_HARD_LIMIT_BYTES = 1_000_000;
  * Guarded cells at the reference stack name must stay under STANDARD_THRESHOLD_BYTES (6% below the
  * limit): measured at 635,450 bytes in the largest (commercial worst, ApiBuilder2), so about
  * 300,000 bytes of room. The long-base-name cell stays under LONG_NAME_THRESHOLD_BYTES (4% below):
- * measured at 673,768 bytes, about 286,000 bytes of room.
+ * measured at 673,768 bytes, about 286,000 bytes of room. The Cosmos cell, also at a long base name, has
+ * the same bound and sits at about 80% of the limit.
  */
 const STANDARD_THRESHOLD_BYTES = 940_000;
 const LONG_NAME_THRESHOLD_BYTES = 960_000;
@@ -104,6 +110,39 @@ const worst =
         c.app.pipelines.deadlineCloudExecutionTypeEnabled = deadlineCloud;
     };
 
+/**
+ * The longest `app.baseStackName` a us-east-1 deployment can use. `getConfig()` sets no limit, but the
+ * large-file upload queue is named `vams-vams-core-<base>-<region>-sqsUploadLargeFile-queue` and Amazon
+ * SQS caps a queue name at 80 characters, so `<base>-<region>` is at most 40 characters (30 + `-us-east-1`).
+ */
+const LONGEST_BASE_NAME = "abcdefghijklmnopqrstuvwxyz0123";
+
+/**
+ * Every NVIDIA Cosmos model (Predict, Transfer, Reason) and every Cosmos 3 model, which all build in the
+ * one Cosmos nested stack, with image builds on CodeBuild, a customer managed key and the global VPC
+ * (Cosmos requires it). The largest pipeline template (#2229).
+ */
+const COSMOS_EVERY_MODEL = (c: any): void => {
+    c.app.useKmsCmkEncryption.enabled = true;
+    c.app.useGlobalVpc.enabled = true;
+    c.app.openSearch.useServerless.allowPublic = false;
+    const tokenSecretArn = `arn:${c.env.partition}:secretsmanager:${c.env.region}:${c.env.account}:secret:hf-token-AbCdEf`;
+    const models: Record<string, string[]> = {
+        useNvidiaCosmos: ["modelsPredict", "modelsTransfer", "modelsReason"],
+        useNvidiaCosmos3: ["modelsOmni"],
+    };
+    for (const [key, blocks] of Object.entries(models)) {
+        const p = c.app.pipelines[key];
+        p.enabled = true;
+        p.useCodeBuild = true;
+        p.huggingFaceToken = "";
+        p.huggingFaceTokenSecretArn = tokenSecretArn;
+        for (const block of blocks) {
+            for (const model of Object.values(p[block]) as any[]) model.enabled = true;
+        }
+    }
+};
+
 /** Deprecated and unguarded: customer managed key and every function in the VPC (the sandbox cell that first hit the limit). */
 const ALL_LAMBDAS_IN_VPC = (c: any): void => {
     c.app.useKmsCmkEncryption.enabled = true;
@@ -113,6 +152,14 @@ const ALL_LAMBDAS_IN_VPC = (c: any): void => {
 };
 
 const PARTITIONS: TemplateName[] = ["commercial", "govcloud", "eusovereign"];
+
+const COSMOS_CELL: Cell = {
+    name: "commercial Cosmos every model (KMS, VPC), 30-character base name",
+    template: "commercial",
+    threshold: LONG_NAME_THRESHOLD_BYTES,
+    baseName: LONGEST_BASE_NAME,
+    mutate: COSMOS_EVERY_MODEL,
+};
 
 const CELLS: Cell[] = [
     ...PARTITIONS.map((template) => ({
@@ -135,6 +182,7 @@ const CELLS: Cell[] = [
         baseName: "abcdefghijklmnopqrst",
         mutate: worst(true),
     },
+    COSMOS_CELL,
     // Informational only: deprecated option, not guarded (see the header).
     ...PARTITIONS.map((template) => ({
         name: `${template} useForAllLambdas (deprecated, informational)`,
@@ -229,6 +277,30 @@ describe("template size guard: no template nears the CloudFormation body limit",
         expect(over.map((r) => `${r.label}: ${r.bytes} bytes (${pct(r.bytes)})`)).toEqual([]);
         // Stated separately so the message for a template over the HARD limit is unmistakable.
         expect(rows.filter((r) => r.bytes >= CFN_HARD_LIMIT_BYTES)).toEqual([]);
+    });
+});
+
+describe("the Cosmos cell builds every model at the longest deployable base name", () => {
+    // The same synth as the guarded cell above (in-memory cache), so these cost no extra synth.
+    const s = (): SynthResult => synthCell(COSMOS_CELL);
+
+    test("the large-file upload queue name is at Amazon SQS's 80-character limit", () => {
+        const names = s()
+            .ofType("AWS::SQS::Queue")
+            .map((q) => q.properties.QueueName)
+            .filter(
+                (n): n is string => typeof n === "string" && n.endsWith("-sqsUploadLargeFile-queue")
+            );
+        expect(names.map((n) => n.length)).toEqual([80]);
+    });
+
+    test("the Cosmos nested template has a state machine for each of the 11 models", () => {
+        const result = s();
+        const key = nestedTemplateKeyFor(result, "CosmosBuilderNestedStack");
+        const machines = Object.values(
+            result.templates[key].Resources as Record<string, any>
+        ).filter((r: any) => r.Type === "AWS::StepFunctions::StateMachine");
+        expect(machines).toHaveLength(11);
     });
 });
 

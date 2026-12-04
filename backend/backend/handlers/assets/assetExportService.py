@@ -1563,8 +1563,9 @@ def process_asset_batch(
             # Process each base file
             export_files = []
             for file in base_files_list:
-                # Check version mismatch
-                relative_key = file['relativePath'].lstrip('/')
+                # Check version mismatch. The entry is looked up in its stored form, so '//x.glb' reads its
+                # own entry, not the entry 'x.glb' of the other file '/x.glb'
+                relative_key = stored_version_entry_key(file['relativePath'])
                 matching_version = file_version_lookup.get(relative_key)
 
                 if file['isFolder']:

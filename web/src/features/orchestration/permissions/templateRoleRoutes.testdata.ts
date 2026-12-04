@@ -51,6 +51,8 @@ export const DATABASE_USER_ROUTES: ListedRoute[] = [
     route("/database/{databaseId}/assets/{assetId}/archiveAsset", ["DELETE"]),
     // Archives files (a file's preview delete); the asset preview's deleteAssetPreview is not granted.
     route("/database/{databaseId}/assets/{assetId}/archiveFile", ["DELETE"]),
+    route("/database/{databaseId}/assets/{assetId}/moveFile", ["POST"]),
+    route("/database/{databaseId}/assets/{assetId}/copyFile", ["POST"]),
     route("/database/{databaseId}/assets/{assetId}/metadata", ["GET", "POST"]),
     route("/database/{databaseId}/assets/{assetId}/metadata/file", ["GET", "POST"]),
     route("/asset-links/{assetLinkId}/metadata", ["GET", "POST", "PUT", "DELETE"]),
@@ -76,6 +78,8 @@ export const ADMIN_ROUTES: ListedRoute[] = [
     route("/database/{databaseId}/assets/{assetId}/archiveAsset", ["DELETE"]),
     route("/database/{databaseId}/assets/{assetId}/archiveFile", ["DELETE"]),
     route("/database/{databaseId}/assets/{assetId}/deleteAssetPreview", ["DELETE"]),
+    route("/database/{databaseId}/assets/{assetId}/moveFile", ["POST"]),
+    route("/database/{databaseId}/assets/{assetId}/copyFile", ["POST"]),
     route("/database/{databaseId}/assets/{assetId}/metadata", ["GET", "POST", "PUT", "DELETE"]),
     route("/database/{databaseId}/assets/{assetId}/metadata/file", [
         "GET",

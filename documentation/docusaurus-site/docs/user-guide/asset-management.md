@@ -243,6 +243,8 @@ You can also navigate to the dedicated upload page for the asset from the asset 
 
 ### Moving and Renaming Files
 
+The file details panel's **File Operations** menu greys out **Rename File**, **Move/Copy File** and **Delete File**, with the reason, when your role may not perform that action. In the move and copy dialog, an operation your role may not perform is greyed out the same way.
+
 To move or rename a file:
 
 1. Select the file in the directory tree.
