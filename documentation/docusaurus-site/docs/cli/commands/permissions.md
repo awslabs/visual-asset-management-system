@@ -411,12 +411,12 @@ Import multiple constraints from a pre-defined JSON permission template. Templat
 vamscli role constraint template import [OPTIONS]
 ```
 
-| Option               | Type | Required | Description                                           |
-| -------------------- | ---- | -------- | ----------------------------------------------------- |
-| `-j`, `--json-input` | TEXT | Yes      | Template JSON data as a string or path to a JSON file |
+| Option               | Type | Required | Description                                                                   |
+| -------------------- | ---- | -------- | ----------------------------------------------------------------------------- |
+| `-j`, `--json-input` | TEXT | Yes      | Template JSON data as a string or path to a JSON file                         |
 | `--var`              | TEXT | No       | `KEY=VALUE` template variable, repeatable. Overrides the same key in the file |
-| `--role-name`        | TEXT | No       | Role name; sets the `ROLE_NAME` variable              |
-| `--json-output`      | Flag | No       | Output raw JSON response                              |
+| `--role-name`        | TEXT | No       | Role name; sets the `ROLE_NAME` variable                                      |
+| `--json-output`      | Flag | No       | Output raw JSON response                                                      |
 
 ```bash
 vamscli role constraint template import -j ./database-admin.json
