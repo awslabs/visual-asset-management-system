@@ -313,12 +313,18 @@ class TestAuthorization:
         assert status == 403
         assert env.logs.started == [] and env.logs.polls == 0 and env.table.items == {}
 
-    @pytest.mark.parametrize("path", ["/audit/queries/x/other/export", "/audit/queries/log-groups/y"])
-    def test_a_path_that_only_ends_like_a_route_is_not_dispatched_as_that_route(self, env, path):
-        # The dispatch matches whole route templates, not path suffixes (#1710).
-        status, _ = call(make_event("GET", path, path_parameters={"queryId": "x"}))
+    @pytest.mark.parametrize("path", ["/audit/queries/x/log-groups", "/audit/other/log-groups"])
+    def test_a_path_that_only_ends_like_the_log_groups_route_does_not_list_the_groups(self, env, path):
+        # The dispatch matches whole route templates, not path suffixes (#1710). A suffix match sent
+        # these paths to the group list and answered it with 200.
+        status, body = call(make_event("GET", path, path_parameters={"queryId": "x"}))
         assert status != 200
+        assert "logGroups" not in json.dumps(body or {})
         assert env.logs.started == [] and env.logs.polls == 0
+
+    def test_the_log_groups_route_itself_still_lists_the_groups(self, env):
+        status, _ = call(make_event("GET", "/audit/log-groups"))
+        assert status == 200
 
     def test_empty_tokens_deny(self, env):
         event = make_event("GET", "/audit/log-groups")
