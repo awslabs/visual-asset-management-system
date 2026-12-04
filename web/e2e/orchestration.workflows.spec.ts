@@ -44,6 +44,9 @@ const WORKFLOW_ACTION_ROUTES: Record<
     archive: ["DELETE", "/database/{databaseId}/workflows/{workflowId}"],
 };
 
+/** The read route behind View on an ordinary workflow (WorkflowsPage's `mayRead`). */
+const WORKFLOW_READ_ROUTE = "/database/{databaseId}/workflows/{workflowId}";
+
 function mayUse(routes: AllowedApiRoute[], action: keyof typeof WORKFLOW_ACTION_ROUTES): boolean {
     const [method, path] = WORKFLOW_ACTION_ROUTES[action];
     return routeAllowed(routes, method, path);
@@ -84,7 +87,7 @@ test.describe("Workflows page", () => {
         await expect(searchBox(page)).toBeVisible();
     });
 
-    test("a workflow card's actions menu offers Edit / Execute / View Executions / Archive", async ({
+    test("a workflow card's actions menu offers Edit or View / Execute / View Executions / Archive", async ({
         page,
     }) => {
         const name = await firstCardName(page, { system: false });
@@ -93,7 +96,8 @@ test.describe("Workflows page", () => {
         test.skip(!routes, "The role's allowed API routes could not be read (no API context)");
         const actions = Object.keys(LABELS) as (keyof typeof LABELS)[];
         test.skip(
-            !actions.some((action) => mayUse(routes!, action)),
+            !actions.some((action) => mayUse(routes!, action)) &&
+                !routeAllowed(routes!, "GET", WORKFLOW_READ_ROUTE),
             "This role may use none of a workflow card's actions, so its menu is empty"
         );
         await openCardMenu(page, name!);
@@ -106,7 +110,13 @@ test.describe("Workflows page", () => {
                 await expect(item, `${LABELS[action]} hidden from this role`).toHaveCount(0);
             }
         }
-        await expect(menuItem(page, "View")).toHaveCount(0);
+        // View exactly when the role may read the workflow but not update it (#1176, D3).
+        const mayRead = routeAllowed(routes!, "GET", WORKFLOW_READ_ROUTE);
+        if (mayRead && !mayUse(routes!, "edit")) {
+            await expect(menuItem(page, "View"), "View for a read-only role").toBeVisible();
+        } else {
+            await expect(menuItem(page, "View"), "no View beside Edit").toHaveCount(0);
+        }
         await page.keyboard.press("Escape");
     });
 
