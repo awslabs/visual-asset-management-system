@@ -67,6 +67,7 @@ required-version = "==0.13.8"
 # Every package is held to the baseline version by the constraints below, so no new release can enter the lock;
 # the cutoff is the day the baseline was built (a relative "7 days" would reject baseline versions that were
 # younger than that when it was built).
+# nosemgrep: package_managers.uv.uv-missing-dependency-cooldown.uv-missing-dependency-cooldown -- frozen lock (#1726): not resolved again until the image's next base-image update, so the cutoff stays a fixed date
 exclude-newer = "2026-11-23T14:00:00Z"
 environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
 # The image ships numpy 2.x: Stable3DGen's `numpy==1.26.4` is replaced when the Dockerfile reasserts the shared

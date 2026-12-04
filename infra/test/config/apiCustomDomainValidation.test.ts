@@ -64,7 +64,14 @@ const templateFor = (base: unknown, region: string) => {
     config.app.baseStackName = "vamstest";
     if (config.app.useAlb?.enabled) {
         config.app.useAlb.domainHost = "vams.example.com";
-        config.app.useAlb.certificateArn = certArn("aws", "us-east-1");
+        config.app.useAlb.certificateArn = certArn(
+            region.startsWith("us-gov")
+                ? "aws-us-gov"
+                : region.startsWith("eusc")
+                ? "aws-eusc"
+                : "aws",
+            region
+        );
     }
     return config;
 };

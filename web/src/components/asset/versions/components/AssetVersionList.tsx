@@ -214,7 +214,7 @@ export const AssetVersionList: React.FC<AssetVersionListProps> = ({
                     fileTree.subTree.push({
                         name: fileName,
                         displayName: fileName,
-                        relativePath: file.relativeKey,
+                        relativePath: versionFilePath(file.relativeKey),
                         keyPrefix: versionFilePath(file.relativeKey),
                         level: 1,
                         expanded: false,

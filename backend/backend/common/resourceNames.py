@@ -415,11 +415,14 @@ def _read_chunks(prefix: str, deadline: float) -> dict:
 def _refresh_cache():
     """Load every resource name the chunk parameters carry (_read_chunks) or, when they cannot be
     used, every parameter under the deployment prefix in one bounded GetParametersByPath sweep
-    (_sweep_parameters), and replace the module cache. Both share one SWEEP_BUDGET_SECONDS budget.
+    (_sweep_parameters), and replace the module cache. Both share one SWEEP_BUDGET_SECONDS budget,
+    taken once the SSM client is built: building it (a boto3.client call the first time a container
+    runs, which a garbage collection can stretch past the budget) is not time the SSM calls have.
     A refresh that fails raises and leaves the cache as it was; a chunk read still throttled when
     the budget runs out is such a failure, and does not fall back to the sweep."""
     global _cache, _cache_fetched_at, _missing_keys, _cache_complete
     prefix = os.environ["VAMS_RESOURCE_PARAM_PREFIX"].rstrip("/")
+    _get_ssm_client()
     deadline = _monotonic() + SWEEP_BUDGET_SECONDS
     try:
         new_cache = _read_chunks(prefix, deadline)

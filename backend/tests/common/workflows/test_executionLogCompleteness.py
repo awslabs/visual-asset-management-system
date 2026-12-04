@@ -587,7 +587,7 @@ class TestTheLogsEndpointServesTheMoreCompleteCopy:
         assert (body["logsSource"], body["executionLog"]) == ("stored", "only stored")
 
     def test_the_live_log_is_redacted(self):
-        token = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJlc2lnbmF0dXJl"
+        token = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJlc2lnbmF0dXJl"  # pragma: allowlist secret - test fixture, a token stub with no valid signature
         body = _logs_response(_main(""), _live([f'{{"Authorization": "Bearer {token}"}}']))
 
         assert body["logsSource"] == "live"
