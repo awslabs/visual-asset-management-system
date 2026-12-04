@@ -91,6 +91,7 @@ class RouteNotDeployedError(APIError):
     (server.Missing(), "NOT_FOUND"),
     (APIError("Resource not found (404): Asset not found"), "NOT_FOUND"),
     (APIError("Access denied (403): Not Authorized"), "NOT_FOUND"),
+    (APIError("File not found: The file does not exist"), "NOT_FOUND"),
     (APIError("Server error (500): boom"), "UNAVAILABLE"),
     (RouteNotDeployedError("Resource not found (404): route"), "UNAVAILABLE"),
     (RuntimeError("boom"), "UNAVAILABLE"),

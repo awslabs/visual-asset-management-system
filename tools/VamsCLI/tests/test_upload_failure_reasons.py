@@ -41,7 +41,7 @@ from tests.test_sync_commands import mock_asyncio_run, setup_api_defaults
 # are asserted against the client's own wording, so a change of that wording fails these tests.
 KEY_TOO_LONG_BODY = {"message": "VAMS General Error: File key is too long to upload: a file key, "
                                 "including its asset location, may be at most 998 bytes"}
-KEY_TOO_LONG = f"Invalid request (400): {KEY_TOO_LONG_BODY['message']}"
+KEY_TOO_LONG = f"Invalid upload data: {KEY_TOO_LONG_BODY['message']}"
 NOT_AUTHORIZED = "Access forbidden. Not Authorized"
 FAKE_SESSION_TOKEN = "IQoJb3JpZ2luX2VjEFAKEFAKEFAKEFAKEFAKE"
 

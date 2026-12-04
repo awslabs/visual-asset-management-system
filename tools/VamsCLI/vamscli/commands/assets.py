@@ -411,6 +411,9 @@ def archive(ctx: click.Context, asset_id: str, database: str, reason: Optional[s
         
         return result
         
+    except InvalidAssetDataError as e:
+        output_error(e, json_output, error_type="Invalid Asset Data")
+        raise click.ClickException(str(e))
     except AssetNotFoundError as e:
         output_error(
             e,
@@ -512,6 +515,9 @@ def unarchive(ctx: click.Context, asset_id: str, database: str, reason: Optional
 
         return result
 
+    except InvalidAssetDataError as e:
+        output_error(e, json_output, error_type="Invalid Asset Data")
+        raise click.ClickException(str(e))
     except AssetNotFoundError as e:
         output_error(
             e,
