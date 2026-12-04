@@ -146,13 +146,16 @@ const ModernSearchContainer: React.FC<
     const [useVectorSearch] = useState(
         !!config?.featuresEnabled?.includes(featuresEnabled.VECTORSEARCH)
     );
-    const [useMapView] = useState(
-        !!config?.featuresEnabled?.includes(featuresEnabled.LOCATIONSERVICES) &&
-            !useNoOpenSearch &&
-            allowedViews.includes("map")
-    );
     const modeCase = resolveSearchModeCase(useNoOpenSearch, useVectorSearch);
     const searchAvailable = modeCase !== "none";
+    // The Map view is offered whenever a search can run: without OpenSearch, natural-language search
+    // answers with each hit's location read from the metadata table (#1738). Which hits show a pin is
+    // the answer's own: this makes no permission decision.
+    const [useMapView] = useState(
+        !!config?.featuresEnabled?.includes(featuresEnabled.LOCATIONSERVICES) &&
+            searchAvailable &&
+            allowedViews.includes("map")
+    );
 
     // Hooks
     const searchState = useSearchState(initialFilters, databaseId);

@@ -250,3 +250,64 @@ describe("ModernSearchContainer Map view request (#651)", () => {
         expect(mockSearchAssets).not.toHaveBeenCalled();
     });
 });
+
+/**
+ * Without OpenSearch (NOOPENSEARCH) natural-language search answers each hit with its location read from
+ * the metadata table, so the Map view is offered there too (#1738). The Map option appears from the
+ * feature switches only: which hits show a pin is the answer's.
+ */
+describe("ModernSearchContainer Map view without OpenSearch (#1738)", () => {
+    const hasMapOption = () => screen.queryByRole("button", { name: "Map" }) !== null;
+
+    it("offers the Map view in natural-language mode, and entering or leaving it sends no search", async () => {
+        mockFeatures = ["LOCATIONSERVICES", "NOOPENSEARCH", "VECTORSEARCH"];
+        await renderSearch();
+        await waitFor(() => expect(mockTopBarProps).toBeDefined());
+        await act(async () => {
+            mockTopBarProps.onQueryChange("red truck");
+        });
+        await act(async () => {
+            await mockTopBarProps.onSearch();
+        });
+        await waitFor(() => expect(mockSearchNlp).toHaveBeenCalledTimes(1));
+
+        expect(hasMapOption()).toBe(true);
+        await chooseView("Map");
+        await chooseView("Table");
+        expect(mockSearchNlp).toHaveBeenCalledTimes(1);
+        expect(mockSearchAssets).not.toHaveBeenCalled();
+    });
+
+    it("sends the OpenSearch-only constraints as ignored, as before: no OpenSearch filter reaches the request", async () => {
+        mockFeatures = ["LOCATIONSERVICES", "NOOPENSEARCH", "VECTORSEARCH"];
+        await renderSearch();
+        await waitFor(() => expect(mockTopBarProps).toBeDefined());
+        await act(async () => {
+            mockTopBarProps.onQueryChange("red truck");
+        });
+        await act(async () => {
+            await mockTopBarProps.onSearch();
+        });
+        await waitFor(() => expect(mockSearchNlp).toHaveBeenCalled());
+        await chooseView("Map");
+        const body = JSON.stringify(
+            mockSearchNlp.mock.calls[mockSearchNlp.mock.calls.length - 1][0]
+        );
+        expect(body).not.toContain("geoSearch");
+        expect(body).not.toContain("geo_MD_location");
+    });
+
+    it("offers no Map view without natural-language search (NOOPENSEARCH alone: no search at all)", async () => {
+        mockFeatures = ["LOCATIONSERVICES", "NOOPENSEARCH"];
+        await renderSearch();
+        expect(hasMapOption()).toBe(false);
+        expect(mockSearchAssets).not.toHaveBeenCalled();
+        expect(mockSearchNlp).not.toHaveBeenCalled();
+    });
+
+    it("offers no Map view when the location feature is off", async () => {
+        mockFeatures = ["NOOPENSEARCH", "VECTORSEARCH"];
+        await renderSearch();
+        expect(hasMapOption()).toBe(false);
+    });
+});
