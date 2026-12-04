@@ -774,6 +774,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Resource name lookup after a slow SSM client build** — The time a function spends building its SSM client the first time no longer counts against the 4-second resource name read budget, so a build slowed past it (by a garbage collection, for one) no longer fails the lookup with `Resource name read did not finish within 4.0s` before the first Parameter Store call. Calls that outlast the budget still time out as before. (issue #2286)
 -   **Image to 3D error messages name the file in the asset** — Image to 3D error messages for an input image that is missing, empty, not a PNG or JPEG image or not readable name the file by its path in the asset (for example `/inputs/bad.png`), not the path inside the container. (issue #2231)
 -   **Bulk download of long keys answers a clear refusal** — A bulk download request whose presigned-URL response would be over 6 MiB less 64 KiB, which many long non-ASCII file keys can reach inside the 1,500-key limit, is refused with `400` "Download request too large; split the keys across several requests", instead of failing on the 6 MB Lambda response limit with no reason. (issue #2056)
+-   **Reindex waits follow the queue** — A file waiting for a reindex slot looks again after at most 3 seconds per file in the launch queue (at least 30 seconds), so the last files of a vector backfill start soon after a slot frees instead of up to 15 minutes later. (issue #2201)
 
 **Documentation:**
 
