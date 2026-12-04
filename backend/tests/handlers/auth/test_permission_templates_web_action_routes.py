@@ -57,6 +57,9 @@ EXPECTED_LISTING = {
         "/assets": {"GET", "POST"},
         "/uploads": {"POST"},
         "/database/{databaseId}/assets/{assetId}": {"GET"},
+        "/database/{databaseId}/assets/{assetId}/createFolder": {"POST"},
+        "/database/{databaseId}/assets/{assetId}/unarchiveFile": {"POST"},
+        "/database/{databaseId}/assets/{assetId}/createVersion": {"POST"},
         "/database/{databaseId}/assets/{assetId}/archiveAsset": {"DELETE"},
         "/database/{databaseId}/assets/{assetId}/archiveFile": {"DELETE"},
         "/database/{databaseId}/assets/{assetId}/moveFile": {"POST"},
@@ -76,6 +79,7 @@ EXPECTED_LISTING = {
 }
 # Routes the web gates an action on that no template above grants, so neither listing names them.
 UNLISTED_GATED_ROUTES = {
+    "/database/{databaseId}/assets/{assetId}/deleteFile",
     "/database/{databaseId}/assets/{assetId}/deleteAsset",
     "/database/{databaseId}/assets/{assetId}/deleteAssetPreview",
 }

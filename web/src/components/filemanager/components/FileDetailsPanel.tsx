@@ -73,6 +73,8 @@ import {
 import { FileManagerContext } from "./FileTreeView";
 
 const FILE_PERMANENT_DELETE_ROUTE = "/database/{databaseId}/assets/{assetId}/deleteFile";
+const FOLDER_CREATE_ROUTE = "/database/{databaseId}/assets/{assetId}/createFolder";
+const FILE_UNARCHIVE_ROUTE = "/database/{databaseId}/assets/{assetId}/unarchiveFile";
 // Deleting a file's preview archives the preview file; the asset's preview has its own route.
 const FILE_ARCHIVE_ROUTE = "/database/{databaseId}/assets/{assetId}/archiveFile";
 const ASSET_PREVIEW_DELETE_ROUTE = "/database/{databaseId}/assets/{assetId}/deleteAssetPreview";
@@ -128,6 +130,29 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
         !!permissionsFailed,
         canPermanentlyDeleteFiles,
         `Your role does not allow permanently deleting files of this ${Synonyms.asset}.`
+    );
+    // Create Sub-Folder, Delete Folder and Unarchive are each greyed with their reason unless the
+    // role may call the route their own dialog calls. The delete dialog has two modes, archive
+    // (DELETE archiveFile) and permanent delete (DELETE deleteFile, gated above): Delete Folder is
+    // offered while either is allowed, and its dialog opens on permanent delete when archiving is not.
+    const canArchiveFolder = canCallRoute("DELETE", FILE_ARCHIVE_ROUTE);
+    const createFolderDisabledReason = routeDisabledReason(
+        permissionsLoading,
+        !!permissionsFailed,
+        canCallRoute("POST", FOLDER_CREATE_ROUTE),
+        `Your role does not allow creating folders in this ${Synonyms.asset}.`
+    );
+    const deleteFolderDisabledReason = routeDisabledReason(
+        permissionsLoading,
+        !!permissionsFailed,
+        canArchiveFolder || canPermanentlyDeleteFiles,
+        `Your role does not allow deleting folders of this ${Synonyms.asset}.`
+    );
+    const unarchiveDisabledReason = routeDisabledReason(
+        permissionsLoading,
+        !!permissionsFailed,
+        canCallRoute("POST", FILE_UNARCHIVE_ROUTE),
+        `Your role does not allow unarchiving files of this ${Synonyms.asset}.`
     );
     // "Delete preview file" is offered only to a role that may call the route its delete calls.
     // It is a link button, which cannot show a disabled reason, so it stays hidden while the check
@@ -737,6 +762,8 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                                     <Button
                                                         iconName="refresh"
                                                         onClick={() => setShowUnarchiveModal(true)}
+                                                        disabled={!!unarchiveDisabledReason}
+                                                        disabledReason={unarchiveDisabledReason}
                                                     >
                                                         Unarchive Files
                                                     </Button>
@@ -1104,7 +1131,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                     selectedFiles={selectedItem ? [selectedItem] : []}
                     databaseId={databaseId}
                     assetId={assetId}
-                    forceDeleteMode={selectedItem?.isArchived}
+                    forceDeleteMode={selectedItem?.isArchived || (!!isFolder && !canArchiveFolder)}
                     canPermanentlyDelete={canPermanentlyDeleteFiles}
                     onSuccess={(operation) => {
                         setShowDeleteModal(false);
@@ -1336,6 +1363,9 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                                           id: "create-subfolder",
                                                           text: "Create Sub-Folder",
                                                           iconName: "folder",
+                                                          disabled: !!createFolderDisabledReason,
+                                                          disabledReason:
+                                                              createFolderDisabledReason,
                                                       },
                                                   ]
                                                 : [
@@ -1343,11 +1373,17 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                                           id: "create-subfolder",
                                                           text: "Create Sub-Folder",
                                                           iconName: "folder",
+                                                          disabled: !!createFolderDisabledReason,
+                                                          disabledReason:
+                                                              createFolderDisabledReason,
                                                       },
                                                       {
                                                           id: "delete-folder",
                                                           text: "Delete Folder",
                                                           iconName: "remove",
+                                                          disabled: !!deleteFolderDisabledReason,
+                                                          disabledReason:
+                                                              deleteFolderDisabledReason,
                                                       },
                                                   ]
                                         }
@@ -1449,6 +1485,8 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                             <Button
                                                 iconName="refresh"
                                                 onClick={() => setShowUnarchiveModal(true)}
+                                                disabled={!!unarchiveDisabledReason}
+                                                disabledReason={unarchiveDisabledReason}
                                             >
                                                 Unarchive File
                                             </Button>
