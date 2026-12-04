@@ -41,6 +41,17 @@
     min-width: fit-content;
 }
 
+/* Let the controls wrap when a chunk-load error adds its alert to the row. */
+.file-actions:has(.automation-load-status:not(:empty)) {
+    flex-shrink: 1;
+    min-width: 0;
+}
+
+.automation-load-status {
+    max-width: 16rem;
+    overflow-wrap: anywhere;
+}
+
 /*
  * Phone widths (below Cloudscape's xs breakpoint, where ResizableSplitter stacks the panes): the
  * toolbar no longer fits beside the title, and a nowrap row pushes its last buttons off screen. Put
