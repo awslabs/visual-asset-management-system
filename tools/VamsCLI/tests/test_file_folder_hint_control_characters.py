@@ -661,7 +661,14 @@ def run_export(cli_runner, generic_command_mocks, local, assets, *extra):
     return result, list(manager.files)
 
 
+# The way out the refusal gives when neither layout places every file (#2161); it names both flags to say neither works
+REST_SENTENCE = ("Neither --flatten-downloads nor --organize-by-asset gives every file its own local path. "
+                 "Download the other assets with `vamscli assets download`, and this asset's other folders "
+                 "with `--file-key <folder>/ --recursive`.")
+
+
 def offered_flags(text):
+    text = text.replace(REST_SENTENCE, '')
     return [flag for flag in ('--flatten-downloads', '--organize-by-asset') if flag in text]
 
 
@@ -685,6 +692,7 @@ class TestTheExportOffersOnlyTheLayoutsThatPlaceEveryFile:
         text = self._refuse_then_follow(cli_runner, generic_command_mocks, tmp_path,
                                         [('asset-a', PAIR), ('asset-b', PAIR)], json_output)
         assert offered_flags(text) == ['--organize-by-asset'], text
+        assert REST_SENTENCE not in text, text
         assert ("hold both. Export with --organize-by-asset, or download the file or the folder of each asset on "
                 "its own:") in text, text
         assert list(asset_blocks(text)) == ['asset-a', 'asset-b'], text
@@ -699,6 +707,8 @@ class TestTheExportOffersOnlyTheLayoutsThatPlaceEveryFile:
                                         [('asset-1', ['/a/x.txt', '/b/x.txt'] + PAIR)], json_output)
         assert offered_flags(text) == [], text
         assert "Download the file or the folder on its own:" in text, text
+        # The refusal also says how to download the rest of the asset and the other assets (#2161)
+        assert REST_SENTENCE in text, text
         # The commands that download the file and the folder on their own are still offered
         assert_each_command_names_the_local_path(asset_blocks(text)['asset-1'], str(tmp_path / 'asset-1'))
 
@@ -708,7 +718,7 @@ class TestTheExportOffersOnlyTheLayoutsThatPlaceEveryFile:
                                         [('asset-a', ['/a/x.txt', '/b/x.txt'] + PAIR), ('asset-b', OTHER_PAIR)],
                                         json_output)
         assert offered_flags(text) == [], text
-        assert ("hold both. Download the file or the folder of each asset on its own:") in text, text
+        assert ("hold both. " + REST_SENTENCE + " Download the file or the folder of each asset on its own:") in text, text
         assert list(asset_blocks(text)) == ['asset-a', 'asset-b'], text
 
     def test_both_layouts_place_every_file(self, json_output, cli_runner, generic_command_mocks, tmp_path):
