@@ -176,7 +176,8 @@ class TestAssetServiceAuxiliaryDelete:
         m = _fresh_asset_service()
         spy = MagicMock(wraps=aux_s3)
         # The harness loads assetService with a stand-in for this helper; the real one strips the slashes.
-        with patch.object(m, "s3", spy),              patch.object(m, "s3_assetAuxiliary_bucket", AUX_BUCKET), \
+        with patch.object(m, "s3", spy), \
+             patch.object(m, "s3_assetAuxiliary_bucket", AUX_BUCKET), \
              patch.object(m, "aux_bucket_asset_file_base", assetFiles.aux_bucket_asset_file_base):
             m.delete_assetAuxiliary_files("db1", location)
 
