@@ -26,7 +26,9 @@ from common.apiRoutes import API_SEARCH, API_SEARCH_SIMPLE
 from common.validators import validate
 from common.searchTerms import (
     MAX_SEARCH_TERMS, TOO_MANY_TERMS_MESSAGE, distinct_words, keyword_contains_clauses, parse_search_terms,
+    value_copy_contains_clause,
 )
+from common.indexing.valueCopies import ATTRIBUTE_VALUES_FIELD, METADATA_VALUES_FIELD
 from common.dynamodb import validate_pagination_info, batch_get_items
 from common.searchAuthzFilter import (
     ASSET_INDEX, FILE_INDEX, MATCH_ALL, MATCH_NONE, SearchAuthzFilter, build_asset_search_authz_filters,
@@ -630,6 +632,27 @@ class FieldClassifier:
         return f"{field_name}:({' AND '.join(words)})"
 
     @staticmethod
+    def flat_value_contains_clauses(flat_field: str, term: str) -> List[Dict[str, Any]]:
+        """Clauses that match when the flat_object value field ``flat_field`` (``MD_._value`` or ``AB_._value``)
+        holds a value containing ``term``, ignoring case (#1302), either of which is enough.
+
+        * the lower-cased copy the indexers write (``common/indexing/valueCopies.py``), matched with the
+          lower-cased term: the one form that works on every engine, but only in documents indexed since the
+          copy was added;
+        * the original ``query_string`` ``*term*`` on ``flat_field``, case-sensitive, which works on every engine
+          and matches every document, so a deployment whose documents have not all been re-indexed yet loses no
+          match it had (the ``searchValueCopies`` migration step re-indexes them).
+        A case-insensitive ``wildcard`` or ``regexp`` on ``flat_field`` itself matches nothing on OpenSearch 3.x."""
+        root = flat_field.split(".", 1)[0]
+        copy_field = ATTRIBUTE_VALUES_FIELD if root == FieldClassifier.ATTRIBUTE_PREFIX else METADATA_VALUES_FIELD
+        escaped = re.sub(r'(\s)', r'\\\1', FieldClassifier.escape_opensearch_query_string(term))
+        return [
+            value_copy_contains_clause(copy_field, term),
+            {"query_string": {"query": f"*{escaped}*", "fields": [flat_field], "default_operator": "OR",
+                              "analyze_wildcard": True, "lenient": True}},
+        ]
+
+    @staticmethod
     def keyword_search_clause(query: str, searchable_fields: List[str]) -> Dict[str, Any]:
         """The bool clause for a keyword search text over ``searchable_fields``: a record matches when any
         term of the text (``parse_search_terms``) is found in any field, ignoring case (#1302, #1309).
@@ -642,7 +665,7 @@ class FieldClassifier:
         """
         flat_value_fields = [f for f in searchable_fields if f.endswith("._value")]
         text_fields = [f for f in searchable_fields if f not in flat_value_fields]
-        keyword_fields = [f"{f}.keyword" for f in text_fields if f.startswith(("str_", "list_"))] + flat_value_fields
+        keyword_fields = [f"{f}.keyword" for f in text_fields if f.startswith(("str_", "list_"))]
 
         terms = parse_search_terms(query)
         if not terms:
@@ -668,6 +691,8 @@ class FieldClassifier:
         }]
         for text, _is_phrase in terms:
             should_clauses.extend(keyword_contains_clauses(keyword_fields, text))
+            for flat_field in flat_value_fields:
+                should_clauses.extend(FieldClassifier.flat_value_contains_clauses(flat_field, text))
         return {"bool": {"should": should_clauses, "minimum_should_match": 1}}
 
     @staticmethod
@@ -685,7 +710,8 @@ class FieldClassifier:
                                      "analyze_wildcard": True, "lenient": True}}
         per_word = []
         for word in words:
-            clauses = keyword_contains_clauses(fields, word)
+            clauses = [clause for field in fields
+                       for clause in FieldClassifier.flat_value_contains_clauses(field, word)]
             per_word.append(clauses[0] if len(clauses) == 1 else {"bool": {"should": clauses, "minimum_should_match": 1}})
         return per_word[0] if len(per_word) == 1 else {"bool": {"must": per_word}}
 

@@ -19,10 +19,12 @@ terms, so a "contains" test on them needs a case-insensitive clause (#1302). The
 
 * ``wildcard``: ``{"wildcard": {field: {"value": "*term*", "case_insensitive": true}}}``;
 * ``regexp``: the same match as a ``regexp`` query with a character class per letter
-  (``.*[nN][oO][tT][eE].*``), for an engine on which the wildcard form is refused or ignored on one of
-  those field types.
+  (``.*[nN][oO][tT][eE].*``), for an engine on which the wildcard form is refused or ignored.
 
-Neither form needs a mapping change or a reindex.
+Both forms are for the `.keyword` subfields, on which they work on every engine VAMS supports (measured in the
+#2310 spike). Neither works on a flat_object ``<root>._value`` on OpenSearch 3.x, so a metadata or attribute value
+is matched on the lower-cased copy fields the indexers write (``common/indexing/valueCopies.py``): a plain
+case-sensitive ``wildcard`` on the copy field with the lower-cased term (``value_copy_contains_clause``).
 """
 
 from __future__ import annotations
@@ -30,12 +32,15 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, Iterable, List, Tuple
 
-# Distinct terms one search text may hold. Each term expands to a clause per searched field, and
-# OpenSearch refuses a query above its max_clause_count (1,024 by default).
-MAX_SEARCH_TERMS = 64
+# Distinct terms one search text may hold. Each term expands to about 24 clauses on the file index (10 text
+# fields, 10 `.keyword` fields, 2 flat_object `_value` clauses and 2 lower-cased copy clauses), and OpenSearch
+# refuses a query above its max_clause_count (1,024 by default): measured live, 46 words was the most the file
+# index took with no other filter (#2310 S1). 40 words use about 960 clauses and leave room for the filters.
+MAX_SEARCH_TERMS = 40
 
 TOO_MANY_TERMS_MESSAGE = (
-    f"The search text has more than {MAX_SEARCH_TERMS} distinct words; shorten it."
+    f"The search text has more than {MAX_SEARCH_TERMS} distinct words or phrases; "
+    f"use {MAX_SEARCH_TERMS} or fewer."
 )
 
 KEYWORD_CASE_WILDCARD = "wildcard"
@@ -131,6 +136,13 @@ def keyword_contains_clause(field: str, term: str, form: str = None) -> Dict[str
     if form == KEYWORD_CASE_REGEXP:
         return {"regexp": {field: {"value": regexp_contains(term)}}}
     return {"wildcard": {field: {"value": f"*{escape_wildcard(term)}*", "case_insensitive": True}}}
+
+
+def value_copy_contains_clause(copy_field: str, term: str) -> Dict[str, Any]:
+    """One clause: the lower-cased value copy ``copy_field`` (``txt_md_values`` / ``txt_ab_values``) holds a value
+    containing ``term``, ignoring case. A plain keyword field takes a case-sensitive wildcard on every engine; the
+    term is lower-cased the way the indexers lower-case the copy (``str.lower``)."""
+    return {"wildcard": {copy_field: {"value": f"*{escape_wildcard(term.lower())}*"}}}
 
 
 def keyword_contains_clauses(fields: Iterable[str], term: str, form: str = None) -> List[Dict[str, Any]]:

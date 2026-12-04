@@ -152,6 +152,7 @@ import bucket_registration_layouts  # noqa: E402
 import buckets_asset_lifecycle_report  # noqa: E402
 import bucket_read_constraints  # noqa: E402
 import file_version_history_backfill as history_backfill  # noqa: E402
+import search_value_copies  # noqa: E402
 
 logging.basicConfig(
     level=logging.INFO,
@@ -1943,6 +1944,47 @@ def run_metadata_backfill_step(config: dict, args, base_param_prefix, profile, r
     return StepResult(0, "completed (dry run: nothing launched)" if dry_run else "completed")
 
 
+
+#######################
+# STEP: searchValueCopies
+#######################
+
+def read_search_value_copies_plan(config: dict, base_param_prefix: Optional[str], profile: Optional[str],
+                                  region: Optional[str]) -> search_value_copies.ValueCopiesPlan:
+    """The OpenSearch reindexer to invoke (read-only): the ``os_reindexer_function_name`` override, else the
+    name published under lambdaFunctions/crOsReindexer. Neither: OpenSearch is not enabled, the step is skipped."""
+    override = config.get('os_reindexer_function_name')
+    override = None if _is_unset(override) else str(override)
+    published = None
+    if override is None and base_param_prefix:
+        try:
+            lookup = SsmResourceLookup(base_param_prefix, profile=profile, region=region)
+            published = lookup.resolve(ResourceParamKeys.CR_OS_REINDEXER_FUNCTION)
+        except KeyError:
+            published = None
+        except Exception as e:
+            return search_value_copies.ValueCopiesPlan(
+                'error', reason=f"the SSM parameters under {base_param_prefix} could not be read ({e}).")
+    elif override is None:
+        return search_value_copies.ValueCopiesPlan(
+            'error', reason="resource_names_ssm_param_prefix is not set, so the OpenSearch reindexer cannot be "
+                            "resolved. Set the prefix from the core stack output ResourceNamesSSMParamPrefixOutput, "
+                            "or set os_reindexer_function_name.")
+    return search_value_copies.plan_search_value_copies(published, override)
+
+
+def run_search_value_copies_step(config: dict, args, base_param_prefix, profile, region, dry_run,
+                                 plan: Optional[search_value_copies.ValueCopiesPlan] = None) -> StepResult:
+    """Re-send every asset and file document through the indexers so each carries the lower-cased value copies
+    (see search_value_copies.py). A dry run counts and writes nothing."""
+    if plan is None:
+        plan = read_search_value_copies_plan(config, base_param_prefix, profile, region)
+    limit = args.limit if args.limit is not None else config.get('limit')
+    lambda_client = (_session(profile, region).client('lambda', config=_LAMBDA_CLIENT_CONFIG)
+                     if plan.action == 'run' else None)
+    result = search_value_copies.run_step(lambda_client, plan, dry_run, limit, args.async_invoke, logger)
+    return StepResult(result['rc'], result['outcome'])
+
 #######################
 # STEP: systemPipelineRetirement (report only)
 #######################
@@ -3622,14 +3664,15 @@ def run_comment_subscription_keys_step(config: dict, args, base_param_prefix, pr
 
 STEP_CHOICES = ('commentSubscriptionKeys', 'assetLocationFolderKeys', 'assetLocationFileToFolder',
                 'fileVersionHistoryBackfill', 'orphanedTriggers', 'bucketRegistrationLayouts', 'bucketReadConstraints',
-                'bucketsAndAssetLifecycleReport', 'vectorBackfill', 'metadataBackfill', 'systemPipelineRetirement', 'assetLocationIndex', 'all')
+                'bucketsAndAssetLifecycleReport', 'searchValueCopies', 'vectorBackfill', 'metadataBackfill', 'systemPipelineRetirement', 'assetLocationIndex', 'all')
 
 
 def _gated_summary(deletes_triggers: bool, backfills_vectors: bool, clears_vectors: bool,
                    backfills_metadata: bool = False, fixes_locations: bool = False,
                    indexes_locations: bool = False, converts_locations: bool = False,
                    copies_comments: bool = False, adds_bucket_reads: bool = False,
-                   stamps_layouts: bool = False, backfills_history: bool = False) -> str:
+                   stamps_layouts: bool = False, backfills_history: bool = False,
+                   reindexes_search: bool = False) -> str:
     """What a real run changes, deletes, bills or rewrites, phrased to follow "This run will"."""
     parts = []
     if fixes_locations:
@@ -3653,6 +3696,9 @@ def _gated_summary(deletes_triggers: bool, backfills_vectors: bool, clears_vecto
     if adds_bucket_reads:
         parts.append('add a bucket read constraint to each role allowed GET /buckets, POST /database or '
                      'PUT /database/{databaseId} that has no bucket constraint (bucketReadConstraints)')
+    if reindexes_search:
+        parts.append('write every asset and file document of the search indexes again, with the lower-cased '
+                     'value copies (searchValueCopies)')
     if clears_vectors:
         parts.append('delete every stored vector (vectorBackfill --clear-vectors)')
     if backfills_vectors:
@@ -3931,6 +3977,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     run_file_to_folder = args.steps in ('assetLocationFileToFolder', 'all')
     run_history_backfill = args.steps in ('fileVersionHistoryBackfill', 'all')
     run_orphaned_triggers = args.steps in ('orphanedTriggers', 'all')
+    run_search_value_copies = args.steps in ('searchValueCopies', 'all')
     run_vector_backfill = args.steps in ('vectorBackfill', 'all')
     run_metadata_backfill = args.steps in ('metadataBackfill', 'all')
     run_retirement_report = args.steps in ('systemPipelineRetirement', 'all')
@@ -3973,6 +4020,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         vector_plan = plan_vector_backfill(vector_state, config)
     if run_metadata_backfill:
         metadata_plan = plan_metadata_backfill(vector_state, config, generate_metadata)
+    value_copies_plan = None
+    if run_search_value_copies:
+        value_copies_plan = read_search_value_copies_plan(config, base_param_prefix, profile, region)
+    reindexes_search = run_search_value_copies and value_copies_plan.action == 'run'
     backfills_vectors = run_vector_backfill and vector_plan.action == 'run'
     backfills_metadata = run_metadata_backfill and metadata_plan.action == 'run'
 
@@ -3993,6 +4044,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         step_plan.append('bucketReadConstraints')
     if run_lifecycle_report:
         step_plan.append('bucketsAndAssetLifecycleReport')
+    if run_search_value_copies:
+        if value_copies_plan.action == 'skip':
+            step_plan.append(f"searchValueCopies ({search_value_copies.SKIPPED_NO_OPENSEARCH})")
+        elif value_copies_plan.action == 'error':
+            step_plan.append("searchValueCopies (fails: the OpenSearch reindexer cannot be resolved)")
+        else:
+            step_plan.append('searchValueCopies')
     if run_vector_backfill:
         if vector_plan.action == 'skip':
             step_plan.append(f"vectorBackfill ({VECTOR_BACKFILL_SKIPPED_OUTCOME})")
@@ -4034,6 +4092,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         dry_run=dry_run,
         args_dry_run=args.dry_run,
         gated=run_location_keys or run_file_to_folder or run_orphaned_triggers or backfills_vectors or backfills_metadata
+        or reindexes_search
         or run_asset_location_index or run_comment_subscription_keys or run_bucket_read_constraints
         or run_bucket_registration_layouts or run_history_backfill,
         gated_summary=_gated_summary(run_orphaned_triggers, backfills_vectors, clears_vectors,
@@ -4043,7 +4102,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                                      copies_comments=run_comment_subscription_keys,
                                      adds_bucket_reads=run_bucket_read_constraints,
                                      stamps_layouts=run_bucket_registration_layouts,
-                                     backfills_history=run_history_backfill),
+                                     backfills_history=run_history_backfill,
+                                     reindexes_search=reindexes_search),
         confirm_account=args.confirm_account,
         step_plan=step_plan,
     ):
@@ -4056,7 +4116,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     # location index is built from the keys that step fixes. A dry run writes and bills nothing, so it goes on.
     location_keys_unfinished = False
     held_outcome = LOCATION_KEYS_UNFINISHED_OUTCOME
-    held_steps = [step for step, selected in (('vectorBackfill', run_vector_backfill),
+    held_steps = [step for step, selected in (('searchValueCopies', run_search_value_copies),
+                                              ('vectorBackfill', run_vector_backfill),
                                               ('metadataBackfill', run_metadata_backfill),
                                               ('assetLocationIndex', run_asset_location_index)) if selected]
 
@@ -4175,6 +4236,23 @@ def main(argv: Optional[List[str]] = None) -> int:
         for step in held_steps:
             if step != 'assetLocationIndex':
                 outcomes.append((step, held_outcome))
+
+    # After the location steps (the reindexer enumerates the files at the paths they settle) and before the
+    # billed backfills; it only re-sends documents, so nothing is billed.
+    if run_search_value_copies and location_keys_unfinished:
+        pass  # reported with the other held steps below
+    elif run_search_value_copies and backfills_wait:
+        logger.error(f"searchValueCopies skipped: {FILE_TO_FOLDER_STEP} did not finish in this run.")
+        outcomes.append(('searchValueCopies', BACKFILL_SKIPPED_AFTER_FILE_TO_FOLDER))
+        exit_code = exit_code or 1
+    elif run_search_value_copies:
+        logger.info("")
+        logger.info("##### STEP: Search value copies (re-index existing documents) #####")
+        result = run_search_value_copies_step(config, args, base_param_prefix, profile, region, dry_run,
+                                              plan=value_copies_plan)
+        outcomes.append(('searchValueCopies', result.outcome))
+        if result.rc != 0:
+            exit_code = result.rc
 
     if run_vector_backfill and backfills_wait:
         logger.error(f"vectorBackfill skipped: {FILE_TO_FOLDER_STEP} did not finish in this run.")

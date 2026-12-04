@@ -148,16 +148,21 @@ class TestMetadataSearchModes:
         clause = _query_builder(search_module)._build_metadata_search_query("x OR y", "value", "asset")
         should = clause["bool"]["should"]
         assert clause["bool"]["minimum_should_match"] == 1
-        # A contains search is a case-insensitive wildcard clause per `._value` subfield (#1302)
-        values = search_module.FieldClassifier.flat_object_value_fields("asset", wildcard=True)
-        for entry, word in zip(should, ("*x*", "*y*")):
-            assert entry == {"wildcard": {values[0]: {"value": word, "case_insensitive": True}}}
-        assert len(should) == 2
+        # A contains search matches the lower-cased value copy and, beside it, the case-sensitive `_value`
+        # query_string, which keeps today's matches until the documents carry the copy (#1302)
+        def expected(word):
+            return {"bool": {"minimum_should_match": 1, "should": [
+                {"wildcard": {"txt_md_values": {"value": word}}},
+                {"query_string": {"query": word, "fields": ["MD_._value"], "default_operator": "OR",
+                                  "analyze_wildcard": True, "lenient": True}},
+            ]}}
+        assert should == [expected("*x*"), expected("*y*")]
 
     def test_value_mode_term_with_colon_is_a_value(self, search_module):
         clause = _query_builder(search_module)._build_metadata_search_query("12:30", "value", "asset")
-        values = search_module.FieldClassifier.flat_object_value_fields("asset", wildcard=True)
-        assert clause == {"wildcard": {values[0]: {"value": "*12:30*", "case_insensitive": True}}}
+        assert clause["bool"]["should"][0] == {"wildcard": {"txt_md_values": {"value": "*12:30*"}}}
+        assert clause["bool"]["should"][1]["query_string"]["query"] == "*12\\:30*"
+        assert clause["bool"]["should"][1]["query_string"]["fields"] == ["MD_._value"]
 
     def test_both_mode_still_parses_field_value_pairs(self, search_module):
         clause = _query_builder(search_module)._build_metadata_search_query(

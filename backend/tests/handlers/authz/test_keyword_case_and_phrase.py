@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """A keyword search ignores letter case on every field kind (#1302), reads a double-quoted span as a phrase
-(#1309), and answers 400 above 64 distinct terms (#2206).
+(#1309), and answers 400 above 40 distinct terms (#2206, #2310 S1).
 
 The `.keyword` subfields and the flat_object `._value` fields hold whole values as case-sensitive terms, so
 the builders send a case-insensitive ``wildcard`` clause per term on them. Each case runs the real
@@ -79,38 +79,56 @@ class TestCaseIsIgnored:
         assert _found(_general(search_module, "night shift"), engine) == {"pump"}
         # an asset has no AB_ field, so only the metadata values answer
         clauses = _flat_and_keyword_clauses(_general(search_module, "night", "asset"))
-        assert not any("AB_._value" in str(c) for c in clauses)
+        assert not any("AB_" in str(c) or "txt_ab_values" in str(c) for c in clauses)
 
     def test_without_metadata_the_values_are_not_searched(self, search_module, engine, form):
         clause = _general(search_module, "maintenance", include_metadata=False)
-        assert not any("._value" in str(c) for c in clause["bool"]["should"])
+        assert not any("._value" in str(c) or "txt_" in str(c) for c in clause["bool"]["should"])
         assert _found(clause, engine) == set()
 
 
 @pytest.mark.unit
 class TestTheClauseShape:
-    def test_a_word_gets_a_case_insensitive_wildcard_on_every_keyword_typed_field(self, search_module):
+    def test_a_word_gets_a_case_insensitive_wildcard_on_every_keyword_subfield(self, search_module):
         clause = _general(search_module, "Notes")
         wildcards = {next(iter(c["wildcard"])): c["wildcard"] for c in _flat_and_keyword_clauses(clause)}
-        assert set(wildcards) >= {"str_key.keyword", "str_assetname.keyword", "list_tags.keyword",
-                                  "MD_._value", "AB_._value"}
-        for field, body in wildcards.items():
-            assert body[field] == {"value": "*Notes*", "case_insensitive": True}
+        keyword_fields = {f for f in wildcards if f.endswith(".keyword")}
+        assert keyword_fields >= {"str_key.keyword", "str_assetname.keyword", "list_tags.keyword"}
+        for field in keyword_fields:
+            assert wildcards[field][field] == {"value": "*Notes*", "case_insensitive": True}
+
+    def test_metadata_and_attribute_values_match_the_lower_cased_copy_and_never_a_ci_wildcard_on_value(
+            self, search_module):
+        """A case-insensitive wildcard or regexp on a flat_object `_value` matches nothing on OpenSearch 3.x
+        (#2310 S0), so the values are matched on the plain keyword copy with the lower-cased term, and on the
+        case-sensitive `_value` query_string beside it, which keeps today's matches until the re-index."""
+        clause = _general(search_module, "Notes")
+        should = clause["bool"]["should"]
+        copies = {next(iter(c["wildcard"])): c["wildcard"] for c in should
+                  if "wildcard" in c and next(iter(c["wildcard"])).startswith("txt_")}
+        assert copies == {"txt_md_values": {"txt_md_values": {"value": "*notes*"}},
+                          "txt_ab_values": {"txt_ab_values": {"value": "*notes*"}}}
+        flat = [c["query_string"] for c in should[1:] if "query_string" in c]
+        assert [q["fields"] for q in flat] == [["MD_._value"], ["AB_._value"]]
+        assert all(q["query"] == "*Notes*" for q in flat)
+        for entry in should:
+            for kind in ("wildcard", "regexp"):
+                if kind in entry:
+                    assert not next(iter(entry[kind])).endswith("._value")
 
     def test_no_query_string_reads_a_keyword_or_flat_field(self, search_module):
         for simple in (False, True):
             clause = _general(search_module, "Notes \"maintenance log\"", simple=simple)
-            for entry in clause["bool"]["should"]:
-                if "query_string" in entry:
-                    fields = entry["query_string"]["fields"]
-                    assert not any(f.endswith(".keyword") or f.endswith("._value") for f in fields)
+            # the one query_string over the analyzed text fields names no keyword or flat field
+            fields = clause["bool"]["should"][0]["query_string"]["fields"]
+            assert not any(f.endswith(".keyword") or f.endswith("._value") for f in fields)
 
     def test_the_regexp_fallback_uses_letter_classes(self, search_module, form):
         if form != "regexp":
             pytest.skip("regexp form only")
         clause = _general(search_module, "Note-1")
-        regexps = [c["regexp"]["MD_._value"]["value"] for c in clause["bool"]["should"]
-                   if "regexp" in c and "MD_._value" in c["regexp"]]
+        regexps = [c["regexp"]["str_assetname.keyword"]["value"] for c in clause["bool"]["should"]
+                   if "regexp" in c and "str_assetname.keyword" in c["regexp"]]
         assert regexps == [".*[nN][oO][tT][eE]-1.*"]
 
 
@@ -126,8 +144,8 @@ class TestPhrases:
         text = clause["bool"]["should"][0]["query_string"]
         assert text["query"] == '"maintenance log"'
         assert '\\"' not in text["query"]
-        values = [c["wildcard"]["MD_._value"]["value"] for c in clause["bool"]["should"]
-                  if "wildcard" in c and "MD_._value" in c["wildcard"]]
+        values = [c["wildcard"]["txt_md_values"]["value"] for c in clause["bool"]["should"]
+                  if "wildcard" in c and "txt_md_values" in c["wildcard"]]
         assert values == ["*maintenance log*"]
 
     def test_a_phrase_with_other_words_combines_by_or(self, search_module, engine, form):
@@ -154,8 +172,8 @@ class TestPhrases:
     def test_star_and_question_mark_in_a_phrase_are_literal(self, search_module, engine, form):
         clause = _general(search_module, '"a*b"')
         assert clause["bool"]["should"][0]["query_string"]["query"] == '"a\\*b"'
-        values = [c["wildcard"]["MD_._value"]["value"] for c in clause["bool"]["should"]
-                  if "wildcard" in c and "MD_._value" in c["wildcard"]]
+        values = [c["wildcard"]["txt_md_values"]["value"] for c in clause["bool"]["should"]
+                  if "wildcard" in c and "txt_md_values" in c["wildcard"]]
         assert values == ["*a\\*b*"] or form == "regexp"
         assert _found(clause, engine) == set()
 
@@ -215,41 +233,48 @@ class TestTermCap:
     def _words(self, count):
         return " ".join(f"w{i}" for i in range(count))
 
-    def test_64_distinct_words_are_accepted(self, search_module):
-        request = search_module.SimpleSearchRequestModel(query=self._words(64))
+    def test_40_distinct_words_are_accepted(self, search_module):
+        request = search_module.SimpleSearchRequestModel(query=self._words(40))
         clause = _general(search_module, request.query)
         assert clause["bool"]["should"]
 
-    def test_65_distinct_words_are_refused_on_both_routes(self, search_module):
+    def test_41_distinct_words_are_refused_on_both_routes(self, search_module):
         for model in (search_module.SimpleSearchRequestModel, search_module.SearchRequestModel):
             with pytest.raises(Exception) as raised:
-                model(query=self._words(65))
-            assert "more than 64 distinct words" in str(raised.value)
+                model(query=self._words(41))
+            assert "more than 40 distinct words or phrases" in str(raised.value)
 
     def test_repeated_words_count_once(self, search_module):
         text = " ".join(["same"] * 200)
         assert search_module.SimpleSearchRequestModel(query=text).query == text
 
     def test_a_phrase_counts_as_one_term(self, search_module):
-        text = '"' + self._words(100) + '" ' + self._words(63)
+        text = '"' + self._words(100) + '" ' + self._words(39)
         assert search_module.SimpleSearchRequestModel(query=text).query == text
 
     def test_the_contains_form_refuses_over_the_cap_with_a_400(self, search_module):
         builder = search_module.DualIndexQueryBuilder(search_module.DatabaseAccessManager())
         with pytest.raises(search_module.VAMSGeneralErrorResponse) as raised:
-            builder._build_metadata_search_query(self._words(65), "value", "asset")
-        assert "more than 64 distinct words" in str(raised.value)
+            builder._build_metadata_search_query(self._words(41), "value", "asset")
+        assert "more than 40 distinct words or phrases" in str(raised.value)
         assert raised.value.status_code == 400
         simple = search_module.SimpleSearchQueryBuilder(search_module.DatabaseAccessManager())
-        request = search_module.SimpleSearchRequestModel(metadataValue=self._words(65))
+        request = search_module.SimpleSearchRequestModel(metadataValue=self._words(41))
         with pytest.raises(search_module.VAMSGeneralErrorResponse):
             simple._build_simple_query_clause(request, ["db1"], "asset")
 
-    def test_the_clause_fan_out_per_term_is_bounded(self, search_module):
-        """Each term adds one wildcard per keyword-typed field and one text-field expansion per text field
-        (about 22 on the file index). MAX_SEARCH_TERMS x that fan-out is what OpenSearch's max_clause_count
-        (1,024 by default) limits; the live check in the plan sends 64 words (planning DEV-HANDOFF, S1)."""
-        clause = _general(search_module, "word")
-        keyword_typed = len([c for c in clause["bool"]["should"] if "wildcard" in c])
-        text_fields = len(clause["bool"]["should"][0]["query_string"]["fields"])
-        assert keyword_typed + text_fields <= 24
+    def test_the_clauses_of_40_terms_stay_under_the_engine_limit(self, search_module):
+        """Counted as OpenSearch counts them: every leaf clause of the tree (a query_string counts one per field
+        it expands to), 1,024 by default. Live, 46 words was the most the file index took with no filter, about 22
+        clauses a term; 40 terms x 24 leaves 64 for the filters and the authorization clauses."""
+        def leaves(node):
+            if "bool" in node:
+                return sum(leaves(c) for part in node["bool"].values() if isinstance(part, list) for c in part)
+            if "query_string" in node:
+                return len(node["query_string"]["fields"])
+            return 1
+
+        for index_type, per_term_max in (("file", 24), ("asset", 22)):
+            one = leaves(_general(search_module, "word", index_type))
+            assert one <= per_term_max, (index_type, one)
+            assert one * 40 + 64 <= 1024, (index_type, one)

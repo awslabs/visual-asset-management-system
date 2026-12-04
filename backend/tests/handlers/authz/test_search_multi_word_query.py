@@ -74,13 +74,13 @@ def _general(module, query, index_type="file", simple=False):
 
 
 def _matches_keyword_value(general, value):
-    """Whether the keyword-typed wildcard clauses of a general query match one whole keyword value
-    (a `.keyword` or `_value` field), as OpenSearch reads ``case_insensitive``."""
+    """Whether the wildcard clauses of a general query on the `.keyword` fields (``case_insensitive``) and on
+    the lower-cased value copies (a plain keyword, the term lower-cased) match one whole keyword value."""
     clauses = [c["wildcard"] for c in general["bool"]["should"] if "wildcard" in c]
     assert clauses
     for clause in clauses:
-        (_, spec), = clause.items()
-        assert spec["case_insensitive"] is True
+        (field, spec), = clause.items()
+        assert spec.get("case_insensitive", False) is (not field.startswith("txt_"))
     return any(_wildcard(spec["value"], lower=True).fullmatch(value.lower())
                for clause in clauses for spec in clause.values())
 

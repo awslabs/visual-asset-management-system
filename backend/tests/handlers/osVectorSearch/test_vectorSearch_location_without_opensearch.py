@@ -82,6 +82,17 @@ class TestAnAssetAnswer:
         _, body = call(svc, FakeStore([item()]), {"query": "x", "entityTypes": ["asset"]})
         assert hits_of(body)[0]["_source"]["geo_MD_location"]["type"] == "Point"
 
+    def test_a_fractional_seconds_date_beside_a_location_still_gives_the_pin(self, svc, table):
+        """D3 of the #2310 review: the metadata reader logged through an undefined name on this value, so the
+        step turned it into a location:unavailable warning and no pin."""
+        rows(svc, ("db1", "a1"))
+        table.by_key["db1:a1:/"] = [record("observed", "2026-01-01T10:00:00.123Z"), record("lat", "47.61"),
+                                    record("lon", "-122.33")]
+        status, body = call(svc, FakeStore([item()]), {"query": "x", "entityTypes": ["asset"]})
+        assert status == 200
+        assert hits_of(body)[0]["_source"]["geo_MD_location"]["type"] == "Point"
+        assert body["warnings"] == []
+
     def test_a_malformed_location_gives_no_geo_field_and_no_error(self, svc, table):
         rows(svc, ("db1", "a1"))
         table.by_key["db1:a1:/"] = [record("location", "not json at all")]

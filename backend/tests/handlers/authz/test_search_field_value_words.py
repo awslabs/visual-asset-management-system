@@ -138,8 +138,9 @@ class TestSimpleSearchMetadataValue:
         assert self._clause(search_module, "Line 3*", "asset")["query_string"]["query"] == "Line\\ 3*"
 
     def test_one_word_is_unchanged(self, search_module):
+        # a contains search: the lower-cased value copy, and the case-sensitive `_value` clause beside it (#1302)
         assert self._clause(search_module, "night")["bool"]["should"][0] == {
-            "wildcard": {"MD_._value": {"value": "*night*", "case_insensitive": True}}}
+            "wildcard": {"txt_md_values": {"value": "*night*"}}}
         assert self._clause(search_module, "Train*")["query_string"]["query"] == "Train*"
 
 

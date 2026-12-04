@@ -144,7 +144,11 @@ class TestFieldNames:
 
     def test_wildcard_terms_name_the_value_subfields_on_both_engines(self, search_module, engine):
         assert _metadata(search_module, "*325", "both", "file")["query_string"]["fields"] == ["MD_._value", "AB_._value"]
-        # A contains search is a case-insensitive wildcard clause per `._value` subfield (#1302)
+        # A contains search matches the lower-cased value copy of each root, and the case-sensitive `_value`
+        # query_string beside it (#1302)
         for clause in (_metadata(search_module, "SBXC", "value", "file"),
                        _simple_value(search_module, "SBXC", "file")):
-            assert [next(iter(c["wildcard"])) for c in clause["bool"]["should"]] == ["MD_._value", "AB_._value"]
+            should = clause["bool"]["should"]
+            assert [next(iter(c["wildcard"])) for c in should if "wildcard" in c] == ["txt_md_values", "txt_ab_values"]
+            assert [c["query_string"]["fields"] for c in should if "query_string" in c] == \
+                [["MD_._value"], ["AB_._value"]]

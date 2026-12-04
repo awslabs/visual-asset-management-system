@@ -20660,7 +20660,7 @@ components:
                 query:
                     type: string
                     maxLength: 5000
-                    description: "Keyword search text, read as terms combined by OR. Each whitespace-separated word matches anywhere inside a value; a span in one pair of double quotes is a phrase that must appear in order. Letter case is ignored in every searched field. An unbalanced quote, empty quotes and a quote inside a word are literal; * and ? and the words AND, OR and NOT are literal. More than 64 distinct terms is a 400."
+                    description: "Keyword search text, read as terms combined by OR. Each whitespace-separated word matches anywhere inside a value; a span in one pair of double quotes is a phrase that must appear in order. Letter case is ignored in every searched field. An unbalanced quote, empty quotes and a quote inside a word are literal; * and ? and the words AND, OR and NOT are literal. More than 40 distinct terms is a 400."
                 entityTypes:
                     type: array
                     maxItems: 2
@@ -20736,7 +20736,7 @@ components:
                 query:
                     type: string
                     maxLength: 5000
-                    description: "Keyword search text, read as terms combined by OR. Each whitespace-separated word matches anywhere inside a value; a span in one pair of double quotes is a phrase that must appear in order. Letter case is ignored in every searched field. An unbalanced quote, empty quotes and a quote inside a word are literal; * and ? and the words AND, OR and NOT are literal. More than 64 distinct terms is a 400."
+                    description: "Keyword search text, read as terms combined by OR. Each whitespace-separated word matches anywhere inside a value; a span in one pair of double quotes is a phrase that must appear in order. Letter case is ignored in every searched field. An unbalanced quote, empty quotes and a quote inside a word are literal; * and ? and the words AND, OR and NOT are literal. More than 40 distinct terms is a 400."
                 tokens:
                     type: array
                     maxItems: 100

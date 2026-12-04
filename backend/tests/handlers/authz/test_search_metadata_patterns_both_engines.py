@@ -186,7 +186,10 @@ class TestTheFieldsNamedAreTheSameOnBothEngines:
         assert _metadata(search_module, "TrainSet:Train*", "both", "asset")["query_string"]["query"] == \
             "MD_.TrainSet:Train*"
         general = _general(search_module, "maintenance", "file")["bool"]["should"]
-        # The keyword search names the `._value` subfields in case-insensitive wildcard clauses (#1302)
-        flat = [next(iter(c["wildcard"])) for c in general if "wildcard" in c and next(iter(c["wildcard"])).endswith("._value")]
-        assert flat == ["MD_._value", "AB_._value"]
+        # The keyword search matches the lower-cased value copies, and names the `._value` subfields only in
+        # their own case-sensitive query_string clauses, never in the text-field one (#1302)
+        copies = [next(iter(c["wildcard"])) for c in general if "wildcard" in c and next(iter(c["wildcard"])).startswith("txt_")]
+        assert copies == ["txt_md_values", "txt_ab_values"]
+        flat = [c["query_string"]["fields"] for c in general[1:] if "query_string" in c]
+        assert flat == [["MD_._value"], ["AB_._value"]]
         assert all(not f.endswith("._value") for f in general[0]["query_string"]["fields"])
