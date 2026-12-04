@@ -125,6 +125,8 @@ archived pipeline. Remove the pipeline from every workflow that uses it first.
 
 ### Updating a pipeline
 
+A system pipeline's fields are shown dimmed and locked; only **Enabled** can change. **Create Pipeline** always opens on the first step with empty defaults, also after you edited another pipeline. Each field's hint and validation message are tied to the field, so a screen reader announces them with it.
+
 Editing a pipeline updates the pipeline itself. When the edit changes a setting compiled into workflow state
 machines — the execution type, the target function, queue, event bus or farm, the callback mode, the timeouts,
 or the AWS Deadline Cloud job settings — VAMS redeploys every non-archived workflow that references the
@@ -195,6 +197,8 @@ strip to correct it. See
 for the tag schema fields and the quoting rule in detail.
 
 ## Viewing available workflows
+
+A workflow opens read-only, titled **View Workflow**, when your role may not update it (the same view a system workflow has). Pipelines your role cannot read are not requested, and a pipeline reference that does not resolve is shown as a note instead of an error that blocks saving.
 
 1. Navigate to **Workflows** from the left navigation menu.
 2. Select a database or view all workflows across databases.
@@ -319,6 +323,8 @@ A **Validation** panel reports what it found before and after saving, split by c
 Workflows can be executed in two ways:
 
 ### Manual execution
+
+**Execute Workflow** is disabled, with the reason, for a role that may not run workflows. In the execute dialog the review step names a whole-asset selection ("whole asset (all files)") and a folder selection instead of counting each as one file, and the workflow list shows "Loading workflows", or "Workflows could not be loaded" with **Retry**.
 
 Start an execution from **Execute workflow** on the Executions board, from an asset's **Automation**
 menu (in the file manager toolbar, beside **Export**), or from the **Execute** action on a workflow.
@@ -532,6 +538,8 @@ Workflow execution is asynchronous. Results (output files, previews, metadata) a
 :::
 
 ### Execution details
+
+A broken or unauthorized execution link shows "This execution does not exist or the link is not valid." or "Your role does not allow viewing this execution.", with a **Back to executions** link. The code editors on the pipeline template form retry a failed download and show "The editor could not be loaded" with **Retry** inside the form.
 
 Selecting an execution opens its detail view. The header states the run's identity and outcome — status,
 workflow, trigger, start and stop times and duration — together with where it wrote: the **Output Type**
