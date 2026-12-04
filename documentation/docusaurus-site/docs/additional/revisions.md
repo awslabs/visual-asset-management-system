@@ -302,6 +302,16 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 
 **Key fixes:**
 
+-   **Asset Edit button follows the update route** — The asset page's Edit button is disabled, with the reason, for a role that may not update the asset. (issue #1642)
+-   **File Metadata read-only without write routes** — File Metadata is read-only for a role that may not write file metadata. (issue #1886)
+-   **File version Revert To and Download follow the role's routes** — File versions' Revert To and Download are disabled, with the reason, for a role whose routes do not allow them; Download is also disabled for an asset that is not distributable (issue #1162). (issue #2146)
+-   **Execute Workflow follows the execute route** — The file manager's Execute Workflow action is disabled, with the reason, for a role that may not run workflows. (issue #1037)
+-   **Broken execution link message** — A broken execution link shows a plain message instead of the API's validation pattern. (issue #1164)
+-   **Finished uploads show no time remaining** — Finished upload rows show no time remaining. (issue #896)
+-   **API Key Management columns sort** — API Key Management columns sort the keys on the page. (issue #1438)
+-   **Metadata tab switch shows the right rows** — Switching file panel tabs while a read is loading no longer shows the other tab's rows. (issue #1885)
+-   **Configuration error screen status text** — The configuration error screen no longer shows empty parentheses after the HTTP status. (issue #1697)
+-   **Server error loading an asset** — A server error loading an asset says to try again instead of "invalid response". (issue #1867)
 -   **Database create names an unavailable bucket** — Database create names an unknown or unavailable bucket ("Bucket ID not found or not available") instead of a generic error, also when bucket sync creates the database. (issue #1906)
 -   **Folder key download answers a clear 400** — Downloading a folder key with downloadType assetFile answers a clear 400 instead of "File not found" or a link to an empty object; list the folder and download each file, or use Download as Zip. (issue #1186)
 -   **Pipeline Lambda functions are tagged** — Lambda functions VAMS creates for pipelines are tagged with their pipeline, database and stack, and the upgrade report lists every such function for cleanup; archiving a pipeline still keeps its function. (issue #1685)

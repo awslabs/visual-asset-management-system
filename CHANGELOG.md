@@ -370,6 +370,16 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
+-   **Web** The asset page's Edit button is disabled, with the reason, for a role that may not update the asset. ([#1642](https://github.com/awslabs/visual-asset-management-system/issues/1642))
+-   **Web** File Metadata is read-only for a role that may not write file metadata. ([#1886](https://github.com/awslabs/visual-asset-management-system/issues/1886))
+-   **Web** File versions' Revert To and Download are disabled, with the reason, for a role whose routes do not allow them; Download is also disabled for an asset that is not distributable (issue #1162). ([#2146](https://github.com/awslabs/visual-asset-management-system/issues/2146))
+-   **Web** The file manager's Execute Workflow action is disabled, with the reason, for a role that may not run workflows. ([#1037](https://github.com/awslabs/visual-asset-management-system/issues/1037))
+-   **Web** A broken execution link shows a plain message instead of the API's validation pattern. ([#1164](https://github.com/awslabs/visual-asset-management-system/issues/1164))
+-   **Web** Finished upload rows show no time remaining. ([#896](https://github.com/awslabs/visual-asset-management-system/issues/896))
+-   **Web** API Key Management columns sort the keys on the page. ([#1438](https://github.com/awslabs/visual-asset-management-system/issues/1438))
+-   **Web** Switching file panel tabs while a read is loading no longer shows the other tab's rows. ([#1885](https://github.com/awslabs/visual-asset-management-system/issues/1885))
+-   **Web** The configuration error screen no longer shows empty parentheses after the HTTP status. ([#1697](https://github.com/awslabs/visual-asset-management-system/issues/1697))
+-   **Web** A server error loading an asset says to try again instead of "invalid response". ([#1867](https://github.com/awslabs/visual-asset-management-system/issues/1867))
 -   **Backend** Database create names an unknown or unavailable bucket ("Bucket ID not found or not available") instead of a generic error, also when bucket sync creates the database. ([#1906](https://github.com/awslabs/visual-asset-management-system/issues/1906))
 -   **Backend** Downloading a folder key with downloadType assetFile answers a clear 400 instead of "File not found" or a link to an empty object; list the folder and download each file, or use Download as Zip. ([#1186](https://github.com/awslabs/visual-asset-management-system/issues/1186))
 -   **Backend** Lambda functions VAMS creates for pipelines are tagged with their pipeline, database and stack, and the upgrade report lists every such function for cleanup; archiving a pipeline still keeps its function. ([#1685](https://github.com/awslabs/visual-asset-management-system/issues/1685))
