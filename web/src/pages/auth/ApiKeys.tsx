@@ -12,7 +12,7 @@ import Header from "@cloudscape-design/components/header";
 import Pagination from "@cloudscape-design/components/pagination";
 import SegmentedControl from "@cloudscape-design/components/segmented-control";
 import SpaceBetween from "@cloudscape-design/components/space-between";
-import Table from "@cloudscape-design/components/table";
+import Table, { TableProps } from "@cloudscape-design/components/table";
 import TextContent from "@cloudscape-design/components/text-content";
 import TextFilter from "@cloudscape-design/components/text-filter";
 import Grid from "@cloudscape-design/components/grid";
@@ -236,6 +236,11 @@ export default function ApiKeys() {
     const [deleteInProgress, setDeleteInProgress] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [filterText, setFilterText] = useState("");
+    const [sortingColumn, setSortingColumn] = useState<TableProps.SortingColumn<any> | undefined>(
+        undefined
+    );
+    const [sortingDescending, setSortingDescending] = useState(false);
+    const sortingField = sortingColumn?.sortingField;
 
     // Server-side token paging: tokens[i] is the startingToken that fetches page i
     // (tokens[0] is undefined). hasMore tracks whether the page shown reported a NextToken
@@ -377,6 +382,29 @@ export default function ApiKeys() {
               );
           })
         : allItems;
+
+    // Sorting orders the page of keys shown; the server pages the list, so a sort does not reach
+    // keys on other pages.
+    const sortedItems = React.useMemo(() => {
+        if (!sortingField) return filteredItems;
+        const direction = sortingDescending ? -1 : 1;
+        const compare = (a: any, b: any) => {
+            const left = a?.[sortingField];
+            const right = b?.[sortingField];
+            // A key without the field sorts last, whichever way the column is ordered.
+            if (left === undefined || left === null || left === "") {
+                return right === undefined || right === null || right === "" ? 0 : 1;
+            }
+            if (right === undefined || right === null || right === "") return -1;
+            if (typeof left === "boolean" || typeof right === "boolean") {
+                return (Number(left) - Number(right)) * direction;
+            }
+            return (
+                String(left).localeCompare(String(right), undefined, { numeric: true }) * direction
+            );
+        };
+        return [...filteredItems].sort(compare);
+    }, [filteredItems, sortingField, sortingDescending]);
 
     const columnDefinitions = [
         {
@@ -521,12 +549,17 @@ export default function ApiKeys() {
                     <Table
                         loading={loading}
                         loadingText="Loading API keys..."
-                        items={filteredItems}
+                        items={sortedItems}
                         columnDefinitions={columnDefinitions}
                         selectionType="single"
                         selectedItems={selectedItems}
                         onSelectionChange={({ detail }) => setSelectedItems(detail.selectedItems)}
-                        sortingDisabled={false}
+                        sortingColumn={sortingColumn}
+                        sortingDescending={sortingDescending}
+                        onSortingChange={({ detail }) => {
+                            setSortingColumn(detail.sortingColumn);
+                            setSortingDescending(!!detail.isDescending);
+                        }}
                         pagination={
                             <Pagination
                                 currentPageIndex={currentPageIndex}
