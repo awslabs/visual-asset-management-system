@@ -66,6 +66,11 @@ interface WorkflowPickerProps {
     onSelect: (key: string) => void;
     /** Files the launch will run on, when the caller already knows them. */
     presetInputFiles?: ExecuteInputFile[];
+    /** The workflow list is still being read: an empty list is not yet an answer. */
+    loading?: boolean;
+    /** The workflow list could not be read; `onRetry` reads it again. */
+    loadFailed?: boolean;
+    onRetry?: () => void;
 }
 
 /**
@@ -79,6 +84,9 @@ const WorkflowPicker: React.FC<WorkflowPickerProps> = ({
     selectedKey,
     onSelect,
     presetInputFiles,
+    loading = false,
+    loadFailed = false,
+    onRetry,
 }) => {
     const [query, setQuery] = useState("");
 
@@ -190,7 +198,24 @@ const WorkflowPicker: React.FC<WorkflowPickerProps> = ({
                 }}
                 className="orch-outline max-h-[52vh] overflow-y-auto rounded-lg border border-border-default"
             >
-                {filtered.length === 0 ? (
+                {filtered.length === 0 && loading ? (
+                    <p role="status" className="p-3 text-sm text-text-secondary">
+                        Loading workflows…
+                    </p>
+                ) : filtered.length === 0 && loadFailed ? (
+                    <div role="alert" className="p-3 text-sm text-text-secondary">
+                        <p>Workflows could not be loaded.</p>
+                        {onRetry && (
+                            <button
+                                type="button"
+                                onClick={onRetry}
+                                className="mt-2 underline text-text-primary"
+                            >
+                                Retry
+                            </button>
+                        )}
+                    </div>
+                ) : filtered.length === 0 ? (
                     <p className="p-3 text-sm text-text-secondary">
                         {query.trim()
                             ? `No workflows match “${query.trim()}”.`
