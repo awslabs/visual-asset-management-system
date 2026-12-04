@@ -231,11 +231,9 @@ const SessionCards: React.FC<SessionCardsProps> = ({ rows, ariaLabel, stale, ren
 };
 
 /** The admin's view of EDH sessions: every session on the cluster, or the stale ones. */
-/** A new launch EDH lists as pending or placing that no start was accepted for: it has no instance. */
+/** Whether the API refuses a stop of this session (a new launch EDH has not placed); its answer, not a guess. */
 export const isUnplacedLaunch = (instance: EdhAdminInstance): boolean =>
-    (instance.edhState === "pending" || instance.edhState === "placing") &&
-    instance.state === "CREATING" &&
-    instance.lastError !== "START_STALLED";
+    instance.unplacedLaunch === true;
 
 const InstancesTab: React.FC<InstancesTabProps> = ({ can }) => {
     const toast = useToast();

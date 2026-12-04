@@ -14737,6 +14737,9 @@ components:
                 edhState:
                     type: string
                     nullable: true
+                unplacedLaunch:
+                    type: boolean
+                    description: "True when EDH has not placed this new launch on an instance (state `pending` or `placing`, no instance, no accepted start): an administrative stop answers `409` and Deactivate is the way out."
                 owner:
                     type: string
                     nullable: true

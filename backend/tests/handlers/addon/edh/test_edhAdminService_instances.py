@@ -337,6 +337,19 @@ class TestStopAndDeactivate:
         assert fakes.edh.calls_to("stop_desktop") == []
         fakes.table.update_item.assert_not_called()
 
+    def test_the_list_flags_the_launch_the_stop_would_refuse(self, monkeypatch):
+        sessions = [edh_desktop("s-1", "vowner1", "pending"),
+                    edh_desktop("s-2", "vowner2", "pending", instance_id="i-0abc"),
+                    edh_desktop("s-3", "vowner3", "running")]
+        fakes = install_admin_fakes(monkeypatch, edh=_client(sessions), rows=_rows())
+
+        response = fakes.module.lambda_handler(make_event("GET", INSTANCES_PATH), {})
+
+        flags = {item["sessionId"]: item["unplacedLaunch"] for item in response_body(response)["Items"]}
+        assert flags["s-1"] is True
+        assert flags["s-2"] is False
+        assert flags["s-3"] is False
+
     def test_stop_of_a_pending_desktop_that_has_an_instance_is_still_sent_to_edh(self, monkeypatch):
         # A resumed desktop is pending again but keeps its instance: EDH can carry that stop out.
         fakes = install_admin_fakes(
