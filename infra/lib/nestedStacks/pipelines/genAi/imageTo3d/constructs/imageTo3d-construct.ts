@@ -49,6 +49,7 @@ import {
 } from "../../../constructs/stateTimeoutBatchSubmitJob";
 import { ImageTo3dModelImage } from "./imageTo3dCodeBuild-construct";
 import { huggingFaceTokenSecret } from "../../nvidia/customResources/huggingFaceTokenSecret";
+import { stateMachineLogs } from "../../../../../helper/stateMachineLogging";
 
 export interface ImageTo3dConstructProps extends cdk.StackProps {
     config: Config.Config;
@@ -1161,11 +1162,7 @@ aws s3 cp /var/log/imageto3d-efs-mount.log s3://${modelCacheBucket.bucketName}/m
             // states around it, so pipelineEnd always runs and closes the token; the pipeline's own
             // 4h task timeout in turn envelopes this.
             timeout: IMAGE_TO_3D_STATE_MACHINE_TIMEOUT,
-            logs: {
-                destination: stateMachineLogGroup,
-                includeExecutionData: true,
-                level: sfn.LogLevel.ALL,
-            },
+            logs: stateMachineLogs(stateMachineLogGroup),
             tracingEnabled: true,
         });
 

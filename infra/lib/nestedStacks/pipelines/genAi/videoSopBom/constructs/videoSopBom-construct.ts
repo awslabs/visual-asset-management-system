@@ -49,6 +49,7 @@ import {
     VAMS_PIPELINE_TAG_VALUES,
 } from "../../../constructs/pipelineJobTags";
 import path = require("path");
+import { stateMachineLogs } from "../../../../../helper/stateMachineLogging";
 
 export interface VideoSopBomConstructProps extends cdk.StackProps {
     config: Config.Config;
@@ -503,11 +504,7 @@ export class VideoSopBomConstruct extends Construct {
             // long-queued job reaches pipelineEnd through the task's Catch -- which releases the
             // external task token -- rather than being cut short by an execution-level States.Timeout.
             timeout: VIDEO_SOP_BOM_STATE_MACHINE_TIMEOUT,
-            logs: {
-                destination: stateMachineLogGroup,
-                includeExecutionData: true,
-                level: sfn.LogLevel.ALL,
-            },
+            logs: stateMachineLogs(stateMachineLogGroup),
             tracingEnabled: true,
         });
 

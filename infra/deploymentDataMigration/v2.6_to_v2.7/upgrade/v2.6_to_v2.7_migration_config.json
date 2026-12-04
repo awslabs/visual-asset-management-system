@@ -48,7 +48,11 @@
     "database_storage_table_name": null,
     "bucket_read_constraints_output_dir": null,
 
-    "_comment_lifecycle_report_step": "===== STEP: bucketsAndAssetLifecycleReport (report only; runs after bucketReadConstraints) =====",
+    "_comment_workflow_logging_step": "===== STEP: workflowStateMachineLogging (runs after bucketReadConstraints) =====",
+    "_comment_workflow_logging": "From v2.7 no state machine writes execution data (state input and output) to CloudWatch Logs. CloudFormation updates the machines the stacks define; the workflow state machines VAMS builds at run time are updated by this step: it turns the setting off on each workflow's state machine and on the published version its executions start on, and points the workflow record's workflowVersionArn at that version (conditional on the record still naming the version it read). The definition, role and tracing are not sent. A repeat changes nothing. At most 1000 machines are changed per run; re-run to resume (limit lowers it). The report goes to the output directory below (the current directory when null). Uses workflow_storage_table_name_v2 above.",
+    "workflow_state_machine_logging_output_dir": null,
+
+    "_comment_lifecycle_report_step": "===== STEP: bucketsAndAssetLifecycleReport (report only; runs last, after workflowStateMachineLogging) =====",
     "_comment_lifecycle_report": "Lists records that need an administrator's decision after the upgrade and changes nothing, in a dry run and with --execute alike: bucket registrations that left the configuration (stored retired, reported as disconnected) with their databases and live and archived asset counts; the Lambda functions VAMS created for pipelines (whether the pipeline is archived, whether the function exists, whether it is tagged); empty assets that bucket sync created for a file placed directly under a base prefix; asset IDs with control characters; and, with report_orphan_folders true (or --report-orphan-folders), first-level folders under each active registration that hold only a folder marker and that no asset names. One JSON line per finding goes to bucketsAndAssetLifecycleReport-report-<UTC time>.jsonl in buckets_asset_lifecycle_report_output_dir (default: the working directory). report_orphan_folders lists each registration once, up to buckets_asset_lifecycle_report_max_keys keys (default 100000). Reads the S3 asset buckets, database, asset and pipeline tables (resolved from the prefix), Amazon S3 and AWS Lambda.",
     "buckets_asset_lifecycle_report_output_dir": null,
     "report_orphan_folders": false,
@@ -162,6 +166,10 @@
         "bucketReadConstraints: gives each role whose constraints allow GET /buckets, POST /database or",
         "  PUT /database/{databaseId} and that has no bucket constraint the bucket read the shipped role templates",
         "  carry; changes no other constraint. Report goes to bucket_read_constraints_output_dir.",
+        "workflowStateMachineLogging: turns execution data off on every workflow state machine VAMS built at run",
+        "  time and on the published version its executions start on, and points the workflow record at that",
+        "  version. Definition, role and tracing are not sent; a repeat changes nothing. Report goes to",
+        "  workflow_state_machine_logging_output_dir.",
         "vectorBackfill: invokes the deployed vectorReindexer with {operation: enqueue|both, dryRun, limit}. The",
         "  reindexer enumerates the latest live version of every file and enqueues one system-workflow",
         "  execution per file (paced by app.vectorSearch.indexingConcurrency). The step returns when the work is",

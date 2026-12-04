@@ -4648,6 +4648,33 @@ export function getConfig(app: cdk.App): Config {
         );
     }
 
+    // The ALB listener takes a certificate from the deployment's own Region and partition. The
+    // GovCloud and EU Sovereign templates ship a placeholder ARN (<REGION>, <ACCOUNTID>,
+    // <CERTIFICATEID>) that passes the empty check above and would otherwise fail only at deploy.
+    if (config.app.useAlb.enabled) {
+        const albCertMatch = ACM_CERTIFICATE_ARN_PATTERN.exec(config.app.useAlb.certificateArn);
+        if (
+            !albCertMatch ||
+            albCertMatch[1] !== config.env.partition ||
+            albCertMatch[2] !== config.env.region
+        ) {
+            throw new Error(
+                "Configuration Error: app.useAlb.certificateArn must be the ARN of an ACM certificate in " +
+                    `the ${config.env.partition} partition and the deployment Region (${config.env.region}); ` +
+                    "replace any <...> placeholder from the configuration template with real values. " +
+                    "Provided ARN: " +
+                    config.app.useAlb.certificateArn
+            );
+        }
+        if (/(^|\.)example\.(com|org|net)$/i.test(config.app.useAlb.domainHost)) {
+            console.warn(
+                "Configuration Warning: app.useAlb.domainHost is still an example domain (" +
+                    config.app.useAlb.domainHost +
+                    "). Set the hostname users will browse to."
+            );
+        }
+    }
+
     // The ALB web app bucket is named domainHost and its access-logs bucket domainHost +
     // "-webappaccesslogs", so domainHost must be a bucket name 17 characters short of the
     // 63-character limit.

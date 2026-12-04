@@ -53,6 +53,7 @@ import {
 import { requireHuggingFaceTokenSecret } from "../../customResources/huggingFaceTokenSecret";
 import { NVIDIA_BATCH_ATTEMPT_DURATION, NVIDIA_HF_CACHE_STALE_ENV } from "../../hfCacheStale";
 import { DockerImageAsset, Platform } from "aws-cdk-lib/aws-ecr-assets";
+import { stateMachineLogs } from "../../../../../../helper/stateMachineLogging";
 
 export interface CosmosPredictConstructProps extends cdk.StackProps {
     config: Config.Config;
@@ -895,11 +896,7 @@ chown -R 10000:10000 /mnt/efs/cosmos-models
                     // job reaches its own failure path — and the task-token callback — rather than
                     // being cut short by the state machine.
                     timeout: Duration.hours(9),
-                    logs: {
-                        destination: stateMachineLogGroup,
-                        includeExecutionData: true,
-                        level: sfn.LogLevel.ALL,
-                    },
+                    logs: stateMachineLogs(stateMachineLogGroup),
                     tracingEnabled: true,
                 }
             );

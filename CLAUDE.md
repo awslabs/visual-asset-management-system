@@ -677,6 +677,7 @@ VAMS uses single-table design with composite keys. Common patterns:
 -   **IP range restrictions** — optional, via the custom authorizer
 -   **No secrets in code** — use SSM parameters or Secrets Manager
 -   **CDK Nag enforcement** — all stacks checked against AWS Solutions rules
+-   **No execution data in state machine logs** — every VAMS Step Functions state machine logs every state transition (level ALL) and never the state input and output (`includeExecutionData: false`), because the input carries values such as the workflow task token. CDK machines use `stateMachineLogs()` (`infra/lib/helper/stateMachineLogging.ts`, guard `infra/test/security/stateMachineLogging.test.ts`), runtime-built workflow machines use `STATE_MACHINE_LOGGING_INCLUDE_EXECUTION_DATA` (`backend/backend/common/workflows/stepfunctions_builder.py`). There is no setting to turn it back on; the v2.6-to-v2.7 `workflowStateMachineLogging` migration step updates workflows saved by v2.6.
 
 ---
 

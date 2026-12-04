@@ -10,11 +10,13 @@ import { storageResources } from "../../storage/storageBuilder-nestedStack";
 import {
     AwsCustomResource,
     AwsSdkCall,
-    AwsCustomResourcePolicy,
     PhysicalResourceId,
     PhysicalResourceIdReference,
 } from "aws-cdk-lib/custom-resources";
-import { SEED_CUSTOM_RESOURCE_SERVICE_TIMEOUT } from "../../../helper/seedCustomResource";
+import {
+    SEED_CUSTOM_RESOURCE_SERVICE_TIMEOUT,
+    AUTH_DEFAULTS_SEED_TIMESTAMP,
+} from "../../../helper/seedCustomResource";
 import { Construct } from "constructs";
 import { Config } from "../../../../config/config";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
@@ -90,10 +92,10 @@ function convertConstraintToNewFormat(constraint: any): any[] {
             ),
         },
         dateCreated: {
-            S: new Date().toISOString(),
+            S: AUTH_DEFAULTS_SEED_TIMESTAMP,
         },
         dateModified: {
-            S: new Date().toISOString(),
+            S: AUTH_DEFAULTS_SEED_TIMESTAMP,
         },
         createdBy: {
             S: "SYSTEM_USER",
@@ -179,7 +181,7 @@ export class DynamoDbAuthDefaultsROConstructStack extends Construct {
                         S: "INTERNAL_SYSTEM",
                     },
                     createdOn: {
-                        S: new Date().toISOString(),
+                        S: AUTH_DEFAULTS_SEED_TIMESTAMP,
                     },
                     mfaRequired: {
                         BOOL: false,
