@@ -158,7 +158,8 @@ test.describe("Audit Log Search: the deployment switched it off", () => {
         const mock = await installAuditMocks(page);
         await decideAuditPage(page, true);
         await switchSearchOff(page);
-        await page.goto("/#/compliance/audit/");
+        // A page every role can reach: the compliance listing needs a route a read-only role lacks.
+        await page.goto("/#/");
         await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible({
             timeout: 60_000,
         });
