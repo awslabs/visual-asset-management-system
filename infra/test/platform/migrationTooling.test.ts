@@ -1647,8 +1647,8 @@ describe("the v2.6 to v2.7 fileVersionHistoryBackfill step", () => {
             path.join(DOCS_ROOT, "deployment/update-the-solution.md"),
             "utf8"
         );
-        expect(page).toContain(
-            "| File version history backfill     | `fileVersionHistoryBackfill` |"
+        expect(page).toMatch(
+            /\| File version history backfill\s+\| `fileVersionHistoryBackfill`\s+\|/
         );
     });
 });

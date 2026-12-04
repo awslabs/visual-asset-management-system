@@ -300,7 +300,11 @@ describe("custom resources wait for the KMS grant of the role they run as", () =
             expect(found.length).toBeGreaterThan(20);
             expect(found.some((p) => /^CRAuthKmsPolicy/.test(p.policy.logicalId))).toBe(true);
             expect(found.some((p) => /DefaultPolicy/.test(p.policy.logicalId))).toBe(true);
-            expect(found.some((p) => /CustomResourcePolicy/.test(p.policy.logicalId))).toBe(true);
+            expect(
+                found.some((p) =>
+                    /^VamsAwsCustomResourceRoleDefaultPolicy/.test(p.policy.logicalId)
+                )
+            ).toBe(true);
         });
 
         it("every KMS grant is in place before the custom resource runs when the CMK is on", () => {

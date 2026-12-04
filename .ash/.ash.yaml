@@ -1829,18 +1829,18 @@ global_settings:
         # next line: invalid secret-name prefixes the EDH config check must refuse.
         - rule_id: SECRET-SECRET-KEYWORD
           path: infra/test/addon/edh/edhWorkstationsConfig.test.ts
-          line_start: 1121
-          line_end: 1121
+          line_start: 1126
+          line_end: 1126
           reason: test fixture, a name prefix the config check refuses, not a secret
         - rule_id: SECRET-SECRET-KEYWORD
           path: infra/test/addon/edh/edhWorkstationsConfig.test.ts
-          line_start: 1124
-          line_end: 1124
+          line_start: 1129
+          line_end: 1129
           reason: test fixture, a name prefix the config check refuses, not a secret
         - rule_id: SECRET-SECRET-KEYWORD
           path: infra/test/addon/edh/edhWorkstationsConfig.test.ts
-          line_start: 1137
-          line_end: 1137
+          line_start: 1142
+          line_end: 1142
           reason: test fixture, a name prefix the config check refuses, not a secret
 
         # Documentation and steering text: field names, placeholders, example ARNs (example account) and
@@ -1962,8 +1962,8 @@ global_settings:
           reason: example log identifier in a response example, not a secret
         - rule_id: SECRET-HEX-HIGH-ENTROPY-STRING
           path: documentation/docusaurus-site/docs/api/workflows.md
-          line_start: 2244
-          line_end: 2244
+          line_start: 2246
+          line_end: 2246
           reason: example log identifier in a response example, not a secret
         - rule_id: SECRET-BASIC-AUTH-CREDENTIALS
           path: documentation/docusaurus-site/docs/cli/troubleshooting/network-config.md
@@ -1972,8 +1972,8 @@ global_settings:
           reason: username:password placeholder in a proxy URL example, not a credential
         - rule_id: SECRET-BASE64-HIGH-ENTROPY-STRING
           path: documentation/docusaurus-site/docs/deployment/configuration-reference.md
-          line_start: 1930
-          line_end: 1931
+          line_start: 1938
+          line_end: 1939
           reason: CDK construct paths and example role names in a configuration example
         - rule_id: SECRET-SECRET-KEYWORD
           path: documentation/docusaurus-site/docs/developer/physna-integration.md

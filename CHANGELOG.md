@@ -370,6 +370,13 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
+-   **Backend** Asset create, update and ingest requests accept at most 50 tags and an asset version request at most 10,000 files; a larger request returns 400. ([#977](https://github.com/awslabs/visual-asset-management-system/issues/977))
+-   **Search** Turning Amazon OpenSearch off removes its endpoint and index-name parameters from Parameter Store. ([#1485](https://github.com/awslabs/visual-asset-management-system/issues/1485))
+    -   Note: turn OpenSearch off in a deploy after the upgrade to 2.7.0; going straight from an earlier build to off leaves the parameters.
+-   **Infrastructure** The seeds of the default roles, constraints and system users no longer carry the synth time, so cdk diff shows no change for them and a deploy no longer overwrites them unless the shipped defaults change. ([#915](https://github.com/awslabs/visual-asset-management-system/issues/915))
+-   **Infrastructure** Configuration validation refuses an ALB certificate ARN that still holds template placeholders or is not an ACM certificate in the deployment's partition and Region. ([#1932](https://github.com/awslabs/visual-asset-management-system/issues/1932))
+-   **Infrastructure** With pre-created VAMS stack roles, deploy-time custom resources no longer attach IAM policies to a role; their permissions appear in the IAM policy report. ([#2180](https://github.com/awslabs/visual-asset-management-system/issues/2180))
+-   **Pipelines** Step Functions state machine logs no longer include execution data (state input and output), so workflow task tokens are not written to CloudWatch Logs; the v2.6 to v2.7 migration's `workflowStateMachineLogging` step updates workflows saved by 2.6. ([#345](https://github.com/awslabs/visual-asset-management-system/issues/345))
 -   **Backend** Importing a permission template that names a role that does not exist is refused with a 400 that names the role, and nothing is written; create the role first. A roles lookup that fails returns a 500 instead of importing. ([#432](https://github.com/awslabs/visual-asset-management-system/issues/432))
 -   **Backend** Database create names an unknown or unavailable bucket ("Bucket ID not found or not available") instead of a generic error, also when bucket sync creates the database. ([#1906](https://github.com/awslabs/visual-asset-management-system/issues/1906))
 -   **Backend** Downloading a folder key with downloadType assetFile answers a clear 400 instead of "File not found" or a link to an empty object; list the folder and download each file, or use Download as Zip. ([#1186](https://github.com/awslabs/visual-asset-management-system/issues/1186))
@@ -911,6 +918,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Chores
 
+-   **Security** Dependency update to resolve security advisories: `ws` 8.23.0 and 7.5.14, `http-proxy-middleware` 2.0.12, `terser` 5.51.4, `fast-xml-parser` 5.12.1 ([#2179](https://github.com/awslabs/visual-asset-management-system/issues/2179))
 -   **Pipelines** The remaining pipeline Lambdas and containers read the Region from `AWS_REGION` with no fallback to a commercial Region, so a missing variable fails where it is read. ([#2108](https://github.com/awslabs/visual-asset-management-system/issues/2108))
 -   **Documentation** The docs site names every MCP tool, including the EDH Workstations tools and the pipeline and workflow write tools ([#2110](https://github.com/awslabs/visual-asset-management-system/issues/2110))
 -   **Documentation** The update guide lists the defaults that turn on with no configuration key and the compatibility note for the moved comment routes; the networking guide explains the route to Amazon Cognito that `useForAllLambdas` needs and the two-step synth for an imported VPC ([#2110](https://github.com/awslabs/visual-asset-management-system/issues/2110))

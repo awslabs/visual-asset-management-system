@@ -60,6 +60,23 @@ function resolve(mutate: (c: any) => void): () => Config.Config {
     config.env.account = "123456789012";
     config.app.baseStackName = "vamstest";
     mutate(config);
+    if (config.app.useAlb?.enabled) {
+        // The ALB certificate must be in the deployment's partition and Region (#1932); the Region is
+        // final only after the mutate.
+        const region: string = config.env.region;
+        const partition = region.startsWith("us-gov")
+            ? "aws-us-gov"
+            : region.startsWith("eusc")
+            ? "aws-eusc"
+            : region.startsWith("cn-")
+            ? "aws-cn"
+            : region.startsWith("us-isob")
+            ? "aws-iso-b"
+            : region.startsWith("us-iso")
+            ? "aws-iso"
+            : "aws";
+        config.app.useAlb.certificateArn = `arn:${partition}:acm:${region}:123456789012:certificate/11111111-2222-3333-4444-555555555555`;
+    }
     (fs.readFileSync as unknown as jest.Mock).mockImplementation(
         (p: string, ...rest: unknown[]) => {
             if (typeof p === "string" && p.endsWith("config.json")) return JSON.stringify(config);

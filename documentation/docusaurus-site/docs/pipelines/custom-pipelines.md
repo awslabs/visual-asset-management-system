@@ -1900,6 +1900,7 @@ Use this checklist when building a new pipeline:
 -   [ ] Every nested `RequestResponse` invoke checked for `FunctionError`, not only `StatusCode` — a nested function that raised returns 200 with `FunctionError` set, which a status-only check reads as a successful launch
 -   [ ] `states:SendTaskFailure` granted on the **entry-point** Lambda builder specifically, not merely present somewhere in the builder file — see [Every failure route reports the token](#every-failure-route-reports-the-token)
 -   [ ] CDK nested stack created with Lambda builders, AWS Step Functions, and compute resources
+-   [ ] Every state machine takes `logs: stateMachineLogs(logGroup)` (`infra/lib/helper/stateMachineLogging.ts`): level ALL, execution data off, so the workflow task token in the state input never reaches CloudWatch Logs
 -   [ ] All Lambda builders follow the standard security pattern (4 required security calls)
 -   [ ] Configuration flag added to `ConfigPublic` with backward-compatibility defaults in `getConfig()`
 -   [ ] Validation added in `getConfig()` for any required sub-options

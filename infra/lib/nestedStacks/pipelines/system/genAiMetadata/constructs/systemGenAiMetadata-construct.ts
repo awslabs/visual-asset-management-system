@@ -57,6 +57,7 @@ import {
     buildSegmentAnalyzeFunction,
     buildVamsExecuteSystemGenAiMetadataFunction,
 } from "../lambdaBuilder/systemGenAiMetadataFunctions";
+import { stateMachineLogs } from "../../../../../helper/stateMachineLogging";
 
 export interface SystemGenAiMetadataConstructProps extends cdk.StackProps {
     config: Config.Config;
@@ -607,11 +608,7 @@ export class SystemGenAiMetadataConstruct extends NestedStack {
                     sfn.Chain.start(constructPipelineTask)
                 ),
                 timeout: Duration.hours(5),
-                logs: {
-                    destination: stateMachineLogGroup,
-                    includeExecutionData: true,
-                    level: sfn.LogLevel.ALL,
-                },
+                logs: stateMachineLogs(stateMachineLogGroup),
                 tracingEnabled: true,
             }
         );
