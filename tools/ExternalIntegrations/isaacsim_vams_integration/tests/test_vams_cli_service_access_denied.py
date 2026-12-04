@@ -135,7 +135,8 @@ def test_the_recognised_text_is_what_the_cli_prints():
         assert f'_handle_global_error("{heading.rstrip(":")}"' in handler
     for error_type in module._ACCESS_DENIED_ERROR_TYPES:
         assert f"class {error_type}(" in exceptions
-    assert '"error_type": error.__class__.__name__' in json_output
+    # The class name, unless the error names a generic type of its own (error_type_name); access-denied errors do not
+    assert '"error_type": error_type_name(error)' in json_output
 
 
 def _module_string(path, name):
