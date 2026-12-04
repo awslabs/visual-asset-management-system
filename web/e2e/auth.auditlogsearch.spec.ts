@@ -7,6 +7,8 @@ import { test, expect, Page } from "@playwright/test";
 import { AuditMockMode, installAuditMocks } from "./support/auditSearchMocks";
 import {
     expectNoPageOverflowX,
+    NO_ACCESS_HEADING,
+    pageAllowed,
     sideNavigation,
     VIEWPORTS,
     watchConsoleErrors,
@@ -17,8 +19,13 @@ import {
  * scripted API (support/auditSearchMocks.ts), so the spec needs no audit data and passes on a
  * deployment without the audit backend. The web-route decision (`POST /auth/routes`) is read from
  * the real API and then changed to allow or deny the page, which is how the nav item and the page
- * gate are proven for both outcomes with one admin login. The real-API check runs separately, after
+ * gate are proven for both outcomes with one login. The real-API check runs separately, after
  * the backend is deployed.
+ *
+ * Role-aware (#2217): only the Audit Log Search route is changed. The Compliance Audit Log is a page
+ * of its own with its own web route, so a role that may not open it sees the app's "You do not have
+ * access to this page" panel there, and the cases about its link to Audit Log Search skip with that
+ * reason. Every other case runs for any role.
  *
  * E2E_HARNESS=1 runs the page-only cases against a stub shell (no sign-in, no side navigation); the
  * cases that need the real shell skip themselves there.
@@ -27,6 +34,18 @@ import {
 const HARNESS = process.env.E2E_HARNESS === "1";
 const PAGE = "/#/auth/audit-log-search/";
 const WEB_ROUTE = "/auth/audit-log-search";
+const COMPLIANCE_AUDIT = "/#/compliance/audit/";
+const COMPLIANCE_AUDIT_HEADING = /^Compliance Audit Log/;
+const COMPLIANCE_AUDIT_DENIED = `This role may not open the Compliance Audit Log (the app shows "${NO_ACCESS_HEADING}"), so its link to Audit Log Search cannot be checked`;
+
+/**
+ * The Compliance Audit Log's link to Audit Log Search: the one in its header's sentence, not the
+ * side navigation's item of the same name.
+ */
+const complianceSearchLink = (page: Page) =>
+    page
+        .getByText(/Looking for who called the API\?/)
+        .getByRole("link", { name: "Audit Log Search" });
 
 /** Lets the real `/auth/routes` answer, then adds or removes the audit page from the allowed list. */
 async function decideAuditPage(page: Page, allowed: boolean) {
@@ -104,13 +123,9 @@ test.describe("Audit Log Search: access", () => {
         await installAuditMocks(page);
         await decideAuditPage(page, false);
         await page.goto("/#/");
-        await expect(
-            sideNavigation(page)
-                .getByRole("link", { name: /Access Control Constraints|Roles/ })
-                .first()
-        )
-            .toBeVisible({ timeout: 60_000 })
-            .catch(() => undefined);
+        // The side navigation lists its entries once the web-route check has answered, whatever
+        // the role (waiting on an admin-only entry cost a role without it the whole timeout).
+        await expect(sideNavigation(page).first()).toBeVisible({ timeout: 60_000 });
         await expect(
             sideNavigation(page).getByRole("link", { name: "Audit Log Search" })
         ).toHaveCount(0);
@@ -124,10 +139,9 @@ test.describe("Audit Log Search: access", () => {
     test("the compliance Audit Log links to the page only when it is allowed", async ({ page }) => {
         await installAuditMocks(page);
         await decideAuditPage(page, true);
-        await page.goto("/#/compliance/audit/");
-        await expect(page.getByRole("link", { name: "Audit Log Search" }).last()).toBeVisible({
-            timeout: 60_000,
-        });
+        await page.goto(COMPLIANCE_AUDIT);
+        test.skip(!(await pageAllowed(page, COMPLIANCE_AUDIT_HEADING)), COMPLIANCE_AUDIT_DENIED);
+        await expect(complianceSearchLink(page)).toBeVisible({ timeout: 60_000 });
     });
 });
 
@@ -152,25 +166,33 @@ async function switchSearchOff(page: Page) {
 test.describe("Audit Log Search: the deployment switched it off", () => {
     test.skip(HARNESS, "needs the real navigation and secure-config");
 
-    test("no nav item, no compliance link, and a direct URL shows the not-enabled state", async ({
-        page,
-    }) => {
+    test("no nav item, and a direct URL shows the not-enabled state", async ({ page }) => {
         const mock = await installAuditMocks(page);
         await decideAuditPage(page, true);
         await switchSearchOff(page);
-        await page.goto("/#/compliance/audit/");
-        await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible({
-            timeout: 60_000,
-        });
-        await expect(page.getByRole("link", { name: "Audit Log Search" })).toHaveCount(0);
-
         await page.goto(PAGE);
         await expect(
             page.getByText("Audit Log Search is not enabled on this deployment")
         ).toBeVisible({ timeout: 60_000 });
+        await expect(
+            page.getByRole("heading", { level: 1, name: "Audit Log Search" })
+        ).toBeVisible();
         await expect(searchButton(page)).toHaveCount(0);
+        // The side navigation has its entries, and none for the page although the route is allowed.
+        await expect(sideNavigation(page).first()).toBeVisible({ timeout: 60_000 });
+        await expect(page.getByRole("link", { name: "Audit Log Search" })).toHaveCount(0);
         // The page made no /audit call (the mock layer records every one it answers).
         expect(mock.requests).toEqual([]);
+    });
+
+    test("the compliance Audit Log has no link to the page", async ({ page }) => {
+        await installAuditMocks(page);
+        await decideAuditPage(page, true);
+        await switchSearchOff(page);
+        await page.goto(COMPLIANCE_AUDIT);
+        test.skip(!(await pageAllowed(page, COMPLIANCE_AUDIT_HEADING)), COMPLIANCE_AUDIT_DENIED);
+        await expect(complianceSearchLink(page)).toHaveCount(0);
+        await expect(page.getByRole("link", { name: "Audit Log Search" })).toHaveCount(0);
     });
 });
 
