@@ -2073,14 +2073,16 @@ def is_preview_file(file_path: str) -> bool:
     # Check if the file path contains the preview file pattern
     return PREVIEW_FILE_PATTERN in file_path
 
-def refuse_preview_name_destination(dest_key: str) -> None:
+def refuse_preview_name_destination(base_key: str, dest_key: str) -> None:
     """Refuse a copy or move whose destination key carries the preview-file marker.
 
     Preview companions are created only by the preview upload and by ``process_preview_files`` with
     their base file. A file renamed or copied onto such a name would be treated as a preview image
     by the routes that serve preview objects without reading the asset's compliance state, so the
-    quarantine guard checks destination names (#2352)."""
-    if is_preview_file(dest_key):
+    quarantine guard checks destination names (#2352). The marker is looked for in the path inside the
+    asset (``relative_path_in``), not the whole key, so an asset whose own location contains the marker
+    can still copy and move files."""
+    if is_preview_file(relative_path_in(base_key, dest_key)):
         raise VAMSGeneralErrorResponse("The destination file name is reserved for preview files.")
 
 def get_base_file_for_preview(preview_file_path: str) -> str:
@@ -3507,7 +3509,7 @@ def copy_file(databaseId: str, assetId: str, source_path: str, dest_path: str, d
 
     refuse_nested_key(nested_locations_for(source_asset, source_bucket, source_base_key), source_key,
                       "Source file not found.")
-    refuse_preview_name_destination(dest_key)
+    refuse_preview_name_destination(dest_base_key, dest_key)
     refuse_unwritable_key(dest_asset, dest_bucket, dest_base_key, dest_key, NESTED_PATH_REFUSAL)
 
     # The request model bounded destinationPath; the resolved key carries the destination asset's prefix
@@ -3643,7 +3645,7 @@ def move_file(databaseId: str, assetId: str, source_path: str, dest_path: str, c
     nested = nested_locations_for(asset, bucket, base_key, destructive=True)
     refuse_nested_key(nested, source_key, "Source file not found.")
     refuse_nested_key(nested, dest_key, NESTED_PATH_REFUSAL)
-    refuse_preview_name_destination(dest_key)
+    refuse_preview_name_destination(base_key, dest_key)
 
     # A single-file asset's own object stays at the key its location names
     if names_own_object(base_key, source_path):

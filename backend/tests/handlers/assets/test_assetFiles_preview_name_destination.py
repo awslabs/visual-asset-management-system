@@ -86,3 +86,28 @@ class TestOrdinaryDestinationsAreUnchanged:
         response = af.copy_file("db1", "a1", "/data.bin", "/copy/data.bin", None, None, CLAIMS)
         assert response.success
         af.copy_s3_object.assert_called_once()
+
+
+@pytest.mark.unit
+class TestOnlyThePathInsideTheAssetIsChecked:
+    """An asset whose own location contains the marker can still copy and move its files."""
+
+    @pytest.fixture(autouse=True)
+    def marker_location(self, af, monkeypatch):
+        monkeypatch.setattr(af, "get_asset_s3_location",
+                            lambda asset: ("bucket", "db1/x.previewFile.y/"))
+
+    def test_copy_inside_such_an_asset(self, af):
+        assert af.copy_file("db1", "a1", "/data.bin", "/copy/data.bin", None, None, CLAIMS).success
+        af.copy_s3_object.assert_called_once()
+
+    def test_move_inside_such_an_asset_passes_the_name_check(self, af):
+        try:
+            af.move_file("db1", "a1", "/data.bin", "/moved/data.bin", CLAIMS)
+        except af.VAMSGeneralErrorResponse as e:
+            assert RESERVED not in str(e)
+
+    def test_a_preview_name_inside_such_an_asset_is_still_refused(self, af):
+        with pytest.raises(af.VAMSGeneralErrorResponse) as refused:
+            af.copy_file("db1", "a1", "/data.bin", "/data.bin.previewFile.png", None, None, CLAIMS)
+        assert RESERVED in str(refused.value)

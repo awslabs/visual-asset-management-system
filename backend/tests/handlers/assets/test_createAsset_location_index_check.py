@@ -184,6 +184,7 @@ class TestSameKeyInAnotherBucketOfTheDatabase:
         with pytest.raises(m.VAMSGeneralErrorResponse) as raised:
             m.assert_location_unique_in_database("db1", "vams-assets", "shared/x/")
         assert IN_USE in str(raised.value)
+        assert "in a different bucket" in str(raised.value)
         m.find_conflicts.assert_called_once_with(m.asset_table, "other-bucket", "shared/x/")
 
     def test_an_archived_holder_of_the_same_database_counts(self):

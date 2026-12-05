@@ -729,7 +729,8 @@ def assert_location_unique_in_database(database_id, bucket_name, resolved_s3_key
                 logger.warning(f"Location {resolved_s3_key} conflicts with asset {holder} of the same database "
                                "in another bucket (shared auxiliary data)")
                 raise AssetLocationInUseError(
-                    "The specified bucketExistingKey is already in use by another asset", owner=holder)
+                    "The specified bucketExistingKey is already in use by another asset of this database "
+                    "in a different bucket.", owner=holder)
     except VAMSGeneralErrorResponse:
         raise
     except (LocationTooDeepError, RuntimeError) as e:
