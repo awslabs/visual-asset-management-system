@@ -33,3 +33,12 @@ export const VIEWER_LAYER = {
 } as const;
 
 export type ViewerLayer = keyof typeof VIEWER_LAYER;
+
+/**
+ * Bottom offset of a viewer's fixed side panel (#1163). The panel keeps its 20px margin and adds the
+ * room the host's wide and fullscreen buttons (`.visualizer-footer`) need, which is 0 unless the
+ * viewer container is narrow: `styles/index.scss` sets `--vams-viewer-footer-reserve` on
+ * `.visualizer-container-canvases` below 480px, where the panel would otherwise reach the buttons.
+ * A new viewer panel uses this value for `bottom` and gets the same behaviour.
+ */
+export const PANEL_BOTTOM = "calc(20px + var(--vams-viewer-footer-reserve, 0px))";

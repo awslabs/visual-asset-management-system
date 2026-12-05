@@ -125,6 +125,7 @@ class TestResponseModels:
             "opensearch:fields_ignored",
             "opensearch:enrichment_failed",
             "segments:window_full",
+            "location:unavailable",
         )
         assert ENTITY_TYPES == ("file", "asset")
         with pytest.raises(ValidationError):

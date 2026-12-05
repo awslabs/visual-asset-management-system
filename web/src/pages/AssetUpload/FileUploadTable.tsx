@@ -25,7 +25,7 @@ const FileUploadTableColumnDefinitions = [
             <ProgressBar
                 label={item.relativePath}
                 value={item.progress}
-                additionalInfo={" Time Remaining: " + getTimeRemaining(item)}
+                additionalInfo={timeRemainingInfo(item)}
             />
         ),
         sortingField: "progress",
@@ -159,6 +159,17 @@ function formatTime(remainingTime: number) {
 
     return formattedTime;
 }
+
+/**
+ * The progress bar's "Time Remaining" line. A finished file (complete, failed, cancelled, or at 100%)
+ * has no time remaining, so it shows none rather than "Unknown".
+ */
+export const timeRemainingInfo = (item: FileUploadTableItem): string | undefined => {
+    if (item.progress >= 100 || ["Completed", "Failed", "Cancelled"].includes(item.status)) {
+        return undefined;
+    }
+    return " Time Remaining: " + getTimeRemaining(item);
+};
 
 const getTimeRemaining = (item: FileUploadTableItem) => {
     if (

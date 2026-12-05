@@ -103,7 +103,15 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
     // An archived asset's files carry delete markers, so the same affordances are hidden for it,
     // and its writes are hidden through the read-only state the file manager sets for it.
     const assetArchived = useAssetArchived();
-    const transfersUnavailable = isNotDistributable || assetArchived;
+    // The record could not be read, so whether the asset is distributable is not known: the
+    // affordances that need it stay hidden and the panel says why.
+    const [assetLoadError, setAssetLoadError] = useState<string | null>(null);
+    const transfersUnavailable = isNotDistributable || assetArchived || !!assetLoadError;
+    const loadErrorAlert = assetLoadError ? (
+        <Alert type="error" header={`${Synonyms.Asset} details could not be loaded`}>
+            {assetLoadError}
+        </Alert>
+    ) : null;
     // The viewer registry is initialized lazily. Without this the eye icons below would never
     // appear on this page: nothing else initializes the registry before they render, so every
     // viewability check reported "no viewer" (only the search page's container initializes it).
@@ -133,9 +141,11 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
     );
     // Create Sub-Folder, Delete Folder and Unarchive are each greyed with their reason unless the
     // role may call the route their own dialog calls. The delete dialog has two modes, archive
-    // (DELETE archiveFile) and permanent delete (DELETE deleteFile, gated above): Delete Folder is
-    // offered while either is allowed, and its dialog opens on permanent delete when archiving is not.
-    const canArchiveFolder = canCallRoute("DELETE", FILE_ARCHIVE_ROUTE);
+    // (DELETE archiveFile) and permanent delete (DELETE deleteFile, gated above): Delete Folder,
+    // Delete File and Delete Files are offered while either is allowed, and the dialog opens on
+    // permanent delete when archiving is not.
+    const canArchiveFiles = canCallRoute("DELETE", FILE_ARCHIVE_ROUTE);
+    const canDeleteFiles = canArchiveFiles || canPermanentlyDeleteFiles;
     const createFolderDisabledReason = routeDisabledReason(
         permissionsLoading,
         !!permissionsFailed,
@@ -145,7 +155,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
     const deleteFolderDisabledReason = routeDisabledReason(
         permissionsLoading,
         !!permissionsFailed,
-        canArchiveFolder || canPermanentlyDeleteFiles,
+        canDeleteFiles,
         `Your role does not allow deleting folders of this ${Synonyms.asset}.`
     );
     const unarchiveDisabledReason = routeDisabledReason(
@@ -154,14 +164,13 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
         canCallRoute("POST", FILE_UNARCHIVE_ROUTE),
         `Your role does not allow unarchiving files of this ${Synonyms.asset}.`
     );
-    // "Delete preview file" is offered only to a role that may call the route its delete calls.
-    // It is a link button, which cannot show a disabled reason, so it stays hidden while the check
-    // loads or after it failed, as the "View execution" link does.
-    const canArchiveFiles = canCallRoute("DELETE", FILE_ARCHIVE_ROUTE);
+    // "Delete preview file" is offered only to a role that may call the route its delete calls
+    // (archiveFile for a file's preview). It is a link button, which cannot show a disabled reason,
+    // so it stays hidden while the check loads or after it failed, as the "View execution" link does.
     const canDeleteAssetPreview = canCallRoute("DELETE", ASSET_PREVIEW_DELETE_ROUTE);
 
     // File Operations menu: Rename, Move/Copy and Delete are greyed with their reason unless the role
-    // may call the route each dialog calls (Delete archives; its permanent option is gated above).
+    // may call a route its dialog calls (Delete archives or permanently deletes, see above).
     // Set Primary Type calls PUT .../setPrimaryFile, which the database-user template grants only for
     // its own database; the listing does not report such a grant, so that item is not gated.
     const canMoveFiles = canCallRoute("POST", FILE_MOVE_ROUTE);
@@ -178,7 +187,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
         canMoveFiles || canCopyFiles,
         "moving or copying"
     );
-    const archiveDisabledReason = fileOperationReason(canArchiveFiles, "deleting");
+    const archiveDisabledReason = fileOperationReason(canDeleteFiles, "deleting");
 
     // Download as Zip: offered in every Export menu when the deployment has the feature and the
     // asset can be transferred at all (the API refuses a non-distributable or archived asset), and
@@ -271,11 +280,20 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                     showArchived: true,
                 });
 
-                if (item !== false) {
+                // A failed read answers with its message (or false), which is not the asset record.
+                if (item && typeof item === "object") {
                     setAsset(item);
+                    setAssetLoadError(null);
+                } else {
+                    setAsset(null);
+                    setAssetLoadError(
+                        typeof item === "string" && item ? item : "The request failed."
+                    );
                 }
             } catch (error) {
                 console.error("Error fetching asset in FileDetailsPanel:", error);
+                setAsset(null);
+                setAssetLoadError("The request failed.");
             }
         };
 
@@ -656,6 +674,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                 {zipModal}
 
                 <div className="file-info-panel">
+                    {loadErrorAlert}
                     <AssetDeleteModal
                         visible={showDeleteModal}
                         onDismiss={() => setShowDeleteModal(false)}
@@ -663,7 +682,9 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                         selectedFiles={selectedItems}
                         databaseId={databaseId}
                         assetId={assetId}
-                        forceDeleteMode={selectedItems.every((item) => item.isArchived)}
+                        forceDeleteMode={
+                            selectedItems.every((item) => item.isArchived) || !canArchiveFiles
+                        }
                         canPermanentlyDelete={canPermanentlyDeleteFiles}
                         onSuccess={(operation) => {
                             setShowDeleteModal(false);
@@ -1124,6 +1145,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
             {zipModal}
 
             <div className="file-info-panel">
+                {loadErrorAlert}
                 <CreateFolderModal
                     visible={createFolderModalVisible}
                     onDismiss={() => setCreateFolderModalVisible(false)}
@@ -1140,7 +1162,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                     selectedFiles={selectedItem ? [selectedItem] : []}
                     databaseId={databaseId}
                     assetId={assetId}
-                    forceDeleteMode={selectedItem?.isArchived || (!!isFolder && !canArchiveFolder)}
+                    forceDeleteMode={selectedItem?.isArchived || !canArchiveFiles}
                     canPermanentlyDelete={canPermanentlyDeleteFiles}
                     onSuccess={(operation) => {
                         setShowDeleteModal(false);
@@ -1314,6 +1336,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                         linkFilePath={selectedItem.relativePath}
                         fileName={selectedItem.name}
                         currentVersionId={selectedItem.versionId}
+                        isDistributable={asset?.assetId ? !isNotDistributable : undefined}
                         onVersionRevert={() => {
                             // Refresh file list after successful revert
                             dispatch({ type: "REFRESH_FILES", payload: null });

@@ -45,4 +45,20 @@ describe("AssetDeleteModal permanent delete offer", () => {
         expect(screen.queryByText(/Permanently delete .* instead of archiving/)).toBeNull();
         expect(screen.getByRole("button", { name: "Archive" })).toBeInTheDocument();
     });
+
+    it("opens a file delete on permanent delete only with forceDeleteMode, as for a role that may not archive", () => {
+        mount({
+            mode: "file",
+            selectedAssets: undefined,
+            selectedFiles: [{ name: "a.glb", relativePath: "/a.glb", isArchived: false }],
+            assetId: "a1",
+            forceDeleteMode: true,
+        });
+        expect(screen.queryByText(/Permanently delete .* instead of archiving/)).toBeNull();
+        expect(screen.queryByRole("button", { name: "Archive" })).toBeNull();
+        expect(screen.getByText(/This action cannot be undone/)).toBeInTheDocument();
+        expect(
+            screen.getByText("Type 'delete' to confirm permanent deletion.")
+        ).toBeInTheDocument();
+    });
 });

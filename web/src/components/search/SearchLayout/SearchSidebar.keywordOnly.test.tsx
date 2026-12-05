@@ -22,11 +22,14 @@ jest.mock("../../../services/APIService", () => ({
 }));
 // Panels without a keyword-only control; the geo panel pulls in the map libraries.
 jest.mock("./MetadataSearchPanel", () => ({ __esModule: true, default: () => null }));
-jest.mock("./GeoFilterPanel", () => ({ __esModule: true, default: () => null }));
+jest.mock("./GeoFilterPanel", () => ({
+    __esModule: true,
+    default: () => <div data-testid="geo-filter-panel" />,
+}));
 
 const assetMode: SearchFilters = { _rectype: { label: "Assets", value: "asset" } };
 
-const renderSidebar = (searchMode: SearchMode) =>
+const renderSidebar = (searchMode: SearchMode, reduced = false) =>
     render(
         <SearchSidebar
             recordType="asset"
@@ -42,6 +45,7 @@ const renderSidebar = (searchMode: SearchMode) =>
             showThumbnails={false}
             onThumbnailToggle={jest.fn()}
             searchMode={searchMode}
+            reduced={reduced}
         />
     );
 
@@ -73,5 +77,17 @@ describe("SearchSidebar keyword-only controls", () => {
         // The filters a natural-language request carries stay.
         expect(screen.getByText("Include archived items")).toBeInTheDocument();
         expect(screen.getByText("Search inside files")).toBeInTheDocument();
+    });
+
+    // The geospatial filter is answered by OpenSearch only; the reduced sidebar (no OpenSearch) never
+    // offers it, even though the Map view is available there (#1738).
+    it("renders the geospatial filter panel in the full sidebar and not in the reduced one", async () => {
+        const { unmount } = renderSidebar("keyword");
+        await waitFor(() => expect(fetchAllDatabases).toHaveBeenCalled());
+        expect(screen.getByTestId("geo-filter-panel")).toBeInTheDocument();
+        unmount();
+        renderSidebar("nlp", true);
+        await waitFor(() => expect(fetchAllDatabases).toHaveBeenCalled());
+        expect(screen.queryByTestId("geo-filter-panel")).toBeNull();
     });
 });

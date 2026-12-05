@@ -3,9 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Spinner from "@cloudscape-design/components/spinner";
-import { fetchMetadata } from "../../../services/MetadataService";
+import { fetchDatabaseMetadataOnce } from "./databaseMetadataRequests";
 import { extractLocationData } from "../utils/locationUtils";
 import MapThumbnail from "./MapThumbnail";
 
@@ -19,6 +19,9 @@ interface DatabaseMapThumbnailProps {
 /**
  * Fetches metadata for a database record and renders a MapThumbnail
  * if location data (location, latitude/longitude, GeoJSON) is found.
+ *
+ * The read starts once the row scrolls into view, and the page limits how many reads run at once, so
+ * a long list of databases does not send one request per row on first paint.
  */
 const DatabaseMapThumbnail: React.FC<DatabaseMapThumbnailProps> = ({
     databaseId,
@@ -28,14 +31,32 @@ const DatabaseMapThumbnail: React.FC<DatabaseMapThumbnailProps> = ({
 }) => {
     const [loading, setLoading] = useState(true);
     const [assetData, setAssetData] = useState<any>(null);
+    const holderRef = useRef<HTMLDivElement>(null);
+    // A browser without IntersectionObserver reads at once, as every row did before.
+    const [visible, setVisible] = useState(typeof IntersectionObserver === "undefined");
 
     useEffect(() => {
+        if (visible) return;
+        const holder = holderRef.current;
+        if (!holder) return;
+        const observer = new IntersectionObserver((entries) => {
+            if (entries.some((entry) => entry.isIntersecting)) {
+                setVisible(true);
+                observer.disconnect();
+            }
+        });
+        observer.observe(holder);
+        return () => observer.disconnect();
+    }, [visible]);
+
+    useEffect(() => {
+        if (!visible) return;
         let cancelled = false;
 
         const loadMetadata = async () => {
             setLoading(true);
             try {
-                const response = await fetchMetadata("database", databaseId);
+                const response = await fetchDatabaseMetadataOnce(databaseId);
                 if (cancelled) return;
 
                 if (response.metadata && response.metadata.length > 0) {
@@ -68,7 +89,14 @@ const DatabaseMapThumbnail: React.FC<DatabaseMapThumbnailProps> = ({
         return () => {
             cancelled = true;
         };
-    }, [databaseId]);
+    }, [databaseId, visible]);
+
+    if (!visible) {
+        // Holds the row's place until it is on screen.
+        return (
+            <div ref={holderRef} data-testid="database-map-placeholder" style={{ minHeight: 1 }} />
+        );
+    }
 
     if (loading) {
         return <Spinner size="normal" />;

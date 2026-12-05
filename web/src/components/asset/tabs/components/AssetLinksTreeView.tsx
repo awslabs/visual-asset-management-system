@@ -66,7 +66,8 @@ function TreeItem({ item }: TreeItemProps) {
             try {
                 // Fetch asset details
                 const details = await fetchAsset({ databaseId, assetId, showArchived: false });
-                if (details) {
+                // A failed read answers with its message (or false), which is not the asset record.
+                if (details && typeof details === "object") {
                     setAssetDetails(details);
                     // Cache the details
                     dispatch({
