@@ -94,12 +94,16 @@ ENV XDG_RUNTIME_DIR=/tmp/runtime
 # bundledPython/uv.lock, installed with --require-hashes so two builds of one commit ship the same packages;
 # nothing else in Blender's Python changes. The interpreter is named by its version, so a Blender release
 # that bundles another Python fails here until bundledPython/pyproject.toml follows it.
+# Lambda runs the function as a user that owns nothing in the image, so every file pip writes must be readable
+# by others. pip writes them 644 and their directories 755 (root's umask 022), so nothing is chmod-ed: a
+# chmod -R over the Python tree would copy the whole tree into this layer. The check below reads only the
+# modes of the files the two installed distributions list in their RECORD, and fails the build on any file
+# that is not world-readable or any directory that is not world-traversable.
 COPY bundledPython/requirements.txt /tmp/blender-python-requirements.txt
 RUN /opt/blender/${BLENDER_SERIES}/python/bin/python3.13 -m pip install --no-cache-dir --no-deps --require-hashes \
         --only-binary=:all: --no-warn-script-location -r /tmp/blender-python-requirements.txt \
-    && /opt/blender/${BLENDER_SERIES}/python/bin/python3.13 -c "import urllib3, setuptools; print('blender python', urllib3.__version__, setuptools.__version__)" \
-    && rm /tmp/blender-python-requirements.txt \
-    && chmod -R a+rX /opt/blender/${BLENDER_SERIES}/python
+    && /opt/blender/${BLENDER_SERIES}/python/bin/python3.13 -c "import importlib.metadata as md, os, stat, urllib3, setuptools; paths = [str(f.locate()) for name in ('urllib3', 'setuptools') for f in md.distribution(name).files]; paths = [p for p in paths if os.path.exists(p)]; dirs = sorted({os.path.dirname(p) for p in paths}); bad = [p for p in paths if not os.stat(p).st_mode & stat.S_IROTH] + [d for d in dirs if (os.stat(d).st_mode & (stat.S_IROTH | stat.S_IXOTH)) != (stat.S_IROTH | stat.S_IXOTH)]; assert paths and not bad, bad[:20]; print('blender python', urllib3.__version__, setuptools.__version__, 'world-readable files', len(paths))" \
+    && rm /tmp/blender-python-requirements.txt
 
 # The handler's Python packages come from requirements.txt, exported from uv.lock (the command is in its
 # header; direct dependencies are in pyproject.toml), installed with --require-hashes so two builds of one

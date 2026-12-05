@@ -279,6 +279,11 @@ def test_blenders_bundled_python_takes_the_hash_locked_package_upgrades():
     copy = next(i for i in instructions if i.startswith("COPY bundledPython/requirements.txt"))
     target = copy.split()[-1]
     assert f"-r {target}" in run
+    # No chmod -R over the Python tree: it would copy the whole tree into this layer. The same RUN reads the
+    # installed files' modes instead and fails on one that is not world-readable (Lambda's user owns nothing).
+    assert "chmod" not in run, "a chmod over Blender's Python copies the whole tree into the layer"
+    for probe in ("md.distribution(name).files", "stat.S_IROTH", "stat.S_IXOTH", "assert paths and not bad"):
+        assert probe in run, probe
     download = next(i for i, x in enumerate(instructions) if "sha256sum -c" in x)
     probe = next(i for i, x in enumerate(instructions) if "get_rna_type()" in x)
     assert download < instructions.index(copy) < instructions.index(run) < probe
