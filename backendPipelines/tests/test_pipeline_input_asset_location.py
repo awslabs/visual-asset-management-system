@@ -82,6 +82,11 @@ MANIFEST_PATH_PIPELINES = {
         "vamsExecute": ["vamsExecuteModelOps.py"],
         "openPipeline": "openPipeline.py", "builder": "constructPipeline.py", "extension": ".glb",
         "config": {"outputType": ".usdz"}, "builderReads": ("inputRelativePath",)},
+    "multi/rapidPipeline": {
+        "vamsExecute": ["vamsExecuteRapidPipeline.py"],
+        "openPipeline": "openPipeline.py", "builder": "constructPipeline.py", "extension": ".glb",
+        # Only the relative path travels, as for the EKS variant: the state reads no manifest.
+        "fields": ("inputRelativePath",), "builderReads": ("inputRelativePath",)},
     "multi/rapidPipelineEKS": {
         "vamsExecute": ["vamsExecuteRapidPipelineEKS.py"],
         "openPipeline": "openPipeline.py", "builder": "consolidated_handler.py", "extension": ".glb",
@@ -102,7 +107,36 @@ PER_PIPELINE_SUITES = {
     "genAi/cadStepAgent": "genAi/cadStepAgent/lambda/tests/test_cad_step_agent_handlers.py",
     "genAi/imageTo3d": "genAi/imageTo3d/lambda/tests/test_imageto3d_input_asset.py",
     "multi/modelOps": "multi/modelOps/lambda/tests/test_output_relative_subdir.py",
+    "multi/rapidPipeline": "multi/rapidPipeline/lambda/tests/test_output_relative_subdir.py",
     "multi/rapidPipelineEKS": "multi/rapidPipelineEKS/lambda/tests/test_output_relative_subdir.py",
+}
+
+# Every other ``vamsExecute*.py`` handler is named here with the reason it does not carry the first
+# input's relative path to its builder. A handler in neither this table nor MANIFEST_PATH_PIPELINES
+# fails ``test_every_vams_execute_handler_is_covered_or_opted_out``, so a new pipeline (or a copy of
+# an existing one) has to take a side before it merges; a handler that gains the fields moves to
+# MANIFEST_PATH_PIPELINES and its entry is deleted here (the same test fails on a stale entry).
+NO_SUBFOLDER_PIPELINES = {
+    "conversion/3dBasic/lambda/vamsExecuteConversion3dBasicPipeline.py":
+        "reads the manifest in its container and places outputs from it there (own container suites)",
+    "3dRecon/splatToolbox/lambda/vamsExecuteSplatToolboxPipeline.py":
+        "output is a set of files at the run's output paths, not a file beside its input",
+    "preview/pcPotreeViewer/lambda/vamsExecutePreviewPcPotreeViewerPipeline.py":
+        "output is a Potree folder at the run's output paths, not a file beside its input",
+    "genAi/nvidia/cosmos/predict/lambda/vamsExecuteCosmosText2WorldPipeline.py":
+        "text-to-video: the prompt is the input, there is no input file to sit beside",
+    "genAi/nvidia/gr00t/lambda/vamsExecuteGr00tFinetunePipeline.py":
+        "fine-tune run over a dataset: output is a model checkpoint at the run's output paths",
+    "genAi/videoSopBom/lambda/vamsExecuteVideoSopBomPipeline.py":
+        "builds its own input entries with relativePath in openPipeline; results are documents at the run's output paths",
+    "simulation/isaacLabTraining/lambda/vamsExecuteIsaacLabPipeline.py":
+        "training run: output is a checkpoint set at the run's output paths, not a file beside an input",
+    "system/genAiMetadata/lambda/vamsExecuteSystemGenAiMetadataPipeline.py":
+        "writes metadata and attributes for the file through the API, no output file beside the input",
+    "system/genAiMetadata/lambda/vamsExecuteSystemGenAiAssetSummary.py":
+        "describes a whole asset or folder and writes metadata, no output file beside an input",
+    "utility/zipArchive/lambda/vamsExecuteZipArchivePipeline.py":
+        "writes one archive at the run's output paths from a selection of files, not beside an input",
 }
 
 FIELDS = ("inputRelativePath", "inputAssetRootS3Key", "inputAssetRootBucket")
@@ -365,6 +399,36 @@ class TestTheChainCarriesTheLocation:
         for field in spec.get("builderReads", FIELDS):
             assert MARKERS[field] in with_location, (field, with_location)
             assert MARKERS[field] not in without, (field, without)
+
+
+def _vams_execute_handlers():
+    root = os.path.join(_REPO_ROOT, "backendPipelines")
+    found = set()
+    for directory, _dirs, names in os.walk(root):
+        parts = os.path.relpath(directory, root).split(os.sep)
+        if parts[-1] != "lambda":
+            continue
+        for name in names:
+            if name.startswith("vamsExecute") and name.endswith(".py"):
+                found.add("/".join(parts + [name]))
+    return found
+
+
+def test_every_vams_execute_handler_is_covered_or_opted_out():
+    """#2360: the chain test discovers handlers on disk instead of trusting a fixed list, so a new
+    pipeline fails here until it is either held to the contract or named with a reason."""
+    covered = {f"{pipeline}/lambda/{name}"
+               for pipeline, spec in MANIFEST_PATH_PIPELINES.items() for name in spec["vamsExecute"]}
+    opted_out = set(NO_SUBFOLDER_PIPELINES)
+    found = _vams_execute_handlers()
+    assert found, "no vamsExecute handler found: the walk is broken"
+    assert not covered & opted_out, sorted(covered & opted_out)
+    assert not found - covered - opted_out, (
+        "vamsExecute handler in neither MANIFEST_PATH_PIPELINES nor NO_SUBFOLDER_PIPELINES: "
+        + str(sorted(found - covered - opted_out)))
+    assert not (covered | opted_out) - found, (
+        "listed handler does not exist: " + str(sorted((covered | opted_out) - found)))
+    assert all(reason.strip() for reason in NO_SUBFOLDER_PIPELINES.values())
 
 
 def test_every_listed_pipeline_names_the_suite_that_pins_it():
