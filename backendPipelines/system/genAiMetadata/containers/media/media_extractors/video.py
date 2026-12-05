@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Video (.mp4 .webm .mov .avi .mkv .flv .wmv .m4v): stream facts -> sys_media and four evenly spaced keyframes
-as PNG when the context asks for renders. The imageio-ffmpeg wheel bundles a static ffmpeg and no ffprobe, so
-the facts are parsed from the header ffmpeg prints while decoding one frame per stream to the null muxer,
-cross-filled from imageio-ffmpeg's own parsed metadata.
+as PNG when the context asks for renders. The image runs the checksum-verified static FFmpeg release build the
+Dockerfile installs (imageio-ffmpeg resolves it through IMAGEIO_FFMPEG_EXE) and no ffprobe, so the facts are
+parsed from the header ffmpeg prints while decoding one frame per stream to the null muxer, cross-filled from
+imageio-ffmpeg's own parsed metadata.
 
 Every tag the container stores is recorded: the format-level Metadata block (title, artist, creation_time,
 com.apple.quicktime.*, encoder, ...) under `sys_media.tags`, and each stream's Metadata block under

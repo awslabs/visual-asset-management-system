@@ -4,16 +4,17 @@
  */
 
 /**
- * The Delete File dialog archives or permanently deletes through APIService. A request that never
- * reached the service shows the shared network-failure message instead of the browser's "Failed to
- * fetch"; a refused call keeps the API's message.
+ * The Delete File dialog archives or permanently deletes through APIService. A request that got no
+ * reply shows the shared message for a write whose outcome is unknown instead of the browser's
+ * "Failed to fetch"; a refused call keeps the API's message.
  */
 
 import React from "react";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import createWrapper from "@cloudscape-design/components/test-utils/dom";
 import AssetDeleteModal from "./AssetDeleteModal";
-import { ApiError, apiClient, NETWORK_FAILURE_MESSAGE } from "../../services/apiClient";
+import { ApiError, apiClient } from "../../services/apiClient";
+import { WRITE_OUTCOME_UNKNOWN_MESSAGE } from "../../services/networkFailure";
 
 jest.mock("../../utils/sessionManager", () => ({
     ensureValidSession: jest.fn(),
@@ -74,24 +75,24 @@ describe("Delete File dialog request failures", () => {
 
     afterEach(() => jest.restoreAllMocks());
 
-    it("shows the shared network message when an archive never reached the service", async () => {
+    it("says an archive that got no reply may have been carried out", async () => {
         (apiClient.del as jest.Mock).mockRejectedValue(new TypeError("Failed to fetch"));
         mount();
         archive();
 
-        expect(await alertText()).toBe(NETWORK_FAILURE_MESSAGE);
+        expect(await alertText()).toBe(WRITE_OUTCOME_UNKNOWN_MESSAGE);
         expect(apiClient.del).toHaveBeenCalledWith(
             "database/db1/assets/a1/archiveFile",
             expect.anything()
         );
     });
 
-    it("shows the shared network message when a permanent delete never reached the service", async () => {
+    it("says a permanent delete that got no reply may have been carried out", async () => {
         (apiClient.del as jest.Mock).mockRejectedValue(new TypeError("Failed to fetch"));
         mount();
         deletePermanently();
 
-        expect(await alertText()).toBe(NETWORK_FAILURE_MESSAGE);
+        expect(await alertText()).toBe(WRITE_OUTCOME_UNKNOWN_MESSAGE);
         expect(apiClient.del).toHaveBeenCalledWith(
             "database/db1/assets/a1/deleteFile",
             expect.anything()
