@@ -295,6 +295,8 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   The `/search` routes read their OpenSearch environment lazily and return `404` when OpenSearch is disabled. (issue #342)
 -   **Isaac Lab default engine** — Runs that do not name an engine now run on Newton (see Breaking changes above for what that means for an upgraded deployment). (issue #1669)
 -   **Isaac Lab evaluation time limit** — An evaluation workflow step may now take up to 9 hours, up from 2, including the wait for a GPU instance; playback itself stops after at most 7.5 hours. (issue #1669)
+-   **HuggingFace token from a secret is the recommended setup** — The NVIDIA Cosmos, Cosmos 3, GR00T and Image to 3D pages now lead with `huggingFaceTokenSecretArn` (a Secrets Manager secret you create), and `cdk synth` prints a warning for each enabled pipeline that sets the token value in `huggingFaceToken`, which still works. The value passes through synthesis, so anyone allowed `lambda:GetFunction` on the function that stores it can read it, and it stays in the CDK assets bucket after you rotate it. (issue #2404)
+-   **Natural-language search route listed only where it is deployed** — `GET /auth/routes/api`, `GET /auth/routes/api/allowed` and the constraint editor offer `POST /search/nlp` only while `app.vectorSearch.enabled` is on, and the MCP `search_nlp` tool answers that natural-language search is not enabled, without calling the API, when it is off. (issue #2404)
 
 **Removed:**
 
