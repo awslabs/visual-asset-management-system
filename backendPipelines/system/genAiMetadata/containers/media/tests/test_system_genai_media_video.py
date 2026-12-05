@@ -14,8 +14,8 @@ from PIL import Image
 from media_extractors import video
 from media_extractors.common import RENDER_SKIPPED_ERROR
 from system_genai_media_fixtures import (
-    FFMPEG_HEADER_SAMPLE, FFMPEG_HEADER_WITH_TAGS, FakeFfmpeg, failing_read_frames, fake_read_frames, make_ctx,
-    write,
+    FFMPEG9_HEADER_ROTATED, FFMPEG_HEADER_SAMPLE, FFMPEG_HEADER_WITH_TAGS, FakeFfmpeg, failing_read_frames,
+    fake_read_frames, make_ctx, write,
 )
 
 
@@ -53,6 +53,28 @@ class TestParseHeader:
         }
         # The pre-rename spellings are gone: the promotion catalogue reads the registry names only.
         assert not {"codec", "fps", "audioSampleRateHz", "audioChannels"} & set(facts)
+
+    def test_ffmpeg9_header_of_a_rotated_stream(self):
+        """FFmpeg 9 (the image's release build) indents a stream's Metadata and Side data two spaces less than
+        FFmpeg 7, prints the rotation as `Display Matrix:` and drops `vendor_id`; the facts are the same."""
+        facts = video.parse_ffmpeg_header_text(FFMPEG9_HEADER_ROTATED)
+        assert facts["container"].startswith("mov,mp4")
+        assert facts["durationSeconds"] == 6.0
+        assert (facts["videoCodec"], facts["pixelFormat"]) == ("h264", "yuv420p")
+        assert (facts["width"], facts["height"]) == (1280, 720)
+        assert facts["frameRate"] == 30.0
+        assert (facts["streamCount"], facts["videoStreams"], facts["audioStreams"]) == (2, 1, 1)
+        assert (facts["audioCodec"], facts["sampleRate"], facts["channels"]) == ("aac", 44100, 1)
+        assert facts["rotation"] == 90
+        assert facts["tags"]["location"] == "+47.6062-122.3321/"
+        assert "metadata" not in facts["tags"] and "side data" not in facts["tags"]
+        assert facts["streamTags"] == {
+            "0:0": {"creation_time": "2026-11-30T10:00:00.000000Z", "handler_name": "VideoHandler",
+                    "encoder": "Lavc61.3.100 libx264", "display matrix": "rotation of 90.00 degrees"},
+            "0:1": {"creation_time": "2026-11-30T10:00:00.000000Z", "handler_name": "SoundHandler"},
+        }
+        # The output section's re-encoded streams are not read as input streams.
+        assert facts["videoCodec"] != "wrapped_avframe" and facts["audioCodec"] != "pcm_s16le"
 
     def test_output_section_is_ignored(self):
         # The null muxer's output streams (wrapped_avframe / pcm_s16le) must not be counted as input streams.
