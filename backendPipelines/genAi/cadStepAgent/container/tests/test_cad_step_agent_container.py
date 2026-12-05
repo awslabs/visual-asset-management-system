@@ -5,12 +5,14 @@
 replaced at their boundaries."""
 
 import importlib.util
+import errno
 import json
 import logging
 import os
 import queue
 import resource
 import signal
+import socket
 import subprocess  # nosec B404 - the test spawns the interpreter by absolute path with a fixed argv
 import sys
 import threading
@@ -316,6 +318,123 @@ class TestSandbox:
         assert report["before"] == "READ True", report
         # The fix: once non-dumpable, the same read is refused.
         assert report["after"] == "DENIED", report
+
+    @pytest.mark.skipif(not sys.platform.startswith("linux") or os.uname().machine not in ("x86_64", "aarch64"),
+                        reason="the network filter is Linux x86_64 and aarch64")
+    def test_a_script_gets_no_network_socket_and_the_agent_keeps_its_own(self, tmp_path, monkeypatch):
+        filtered = sandbox.run_script(_SOCKET_PROBE, str(tmp_path / "n1"), timeout_seconds=60)
+        assert filtered.succeeded, filtered.output_tail
+        found = json.loads(filtered.output_tail.splitlines()[0])
+        eperm = f"errno {errno.EPERM}"
+        for name in ("inet", "inet_udp", "inet6", "netlink", "packet", "vsock", "unix", "io_uring"):
+            assert found[name] == eperm, found
+        assert found["grandchild_inet"] == eperm, found
+        assert found["unix_pair"] == "created", found
+        if os.uname().machine == "x86_64":
+            assert found["x32_inet"] == eperm, found
+        # The agent is not filtered.
+        socket.socket(socket.AF_INET, socket.SOCK_STREAM).close()
+        # Positive control: the same script without the filter creates the sockets.
+        monkeypatch.setattr(sandbox, "script_network_filter", lambda: None)
+        control = sandbox.run_script(_SOCKET_PROBE, str(tmp_path / "n2"), timeout_seconds=60)
+        found = json.loads(control.output_tail.splitlines()[0])
+        for name in ("inet", "inet_udp", "unix", "unix_pair", "grandchild_inet"):
+            assert found[name] == "created", found
+
+    def test_a_network_filter_that_cannot_be_installed_stops_the_script(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(sandbox, "script_network_filter", lambda: (lambda *args: -1, (), (), None))
+        marker = tmp_path / "ran"
+        with pytest.raises(subprocess.SubprocessError):
+            sandbox.run_script(f"open({json.dumps(str(marker))}, 'w').write('x')\n", str(tmp_path / "n3"),
+                               timeout_seconds=30)
+        assert not marker.exists()
+
+    @pytest.mark.parametrize("machine, arch, foreign_arch, socket_nr, socketpair_nr, read_nr", [
+        ("x86_64", 0xC000003E, 0x40000003, 41, 53, 0),
+        ("aarch64", 0xC00000B7, 0x40000028, 198, 199, 63),
+    ])
+    def test_network_filter_program_decisions(self, machine, arch, foreign_arch, socket_nr, socketpair_nr,
+                                              read_nr):
+        """Each machine's program, evaluated as the kernel does: the aarch64 one is the AgentCore
+        runtime's, which a CI runner cannot load."""
+        # Linux address family numbers, whatever the host running the test.
+        program = sandbox.network_filter_program(machine)
+        allow, eperm, kill = 0x7FFF0000, 0x00050000 | errno.EPERM, 0x80000000
+        assert _run_seccomp_program(program, socket_nr, arch, 2) == eperm  # AF_INET
+        assert _run_seccomp_program(program, socket_nr, arch, 10) == eperm  # AF_INET6
+        assert _run_seccomp_program(program, socket_nr, arch, 16) == eperm  # AF_NETLINK
+        assert _run_seccomp_program(program, socket_nr, arch, 40) == eperm  # AF_VSOCK
+        assert _run_seccomp_program(program, socket_nr, arch, 1) == eperm  # AF_UNIX
+        assert _run_seccomp_program(program, socketpair_nr, arch, 1) == allow  # AF_UNIX
+        assert _run_seccomp_program(program, socketpair_nr, arch, 2) == eperm  # AF_INET
+        for io_uring_nr in (425, 426, 427):
+            assert _run_seccomp_program(program, io_uring_nr, arch) == eperm
+        assert _run_seccomp_program(program, read_nr, arch) == allow
+        assert _run_seccomp_program(program, read_nr, foreign_arch) == kill
+        if machine == "x86_64":
+            assert _run_seccomp_program(program, socket_nr | 0x40000000, arch, 2) == eperm  # AF_INET
+
+    def test_network_filter_program_refuses_an_unknown_machine(self):
+        with pytest.raises(ValueError):
+            sandbox.network_filter_program("riscv64")
+
+
+# A script that tries each socket the network filter refuses or keeps, and one from a child process.
+# The keys name the attempt; each value is 'created' or the errno.
+_SOCKET_PROBE = (
+    "import ctypes, json, os, socket, subprocess, sys\n"
+    "def attempt(make):\n"
+    "    try:\n"
+    "        make()\n"
+    "        return 'created'\n"
+    "    except OSError as exc:\n"
+    "        return f'errno {exc.errno}'\n"
+    "def syscall(nr, *args):\n"
+    "    libc = ctypes.CDLL(None, use_errno=True)\n"
+    "    fd = libc.syscall(ctypes.c_long(nr), *[ctypes.c_long(a) for a in args])\n"
+    "    if fd < 0:\n"
+    "        raise OSError(ctypes.get_errno(), 'refused')\n"
+    "    os.close(fd)\n"
+    "params = ctypes.create_string_buffer(256)\n"
+    "found = {\n"
+    "    'inet': attempt(lambda: socket.socket(socket.AF_INET, socket.SOCK_STREAM).close()),\n"
+    "    'inet_udp': attempt(lambda: socket.socket(socket.AF_INET, socket.SOCK_DGRAM).close()),\n"
+    "    'inet6': attempt(lambda: socket.socket(socket.AF_INET6, socket.SOCK_STREAM).close()),\n"
+    "    'netlink': attempt(lambda: socket.socket(socket.AF_NETLINK, socket.SOCK_RAW).close()),\n"
+    "    'packet': attempt(lambda: socket.socket(17, socket.SOCK_DGRAM).close()),\n"
+    "    'vsock': attempt(lambda: socket.socket(40, socket.SOCK_STREAM).close()),\n"
+    "    'unix': attempt(lambda: socket.socket(socket.AF_UNIX, socket.SOCK_STREAM).close()),\n"
+    "    'unix_pair': attempt(lambda: [s.close() for s in socket.socketpair()]),\n"
+    "    'io_uring': attempt(lambda: syscall(425, 4, ctypes.addressof(params))),\n"
+    "}\n"
+    "if os.uname().machine == 'x86_64':\n"
+    "    found['x32_inet'] = attempt(lambda: syscall(41 | 0x40000000, 2, 1, 0))\n"
+    "child = subprocess.run([sys.executable, '-c', 'import socket; socket.socket().close()'],\n"
+    "                       capture_output=True, text=True)\n"
+    "found['grandchild_inet'] = 'created' if child.returncode == 0 else ('errno 1' if 'Errno 1]' in child.stderr\n"
+    "                                                                    else child.stderr[-200:])\n"
+    "print(json.dumps(found))\n"
+    "open(os.environ['CAD_OUTPUT_STEP'], 'w').write('x')\n"
+)
+
+
+def _run_seccomp_program(program, nr, arch, arg0=0):
+    """The action a seccomp program returns for one system call, evaluated the way the kernel runs
+    classic BPF, for the instructions the sandbox's filter uses (absolute word loads, equal and
+    greater-or-equal jumps on a constant, return of a constant)."""
+    words = {0: nr, 4: arch, 16: arg0}
+    accumulator, pc = 0, 0
+    while True:
+        code, jt, jf, k = program[pc]
+        if code == 0x20:
+            accumulator, pc = words[k], pc + 1
+        elif code in (0x15, 0x35):
+            taken = accumulator == k if code == 0x15 else accumulator >= k
+            pc += 1 + (jt if taken else jf)
+        elif code == 0x06:
+            return k
+        else:
+            raise AssertionError(f"unexpected BPF instruction {code:#x}")
 
 
 def _alive(pid):
