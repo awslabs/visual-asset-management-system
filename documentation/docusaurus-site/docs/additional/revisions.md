@@ -782,6 +782,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Zip Archive run on a single-file asset's file and companion folder** — A Zip Archive run that selects a single-file asset's own file together with folders or files of its companion folder archives them in one archive, each under the name it has when selected alone, instead of failing with `A zipArchive run archives files of one asset`. (issue #2291)
 -   **Select Other Version on a path that starts with the asset's location** — In the Create New Version dialog, **Select Other Version** lists the S3 versions of the selected file when its path starts with the asset's location key (such as `/A1/cloud.las` in an asset stored at `A1/`), instead of the versions of the file at the shorter path. (issue #2297)
 -   **Delete File for a role that may only permanently delete** — The file details panel offers **Delete File** and **Delete Files** to a role that may permanently delete files but not archive them, as **Delete Folder** does, and the dialog opens set to permanent deletion. (issue #2303)
+-   **`{{outputTargetAssetRootS3Key}}` template tag** — The pipeline template tag renders the output asset's location key in its bucket at every step of a workflow, instead of an empty value. (issue #2292)
 
 **Documentation:**
 

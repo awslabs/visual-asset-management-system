@@ -236,6 +236,8 @@ class TestCreateWorkflowStage2ASL:
         assert body["outputLocationType.$"] == "$.outputLocationType"
         assert body["outputAssetId.$"] == "$.outputAssetId"
         assert body["outputDatabaseId.$"] == "$.outputDatabaseId"
+        # ...and the output asset's root key, which {{outputTargetAssetRootS3Key}} renders (#2292).
+        assert body["outputAssetRootS3Key.$"] == "$.outputAssetRootS3Key"
         assert body["outputFileBaseExecutionPathExtension.$"] == "$.outputFileBaseExecutionPathExtension"
 
     def test_interim_carries_all_four_output_prefixes_relative(self):
