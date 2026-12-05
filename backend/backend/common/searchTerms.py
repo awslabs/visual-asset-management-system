@@ -43,6 +43,20 @@ TOO_MANY_TERMS_MESSAGE = (
     f"use {MAX_SEARCH_TERMS} or fewer."
 )
 
+# One request may combine a keyword text with a metadata value (or metadata query), and OpenSearch counts the
+# clauses of the whole query tree against max_clause_count, so the per-field cap above is not enough on its own
+# (#2362). The two are budgeted together in clause units: a keyword term costs about 24 clauses on the file
+# index, a metadata value word about 4 (2 flat_object fields, 2 clauses each). The budget is what 40 keyword
+# terms alone use, so the existing 40-term cap is unchanged; 40 keyword terms leave nothing for a metadata value.
+CLAUSES_PER_KEYWORD_TERM = 24
+CLAUSES_PER_VALUE_WORD = 4
+MAX_REQUEST_CLAUSES = MAX_SEARCH_TERMS * CLAUSES_PER_KEYWORD_TERM
+
+TOO_MANY_CLAUSES_MESSAGE = (
+    "The keyword search text and the metadata value together hold too many distinct words or phrases; "
+    "use fewer words in one of them, or search them in separate requests."
+)
+
 KEYWORD_CASE_WILDCARD = "wildcard"
 KEYWORD_CASE_REGEXP = "regexp"
 
@@ -100,6 +114,27 @@ def validate_term_count(count: int) -> None:
     """Raise ValueError (a 400 through the request models) when ``count`` exceeds the cap."""
     if count > MAX_SEARCH_TERMS:
         raise ValueError(TOO_MANY_TERMS_MESSAGE)
+
+
+def estimate_request_clauses(keyword_text: str = None, value_text: str = None) -> int:
+    """Estimated OpenSearch clauses of a keyword text plus a metadata value text.
+
+    A value text with a wildcard or in one pair of double quotes is one query_string, so it costs one word;
+    the contains form costs ``CLAUSES_PER_VALUE_WORD`` per distinct word."""
+    total = 0
+    if keyword_text:
+        total += count_search_terms(keyword_text) * CLAUSES_PER_KEYWORD_TERM
+    if value_text:
+        stripped = value_text.strip()
+        single = "*" in stripped or "?" in stripped or (len(stripped) > 1 and stripped.startswith('"') and stripped.endswith('"'))
+        total += (1 if single else len(distinct_words(stripped))) * CLAUSES_PER_VALUE_WORD
+    return total
+
+
+def validate_request_clauses(keyword_text: str = None, value_text: str = None) -> None:
+    """Raise ValueError (a 400 through the request models) when the two texts together exceed the budget."""
+    if estimate_request_clauses(keyword_text, value_text) > MAX_REQUEST_CLAUSES:
+        raise ValueError(TOO_MANY_CLAUSES_MESSAGE)
 
 
 # --- keyword-typed clauses ------------------------------------------------------------------------

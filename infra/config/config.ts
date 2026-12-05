@@ -2375,8 +2375,9 @@ export function getConfig(app: cdk.App): Config {
     }
 
     //Natural-language file search over the embeddings the system GenAI metadata pipeline produces.
-    //Keyed on that pipeline and on the restricted-partition flag: a config.json without the block (or
-    //without its enabled) follows the pipeline outside GovCloud/EU Sovereign, and stays off inside them.
+    //Keyed on that pipeline, the restricted-partition flag and the partition allow-list: a config.json
+    //without the block (or without its enabled) follows the pipeline outside GovCloud/EU Sovereign, and stays
+    //off inside them and in any partition that is not in VECTOR_SEARCH_PARTITIONS (#2364).
     //It turns on only when every setting the vector checks below require is on, as the register flags
     //resolve further down (an absent autoRegisterWithVAMS registers, an absent upload trigger is
     //disarmed); otherwise it resolves to disabled with the warning that names the settings to add,
@@ -2389,7 +2390,8 @@ export function getConfig(app: cdk.App): Config {
         (systemPipelineForVector.autoRegisterWithVAMS == undefined ||
             systemPipelineForVector.autoRegisterWithVAMS === true) &&
         systemPipelineForVector.autoRegisterAutoTriggerOnFileUpload === true &&
-        !(config.app.govCloud.enabled === true);
+        !(config.app.govCloud.enabled === true) &&
+        VECTOR_SEARCH_PARTITIONS.includes(config.env.partition);
     if (config.app.vectorSearch == undefined) {
         config.app.vectorSearch = {
             enabled: vectorSearchDefaultEnabled,

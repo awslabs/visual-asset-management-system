@@ -312,3 +312,49 @@ class TestHighlightsAndExplanationsNameValueMatches:
         explanation = processor._add_search_explanation(
             hit, search_module.SearchRequestModel(query="notes", explainResults=True))["explanation"]
         assert explanation["match_reasons"] == {"str_key": "Matched core file field 'str_key'"}
+
+
+@pytest.mark.unit
+class TestRequestClauseBudget:
+    """The keyword text and the metadata value are budgeted together (#2362)."""
+
+    def _words(self, count, prefix="w"):
+        return " ".join(f"{prefix}{i}" for i in range(count))
+
+    def test_40_plus_40_words_is_a_400_message(self, search_module):
+        with pytest.raises(Exception) as raised:
+            search_module.SimpleSearchRequestModel(query=self._words(40), metadataValue=self._words(40, "v"))
+        assert "together hold too many" in str(raised.value)
+
+    def test_each_field_alone_at_its_cap_is_accepted(self, search_module):
+        search_module.SimpleSearchRequestModel(query=self._words(40))
+        search_module.SimpleSearchRequestModel(metadataValue=self._words(40, "v"))
+
+    def test_a_mix_inside_the_budget_is_accepted(self, search_module):
+        search_module.SimpleSearchRequestModel(query=self._words(30), metadataValue=self._words(40, "v"))
+
+    def test_the_budget_is_not_exceeded_by_the_real_builders(self, search_module):
+        from common.searchTerms import MAX_REQUEST_CLAUSES
+        words = self._words(30)
+        values = self._words(40, "v")
+        request = search_module.SimpleSearchRequestModel(query=words, metadataValue=values)
+        builder = search_module.SimpleSearchQueryBuilder(search_module.DatabaseAccessManager())
+        clause = builder._build_simple_query_clause(request, ["db1"], "file")
+
+        def leaves(node):
+            if isinstance(node, dict):
+                if any(k in node for k in ("wildcard", "query_string", "regexp", "exists", "term")):
+                    return 1
+                return sum(leaves(v) for v in node.values())
+            if isinstance(node, list):
+                return sum(leaves(v) for v in node)
+            return 0
+        assert leaves(clause) <= MAX_REQUEST_CLAUSES
+
+    def test_a_wildcard_value_costs_one_word(self, search_module):
+        search_module.SimpleSearchRequestModel(query=self._words(39), metadataValue="*" + self._words(40, "v"))
+
+    def test_the_complex_route_budgets_query_and_metadata_query(self, search_module):
+        with pytest.raises(Exception) as raised:
+            search_module.SearchRequestModel(query=self._words(40), metadataQuery=self._words(40, "v"))
+        assert "together hold too many" in str(raised.value)

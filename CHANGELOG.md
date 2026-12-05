@@ -969,6 +969,7 @@ All notable changes to this project will be documented in this file. See [standa
 ### Chores
 
 -   **Security** Dependency update to resolve security advisories: `ws` 8.23.0 and 7.5.14, `http-proxy-middleware` 2.0.12, `terser` 5.51.4, `fast-xml-parser` 5.12.1 ([#2179](https://github.com/awslabs/visual-asset-management-system/issues/2179))
+-   **Deployment** The deploy-time Cognito app client update used to register sign-in URLs is granted on the user pool it updates, not on every pool. ([#2363](https://github.com/awslabs/visual-asset-management-system/issues/2363))
 -   **Pipelines** The remaining pipeline Lambdas and containers read the Region from `AWS_REGION` with no fallback to a commercial Region, so a missing variable fails where it is read. ([#2108](https://github.com/awslabs/visual-asset-management-system/issues/2108))
 -   **Documentation** The docs site names every MCP tool, including the EDH Workstations tools and the pipeline and workflow write tools ([#2110](https://github.com/awslabs/visual-asset-management-system/issues/2110))
 -   **Documentation** The update guide lists the defaults that turn on with no configuration key and the compatibility note for the moved comment routes; the networking guide explains the route to Amazon Cognito that `useForAllLambdas` needs and the two-step synth for an imported VPC ([#2110](https://github.com/awslabs/visual-asset-management-system/issues/2110))
