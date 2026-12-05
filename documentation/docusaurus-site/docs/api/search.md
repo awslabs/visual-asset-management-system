@@ -265,7 +265,7 @@ Same format as [Advanced Search](#advanced-search).
 
 `POST /search/nlp`
 
-Searches by meaning. The query is embedded with the deployment's embedding model and matched against the vector embeddings of the latest, non-archived files in every database the caller may read. The route exists only when `app.vectorSearch.enabled` is set; it does not need OpenSearch.
+Searches by meaning. The query is embedded with the deployment's embedding model and matched against the vector embeddings of the latest, non-archived files in every database the caller may read. The route exists only when `app.vectorSearch.enabled` is set; it does not need OpenSearch. It carries the `VECTORSEARCH` feature switch, so `GET /auth/routes/api` and `GET /auth/routes/api/allowed` list it only while natural-language search is on.
 
 **Request Body:**
 

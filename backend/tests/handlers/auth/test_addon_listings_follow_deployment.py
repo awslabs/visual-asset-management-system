@@ -178,6 +178,40 @@ def test_the_allowed_route_check_evaluates_and_audits_the_audit_routes_only_with
     assert len(written_on) == len(written_off) + 5
 
 
+VECTOR_ON = "VECTORSEARCH"
+NLP_PATH = "/search/nlp"
+
+
+def test_the_route_listing_lists_the_natural_language_search_route_only_with_vector_search_on(switches):
+    switches(OFF)
+    paths = _listed_paths()
+    assert NLP_PATH not in paths
+    assert {"/search", "/search/simple"} <= paths  # keyword search is not part of the switch
+    switches(f"{EDH_ALL},{AUDIT_ON}")  # neither the add-ons nor audit search stand in for it
+    assert NLP_PATH not in _listed_paths()
+    switches(VECTOR_ON)
+    assert NLP_PATH in _listed_paths()
+    switches(f"{AUDIT_ON},{VECTOR_ON}")
+    assert NLP_PATH in _listed_paths() and AUDIT_PATHS <= _listed_paths()
+    switches(None)  # a Lambda not told (local server): everything listed
+    assert NLP_PATH in _listed_paths()
+
+
+def test_the_allowed_route_check_evaluates_and_audits_the_nlp_route_only_with_vector_search_on(switches):
+    switches(AUDIT_ON)
+    probed_off, listed_off, written_off = _allowed_probe(deny=True)
+    assert probed_off, "no pair was evaluated, so the assertions below would be vacuous"
+    assert NLP_PATH not in probed_off
+    assert NLP_PATH not in listed_off
+    switches(f"{AUDIT_ON},{VECTOR_ON}")
+    probed_on, _, written_on = _allowed_probe(deny=True)
+    assert probed_on.count(NLP_PATH) == 1  # one method (POST)
+    assert len(probed_on) == len(probed_off) + 1
+    assert len(written_on) == len(written_off) + 1
+    _, listed_allowed, _ = _allowed_probe(deny=False)
+    assert NLP_PATH in listed_allowed
+
+
 def test_the_auditlog_permission_object_type_is_offered_with_the_search_off(switches):
     # Core authorization stays: the object type and the admin's seeded constraint do not depend on the
     # switch, so turning search on later needs no role migration.

@@ -47,6 +47,7 @@ async def test_a_selection_lists_search_nlp_only_through_its_sets(server_with_sw
 @pytest.fixture
 def deployment():
     with FakeDeployment() as fake:
+        fake.features = "AUTHPROVIDER_COGNITO,VECTORSEARCH"  # the deployment has natural-language search
         yield fake
 
 
@@ -75,7 +76,10 @@ def test_the_remote_default_set_serves_search_nlp_with_each_users_token(remote):
         token = deployment.token(user)
         before = len(deployment.api_authorizations)
         result = running.tool_result(running.call_tool("search_nlp", {"query": "pump housing", "size": 5}, token))
-        assert deployment.api_authorizations[before:] == [f"Bearer {token}"], "only this request's token"
+        # The first call also reads the deployment's feature list (one /secure-config read, shared by
+        # all users, with that caller's own token); every request carries this request's token only.
+        sent = deployment.api_authorizations[before:]
+        assert sent and set(sent) == {f"Bearer {token}"}, "only this request's token"
         assert result["results"][0]["source"]["str_databaseid"] == f"db-of-{user}"
         assert result["relation"] == "gte" and result["total_is_lower_bound"] is True
         assert result["results"][0]["source"]["_vector"]["fileClass"] == "mesh"
@@ -113,3 +117,35 @@ def test_search_nlp_resolves_the_requests_own_client(deployment, tmp_path):
     assert first["results"][0]["source"]["str_databaseid"] == "db-of-alice"
     assert second["results"][0]["source"]["str_databaseid"] == "db-of-bob"
     assert deployment.api_authorizations[-2:] == [f"Bearer {alice.token}", f"Bearer {bob.token}"]
+
+
+# --- Natural-language search switched off --------------------------------------------------------------
+
+VECTOR_OFF_SENTENCE = "Natural-language search is not enabled for this environment"
+
+
+def test_the_remote_server_answers_vector_search_off_without_a_search_request(remote):
+    """Without VECTORSEARCH the deployment has no POST /search/nlp route: the tool answers the CLI's
+    sentence and sends no search request (only the feature-list read)."""
+    _, running, deployment = remote
+    deployment.features = "AUTHPROVIDER_COGNITO"
+    result = running.tool_result(running.call_tool("search_nlp", {"query": "pump"}, deployment.token("carol")))
+    assert VECTOR_OFF_SENTENCE in result["error"], result
+    assert _nlp_bodies(deployment) == []
+
+
+@pytest.mark.parametrize("switches, searched", [([], False), (["VECTORSEARCH"], True)])
+def test_a_signed_in_server_checks_the_vector_search_switch_before_the_request(server_with_switches, switches,
+                                                                                searched):
+    with server_with_switches(switches) as server:
+        server.CLIENT.api.search_nlp.return_value = {"hits": {"hits": [], "total": {"value": 0}}}
+        server.CLIENT.trim_search_results.return_value = {"results": []}
+        if searched:
+            result = server.search_nlp.__wrapped__(query="valve")
+            assert "nlp" in result
+        else:
+            from vams_mcp.client import FeatureDisabledError
+
+            with pytest.raises(FeatureDisabledError, match=VECTOR_OFF_SENTENCE):
+                server.search_nlp.__wrapped__(query="valve")
+        assert server.CLIENT.api.search_nlp.called is searched
