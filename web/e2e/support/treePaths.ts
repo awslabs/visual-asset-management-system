@@ -23,3 +23,29 @@ export function isTopLevelFilePath(relativePath: string | null | undefined): boo
     const inAsset = relativePath.startsWith("/") ? relativePath.slice(1) : relativePath;
     return inAsset.length > 0 && !inAsset.includes("/");
 }
+
+/** The fields of a `listFiles` row the finders below read. */
+export interface ListedFile {
+    relativePath?: string | null;
+    isFolder?: boolean;
+    isArchived?: boolean;
+}
+
+/**
+ * True for a `listFiles` row the File Manager tree lists at the top level as a current file: not a
+ * folder, not archived, and top-level by `isTopLevelFilePath`. The finders pass the row as the API
+ * returned it, so the path is judged as listed and not after any clean-up.
+ */
+export function isLiveTopLevelFile(file: ListedFile | null | undefined): boolean {
+    return !!file && !file.isFolder && !file.isArchived && isTopLevelFilePath(file.relativePath);
+}
+
+/** True for a `listFiles` row that is an archived file at the top level of the asset. */
+export function isArchivedTopLevelFile(file: ListedFile | null | undefined): boolean {
+    return (
+        !!file &&
+        !file.isFolder &&
+        file.isArchived === true &&
+        isTopLevelFilePath(file.relativePath)
+    );
+}

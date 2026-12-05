@@ -9,9 +9,11 @@
  * need a deployment, so the path rule is pinned here.
  */
 
-import fs from "fs";
-import path from "path";
-import { isTopLevelFilePath } from "../../e2e/support/treePaths";
+import {
+    isArchivedTopLevelFile,
+    isLiveTopLevelFile,
+    isTopLevelFilePath,
+} from "../../e2e/support/treePaths";
 
 describe("isTopLevelFilePath (web/e2e/support/treePaths.ts)", () => {
     it.each(["/x.glb", "x.glb", "/noext", "/.env", "/a b.txt"])(
@@ -40,18 +42,59 @@ describe("isTopLevelFilePath (web/e2e/support/treePaths.ts)", () => {
     });
 });
 
-describe("findAssetsWithFiles (web/e2e/support/fixtures.ts)", () => {
-    const fixtures = fs.readFileSync(
-        path.join(__dirname, "..", "..", "e2e", "support", "fixtures.ts"),
-        "utf8"
-    );
-    const start = fixtures.indexOf("export async function findAssetsWithFiles(");
-    const body = fixtures.slice(start, fixtures.indexOf("\n}\n", start));
+// The finders in `fixtures.ts` and `zipdownloads.spec.ts` hand these predicates to `files.find`, so
+// each row is judged with the path the API listed.
+describe("isLiveTopLevelFile (web/e2e/support/treePaths.ts)", () => {
+    it("picks the first current top-level file and skips a //x file listed before it", () => {
+        const files = [
+            { relativePath: "//q.glb", isFolder: false, isArchived: false },
+            { relativePath: "/sub/", isFolder: true },
+            { relativePath: "/sub/x.glb" },
+            { relativePath: "/old.glb", isArchived: true },
+            { relativePath: "/x.glb", isFolder: false, isArchived: false },
+        ];
+        expect(files.find(isLiveTopLevelFile)).toBe(files[4]);
+    });
 
-    it("picks its file with the shared top-level rule", () => {
-        expect(start).toBeGreaterThan(-1);
-        expect(body).toContain("isTopLevelFilePath(relative)");
-        // Stripping every leading slash is what read `//q.glb` as a top-level file.
-        expect(body).not.toContain('replace(/^\\/+/, "")');
+    it("finds nothing in an asset whose only file is at //q.glb", () => {
+        expect([{ relativePath: "//q.glb" }].find(isLiveTopLevelFile)).toBeUndefined();
+    });
+
+    it.each([
+        [{ relativePath: "/x.glb" }, true],
+        [{ relativePath: "x.glb", isFolder: false, isArchived: false }, true],
+        [{ relativePath: "/x.glb", isArchived: true }, false],
+        [{ relativePath: "/x", isFolder: true }, false],
+        [{ relativePath: "//q.glb" }, false],
+        [{ relativePath: "/sub/x.glb" }, false],
+        [{ relativePath: "" }, false],
+        [{}, false],
+        [null, false],
+        [undefined, false],
+    ])("reads %p as %p", (file, expected) => {
+        expect(isLiveTopLevelFile(file)).toBe(expected);
+    });
+});
+
+describe("isArchivedTopLevelFile (web/e2e/support/treePaths.ts)", () => {
+    it("picks the archived top-level file and skips an archived //x file listed before it", () => {
+        const files = [
+            { relativePath: "//q.glb", isArchived: true },
+            { relativePath: "/x.glb", isArchived: false },
+            { relativePath: "/sub/old.glb", isArchived: true },
+            { relativePath: "/old.glb", isArchived: true },
+        ];
+        expect(files.find(isArchivedTopLevelFile)).toBe(files[3]);
+    });
+
+    it.each([
+        [{ relativePath: "/old.glb", isArchived: true }, true],
+        [{ relativePath: "/old.glb" }, false],
+        [{ relativePath: "/old.glb", isArchived: false }, false],
+        [{ relativePath: "/old", isFolder: true, isArchived: true }, false],
+        [{ relativePath: "//q.glb", isArchived: true }, false],
+        [null, false],
+    ])("reads %p as %p", (file, expected) => {
+        expect(isArchivedTopLevelFile(file)).toBe(expected);
     });
 });
