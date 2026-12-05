@@ -5,7 +5,8 @@
 
 A generated script never runs in the agent's own interpreter. It is written to a per-attempt directory
 and run as a subprocess in its own session with an isolated interpreter (``-I``), an allow-listed
-environment that carries no credential variable, task token or API key, resource limits on address
+environment that carries no credential variable, task token or API key, ``/dev/null`` for its standard
+input (no descriptor of the agent's), resource limits on address
 space, process count and file size, a seccomp filter that leaves it no network
 (``network_filter_program``), and a wall-clock timeout after which the whole process group is
 killed, along with every same-uid process that descends from the script or shares its session but
@@ -18,11 +19,15 @@ unprivileged process install one), so it binds the script and everything it star
 agent, which keeps its own network for the model and the AWS calls. ``socket()`` fails with EPERM
 for every address family: IPv4, IPv6, packet, netlink and vsock, and ``AF_UNIX`` too, because the
 container's network namespace can hold local sockets of the host (a runtime's own agents among them)
-that a connection would reach. ``socketpair(AF_UNIX)`` stays, an unnamed connected pair that reaches
-no other process, for the in-process channels the standard library builds on it (``asyncio``,
-``multiprocessing.Pipe``). ``io_uring``, which can open sockets without either call, fails with EPERM
-too. A system call through the machine's 32-bit ABI kills the script and one through x32 fails with
-EPERM, so the checks cannot be stepped around.
+that a connection would reach. Only a Unix-domain stream ``socketpair`` stays, for the in-process
+channels the standard library builds on it (``asyncio``, ``multiprocessing.Pipe``): an unnamed pair
+connected to itself, which cannot take a name (``bind`` fails with EPERM) and reaches no other process.
+A datagram or sequenced-packet pair is refused, because a datagram socket can send to any named one.
+``io_uring``, which can open sockets without either call, fails with EPERM too, and so do ``ptrace``,
+``process_vm_readv``, ``process_vm_writev`` and ``pidfd_getfd``, through which the script could
+otherwise use a socket that another process of the same uid holds. A system call through the
+machine's 32-bit ABI kills the script and one through x32 fails with EPERM, so the checks cannot be
+stepped around.
 
 What the sandbox is not: the script runs under the SAME uid and in the same container as the agent, so
 it is not a uid or credential boundary on its own. The agent
@@ -83,26 +88,37 @@ PR_SET_NO_NEW_PRIVS = 38
 SECCOMP_MODE_FILTER = 2
 
 # The script's network filter, a classic BPF program over seccomp_data (nr at offset 0, arch at 4,
-# args[0] at 16; its low 32 bits are the int socket domain on these little-endian machines).
+# args[0] at 16 and args[1] at 24; their low 32 bits are the int socket domain and type on these
+# little-endian machines).
 _BPF_LD_W_ABS = 0x20
 _BPF_JEQ_K = 0x15
 _BPF_JGE_K = 0x35
+_BPF_AND_K = 0x54
 _BPF_RET_K = 0x06
 _SECCOMP_DATA_NR = 0
 _SECCOMP_DATA_ARCH = 4
 _SECCOMP_DATA_ARG0 = 16
+_SECCOMP_DATA_ARG1 = 24
 _SECCOMP_RET_KILL_PROCESS = 0x80000000
 _SECCOMP_RET_ERRNO = 0x00050000
 _SECCOMP_RET_ALLOW = 0x7FFF0000
 _AF_UNIX = 1
+_SOCK_STREAM = 1
+# The socket type's own bits; SOCK_CLOEXEC and SOCK_NONBLOCK sit above them.
+_SOCK_TYPE_MASK = 0xF
 # Per machine: the audit arch value, socket(2), socketpair(2), and the lowest x32 system call number
 # (x86_64 only; an x32 call carries the x86_64 arch value, so it is told apart by its number).
 _NETWORK_FILTER_ARCH = {
     "x86_64": (0xC000003E, 41, 53, 0x40000000),
     "aarch64": (0xC00000B7, 198, 199, None),
 }
-# io_uring_setup, io_uring_enter and io_uring_register: one number on every architecture.
-_IO_URING_CALLS = (425, 426, 427)
+# Per machine, the other calls that fail with EPERM: bind, ptrace, process_vm_readv, process_vm_writev.
+_DENIED_CALLS = {
+    "x86_64": (49, 101, 310, 311),
+    "aarch64": (200, 117, 270, 271),
+}
+# One number on every architecture: io_uring_setup, io_uring_enter, io_uring_register, pidfd_getfd.
+_DENIED_CALLS_EVERYWHERE = (425, 426, 427, 438)
 
 # The script processes running right now, so a stop request can end them from another thread.
 _active_lock = threading.Lock()
@@ -206,11 +222,13 @@ def network_filter_program(machine):
     """The script's seccomp program for ``machine`` (``os.uname().machine``), as ``(code, jt, jf, k)``
     instructions.
 
-    ``socket()`` fails with EPERM whatever the address family; ``socketpair()`` is allowed for
-    ``AF_UNIX`` only and fails with EPERM for every other family; the ``io_uring`` calls fail with
-    EPERM; a call through another ABI of the machine (the 32-bit one) kills the process, and an x32
-    call fails with EPERM. Everything else is allowed. Raises ValueError for a machine the filter has
-    no system call numbers for.
+    ``socket()`` fails with EPERM whatever the address family; ``socketpair()`` is allowed for an
+    ``AF_UNIX`` stream pair only (``SOCK_CLOEXEC`` and ``SOCK_NONBLOCK`` may be set) and fails with
+    EPERM for every other family or type; ``bind``, ``ptrace``, ``process_vm_readv``,
+    ``process_vm_writev``, ``pidfd_getfd`` and the ``io_uring`` calls fail with EPERM; a call through
+    another ABI of the machine (the 32-bit one) kills the process, and an x32 call fails with EPERM.
+    Everything else is allowed. Raises ValueError for a machine the filter has no system call numbers
+    for.
     """
     if machine not in _NETWORK_FILTER_ARCH:
         raise ValueError(f"no network filter for machine {machine!r}")
@@ -223,10 +241,14 @@ def network_filter_program(machine):
         body.append((None, _BPF_JGE_K, x32_first, "deny", None))
     body += [(None, _BPF_JEQ_K, socket_nr, "deny", None),
              (None, _BPF_JEQ_K, socketpair_nr, "domain", None)]
-    body += [(None, _BPF_JEQ_K, nr, "deny", None) for nr in _IO_URING_CALLS]
+    body += [(None, _BPF_JEQ_K, nr, "deny", None)
+             for nr in _DENIED_CALLS[machine] + _DENIED_CALLS_EVERYWHERE]
     body += [(None, _BPF_RET_K, _SECCOMP_RET_ALLOW, None, None),
              ("domain", _BPF_LD_W_ABS, _SECCOMP_DATA_ARG0, None, None),
              (None, _BPF_JEQ_K, _AF_UNIX, None, "deny"),
+             (None, _BPF_LD_W_ABS, _SECCOMP_DATA_ARG1, None, None),
+             (None, _BPF_AND_K, _SOCK_TYPE_MASK, None, None),
+             (None, _BPF_JEQ_K, _SOCK_STREAM, None, "deny"),
              (None, _BPF_RET_K, _SECCOMP_RET_ALLOW, None, None),
              ("deny", _BPF_RET_K, _SECCOMP_RET_ERRNO | errno.EPERM, None, None),
              ("kill", _BPF_RET_K, _SECCOMP_RET_KILL_PROCESS, None, None)]
@@ -523,6 +545,7 @@ def run_script(code, work_dir, input_step=None, output_name="output.step",
         argv,
         cwd=work_dir,
         env=env,
+        stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         start_new_session=True,
