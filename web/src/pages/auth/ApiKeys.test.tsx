@@ -304,9 +304,9 @@ describe("ApiKeys status column", () => {
 
 describe("ApiKeys column sorting", () => {
     const keys = [
-        { apiKeyId: "k1", apiKeyName: "charlie", userId: "u1", isActive: "true" },
-        { apiKeyId: "k2", apiKeyName: "alpha", userId: "u1", isActive: "true" },
-        { apiKeyId: "k3", apiKeyName: "bravo", userId: "u1", isActive: "true" },
+        { apiKeyId: "k1", apiKeyName: "charlie", userId: "u1", isActive: "true" }, // pragma: allowlist secret - key name fixture, not a key
+        { apiKeyId: "k2", apiKeyName: "alpha", userId: "u1", isActive: "true" }, // pragma: allowlist secret - key name fixture, not a key
+        { apiKeyId: "k3", apiKeyName: "bravo", userId: "u1", isActive: "true" }, // pragma: allowlist secret - key name fixture, not a key
     ];
 
     const rowNames = () =>

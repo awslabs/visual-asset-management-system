@@ -184,7 +184,7 @@ class TestTheDatabaseRules:
         _, create_asset = _layout(m, [], monkeypatch, _restore_module_attrs)
         _real_fallback(m, _restore_module_attrs, assigned=assigned)
         _handle(m, "teamNew/asset9/model.glb")
-        generated = "fallback-" + hashlib.md5((BUCKET + ":root").encode()).hexdigest()[:8]  # nosec B324
+        generated = "fallback-" + hashlib.md5((BUCKET + ":root").encode()).hexdigest()[:8]  # nosec B324 - test of the id format
         m.create_new_database.assert_called_once_with("bucket-1", generated)
         assert _requests(create_asset) == [(generated, "asset9", "teamNew/asset9/")]
 
@@ -195,7 +195,7 @@ class TestTheDatabaseRules:
         _layout(m, [], monkeypatch, _restore_module_attrs)
         _real_fallback(m, _restore_module_attrs, assigned=["teamA"])
         assert m.get_or_create_database_for_bucket("bucket-1", BUCKET, "") == "teamA"
-        generated = "fallback-" + hashlib.md5((BUCKET + ":root").encode()).hexdigest()[:8]  # nosec B324
+        generated = "fallback-" + hashlib.md5((BUCKET + ":root").encode()).hexdigest()[:8]  # nosec B324 - test of the id format
         assert m.get_or_create_fallback_database("bucket-1", BUCKET, "") == generated
 
     def test_a_database_another_write_created_a_moment_earlier_is_used(
