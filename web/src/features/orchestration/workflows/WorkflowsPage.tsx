@@ -174,17 +174,21 @@ const WorkflowsPage: React.FC<WorkflowsPageProps> = ({ databaseId }) => {
         // its reason. The route check comes first: an action the role may not call stays hidden.
         const isSystem = !!workflow.isSystem;
         const builderRoute = `/databases/${workflow.databaseId}/workflows/${workflow.workflowId}`;
+        // A role that may read a workflow but not update it opens it read-only through View, as a
+        // system workflow does (#1176); the builder locks its fields from the same route decision.
+        const mayUpdate = can("PUT", "/database/{databaseId}/workflows/{workflowId}");
+        const mayRead = can("GET", "/database/{databaseId}/workflows/{workflowId}");
 
         const contextMenuItems: ContextMenuItem[] = [
             {
                 label: "Edit",
                 onSelect: () => navigate(builderRoute),
-                hidden: !can("PUT", "/database/{databaseId}/workflows/{workflowId}") || isSystem,
+                hidden: !mayUpdate || isSystem,
             },
             {
                 label: "View",
                 onSelect: () => navigate(builderRoute),
-                hidden: !isSystem,
+                hidden: !(isSystem || (!mayUpdate && mayRead)),
             },
             {
                 label: "Execute",

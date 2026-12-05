@@ -40,6 +40,7 @@ import { routeDisabledReason } from "../../features/orchestration/permissions/ro
 import { ASSET_TAB_QUERY_PARAM } from "../zipDownloads/zipDownloads";
 
 const ASSET_METADATA_ROUTE = "/database/{databaseId}/assets/{assetId}/metadata";
+const ASSET_UPDATE_ROUTE = "/database/{databaseId}/assets/{assetId}";
 const ASSET_UNARCHIVE_ROUTE = "/database/{databaseId}/assets/{assetId}/unarchiveAsset";
 const ASSET_PERMANENT_DELETE_ROUTE = "/database/{databaseId}/assets/{assetId}/deleteAsset";
 
@@ -138,6 +139,13 @@ export default function ViewAsset() {
         can("DELETE", "/database/{databaseId}/assets/{assetId}/archiveAsset"),
         `Your role does not allow archiving or deleting this ${Synonyms.asset}.`
     );
+    // Edit saves with PUT on the asset route; it is offered only when the API listed that route.
+    const updateDisabledReason = routeDisabledReason(
+        permissionsLoading,
+        permissionsFailed,
+        can("PUT", ASSET_UPDATE_ROUTE),
+        `Your role does not allow editing this ${Synonyms.asset}.`
+    );
     // The metadata editor adds with POST and updates with PUT; either grant keeps it editable.
     const canWriteMetadata = can("POST", ASSET_METADATA_ROUTE) || can("PUT", ASSET_METADATA_ROUTE);
     // Row delete calls DELETE on the same route, which a role may lack while it may add and edit.
@@ -213,6 +221,13 @@ export default function ViewAsset() {
                     // AWS WAF web ACL names the request ID an administrator looks up, and a
                     // request whose response never arrived says the service could not be reached.
                     setApiError(`Failed to load ${Synonyms.asset} data. ${item}`);
+                    setShowApiError(true);
+                    setApiErrorType("error");
+                } else if (typeof status === "number" && status >= 500) {
+                    // A server-side failure says to try again; the body is not what is wrong.
+                    setApiError(
+                        `The service had a problem loading this ${Synonyms.asset}. Try again in a moment.`
+                    );
                     setShowApiError(true);
                     setApiErrorType("error");
                 } else {
@@ -442,6 +457,7 @@ export default function ViewAsset() {
                                             assetId={assetId || ""}
                                             onOpenUpdateAsset={handleOpenUpdateAsset}
                                             onOpenDeleteModal={handleOpenDeleteModal}
+                                            updateDisabledReason={updateDisabledReason}
                                             deleteDisabledReason={
                                                 (isArchived
                                                     ? permanentDeleteDisabledReason

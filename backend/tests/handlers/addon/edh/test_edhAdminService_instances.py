@@ -322,6 +322,57 @@ class TestStopAndDeactivate:
         body = response_body(response)
         assert (body["sessionId"], body["state"], body["userId"]) == ("s-1", "STOPPED", "alice")
 
+    @pytest.mark.parametrize("state", ["pending", "placing"])
+    def test_stop_of_a_desktop_edh_has_not_placed_is_409_and_calls_nothing(self, monkeypatch, state):
+        # No instance yet: EDH would refuse the stop, so the admin is told to deactivate instead.
+        fakes = install_admin_fakes(
+            monkeypatch, edh=_client([edh_desktop("s-1", "vowner1", state)]), rows=_rows())
+
+        response = fakes.module.lambda_handler(
+            make_event("POST", instance_path("s-1", "stop"), path_params={"sessionId": "s-1"}), {})
+
+        assert response["statusCode"] == 409
+        assert response_body(response)["message"] == (
+            "This workstation has not been placed yet. Deactivate it instead.")
+        assert fakes.edh.calls_to("stop_desktop") == []
+        fakes.table.update_item.assert_not_called()
+
+    def test_the_list_flags_the_launch_the_stop_would_refuse(self, monkeypatch):
+        sessions = [edh_desktop("s-1", "vowner1", "pending"),
+                    edh_desktop("s-2", "vowner2", "pending", instance_id="i-0abc"),
+                    edh_desktop("s-3", "vowner3", "running")]
+        fakes = install_admin_fakes(monkeypatch, edh=_client(sessions), rows=_rows())
+
+        response = fakes.module.lambda_handler(make_event("GET", INSTANCES_PATH), {})
+
+        flags = {item["sessionId"]: item["unplacedLaunch"] for item in response_body(response)["Items"]}
+        assert flags["s-1"] is True
+        assert flags["s-2"] is False
+        assert flags["s-3"] is False
+
+    def test_stop_of_a_pending_desktop_that_has_an_instance_is_still_sent_to_edh(self, monkeypatch):
+        # A resumed desktop is pending again but keeps its instance: EDH can carry that stop out.
+        fakes = install_admin_fakes(
+            monkeypatch,
+            edh=_client([edh_desktop("s-1", "vowner1", "pending", instance_id="i-0abc")]),
+            rows=_rows())
+
+        response = fakes.module.lambda_handler(
+            make_event("POST", instance_path("s-1", "stop"), path_params={"sessionId": "s-1"}), {})
+
+        assert response["statusCode"] == 200
+        assert fakes.edh.calls_to("stop_desktop") == [("vowner1", "s-1")]
+
+    def test_deactivate_of_a_desktop_edh_has_not_placed_is_allowed(self, monkeypatch):
+        fakes = install_admin_fakes(
+            monkeypatch, edh=_client([edh_desktop("s-1", "vowner1", "pending")]), rows=_rows())
+
+        response = fakes.module.lambda_handler(
+            make_event("POST", instance_path("s-1", "deactivate"), path_params={"sessionId": "s-1"}), {})
+
+        assert response["statusCode"] == 200
+        assert fakes.edh.calls_to("delete_desktop") == [(ec.EDH_SERVICE_ACTOR_UID, "s-1")]
+
     def test_deactivate_deletes_in_edh_as_the_service_actor_and_marks_the_row_deleted(self, monkeypatch):
         fakes = install_admin_fakes(monkeypatch, edh=_client(), rows=_rows())
 

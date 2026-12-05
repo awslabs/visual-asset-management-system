@@ -39,6 +39,7 @@ from botocore.exceptions import ClientError
 from aws_lambda_powertools.utilities.parser import ValidationError
 from aws_lambda_powertools.utilities.typing import LambdaContext
 
+from common.apiRoutes import API_AUDIT_LOG_GROUPS, API_AUDIT_QUERY_EXPORT
 from common.auditActions import AUDIT_ROUTE_ACTIONS, AUDIT_SECONDARY_ACTIONS, AUDIT_SYSTEM_ACTIONS
 from common.auditLogGroups import AUDIT_LOG_GROUPS, AuditLogGroup, authorization_object, resource_key
 from common.auditSearch import containsFilter, queryBuilder
@@ -1018,10 +1019,10 @@ def handle_get_request(event: Dict[str, Any], context: Optional[LambdaContext], 
                        path: str) -> APIGatewayProxyResponseV2:
     query_parameters = event.get("queryStringParameters") or {}
     try:
-        if path.endswith("/log-groups"):
+        if API_AUDIT_LOG_GROUPS.matches(path):
             return success(body=list_log_groups(event, enforcer))
         request_values = {**query_parameters, "queryId": _path_query_id(event)}
-        if path.endswith("/export"):
+        if API_AUDIT_QUERY_EXPORT.matches(path):
             request = ExportAuditQueryRequestModel(**{k: v for k, v in request_values.items()
                                                       if k in ("queryId", "format", "startingToken")})
             if not validate_query_id(request.queryId):

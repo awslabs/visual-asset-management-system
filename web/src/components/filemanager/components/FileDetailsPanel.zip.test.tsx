@@ -312,6 +312,14 @@ describe("FileDetailsPanel — Download as Zip", () => {
         await waitFor(() => expect(mockFetchAsset).toHaveBeenCalled());
         await waitFor(() => expect(screen.queryByRole("button", { name: "Export" })).toBeNull());
     });
+
+    it("says the asset could not be read, and hides Export, when the lookup fails with a message", async () => {
+        // A failed read answers with its message, which must not be taken for the asset record.
+        mockFetchAsset.mockResolvedValue("Internal Server Error");
+        renderPanel([file, folder]);
+        expect(await screen.findByText("Internal Server Error")).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Export" })).toBeNull();
+    });
 });
 
 describe("FileDetailsPanel — a created zip job links to the asset's Download Queue tab", () => {

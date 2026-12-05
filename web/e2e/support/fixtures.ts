@@ -52,6 +52,8 @@ export async function gotoOrchestration(
     route: "pipelines" | "workflows" | "executions",
     heading: RegExp | string
 ): Promise<void> {
+    // Leave the previous page first (see gotoEdh): a deep link from a fresh document.
+    await page.goto("about:blank");
     await page.goto(`/#/${route}/`, { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("heading", { name: heading, level: 1 })).toBeVisible({
         timeout: 60_000,
