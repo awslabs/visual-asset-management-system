@@ -786,6 +786,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Converted COG of a source named `*.cog.tif`** — The GeoTIFF Map Viewer and the Search map's **Show raster** draw the converted COG of a source that is itself named `*.cog.tif` in a coordinate system other than EPSG:3857, instead of drawing the source with approximate placement. (issue #2323)
 -   **A write that got no reply says its outcome is unknown** — A write whose reply never arrives says the request may have been carried out and asks for a refresh before another try, instead of saying the request could not reach the service. Reads keep the earlier wording. (issue #2293)
 -   **Three.js viewer canvas after a switch to fullscreen** — The Three.js viewer's canvas fills the viewer area after a switch to wide or fullscreen and back, instead of keeping the size it had before the switch. (issue #2343)
+-   **Potree preview of a point cloud with no extent** — The Potree point cloud preview refuses a `.ply` file whose header declares fewer than two vertices before any job starts, and a run that PotreeConverter stops with exit code 123 names the usual cause, a point cloud with no extent (no points, or all of them at one position), and still points to the container logs for the other input errors that use that code. (issue #2230)
 
 **Documentation:**
 
