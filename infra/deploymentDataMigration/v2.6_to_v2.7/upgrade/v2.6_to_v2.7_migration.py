@@ -1976,8 +1976,6 @@ def run_vector_backfill_step(config: dict, args, base_param_prefix, profile, reg
         return StepResult(1, f"failed: {result.get('error')}")
     if reindexer_walked_without_index(result, dry_run):
         return StepResult(1, LOCATION_INDEX_NOT_USED_OUTCOME)
-    if reindexer_walked_without_index(result, dry_run):
-        return StepResult(1, LOCATION_INDEX_NOT_USED_OUTCOME)
     return StepResult(0, "completed (dry run: nothing launched)" if dry_run else "completed")
 
 

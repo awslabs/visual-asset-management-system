@@ -308,3 +308,11 @@ class TestVectorReindexerFlag:
         assert M.reindexer_walked_without_index({"body": {"locationIndexUsed": True}}, False) is False
         assert M.reindexer_walked_without_index({"body": {}}, False) is False
         assert M.reindexer_walked_without_index({"statusCode": 202}, False) is False
+
+    def test_an_async_answer_has_no_body_so_nothing_is_checked(self):
+        assert M.reindexer_walked_without_index({"statusCode": 202, "message": "submitted"}, False) is False
+
+    def test_the_vector_step_checks_the_answer_once(self):
+        import inspect
+        source = inspect.getsource(M.run_vector_backfill_step)
+        assert source.count("reindexer_walked_without_index(") == 1
