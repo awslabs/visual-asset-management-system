@@ -340,6 +340,8 @@ release's PyPI metadata.
 | trimesh               | 4.11.4  | MIT                            | Mesh loading and attribute extraction                                                                                            |
 | aws-lambda-powertools | 3.2.0   | MIT-0                          | Lambda utilities                                                                                                                 |
 | usd-core              | 26.8    | Modified Apache-2.0 (TOST-1.0) | OpenUSD Python bindings: the handler reads USD layers to find the files a scene references                                       |
+| urllib3               | 2.8.0   | MIT                            | Installed into Blender's bundled Python, replacing the release the Blender archive ships                                         |
+| setuptools            | 84.2.1  | MIT                            | Installed into Blender's bundled Python, replacing the release the Blender archive ships                                         |
 
 **3D render Lambda image (Dockerfile.lambda)**
 

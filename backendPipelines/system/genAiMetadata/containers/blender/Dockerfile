@@ -89,6 +89,18 @@ ENV BLENDER_VERSION=${BLENDER_VERSION}
 ENV DISPLAY=
 ENV XDG_RUNTIME_DIR=/tmp/runtime
 
+# Blender's own Python (CPython 3.13 under /opt/blender/<series>/python) ships urllib3 and setuptools releases
+# with published advisories. Its pip replaces them from bundledPython/requirements.txt, exported from
+# bundledPython/uv.lock, installed with --require-hashes so two builds of one commit ship the same packages;
+# nothing else in Blender's Python changes. The interpreter is named by its version, so a Blender release
+# that bundles another Python fails here until bundledPython/pyproject.toml follows it.
+COPY bundledPython/requirements.txt /tmp/blender-python-requirements.txt
+RUN /opt/blender/${BLENDER_SERIES}/python/bin/python3.13 -m pip install --no-cache-dir --no-deps --require-hashes \
+        --only-binary=:all: --no-warn-script-location -r /tmp/blender-python-requirements.txt \
+    && /opt/blender/${BLENDER_SERIES}/python/bin/python3.13 -c "import urllib3, setuptools; print('blender python', urllib3.__version__, setuptools.__version__)" \
+    && rm /tmp/blender-python-requirements.txt \
+    && chmod -R a+rX /opt/blender/${BLENDER_SERIES}/python
+
 # The handler's Python packages come from requirements.txt, exported from uv.lock (the command is in its
 # header; direct dependencies are in pyproject.toml), installed with --require-hashes so two builds of one
 # commit ship the same code. usd-core gives the handler's own Python the OpenUSD reader the

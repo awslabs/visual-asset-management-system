@@ -38,6 +38,9 @@ RUNTIME_FILES = ("handler.py", "meshAttributes.py", "formatUnits.py", "container
                  "scene_dependencies.py", "renderScene.py")
 # The hashed export of uv.lock that the image installs.
 LOCK = os.path.join(_CONTAINER, "requirements.txt")
+# The packages the image replaces inside Blender's own bundled Python, and their hashed export.
+BUNDLED_PYPROJECT = os.path.join(_CONTAINER, "bundledPython", "pyproject.toml")
+BUNDLED_LOCK = os.path.join(_CONTAINER, "bundledPython", "requirements.txt")
 # The 3D renderer image's export, which pins usd-core for the same referenced-file module.
 THUMBNAIL_LOCK = os.path.join(_CONTAINER, *([".."] * 4), "preview", "3dThumbnail", "container", "requirements.txt")
 
@@ -252,12 +255,47 @@ def _locked(path):
 def test_the_image_installs_the_hash_locked_requirements():
     """The pip install reads the uv.lock export with --require-hashes, so a rebuild of one commit installs
     the same wheels; the export's header names the command that regenerates it."""
-    installs = [i for i in _instructions(_text()) if i.startswith("RUN") and "pip install" in i]
+    installs = [i for i in _instructions(_text()) if i.startswith("RUN") and "pip install" in i
+                and "${LAMBDA_TASK_ROOT}/requirements.txt" in i]
     assert len(installs) == 1, installs
     assert "--require-hashes" in installs[0] and "requirements.txt" in installs[0]
     assert 'python -c "from pxr import Sdf, UsdUtils' in installs[0], "the build proves usd-core imports"
     header = io.open(LOCK, encoding="utf-8").read(400)
     assert "uv export --frozen" in header and "--no-hashes" not in header
+
+
+@pytest.mark.unit
+def test_blenders_bundled_python_takes_the_hash_locked_package_upgrades():
+    """Blender's own Python gets urllib3 and setuptools from bundledPython's hashed export, through that
+    interpreter's pip, after the Blender download and before the build probe; no other pip install touches it."""
+    instructions = _instructions(_text())
+    installs = [i for i in instructions if i.startswith("RUN") and "pip install" in i]
+    bundled = [i for i in installs if "/opt/blender/" in i]
+    assert len(installs) == 2 and len(bundled) == 1, installs
+    run = bundled[0]
+    assert run.startswith("RUN /opt/blender/${BLENDER_SERIES}/python/bin/python3.13 -m pip install")
+    for flag in ("--require-hashes", "--no-deps", "--only-binary=:all:", "--no-cache-dir"):
+        assert flag in run, flag
+    copy = next(i for i in instructions if i.startswith("COPY bundledPython/requirements.txt"))
+    target = copy.split()[-1]
+    assert f"-r {target}" in run
+    download = next(i for i, x in enumerate(instructions) if "sha256sum -c" in x)
+    probe = next(i for i, x in enumerate(instructions) if "get_rna_type()" in x)
+    assert download < instructions.index(copy) < instructions.index(run) < probe
+    header = io.open(BUNDLED_LOCK, encoding="utf-8").read(400)
+    assert "uv export --frozen" in header and "--no-hashes" not in header
+
+
+@pytest.mark.unit
+def test_the_bundled_python_lock_pins_exactly_its_direct_dependencies():
+    with open(BUNDLED_PYPROJECT, "rb") as handle:
+        project = tomllib.load(handle)
+    assert project["project"]["requires-python"] == "==3.13.*", "the interpreter the Dockerfile names"
+    pins = dict(line.split("==") for line in project["project"]["dependencies"])
+    assert set(pins) == {"urllib3", "setuptools"}
+    locked = _locked(BUNDLED_LOCK)
+    assert {name: version for name, (version, _) in locked.items()} == pins
+    assert all(hashes >= 1 for _, hashes in locked.values())
 
 
 @pytest.mark.unit
