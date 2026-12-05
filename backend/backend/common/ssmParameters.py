@@ -26,9 +26,9 @@ attempts (about 30 s):
 
 * One read retries throttling, 5xx responses, and the transport failures the resolver retries, with
   jittered sleeps inside ``PARAMETER_READ_BUDGET_SECONDS``; no call starts and no sleep runs past
-  the budget, and a read makes at most ``READ_MAX_CALLS`` calls. The client has short timeouts and no botocore retries, so one call adds at most its
-  own timeout. The error classification is the resolver's (``common.resourceNames``), so both treat
-  an error alike.
+  the budget, and a read makes at most ``READ_MAX_CALLS`` calls. The client has short timeouts and
+  no botocore retries, so one call adds at most its own timeout. The error classification is the
+  resolver's (``common.resourceNames``), so both treat an error alike.
 * A read that fails on a retryable error opens a back-off window for the whole container (a
   throttle is account- and Region-wide): no parameter is read until it passes, a cached value is
   served, stale or not, and a parameter not cached is refused with ``ParameterUnavailableError``
@@ -148,7 +148,8 @@ def _is_transient(error: Exception) -> bool:
 def _read(name: str) -> str:
     """One GetParameter for ``name`` inside PARAMETER_READ_BUDGET_SECONDS. A retryable error is
     retried after a jittered sleep, up to READ_MAX_CALLS calls; any other error is raised at once.
-    When the calls or the budget run out the last error is raised, or TimeoutError when none was. Logs one line when the read fails."""
+    When the calls or the budget run out the last error is raised, or TimeoutError when none was.
+    Logs one line when the read fails."""
     client = _get_ssm_client()
     started = _monotonic()
     deadline = started + PARAMETER_READ_BUDGET_SECONDS
