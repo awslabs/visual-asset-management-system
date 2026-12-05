@@ -76,39 +76,50 @@ def _shell_commands(script):
     return [c for c in commands if c]
 
 
+# dnf, microdnf and yum options that take a value as the next word when written without `=` (`--releasever 2023...`,
+# `-c dnf.conf`). Their value is never read as the command or as a package name.
+VALUE_OPTIONS = {
+    "--releasever", "--setopt", "-c", "--config", "--installroot", "--repo", "--repoid", "--enablerepo",
+    "--disablerepo", "-x", "--exclude", "--forcearch", "-d", "--debuglevel", "-e", "--errorlevel", "--rpmverbosity",
+    "--color", "--destdir", "--downloaddir", "--comment", "--advisory", "--advisories", "--cve", "--cves", "--bz",
+    "--bzs", "--sec-severity", "--secseverity", "--setvar",
+}
+
+
+def parse(words):
+    """(verb, releasevers, arguments) of one package-manager command. Options and their values may come before
+    or after the verb; the verb is the first word that is neither an option nor an option's value."""
+    verb, releases, arguments, i = None, [], [], 1
+    while i < len(words):
+        word = words[i]
+        if word.startswith("-"):
+            name, _, inline = word.partition("=")
+            value = inline if inline else None
+            if name in VALUE_OPTIONS and not inline:
+                value = words[i + 1] if i + 1 < len(words) else ""
+                i += 1
+            if name == "--releasever":
+                releases.append(value or "")
+        elif verb is None:
+            verb = word
+        else:
+            arguments.append(word)
+        i += 1
+    return verb, releases, arguments
+
+
 def upgrade_commands(run):
     """Each package-manager upgrade command of a RUN instruction, as its list of words."""
-    commands = []
-    for words in _shell_commands(run[len("RUN "):]):
-        if pathlib.PurePath(words[0]).name not in PACKAGE_MANAGERS:
-            continue
-        verbs = [w for w in words[1:] if not w.startswith("-")]
-        if verbs and verbs[0] in UPGRADE_COMMANDS:
-            commands.append(words)
-    return commands
+    return [words for words in _shell_commands(run[len("RUN "):])
+            if pathlib.PurePath(words[0]).name in PACKAGE_MANAGERS and parse(words)[0] in UPGRADE_COMMANDS]
 
 
 def problems(words):
     """Why one upgrade command is not a by-name upgrade from one dated release (empty when it is)."""
+    verb, releases, names = parse(words)
     found = []
-    releases, names, verb_seen, skip_next = [], [], False, False
-    for i, word in enumerate(words[1:], start=1):
-        if skip_next:
-            skip_next = False
-            continue
-        if word.startswith("--releasever="):
-            releases.append(word.split("=", 1)[1])
-        elif word == "--releasever":
-            releases.append(words[i + 1] if i + 1 < len(words) else "")
-            skip_next = True
-        elif word.startswith("-"):
-            continue
-        elif not verb_seen:
-            verb_seen = True
-            if word not in ALLOWED_VERBS:
-                found.append(f"{word} is not a plain upgrade (it may downgrade or skip packages)")
-        else:
-            names.append(word)
+    if verb not in ALLOWED_VERBS:
+        found.append(f"{verb} is not a plain upgrade (it may downgrade or skip packages)")
     if len(releases) != 1 or not DATED_RELEASE.match(releases[0]):
         found.append(f"needs exactly one --releasever=2023.<n>.<yyyymmdd>, has {releases}")
     if not names:
@@ -126,9 +137,13 @@ def _lambda_dockerfiles():
     return sorted(files)
 
 
-def _upgrades(path):
-    runs = [i for i in _instructions(path.read_text(encoding="utf-8")) if i.startswith("RUN ")]
+def _upgrades_in(text):
+    runs = [i for i in _instructions(text) if i.startswith("RUN ")]
     return [words for run in runs for words in upgrade_commands(run)]
+
+
+def _upgrades(path):
+    return _upgrades_in(path.read_text(encoding="utf-8"))
 
 
 @pytest.mark.unit
@@ -164,6 +179,11 @@ class TestTheCheckerItself:
         "RUN dnf install -y shadow-utils && dnf upgrade -y --releasever=2023.12.20261127 'rpm*'",
         "RUN /usr/bin/dnf distro-sync -y --releasever=2023.12.20261127 rpm",
         "RUN yum update -y --releasever 2023.12 rpm",
+        # The option value written as the next word, before the verb.
+        "RUN dnf --releasever latest upgrade -y rpm rpm-libs",
+        "RUN dnf -y --releasever 2023.12.20261127 upgrade",
+        "RUN dnf --setopt install_weak_deps=0 --releasever 2023.12.20261127 distro-sync rpm",
+        "RUN dnf --releasever 2023.12.20261127 --releasever 2023.12.20261204 upgrade -y rpm",
     ])
     def test_a_floating_or_blanket_upgrade_is_refused(self, run):
         commands = upgrade_commands(run)
@@ -176,6 +196,37 @@ class TestTheCheckerItself:
         commands = upgrade_commands(run)
         assert len(commands) == 1
         assert problems(commands[0]) == []
+
+    @pytest.mark.parametrize("run", [
+        "RUN dnf --releasever 2023.12.20261127 upgrade -y rpm rpm-libs",
+        "RUN dnf -y --setopt install_weak_deps=0 --releasever 2023.12.20261127 upgrade rpm",
+        "RUN dnf upgrade -y rpm --releasever 2023.12.20261127 rpm-libs",
+    ])
+    def test_a_release_value_written_as_the_next_word_is_read(self, run):
+        """`--releasever <value>` before or after the verb is the release, never the verb or a package name."""
+        commands = upgrade_commands(run)
+        assert len(commands) == 1, run
+        assert problems(commands[0]) == [], run
+        assert parse(commands[0])[1] == ["2023.12.20261127"]
+
+    @pytest.mark.parametrize("replacement", [
+        "dnf upgrade -y --releasever=latest rpm rpm-libs",
+        "dnf upgrade -y",
+        "dnf distro-sync -y --releasever=2023.12.20261127 rpm rpm-libs",
+        "dnf --releasever latest upgrade -y rpm rpm-libs",
+        "dnf --releasever 2023.12.20261127 upgrade -y",
+    ])
+    def test_a_mutated_image_upgrade_is_refused(self, replacement):
+        """Mutation check on a real image: the media Dockerfile's upgrade, rewritten to each refused form, fails
+        the rule, and the unmutated file passes, so the rule reads the file as the build runs it."""
+        path = REPO_ROOT / "backendPipelines/system/genAiMetadata/containers/media/Dockerfile"
+        text = path.read_text(encoding="utf-8")
+        original = "dnf upgrade -y --releasever=2023.12.20261127 rpm rpm-libs"
+        assert text.count(original) == 1
+        assert all(problems(words) == [] for words in _upgrades_in(text))
+        mutated = _upgrades_in(text.replace(original, replacement))
+        assert mutated, replacement
+        assert any(problems(words) for words in mutated), replacement
 
     def test_an_install_is_not_read_as_an_upgrade(self):
         assert upgrade_commands("RUN dnf install -y --setopt=install_weak_deps=0 mesa-libGL && dnf clean all") == []
