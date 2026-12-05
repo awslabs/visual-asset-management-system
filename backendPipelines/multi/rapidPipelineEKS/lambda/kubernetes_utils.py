@@ -688,8 +688,8 @@ def get_k8s_client():
                     import json
 
                     # Create temporary kubeconfig
-                    with tempfile.NamedTemporaryFile(delete=False) as kube_config: # nosemgrep: tempfile-without-flush
-                        kube_config_path = kube_config.name # nosemgrep: tempfile-without-flush
+                    with tempfile.NamedTemporaryFile(delete=False) as kube_config: # nosemgrep: tempfile-without-flush -- only the file name is used; nothing is written through this handle
+                        kube_config_path = kube_config.name # nosemgrep: tempfile-without-flush -- only the file name is used; nothing is written through this handle
 
                     # Try to get aws-auth ConfigMap using AWS CLI
                     logger.error("⚠️ Attempting to check aws-auth ConfigMap...")
@@ -1759,7 +1759,7 @@ def cleanup_completed_job(job_name, namespace="default", force=False):
 
         # Optionally wait a moment and verify deletion
         import time
-        time.sleep(2) # nosemgrep: arbitrary-sleep
+        time.sleep(2) # nosemgrep: arbitrary-sleep -- one short pause before a single status read that only picks the log message
 
         try:
             # Try to get the job to see if it's really deleted
