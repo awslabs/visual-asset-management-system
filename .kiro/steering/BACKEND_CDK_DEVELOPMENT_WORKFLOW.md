@@ -1319,7 +1319,7 @@ Mirrors `backend/CLAUDE.md` "Workflow Execution Input Metadata: Opt-in Sections"
     `query_string` text. The general keyword query uses `FieldClassifier.keyword_search_clause`
     over the terms `common.searchTerms.parse_search_terms` reads (a word, or a phrase in one pair of
     double quotes; any term, anywhere inside a value, ignoring case, #1302 and #1309; more than
-    `MAX_SEARCH_TERMS` (40; about 24 clauses a term on the file index against the engine's 1,024) distinct terms is a 400 from the request model; the keyword text and a metadata value or metadata query are also budgeted together, `common.searchTerms.validate_request_clauses`, 24 clauses a keyword term and 4 a value word against `MAX_REQUEST_CLAUSES`, #2362). Analyzed text fields
+    `MAX_SEARCH_TERMS` (40; about 24 clauses a term on the file index against the engine's 1,024) distinct terms is a 400 from the request model; the finished query of each index, keyword text, metadata values, tags, field filters and the permission filter together, is counted by `common.searchTerms.count_query_clauses` against `MAX_QUERY_CLAUSES` (1,000) in `enforce_clause_budget`, a 400 naming the fields sent, #2362). Analyzed text fields
     take one escaped `query_string`; each `.keyword` subfield takes a case-insensitive `wildcard`
     clause per term (`common.searchTerms.keyword_contains_clause`; `KEYWORD_CASE_FORM` switches it to
     `regexp`). A metadata or attribute value is NEVER matched with a case-insensitive `wildcard` or

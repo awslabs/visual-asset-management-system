@@ -316,45 +316,86 @@ class TestHighlightsAndExplanationsNameValueMatches:
 
 @pytest.mark.unit
 class TestRequestClauseBudget:
-    """The keyword text and the metadata value are budgeted together (#2362)."""
+    """The finished query of each index is held under the engine's clause limit, so a request that adds up
+    over it is a 400 naming the fields sent, not an engine failure (#2362)."""
+
+    CLAIMS = {"tokens": ["budget-user"], "roles": []}
 
     def _words(self, count, prefix="w"):
         return " ".join(f"{prefix}{i}" for i in range(count))
 
-    def test_40_plus_40_words_is_a_400_message(self, search_module):
-        with pytest.raises(Exception) as raised:
-            search_module.SimpleSearchRequestModel(query=self._words(40), metadataValue=self._words(40, "v"))
-        assert "together hold too many" in str(raised.value)
+    def _manager(self):
+        from unittest.mock import MagicMock
+        manager = MagicMock()
+        manager.get_accessible_databases.return_value = ["db1"]
+        return manager
+
+    def _simple(self, search_module, **fields):
+        builder = search_module.SimpleSearchQueryBuilder(self._manager())
+        return builder.build_simple_dual_index_queries(search_module.SimpleSearchRequestModel(**fields), self.CLAIMS)
+
+    def _full(self, search_module, **fields):
+        builder = search_module.DualIndexQueryBuilder(self._manager())
+        return builder.build_dual_index_queries(search_module.SearchRequestModel(**fields), self.CLAIMS)
+
+    def _refused(self, search_module, build, **fields):
+        with pytest.raises(search_module.VAMSGeneralErrorResponse) as raised:
+            build(search_module, **fields)
+        assert raised.value.status_code == 400
+        assert "too large for the search engine" in str(raised.value)
+        return str(raised.value)
+
+    def _largest(self, queries):
+        from common.searchTerms import count_query_clauses
+        return max(count_query_clauses(q["query"]) for q in queries)
+
+    def test_40_words_and_40_value_words_are_a_400_naming_both_fields(self, search_module):
+        message = self._refused(search_module, self._simple, query=self._words(40), metadataValue=self._words(40, "v"))
+        assert "`query` and `metadataValue`" in message
 
     def test_each_field_alone_at_its_cap_is_accepted(self, search_module):
-        search_module.SimpleSearchRequestModel(query=self._words(40))
-        search_module.SimpleSearchRequestModel(metadataValue=self._words(40, "v"))
+        assert self._largest(self._simple(search_module, query=self._words(40))) <= 1000
+        self._simple(search_module, metadataValue=self._words(40, "v"))
 
-    def test_a_mix_inside_the_budget_is_accepted(self, search_module):
-        search_module.SimpleSearchRequestModel(query=self._words(30), metadataValue=self._words(40, "v"))
+    def test_40_words_with_one_metadata_filter_row_is_accepted(self, search_module):
+        # The web Search page sends this; it worked before the budget (#2362 D1)
+        self._simple(search_module, query=self._words(40), metadataKey="Plant", metadataValue="")
+        self._simple(search_module, query=self._words(40), metadataValue="x")
 
-    def test_the_budget_is_not_exceeded_by_the_real_builders(self, search_module):
-        from common.searchTerms import MAX_REQUEST_CLAUSES
-        words = self._words(30)
-        values = self._words(40, "v")
-        request = search_module.SimpleSearchRequestModel(query=words, metadataValue=values)
-        builder = search_module.SimpleSearchQueryBuilder(search_module.DatabaseAccessManager())
-        clause = builder._build_simple_query_clause(request, ["db1"], "file")
+    def test_the_boundary_is_the_clause_count_not_a_word_count(self, search_module):
+        # 40 words use 962 clauses on the file index and a value word 4: 9 fit under 1,000, 10 do not
+        queries = self._simple(search_module, query=self._words(40), metadataValue=self._words(9, "v"))
+        assert 990 < self._largest(queries) <= 1000
+        self._refused(search_module, self._simple, query=self._words(40), metadataValue=self._words(10, "v"))
 
-        def leaves(node):
-            if isinstance(node, dict):
-                if any(k in node for k in ("wildcard", "query_string", "regexp", "exists", "term")):
-                    return 1
-                return sum(leaves(v) for v in node.values())
-            if isinstance(node, list):
-                return sum(leaves(v) for v in node)
-            return 0
-        assert leaves(clause) <= MAX_REQUEST_CLAUSES
+    def test_tags_count_toward_the_budget(self, search_module):
+        # Live on the base build: 40 words and 64 tags was an engine max_clause_count 500 (#2362 F2)
+        tags = [f"t{i}" for i in range(64)]
+        message = self._refused(search_module, self._simple, query=self._words(40), tags=tags)
+        assert "`query` and `tags`" in message
+        self._simple(search_module, query=self._words(40), tags=tags[:38])
 
-    def test_a_wildcard_value_costs_one_word(self, search_module):
-        search_module.SimpleSearchRequestModel(query=self._words(39), metadataValue="*" + self._words(40, "v"))
+    def test_field_filters_count_toward_the_budget(self, search_module):
+        self._simple(search_module, query=self._words(40), assetName="pump", fileKey="a/b.txt")
+        self._refused(search_module, self._simple, query=self._words(40), assetName="pump",
+                      tags=[f"t{i}" for i in range(60)])
 
-    def test_the_complex_route_budgets_query_and_metadata_query(self, search_module):
-        with pytest.raises(Exception) as raised:
-            search_module.SearchRequestModel(query=self._words(40), metadataQuery=self._words(40, "v"))
-        assert "together hold too many" in str(raised.value)
+    def test_the_complex_route_prices_metadata_query_by_its_parsed_terms(self, search_module):
+        # A field:value pair is about one clause: 250 AND pairs alone were refused by the first budget
+        def pairs(count):
+            return " AND ".join(f"key{i}:val{i}" for i in range(count))
+        self._full(search_module, metadataQuery=pairs(250), metadataSearchMode="both")
+        queries = self._full(search_module, query=self._words(40), metadataQuery=pairs(30), metadataSearchMode="both")
+        assert self._largest(queries) <= 1000
+        self._refused(search_module, self._full, query=self._words(40), metadataQuery=pairs(60),
+                      metadataSearchMode="both")
+
+    def test_the_complex_route_refuses_what_adds_up_over_the_budget(self, search_module):
+        message = self._refused(search_module, self._full, query=self._words(40),
+                                metadataQuery=self._words(40, "v"), metadataSearchMode="value")
+        assert "`query` and `metadataQuery`" in message
+
+    def test_a_message_names_only_the_fields_sent(self, search_module):
+        message = self._refused(search_module, self._simple, tags=[f"t{i}" for i in range(2000)][:500],
+                                metadataValue=self._words(40, "v"), query=self._words(40))
+        assert "`query`, `metadataValue` and `tags`" in message

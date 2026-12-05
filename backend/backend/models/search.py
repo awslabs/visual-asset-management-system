@@ -8,7 +8,7 @@ from typing import Dict, List, Optional, Literal, Union, Any
 from pydantic import Field
 from aws_lambda_powertools.utilities.parser import BaseModel, root_validator, validator
 from common.validators import validate
-from common.searchTerms import count_search_terms, validate_request_clauses, validate_term_count
+from common.searchTerms import count_search_terms, validate_term_count
 from models.metadata import _validate_geojson_value, _validate_lon_lat
 from customLogging.logger import safeLogger
 
@@ -215,7 +215,6 @@ class SimpleSearchRequestModel(BaseModel, extra='ignore'):
     @root_validator
     def validate_simple_search_request(cls, values):
         """Validate simple search request parameters"""
-        validate_request_clauses(values.get('query'), values.get('metadataValue'))
         # Set defaults
         if values.get('from_') is None:
             values['from_'] = 0
@@ -372,7 +371,6 @@ class SearchRequestModel(BaseModel, extra='ignore'):
     @root_validator
     def validate_search_request(cls, values):
         """Validate search request parameters"""
-        validate_request_clauses(values.get('query'), values.get('metadataQuery'))
         # Validate pagination
         from_val = values.get('from_') or 0
         size_val = values.get('size') or 100

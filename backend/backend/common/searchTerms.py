@@ -43,19 +43,59 @@ TOO_MANY_TERMS_MESSAGE = (
     f"use {MAX_SEARCH_TERMS} or fewer."
 )
 
-# One request may combine a keyword text with a metadata value (or metadata query), and OpenSearch counts the
-# clauses of the whole query tree against max_clause_count, so the per-field cap above is not enough on its own
-# (#2362). The two are budgeted together in clause units: a keyword term costs about 24 clauses on the file
-# index, a metadata value word about 4 (2 flat_object fields, 2 clauses each). The budget is what 40 keyword
-# terms alone use, so the existing 40-term cap is unchanged; 40 keyword terms leave nothing for a metadata value.
-CLAUSES_PER_KEYWORD_TERM = 24
-CLAUSES_PER_VALUE_WORD = 4
-MAX_REQUEST_CLAUSES = MAX_SEARCH_TERMS * CLAUSES_PER_KEYWORD_TERM
+# OpenSearch counts the clauses of the whole query tree against max_clause_count (1,024 by default), so the
+# per-field cap above is not enough on its own: a keyword text, a metadata value or metadata query, tags, field
+# filters and the caller's permission filter add up (#2362). The finished query of each index is counted, and a
+# request over the budget is a 400 before the engine sees it. The budget is the engine limit less a reserve for
+# clauses the engine adds itself. 40 keyword terms alone (about 962 clauses on the file index) stay inside it.
+MAX_QUERY_CLAUSES = 1000
 
 TOO_MANY_CLAUSES_MESSAGE = (
-    "The keyword search text and the metadata value together hold too many distinct words or phrases; "
-    "use fewer words in one of them, or search them in separate requests."
+    "The search is too large for the search engine: {fields} together hold too many words, phrases, tags "
+    "or filters. Use fewer of them, or search in separate requests."
 )
+
+# Leaf query types: one clause each
+_LEAF_QUERY_TYPES = {
+    "term", "terms", "wildcard", "regexp", "prefix", "exists", "match", "match_phrase", "range", "ids",
+    "match_all", "match_none", "geo_bounding_box", "geo_shape", "geo_distance", "fuzzy",
+}
+
+
+def count_query_clauses(node: Any) -> int:
+    """Clauses OpenSearch counts for a query tree: one per leaf query, and one per field and term of a
+    ``query_string`` (the engine expands the text over each field)."""
+    if isinstance(node, list):
+        return sum(count_query_clauses(item) for item in node)
+    if not isinstance(node, dict):
+        return 0
+    total = 0
+    for key, value in node.items():
+        if key == "query_string" and isinstance(value, dict):
+            fields = value.get("fields") or [None]
+            terms = max(1, len(parse_search_terms(str(value.get("query", "")))))
+            total += len(fields) * terms
+        elif key in _LEAF_QUERY_TYPES:
+            total += 1
+        else:
+            total += count_query_clauses(value)
+    return total
+
+
+def request_fields_sent(request: Any, names: Iterable[str]) -> str:
+    """The request fields that carry content, as a readable list for the message."""
+    sent = [name for name in names if getattr(request, name, None)]
+    if not sent:
+        return "the request"
+    return "`" + "`, `".join(sent) + "`" if len(sent) == 1 else "`" + "`, `".join(sent[:-1]) + "` and `" + sent[-1] + "`"
+
+
+def validate_query_clauses(queries: Iterable[Dict[str, Any]], sent_fields: str = "the request") -> None:
+    """Raise ValueError when any finished index query is over ``MAX_QUERY_CLAUSES``."""
+    for query in queries:
+        if count_query_clauses((query or {}).get("query")) > MAX_QUERY_CLAUSES:
+            raise ValueError(TOO_MANY_CLAUSES_MESSAGE.format(fields=sent_fields))
+
 
 KEYWORD_CASE_WILDCARD = "wildcard"
 KEYWORD_CASE_REGEXP = "regexp"
@@ -114,27 +154,6 @@ def validate_term_count(count: int) -> None:
     """Raise ValueError (a 400 through the request models) when ``count`` exceeds the cap."""
     if count > MAX_SEARCH_TERMS:
         raise ValueError(TOO_MANY_TERMS_MESSAGE)
-
-
-def estimate_request_clauses(keyword_text: str = None, value_text: str = None) -> int:
-    """Estimated OpenSearch clauses of a keyword text plus a metadata value text.
-
-    A value text with a wildcard or in one pair of double quotes is one query_string, so it costs one word;
-    the contains form costs ``CLAUSES_PER_VALUE_WORD`` per distinct word."""
-    total = 0
-    if keyword_text:
-        total += count_search_terms(keyword_text) * CLAUSES_PER_KEYWORD_TERM
-    if value_text:
-        stripped = value_text.strip()
-        single = "*" in stripped or "?" in stripped or (len(stripped) > 1 and stripped.startswith('"') and stripped.endswith('"'))
-        total += (1 if single else len(distinct_words(stripped))) * CLAUSES_PER_VALUE_WORD
-    return total
-
-
-def validate_request_clauses(keyword_text: str = None, value_text: str = None) -> None:
-    """Raise ValueError (a 400 through the request models) when the two texts together exceed the budget."""
-    if estimate_request_clauses(keyword_text, value_text) > MAX_REQUEST_CLAUSES:
-        raise ValueError(TOO_MANY_CLAUSES_MESSAGE)
 
 
 # --- keyword-typed clauses ------------------------------------------------------------------------
