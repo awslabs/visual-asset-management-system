@@ -14,10 +14,13 @@ logger = log.get_logger()
 
 # PotreeConverter makes its bounding box cubic from the largest extent of the points and exits with
 # this code when that extent is 0: the input has no points, or all of them are at one position.
+# It also uses this code for other fatal input errors, such as a point outside the LAS header's
+# bounding box, so the message names the usual cause and keeps the pointer to the container logs.
 POTREE_CONVERTER_NO_EXTENT_EXIT_CODE = 123
 NO_EXTENT_MESSAGE = (
-    "The point cloud has no extent: it has no points, or all of its points are at one position. "
-    "PotreeConverter needs points at two or more positions (it exited with code 123).")
+    "PotreeConverter exited with code 123, usually because the point cloud has no extent (no points, "
+    "or all of its points are at one position). Other input errors use this code too: check the "
+    "container logs for the converter output.")
 
 #Local Testing Commands - Powershell / unix:
 #docker build -f Dockerfile_Potree -t potree:v1 .
