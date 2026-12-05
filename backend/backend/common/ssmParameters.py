@@ -26,7 +26,7 @@ attempts (about 30 s):
 
 * One read retries throttling, 5xx responses, and the transport failures the resolver retries, with
   jittered sleeps inside ``PARAMETER_READ_BUDGET_SECONDS``; no call starts and no sleep runs past
-  the budget. The client has short timeouts and no botocore retries, so one call adds at most its
+  the budget, and a read makes at most ``READ_MAX_CALLS`` calls. The client has short timeouts and no botocore retries, so one call adds at most its
   own timeout. The error classification is the resolver's (``common.resourceNames``), so both treat
   an error alike.
 * A read that fails on a retryable error opens a back-off window for the whole container (a
@@ -71,9 +71,17 @@ CACHE_TTL_SECONDS = 3600
 # How long a parameter Parameter Store reported missing is answered as missing without a read.
 MISSING_PARAMETER_TTL_SECONDS = 300
 
-# Sleep before retrying a call: uniform(0, min(READ_RETRY_MAX_SLEEP_SECONDS,
-# READ_RETRY_BASE_SECONDS * 2 ** k)) for the k-th retry in a row.
-READ_RETRY_BASE_SECONDS = 0.1
+# Calls one read makes at most, the first one included. A throttle is account- and Region-wide, so
+# every call of a read that stays throttled takes capacity from the reads that could succeed: the
+# read gives up after this many calls and leaves the rest of the wait to the back-off window.
+READ_MAX_CALLS = 5
+
+# Sleep before retrying a call: uniform(cap / 2, cap) with cap = min(READ_RETRY_MAX_SLEEP_SECONDS,
+# READ_RETRY_BASE_SECONDS * 2 ** k) for the k-th retry in a row, so the caps are 0.25, 0.5, 1 and
+# 1 second. The lower bound keeps the calls of one read apart: with no floor, a run of short
+# sleeps spends them all in the same burst of throttling. The sleeps of a read that makes all
+# READ_MAX_CALLS calls add up to 1.375 to 2.75 seconds, inside PARAMETER_READ_BUDGET_SECONDS.
+READ_RETRY_BASE_SECONDS = 0.25
 READ_RETRY_MAX_SLEEP_SECONDS = 1.0
 
 # After n failed reads in a row, the container reads no parameter for uniform(0.5, 1.0) *
@@ -139,8 +147,8 @@ def _is_transient(error: Exception) -> bool:
 
 def _read(name: str) -> str:
     """One GetParameter for ``name`` inside PARAMETER_READ_BUDGET_SECONDS. A retryable error is
-    retried after a jittered sleep; any other error is raised at once. When the budget runs out the
-    last error is raised, or TimeoutError when none was. Logs one line when the read fails."""
+    retried after a jittered sleep, up to READ_MAX_CALLS calls; any other error is raised at once.
+    When the calls or the budget run out the last error is raised, or TimeoutError when none was. Logs one line when the read fails."""
     client = _get_ssm_client()
     started = _monotonic()
     deadline = started + PARAMETER_READ_BUDGET_SECONDS
@@ -166,7 +174,10 @@ def _read(name: str) -> str:
             if not _is_retryable(e):
                 raise failed(e)
             last_error = e
-            pause = _uniform(0, min(READ_RETRY_MAX_SLEEP_SECONDS, READ_RETRY_BASE_SECONDS * 2 ** retries))
+            if calls >= READ_MAX_CALLS:
+                raise failed(e)
+            longest = min(READ_RETRY_MAX_SLEEP_SECONDS, READ_RETRY_BASE_SECONDS * 2 ** retries)
+            pause = _uniform(longest / 2, longest)
             retries += 1
             if _monotonic() + pause >= deadline:
                 raise failed(e)
