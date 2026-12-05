@@ -779,6 +779,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Reindex waits follow the queue** — A file waiting for a reindex slot looks again after at most 3 seconds per file in the launch queue (at least 30 seconds), so the last files of a vector backfill start soon after a slot frees instead of up to 15 minutes later. (issue #2201)
 -   **Permanent delete of an asset stored at `/`** — A permanent delete of an asset whose stored location key holds only slashes deletes nothing in the auxiliary bucket, instead of the previews, thumbnails and pipeline outputs of every asset in the database. (issue #2304)
 -   **Compliance sweep and deleted databases** — A compliance sweep registers no asset under a deleted database (`<databaseId>#deleted`), whose history stays read only, instead of adding a pending record there that no evaluation resolves. (issue #2311)
+-   **Zip Archive run on a single-file asset's file and companion folder** — A Zip Archive run that selects a single-file asset's own file together with folders or files of its companion folder archives them in one archive, each under the name it has when selected alone, instead of failing with `A zipArchive run archives files of one asset`. (issue #2291)
 
 **Documentation:**
 
