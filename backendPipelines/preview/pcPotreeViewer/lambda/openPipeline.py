@@ -9,6 +9,7 @@ import uuid
 from customLogging.logger import safeLogger
 import manifestHelper
 import lasHeader
+import plyHeader
 from botocore.config import Config
 
 # Adaptive retry with client-side rate limiting, per backendPipelines/CLAUDE.md. A pipeline lambda
@@ -90,6 +91,18 @@ def input_las_routing_facts(input_s3_uri, bucket_region="", version_id=""):
     bucket_name, object_key = input_s3_uri[len("s3://"):].split("/", 1)
     return lasHeader.read_routing_facts(
         s3_client_for_region(bucket_region), bucket_name, object_key, version_id)
+
+def input_ply_vertex_count(input_s3_uri, bucket_region="", version_id=""):
+    """The number of vertices a .ply input's header declares (plyHeader.read_vertex_count); None for
+    another file type or when the header cannot be read."""
+    if os.path.splitext(input_s3_uri)[1].lower() not in plyHeader.PLY_INPUT_EXTENSIONS:
+        return None
+    if not input_s3_uri.startswith("s3://") or "/" not in input_s3_uri[len("s3://"):]:
+        return None
+    bucket_name, object_key = input_s3_uri[len("s3://"):].split("/", 1)
+    return plyHeader.read_vertex_count(
+        s3_client_for_region(bucket_region), bucket_name, object_key, version_id)
+
 
 def abort_external_workflow(error, task_token):
     if (task_token != None and task_token != ""):
@@ -224,6 +237,28 @@ def lambda_handler(event, context):
             'statusCode': 400,
             'body': {
                 "message": "Pipeline cannot process file type provided"
+            }
+        }
+
+    # A .ply whose header declares fewer than two vertices is refused here, before the state machine
+    # and its Batch jobs start (#2230): PotreeConverter exits with code 123 on a point cloud with no
+    # extent. Faces play no part; a mesh with two or more vertices previews as the cloud of its
+    # vertices. The header read is advisory: only a count that was read refuses the run, so an
+    # unreadable header starts the run as before.
+    try:
+        ply_vertex_count = input_ply_vertex_count(
+            input_s3_asset_files_uri, event.get("inputBucketRegion", ""), event.get("inputVersionId", ""))
+    except Exception as e:  # nosec B110 - advisory read; the run starts as it did without the check
+        logger.warning(f"PLY header read skipped: {e}")
+        ply_vertex_count = None
+    ply_refusal_message = plyHeader.too_few_points_message(ply_vertex_count)
+    if ply_refusal_message:
+        logger.info(f"Input PLY declares {ply_vertex_count} vertices; refusing the run")
+        abort_external_workflow(ply_refusal_message, external_sfn_task_token)
+        return {
+            'statusCode': 400,
+            'body': {
+                "message": ply_refusal_message
             }
         }
 
