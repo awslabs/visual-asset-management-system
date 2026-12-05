@@ -1,13 +1,15 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
 
-"""A .ply input that holds a mesh is refused before the Potree preview's state machine starts (#2230).
+"""A .ply input with fewer than two vertices is refused before the Potree preview's state machine
+starts (#2230).
 
-3D Basic Conversion writes a mesh as .ply, and the Potree preview accepted every .ply by extension:
-the run went through both Batch jobs and ended in "PotreeConverter exited with code 123". openPipeline
-now reads the PLY header from one ranged GET of the file's first bytes and refuses a file whose header
-declares faces, with a message that says the file is a mesh. A point cloud (no face element, or
-``element face 0``), a header that cannot be read and every other file type start the run as before."""
+PotreeConverter exits with code 123 on a point cloud with no extent, after both Batch jobs have run.
+openPipeline reads the PLY header from one ranged GET of the file's first bytes and refuses a file
+whose header declares 0 vertices or 1 vertex, with a message that says the file has no points to
+preview, or only one. Faces play no part: a mesh with two or more vertices starts the run and
+previews as the cloud of its vertices. A header that cannot be read, a header with no vertex element
+and every other file type start the run as before."""
 
 import importlib
 import importlib.util
@@ -58,6 +60,12 @@ def ply_header(faces=None, fmt="ascii 1.0", vertices=8, newline=b"\n", extra=())
 MESH = ply_header(faces=12) + b"0 0 0\n" * 8 + b"3 0 1 2\n" * 12
 POINTS = ply_header() + b"0 0 0\n" * 8
 BINARY_MESH = ply_header(faces=12, fmt="binary_little_endian 1.0") + bytes(range(256)) * 4
+NO_POINTS = ply_header(vertices=0)
+ONE_POINT = ply_header(vertices=1) + b"0 0 0\n"
+BINARY_NO_POINTS = ply_header(vertices=0, fmt="binary_little_endian 1.0")
+MESH_NO_POINTS = ply_header(vertices=0, faces=0)
+MESH_ONE_POINT = ply_header(vertices=1, faces=1) + b"0 0 0\n3 0 0 0\n"
+NO_VERTEX_ELEMENT = b"ply\nformat ascii 1.0\nelement face 0\nproperty list uchar int vertex_indices\nend_header\n"
 
 
 def _load_ply_header():
@@ -69,7 +77,7 @@ def _load_ply_header():
 def _load_open_pipeline():
     """This pipeline's openPipeline by path under a unique name (every pipeline ships one)."""
     path = os.path.join(_LAMBDA_DIR, "openPipeline.py")
-    spec = importlib.util.spec_from_file_location("pcPotreeViewer_openPipeline_ply_mesh", path)
+    spec = importlib.util.spec_from_file_location("pcPotreeViewer_openPipeline_ply_points", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -112,62 +120,71 @@ def _opened(content, event=None, s3_error=None):
 
 
 @pytest.mark.unit
-class TestHeaderSniff:
-    def test_a_face_element_with_faces_is_a_mesh(self):
-        ply = _load_ply_header()
-        assert ply.face_count_from_header(MESH) == 12
-        assert ply.is_mesh(MESH) is True
+class TestHeaderVertexCount:
+    @pytest.mark.parametrize("vertices", [0, 1, 2, 8, 40000])
+    def test_the_declared_vertex_count_is_read(self, vertices):
+        assert _load_ply_header().vertex_count_from_header(ply_header(vertices=vertices)) == vertices
 
-    def test_no_face_element_is_a_point_cloud(self):
+    def test_faces_do_not_change_the_count(self):
         ply = _load_ply_header()
-        assert ply.face_count_from_header(POINTS) == 0
-        assert ply.is_mesh(POINTS) is False
-
-    def test_a_face_element_of_zero_is_a_point_cloud(self):
-        assert _load_ply_header().is_mesh(ply_header(faces=0) + b"0 0 0\n") is False
+        assert ply.vertex_count_from_header(MESH) == 8
+        assert ply.vertex_count_from_header(POINTS) == 8
+        assert ply.vertex_count_from_header(MESH_ONE_POINT) == 1
 
     @pytest.mark.parametrize("fmt", ["binary_little_endian 1.0", "binary_big_endian 1.0"])
     def test_a_binary_body_does_not_matter(self, fmt):
         ply = _load_ply_header()
         body = bytes(range(256)) * 8  # holds newlines and the bytes of any word
-        assert ply.is_mesh(ply_header(faces=3, fmt=fmt) + body) is True
-        assert ply.is_mesh(ply_header(fmt=fmt) + body) is False
+        assert ply.vertex_count_from_header(ply_header(vertices=3, fmt=fmt) + body) == 3
 
-    def test_a_binary_body_that_spells_a_face_element_is_not_read(self):
+    def test_a_body_that_spells_a_vertex_element_is_not_read(self):
         ply = _load_ply_header()
-        assert ply.is_mesh(ply_header() + b"\nelement face 9\nend_header\n") is False
+        assert ply.vertex_count_from_header(ply_header() + b"\nelement vertex 0\nend_header\n") == 8
 
     def test_crlf_line_endings_are_read(self):
-        assert _load_ply_header().is_mesh(ply_header(faces=2, newline=b"\r\n")) is True
+        assert _load_ply_header().vertex_count_from_header(ply_header(vertices=1, newline=b"\r\n")) == 1
 
-    def test_a_comment_that_names_a_face_element_is_not_one(self):
+    def test_a_comment_that_names_a_vertex_element_is_not_one(self):
         ply = _load_ply_header()
-        header = ply_header(extra=(b"comment element face 12", b"obj_info element face 12"))
-        assert ply.is_mesh(header) is False
+        header = ply_header(extra=(b"comment element vertex 0", b"obj_info element vertex 0"))
+        assert ply.vertex_count_from_header(header) == 8
 
-    def test_another_element_is_not_a_face_element(self):
-        header = ply_header(extra=(b"element edge 4", b"property int vertex1", b"property int vertex2"))
-        assert _load_ply_header().is_mesh(header) is False
+    def test_another_element_is_not_a_vertex_element(self):
+        header = ply_header(extra=(b"element edge 0", b"property int vertex1", b"property int vertex2"))
+        assert _load_ply_header().vertex_count_from_header(header) == 8
 
     @pytest.mark.parametrize("prefix", [
         b"",
         b"LASF" + bytes(200),
         b"plyformat ascii 1.0\nend_header\n",
-        MESH[:MESH.index(b"end_header")],            # truncated before end_header
-        MESH[:MESH.index(b"end_header") + 10],       # end_header without its line end
-        ply_header().replace(b"end_header", b"element face many\nend_header"),
-        ply_header().replace(b"end_header", b"element face\nend_header"),
-        ply_header().replace(b"end_header", b"element face -3\nend_header"),
+        NO_POINTS[:NO_POINTS.index(b"end_header")],        # truncated before end_header
+        NO_POINTS[:NO_POINTS.index(b"end_header") + 10],   # end_header without its line end
+        NO_VERTEX_ELEMENT,
+        ply_header().replace(b"element vertex 8", b"element vertex many"),
+        ply_header().replace(b"element vertex 8", b"element vertex"),
+        ply_header().replace(b"element vertex 8", b"element vertex -3"),
+        ply_header().replace(b"element vertex 8", b"element vertex 0 0"),
     ])
     def test_a_header_that_cannot_be_read_is_unknown(self, prefix):
         ply = _load_ply_header()
-        assert ply.face_count_from_header(prefix) is None
-        assert ply.is_mesh(prefix) is None
+        assert ply.vertex_count_from_header(prefix) is None
+        assert ply.too_few_points_message(ply.vertex_count_from_header(prefix)) is None
+
+    def test_the_message_follows_the_count(self):
+        ply = _load_ply_header()
+        assert ply.too_few_points_message(0) == ply.NO_POINTS_MESSAGE
+        assert ply.too_few_points_message(1) == ply.ONE_POINT_MESSAGE
+        assert "no points" in ply.NO_POINTS_MESSAGE
+        assert "only one point" in ply.ONE_POINT_MESSAGE
+        for enough in (2, 3, 40000):
+            assert ply.too_few_points_message(enough) is None
+        assert ply.too_few_points_message(None) is None
+        assert ply.MIN_PREVIEW_VERTICES == 2
 
     def test_reads_one_bounded_range_of_the_launch_version(self):
         ply = _load_ply_header()
-        client = _s3_returning(MESH)
-        assert ply.read_is_mesh(client, "asset-bkt", "xid1/model.ply", VERSION) is True
+        client = _s3_returning(NO_POINTS)
+        assert ply.read_vertex_count(client, "asset-bkt", "xid1/model.ply", VERSION) == 0
         client.get_object.assert_called_once_with(
             Bucket="asset-bkt", Key="xid1/model.ply",
             Range=f"bytes=0-{ply.HEADER_READ_BYTES - 1}", VersionId=VERSION)
@@ -176,51 +193,59 @@ class TestHeaderSniff:
     def test_no_version_reads_the_current_object(self):
         ply = _load_ply_header()
         client = _s3_returning(POINTS)
-        assert ply.read_is_mesh(client, "asset-bkt", "xid1/scan.ply") is False
+        assert ply.read_vertex_count(client, "asset-bkt", "xid1/scan.ply") == 8
         assert "VersionId" not in client.get_object.call_args.kwargs
 
     def test_a_header_longer_than_the_read_is_unknown(self):
         ply = _load_ply_header()
         long_header = ply_header(
-            faces=5, extra=tuple(b"comment " + b"x" * 70 for _ in range(1000)))
+            vertices=0, extra=tuple(b"comment " + b"x" * 70 for _ in range(1000)))
         assert len(long_header) > ply.HEADER_READ_BYTES
         client = MagicMock()
         client.get_object.side_effect = lambda **kwargs: {
             "Body": io.BytesIO(long_header[:ply.HEADER_READ_BYTES])}
-        assert ply.read_is_mesh(client, "asset-bkt", "xid1/model.ply") is None
+        assert ply.read_vertex_count(client, "asset-bkt", "xid1/model.ply") is None
 
     def test_a_failed_read_is_unknown_not_an_error(self):
         ply = _load_ply_header()
         client = MagicMock()
         client.get_object.side_effect = Exception("AccessDenied")
-        assert ply.read_is_mesh(client, "asset-bkt", "xid1/model.ply") is None
+        assert ply.read_vertex_count(client, "asset-bkt", "xid1/model.ply") is None
 
 
 @pytest.mark.unit
-class TestOpenPipelineRefusesAMesh:
+class TestOpenPipelineRefusesTooFewPoints:
     @pytest.mark.parametrize("file_key", ["xid1/model.ply", "xid1/MODEL.PLY", "xid1/sub/a b.ply"])
-    @pytest.mark.parametrize("content", [MESH, BINARY_MESH])
-    def test_a_mesh_ply_is_refused_before_the_state_machine_starts(self, file_key, content):
+    @pytest.mark.parametrize("content, words", [
+        (NO_POINTS, "no points"),
+        (BINARY_NO_POINTS, "no points"),
+        (MESH_NO_POINTS, "no points"),
+        (ONE_POINT, "only one point"),
+        (MESH_ONE_POINT, "only one point"),
+    ])
+    def test_a_ply_with_fewer_than_two_vertices_is_refused_before_the_state_machine_starts(
+            self, file_key, content, words):
         """Fails without the check: every .ply started the state machine."""
         result, sfn, _ = _opened(content, _open_event(file_key, sfnExternalTaskToken="tok"))
 
         assert result["statusCode"] == 400
-        assert "mesh" in result["body"]["message"]
-        assert "point cloud" in result["body"]["message"]
+        assert words in result["body"]["message"]
+        assert "at least two points" in result["body"]["message"]
         sfn.start_execution.assert_not_called()
         sfn.send_task_failure.assert_called_once()
         failure = sfn.send_task_failure.call_args.kwargs
         assert failure["taskToken"] == "tok"
-        assert "mesh" in failure["error"]
+        assert words in failure["error"]
         assert len(failure["error"]) <= 256
 
-    def test_the_refusal_names_no_bucket_or_key(self):
-        result, sfn, _ = _opened(MESH, _open_event(sfnExternalTaskToken="tok"))
+    @pytest.mark.parametrize("content", [NO_POINTS, ONE_POINT])
+    def test_the_refusal_names_no_bucket_or_key(self, content):
+        result, sfn, _ = _opened(content, _open_event(sfnExternalTaskToken="tok"))
         text = result["body"]["message"] + sfn.send_task_failure.call_args.kwargs["error"]
         assert "asset-bkt" not in text and "xid1" not in text and "model.ply" not in text
 
-    def test_a_mesh_without_a_task_token_is_refused_without_a_callback(self):
-        result, sfn, _ = _opened(MESH)
+    def test_a_refusal_without_a_task_token_makes_no_callback(self):
+        result, sfn, _ = _opened(NO_POINTS)
         assert result["statusCode"] == 400
         sfn.start_execution.assert_not_called()
         sfn.send_task_failure.assert_not_called()
@@ -229,7 +254,7 @@ class TestOpenPipelineRefusesAMesh:
         mod = _load_open_pipeline()
         mod.sfn = MagicMock()
         mod.events_client = MagicMock()
-        s3 = _s3_returning(MESH)
+        s3 = _s3_returning(NO_POINTS)
         regions = []
         mod.s3_client_for_region = lambda region: regions.append(region) or s3
         mod.lambda_handler(
@@ -244,12 +269,17 @@ class TestOpenPipelineRefusesAMesh:
 class TestOpenPipelineStartsEverythingElse:
     @pytest.mark.parametrize("content", [
         POINTS,
+        MESH,                         # a mesh with points previews as the cloud of its vertices
+        BINARY_MESH,
+        ply_header(vertices=2),
+        ply_header(vertices=2, faces=1),
         ply_header(faces=0) + b"0 0 0\n" * 8,
-        MESH[:40],                    # truncated header
+        NO_VERTEX_ELEMENT,            # no vertex element: the count is unknown
+        NO_POINTS[:40],               # truncated header
         b"not a ply file at all",
         b"",
     ])
-    def test_a_ply_that_is_not_a_known_mesh_starts_as_before(self, content):
+    def test_a_ply_not_known_to_have_too_few_points_starts_as_before(self, content):
         result, sfn, _ = _opened(content, _open_event(sfnExternalTaskToken="tok"))
 
         assert result["statusCode"] == 200
@@ -276,9 +306,9 @@ class TestOpenPipelineStartsEverythingElse:
     @pytest.mark.parametrize("file_key", ["xid1/scan.e57", "xid1/scan.las", "xid1/scan.laz"])
     def test_another_file_type_never_gets_the_ply_read(self, file_key):
         mod = _load_open_pipeline()
-        assert mod.input_ply_is_mesh(f"s3://asset-bkt/{file_key}") is None
+        assert mod.input_ply_vertex_count(f"s3://asset-bkt/{file_key}") is None
 
-    def test_an_e57_whose_bytes_spell_a_mesh_ply_starts(self):
-        result, sfn, _ = _opened(MESH, _open_event("xid1/scan.e57"))
+    def test_an_e57_whose_bytes_spell_an_empty_ply_starts(self):
+        result, sfn, _ = _opened(NO_POINTS, _open_event("xid1/scan.e57"))
         assert result["statusCode"] == 200
         sfn.start_execution.assert_called_once()
