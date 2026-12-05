@@ -168,8 +168,7 @@ class TestMainRefusesBeforeMainPyStarts:
         assert started == [True]
         sfn.send_task_failure.assert_not_called()
 
-    def test_both_off_with_the_blur_filter_on_by_default_fails_at_once(self, container_main, monkeypatch,
-                                                                     tmp_path):
+    def test_both_off_with_the_blur_filter_on_by_default_fails(self, container_main, monkeypatch, tmp_path):
         self._assert_refused(self._run_main(
             container_main, monkeypatch, tmp_path, {"RUN_RECON": False, "RUN_TRAIN": False}))
 

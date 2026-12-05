@@ -38,8 +38,9 @@ logger = safeLogger()
 # (AwaitOutputIngestion + FinalizeOutputs); 3 the process-output retry of Sandbox.Timedout and
 # EarlierIngestionInProgress (#1290, #1271); 4 the retry of a refused resource-name lookup on the
 # scaffolding states (RESOURCE_NAME_UNAVAILABLE_RETRIER, #1187); 5 that retrier's 15 s first interval;
-# 6 THROTTLE_RETRIER also retries CrossCallThrottled (#1857).
-ASL_SCHEMA_VERSION = 6
+# 6 THROTTLE_RETRIER also retries CrossCallThrottled (#1857); 7 the interim state passes the output
+# asset's root key to the next step's manifest (outputAssetRootS3Key, #2292).
+ASL_SCHEMA_VERSION = 7
 
 # Default maximum wait for large outputs. Mirrors common.largeObjectCopy MAX_OUTPUT_INGESTION_WAIT_HOURS
 # (this module keeps its import-free contract; a unit test pins the two equal).
@@ -417,6 +418,7 @@ def generate_workflow_asl(pipelines, databaseId, workflowId,
                     "outputLocationType.$": "$.outputLocationType",
                     "outputAssetId.$": "$.outputAssetId",
                     "outputDatabaseId.$": "$.outputDatabaseId",
+                    "outputAssetRootS3Key.$": "$.outputAssetRootS3Key",
                     "outputFileBaseExecutionPathExtension.$": "$.outputFileBaseExecutionPathExtension",
                 },
             }

@@ -8,7 +8,7 @@ import ModelTree from "./components/ModelTree";
 import Properties from "./components/Properties";
 import Tools from "./components/Tools";
 import { IfcViewerInstance, SelectedElement, SpatialNode } from "./types";
-import { VIEWER_LAYER } from "../../core/viewerLayers";
+import { VIEWER_LAYER, PANEL_BOTTOM } from "../../core/viewerLayers";
 
 interface ThatOpenWebIfcPanelProps {
     instance: IfcViewerInstance;
@@ -101,7 +101,7 @@ const ThatOpenWebIfcPanel: React.FC<ThatOpenWebIfcPanelProps> = ({
                 position: "fixed",
                 top: "20px",
                 left: "10px",
-                bottom: "20px",
+                bottom: PANEL_BOTTOM,
                 backgroundColor: "rgba(0, 0, 0, 0.85)",
                 color: "white",
                 borderRadius: "8px",

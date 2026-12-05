@@ -20,7 +20,10 @@ rows earlier releases wrote under the `reindexSlot` scope included: a run launch
 holds one of those until it ends (its terminal step releases it through the holder index), so an index
 is free only when neither row is held. With none free it does not call it: the message
 is sent again with a delay that grows with each wait (30 s doubling to 900 s) and the original is
-deleted, so a wait never counts toward the queue's dead-letter threshold. With some free it passes them
+deleted, so a wait never counts toward the queue's dead-letter threshold. The delay is also held to
+3 s per message in the launch queue (never under 30 s), so the last files of a run look often and a
+long queue looks no more often than it did: below 300 messages the queue as a whole makes about one
+look every 3 s, the rate 300 messages make at 900 s each. With some free it passes them
 as candidates; executeWorkflow claims one with a conditional write, and answers 429 when another launch
 took them first, which is a wait too. A held slot whose holder wrote no execution record, or whose
 record has ended, is passed as a candidate once its row is old enough for executeWorkflow to take it
@@ -93,6 +96,16 @@ SLOT_WAITS_KEY = "slotWaits"
 # The delay before a waiting message is looked at again: 30 s, doubled per wait, at most SQS's 900 s.
 WAIT_FIRST_DELAY_SECONDS = 30
 WAIT_MAX_DELAY_SECONDS = 900
+# The delay is also at most this many seconds per message in the launch queue (and never under the first
+# delay). A look costs one SQS send, one receive and the slot read whatever the queue holds, so the
+# doubling exists to bound the looks of a long queue; with few messages left it only makes the last
+# files start late (#2201: 35 files took 48 minutes at about a minute each). Held to 3 s a message, a
+# queue of up to 300 makes about one look every 3 s in all, which is what 300 messages make at 900 s
+# each, and a queue of 300 or more waits as before.
+WAIT_SECONDS_PER_QUEUED_MESSAGE = 3
+# The queue attributes that count its messages: waiting to be looked at, delayed, and being looked at.
+QUEUE_DEPTH_ATTRIBUTES = ("ApproximateNumberOfMessages", "ApproximateNumberOfMessagesDelayed",
+                          "ApproximateNumberOfMessagesNotVisible")
 # The most times one message waits. Past it the message is reported as a failure, so after the queue's
 # three receives it is in the dead-letter queue, whose alarm fires (about three weeks of waiting at the
 # longest delay: every slot held that long means the runs are not ending).
@@ -267,8 +280,26 @@ def slot_candidates(now: float = None) -> List[int]:
             if all(_holder_has_ended(holder) for holder in holders)]
 
 
-def wait_delay_seconds(waits: int) -> int:
-    return min(WAIT_MAX_DELAY_SECONDS, WAIT_FIRST_DELAY_SECONDS * 2 ** max(0, min(waits - 1, 5)))
+def launch_queue_depth():
+    """The approximate number of messages in the launch queue (visible, delayed and in flight), or None
+    when it cannot be read: the wait then follows the doubling alone."""
+    try:
+        attributes = sqs_client.get_queue_attributes(
+            QueueUrl=launch_queue_url, AttributeNames=list(QUEUE_DEPTH_ATTRIBUTES))["Attributes"]
+        return sum(int(attributes[name]) for name in QUEUE_DEPTH_ATTRIBUTES)
+    except Exception as e:
+        logger.warning(f"Could not read the launch queue's message counts ({type(e).__name__}); the wait "
+                       f"follows the doubling alone")
+        return None
+
+
+def wait_delay_seconds(waits: int, queue_depth: int = None) -> int:
+    """30 s doubled per wait up to 900 s, and at most WAIT_SECONDS_PER_QUEUED_MESSAGE per message in the
+    queue (never under 30 s) when the queue's depth is known."""
+    delay = min(WAIT_MAX_DELAY_SECONDS, WAIT_FIRST_DELAY_SECONDS * 2 ** max(0, min(waits - 1, 5)))
+    if queue_depth is None:
+        return delay
+    return min(delay, max(WAIT_FIRST_DELAY_SECONDS, WAIT_SECONDS_PER_QUEUED_MESSAGE * max(0, queue_depth)))
 
 
 def requeue(message: Dict[str, Any]) -> int:
@@ -279,7 +310,8 @@ def requeue(message: Dict[str, Any]) -> int:
     if waits > MAX_SLOT_WAITS:
         raise RuntimeError(f"reindex {message['reindexRunId']}: the launch waited {MAX_SLOT_WAITS} times for a "
                            f"reindex slot; leaving it to the dead-letter queue")
-    delay = wait_delay_seconds(waits)
+    # The first wait is 30 s whatever the queue holds, so only a later one reads the depth.
+    delay = wait_delay_seconds(waits, launch_queue_depth() if waits > 1 else None)
     sqs_client.send_message(QueueUrl=launch_queue_url, MessageBody=json.dumps(dict(message, **{SLOT_WAITS_KEY: waits})),
                             DelaySeconds=delay)
     logger.info(f"reindex {message['reindexRunId']}: every slot is in use; waiting (wait {waits}, next look "

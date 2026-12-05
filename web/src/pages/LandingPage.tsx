@@ -180,6 +180,8 @@ const LandingPage = (props: any) => {
                                             announced wrongly by a screen reader. */}
                                         <div
                                             className="slides"
+                                            role="radiogroup"
+                                            aria-label="How it works"
                                             style={{ height: carouselHeight + "px" }}
                                         >
                                             <CarouselRadio
