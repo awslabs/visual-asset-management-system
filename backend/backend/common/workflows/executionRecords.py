@@ -425,21 +425,28 @@ def build_manifest_entry(relative_path: str, bucket: str, key: str, version_id: 
 
 
 def build_manifest_output_target(location_type="asset", asset_id="", database_id="",
-                                 file_base_execution_path_extension="/"):
+                                 file_base_execution_path_extension="/", asset_root_s3_key=""):
     """outputTarget block for the manifest envelope: where the execution's outputs are written.
     location_type is 'asset' today (outputs go onto an asset); asset_id/database_id identify
     that asset. The end-state process-output lambda uses this rather than assuming the output
     target equals the input asset.
+
+    assetRootS3Key is the output asset's location within its own bucket, in the form an input
+    entry's `assetRootS3Key` takes (build_manifest_entry): no stored leading '/', so a location
+    stored as '/scans/' is 'scans/'. It is empty for a results-only run, which has no output asset.
+    The {{outputTargetAssetRootS3Key}} template tag renders it.
 
     fileBaseExecutionPathExtension is inserted into each output file's relative path immediately
     before its final filename (see common.workflows.outputPathExtension), so the pipeline's own
     folder structure is kept and the extension names the file's parent folder: with '/exec-2026/',
     a pipeline output 'checkpoints/model_99.pt' lands at 'checkpoints/exec-2026/model_99.pt' on the
     asset. It defaults to '/' (no extra path segment)."""
+    from common.assetLocations import normalize_location
     return {
         "locationType": location_type or "asset",
         "assetId": asset_id or "",
         "databaseId": database_id or "",
+        "assetRootS3Key": normalize_location(asset_root_s3_key),
         "fileBaseExecutionPathExtension": file_base_execution_path_extension or "/",
     }
 

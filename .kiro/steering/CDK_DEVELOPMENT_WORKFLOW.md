@@ -619,7 +619,7 @@ CDK attaches `AWSLambdaVPCAccessExecutionRole` to a function's role only while t
 
 #### **CloudWatch Logs Resource Policies: Log-Group Scoped Only**
 
-An account holds at most 10 account-level CloudWatch Logs resource policies per Region (hard limit), so one per stack caps how many VAMS deployments fit in a Region (#1266). `aws-events-targets` `CloudWatchLogGroup`, `logs.LogGroup.addToResourcePolicy()`, `logs.ResourcePolicy` and a `putResourcePolicy` custom resource each create one; do not use them. Grant the service through the log group's own policy (mirrors `infra/CLAUDE.md` anti-pattern 14):
+An account holds at most 10 account-level CloudWatch Logs resource policies per Region (hard limit), so one per stack caps how many VAMS deployments fit in a Region (#1266). `aws-events-targets` `CloudWatchLogGroup`, `logs.LogGroup.addToResourcePolicy()`, `logs.ResourcePolicy` and a `putResourcePolicy` custom resource each create one; do not use them. Grant the service through the log group's own policy; the OpenSearch domain's slow and application logs do the same: no `logging` prop on the CDK `Domain`, three explicit log groups and `logPublishingOptions` on the `CfnDomain`, #1287 (mirrors `infra/CLAUDE.md` anti-pattern 14):
 
 ```typescript
 // ✅ CORRECT - log-group-scoped policy; the log group name is a literal, not a Ref to itself (circular)

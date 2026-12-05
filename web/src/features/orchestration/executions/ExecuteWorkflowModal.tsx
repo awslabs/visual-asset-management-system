@@ -70,16 +70,28 @@ const ExecuteWorkflowModal: React.FC<ExecuteWorkflowModalProps> = ({
     const [launching, setLaunching] = useState(false);
 
     const listsEnabled = !presetWorkflow;
-    const { data: dbWorkflows = [] } = useAllWorkflows(databaseId, undefined, listsEnabled);
+    const {
+        data: dbWorkflows = [],
+        isLoading: dbWorkflowsLoading,
+        isError: dbWorkflowsFailed,
+        refetch: refetchDbWorkflows,
+    } = useAllWorkflows(databaseId, undefined, listsEnabled);
     // The GLOBAL catalog is fetched separately ONLY when scoped to a database: the unscoped list
     // (`/workflows`) already returns every workflow the caller can see, GLOBAL included. Fetching it
     // again there produced a list with each GLOBAL workflow twice — and duplicate option keys break
     // the picker's list reconciliation, which is why typing in its search appeared to do nothing.
-    const { data: globalWorkflows = [] } = useAllWorkflows(
-        "GLOBAL",
-        undefined,
-        !!databaseId && listsEnabled
-    );
+    const {
+        data: globalWorkflows = [],
+        isLoading: globalWorkflowsLoading,
+        isError: globalWorkflowsFailed,
+        refetch: refetchGlobalWorkflows,
+    } = useAllWorkflows("GLOBAL", undefined, !!databaseId && listsEnabled);
+    const workflowsLoading = dbWorkflowsLoading || globalWorkflowsLoading;
+    const workflowsFailed = dbWorkflowsFailed || globalWorkflowsFailed;
+    const retryWorkflows = () => {
+        if (dbWorkflowsFailed) refetchDbWorkflows();
+        if (globalWorkflowsFailed) refetchGlobalWorkflows();
+    };
     const allWorkflows = useMemo(() => {
         // Deduplicated defensively as well: a workflow must never appear twice even if both scopes
         // return it.
@@ -196,6 +208,9 @@ const ExecuteWorkflowModal: React.FC<ExecuteWorkflowModalProps> = ({
                             selectedKey={selectedKey}
                             onSelect={setSelectedKey}
                             presetInputFiles={presetInputFiles}
+                            loading={workflowsLoading}
+                            loadFailed={workflowsFailed}
+                            onRetry={retryWorkflows}
                         />
                     </div>
                 </div>
