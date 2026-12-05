@@ -302,6 +302,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 
 **Key fixes:**
 
+-   **Metadata written by the v2.6.7 web shows again** — The v2.6 to v2.7 migration's new `fileRecordPaths` step moves the file metadata and attributes the v2.6.7 web wrote under a file's full S3 key to the file's listed path, so they show again for assets not stored at `{assetId}/`. (issue #2387)
 -   **Workflow shown read-only without the update route** — A workflow opened by a role that may not update it is shown read-only, and the templates of pipelines the role cannot read are not requested. (issue #1176)
 -   **Execute dialog describes whole-asset and folder selections** — The execute dialog describes whole-asset and folder selections correctly and shows a loading state, with Retry on failure, for the workflow list. (issue #1144)
 -   **Pipeline form fields announce hints and errors** — Pipeline form fields announce their hint and validation message to screen readers. (issue #1142)
