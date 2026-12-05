@@ -964,6 +964,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Backend** The pipeline template tag `{{outputTargetAssetRootS3Key}}` renders the output asset's location key in its bucket, at every step of a workflow, and an empty value for a results-only run. It rendered an empty value in every run, because nothing set the manifest field it reads. ([#2292](https://github.com/awslabs/visual-asset-management-system/issues/2292))
     -   Note: a workflow saved before this release gets the value in its later steps from its next launch, which redeploys its definition.
 -   **Web** The GeoTIFF Map Viewer and the Search map's **Show raster** draw the converted COG of a source that is itself named `*.cog.tif`, such as a UTM `ortho.cog.tif` converted to `ortho.cog.tif.cog.tif`, instead of drawing the source with approximate placement. The viewer follows the source's `cog_link_cogFile` link whatever the file is named; a converted COG opened directly is still drawn itself. ([#2323](https://github.com/awslabs/visual-asset-management-system/issues/2323))
+-   **Web** The Three.js viewer's canvas fills the viewer area after a switch to wide or fullscreen and back. The viewer follows the size of its own container; before, it resized only when the browser window did, so the scene kept the size it had before the switch. ([#2343](https://github.com/awslabs/visual-asset-management-system/issues/2343))
 
 ### Chores
 
