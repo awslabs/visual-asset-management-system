@@ -801,7 +801,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 **Other changes:**
 
 -   **Pipeline Region without a fallback** — The remaining pipeline Lambdas and containers read the Region from `AWS_REGION` with no fallback to a commercial Region, so a missing variable fails where it is read. (issue #2108)
--   **Workflow service passes only its workflow role** — The workflow service may pass only its own workflow role to Step Functions, instead of any role in the account whose name contains the deployment name. (PR #2406)
+-   **Workflow service passes only its workflow role** — The workflow service may pass only its own workflow role to Step Functions, instead of any role in the account whose name contains the deployment name. (PR #2419)
 -   **MCP tools on the docs site** — The docs site names every MCP tool, including the EDH Workstations tools and the pipeline and workflow write tools. (issue #2110)
 -   **Update and networking guides** — The update guide lists the defaults that turn on with no configuration key and the compatibility note for the moved comment routes; the networking guide explains the route to Amazon Cognito that `useForAllLambdas` needs and the two-step synth for an imported VPC. (issue #2110)
 -   **Core end-to-end specs** — Tag and viewer cases skip with a reason when their tag data or required viewer features are unavailable. (issue #765)
