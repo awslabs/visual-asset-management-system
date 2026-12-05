@@ -154,4 +154,41 @@ describe("Map view MultiPoint location", () => {
         ]);
         expect(screen.getAllByTestId("marker")).toHaveLength(1);
     });
+
+    it("makes no marker for a position outside the longitude and latitude range", () => {
+        renderMap([
+            assetHit("sites", {
+                type: "GeometryCollection",
+                geometries: [
+                    { type: "Polygon", coordinates: SQUARE },
+                    {
+                        type: "MultiPoint",
+                        coordinates: [
+                            [0, 95],
+                            [200, 0],
+                            [10, 20],
+                        ],
+                    },
+                ],
+            }),
+        ]);
+        expect(screen.getAllByTestId("marker")).toHaveLength(1);
+        const marker = markerProps[markerProps.length - 1];
+        expect([marker.longitude, marker.latitude]).toEqual([10, 20]);
+    });
+
+    it("draws 1,000 markers for a page whose locations hold more points", () => {
+        const points = (count: number) => ({
+            type: "GeometryCollection",
+            geometries: [
+                { type: "Polygon", coordinates: SQUARE },
+                {
+                    type: "MultiPoint",
+                    coordinates: Array.from({ length: count }, (_, i) => [i / 1000, 0]),
+                },
+            ],
+        });
+        renderMap([assetHit("first", points(700)), assetHit("second", points(700))]);
+        expect(screen.getAllByTestId("marker")).toHaveLength(1000);
+    });
 });

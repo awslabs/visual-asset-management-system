@@ -41,7 +41,7 @@ import { FIT_BOUNDS_OPTIONS, locationDataBounds } from "./utils/mapBounds";
 import {
     FOOTPRINT_FILL_FILTER,
     FOOTPRINT_LINE_FILTER,
-    geoJsonPointCoordinates,
+    pagePointMarkers,
 } from "./utils/geoJsonPoints";
 import { footprintFallbackAnchor, pickFootprint } from "./utils/mapPick";
 import {
@@ -718,43 +718,41 @@ function SearchPageMapView({ state, dispatch }: SearchPageViewProps) {
                 {/* The points of a GeoJSON result (a MultiPoint, or the points of a
                     GeometryCollection) get the marker a Point location gets; the fill and
                     outline layers above leave them out. A click opens the result's popup
-                    at that point. */}
-                {locationData
-                    .filter((item) => item.type === "geojson" && item.geoJson)
-                    .flatMap((item) =>
-                        geoJsonPointCoordinates(item.geoJson).map(([lon, lat], index) => (
-                            <Marker
-                                key={`${item.id}-point-${index}`}
-                                latitude={lat}
-                                longitude={lon}
-                                anchor="bottom"
-                                onClick={(e) => {
-                                    e.originalEvent.stopPropagation();
-                                    setClickAnchor([lon, lat]);
-                                    setSelectedItem(item);
-                                }}
+                    at that point. pagePointMarkers caps the markers of one page. */}
+                {pagePointMarkers(
+                    locationData.filter((item) => item.type === "geojson" && item.geoJson)
+                ).map(({ item, longitude: lon, latitude: lat, index }) => (
+                    <Marker
+                        key={`${item.id}-point-${index}`}
+                        latitude={lat}
+                        longitude={lon}
+                        anchor="bottom"
+                        onClick={(e) => {
+                            e.originalEvent.stopPropagation();
+                            setClickAnchor([lon, lat]);
+                            setSelectedItem(item);
+                        }}
+                    >
+                        <div
+                            style={{
+                                width: `${MAP_MARKER_SIZE_PX}px`,
+                                height: `${MAP_MARKER_SIZE_PX}px`,
+                                cursor: "pointer",
+                            }}
+                        >
+                            <svg
+                                viewBox={MAP_PIN_VIEW_BOX}
+                                width={MAP_MARKER_SIZE_PX}
+                                height={MAP_MARKER_SIZE_PX}
+                                style={{ display: "block" }}
+                                fill={selectedItem?.id === item.id ? "#0972d3" : "#d91515"}
+                                xmlns="http://www.w3.org/2000/svg"
                             >
-                                <div
-                                    style={{
-                                        width: `${MAP_MARKER_SIZE_PX}px`,
-                                        height: `${MAP_MARKER_SIZE_PX}px`,
-                                        cursor: "pointer",
-                                    }}
-                                >
-                                    <svg
-                                        viewBox={MAP_PIN_VIEW_BOX}
-                                        width={MAP_MARKER_SIZE_PX}
-                                        height={MAP_MARKER_SIZE_PX}
-                                        style={{ display: "block" }}
-                                        fill={selectedItem?.id === item.id ? "#0972d3" : "#d91515"}
-                                        xmlns="http://www.w3.org/2000/svg"
-                                    >
-                                        <path d={MAP_PIN_PATH} />
-                                    </svg>
-                                </div>
-                            </Marker>
-                        ))
-                    )}
+                                <path d={MAP_PIN_PATH} />
+                            </svg>
+                        </div>
+                    </Marker>
+                ))}
 
                 {/* Render point markers */}
                 {locationData

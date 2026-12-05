@@ -11,7 +11,10 @@
 import {
     FOOTPRINT_FILL_FILTER,
     FOOTPRINT_LINE_FILTER,
+    MAX_GEOJSON_NESTING_DEPTH,
+    MAX_POINT_MARKERS_PER_PAGE,
     geoJsonPointCoordinates,
+    pagePointMarkers,
 } from "./geoJsonPoints";
 
 const MULTIPOINT = {
@@ -91,6 +94,88 @@ describe("geoJsonPointCoordinates", () => {
         ]);
         expect(geoJsonPointCoordinates(null)).toEqual([]);
         expect(geoJsonPointCoordinates({ type: "MultiPoint" })).toEqual([]);
+    });
+
+    it("leaves out a position outside the longitude and latitude range, as the indexer does", () => {
+        expect(
+            geoJsonPointCoordinates({
+                type: "MultiPoint",
+                coordinates: [
+                    [0, 95],
+                    [200, 0],
+                    [0, -90.5],
+                    [-180.5, 0],
+                    [180, 90],
+                    [-180, -90],
+                ],
+            })
+        ).toEqual([
+            [180, 90],
+            [-180, -90],
+        ]);
+        expect(geoJsonPointCoordinates({ type: "Point", coordinates: [0, 95] })).toEqual([]);
+        expect(geoJsonPointCoordinates({ type: "Point", coordinates: [200, 0] })).toEqual([]);
+    });
+
+    it("returns at most the limit it is given", () => {
+        expect(geoJsonPointCoordinates(MULTIPOINT, 2)).toEqual(MULTIPOINT.coordinates.slice(0, 2));
+        expect(
+            geoJsonPointCoordinates(
+                { type: "GeometryCollection", geometries: [MULTIPOINT, MULTIPOINT] },
+                4
+            )
+        ).toHaveLength(4);
+    });
+
+    it("reads a point at the deepest level the backend accepts and none below it", () => {
+        const nest = (levels: number) => {
+            let value: any = { type: "Point", coordinates: [1, 2] };
+            for (let i = 1; i < levels; i++) {
+                value = { type: "GeometryCollection", geometries: [value] };
+            }
+            return value;
+        };
+        expect(MAX_GEOJSON_NESTING_DEPTH).toBe(32);
+        expect(geoJsonPointCoordinates(nest(MAX_GEOJSON_NESTING_DEPTH))).toEqual([[1, 2]]);
+        expect(geoJsonPointCoordinates(nest(MAX_GEOJSON_NESTING_DEPTH + 1))).toEqual([]);
+        expect(() => geoJsonPointCoordinates(nest(200000))).not.toThrow();
+    });
+});
+
+describe("pagePointMarkers", () => {
+    const manyPoints = (count: number) => ({
+        type: "MultiPoint",
+        coordinates: Array.from({ length: count }, (_, i) => [i / 1000, 0]),
+    });
+
+    it("lists each result's points with the result and the point's place in it", () => {
+        const a = { id: "a", geoJson: MULTIPOINT };
+        const b = { id: "b", geoJson: { type: "Point", coordinates: [5, 6] } };
+        const markers = pagePointMarkers([a, { id: "area", geoJson: SQUARE }, b]);
+        expect(markers.map((m) => [m.item.id, m.index, m.longitude, m.latitude])).toEqual([
+            ["a", 0, -122.4, 37.8],
+            ["a", 1, -122.27, 37.8],
+            ["a", 2, -122.33, 37.7],
+            ["b", 0, 5, 6],
+        ]);
+    });
+
+    it("draws exactly the cap for one location with more points than the cap", () => {
+        expect(MAX_POINT_MARKERS_PER_PAGE).toBe(1000);
+        const markers = pagePointMarkers([{ id: "big", geoJson: manyPoints(1500) }]);
+        expect(markers).toHaveLength(MAX_POINT_MARKERS_PER_PAGE);
+        expect(markers[999].index).toBe(999);
+    });
+
+    it("applies the cap across the results of the page, not to each result", () => {
+        const markers = pagePointMarkers([
+            { id: "a", geoJson: manyPoints(600) },
+            { id: "b", geoJson: manyPoints(600) },
+            { id: "c", geoJson: manyPoints(600) },
+        ]);
+        expect(markers).toHaveLength(MAX_POINT_MARKERS_PER_PAGE);
+        expect(markers.filter((m) => m.item.id === "b")).toHaveLength(400);
+        expect(markers.filter((m) => m.item.id === "c")).toHaveLength(0);
     });
 });
 

@@ -745,7 +745,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Preview restored after a repeated archive** — Archiving an asset whose preview is already archived leaves the preview's delete marker as it is, so unarchiving the asset with its files restores the preview. (issue #2194)
 -   **EDH Workstations synth without an account** — A `cdk synth` with the EDH Workstations add-on on and no account completes instead of stopping on CDK Nag `AwsSolutions-IAM5` errors for the add-on's roles. (issue #2215)
 -   **Resource name lookup after a slow SSM client build** — The time a function spends building its SSM client the first time no longer counts against the 4-second resource name read budget, so a build slowed past it (by a garbage collection, for one) no longer fails the lookup with `Resource name read did not finish within 4.0s` before the first Parameter Store call. Calls that outlast the budget still time out as before. (issue #2286)
--   **MultiPoint locations on the Search map** — The Search page's Map view draws a MultiPoint location as one marker per point instead of a filled shape with a line through its points, and a LineString location as a line without a fill. (issue #2324)
+-   **MultiPoint locations on the Search map** — The Search page's Map view draws a MultiPoint location as one marker per point instead of a filled shape with a line through its points, and a LineString location as a line without a fill. A point outside the longitude and latitude range gets no marker, and one page draws at most 1,000 point markers. (issue #2324)
 
 **Documentation:**
 
