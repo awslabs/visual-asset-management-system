@@ -913,6 +913,32 @@ describe("workflowService state machine version grants", () => {
             expect(entries).not.toContain("*");
         }
     });
+
+    // Create/UpdateStateMachine pass LAMBDA_ROLE_ARN, the workflow role, and no other role. The grant
+    // used to be a `*{config.name}*` role-name pattern with no service condition, which also covered
+    // every other VAMS deployment's roles in the account.
+    test("may pass only the workflow role, and only to Step Functions", () => {
+        const { template } = synthed();
+        const roleId = Object.keys(template.findResources("AWS::IAM::Role")).find((id) =>
+            id.startsWith("WorkflowRole")
+        );
+        expect(roleId).toBeDefined();
+        const passRole = statementsOnRole(template, "workflowService").filter((s) =>
+            ([] as string[]).concat(s.Action ?? []).includes("iam:PassRole")
+        );
+        expect(passRole).toHaveLength(1);
+        expect(passRole[0].Effect).toEqual("Allow");
+        expect(([] as string[]).concat(passRole[0].Action)).toEqual(["iam:PassRole"]);
+        expect(([] as unknown[]).concat(passRole[0].Resource)).toEqual([
+            { "Fn::GetAtt": [roleId, "Arn"] },
+        ]);
+        expect(passRole[0].Condition).toEqual({
+            StringEquals: { "iam:PassedToService": "states.amazonaws.com" },
+        });
+        expect(resourceEntries(template, "workflowService", "iam:PassRole")).not.toContain(
+            "arn:aws:iam::123456789012:role/*vams*"
+        );
+    });
 });
 
 /**

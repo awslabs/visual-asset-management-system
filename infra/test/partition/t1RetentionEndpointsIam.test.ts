@@ -59,6 +59,9 @@ import {
     SynthResult,
     TemplateName,
     expectAbsent,
+    lambdaByHandler,
+    resolveReference,
+    statementsOf,
     synthTemplate,
 } from "../support/templateSynth";
 
@@ -499,6 +502,28 @@ describe("FIX-072: the workflow state-machine role drops its unused PassRole", (
         "%s: VAMSWorkflowIAMRole grants no iam:PassRole",
         (name: TemplateName) => {
             expect(passRoleOn(synth(name), "role")).toEqual([]);
+        }
+    );
+
+    // The kept statement names the one role the workflow service passes (LAMBDA_ROLE_ARN), for Step
+    // Functions only, in every partition: no `*{config.name}*` role-name pattern.
+    test.each(["commercial", ...RESTRICTED_TEMPLATES] as TemplateName[])(
+        "%s: the workflowService lambda may pass only VAMSWorkflowIAMRole, to Step Functions",
+        (name) => {
+            const s = synth(name);
+            const fn = lambdaByHandler(s, "handlers.workflows.workflowService.lambda_handler");
+            const passRole = statementsOf(s, fn).filter((st) =>
+                actionsOf(st).includes("iam:PassRole")
+            );
+            expect(passRole).toHaveLength(1);
+            const targets = ([] as unknown[]).concat(passRole[0].Resource ?? []);
+            expect(targets).toHaveLength(1);
+            expect(resolveReference(s, fn.stack, targets[0])?.logicalId).toContain(
+                "VAMSWorkflowIAMRole"
+            );
+            expect(passRole[0].Condition).toEqual({
+                StringEquals: { "iam:PassedToService": "states.amazonaws.com" },
+            });
         }
     );
 });
