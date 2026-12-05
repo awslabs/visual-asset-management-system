@@ -15,6 +15,15 @@
 export const NETWORK_FAILURE_MESSAGE =
     "The request could not reach the service. It may have been blocked by a firewall or the network.";
 
+/**
+ * Message for a write (POST, PUT, PATCH or DELETE) that never produced a readable response. The
+ * browser cannot tell a request that never left it from one whose reply was lost after the API had
+ * carried it out, so the message does not say the request failed to reach the service: a user who
+ * retried on that wording could repeat an operation that already happened.
+ */
+export const WRITE_OUTCOME_UNKNOWN_MESSAGE =
+    "The request got no reply, so it may have been carried out. Refresh before you try again.";
+
 /** Whether an error is a request that never reached the service or whose response was dropped. */
 export function isNetworkFailure(error: unknown): boolean {
     return error instanceof TypeError;
@@ -23,6 +32,15 @@ export function isNetworkFailure(error: unknown): boolean {
 /** A thrown request's message, with a network failure worded as `NETWORK_FAILURE_MESSAGE`. */
 export function requestFailureMessage(error: any, fallback: string): string {
     if (isNetworkFailure(error)) return NETWORK_FAILURE_MESSAGE;
+    return error?.message || fallback;
+}
+
+/**
+ * A thrown write's message: `WRITE_OUTCOME_UNKNOWN_MESSAGE` when the request got no reply, since
+ * the API may have carried it out. Reads keep `requestFailureMessage`.
+ */
+export function writeFailureMessage(error: any, fallback: string): string {
+    if (isNetworkFailure(error)) return WRITE_OUTCOME_UNKNOWN_MESSAGE;
     return error?.message || fallback;
 }
 

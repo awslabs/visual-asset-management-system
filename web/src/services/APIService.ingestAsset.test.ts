@@ -15,7 +15,8 @@ jest.mock("./apiClient", () => ({
     apiClient: { post: jest.fn() },
 }));
 
-import { apiClient, ApiError, NETWORK_FAILURE_MESSAGE } from "./apiClient";
+import { apiClient, ApiError } from "./apiClient";
+import { WRITE_OUTCOME_UNKNOWN_MESSAGE } from "./networkFailure";
 import { ingestAsset } from "./APIService";
 
 /**
@@ -95,9 +96,9 @@ describe("ingestAsset", () => {
         ]);
     });
 
-    it("returns the network failure message for a request that never reached the service", async () => {
+    it("says a request that got no reply may have been carried out", async () => {
         (apiClient.post as jest.Mock).mockRejectedValue(new TypeError("Failed to fetch"));
 
-        expect(await ingestAsset({})).toStrictEqual([false, NETWORK_FAILURE_MESSAGE]);
+        expect(await ingestAsset({})).toStrictEqual([false, WRITE_OUTCOME_UNKNOWN_MESSAGE]);
     });
 });
