@@ -144,7 +144,7 @@ Pull requires the asset to be marked distributable. Non-distributable assets fai
 :::
 
 :::note[A File and a Folder of One Name]
-A pull whose files hold a file and a folder of the same name, such as `/model.glb` and `/model.glb/notes.txt` (an asset converted from a single file by the v2.6 to v2.7 upgrade can hold such a pair), is refused before any file is downloaded or deleted, dry runs included, because no local folder can hold both. The error names both paths. Pull the folder on its own with `--asset-location`, leave one of them out with `.vamsignore`, or download the file with `assets download --file-key`. A name that holds a line break, a tab or another control character is printed in the `$'...'` form that bash and zsh read, with the character escaped (for example `$'/a\nb.txt'`), so each command stays on one line.
+A pull whose files hold a file and a folder of the same name, such as `/model.glb` and `/model.glb/notes.txt` (an asset converted from a single file by the upgrade can hold such a pair), is refused before any file is downloaded or deleted, dry runs included, because no local folder can hold both. The error names both paths. Pull the folder on its own with `--asset-location`, leave one of them out with `.vamsignore`, or download the file with `assets download --file-key`. A name that holds a line break, a tab or another control character is printed in the `$'...'` form that bash and zsh read, with the character escaped (for example `$'/a\nb.txt'`), so each command stays on one line.
 :::
 
 :::tip[Reliable Downloads]
