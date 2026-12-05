@@ -71,7 +71,7 @@ from .custom_tools import register_custom_tools  # noqa: E402
 from vamscli.constants import AUDIT_SEARCH_DISABLED_MESSAGE, FEATURE_AUDITLOGSEARCH  # noqa: E402
 from vamscli.constants import FEATURE_VECTORSEARCH, VECTOR_SEARCH_DISABLED_MESSAGE  # noqa: E402
 from vamscli.utils import audit_search  # noqa: E402
-from vamscli.utils.exceptions import error_type_name  # noqa: E402
+from vamscli.utils.exceptions import VamsCLIError, error_type_name  # noqa: E402
 
 # The CLI's own selection parsing, so a tool and `vamscli zip-download create` build the same body.
 from vamscli.utils.zip_downloads import (  # noqa: E402
@@ -1482,10 +1482,16 @@ def _build_nlp_search_request(
 
 
 def _require_vector_search() -> None:
-    """Pre-flight of ``search_nlp`` (the CLI's ``search nlp`` gate): the deployment's feature list must
-    carry VECTORSEARCH, without which ``POST /search/nlp`` is not deployed. An unread snapshot is let
-    through so the API answers."""
-    if CLIENT.feature_switches()["has_feature_switches"]:
+    """Pre-flight of ``search_nlp`` (the CLI's ``search nlp`` gate): only a feature list that was read
+    and lacks VECTORSEARCH answers ``FeatureDisabledError``, since ``POST /search/nlp`` is not deployed
+    there. A list that is not available lets the request through so the API answers, as the tool did
+    before it read the switch: a stdio profile with no recorded snapshot, or a remote server whose read
+    of the deployment's feature list fails."""
+    try:
+        snapshot_read = CLIENT.feature_switches()["has_feature_switches"]
+    except VamsCLIError:
+        return
+    if snapshot_read:
         CLIENT.require_feature(FEATURE_VECTORSEARCH, VECTOR_SEARCH_DISABLED_MESSAGE)
 
 

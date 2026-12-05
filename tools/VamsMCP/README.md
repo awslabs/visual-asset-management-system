@@ -633,8 +633,10 @@ without OpenSearch (it needs the `VECTORSEARCH` feature switch instead). The too
 is registered on every deployment and checks the switch before each call, as the
 CLI's `search nlp` does: where vector search is off the route does not exist, and
 the call returns the CLI's sentence `Natural-language search is not enabled for this
-environment (the VECTORSEARCH feature switch is off).` without sending a request. A
-server whose feature list could not be read sends the request and lets the API answer. It takes
+environment (the VECTORSEARCH feature switch is off).` without sending a request. Only
+a feature list that was read and lacks the switch gives that answer: a local server
+whose CLI profile recorded no feature list, and a remote server whose read of the
+deployment's feature list fails, send the request and let the API answer. It takes
 `database_ids`, `entity_type`, `size` (1–100), `include_archived`, `file_classes`
 (validated against the indexed class ids, which the docstring lists),
 `file_extensions`, `metadata_query`, `geo_search`, `tags` and `include_segments`,

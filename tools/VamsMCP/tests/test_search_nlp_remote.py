@@ -134,6 +134,52 @@ def test_the_remote_server_answers_vector_search_off_without_a_search_request(re
     assert _nlp_bodies(deployment) == []
 
 
+def test_a_remote_server_whose_feature_list_read_fails_lets_the_api_answer(remote):
+    """A failed read of the deployment's feature list is not a switched-off feature: the search is sent
+    and the API answers, as the tool did before it read the switch. Failures are not cached, so the next
+    call reads the list again."""
+    _, running, deployment = remote
+    deployment.secure_config_status = 503
+    token = deployment.token("dave")
+    result = running.tool_result(running.call_tool("search_nlp", {"query": "valve"}, token))
+    assert "error" not in result, result
+    assert result["results"][0]["source"]["str_databaseid"] == "db-of-dave"
+    assert len(_nlp_bodies(deployment)) == 1
+    # [control] once the list reads again and lacks VECTORSEARCH, the tool answers the sentence.
+    deployment.secure_config_status = 200
+    deployment.features = "AUTHPROVIDER_COGNITO"
+    result = running.tool_result(running.call_tool("search_nlp", {"query": "valve"}, token))
+    assert VECTOR_OFF_SENTENCE in result["error"], result
+    assert len(_nlp_bodies(deployment)) == 1
+
+
+def test_a_stdio_profile_with_no_recorded_feature_list_sends_the_search(server_with_switches):
+    """A signed-in stdio server whose profile recorded no feature list cannot tell whether the feature
+    is on, so the request goes through and the API answers."""
+    with server_with_switches([]) as server:
+        server.CLIENT.feature_switches.return_value = {
+            "has_feature_switches": False, "enabled": [], "total": 0, "fetched_at": None,
+        }
+        server.CLIENT.api.search_nlp.return_value = {"hits": {"hits": [], "total": {"value": 0}}}
+        server.CLIENT.trim_search_results.return_value = {"results": []}
+        result = server.search_nlp.__wrapped__(query="valve")
+        assert "nlp" in result
+        assert server.CLIENT.api.search_nlp.called
+
+
+def test_a_feature_list_read_error_is_not_reported_as_the_feature_being_off(server_with_switches):
+    """The pre-flight unit: a read error from the client (the CLI's error types) lets the request
+    through; it never becomes FeatureDisabledError."""
+    from vamscli.utils.exceptions import APIError
+
+    with server_with_switches([]) as server:
+        server.CLIENT.feature_switches.side_effect = APIError("Failed to fetch feature switches: 503")
+        server.CLIENT.api.search_nlp.return_value = {"hits": {"hits": [], "total": {"value": 0}}}
+        server.CLIENT.trim_search_results.return_value = {"results": []}
+        server.search_nlp.__wrapped__(query="valve")
+        assert server.CLIENT.api.search_nlp.called
+
+
 @pytest.mark.parametrize("switches, searched", [([], False), (["VECTORSEARCH"], True)])
 def test_a_signed_in_server_checks_the_vector_search_switch_before_the_request(server_with_switches, switches,
                                                                                 searched):
