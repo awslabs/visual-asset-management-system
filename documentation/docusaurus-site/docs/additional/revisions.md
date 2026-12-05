@@ -287,6 +287,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **CDK/Docs** The HuggingFace token of the NVIDIA Cosmos (Predict, Reason and Transfer), Cosmos 3, GR00T and Image to 3D pipelines can be given as the complete ARN of an existing AWS Secrets Manager secret (`huggingFaceTokenSecretArn`) instead of the token value (`huggingFaceToken`). Set exactly one of the two. With the ARN, the token stays out of the config file and the CDK assets bucket, VAMS creates no secret for it, the pipeline's container role reads only that secret, and a token you rotate is not overwritten by a later deployment. (issue #2109)
     -   Note: a secret under a customer managed key other than the deployment's must allow the pipeline's container execution role in its key policy. The secret must be in the deployment Region (replicate it there to use a token held in another Region).
 -   **CDK/Docs** `npm run check.quotas` also reads the free addresses of the imported isolated subnets when `app.useGlobalVpc.useForAllLambdas` is on and reports a subnet with fewer than 100 before the deployment, instead of the deployment failing about 25 minutes in with `subnet ... is out of IP addresses`. For a stack that already exists it warns. (issue #2109)
+-   **Sync result folder name** — `vamscli sync file push` and `pull` results carry the folder inside the asset as `assetPath`, beside `assetLocation` (which asset output uses for a key counted from the bucket root); both names stay. (issue #2399)
 
 **Changed:**
 
