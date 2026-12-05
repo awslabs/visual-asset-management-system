@@ -139,10 +139,54 @@ class TestWaitingIsNotFailure:
     def test_the_delay_doubles_per_wait_up_to_sqs_maximum(self, launcher):
         assert [launcher.wait_delay_seconds(waits) for waits in range(1, 9)] == [
             30, 60, 120, 240, 480, 900, 900, 900]
+        launcher.sqs_client.get_queue_attributes.return_value = {"Attributes": {
+            "ApproximateNumberOfMessages": "0", "ApproximateNumberOfMessagesDelayed": "1000",
+            "ApproximateNumberOfMessagesNotVisible": "1"}}
         _rows(launcher, [_slot_row(launcher, index, f"E{index}") for index in range(3)])
         _run(launcher, dict(MESSAGE, slotWaits=40))
         sent = launcher.sqs_client.send_message.call_args.kwargs
         assert sent["DelaySeconds"] == 900 and json.loads(sent["MessageBody"])["slotWaits"] == 41
+
+    def test_a_short_queue_holds_the_delay_to_three_seconds_a_message(self, launcher):
+        # #2201: the last 35 files of a run looked again only every 900 s.
+        assert [launcher.wait_delay_seconds(waits, 35) for waits in range(1, 9)] == [
+            30, 60, 105, 105, 105, 105, 105, 105]
+        assert launcher.wait_delay_seconds(40, 0) == 30 and launcher.wait_delay_seconds(40, 1) == 30
+        assert launcher.wait_delay_seconds(40, 299) == 897
+        launcher.sqs_client.get_queue_attributes.return_value = {"Attributes": {
+            "ApproximateNumberOfMessages": "4", "ApproximateNumberOfMessagesDelayed": "30",
+            "ApproximateNumberOfMessagesNotVisible": "1"}}
+        _rows(launcher, [_slot_row(launcher, index, f"E{index}") for index in range(3)])
+        _run(launcher, dict(MESSAGE, slotWaits=40))
+        asked = launcher.sqs_client.get_queue_attributes.call_args.kwargs
+        assert asked["QueueUrl"] == launcher.launch_queue_url
+        assert sorted(asked["AttributeNames"]) == sorted(launcher.QUEUE_DEPTH_ATTRIBUTES)
+        sent = launcher.sqs_client.send_message.call_args.kwargs
+        assert sent["DelaySeconds"] == 105 and json.loads(sent["MessageBody"])["slotWaits"] == 41
+
+    def test_a_long_queue_waits_as_the_doubling_says(self, launcher):
+        assert [launcher.wait_delay_seconds(waits, 300) for waits in range(1, 9)] == [
+            30, 60, 120, 240, 480, 900, 900, 900]
+        assert launcher.wait_delay_seconds(40, 100000) == 900
+        launcher.sqs_client.get_queue_attributes.return_value = {"Attributes": {
+            "ApproximateNumberOfMessages": "0", "ApproximateNumberOfMessagesDelayed": "5000",
+            "ApproximateNumberOfMessagesNotVisible": "5"}}
+        _rows(launcher, [_slot_row(launcher, index, f"E{index}") for index in range(3)])
+        _run(launcher, dict(MESSAGE, slotWaits=40))
+        assert launcher.sqs_client.send_message.call_args.kwargs["DelaySeconds"] == 900
+
+    def test_a_queue_whose_counts_cannot_be_read_waits_as_the_doubling_says(self, launcher):
+        launcher.sqs_client.get_queue_attributes.side_effect = RuntimeError("throttled")
+        _rows(launcher, [_slot_row(launcher, index, f"E{index}") for index in range(3)])
+        response = _run(launcher, dict(MESSAGE, slotWaits=40))
+        assert response.get("batchItemFailures", []) == []
+        assert launcher.sqs_client.send_message.call_args.kwargs["DelaySeconds"] == 900
+
+    def test_the_first_wait_does_not_read_the_queue(self, launcher):
+        _rows(launcher, [_slot_row(launcher, index, f"E{index}") for index in range(3)])
+        _run(launcher)
+        launcher.sqs_client.get_queue_attributes.assert_not_called()
+        assert launcher.sqs_client.send_message.call_args.kwargs["DelaySeconds"] == 30
 
     def test_a_429_from_execute_workflow_is_a_wait_too(self, launcher):
         launcher.lambda_client.invoke.return_value = _invoke_response(429)

@@ -25,6 +25,7 @@ WARNING_CODES = (
     "opensearch:fields_ignored",
     "opensearch:enrichment_failed",
     "segments:window_full",
+    "location:unavailable",
 )
 # Constraints only the OpenSearch file index can answer; ignored with a warning when no OpenSearch
 # mode is enabled.

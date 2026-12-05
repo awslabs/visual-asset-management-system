@@ -103,7 +103,15 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
     // An archived asset's files carry delete markers, so the same affordances are hidden for it,
     // and its writes are hidden through the read-only state the file manager sets for it.
     const assetArchived = useAssetArchived();
-    const transfersUnavailable = isNotDistributable || assetArchived;
+    // The record could not be read, so whether the asset is distributable is not known: the
+    // affordances that need it stay hidden and the panel says why.
+    const [assetLoadError, setAssetLoadError] = useState<string | null>(null);
+    const transfersUnavailable = isNotDistributable || assetArchived || !!assetLoadError;
+    const loadErrorAlert = assetLoadError ? (
+        <Alert type="error" header={`${Synonyms.Asset} details could not be loaded`}>
+            {assetLoadError}
+        </Alert>
+    ) : null;
     // The viewer registry is initialized lazily. Without this the eye icons below would never
     // appear on this page: nothing else initializes the registry before they render, so every
     // viewability check reported "no viewer" (only the search page's container initializes it).
@@ -271,11 +279,20 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                     showArchived: true,
                 });
 
-                if (item !== false) {
+                // A failed read answers with its message (or false), which is not the asset record.
+                if (item && typeof item === "object") {
                     setAsset(item);
+                    setAssetLoadError(null);
+                } else {
+                    setAsset(null);
+                    setAssetLoadError(
+                        typeof item === "string" && item ? item : "The request failed."
+                    );
                 }
             } catch (error) {
                 console.error("Error fetching asset in FileDetailsPanel:", error);
+                setAsset(null);
+                setAssetLoadError("The request failed.");
             }
         };
 
@@ -656,6 +673,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                 {zipModal}
 
                 <div className="file-info-panel">
+                    {loadErrorAlert}
                     <AssetDeleteModal
                         visible={showDeleteModal}
                         onDismiss={() => setShowDeleteModal(false)}
@@ -1124,6 +1142,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
             {zipModal}
 
             <div className="file-info-panel">
+                {loadErrorAlert}
                 <CreateFolderModal
                     visible={createFolderModalVisible}
                     onDismiss={() => setCreateFolderModalVisible(false)}
@@ -1314,6 +1333,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                         linkFilePath={selectedItem.relativePath}
                         fileName={selectedItem.name}
                         currentVersionId={selectedItem.versionId}
+                        isDistributable={asset?.assetId ? !isNotDistributable : undefined}
                         onVersionRevert={() => {
                             // Refresh file list after successful revert
                             dispatch({ type: "REFRESH_FILES", payload: null });

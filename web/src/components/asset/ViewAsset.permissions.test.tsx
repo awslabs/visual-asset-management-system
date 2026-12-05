@@ -131,6 +131,17 @@ describe("asset page actions by role", () => {
         expect(mockMetadataProps[mockMetadataProps.length - 1].readOnly).toBe(true);
     });
 
+    it("passes the Edit reason: refused for a role without the update route, none for the administrator", async () => {
+        const readonly = await renderAs(DATABASE_READONLY_ROUTES);
+        expect(readonly.pane.updateDisabledReason).toBe(
+            `Your role does not allow editing this ${Synonyms.asset}.`
+        );
+        mockPaneProps.length = 0;
+        __resetCache();
+        const admin = await renderAs(ADMIN_ROUTES);
+        expect(admin.pane.updateDisabledReason).toBeUndefined();
+    });
+
     it("a database-user role keeps Delete and the metadata editor", async () => {
         const { pane, metadata } = await renderAs(DATABASE_USER_ROUTES);
         expect(pane.deleteDisabledReason).toBeUndefined();
@@ -183,6 +194,7 @@ describe("asset page actions by role", () => {
         // The pane mounts once the asset has loaded, while the permission check is still pending
         await waitFor(() => expect(mockPaneProps.length).toBeGreaterThan(0));
         expect(mockPaneProps[0].deleteDisabledReason).toBe(PERMISSIONS_LOADING_REASON);
+        expect(mockPaneProps[0].updateDisabledReason).toBe(PERMISSIONS_LOADING_REASON);
         expect(mockMetadataProps[0].readOnly).toBe(true);
     });
 

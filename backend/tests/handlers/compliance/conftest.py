@@ -62,6 +62,18 @@ import handlers.compliance.complianceNotifications as _notifications  # noqa: E4
 
 
 @pytest.fixture(autouse=True)
+def _no_pending_denials():
+    """Start and end each test with an empty denial queue. `assetAccess` queues the asset denials of a
+    request at module level and the handler flushes them; a test that decides access without a handler
+    leaves its denials queued, and the next test's flush counted them as its own (#1514)."""
+    from common.compliance import assetAccess as _asset_access
+
+    _asset_access._PENDING_DENIALS.clear()
+    yield
+    _asset_access._PENDING_DENIALS.clear()
+
+
+@pytest.fixture(autouse=True)
 def notifications_aws():
     """Stub the notifications module's DynamoDB and SNS clients for every test in this directory, so a
     quarantine verdict or a cascade completion publishes to a mock rather than reaching AWS. Yields

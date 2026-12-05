@@ -76,7 +76,7 @@ from .common import edhSessionBootstrap as bootstrap
 from .common.edhLeasePolicy import LeaseValidationError, read_lease_policy, write_lease_policy
 from .common.edhSessionState import (
     ACTIVITY_FIELD, CAPACITY_RESERVATION_FALLBACK_REASON_FIELD, CONNECTION_UNAVAILABLE_REASON_FIELD,
-    EDH_SESSION_STATE_FIELD,
+    EDH_FIELD_INSTANCE_ID, EDH_SESSION_STATE_FIELD, START_ACCEPTED_FIELD, START_STALL_EDH_STATES,
     EXPIRES_AT_FIELD, IMAGE_NAME_FIELD, START_FAILURE_FIELD, STATE_CREATING, STATE_DELETED, STATE_ORPHANED,
     STATE_STOPPED, STOP_REQUESTED_FIELD, capacity_reservation_fallback_reason, capacity_reservation_named,
     connection_verdict, deleted_row_expiry,
@@ -775,6 +775,15 @@ def _stack_name_from_label(label, image_id):
     return str(label)[:match.start()].strip() or None
 
 
+def _is_unplaced_launch(record, row):
+    """True for a desktop EDH lists pending or placing that has no instance and no accepted start on its row:
+    a new launch EDH has not placed, which EDH refuses to stop (the admin stop answers 409 for it)."""
+    record = record if isinstance(record, dict) else {}
+    return (str(record.get(EDH_FIELD_SESSION_STATE) or "") in START_STALL_EDH_STATES
+            and not record.get(EDH_FIELD_INSTANCE_ID)
+            and not (row or {}).get(START_ACCEPTED_FIELD))
+
+
 def _instance_item(record, row):
     """One admin instance view: EDH's list_all record joined with the VAMS session row, carrying the row's
     captured launch-failure reason (``edhFailure``) or None, what its last start that did not happen recorded
@@ -809,6 +818,8 @@ def _instance_item(record, row):
     return {
         "sessionId": record_str(EDH_FIELD_SESSION_UUID) or row.get('sessionId'),
         "edhState": edh_state,
+        # True when the API would refuse a stop because EDH has not placed the launch; Deactivate is the way out.
+        "unplacedLaunch": _is_unplaced_launch(record, row),
         "owner": record_str(EDH_FIELD_SESSION_OWNER) or row.get('edhUid'),
         "name": row.get('name') or record_str(EDH_FIELD_SESSION_NAME),
         "createdAt": record_str(EDH_FIELD_SESSION_CREATED_ON) or row.get('createdAt'),
@@ -1029,6 +1040,11 @@ def act_on_instance(event, action):
     if action == "stop":
         if record is None or not session_id:
             return general_error(status_code=409, body={'message': "Session is not running in EDH"}, event=event)
+        if _is_unplaced_launch(record, row):
+            # EDH has not placed the desktop on an instance: it never ran and EDH refuses to stop it, so
+            # the way out is Deactivate (the same answer the owner's stop gets for a stalled launch).
+            return general_error(status_code=409, body={
+                'message': "This workstation has not been placed yet. Deactivate it instead."}, event=event)
         # EDH filters stop on the session owner for every caller, the root key included.
         _call_edh(event, client, "stop_desktop", operation, item["owner"], item["owner"], session_id)
         new_state = STATE_STOPPED

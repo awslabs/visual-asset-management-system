@@ -17,9 +17,18 @@ jest.mock("../../../features/orchestration/executions/ExecuteWorkflowModal", () 
     ),
 }));
 
+let mockRoutes: any = { loading: false, failed: false, can: () => true };
+jest.mock("../../../features/orchestration/permissions/useAllowedRoutes", () => ({
+    useAllowedRoutes: () => mockRoutes,
+}));
+
 const FILE = [{ databaseId: "db1", assetId: "a1", relativeFileKey: "/pump.glb" }];
 
 describe("AutomationActions", () => {
+    beforeEach(() => {
+        mockRoutes = { loading: false, failed: false, can: () => true };
+    });
+
     it("offers Execute Workflow under an Automation group", async () => {
         render(<AutomationActions databaseId="db1" assetId="a1" inputFiles={FILE} />);
         // The group is a dropdown, matching the neighbouring Export group rather than a bare button.
@@ -89,5 +98,33 @@ describe("AutomationActions", () => {
         await userEvent.click(await screen.findByText("Execute Workflow"));
         const modal = await screen.findByTestId("execute-modal");
         expect(JSON.parse(modal.textContent || "[]")).toEqual(files);
+    });
+
+    it("disables Execute Workflow with a reason for a role without the execute route", async () => {
+        mockRoutes = { loading: false, failed: false, can: () => false };
+        render(<AutomationActions databaseId="db1" assetId="a1" inputFiles={FILE} />);
+        await userEvent.click(screen.getByRole("button", { name: /automation/i }));
+        const item = await screen.findByText("Execute Workflow");
+        expect(item.closest('[role="menuitem"]')).toHaveAttribute("aria-disabled", "true");
+        await userEvent.click(item);
+        expect(screen.queryByTestId("execute-modal")).not.toBeInTheDocument();
+    });
+
+    it("disables Execute Workflow while the route check loads", async () => {
+        mockRoutes = { loading: true, failed: false, can: () => false };
+        render(<AutomationActions databaseId="db1" assetId="a1" inputFiles={FILE} />);
+        await userEvent.click(screen.getByRole("button", { name: /automation/i }));
+        const item = await screen.findByText("Execute Workflow");
+        expect(item.closest('[role="menuitem"]')).toHaveAttribute("aria-disabled", "true");
+    });
+
+    it("asks for the execute route", async () => {
+        const can = jest.fn(() => true);
+        mockRoutes = { loading: false, failed: false, can };
+        render(<AutomationActions databaseId="db1" assetId="a1" inputFiles={FILE} />);
+        expect(can).toHaveBeenCalledWith(
+            "POST",
+            "/workflows/{workflowDatabaseId}/{workflowId}/execute"
+        );
     });
 });

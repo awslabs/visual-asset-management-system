@@ -10,6 +10,8 @@
  * output-encoded; the page still renders it as text only.
  */
 
+import Synonyms from "../../synonyms";
+
 /** One action a log group records, as `GET /audit/log-groups` lists it. */
 export interface AuditActionInfo {
     name: string;
@@ -147,8 +149,8 @@ export const AUDIT_LIST_FILTERS = [
     { key: "entityIds", param: "entityId", label: "Entity ID" },
     { key: "users", param: "user", label: "User" },
     { key: "apiKeyIds", param: "apiKeyId", label: "API key ID" },
-    { key: "databaseIds", param: "databaseId", label: "Database ID" },
-    { key: "assetIds", param: "assetId", label: "Asset ID" },
+    { key: "databaseIds", param: "databaseId", label: `${Synonyms.Database} ID` },
+    { key: "assetIds", param: "assetId", label: `${Synonyms.Asset} ID` },
     { key: "outcomes", param: "outcome", label: "Outcome" },
     { key: "requestIds", param: "requestId", label: "Request ID" },
     { key: "contains", param: "contains", label: "Contains" },

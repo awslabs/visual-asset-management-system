@@ -98,7 +98,7 @@ An asset's email-notification topic is created when someone first subscribes to 
 
 ### Amazon CloudWatch Logs Resource Policies
 
-An account holds at most 10 account-level CloudWatch Logs resource policies per Region (not adjustable). A deployment with OpenSearch Serverless adds none. A deployment with a provisioned OpenSearch domain adds one for the domain's logs, so at most 10 such deployments, fewer if other workloads in the account use these policies, fit in one Region. The orchestration bus audit log group uses a resource policy of its own, which does not count against this limit. List the account-level policies in a Region with `aws logs describe-resource-policies`.
+An account holds at most 10 account-level CloudWatch Logs resource policies per Region (not adjustable). A VAMS deployment adds none, with OpenSearch Serverless, a provisioned OpenSearch domain or no OpenSearch: the orchestration bus audit log group and the three log groups of a provisioned domain (slow search, slow index and application logs) each carry a resource policy of their own, which does not count against this limit. Deployments from before v2.7.0 that have a provisioned domain keep one account-level policy until they update, and the update removes it. If an update left it behind, delete the policy whose name starts with `ESLogPolicy` as described in the update guide. List the account-level policies in a Region with `aws logs describe-resource-policies`.
 
 ---
 
