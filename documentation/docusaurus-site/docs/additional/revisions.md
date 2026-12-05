@@ -787,6 +787,8 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **A write that got no reply says its outcome is unknown** — A write whose reply never arrives says the request may have been carried out and asks for a refresh before another try, instead of saying the request could not reach the service. Reads keep the earlier wording. (issue #2293)
 -   **An asset export leaves out nested assets' files** — Files of an asset whose location lies inside the exported asset's location are not listed or signed as the exported asset's. ([#2352](https://github.com/awslabs/visual-asset-management-system/issues/2352))
 -   **One database cannot hold the same key in two buckets** — Creating an asset with `bucketExistingKey` is refused when another asset of the same database holds the same key in a different bucket, so their preview and viewer data no longer share keys. ([#2355](https://github.com/awslabs/visual-asset-management-system/issues/2355))
+-   **Three.js viewer canvas after a switch to fullscreen** — The Three.js viewer's canvas fills the viewer area after a switch to wide or fullscreen and back, instead of keeping the size it had before the switch. (issue #2343)
+-   **Potree preview of a point cloud with no extent** — The Potree point cloud preview refuses a `.ply` file whose header declares fewer than two vertices before any job starts, and a run that PotreeConverter stops with exit code 123 names the usual cause, a point cloud with no extent (no points, or all of them at one position), and still points to the container logs for the other input errors that use that code. (issue #2230)
 
 **Documentation:**
 
