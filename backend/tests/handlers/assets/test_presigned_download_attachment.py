@@ -372,6 +372,64 @@ class TestBulkResponseSize:
         assert len(envelope.encode()) <= BULK_RESPONSE_BUDGET, len(envelope.encode())
 
 
+# The longest folder path a key leaves room for: S3 caps a key at 1,024 bytes of UTF-8.
+def _long_folder_keys(char, count):
+    folder = char * ((1024 - len(BULK_ASSET_FOLDER) - 16) // len(char.encode()))
+    return [{"key": "/%s/%04d.txt" % (folder, i), "versionId": BULK_VERSION_ID} for i in range(count)]
+
+
+@pytest.mark.unit
+class TestBulkResponseOverTheBudgetIsRefused:
+    """A bulk response the Lambda limit could not carry is refused with a message, not sent (#2056)."""
+
+    def test_a_full_request_of_the_longest_ascii_keys_is_signed(self, bulk_download):
+        from models.assetsV3 import MAX_DOWNLOAD_RESPONSE_BYTES, MAX_KEYS_PER_DOWNLOAD_REQUEST
+        keys = _long_folder_keys("a", MAX_KEYS_PER_DOWNLOAD_REQUEST)
+        response = bulk_download.download_asset_files_bulk(
+            "db1", "asset1", _parse_download({"downloadType": "assetFile", "keys": keys}))
+        assert len(response.files) == MAX_KEYS_PER_DOWNLOAD_REQUEST
+        assert all(f.success for f in response.files)
+        # Over 5 MiB, so a smaller budget would refuse a request that fits the Lambda limit
+        assert 5 * 1024 * 1024 < bulk_download.bulk_response_bytes(response) <= MAX_DOWNLOAD_RESPONSE_BYTES
+        envelope = json.dumps(bulk_download.success(body=response.dict()))
+        assert len(envelope.encode()) <= LAMBDA_RESPONSE_LIMIT
+
+    @pytest.mark.parametrize("char", ["\u4e2d"], ids=["3-byte-folder"])
+    def test_a_full_request_of_long_folder_keys_is_refused(self, bulk_download, char):
+        from models.assetsV3 import MAX_KEYS_PER_DOWNLOAD_REQUEST
+        from models.common import VAMSGeneralErrorResponse
+        keys = _long_folder_keys(char, MAX_KEYS_PER_DOWNLOAD_REQUEST)
+        with pytest.raises(VAMSGeneralErrorResponse) as refusal:
+            bulk_download.download_asset_files_bulk(
+                "db1", "asset1", _parse_download({"downloadType": "assetFile", "keys": keys}))
+        assert refusal.value.user_message == (
+            "Download request too large; split the keys across several requests")
+        assert refusal.value.status_code == 400
+        # The message names no key
+        assert char * 8 not in str(refusal.value)
+
+    def test_the_same_keys_in_a_smaller_request_are_signed(self, bulk_download):
+        from models.assetsV3 import MAX_DOWNLOAD_RESPONSE_BYTES
+        keys = _long_folder_keys("\u4e2d", 300)
+        response = bulk_download.download_asset_files_bulk(
+            "db1", "asset1", _parse_download({"downloadType": "assetFile", "keys": keys}))
+        assert len(response.files) == 300 and all(f.success for f in response.files)
+        assert bulk_download.bulk_response_bytes(response) <= MAX_DOWNLOAD_RESPONSE_BYTES
+
+    def test_the_measured_size_covers_the_proxy_envelope_body(self, bulk_download):
+        keys = _long_folder_keys("\u4e2d", 50)
+        response = bulk_download.download_asset_files_bulk(
+            "db1", "asset1", _parse_download({"downloadType": "assetFile", "keys": keys}))
+        envelope = json.dumps(bulk_download.success(body=response.dict()))
+        measured = bulk_download.bulk_response_bytes(response)
+        # The envelope adds only its status code and headers to the measured body
+        assert 0 < len(envelope.encode()) - measured < 4096
+
+    def test_the_budget_leaves_headroom_under_the_lambda_limit(self):
+        from models.assetsV3 import MAX_DOWNLOAD_RESPONSE_BYTES
+        assert MAX_DOWNLOAD_RESPONSE_BYTES <= LAMBDA_RESPONSE_LIMIT - 64 * 1024
+
+
 @pytest.mark.unit
 class TestAssetExportUrls:
     """Asset export ``generatePresignedUrls``: per-file download URLs."""

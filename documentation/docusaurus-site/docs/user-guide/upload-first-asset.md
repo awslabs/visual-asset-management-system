@@ -189,6 +189,8 @@ The **Review and Upload** step displays a summary of everything you have configu
 
 ## Step 8: Monitor Upload Progress
 
+A finished file shows no time remaining in its progress bar.
+
 After submitting, the upload workflow begins:
 
 1. The wizard transitions to a progress view showing the status of each operation:

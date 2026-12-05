@@ -220,7 +220,7 @@ required-version = "==0.13.8"
 # after upstream releases of 2026-11-22. The set is a fresh resolution with this cutoff, the start of the day after
 # #1667 last changed this image's recipe (merged 2026-11-20 23:40Z) and before those releases; the constraints
 # below hold every package to it.
-# nosemgrep: package_managers.uv.uv-missing-dependency-cooldown.uv-missing-dependency-cooldown -- frozen lock (#1726): not resolved again until the image's next base-image update, so the cutoff stays a fixed date
+# nosemgrep: package_managers.uv.uv-missing-dependency-cooldown.uv-missing-dependency-cooldown -- frozen lock (#1726): every package is held to frozen-set.txt by == constraints, and locks/tools/relock.md step 5 keeps the cutoff an absolute date
 exclude-newer = "2026-11-21T00:00:00Z"
 environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
 # Upstream lines that the image has never installed as written:

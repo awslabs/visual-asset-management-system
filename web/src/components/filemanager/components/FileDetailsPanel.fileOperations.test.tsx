@@ -6,8 +6,9 @@
 /**
  * The File Operations menu offers Rename, Move/Copy and Delete only to a role whose allowed-routes
  * listing grants the route each dialog calls (POST moveFile for Rename and a move, POST copyFile for
- * a copy, DELETE archiveFile for Delete), greyed with the reason otherwise. Set Primary Type is not
- * gated. The listings are the shipped templates' (`templateRoleRoutes.testdata.ts`), read through the
+ * a copy, DELETE archiveFile or DELETE deleteFile for Delete, whose dialog opens on permanent delete
+ * when only deleteFile is allowed), greyed with the reason otherwise. Set Primary Type is not gated.
+ * The listings are the shipped templates' (`templateRoleRoutes.testdata.ts`), read through the
  * real `useAllowedRoutes`.
  */
 
@@ -55,7 +56,12 @@ jest.mock("../../metadata/FileMetadata", () => ({ __esModule: true, default: () 
 jest.mock("../modals/CreateFolderModal", () => ({ CreateFolderModal: () => null }));
 jest.mock("../../modals/AssetDeleteModal", () => ({
     __esModule: true,
-    default: ({ visible }: any) => (visible ? <div data-testid="delete-modal" /> : null),
+    default: ({ visible, forceDeleteMode, canPermanentlyDelete, selectedFiles }: any) =>
+        visible ? (
+            <div data-testid="delete-modal">{`force:${!!forceDeleteMode} permanent:${String(
+                canPermanentlyDelete
+            )} files:${selectedFiles.length}`}</div>
+        ) : null,
 }));
 jest.mock("../../modals/UnarchiveFileModal", () => ({ __esModule: true, default: () => null }));
 jest.mock("../modals/MoveFilesModal", () => ({
@@ -294,6 +300,7 @@ describe("FileDetailsPanel — File Operations by role", () => {
 const MOVE_ROUTE = "/database/{databaseId}/assets/{assetId}/moveFile";
 const COPY_ROUTE = "/database/{databaseId}/assets/{assetId}/copyFile";
 const ARCHIVE_ROUTE = "/database/{databaseId}/assets/{assetId}/archiveFile";
+const PERMANENT_DELETE_ROUTE = "/database/{databaseId}/assets/{assetId}/deleteFile";
 const READ_ROUTE = {
     path: "/database/{databaseId}/assets/{assetId}",
     methods: ["GET"],
@@ -390,22 +397,50 @@ describe("FileDetailsPanel — each File Operations action on its own route", ()
         expectEnabled("Delete File");
     });
 
-    it("Delete File: allowed with DELETE archiveFile alone, and its dialog opens", async () => {
+    it("Delete File: allowed with DELETE archiveFile alone; the dialog opens on archive, without permanent delete", async () => {
         renderAs(only(ARCHIVE_ROUTE, "DELETE"), [fileA]);
         await openFileOperations();
 
         expectEnabled("Delete File");
         await userEvent.click(item("Delete File"));
-        expect(screen.getByTestId("delete-modal")).toBeInTheDocument();
+        expect(screen.getByTestId("delete-modal")).toHaveTextContent(
+            "force:false permanent:false files:1"
+        );
     });
 
-    it("Delete File: refused without DELETE archiveFile, whatever else the role may do", async () => {
+    it("Delete File: allowed with DELETE deleteFile alone; the dialog opens on permanent delete only", async () => {
+        renderAs(only(PERMANENT_DELETE_ROUTE, "DELETE"), [fileA]);
+        await openFileOperations();
+
+        expectEnabled("Delete File");
+        await userEvent.click(item("Delete File"));
+        expect(screen.getByTestId("delete-modal")).toHaveTextContent(
+            "force:true permanent:true files:1"
+        );
+    });
+
+    it("Delete File: with both routes the dialog opens on archive and offers permanent delete", async () => {
+        renderAs(
+            [...only(ARCHIVE_ROUTE, "DELETE"), ...only(PERMANENT_DELETE_ROUTE, "DELETE")],
+            [fileA]
+        );
+        await openFileOperations();
+
+        await userEvent.click(item("Delete File"));
+        expect(screen.getByTestId("delete-modal")).toHaveTextContent(
+            "force:false permanent:true files:1"
+        );
+    });
+
+    it("Delete File: refused without DELETE archiveFile and DELETE deleteFile, whatever else the role may do", async () => {
         renderAs(allBut(ARCHIVE_ROUTE), [fileA]);
         await openFileOperations();
 
         expectGreyed("Delete File", /does not allow deleting files/);
         expectEnabled("Rename File");
         expectEnabled("Move/Copy File");
+        await userEvent.click(item("Delete File"));
+        expect(screen.queryByTestId("delete-modal")).toBeNull();
     });
 
     it("Delete Files and Move/Copy Files of a multi-file selection follow their own routes", async () => {
@@ -414,9 +449,24 @@ describe("FileDetailsPanel — each File Operations action on its own route", ()
 
         expectEnabled("Delete Files");
         expectGreyed("Move/Copy Files", /does not allow moving or copying files/);
+        await userEvent.click(item("Delete Files"));
+        expect(screen.getByTestId("delete-modal")).toHaveTextContent(
+            "force:false permanent:false files:2"
+        );
     });
 
-    it("Move/Copy Files of a multi-file selection opens for copy alone; Delete Files is refused without archiveFile", async () => {
+    it("Delete Files of a multi-file selection: allowed with DELETE deleteFile alone; the dialog opens on permanent delete only", async () => {
+        renderAs(only(PERMANENT_DELETE_ROUTE, "DELETE"), [fileA, fileB]);
+        await openFileOperations();
+
+        expectEnabled("Delete Files");
+        await userEvent.click(item("Delete Files"));
+        expect(screen.getByTestId("delete-modal")).toHaveTextContent(
+            "force:true permanent:true files:2"
+        );
+    });
+
+    it("Move/Copy Files of a multi-file selection opens for copy alone; Delete Files is refused without archiveFile and deleteFile", async () => {
         renderAs(only(COPY_ROUTE, "POST"), [fileA, fileB]);
         await openFileOperations();
 

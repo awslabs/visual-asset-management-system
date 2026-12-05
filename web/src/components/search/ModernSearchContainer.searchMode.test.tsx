@@ -338,7 +338,8 @@ describe("ModernSearchContainer search modes", () => {
             ]);
             renderContainer();
             await screen.findByText("No matches");
-            expect(screen.getByRole("button", { name: "Clear filter" })).toBeInTheDocument();
+            // No filter is set, so there is nothing to clear (#1300).
+            expect(screen.queryByRole("button", { name: "Clear filter" })).toBeNull();
             expect(screen.queryByText("No results")).toBeNull();
             expect(screen.queryByText(noDatabaseLine)).toBeNull();
         });

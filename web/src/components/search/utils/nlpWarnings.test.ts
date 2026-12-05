@@ -21,6 +21,7 @@ import {
 const API_MESSAGES: Record<string, string> = {
     "databases:none_accessible": "No searchable database is accessible to the caller",
     "opensearch:enrichment_failed": "File details could not be loaded.",
+    "location:unavailable": "Locations could not be loaded for some hits.",
     "opensearch:fields_ignored": "OpenSearch is not enabled; ignored: filters, tags",
     "truncated:targets": "Only the first 200 accessible databases were searched",
 };
@@ -37,6 +38,7 @@ describe("nlpWarningText", () => {
             "opensearch:enrichment_failed",
             "Some result details couldn't be loaded. The matches are still shown.",
         ],
+        ["location:unavailable", "Some locations couldn't be loaded. The matches are still shown."],
         [
             "opensearch:fields_ignored",
             "Some filters aren't available for natural-language search in this deployment and weren't applied.",

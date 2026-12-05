@@ -2341,6 +2341,10 @@ def _launch_workflow(workflow, pipeline_records, resolved_configs, selected_inpu
 
     # Pipeline 1's manifest: input entries (each from its own asset bucket) + run-bucket output/aux.
     input_entries = _build_input_manifest_entries(first_pipeline_inputs, asset_records)
+    # The output asset's location in its bucket, in the form the input entries carry theirs; "" for a
+    # results-only run. Every step's manifest names it (outputTarget.assetRootS3Key), so it also
+    # travels in the Step Functions input for the interim lambda.
+    output_asset_root_s3_key = normalize_location(_asset_root_key(output_asset or {}))
     out_prefixes = er.pipeline_output_prefixes(first_pipeline_name, first_job_name, execution_id)
     # The manifest hands the pipeline locations it writes to directly, so the output prefixes are full
     # run-bucket keys. The aux temp prefix is NOT joined: the auxiliary bucket is VAMS-created and has
@@ -2405,7 +2409,8 @@ def _launch_workflow(workflow, pipeline_records, resolved_configs, selected_inpu
         output_target=er.build_manifest_output_target(
             location_type=output_location_type, asset_id=output_asset_id,
             database_id=output_database_id,
-            file_base_execution_path_extension=output_extension),
+            file_base_execution_path_extension=output_extension,
+            asset_root_s3_key=output_asset_root_s3_key),
     )
     # A system-pipeline run hands its pipeline the server-only context in a reserved manifest key of its
     # own, never inside systemConfig. Every other run's manifest is unchanged (no key at all).
@@ -2544,6 +2549,7 @@ def _launch_workflow(workflow, pipeline_records, resolved_configs, selected_inpu
                 "outputLocationType": output_location_type,
                 "outputAssetId": output_asset_id,
                 "outputDatabaseId": output_database_id,
+                "outputAssetRootS3Key": output_asset_root_s3_key,
                 "outputFileBaseExecutionPathExtension": output_extension,
                 "executingUserName": executing_user,
                 "executingRequestContext": executing_request_context,
