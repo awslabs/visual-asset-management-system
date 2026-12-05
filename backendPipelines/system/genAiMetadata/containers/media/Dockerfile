@@ -17,13 +17,19 @@
 #   curl -sI -H "Authorization: Bearer $TOK" \
 #        -H "Accept: application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.oci.image.index.v1+json" \
 #        https://public.ecr.aws/v2/lambda/python/manifests/3.12 | grep -i docker-content-digest
-FROM --platform=linux/amd64 public.ecr.aws/lambda/python:3.12@sha256:32c247e8b227e6d1ef8b7f7a6d18dfa544b71b08f830d97d997fd68648d9d3fa
+FROM --platform=linux/amd64 public.ecr.aws/lambda/python:3.12@sha256:b327a528f50b83d3f53d7a6179de586e6439893dba7647c10746aade8cfff4c9
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 
-# shadow-utils supplies useradd; the AL2023 minimal base image does not carry it.
-RUN dnf install -y shadow-utils && dnf clean all
+# shadow-utils supplies useradd; the AL2023 minimal base image does not carry it. The digest's Amazon Linux
+# release lock predates the rpm security update, so rpm and rpm-libs are then upgraded from one named Amazon
+# Linux 2023 release, which keeps two builds of one commit on the same packages. dnf upgrade never
+# downgrades: once the pinned base carries these versions the upgrade installs nothing, and it can go with
+# the next digest move.
+RUN dnf install -y shadow-utils \
+    && dnf upgrade -y --releasever=2023.12.20261127 rpm rpm-libs \
+    && dnf clean all
 
 # Every wheel here is self-contained (manylinux: Pillow, pypdfium2, imageio-ffmpeg), so no native development
 # packages are installed. The packages come from requirements.txt, exported from uv.lock (the command is in

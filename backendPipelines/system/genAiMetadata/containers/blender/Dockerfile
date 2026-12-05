@@ -12,14 +12,17 @@
 #   TOK=$(curl -s "https://public.ecr.aws/token/?scope=repository:lambda/python:pull" | jq -r .token)
 #   curl -s -H "Authorization: Bearer $TOK" -H "Accept: application/vnd.docker.distribution.manifest.list.v2+json" \
 #        https://public.ecr.aws/v2/lambda/python/manifests/3.12 | sha256sum
-FROM --platform=linux/amd64 public.ecr.aws/lambda/python:3.12@sha256:32c247e8b227e6d1ef8b7f7a6d18dfa544b71b08f830d97d997fd68648d9d3fa
+FROM --platform=linux/amd64 public.ecr.aws/lambda/python:3.12@sha256:b327a528f50b83d3f53d7a6179de586e6439893dba7647c10746aade8cfff4c9
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 
 # Blender links X11, GL, and audio libraries and dlopens them even in --background mode; mesa-dri-drivers
 # supplies the software GL that Cycles' display code probes at start-up. shadow-utils supplies useradd for the
-# runtime user below (harmless when the base already carries it).
+# runtime user below (harmless when the base already carries it). The digest's Amazon Linux release lock
+# predates the rpm security update, so rpm and rpm-libs are then upgraded from one named Amazon Linux 2023
+# release, which keeps two builds of one commit on the same packages. dnf upgrade never downgrades: once the
+# pinned base carries these versions the upgrade installs nothing, and it can go with the next digest move.
 RUN dnf install -y \
     tar \
     xz \
@@ -42,6 +45,7 @@ RUN dnf install -y \
     alsa-lib \
     pulseaudio-libs \
     shadow-utils \
+    && dnf upgrade -y --releasever=2023.12.20261127 rpm rpm-libs \
     && dnf clean all \
     && rm -rf /var/cache/dnf
 
@@ -58,8 +62,8 @@ RUN dnf install -y \
 # dropped costs about a minute and a half rather than about seven, and the 385 MB transfer itself is not
 # limited. The browser User-Agent is sent because the primary host has refused automated clients before.
 ARG BLENDER_SERIES=5.2
-ARG BLENDER_VERSION=5.2.3
-ARG BLENDER_SHA256=78486c018b4443efe5e75ab54c290ed8c15abafd249b862c2c9ce2530a918eec
+ARG BLENDER_VERSION=5.2.5
+ARG BLENDER_SHA256=6a93f1316ea794dec3027129fbc05f48b368184be25a8f993dd0301a6020a204
 ARG BLENDER_DOWNLOAD_BASE=https://download.blender.org/release
 RUN for base in "${BLENDER_DOWNLOAD_BASE}" \
                 "https://ftp.nluug.nl/pub/graphics/blender/release" \
