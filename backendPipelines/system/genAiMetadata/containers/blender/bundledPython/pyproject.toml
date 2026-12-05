@@ -1,0 +1,22 @@
+[project]
+name = "system-genai-blender-bundled-python"
+version = "0.1.0"
+description = "Packages the Blender render image upgrades inside Blender's own bundled Python"
+# Blender 5.2 LTS bundles CPython 3.13 under /opt/blender/<series>/python. The Dockerfile installs this set
+# with that interpreter's pip, replacing the urllib3 and setuptools releases the Blender archive ships
+# (urllib3 2.4.0 and setuptools 80.9.0 with its vendored jaraco.context and wheel in 5.2.5), which carry
+# published advisories. Nothing else in Blender's Python changes. Remove a package here once the Blender
+# release the Dockerfile pins bundles that version or newer.
+requires-python = "==3.13.*"
+dependencies = [
+    "urllib3==2.8.0",
+    "setuptools==84.2.1",
+]
+
+# The image installs the committed, hashed requirements.txt with pip, which is exported from uv.lock;
+# uv is a development and CI tool only and is not part of the image.
+[tool.uv]
+package = false
+required-version = "==0.13.8"
+exclude-newer = "7 days"
+environments = ["sys_platform == 'linux'"]
