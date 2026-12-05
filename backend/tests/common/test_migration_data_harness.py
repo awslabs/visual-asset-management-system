@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The v2.6 to v2.7 data migration run end to end against a moto copy of a 2.6.7-shaped deployment (#2387 to #2394).
+"""The v2.6 to v2.7 data migration run end to end against a moto copy of a 2.6.7-shaped deployment (#2388 to #2394).
 
 The migration tree carries no committed tests (infra Development Rule 6), so its steps are tested here from the
 backend's side, where the code they must agree with lives. The harness builds the DynamoDB tables the steps read
@@ -159,7 +159,6 @@ class Deployment:
                "file_version_history_output_dir": out, "bucket_registration_layouts_output_dir": out,
                "bucket_read_constraints_output_dir": out, "workflow_state_machine_logging_output_dir": out,
                "buckets_asset_lifecycle_report_output_dir": out, "comment_subscription_output_dir": out,
-               "file_record_paths_output_dir": out, "file_record_paths_pace_seconds": 0,
                "asset_location_checkpoint_file": out + "/chk.json", "asset_location_report_file": out + "/rep.json",
                "asset_location_writes_per_second": 0}
         cfg.update(config or {})
@@ -178,68 +177,6 @@ def deployment(tmp_path, monkeypatch):
         monkeypatch.setenv(name, value)
     with mock_aws():
         yield Deployment(tmp_path)
-
-
-@pytest.mark.unit
-class TestFileRecordPaths:
-    """#2387: records the 2.6.7 web wrote under a file's full S3 key move to the file's listed path."""
-
-    def _seed(self, d):
-        d.register_bucket("/")
-        d.asset("db1", "one", "projects/model.glb")      # a single-file asset away from {assetId}/
-        d.object("projects/model.glb")
-        for table in (K.ASSET_FILE_METADATA_STORAGE_TABLE, K.FILE_ATTRIBUTE_STORAGE_TABLE):
-            d.metadata("db1", "one", "/projects/model.glb", "web", table)   # the 2.6.7 web's row
-            d.metadata("db1", "one", "/model.glb", "cli", table)           # the CLI's row of the same file
-        d.asset("db1", "folder", "projects/site-a/")
-        d.object("projects/site-a/x.obj")
-        d.metadata("db1", "folder", "/projects/site-a/x.obj", "web")        # web row of a folder asset's file
-        d.asset("db1", "std", "std/")                                       # a default location asset
-        d.object("std/a.txt")
-        d.metadata("db1", "std", "/a.txt", "cli")
-        d.asset("db1", "twin", "twin/")                                     # `/twin/x` is the listed path of twin/twin/x
-        d.object("twin/twin/x")
-        d.object("twin/x")
-        d.metadata("db1", "twin", "/twin/x", "listed-form-of-twin/twin/x")
-
-    def test_a_dry_run_changes_nothing_and_reports(self, deployment):
-        self._seed(deployment)
-        before = {t: deployment.paths(t) for t in (K.ASSET_FILE_METADATA_STORAGE_TABLE, K.FILE_ATTRIBUTE_STORAGE_TABLE)}
-        assert deployment.run("fileRecordPaths", execute=False) == 0
-        assert {t: deployment.paths(t) for t in before} == before
-        report = [json.loads(line) for f in deployment.tmp_path.glob("fileRecordPaths-dryrun-*.jsonl")
-                  for line in f.read_text().splitlines()]
-        assert {(r["asset_id"], r["from"], r["to"], r["action"]) for r in report} == {
-            ("one", "/projects/model.glb", "/model.glb", "clash"),
-            ("folder", "/projects/site-a/x.obj", "/x.obj", "would move")}
-
-    def test_a_real_run_moves_the_full_key_rows_and_a_repeat_changes_nothing(self, deployment):
-        self._seed(deployment)
-        # The clash (the web row's target is the CLI's row) stays; so does everything that is already listed form.
-        assert deployment.run("fileRecordPaths") == 0
-        assert deployment.paths() == ["/a.txt", "/model.glb", "/projects/model.glb", "/twin/x", "/x.obj"]
-        assert deployment.paths(K.FILE_ATTRIBUTE_STORAGE_TABLE) == ["/model.glb", "/projects/model.glb"]
-        moved = next(r for r in deployment.rows(K.ASSET_FILE_METADATA_STORAGE_TABLE) if r["filePath"] == "/x.obj")
-        assert moved["databaseId:assetId:filePath"] == "db1:folder:/x.obj"
-        assert moved["metadataValue"] == "web"
-        again = deployment.rows(K.ASSET_FILE_METADATA_STORAGE_TABLE)
-        assert deployment.run("fileRecordPaths") == 0
-        assert deployment.rows(K.ASSET_FILE_METADATA_STORAGE_TABLE) == again
-
-    def test_a_row_whose_file_does_not_exist_is_left(self, deployment):
-        deployment.register_bucket("/")
-        deployment.asset("db1", "one", "projects/")
-        deployment.metadata("db1", "one", "/projects/gone.glb")
-        assert deployment.run("fileRecordPaths") == 0
-        assert deployment.paths() == ["/projects/gone.glb"]
-
-    def test_a_row_without_a_leading_slash_moves_to_the_listed_path(self, deployment):
-        deployment.register_bucket("/")
-        deployment.asset("db1", "one", "projects/")
-        deployment.object("projects/model.glb")
-        deployment.metadata("db1", "one", "projects/model.glb")
-        assert deployment.run("fileRecordPaths") == 0
-        assert deployment.paths() == ["/model.glb"]
 
 
 @pytest.mark.unit
@@ -354,3 +291,20 @@ class TestConfigLogLevel:
 
     def test_the_default_is_info(self, deployment):
         assert self._level_after(deployment, {}) == logging.INFO
+
+
+@pytest.mark.unit
+class TestVectorReindexerFlag:
+    """#2388: the vector and metadata backfills ask the reindexer for an uncached marker read and fail when it
+    reports it walked without the index."""
+
+    def test_the_payload_carries_the_flag(self):
+        assert M.build_vector_reindexer_payload(False, False)["refreshLocationIndex"] is True
+        assert M.build_vector_reindexer_payload(True, True)["refreshLocationIndex"] is True
+
+    def test_the_answer_decides(self):
+        assert M.reindexer_walked_without_index({"body": {"locationIndexUsed": False}}, False) is True
+        assert M.reindexer_walked_without_index({"body": {"locationIndexUsed": False}}, True) is False
+        assert M.reindexer_walked_without_index({"body": {"locationIndexUsed": True}}, False) is False
+        assert M.reindexer_walked_without_index({"body": {}}, False) is False
+        assert M.reindexer_walked_without_index({"statusCode": 202}, False) is False

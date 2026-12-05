@@ -1571,7 +1571,7 @@ describe("the v2.6 to v2.7 fileVersionHistoryBackfill step", () => {
         expect(body).toMatch(
             /if run_history_backfill and not dry_run and \(location_keys_unfinished or file_to_folder_failed\):/
         );
-        expect(body).toMatch(/or run_history_backfill or run_record_paths,/);
+        expect(body).toMatch(/or run_history_backfill,/);
     });
 
     it("puts the step's own outcome in the run summary, so a --limit stop is not 'completed'", () => {

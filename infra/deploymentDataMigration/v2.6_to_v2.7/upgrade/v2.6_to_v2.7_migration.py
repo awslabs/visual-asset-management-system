@@ -92,15 +92,12 @@ The v2.7 release introduces:
      on the published version its executions start on, and points the workflow record at that version. Safe to
      repeat; a second real run finds nothing to change.
 
-  9. File metadata and attributes the v2.6.7 web wrote under a file's full S3 key (#2387): the
-     ``fileRecordPaths`` step (module ``file_record_paths.py``) moves each such record to the file's listed path,
-     which every v2.7 route reads. A repeat finds nothing to move.
-  10. The ``bucketsAndAssetLifecycleReport`` step (module ``buckets_asset_lifecycle_report.py``) reports, and
+  9. The ``bucketsAndAssetLifecycleReport`` step (module ``buckets_asset_lifecycle_report.py``) reports, and
      changes nothing: disconnected bucket registrations, pipeline Lambda functions, assets bucket sync created
      for files at a registration's root, asset ids with control characters and, on request, orphan folders.
 
-Order under ``--steps all`` (each step needs the ones before it): the location steps, ``fileVersionHistoryBackfill``,
-``fileRecordPaths`` and ``assetLocationIndex`` come first, because every step that enumerates files (``searchValueCopies``,
+Order under ``--steps all`` (each step needs the ones before it): the location steps, ``fileVersionHistoryBackfill``
+and ``assetLocationIndex`` come first, because every step that enumerates files (``searchValueCopies``,
 ``vectorBackfill``, ``metadataBackfill``) reads the location index and a real run refuses them until its completion
 marker exists.
 
@@ -162,14 +159,13 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(_HERE, "..", "..", "tools"))
 from ssm_resource_lookup import ResourceParamKeys, SsmResourceLookup  # noqa: E402
 
-# The assetLocationFileToFolder, fileRecordPaths, fileVersionHistoryBackfill, bucketRegistrationLayouts, bucketReadConstraints and
+# The assetLocationFileToFolder, fileVersionHistoryBackfill, bucketRegistrationLayouts, bucketReadConstraints and
 # workflowStateMachineLogging steps live in their own modules beside this script.
 sys.path.insert(0, _HERE)
 import asset_location_file_to_folder as file_to_folder  # noqa: E402
 import bucket_registration_layouts  # noqa: E402
 import buckets_asset_lifecycle_report  # noqa: E402
 import bucket_read_constraints  # noqa: E402
-import file_record_paths  # noqa: E402
 import file_version_history_backfill as history_backfill  # noqa: E402
 import search_value_copies  # noqa: E402
 import workflow_state_machine_logging  # noqa: E402
@@ -1150,64 +1146,6 @@ def run_asset_location_file_to_folder_step(config: dict, args, base_param_prefix
     return file_to_folder.exit_status(counts, dry_run)
 
 
-FILE_RECORD_PATHS_STEP = file_record_paths.STEP
-FILE_RECORD_PATHS_SKIPPED_AFTER_LOCATIONS = ('skipped: a location step did not finish in this run; re-run it until '
-                                             'it exits 0, then run this step')
-
-
-def run_file_record_paths_step(config: dict, args, base_param_prefix, profile, region, dry_run) -> int:
-    """Move the file metadata and attribute records the v2.6.7 web wrote under a file's full S3 key to the file's
-    listed path (#2387). Returns 0 unless a read or write failed; a record already at the target path is reported
-    and left."""
-    try:
-        resolve = make_resolver(config, base_param_prefix, profile, region)
-        cfg = {
-            'asset_storage_table_name': resolve(
-                'asset_storage_table_name', ResourceParamKeys.ASSET_STORAGE_TABLE),
-            's3_asset_buckets_storage_table_name': resolve(
-                's3_asset_buckets_storage_table_name', ResourceParamKeys.S3_ASSET_BUCKETS_STORAGE_TABLE),
-            'asset_file_metadata_storage_table_name': resolve(
-                'asset_file_metadata_storage_table_name', ResourceParamKeys.ASSET_FILE_METADATA_STORAGE_TABLE),
-            'file_attribute_storage_table_name': resolve(
-                'file_attribute_storage_table_name', ResourceParamKeys.FILE_ATTRIBUTE_STORAGE_TABLE),
-            'output_dir': config.get('file_record_paths_output_dir') or config.get('asset_location_output_dir')
-            or os.getcwd(),
-        }
-    except Exception as e:
-        logger.error(f"Failed resolving resource names for the {FILE_RECORD_PATHS_STEP} step: {e}")
-        return 1
-    limit = args.limit if args.limit is not None else config.get('limit')
-    pace = config.get('file_record_paths_pace_seconds')
-    pace = file_record_paths.DEFAULT_PACE_SECONDS if pace is None else float(pace)
-    session = _session(profile, region)
-    dynamodb_client = session.client('dynamodb', config=_DYNAMODB_CLIENT_CONFIG)
-    s3_client_for = buckets_asset_lifecycle_report.s3_client_factory(session, region)
-
-    logger.info("=" * 80)
-    logger.info("VAMS v2.6 -> v2.7 FILE RECORD PATHS (metadata and attributes written under a full S3 key)")
-    logger.info(f"Asset table:      {cfg['asset_storage_table_name']}")
-    logger.info(f"Metadata table:   {cfg['asset_file_metadata_storage_table_name']}")
-    logger.info(f"Attribute table:  {cfg['file_attribute_storage_table_name']}")
-    logger.info(f"Output dir:       {cfg['output_dir']}")
-    logger.info(f"Dry Run: {dry_run}   Limit: {limit}   Pace: {pace}s")
-    logger.info("=" * 80)
-    start = datetime.now(timezone.utc)
-    try:
-        result = file_record_paths.run_file_record_paths(dynamodb_client, s3_client_for, cfg, dry_run, move_record,
-                                                         limit=limit, pace_seconds=pace, now=start)
-    except Exception as e:
-        logger.error(f"{FILE_RECORD_PATHS_STEP} step failed: {e}. Run it again; a moved record is never moved twice.")
-        return 1
-    duration = (datetime.now(timezone.utc) - start).total_seconds()
-    logger.info("=" * 80)
-    logger.info("FILE RECORD PATHS SUMMARY")
-    logger.info(f"  Duration: {duration:.1f}s   Dry Run: {dry_run}")
-    for line in file_record_paths.summary_lines(result, dry_run):
-        logger.info(f"  {line}")
-    logger.info("=" * 80)
-    return file_record_paths.exit_status(result)
-
-
 FILE_VERSION_HISTORY_STEP = history_backfill.STEP
 FILE_VERSION_HISTORY_SKIPPED_AFTER_LOCATIONS = ('skipped: a location step did not finish in this run; re-run it until '
                                                 'it exits 0, then run this step')
@@ -1804,7 +1742,10 @@ def build_vector_reindexer_payload(clear_vectors: bool, dry_run: bool,
     it rejects unknown top-level keys. ``skip_indexed`` adds ``skipIndexed: true`` (``enqueue`` only):
     the reindexer leaves out a file whose current version already has a vector from the current
     embedding model, so a repeat run analyzes only what an earlier run did not finish."""
-    payload = {'operation': 'both' if clear_vectors else 'enqueue', 'dryRun': bool(dry_run)}
+    # refreshLocationIndex: the reindexer reads the location index's marker uncached, because the marker is written
+    # seconds before this call and a warm container may hold a cached "not ready" (#2388)
+    payload = {'operation': 'both' if clear_vectors else 'enqueue', 'dryRun': bool(dry_run),
+               'refreshLocationIndex': True}
     if skip_indexed and not clear_vectors:
         payload['skipIndexed'] = True
     if limit is not None:
@@ -1890,6 +1831,23 @@ def invoke_vector_reindexer(lambda_client, function_name: str, payload: Dict,
     logger.info(f"Execution Time: {elapsed:.2f} seconds")
     logger.info("=" * 80)
     return {'statusCode': 200, 'body': body}
+
+
+LOCATION_INDEX_NOT_USED_OUTCOME = ('failed: the reindexer walked the files without the asset location index, so it '
+                                   'skipped every file of an asset not stored at {assetId}/; run the step again')
+
+
+def reindexer_walked_without_index(result: Dict, dry_run: bool) -> bool:
+    """A real run's answer says the reindexer enumerated without the location index (``locationIndexUsed`` false)."""
+    body = result.get('body') if isinstance(result.get('body'), dict) else {}
+    if body.get('locationIndexUsed') is not False:
+        return False
+    if dry_run:
+        logger.warning("The reindexer counted without the asset location index (a dry run before the index "
+                       "exists): its counts leave out every asset not stored at {assetId}/.")
+        return False
+    logger.error("The reindexer reports it walked the files without the asset location index.")
+    return True
 
 
 def describe_vector_backfill_result(result: Dict, function_name: str, clear_vectors: bool,
@@ -2016,6 +1974,10 @@ def run_vector_backfill_step(config: dict, args, base_param_prefix, profile, reg
                              "continues in the background")
     if 'error' in result:
         return StepResult(1, f"failed: {result.get('error')}")
+    if reindexer_walked_without_index(result, dry_run):
+        return StepResult(1, LOCATION_INDEX_NOT_USED_OUTCOME)
+    if reindexer_walked_without_index(result, dry_run):
+        return StepResult(1, LOCATION_INDEX_NOT_USED_OUTCOME)
     return StepResult(0, "completed (dry run: nothing launched)" if dry_run else "completed")
 
 
@@ -2066,6 +2028,8 @@ def run_metadata_backfill_step(config: dict, args, base_param_prefix, profile, r
                              "continues in the background")
     if 'error' in result:
         return StepResult(1, f"failed: {result.get('error')}")
+    if reindexer_walked_without_index(result, dry_run):
+        return StepResult(1, LOCATION_INDEX_NOT_USED_OUTCOME)
     return StepResult(0, "completed (dry run: nothing launched)" if dry_run else "completed")
 
 
@@ -3852,7 +3816,7 @@ def run_comment_subscription_keys_step(config: dict, args, base_param_prefix, pr
 #######################
 
 STEP_CHOICES = ('commentSubscriptionKeys', 'assetLocationFolderKeys', 'assetLocationFileToFolder',
-                'fileVersionHistoryBackfill', 'fileRecordPaths', 'assetLocationIndex', 'orphanedTriggers', 'bucketRegistrationLayouts',
+                'fileVersionHistoryBackfill', 'assetLocationIndex', 'orphanedTriggers', 'bucketRegistrationLayouts',
                 'bucketReadConstraints', 'searchValueCopies', 'vectorBackfill', 'metadataBackfill',
                 'systemPipelineRetirement', 'workflowStateMachineLogging', 'bucketsAndAssetLifecycleReport', 'all')
 
@@ -3863,7 +3827,7 @@ def _gated_summary(deletes_triggers: bool, backfills_vectors: bool, clears_vecto
                    copies_comments: bool = False, adds_bucket_reads: bool = False,
                    stamps_layouts: bool = False, backfills_history: bool = False,
                    updates_logging: bool = False,
-                   reindexes_search: bool = False, moves_file_records: bool = False) -> str:
+                   reindexes_search: bool = False) -> str:
     """What a real run changes, deletes, bills or rewrites, phrased to follow "This run will"."""
     parts = []
     if fixes_locations:
@@ -3876,9 +3840,6 @@ def _gated_summary(deletes_triggers: bool, backfills_vectors: bool, clears_vecto
     if backfills_history:
         parts.append('write the missing file version history rows of existing asset files and delete markers '
                      '(fileVersionHistoryBackfill)')
-    if moves_file_records:
-        parts.append('move the file metadata and attribute records written under a file\'s full S3 key to the '
-                     'file\'s listed path (fileRecordPaths)')
     if deletes_triggers:
         parts.append('delete orphaned workflow-trigger rows (orphanedTriggers)')
     if copies_comments:
@@ -4192,7 +4153,6 @@ def main(argv: Optional[List[str]] = None) -> int:
     run_location_keys = args.steps in ('assetLocationFolderKeys', 'all')
     run_file_to_folder = args.steps in ('assetLocationFileToFolder', 'all')
     run_history_backfill = args.steps in ('fileVersionHistoryBackfill', 'all')
-    run_record_paths = args.steps in ('fileRecordPaths', 'all')
     run_orphaned_triggers = args.steps in ('orphanedTriggers', 'all')
     run_search_value_copies = args.steps in ('searchValueCopies', 'all')
     run_vector_backfill = args.steps in ('vectorBackfill', 'all')
@@ -4254,8 +4214,6 @@ def main(argv: Optional[List[str]] = None) -> int:
         step_plan.append('assetLocationFileToFolder')
     if run_history_backfill:
         step_plan.append('fileVersionHistoryBackfill')
-    if run_record_paths:
-        step_plan.append('fileRecordPaths')
     if run_asset_location_index:
         step_plan.append('assetLocationIndex')
     if run_orphaned_triggers:
@@ -4316,7 +4274,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         gated=run_location_keys or run_file_to_folder or run_orphaned_triggers or backfills_vectors or backfills_metadata
         or reindexes_search
         or run_asset_location_index or run_comment_subscription_keys or run_bucket_read_constraints
-        or run_bucket_registration_layouts or run_workflow_logging or run_history_backfill or run_record_paths,
+        or run_bucket_registration_layouts or run_workflow_logging or run_history_backfill,
         gated_summary=_gated_summary(run_orphaned_triggers, backfills_vectors, clears_vectors,
                                      backfills_metadata, fixes_locations=run_location_keys,
                                      indexes_locations=run_asset_location_index,
@@ -4326,7 +4284,6 @@ def main(argv: Optional[List[str]] = None) -> int:
                                      stamps_layouts=run_bucket_registration_layouts,
                                      backfills_history=run_history_backfill,
                                      reindexes_search=reindexes_search,
-                                     moves_file_records=run_record_paths,
                                      updates_logging=run_workflow_logging),
         confirm_account=args.confirm_account,
         step_plan=step_plan,
@@ -4408,22 +4365,6 @@ def main(argv: Optional[List[str]] = None) -> int:
         outcomes.append((FILE_VERSION_HISTORY_STEP, result.outcome))
         if result.rc != 0:
             exit_code = result.rc
-
-    # The records are keyed by each file's listed path, which the location steps settle; a real run whose location
-    # step did not finish holds it, so no record is moved to a path that is about to change.
-    if run_record_paths and not dry_run and (location_keys_unfinished or file_to_folder_failed):
-        logger.info("")
-        logger.error(f"{FILE_RECORD_PATHS_STEP} skipped: a location step did not finish in this run. Re-run it "
-                     f"until it exits 0, then run --steps {FILE_RECORD_PATHS_STEP}.")
-        outcomes.append((FILE_RECORD_PATHS_STEP, FILE_RECORD_PATHS_SKIPPED_AFTER_LOCATIONS))
-        exit_code = exit_code or 1
-    elif run_record_paths:
-        logger.info("")
-        logger.info("##### STEP: File record paths #####")
-        rc = run_file_record_paths_step(config, args, base_param_prefix, profile, region, dry_run)
-        _record(FILE_RECORD_PATHS_STEP, rc)
-        if rc != 0:
-            exit_code = rc
 
     # Right after the location steps and before every step that enumerates files: until the completion marker
     # exists, the file enumeration behind the search, vector and metadata re-index steps reads the v2.6 layout (the

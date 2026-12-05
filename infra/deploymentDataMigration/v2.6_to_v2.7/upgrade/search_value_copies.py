@@ -55,7 +55,9 @@ def plan_search_value_copies(published_reindexer: Optional[str], override: Optio
 def build_reindexer_payload(dry_run: bool, limit: Optional[int] = None) -> Dict:
     """The reindexer's direct-invoke payload (the one ``tools/reindex_utility.py`` sends): both indexes, the
     existing documents overwritten in place (no ``clear_indexes``, so search keeps answering during the run)."""
-    payload = {'operation': 'both', 'dry_run': bool(dry_run), 'clear_indexes': False}
+    # refresh_location_index: the reindexer reads the location index's marker uncached, because the marker is written
+    # seconds before this call and a warm container may hold a cached "not ready" (#2388)
+    payload = {'operation': 'both', 'dry_run': bool(dry_run), 'clear_indexes': False, 'refresh_location_index': True}
     if limit is not None:
         payload['limit'] = int(limit)
     return payload
@@ -126,6 +128,13 @@ def run_step(lambda_client, plan: ValueCopiesPlan, dry_run: bool, limit: Optiona
     # A part the reindexer did not finish is a partial run even when no document failed: it answers 200 with a
     # `failures` list, and a scan stopped near its time limit sets `aborted` and lists `errors` on the section.
     problems = [str(f) for f in (body.get('failures') or [])]
+    if body.get('locationIndexUsed') is False:
+        if dry_run:
+            logger.warning("The reindexer counted without the asset location index (a dry run before the index "
+                           "exists): its counts leave out every asset not stored at {assetId}/.")
+        else:
+            problems.append("the file walk ran without the asset location index and skipped every file of an "
+                            "asset not stored at {assetId}/")
     for name in ('assets', 'files'):
         section = results.get(name) or {}
         if section.get('aborted'):
