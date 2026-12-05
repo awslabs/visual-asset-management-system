@@ -221,7 +221,7 @@ required-version = "==0.13.8"
 # #1667 last changed this image's recipe (merged 2026-11-20 23:40Z) and before those releases; the constraints
 # below hold every package to it.
 # nosemgrep: package_managers.uv.uv-missing-dependency-cooldown.uv-missing-dependency-cooldown -- frozen lock (#1726): every package is held to frozen-set.txt by == constraints, and locks/tools/relock.md step 5 keeps the cutoff an absolute date
-exclude-newer = "2026-11-21T00:00:00Z"
+exclude-newer = "2026-11-22T03:00:00Z"
 environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
 # Upstream lines that the image has never installed as written:
 #   xatlas: upstream pins 0.0.9; the shared pipeline pin 0.0.11 was installed over it, and texturing.py's layout
@@ -335,7 +335,7 @@ constraint-dependencies = [
     "fasteners==0.19",
     "fastjsonschema==2.22.3",
     "ffmpy==1.0.0",
-    "filelock==4.2.12",
+    "filelock==4.3.0",
     "findpydeps==0.2.8",
     "fire==0.7.1",
     "flake8==7.0.0",
