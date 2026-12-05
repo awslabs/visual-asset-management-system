@@ -228,6 +228,11 @@ describe("workstations service", () => {
                 "Workstation has no lease to renew",
             ]);
         });
+
+        it("says a renew that got no response may have been carried out", async () => {
+            (apiClient.post as jest.Mock).mockRejectedValue(new TypeError("Failed to fetch"));
+            expect(await renewWorkstation("s-1")).toEqual([false, WRITE_OUTCOME_UNKNOWN_MESSAGE]);
+        });
     });
 
     describe("deleteWorkstation", () => {

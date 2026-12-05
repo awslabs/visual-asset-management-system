@@ -1061,7 +1061,7 @@ export const evaluateAssetCompliance = async (
         return [true, response];
     } catch (error: any) {
         console.log("evaluateAssetCompliance error:", error);
-        return [false, requestFailureMessage(error, "Failed to evaluate asset compliance")];
+        return [false, writeFailureMessage(error, "Failed to evaluate asset compliance")];
     }
 };
 
@@ -1124,7 +1124,7 @@ export const evaluateDatabaseCompliance = async (
         return [true, response];
     } catch (error: any) {
         console.log("evaluateDatabaseCompliance error:", error);
-        return [false, requestFailureMessage(error, "Failed to evaluate the assets")];
+        return [false, writeFailureMessage(error, "Failed to evaluate the assets")];
     }
 };
 
@@ -1146,7 +1146,7 @@ export const sweepSchema = async (
         return [true, response];
     } catch (error: any) {
         console.log("sweepSchema error:", error);
-        return [false, requestFailureMessage(error, "Failed to sweep schema")];
+        return [false, writeFailureMessage(error, "Failed to sweep schema")];
     }
 };
 

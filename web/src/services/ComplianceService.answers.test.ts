@@ -296,11 +296,15 @@ describe("a compliance call reads the API's answer, not its message text (D188)"
         expect(await getDatabaseBindings("db1")).toEqual([false, "Not Authorized", 403]);
     });
 
-    // The writes whose repeat changes compliance state a second time. A lost reply to one of them
-    // may follow a request the API carried out, so its message says the outcome is unknown (#2293).
+    // Every write of this table. A lost reply to one of them may follow a request the API carried
+    // out, so its message says the outcome is unknown (#2293). The evaluations and the sweep are
+    // POSTs that record an evaluation, apply holds and start a sweep run.
     const WRITES_WITH_UNKNOWN_OUTCOME = [
         "createComplianceSchema",
         "updateComplianceSchema",
+        "evaluateAssetCompliance",
+        "evaluateDatabaseCompliance",
+        "sweepSchema",
         "releaseFromQuarantine",
         "grantException",
         "revokeException",

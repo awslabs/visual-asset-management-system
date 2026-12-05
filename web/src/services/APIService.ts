@@ -3589,11 +3589,16 @@ export const fetchLoginProfile = async ({ username }: any) => {
 const zipAssetPath = (databaseId: string, assetId: string) =>
     `database/${encodeURIComponent(databaseId)}/assets/${encodeURIComponent(assetId)}/download/zip`;
 
-const zipFailure = (error: any, fallback: string): [false, string, number | undefined] => {
+// `write` is for the cancel and delete: one that got no reply may have been carried out.
+const zipFailure = (
+    error: any,
+    fallback: string,
+    write = false
+): [false, string, number | undefined] => {
     console.log(error);
     return [
         false,
-        requestFailureMessage(error, fallback),
+        write ? writeFailureMessage(error, fallback) : requestFailureMessage(error, fallback),
         isRequestBlocked(error) ? undefined : error?.status,
     ];
 };
@@ -3758,7 +3763,7 @@ export const deleteZipDownload = async ({ databaseId, assetId, requestId, intent
         }
         return [true, response];
     } catch (error: any) {
-        return zipFailure(error, "Failed to remove the zip download");
+        return zipFailure(error, "Failed to remove the zip download", true);
     }
 };
 
