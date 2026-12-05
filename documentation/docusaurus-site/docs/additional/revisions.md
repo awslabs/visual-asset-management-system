@@ -785,6 +785,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **`{{outputTargetAssetRootS3Key}}` template tag** — The pipeline template tag renders the output asset's location key in its bucket at every step of a workflow, instead of an empty value. (issue #2292)
 -   **Converted COG of a source named `*.cog.tif`** — The GeoTIFF Map Viewer and the Search map's **Show raster** draw the converted COG of a source that is itself named `*.cog.tif` in a coordinate system other than EPSG:3857, instead of drawing the source with approximate placement. (issue #2323)
 -   **A write that got no reply says its outcome is unknown** — A write whose reply never arrives says the request may have been carried out and asks for a refresh before another try, instead of saying the request could not reach the service. Reads keep the earlier wording. (issue #2293)
+-   **Three.js viewer canvas after a switch to fullscreen** — The Three.js viewer's canvas fills the viewer area after a switch to wide or fullscreen and back, instead of keeping the size it had before the switch. (issue #2343)
 
 **Documentation:**
 
