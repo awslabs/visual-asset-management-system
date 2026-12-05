@@ -351,7 +351,6 @@ export default function CreateDatabase({
                     const items: BucketOption[] = bucketsData.Items;
                     setBuckets(items);
                     setBucketsLoaded(true);
-                    console.log("Loaded buckets:", items);
 
                     // Show the bucket the database already uses as selected.
                     const current = items.find(

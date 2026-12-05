@@ -15,6 +15,12 @@ import AutomationActions from "./AutomationActions";
 // One test to a file: Jest caches a module once its factory returns, and `lazy` keeps the first
 // result it resolves, so the failing chunk can be set up for a single test only.
 
+// The Execute Workflow item follows the role's execute route (#1037); these tests are about the
+// modal's chunk, so the route check answers that the role may run workflows.
+jest.mock("../../../features/orchestration/permissions/useAllowedRoutes", () => ({
+    useAllowedRoutes: () => ({ loading: false, failed: false, can: () => true }),
+}));
+
 jest.mock("../../../utils/chunkLoadRecovery", () => ({
     ...jest.requireActual("../../../utils/chunkLoadRecovery"),
     reloadPage: jest.fn(),

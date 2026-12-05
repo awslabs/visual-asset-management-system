@@ -42,6 +42,9 @@ function statementsOf(synth: SynthResult, fun: Resource): any[] {
 }
 const withAction = (stmts: any[], action: string) =>
     stmts.filter((s) => ([] as string[]).concat(s.Action).includes(action));
+/** The statements that name the asset/file metadata table (its construct id carries "AssetFileMetadataStorageTable"). */
+const metadataTableStatements = (stmts: any[]) =>
+    stmts.filter((s) => /AssetFileMetadataStorageTable/.test(JSON.stringify(s.Resource ?? "")));
 /** The ssm:GetParameter statements that name an aos/* parameter (the resourceNames grant is every Lambda's). */
 const aosParameterGrants = (stmts: any[]) =>
     withAction(stmts, "ssm:GetParameter").filter((s) =>
@@ -146,9 +149,44 @@ describe.each(ENABLED_TEMPLATES)("vector search API enabled on %s", (name) => {
         expect(aosParameterGrants(statementsOf(synth, fun))).toHaveLength(0);
         expect(fun.raw.Properties.VpcConfig).toBeUndefined();
     });
+
+    test("the metadata table's one index is queried, and only without OpenSearch (#1738)", () => {
+        const synth = synthTemplate(name, {
+            mutate: enableNoOpenSearch,
+            mutateKey: "vectorSearchOnNoOs",
+        });
+        const [fun] = fn(synth);
+        const onMetadata = metadataTableStatements(statementsOf(synth, fun));
+        // One statement reaches the metadata table: Query, on its DatabaseIdAssetIdFilePathIndex only
+        expect(onMetadata).toHaveLength(1);
+        expect(([] as string[]).concat(onMetadata[0].Action)).toEqual(["dynamodb:Query"]);
+        const resources = ([] as any[]).concat(onMetadata[0].Resource);
+        expect(resources).toHaveLength(1);
+        const text = JSON.stringify(resources[0]);
+        expect(text).toContain("/index/DatabaseIdAssetIdFilePathIndex");
+        expect(text).not.toContain("*");
+        // The index the statement names exists on a table, keyed on databaseId:assetId:filePath
+        const table = synth
+            .ofType("AWS::DynamoDB::Table")
+            .find((t) =>
+                (t.raw.Properties.GlobalSecondaryIndexes ?? []).some(
+                    (g: any) =>
+                        g.IndexName === "DatabaseIdAssetIdFilePathIndex" &&
+                        g.KeySchema[0].AttributeName === "databaseId:assetId:filePath"
+                )
+            );
+        expect(table).toBeDefined();
+        expect(text).toContain("AssetFileMetadataStorageTable");
+    });
 });
 
 describe("commercial: OpenSearch on", () => {
+    test("no Query on the metadata table's index (#1738)", () => {
+        const synth = synthTemplate("commercial", { mutate: enable, mutateKey: "vectorSearchOn" });
+        const [fun] = fn(synth);
+        expect(metadataTableStatements(statementsOf(synth, fun))).toHaveLength(0);
+    });
+
     test("the exact aos/* parameter ARNs are granted and OPENSEARCH_DISABLED is false", () => {
         const synth = synthTemplate("commercial", { mutate: enable, mutateKey: "vectorSearchOn" });
         const [fun] = fn(synth);
@@ -175,6 +213,43 @@ describe("commercial: OpenSearch on", () => {
             mutateKey: "vectorSearchOnVpc",
         });
         const [fun] = fn(synth);
+        expect(fun.raw.Properties.VpcConfig?.SubnetIds?.length).toBeGreaterThan(0);
+    });
+});
+
+describe("cdk-nag on the vector search function's metadata Query (#1738)", () => {
+    const VECTOR_SEARCH = /vectorSearchService|VectorSearch/;
+    const findings = (template: TemplateName, mutate: (c: any) => void, key: string): string[] =>
+        synthTemplate(template, { mutate, mutateKey: key, nag: true })
+            .errors.map((e) => `${e.path}: ${e.message.slice(0, 120)}`)
+            .sort();
+
+    test.each(ENABLED_TEMPLATES)(
+        "%s: no finding on the function with OpenSearch off, and none beyond the OpenSearch-on cell",
+        (template) => {
+            const off = findings(template, enableNoOpenSearch, "vectorSearchOnNoOsNag");
+            const on = findings(template, enable, "vectorSearchOnNag");
+            expect(off.filter((f) => VECTOR_SEARCH.test(f))).toEqual([]);
+            expect(on.filter((f) => VECTOR_SEARCH.test(f))).toEqual([]);
+        }
+    );
+});
+
+describe("commercial: the hardened cell (CMK, global VPC for all Lambdas), OpenSearch off (#1738)", () => {
+    test("the function can decrypt the table's key and queries the one index inside the VPC", () => {
+        const synth = synthTemplate("commercial", {
+            mutate: (c: any) => {
+                enableNoOpenSearch(c);
+                c.app.useKmsCmkEncryption.enabled = true;
+                c.app.useGlobalVpc.enabled = true;
+                c.app.useGlobalVpc.useForAllLambdas = true;
+            },
+            mutateKey: "vectorSearchNoOsHardened",
+        });
+        const [fun] = fn(synth);
+        const stmts = statementsOf(synth, fun);
+        expect(withAction(stmts, "kms:Decrypt").length).toBeGreaterThan(0);
+        expect(metadataTableStatements(stmts)).toHaveLength(1);
         expect(fun.raw.Properties.VpcConfig?.SubnetIds?.length).toBeGreaterThan(0);
     });
 });
