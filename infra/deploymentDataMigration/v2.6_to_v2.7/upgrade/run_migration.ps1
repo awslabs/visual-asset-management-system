@@ -1,8 +1,8 @@
 # PowerShell script to run the VAMS v2.6 to v2.7 migration (asset location folder keys, asset location file
 # to folder, orphaned trigger cleanup, vector index backfill, system-pipeline retirement report, asset
 # location index backfill)
-# Usage: .\run_migration.ps1 [-ConfigFile <path>] [-Execute] [-Resume] [-ClearVectors] [-Async]
-#                            [-GenerateMetadataForExistingFiles]
+# Usage: .\run_migration.ps1 [-ConfigFile <path>] [-Execute] [-Resume] [-ClearVectors] [-ReanalyzeAll] [-Async]
+#                            [-GenerateMetadataForExistingFiles] [-ReportOrphanFolders]
 #                            [-Steps <step>] [-Limit <n>] [-Profile <name>] [-Region <name>]
 #                            [-LogLevel <level>] [-ConfirmAccount <id>]
 #
@@ -18,9 +18,11 @@ param(
     [switch]$Execute,
     [switch]$Resume,
     [switch]$ClearVectors,
+    [switch]$ReanalyzeAll,
     [switch]$Async,
     [switch]$GenerateMetadataForExistingFiles,
-    [ValidateSet("all", "assetLocationFolderKeys", "assetLocationFileToFolder", "fileVersionHistoryBackfill", "orphanedTriggers", "searchValueCopies", "vectorBackfill", "metadataBackfill", "systemPipelineRetirement", "commentSubscriptionKeys", "assetLocationIndex", "bucketRegistrationLayouts", "bucketReadConstraints", "workflowStateMachineLogging", "bucketsAndAssetLifecycleReport")]
+    [switch]$ReportOrphanFolders,
+    [ValidateSet("all", "assetLocationFolderKeys", "assetLocationFileToFolder", "fileVersionHistoryBackfill", "fileRecordPaths", "orphanedTriggers", "searchValueCopies", "vectorBackfill", "metadataBackfill", "systemPipelineRetirement", "commentSubscriptionKeys", "assetLocationIndex", "bucketRegistrationLayouts", "bucketReadConstraints", "workflowStateMachineLogging", "bucketsAndAssetLifecycleReport")]
     [string]$Steps,
     [int]$Limit,
     [string]$Profile,
@@ -87,6 +89,8 @@ if ($Resume)       { $ExtraArgs += "--resume";        Write-Host "Mode: RESUME (
 if ($ClearVectors) { $ExtraArgs += "--clear-vectors"; Write-Host "Mode: CLEAR VECTORS (every stored vector is deleted before re-embedding)" -ForegroundColor Yellow }
 if ($Async)        { $ExtraArgs += "--async";         Write-Host "Mode: ASYNCHRONOUS (reindexer results in CloudWatch Logs)" -ForegroundColor Yellow }
 if ($GenerateMetadataForExistingFiles) { $ExtraArgs += "--generate-metadata-for-existing-files"; Write-Host "Mode: GENERATE METADATA FOR EXISTING FILES (metadataBackfill, vector search off)" -ForegroundColor Yellow }
+if ($ReanalyzeAll) { $ExtraArgs += "--reanalyze-all"; Write-Host "Mode: REANALYZE ALL (vectorBackfill analyzes every file again, Bedrock-billed)" -ForegroundColor Yellow }
+if ($ReportOrphanFolders) { $ExtraArgs += "--report-orphan-folders" }
 # Valued parameters. PSBoundParameters rather than a truthiness test, so -Limit 0 is passed through
 # instead of being dropped as if it had not been given.
 if ($PSBoundParameters.ContainsKey("Steps"))          { $ExtraArgs += @("--steps", $Steps) }

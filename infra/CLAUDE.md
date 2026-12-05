@@ -852,7 +852,7 @@ test-tree pytest never collects (no configuration, no `__init__.py`), so it deca
 repository-level contract for the scripts — the wrapper's exit-status propagation, the README's IAM policy,
 and the step names the upgrade guide documents — is pinned by `test/platform/migrationTooling.test.ts`,
 which is where a new cross-cutting migration guarantee belongs. A step's own read-only report logic can run against a fake table through a standard-library harness under `test/platform/fixtures/` (`bucketReadConstraintsHarness.py`, `retirementConstraintReportHarness.py`), driven by a jest test beside `migrationTooling.test.ts`; the `systemPipelineRetirement` report also lists role and user constraints whose criteria name a retired pipeline id (`find_constraints_naming_retired_pipelines`; report only, nothing is repointed). `test/platform/migrationNoCommittedTests.test.ts`
-fails the build when a test file appears under the tree.
+fails the build when a test file appears under the tree. Tests of a step's behaviour live in the backend test tree, which pytest collects: `backend/tests/common/test_migration_data_harness.py` runs the script's `main()` against a `moto` copy of a 2.6.7-shaped deployment (tables as the storage stack declares them, rows as 2.6.7 wrote them), `test_migration_helper_parity.py` pins every copy of an asset-location helper in the scripts to `common.assetLocations` over a fixed and a seeded random corpus (add a new copy to its `ONE_ARGUMENT` or `TWO_ARGUMENTS` table), and `test_migration_wrapper_flags.py` pins the wrappers' flags and `-Steps` list to the script's parser.
 
 ---
 

@@ -119,7 +119,22 @@ def run_step(lambda_client, plan: ValueCopiesPlan, dry_run: bool, limit: Optiona
         return {'rc': 1, 'outcome': f"failed: reindexer answered {inner}"}
     summary = _summarize(body)
     logger.info(f"Reindex finished in {time.time() - started:.1f} s: {summary}")
-    failed = sum(((body.get('results') or {}).get(n) or {}).get('failed_count', 0) for n in ('assets', 'files'))
+    results = body.get('results') or {}
+    failed = sum((results.get(n) or {}).get('failed_count', 0) for n in ('assets', 'files'))
     if failed:
         return {'rc': 1, 'outcome': f"failed: {failed} document(s) could not be re-sent ({summary})"}
+    # A part the reindexer did not finish is a partial run even when no document failed: it answers 200 with a
+    # `failures` list, and a scan stopped near its time limit sets `aborted` and lists `errors` on the section.
+    problems = [str(f) for f in (body.get('failures') or [])]
+    for name in ('assets', 'files'):
+        section = results.get(name) or {}
+        if section.get('aborted'):
+            problems.append(f"{name} re-index aborted before every document was read")
+        problems.extend(f"{name}: {json.dumps(e, default=str) if isinstance(e, (dict, list)) else e}"
+                        for e in (section.get('errors') or []))
+    if problems:
+        for problem in problems:
+            logger.error(f"Reindexer reported: {problem}")
+        logger.error("Re-run the step: a repeat writes the same documents again and covers what was left.")
+        return {'rc': 1, 'outcome': f"failed: the reindexer did not finish ({len(problems)} problem(s); {summary})"}
     return {'rc': 0, 'outcome': ("completed (dry run: nothing re-sent): " if dry_run else "completed: ") + summary}

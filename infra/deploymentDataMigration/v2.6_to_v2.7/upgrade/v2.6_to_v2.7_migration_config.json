@@ -4,7 +4,7 @@
     "_comment_prefix": "Required: SSM resource-name base prefix from the CDK core stack output 'ResourceNamesSSMParamPrefixOutput' (format: /{configName}-{baseStackName}-{region}/resourceNames). Every table and function name below is resolved from it; the explicit overrides are only needed when the prefix is not filled in.",
     "resource_names_ssm_param_prefix": "<RESOURCE_NAMES_SSM_PARAM_PREFIX>",
 
-    "_comment_location_tables": "Both location steps, assetLocationFolderKeys and assetLocationIndex, read these two tables. Each is resolved from the prefix; set it only to override that name.",
+    "_comment_location_tables": "The location steps, assetLocationFolderKeys and assetLocationIndex, read these two tables. Each is resolved from the prefix; set it only to override that name.",
     "asset_storage_table_name": null,
     "s3_asset_buckets_storage_table_name": null,
 
@@ -33,6 +33,11 @@
     "_comment_file_version_history": "Gives every existing version of an asset file, and every delete marker, a file version history row, so it shows a change source. For every asset row (archived rows included) it lists the versions and delete markers the asset's location holds (ListObjectVersions; keys of another asset whose location is deeper, folder markers and VAMS system folders left out) and reads the asset's rows (Query on the history table's DatabaseIdAssetIdIndex). For each version or marker with no row it writes one, with a PutItem conditional on no row being there: a version's from its own metadata after one HeadObject of that version (direct when it has no vams-changesource, versions VAMS wrote before v2.6.0 included); a marker's as fileMove or fileRename with the moving user when a moved copy in the same asset names the version right before the marker as its source (one ListObjectVersions of that file), else as direct. It reads the asset and bucket registration tables named above and writes asset_file_version_history_storage_table_name only; no Amazon S3 object is changed, a row is never replaced and a repeat writes nothing. A real run is skipped when a location step did not finish in the same run. Report: fileVersionHistoryBackfill-<dry-run|execute>-report-<UTC time>.jsonl, one line per asset, in file_version_history_output_dir (default: asset_location_output_dir, else the working directory); the scan position is saved there after every asset and --resume continues after the last asset saved, so each asset is reported once; a run that stops at --limit before the end says so. WRITES ROWS, so the account-id confirmation applies.",
     "file_version_history_output_dir": null,
 
+    "_comment_file_record_paths_step": "===== STEP: fileRecordPaths (runs right after fileVersionHistoryBackfill) =====",
+    "_comment_file_record_paths": "Moves the file metadata and file attribute records the v2.6.7 web wrote under a file's full S3 key (/{full key}) to the file's listed path, the path every v2.7 route reads. A record moves only when the file exists in the bucket and the record is not the listed path of another file; a record already at the target path is reported and both stay. Scans every asset row and reads Amazon S3 only for the candidate records. The report (JSON Lines, one line per record) goes to file_record_paths_output_dir (default: asset_location_output_dir, else the working directory).",
+    "file_record_paths_output_dir": null,
+    "file_record_paths_pace_seconds": 0.05,
+
     "_comment_triggers_step": "===== STEP: orphanedTriggers =====",
     "_comment_triggers": "Deletes WorkflowTriggersStorageTable rows whose workflow is archived, missing, or one of the two retired built-ins (genai-metadata-3d-labeling-obj-glb-fbx-ply-stl-usd, metadata-extraction-cad-mesh under GLOBAL). Idempotent. DELETES ROWS, so the account-id confirmation applies.",
     "workflow_triggers_storage_table_name": null,
@@ -59,7 +64,9 @@
     "buckets_asset_lifecycle_report_max_keys": 100000,
     "pipeline_storage_table_name_v2": null,
 
-    "_comment_search_value_copies_step": "===== STEP: searchValueCopies (runs before the backfills) =====",
+    "app_feature_enabled_storage_table_name": null,
+
+    "_comment_search_value_copies_step": "===== STEP: searchValueCopies (runs after assetLocationIndex, before the backfills) =====",
     "_comment_search_value_copies": "Re-sends every asset and file document to the OpenSearch indexes through the deployed OpenSearch reindexer (SSM key lambdaFunctions/crOsReindexer), so each document carries the lower-cased metadata and attribute value copies (txt_md_values, txt_ab_values) that keyword search matches ignoring letter case (#1302). The fields themselves are added to the existing indexes by the v2.7 deploy. Documents are overwritten in place (no clear), so search keeps answering. Skipped with exit 0 when OpenSearch is not enabled (no reindexer is published). A dry run asks the reindexer to count. It is idempotent. For an index too large for the Lambda's 15 minutes, use --async, or tools/reindex_utility.py --mode direct. os_reindexer_function_name overrides the published name.",
     "os_reindexer_function_name": null,
 
@@ -88,7 +95,7 @@
     "comment_subscription_writes_per_second": 25,
     "comment_subscription_resolution_file": null,
 
-    "_comment_index_step": "===== STEP: assetLocationIndex (required once after the v2.7 deploy) =====",
+    "_comment_index_step": "===== STEP: assetLocationIndex (required once after the v2.7 deploy; runs right after fileRecordPaths and before searchValueCopies, vectorBackfill and metadataBackfill) =====",
     "_comment_index": "Writes locationBucket and locationKey on every asset row whose attributes are missing or differ from the row's location (one conditional UpdateItem per row, paced to asset_location_writes_per_second), verifies every row with strongly consistent scans, writes a report of the rows it could not index to asset_location_report_file, and writes the completion marker (SSM String parameter <prefix>/dataMigrations/assetLocationIndex) last. An interrupted run resumes from asset_location_checkpoint_file; a second run writes no row. A run stopped by limit never writes the marker. Makes no S3 call. It reads the asset and bucket registration tables named at the top of this file. Writes every asset row, so the account-id confirmation applies.",
     "asset_location_writes_per_second": 25,
     "asset_location_checkpoint_file": "asset_location_index_checkpoint.json",
@@ -156,6 +163,10 @@
         "  version, else 'direct'. No Amazon S3 object changes. Runs after the location steps; a real run is",
         "  skipped when one of them did not finish. Report and checkpoint go to file_version_history_output_dir;",
         "  --resume continues a stopped run.",
+        "fileRecordPaths: moves the file metadata and attribute records the v2.6.7 web wrote under a file's full",
+        "  S3 key to the file's listed path (a record at the target path is reported and left). Runs after",
+        "  fileVersionHistoryBackfill; a real run is skipped when a location step did not finish. Report goes to",
+        "  file_record_paths_output_dir.",
         "orphanedTriggers: enumerates every fileUpload trigger row through TriggersByBaseTypeGSI, joins it to",
         "  WorkflowStorageTableV2, and deletes rows whose workflow is archived or missing - including the two",
         "  retired built-ins' triggers, which otherwise keep firing into '400 Workflow is archived'.",
@@ -188,7 +199,9 @@
         "  a repeat copies only what earlier runs left and never undoes a user's change; never writes a v2.6 row.",
         "assetLocationIndex: writes locationBucket and locationKey on every asset row, verifies them, writes a report",
         "  of the rows it could not index, then writes the completion marker the backend reads before any decision",
-        "  uses the location index. Required once after the v2.7 deploy; resumable and safe to repeat.",
+        "  uses the location index. Required once after the v2.7 deploy; resumable and safe to repeat. Under",
+        "  --steps all it runs before searchValueCopies, vectorBackfill and metadataBackfill, and a real run of",
+        "  those three is refused until the marker exists.",
         "",
         "=== SAFETY ===",
         "- Every run is a dry run unless --execute is given AND dry_run above is false. Dry run: orphanedTriggers",

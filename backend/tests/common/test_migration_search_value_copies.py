@@ -94,6 +94,21 @@ class TestRun:
         result = SVC.run_step(client, SVC.ValueCopiesPlan("run", "fn"), False, None, False, LOG)
         assert result["rc"] == 1 and "1 document" in result["outcome"]
 
+    def test_a_reindexer_that_lists_failures_fails_the_step(self):
+        """#2389: a 200 answer with a `failures` list is a partial run, not a completed one."""
+        body = {"failures": ["1 error(s) during files reindex"],
+                "results": {"assets": {"total_count": 3, "success_count": 3, "failed_count": 0},
+                            "files": {"total_count": 5, "success_count": 5, "failed_count": 0}}}
+        result = SVC.run_step(_lambda(body), SVC.ValueCopiesPlan("run", "fn"), False, None, False, LOG)
+        assert result["rc"] == 1 and "did not finish" in result["outcome"]
+
+    def test_a_scan_that_aborted_fails_the_step(self):
+        body = {"results": {"assets": {"total_count": 3, "success_count": 3, "failed_count": 0},
+                            "files": {"total_count": 500, "success_count": 500, "failed_count": 0, "aborted": True,
+                                      "errors": [{"bucket": "b", "error": "Aborted mid-scan"}]}}}
+        result = SVC.run_step(_lambda(body), SVC.ValueCopiesPlan("run", "fn"), False, None, False, LOG)
+        assert result["rc"] == 1 and "did not finish" in result["outcome"]
+
     def test_a_function_error_fails_the_step(self):
         client = _lambda(function_error="Unhandled")
         assert SVC.run_step(client, SVC.ValueCopiesPlan("run", "fn"), False, None, False, LOG)["rc"] == 1
