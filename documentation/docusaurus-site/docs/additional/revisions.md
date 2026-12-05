@@ -785,6 +785,8 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **`{{outputTargetAssetRootS3Key}}` template tag** — The pipeline template tag renders the output asset's location key in its bucket at every step of a workflow, instead of an empty value. (issue #2292)
 -   **Converted COG of a source named `*.cog.tif`** — The GeoTIFF Map Viewer and the Search map's **Show raster** draw the converted COG of a source that is itself named `*.cog.tif` in a coordinate system other than EPSG:3857, instead of drawing the source with approximate placement. (issue #2323)
 -   **A write that got no reply says its outcome is unknown** — A write whose reply never arrives says the request may have been carried out and asks for a refresh before another try, instead of saying the request could not reach the service. Reads keep the earlier wording. (issue #2293)
+-   **An asset export leaves out nested assets' files** — Files of an asset whose location lies inside the exported asset's location are not listed or signed as the exported asset's. ([#2352](https://github.com/awslabs/visual-asset-management-system/issues/2352))
+-   **One database cannot hold the same key in two buckets** — Creating an asset with `bucketExistingKey` is refused when another asset of the same database holds the same key in a different bucket, so their preview and viewer data no longer share keys. ([#2355](https://github.com/awslabs/visual-asset-management-system/issues/2355))
 
 **Documentation:**
 
