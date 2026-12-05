@@ -51,7 +51,7 @@ TOO_MANY_TERMS_MESSAGE = (
 MAX_QUERY_CLAUSES = 1000
 
 TOO_MANY_CLAUSES_MESSAGE = (
-    "The search is too large for the search engine: {fields} together hold too many words, phrases, tags "
+    "The search is too large for the search engine: {fields} {verb} too many words, phrases, tags "
     "or filters. Use fewer of them, or search in separate requests."
 )
 
@@ -60,6 +60,30 @@ _LEAF_QUERY_TYPES = {
     "term", "terms", "wildcard", "regexp", "prefix", "exists", "match", "match_phrase", "range", "ids",
     "match_all", "match_none", "geo_bounding_box", "geo_shape", "geo_distance", "fuzzy",
 }
+
+
+def count_query_string_terms(text: str) -> int:
+    """Terms of a query_string text, as the engine reads them: the text is split at whitespace that is not
+    escaped with a backslash and not inside a double-quoted phrase, so ``*p0\\ x0*`` and ``"p0 x0"`` are one term
+    each."""
+    terms = 0
+    in_term = False
+    in_quotes = False
+    escaped = False
+    for char in text:
+        if not escaped and not in_quotes and char.isspace():
+            in_term = False
+            continue
+        if not in_term:
+            terms += 1
+            in_term = True
+        if escaped:
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif char == '"':
+            in_quotes = not in_quotes
+    return terms
 
 
 def count_query_clauses(node: Any) -> int:
@@ -73,7 +97,7 @@ def count_query_clauses(node: Any) -> int:
     for key, value in node.items():
         if key == "query_string" and isinstance(value, dict):
             fields = value.get("fields") or [None]
-            terms = max(1, len(parse_search_terms(str(value.get("query", "")))))
+            terms = max(1, count_query_string_terms(str(value.get("query", ""))))
             total += len(fields) * terms
         elif key in _LEAF_QUERY_TYPES:
             total += 1
@@ -94,7 +118,8 @@ def validate_query_clauses(queries: Iterable[Dict[str, Any]], sent_fields: str =
     """Raise ValueError when any finished index query is over ``MAX_QUERY_CLAUSES``."""
     for query in queries:
         if count_query_clauses((query or {}).get("query")) > MAX_QUERY_CLAUSES:
-            raise ValueError(TOO_MANY_CLAUSES_MESSAGE.format(fields=sent_fields))
+            verb = "together hold" if sent_fields.count("`") > 2 else "holds"
+            raise ValueError(TOO_MANY_CLAUSES_MESSAGE.format(fields=sent_fields, verb=verb))
 
 
 KEYWORD_CASE_WILDCARD = "wildcard"

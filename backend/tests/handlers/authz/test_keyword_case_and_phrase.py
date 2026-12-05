@@ -399,3 +399,37 @@ class TestRequestClauseBudget:
         message = self._refused(search_module, self._simple, tags=[f"t{i}" for i in range(2000)][:500],
                                 metadataValue=self._words(40, "v"), query=self._words(40))
         assert "`query`, `metadataValue` and `tags`" in message
+
+    def _phrases(self, count):
+        return " ".join(f'"p{i} x{i}"' for i in range(count))
+
+    def test_40_two_word_quoted_phrases_are_accepted(self, search_module):
+        # A phrase is one term to the engine: its escaped space does not split it (#2362 D2)
+        queries = self._simple(search_module, query=self._phrases(40))
+        assert self._largest(queries) <= 1000
+        self._full(search_module, query=self._phrases(40))
+
+    def test_phrases_and_words_count_alike_at_the_boundary(self, search_module):
+        words = self._largest(self._simple(search_module, query=self._words(40)))
+        phrases = self._largest(self._simple(search_module, query=self._phrases(40)))
+        assert abs(words - phrases) <= 10
+        self._simple(search_module, query=self._phrases(38) + " " + self._words(2, "z"))
+
+
+@pytest.mark.unit
+class TestQueryStringTermCount:
+    def test_escaped_whitespace_and_quoted_phrases_are_one_term(self):
+        from common.searchTerms import count_query_string_terms
+        assert count_query_string_terms(r"*p0\ x0* *p1\ x1*") == 2
+        assert count_query_string_terms('"p0 x0" "p1 x1" w') == 3
+        assert count_query_string_terms("a  b\tc") == 3
+        assert count_query_string_terms("") == 0
+
+    def test_a_single_field_message_reads_in_the_singular(self):
+        from common.searchTerms import MAX_QUERY_CLAUSES, validate_query_clauses
+        big = {"query": {"bool": {"must": [{"term": {"f": str(i)}} for i in range(MAX_QUERY_CLAUSES + 1)]}}}
+        with pytest.raises(ValueError, match="`query` holds too many"):
+            validate_query_clauses([big], "`query`")
+        with pytest.raises(ValueError, match="`query` and `tags` together hold too many"):
+            validate_query_clauses([big], "`query` and `tags`")
+
