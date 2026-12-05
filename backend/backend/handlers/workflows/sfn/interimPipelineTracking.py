@@ -339,7 +339,9 @@ def prepare_next_pipeline(body, current_output_files=None):
             location_type=body.get('outputLocationType', 'asset'),
             asset_id=body.get('outputAssetId', ''),
             database_id=body.get('outputDatabaseId', ''),
-            file_base_execution_path_extension=body.get('outputFileBaseExecutionPathExtension', '/')),
+            file_base_execution_path_extension=body.get('outputFileBaseExecutionPathExtension', '/'),
+            # Absent on a definition generated before ASL schema version 7, which does not thread it.
+            asset_root_s3_key=body.get('outputAssetRootS3Key', '')),
         "auxBucket": aux_bucket,
         "auxTempPrefix": next_aux_temp_prefix,
         # The next pipeline's own viewer subfolder (its systemConfig.auxPreviewPipelineSuffix,

@@ -187,13 +187,19 @@ class RemoteGate:
             )
             return
         delivered = False
+        # What the client sends after the body (in practice only its disconnect) is read by the watcher
+        # below and forwarded here, so the SDK app and the watcher do not both wait on `receive`.
+        forwarded_send, forwarded_receive = anyio.create_memory_object_stream(8)
 
         async def replay_receive() -> Dict[str, Any]:
             nonlocal delivered
             if not delivered:
                 delivered = True
                 return {"type": "http.request", "body": body, "more_body": False}
-            return await receive()
+            try:
+                return await forwarded_receive.receive()
+            except anyio.EndOfStream:
+                return {"type": "http.disconnect"}
 
         status = {"code": 500}
 
@@ -206,7 +212,24 @@ class RemoteGate:
             if scope.get("path") in self.mcp_paths and scope.get("path") != self.served_path:
                 scope = {**scope, "path": self.served_path, "raw_path": self.served_path.encode("ascii")}
             with request_context.acting_for(identity):
-                await self.inner(scope, replay_receive, tracking_send)
+                async with anyio.create_task_group() as group:
+
+                    async def watch_for_disconnect() -> None:
+                        # A client that goes away cancels its request, so a call still waiting for a
+                        # worker gives its slot back at once. A call already running in its thread
+                        # finishes there and releases its slot itself: a thread cannot be stopped.
+                        while True:
+                            message = await receive()
+                            if message.get("type") == "http.disconnect":
+                                group.cancel_scope.cancel()
+                                return
+                            await forwarded_send.send(message)
+
+                    group.start_soon(watch_for_disconnect)
+                    try:
+                        await self.inner(scope, replay_receive, tracking_send)
+                    finally:
+                        group.cancel_scope.cancel()
         finally:
             logger.info(
                 "[vams-mcp] request user=%s client=%s method=%s status=%s ms=%d",

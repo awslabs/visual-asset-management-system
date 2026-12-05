@@ -9,7 +9,12 @@ import VirtualList from "../components/VirtualList";
 import { BusyButton } from "../components/BusyControls";
 import { collectReviewBlockers } from "./reviewBlockers";
 import type { WorkflowBlockedReason } from "./reviewBlockers";
-import { describeInputFiles, pluralize, summarizeInputFiles } from "./selectedInputFiles";
+import {
+    describeInputFiles,
+    describeKey,
+    pluralize,
+    summarizeInputFiles,
+} from "./selectedInputFiles";
 import type { Workflow, Pipeline, ExecuteInputFile, MetadataSourceAsset } from "../types";
 import type { PipelineStageData } from "./ExecuteWizard";
 
@@ -67,7 +72,7 @@ const REVIEW_ROW_HEIGHT = 28;
 /** One input entry as the review states it: database / asset / key, and the pinned version. */
 const InputLine: React.FC<{ file: ExecuteInputFile }> = ({ file }) => (
     <>
-        {file.databaseId} / {file.assetId} / {file.relativeFileKey}
+        {file.databaseId} / {file.assetId} / {describeKey(file.relativeFileKey)}
         {file.versionId && ` (v${file.versionId})`}
     </>
 );

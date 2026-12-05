@@ -62,6 +62,9 @@ def _real_permission_constants():
 @pytest.fixture
 def role_enforcer():
     previous = (authz_module.casbin_user_policy_map, authz_module.casbin_user_enforcer_map)
+    # Start from empty caches: an enforcer another test left for the same user would answer for this
+    # test's role set (#1514).
+    authz_module.casbin_user_policy_map, authz_module.casbin_user_enforcer_map = {}, {}
     with patch.object(authz_module, "log_authorization", MagicMock()):
         yield lambda set_name: _enforcer(*_role_set(set_name))
     authz_module.casbin_user_policy_map, authz_module.casbin_user_enforcer_map = previous

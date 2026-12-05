@@ -51,6 +51,9 @@ os.environ.setdefault("AWS_LAMBDA_FUNCTION_NAME", "vectorReindexer-test")
 _REAL_MODULES = {
     "common.indexing.documentIds": os.path.join(_BACKEND, "common", "indexing", "documentIds.py"),
     "common.indexing.fileEnumeration": os.path.join(_BACKEND, "common", "indexing", "fileEnumeration.py"),
+    "common.indexing.geoLocation": os.path.join(_BACKEND, "common", "indexing", "geoLocation.py"),
+    "common.indexing.metadataRecords": os.path.join(_BACKEND, "common", "indexing", "metadataRecords.py"),
+    "common.dynamoDbMetadataKeys": os.path.join(_BACKEND, "common", "dynamoDbMetadataKeys.py"),
     "common.vectorsearch.embeddings": os.path.join(_BACKEND, "common", "vectorsearch", "embeddings.py"),
     "common.vectorsearch.vectorStore": os.path.join(_BACKEND, "common", "vectorsearch", "vectorStore.py"),
 }

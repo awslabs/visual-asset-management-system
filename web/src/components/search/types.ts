@@ -228,7 +228,8 @@ export interface NlpSearchSummary {
 /**
  * One advisory attached to an otherwise successful natural-language response. `code` is one of a
  * fixed set (`truncated:window`, `truncated:targets`, `databases:none_accessible`,
- * `opensearch:fields_ignored`, `opensearch:enrichment_failed`, `segments:window_full` — a segment
+ * `opensearch:fields_ignored`, `opensearch:enrichment_failed`, `location:unavailable` (no OpenSearch: a hit's
+ * location could not be read from the metadata table), `segments:window_full` — a segment
  * search window filled while the answer is not already truncated); `message` is written for API and
  * CLI callers. The search page states the two window-full codes under the results and shows every
  * other code in its Search notice above the results, in its own text for each code

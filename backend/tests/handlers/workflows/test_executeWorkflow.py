@@ -1809,6 +1809,21 @@ class TestRenderOutputPathExtension:
         manifest = json.loads(manifest_puts[0].kwargs["Body"].decode("utf-8"))
         assert manifest["outputTarget"]["fileBaseExecutionPathExtension"] == "/out/f/"
 
+    def test_output_asset_root_key_reaches_the_manifest_and_the_sfn_input(self):
+        # #2292: nothing set outputTarget.assetRootS3Key, so {{outputTargetAssetRootS3Key}} rendered
+        # "". Step 1's manifest names the output asset's location, in the form its input entries
+        # carry theirs, and the Step Functions input carries it for the later steps' manifests.
+        body = {"inputFiles": [{"databaseId": "db1", "assetId": "a1", "relativeFileKey": "/f.glb"}]}
+        resp, m_s3, m_sfn = self._launch(body)
+        assert resp["statusCode"] == 200, resp["body"]
+        sent = json.loads(m_sfn.start_execution.call_args.kwargs["input"])
+        assert sent["outputAssetRootS3Key"] == "a1/"
+        manifest_puts = [c for c in m_s3.put_object.call_args_list
+                         if c.kwargs.get("Key", "").endswith("pipeline1/manifest.json")]
+        manifest = json.loads(manifest_puts[0].kwargs["Body"].decode("utf-8"))
+        assert manifest["outputTarget"]["assetRootS3Key"] == "a1/"
+        assert manifest["outputTarget"]["assetRootS3Key"] == manifest["inputFiles"][0]["assetRootS3Key"]
+
     def test_extension_without_placeholders_keeps_its_authored_trailing_slash(self):
         """The trailing slash decides folder-vs-glue placement, so it is carried through verbatim
         rather than forced on."""
