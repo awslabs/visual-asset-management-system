@@ -109,8 +109,12 @@ class PreprocessError(RuntimeError):
     """An input image that cannot be used for reconstruction."""
 
 
-def validate_image(image_path: str) -> dict:
+def validate_image(image_path: str, asset_path: str = "") -> dict:
     """Verify the file is a decodable PNG/JPEG of usable resolution.
+
+    ``asset_path`` is the file's path in its asset (``/inputs/photo.png``), and is what a refusal names:
+    ``image_path`` is a download under the container's input directory, which means nothing to the person
+    reading the failed run. Without one the refusal names the file alone, never the local path.
 
     The file is opened with the PNG and JPEG decoders only (``INPUT_IMAGE_FORMATS``), so a file of another
     format is refused here whatever its name, before any other decoder reads it. Pillow's ``verify()``
@@ -119,20 +123,22 @@ def validate_image(image_path: str) -> dict:
     """
     from PIL import Image, UnidentifiedImageError
 
+    shown = str(asset_path or "") or os.path.basename(image_path)
+
     if not os.path.isfile(image_path):
-        raise PreprocessError(f"Input image not found: {image_path}")
+        raise PreprocessError(f"Input image not found: {shown}")
     if os.path.getsize(image_path) == 0:
-        raise PreprocessError(f"Input image is empty: {image_path}")
+        raise PreprocessError(f"Input image is empty: {shown}")
 
     try:
         with Image.open(image_path, formats=INPUT_IMAGE_FORMATS) as probe:
             probe.verify()
     except UnidentifiedImageError as e:
         raise PreprocessError(
-            f"Input file is not a PNG or JPEG image: {image_path}. Input images are decoded as PNG or "
+            f"Input file is not a PNG or JPEG image: {shown}. Input images are decoded as PNG or "
             f"JPEG only, whatever the file is named.") from e
     except Exception as e:
-        raise PreprocessError(f"Input file is not a readable image: {image_path} ({e})") from e
+        raise PreprocessError(f"Input file is not a readable image: {shown} ({e})") from e
 
     # verify() leaves the handle unusable, so reopen to read the header fields
     with Image.open(image_path, formats=INPUT_IMAGE_FORMATS) as img:
@@ -142,7 +148,7 @@ def validate_image(image_path: str) -> dict:
 
     if image_format not in ALLOWED_PILLOW_FORMATS:
         raise PreprocessError(
-            f"Unsupported image format '{image_format}' for {image_path}; "
+            f"Unsupported image format '{image_format}' for {shown}; "
             f"expected one of {', '.join(ALLOWED_PILLOW_FORMATS)}")
 
     shortest = min(info["width"], info["height"])
@@ -431,12 +437,14 @@ def remove_background(image_path: str, work_dir: str, backend: str, params: dict
     return output_path
 
 
-def prepare_input_image(image_path: str, work_dir: str, backend: str, params: dict = None) -> tuple:
+def prepare_input_image(image_path: str, work_dir: str, backend: str, params: dict = None,
+                        asset_path: str = "") -> tuple:
     """Validate then background-remove. Returns ``(prepared_path, image_info)``.
 
     ``params`` carries the run's settings for a backend that takes options of its own -- SAM reads its
-    prompt from there. Optional, so a caller with nothing to pass need not invent a dict.
+    prompt from there. Optional, so a caller with nothing to pass need not invent a dict. ``asset_path`` is
+    the file's path in its asset, which a failed input check names in place of the local download.
     """
-    info = validate_image(image_path)
+    info = validate_image(image_path, asset_path)
     prepared = remove_background(image_path, work_dir, backend, params)
     return prepared, info

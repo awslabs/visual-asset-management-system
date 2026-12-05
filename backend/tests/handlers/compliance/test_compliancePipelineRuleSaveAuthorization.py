@@ -14,6 +14,7 @@ of their scopes), the Compliance Admin template as it was before those rights (r
 the new constraints allow and do not allow.
 """
 
+import copy
 import json
 from unittest.mock import MagicMock, patch
 
@@ -47,14 +48,16 @@ def _real_permission_constants():
 
 
 def _rule(workflow_db=DB, workflow_id="wf1", pipeline_db=DB, pipeline_id="pipe-1", **extra):
-    return dict(RULES_SCHEMA_BODY["rules"]["residual-bound"],
+    return dict(copy.deepcopy(RULES_SCHEMA_BODY["rules"]["residual-bound"]),
                 pipelineRef={"databaseId": workflow_db, "workflowId": workflow_id,
                              "pipelineDatabaseId": pipeline_db, "pipelineId": pipeline_id},
                 **extra)
 
 
 def _body(**rules):
-    kept = {name: rule for name, rule in RULES_SCHEMA_BODY["rules"].items()
+    # Deep copies: the save handler normalizes the body it is given, and the harness's rule dicts are shared
+    # with every other compliance test (SYNC_RULES_SCHEMA_BODY holds the same objects) (#1514).
+    kept = {name: copy.deepcopy(rule) for name, rule in RULES_SCHEMA_BODY["rules"].items()
             if rule["ruleType"] != "pipeline"}
     kept.update(rules)
     return {"schemaFormat": "vams-rules-v1", "rules": kept}

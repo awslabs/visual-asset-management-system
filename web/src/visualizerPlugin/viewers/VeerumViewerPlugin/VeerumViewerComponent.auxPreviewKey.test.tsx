@@ -63,7 +63,11 @@ describe("VeerumViewerComponent auxiliary preview key", () => {
             (call: any[]) => String(call[0]).split("/auxiliaryPreviewAssets/stream/")[1]
         );
 
-    const renderViewer = (props: { assetKey?: string; multiFileKeys?: string[] }) =>
+    const renderViewer = (props: {
+        assetKey?: string;
+        multiFileKeys?: string[];
+        multiFiles?: any[];
+    }) =>
         render(
             <VeerumViewerComponent
                 assetId="asset-1"
@@ -143,5 +147,33 @@ describe("VeerumViewerComponent auxiliary preview key", () => {
         expect(streamedKeys()).toEqual([
             "asset-1/scans/pump%201.e57/preview/PotreeViewer/metadata.json",
         ]);
+    });
+
+    it("streams each file of a selection from its own asset and database (#1944)", async () => {
+        renderViewer({
+            multiFileKeys: ["a1/one.laz", "b2/two.laz"],
+            multiFiles: [
+                { assetId: "a1", databaseId: "dbA", key: "a1/one.laz" },
+                { assetId: "b2", databaseId: "dbB", key: "b2/two.laz" },
+            ],
+        });
+
+        await waitFor(() => expect(((global as any).fetch as jest.Mock).mock.calls.length).toBe(2));
+
+        const urls = ((global as any).fetch as jest.Mock).mock.calls.map((call: any[]) =>
+            String(call[0])
+        );
+        expect(urls[0]).toContain("/database/dbA/assets/a1/auxiliaryPreviewAssets/stream/");
+        expect(urls[1]).toContain("/database/dbB/assets/b2/auxiliaryPreviewAssets/stream/");
+    });
+
+    it("falls back to the top-level ids when no per-file ids are given", async () => {
+        renderViewer({ multiFileKeys: ["asset-1/a.laz"] });
+
+        await waitFor(() => expect((global as any).fetch).toHaveBeenCalled());
+
+        expect(String(((global as any).fetch as jest.Mock).mock.calls[0][0])).toContain(
+            "/database/db1/assets/asset-1/auxiliaryPreviewAssets/stream/"
+        );
     });
 });

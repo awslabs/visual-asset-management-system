@@ -243,6 +243,18 @@ code {
     width: 35px !important;
 }
 
+/* #1163: below 480px a viewer's side panel reaches the wide/fullscreen buttons (.visualizer-footer: 15px
+   bottom + 44px high). The panels end above them via PANEL_BOTTOM (visualizerPlugin/core/viewerLayers.ts). */
+.visualizer-container {
+    container-type: inline-size;
+}
+
+@container (max-width: 479px) {
+    .visualizer-container-canvases {
+        --vams-viewer-footer-reserve: 48px;
+    }
+}
+
 .visualizer-container-canvas {
     width: 100%;
     height: 100%;
@@ -392,8 +404,11 @@ code {
 .carousel input#img-3:focus-visible ~ .carousel-dots label#img-dot-3,
 .carousel input#img-4:focus-visible ~ .carousel-dots label#img-dot-4 {
     opacity: 1;
+    /* Two tones, so the ring keeps 3:1 against both the slide image and the page: a 2px ring in the
+       focus colour with a 2px halo in the surface colour just outside it. */
     outline: 2px solid var(--vams-border-selected);
-    outline-offset: 2px;
+    outline-offset: 0;
+    box-shadow: 0 0 0 4px var(--vams-bg-primary);
 }
 
 .carousel input:checked + .slide-container .nav label {

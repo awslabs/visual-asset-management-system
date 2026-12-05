@@ -532,9 +532,13 @@ def sweep_schema(event, schema_name, starting_token=None):
 
     # A database binding governs every asset of the database: an asset it does not record yet (one
     # whose creation event was not processed) is registered under it first, in each bound database
-    # the caller may evaluate, so the sweep reaches it.
+    # the caller may evaluate, so the sweep reaches it. A deleted database's row
+    # (`<databaseId>#deleted`) keeps its binding, and its history is read only: nothing is
+    # registered under it, where no evaluation would resolve the record.
     if position.phase == SWEEP_PHASE_REGISTER:
-        databases = sorted(store.databases_bound_to_schema(schema_name))
+        databases = sorted(database_id
+                           for database_id in store.databases_bound_to_schema(schema_name)
+                           if not databaseRetirement.is_deleted_scope(database_id))
         if position.database_id:
             databases = [database_id for database_id in databases
                          if database_id >= position.database_id]

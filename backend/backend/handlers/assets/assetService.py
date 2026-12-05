@@ -532,7 +532,9 @@ def delete_assetAuxiliary_files(databaseId, assetLocation, nested: NestedLocatio
         VAMSGeneralErrorResponse: the location is not valid (stored_location_model)
     """
     location_model = stored_location_model(assetLocation, AssetLocationModel)
-    if location_model is None or not location_model.Key:
+    # A key of only slashes names no asset files, like an empty one: its auxiliary prefix would be
+    # `{databaseId}/`, the auxiliary data of every asset in the database
+    if location_model is None or not normalize_location(location_model.Key):
         return
 
     # Auxiliary objects live under the database-scoped per-file layout

@@ -1936,4 +1936,53 @@ describe("ExecutionDetailPage when a later poll fails", () => {
         ).toBeInTheDocument();
         expect(screen.queryByText("Error Loading Execution")).not.toBeInTheDocument();
     });
+
+    describe("when the execution cannot be read", () => {
+        const renderWithError = (error: any) => {
+            const { useExecutionDetails } = require("../api/queries");
+            const { useAllowedRoutes } = require("../permissions/useAllowedRoutes");
+            useExecutionDetails.mockReturnValue({ data: undefined, isLoading: false, error });
+            useAllowedRoutes.mockReturnValue({ loading: false, can: jest.fn(() => true) });
+            render(
+                <QueryClientProvider client={new QueryClient()}>
+                    <MemoryRouter>
+                        <ExecutionDetailPage executionId="not-a-real-id" />
+                    </MemoryRouter>
+                </QueryClientProvider>
+            );
+        };
+        const withStatus = (message: string, status: number) =>
+            Object.assign(new Error(message), { status });
+
+        it("says a link the API refuses with 400 is not valid, without the validator pattern", () => {
+            renderWithError(withStatus("Invalid executionId: ^(?:[a-f0-9]{32})$", 400));
+            expect(
+                screen.getByText("This execution does not exist or the link is not valid.")
+            ).toBeInTheDocument();
+            expect(screen.queryByText(/\^\(\?:/)).not.toBeInTheDocument();
+            expect(screen.getByRole("link", { name: "Back to executions" })).toHaveAttribute(
+                "href",
+                "/executions"
+            );
+        });
+
+        it("says the same for a 404", () => {
+            renderWithError(withStatus("Not found", 404));
+            expect(
+                screen.getByText("This execution does not exist or the link is not valid.")
+            ).toBeInTheDocument();
+        });
+
+        it("says the role may not view it for a 403", () => {
+            renderWithError(withStatus("Not Authorized", 403));
+            expect(
+                screen.getByText("Your role does not allow viewing this execution.")
+            ).toBeInTheDocument();
+        });
+
+        it("keeps the message of any other failure", () => {
+            renderWithError(withStatus("Service unavailable", 500));
+            expect(screen.getByText("Service unavailable")).toBeInTheDocument();
+        });
+    });
 });

@@ -279,6 +279,106 @@ const hasPython = (() => {
 const files = trackedFiles();
 const describeWithGit = files ? describe : describe.skip;
 
+/** The folders whose locks are frozen to a built image's set and keep an absolute `exclude-newer` date. */
+const FROZEN_LOCK_DIRS = /^backendPipelines\/genAi\/imageTo3d\/container\/locks\/[^/]+$/;
+
+/** The scan rule a frozen lock suppresses on the line above its absolute `exclude-newer` date. */
+const COOLDOWN_SUPPRESSION = /^# nosemgrep: \S*uv-missing-dependency-cooldown\S* -- \S/;
+
+/**
+ * Why a uv project's package-age floor is not acceptable, or "" when it is. Every project sets
+ * `exclude-newer` to a window of at least 7 days. A frozen Image to 3D lock sets an absolute date instead
+ * (locks/tools/relock.md step 5), with the scan suppression directly above it.
+ */
+export function packageAgeFloorProblem(dir: string, pyproject: string): string {
+    const lines = pyproject.split(/\r?\n/);
+    const at = lines.findIndex((line) => /^exclude-newer\s*=/.test(line));
+    if (at < 0) return `${dir}: pyproject.toml sets no exclude-newer`;
+    const value = /^exclude-newer\s*=\s*"([^"]*)"\s*(#.*)?$/.exec(lines[at])?.[1];
+    if (value === undefined) return `${dir}: exclude-newer is not a quoted string`;
+    const window = /^(\d+) (day|week)s?$/.exec(value);
+    if (window) {
+        const days = Number(window[1]) * (window[2] === "week" ? 7 : 1);
+        return days >= 7 ? "" : `${dir}: exclude-newer "${value}" is shorter than 7 days`;
+    }
+    if (
+        !/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}Z)?$/.test(value) ||
+        Number.isNaN(Date.parse(value))
+    ) {
+        return `${dir}: exclude-newer "${value}" is neither a window in days or weeks nor an absolute date`;
+    }
+    if (!FROZEN_LOCK_DIRS.test(dir)) {
+        return `${dir}: exclude-newer "${value}" is an absolute date outside the Image to 3D lock folders`;
+    }
+    return COOLDOWN_SUPPRESSION.test(lines[at - 1] ?? "")
+        ? ""
+        : `${dir}: the nosemgrep line for uv-missing-dependency-cooldown is not directly above exclude-newer`;
+}
+
+describe("uv package-age floor (control)", () => {
+    const frozen = "backendPipelines/genAi/imageTo3d/container/locks/triposr";
+    const suppression =
+        "# nosemgrep: package_managers.uv.uv-missing-dependency-cooldown.uv-missing-dependency-cooldown -- frozen lock";
+    const uv = (...lines: string[]) =>
+        ["[tool.uv]", 'required-version = "==0.13.8"', ...lines].join("\n");
+
+    test("a window of 7 days or more passes", () => {
+        expect(packageAgeFloorProblem("backend", uv('exclude-newer = "7 days"'))).toBe("");
+        expect(packageAgeFloorProblem("backend", uv('exclude-newer = "14 days"  # longer'))).toBe(
+            ""
+        );
+        expect(packageAgeFloorProblem("backend", uv('exclude-newer = "1 week"'))).toBe("");
+    });
+
+    test("a project with no exclude-newer, or only a per-package override, is reported", () => {
+        expect(packageAgeFloorProblem("backend", uv())).toMatch(/sets no exclude-newer/);
+        expect(
+            packageAgeFloorProblem(
+                "backend",
+                uv('exclude-newer-package = { boto3 = "2026-11-24T00:00:00Z" }')
+            )
+        ).toMatch(/sets no exclude-newer/);
+    });
+
+    test("a window shorter than 7 days or an unreadable value is reported", () => {
+        expect(packageAgeFloorProblem("backend", uv('exclude-newer = "6 days"'))).toMatch(
+            /shorter than 7 days/
+        );
+        expect(packageAgeFloorProblem("backend", uv('exclude-newer = "0 weeks"'))).toMatch(
+            /shorter than 7 days/
+        );
+        expect(packageAgeFloorProblem("backend", uv('exclude-newer = "soon"'))).toMatch(
+            /neither a window/
+        );
+        expect(packageAgeFloorProblem("backend", uv("exclude-newer = 7"))).toMatch(
+            /not a quoted string/
+        );
+    });
+
+    test("an absolute date passes only in an Image to 3D lock folder", () => {
+        const dated = uv(suppression, 'exclude-newer = "2026-11-23T14:00:00Z"');
+        expect(packageAgeFloorProblem(frozen, dated)).toBe("");
+        expect(packageAgeFloorProblem("backend", dated)).toMatch(
+            /outside the Image to 3D lock folders/
+        );
+        expect(packageAgeFloorProblem(`${frozen}/nested`, dated)).toMatch(
+            /outside the Image to 3D lock folders/
+        );
+    });
+
+    test("a frozen lock whose suppression is not directly above exclude-newer is reported", () => {
+        expect(
+            packageAgeFloorProblem(
+                frozen,
+                uv(suppression, "# a comment", 'exclude-newer = "2026-11-23T14:00:00Z"')
+            )
+        ).toMatch(/not directly above exclude-newer/);
+        expect(
+            packageAgeFloorProblem(frozen, uv('exclude-newer = "2026-11-23T14:00:00Z"'))
+        ).toMatch(/not directly above exclude-newer/);
+    });
+});
+
 describe("Python dependency lock coverage (control)", () => {
     const sources: Record<string, string> = {
         "layers/new/pyproject.toml":
@@ -786,6 +886,14 @@ describeWithGit("Python dependency lock coverage", () => {
                 ciVersion,
             ]);
         });
+    });
+
+    test("every uv.lock project sets a package-age floor of at least 7 days", () => {
+        const problems = [...lockDirs]
+            .sort()
+            .map((dir) => packageAgeFloorProblem(dir, read(path.posix.join(dir, "pyproject.toml"))))
+            .filter((problem) => problem !== "");
+        expect(problems).toEqual([]);
     });
 });
 
