@@ -938,6 +938,11 @@ describe("workflowService state machine version grants", () => {
         expect(resourceEntries(template, "workflowService", "iam:PassRole")).not.toContain(
             "arn:aws:iam::123456789012:role/*vams*"
         );
+        // The role the handler passes (LAMBDA_ROLE_ARN) is the role the grant names: pointing the
+        // variable at another role would fail every create and update with AccessDenied.
+        expect(
+            environmentOf(template, "workflows.workflowService.lambda_handler").LAMBDA_ROLE_ARN
+        ).toEqual({ "Fn::GetAtt": [roleId, "Arn"] });
     });
 });
 
