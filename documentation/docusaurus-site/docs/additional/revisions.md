@@ -329,6 +329,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Count limits on asset request arrays** — Asset create, update and ingest requests accept at most 50 tags and an asset version request at most 10,000 files; a larger request returns 400. (issue #977)
 -   **OpenSearch parameters removed when search is off** — Turning Amazon OpenSearch off removes its endpoint and index-name parameters from Parameter Store. (issue #1485)
     -   Note: turn OpenSearch off in a deploy after the upgrade to 2.7.0; going straight from an earlier build to off leaves the parameters.
+-   **Provisioned OpenSearch log publishing** — Provisioned OpenSearch log publishing no longer uses an account-level CloudWatch Logs resource policy. ([#1287](https://github.com/awslabs/visual-asset-management-system/issues/1287))
 -   **Default role and constraint seeds are stable** — The seeds of the default roles, constraints and system users no longer carry the synth time, so cdk diff shows no change for them and a deploy no longer overwrites them unless the shipped defaults change. (issue #915)
 -   **ALB certificate ARN validation** — Configuration validation refuses an ALB certificate ARN that still holds template placeholders or is not an ACM certificate in the deployment's partition and Region. (issue #1932)
 -   **Pre-created roles need no policy writes from custom resources** — With pre-created VAMS stack roles, deploy-time custom resources no longer attach IAM policies to a role; their permissions appear in the IAM policy report. (issue #2180)
