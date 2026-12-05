@@ -71,6 +71,7 @@ This software includes third party software subject to the following copyrights:
 | fast-xml-parser                     | ^5.12.0       | MIT                     |
 | fcs                                 | ^0.1.3        | MIT                     |
 | geotiff                             | ^3.0.5        | MIT                     |
+| jest                                | ^30.5.2       | MIT                     |
 | jodit                               | 4.13.10       | MIT                     |
 | jodit-react                         | ^5.3.21       | MIT                     |
 | localforage                         | ^1.10.0       | Apache-2.0              |
