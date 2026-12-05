@@ -783,6 +783,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Select Other Version on a path that starts with the asset's location** — In the Create New Version dialog, **Select Other Version** lists the S3 versions of the selected file when its path starts with the asset's location key (such as `/A1/cloud.las` in an asset stored at `A1/`), instead of the versions of the file at the shorter path. (issue #2297)
 -   **Delete File for a role that may only permanently delete** — The file details panel offers **Delete File** and **Delete Files** to a role that may permanently delete files but not archive them, as **Delete Folder** does, and the dialog opens set to permanent deletion. (issue #2303)
 -   **`{{outputTargetAssetRootS3Key}}` template tag** — The pipeline template tag renders the output asset's location key in its bucket at every step of a workflow, instead of an empty value. (issue #2292)
+-   **Converted COG of a source named `*.cog.tif`** — The GeoTIFF Map Viewer and the Search map's **Show raster** draw the converted COG of a source that is itself named `*.cog.tif` in a coordinate system other than EPSG:3857, instead of drawing the source with approximate placement. (issue #2323)
 
 **Documentation:**
 

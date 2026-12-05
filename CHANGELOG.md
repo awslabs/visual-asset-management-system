@@ -963,6 +963,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Web** The file details panel offers **Delete File** and **Delete Files** to a role whose API route permissions allow permanently deleting files but not archiving them, as **Delete Folder** does, and the dialog opens on permanent delete only; the items were greyed out although the dialog's permanent delete would have worked. ([#2303](https://github.com/awslabs/visual-asset-management-system/issues/2303))
 -   **Backend** The pipeline template tag `{{outputTargetAssetRootS3Key}}` renders the output asset's location key in its bucket, at every step of a workflow, and an empty value for a results-only run. It rendered an empty value in every run, because nothing set the manifest field it reads. ([#2292](https://github.com/awslabs/visual-asset-management-system/issues/2292))
     -   Note: a workflow saved before this release gets the value in its later steps from its next launch, which redeploys its definition.
+-   **Web** The GeoTIFF Map Viewer and the Search map's **Show raster** draw the converted COG of a source that is itself named `*.cog.tif`, such as a UTM `ortho.cog.tif` converted to `ortho.cog.tif.cog.tif`, instead of drawing the source with approximate placement. The viewer follows the source's `cog_link_cogFile` link whatever the file is named; a converted COG opened directly is still drawn itself. ([#2323](https://github.com/awslabs/visual-asset-management-system/issues/2323))
 
 ### Chores
 
