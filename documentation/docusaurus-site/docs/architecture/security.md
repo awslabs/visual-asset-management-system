@@ -352,7 +352,7 @@ In core VAMS, two Lambda functions hold `iam:PassRole`, and each may pass exactl
 
 Neither grant uses a role-name pattern, so neither service can pass another role in the account, including the roles of another VAMS deployment there. The role each service passes is set at deployment and is not taken from the API request. The Casbin API-tier authorization still gates who may create or update a pipeline (`pipeline` object type) or a workflow (`workflow` object type).
 
-With the EDH Workstations add-on's [AMI builds](../developer/edh-workstations/overview.md#ami-recipes) on (`app.addons.useEdhWorkstations.amiBuilds.enabled`), three more functions hold `iam:PassRole`: the AMI recipe service, the AMI build registrar and the catalog registration function. Their grant names one role, the AMI build instance role the add-on creates, with an `iam:PassedToService` condition that allows passing it to Amazon EC2 only.
+An enabled add-on can hold `iam:PassRole` grants of its own. Each add-on's pages, linked from the [Add-ons Overview](../developer/addons-overview.md), describe its grants.
 
 ## Encryption
 
