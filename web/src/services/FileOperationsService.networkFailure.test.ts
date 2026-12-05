@@ -4,9 +4,9 @@
  */
 
 /**
- * A file operation whose request never reached the service rejects with a `TypeError` carrying
- * `NETWORK_FAILURE_MESSAGE`, so its callers can tell it apart and show the shared wording; a
- * refused call keeps the API's message.
+ * A file operation whose request got no reply rejects with a `TypeError` carrying
+ * `WRITE_OUTCOME_UNKNOWN_MESSAGE`, so its callers can tell it apart and say that the operation may
+ * have been carried out; a refused call keeps the API's message.
  */
 
 import {
@@ -17,7 +17,7 @@ import {
     processMultipleFileOperations,
     unarchiveFile,
 } from "./FileOperationsService";
-import { isNetworkFailure, NETWORK_FAILURE_MESSAGE } from "./networkFailure";
+import { isNetworkFailure, WRITE_OUTCOME_UNKNOWN_MESSAGE } from "./networkFailure";
 
 const mockPost = jest.fn();
 const mockDel = jest.fn();
@@ -62,13 +62,13 @@ describe.each(operations)("%s", (_name, call, request) => {
         jest.restoreAllMocks();
     });
 
-    it("rejects a request that never reached the service as a network failure", async () => {
+    it("rejects a request that got no reply as a write with an unknown outcome", async () => {
         request.mockRejectedValue(new TypeError("Failed to fetch"));
 
         const error = await rejection(call);
 
         expect(isNetworkFailure(error)).toBe(true);
-        expect(error.message).toBe(NETWORK_FAILURE_MESSAGE);
+        expect(error.message).toBe(WRITE_OUTCOME_UNKNOWN_MESSAGE);
     });
 
     it("[control] keeps the API's message for a refused call", async () => {
@@ -82,14 +82,14 @@ describe.each(operations)("%s", (_name, call, request) => {
 });
 
 describe("processMultipleFileOperations", () => {
-    it("reports a file whose move never reached the service with the shared message", async () => {
+    it("reports a file whose move got no reply as one that may have moved", async () => {
         jest.spyOn(console, "error").mockImplementation(() => undefined);
         mockPost.mockRejectedValue(new TypeError("Failed to fetch"));
 
         const results = await processMultipleFileOperations("db1", "a1", ["/a.glb"], "/d/", "move");
 
         expect(results).toEqual([
-            { filePath: "/a.glb", success: false, error: NETWORK_FAILURE_MESSAGE },
+            { filePath: "/a.glb", success: false, error: WRITE_OUTCOME_UNKNOWN_MESSAGE },
         ]);
     });
 });

@@ -4,7 +4,7 @@
  */
 
 import { apiClient } from "./apiClient";
-import { isNetworkFailure, NETWORK_FAILURE_MESSAGE } from "./networkFailure";
+import { isNetworkFailure, WRITE_OUTCOME_UNKNOWN_MESSAGE } from "./networkFailure";
 
 export interface MoveFileRequest {
     sourcePath: string;
@@ -63,13 +63,14 @@ export interface PresignedUrlResult {
 }
 
 /**
- * The error a file operation throws. A request that never reached the service stays a `TypeError`,
- * which `isNetworkFailure` checks, and carries `NETWORK_FAILURE_MESSAGE`; any other failure keeps its
- * message, or `fallback` when it has none.
+ * The error a file operation throws. Each operation is a write, so a request that got no reply
+ * stays a `TypeError`, which `isNetworkFailure` checks, and carries `WRITE_OUTCOME_UNKNOWN_MESSAGE`:
+ * the API may have carried it out. Any other failure keeps its message, or `fallback` when it has
+ * none.
  */
 const operationError = (error: any, fallback: string): Error =>
     isNetworkFailure(error)
-        ? new TypeError(NETWORK_FAILURE_MESSAGE)
+        ? new TypeError(WRITE_OUTCOME_UNKNOWN_MESSAGE)
         : new Error(error?.message || fallback);
 
 /**

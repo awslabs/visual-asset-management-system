@@ -4,7 +4,7 @@
  */
 
 import { apiClient } from "../../../services/apiClient";
-import { toTuple } from "../../../features/orchestration/api/client";
+import { toTuple, toWriteTuple } from "../../../features/orchestration/api/client";
 import { toOutcomeTuple } from "./outcome";
 import type {
     CapacityReservationView,
@@ -208,7 +208,8 @@ export const getAdminSettings = () =>
 
 export const updateAdminSettings = (
     body: Partial<Pick<LeasePolicy, "enabled" | "leaseHours" | "forced" | "graceHours">>
-) => toTuple<{ lease: LeasePolicy }>(() => apiClient.put("addon/edh/admin/settings", { body }));
+) =>
+    toWriteTuple<{ lease: LeasePolicy }>(() => apiClient.put("addon/edh/admin/settings", { body }));
 
 const CAPACITY_RESERVATIONS_PATH = "addon/edh/admin/capacity-reservations";
 
@@ -219,17 +220,20 @@ const capacityReservationPath = (capacityReservationId: string) =>
 export const listAdminCapacityReservations = () =>
     toTuple<ListResponse<CapacityReservationView>>(() => apiClient.get(CAPACITY_RESERVATIONS_PATH));
 
-// The registry routes change VAMS only, never EC2, so a failure is an ordinary refusal.
+// The registry routes change VAMS only, never EC2, so a failure is an ordinary refusal. A write
+// that got no reply may still have changed the registry, and says so.
 export const registerCapacityReservation = (body: RegisterCapacityReservationRequest) =>
-    toTuple<CapacityReservationView>(() => apiClient.post(CAPACITY_RESERVATIONS_PATH, { body }));
+    toWriteTuple<CapacityReservationView>(() =>
+        apiClient.post(CAPACITY_RESERVATIONS_PATH, { body })
+    );
 
 export const updateCapacityReservation = (
     capacityReservationId: string,
     body: UpdateCapacityReservationRequest
 ) =>
-    toTuple<CapacityReservationView>(() =>
+    toWriteTuple<CapacityReservationView>(() =>
         apiClient.put(capacityReservationPath(capacityReservationId), { body })
     );
 
 export const unregisterCapacityReservation = (capacityReservationId: string) =>
-    toTuple(() => apiClient.del(capacityReservationPath(capacityReservationId)));
+    toWriteTuple(() => apiClient.del(capacityReservationPath(capacityReservationId)));

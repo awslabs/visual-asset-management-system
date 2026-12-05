@@ -22,6 +22,10 @@ import {
 } from "./admin";
 import { createWorkstation, startWorkstation } from "./workstations";
 import { EdhRequestError, RESERVATION_FULL_LAUNCH_MESSAGE, isReservationFull } from "./outcome";
+import {
+    NETWORK_FAILURE_MESSAGE,
+    WRITE_OUTCOME_UNKNOWN_MESSAGE,
+} from "../../../services/networkFailure";
 
 const CR_ID = "cr-0123456789abcdef0";
 
@@ -147,5 +151,27 @@ describe("capacity reservation services", () => {
         );
         expect(isReservationFull(new EdhRequestError("x", 400, FULL_BODY))).toBe(false);
         expect(isReservationFull(null)).toBe(false);
+    });
+});
+
+describe("capacity reservation registry: a request that got no response", () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        jest.spyOn(console, "log").mockImplementation(() => undefined);
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    it.each([
+        ["registerCapacityReservation", "post", () => registerCapacityReservation({} as any)],
+        ["updateCapacityReservation", "put", () => updateCapacityReservation("cr-1", {} as any)],
+        ["unregisterCapacityReservation", "del", () => unregisterCapacityReservation("cr-1")],
+    ] as const)("%s says the change may have been carried out", async (_name, verb, call) => {
+        (apiClient[verb] as jest.Mock).mockRejectedValue(new TypeError("Failed to fetch"));
+        expect(await call()).toEqual([false, WRITE_OUTCOME_UNKNOWN_MESSAGE]);
+    });
+
+    it("listAdminCapacityReservations keeps the network message", async () => {
+        (apiClient.get as jest.Mock).mockRejectedValue(new TypeError("Failed to fetch"));
+        expect(await listAdminCapacityReservations()).toEqual([false, NETWORK_FAILURE_MESSAGE]);
     });
 });

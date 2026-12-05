@@ -784,6 +784,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Delete File for a role that may only permanently delete** — The file details panel offers **Delete File** and **Delete Files** to a role that may permanently delete files but not archive them, as **Delete Folder** does, and the dialog opens set to permanent deletion. (issue #2303)
 -   **`{{outputTargetAssetRootS3Key}}` template tag** — The pipeline template tag renders the output asset's location key in its bucket at every step of a workflow, instead of an empty value. (issue #2292)
 -   **Converted COG of a source named `*.cog.tif`** — The GeoTIFF Map Viewer and the Search map's **Show raster** draw the converted COG of a source that is itself named `*.cog.tif` in a coordinate system other than EPSG:3857, instead of drawing the source with approximate placement. (issue #2323)
+-   **A write that got no reply says its outcome is unknown** — A write whose reply never arrives says the request may have been carried out and asks for a refresh before another try, instead of saying the request could not reach the service. Reads keep the earlier wording. (issue #2293)
 -   **Three.js viewer canvas after a switch to fullscreen** — The Three.js viewer's canvas fills the viewer area after a switch to wide or fullscreen and back, instead of keeping the size it had before the switch. (issue #2343)
 
 **Documentation:**
@@ -874,6 +875,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Load-independent process-output parallelism tests** — The backend tests that show the output step's S3 checks and staged-version deletes run in parallel use a barrier the calls must reach together instead of a wall-clock limit, so they no longer fail intermittently on a busy machine. Only the test harness changes. (issue #2242)
 -   **Audit Log Search e2e cases for any role** — The Audit Log Search end-to-end cases pass for any role, or skip with the reason where the role cannot open the Compliance page, instead of timing out for a read-only role. Only the test harness changes. (issue #2217)
 -   **Load-independent mid-move retry test** — The backend test of a workflow output step killed mid-move starts the second output's move before the kill, so the move cannot be cancelled before it begins and the test no longer fails intermittently on a busy machine. Only the test harness changes. (issue #1969)
+-   **Refreshed base images for the on-by-default pipelines** — The 3D Basic Conversion and SYSTEM GenAI metadata images move to the current Lambda Python 3.12 base and take the later Amazon Linux package updates from one named Amazon Linux release; the media extractor runs a static FFmpeg 9.1 release build through `imageio-ffmpeg` 0.8.2, and the Blender renderer installs Blender 5.2.5 LTS with newer `urllib3` and `setuptools` in Blender's bundled Python. For a rotated video, `sys_media.streamTags` now records the rotation under `display matrix` (was `displaymatrix`) and no longer records `vendor_id`. (PR #2345)
 
 **Known issues:**
 

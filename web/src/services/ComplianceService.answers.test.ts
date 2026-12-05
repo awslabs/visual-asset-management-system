@@ -17,6 +17,7 @@ jest.mock("./apiClient", () => ({
 }));
 
 import { apiClient, ApiError, NETWORK_FAILURE_MESSAGE } from "./apiClient";
+import { WRITE_OUTCOME_UNKNOWN_MESSAGE } from "./networkFailure";
 import {
     approveCascade,
     bindSchemaToAsset,
@@ -295,11 +296,54 @@ describe("a compliance call reads the API's answer, not its message text (D188)"
         expect(await getDatabaseBindings("db1")).toEqual([false, "Not Authorized", 403]);
     });
 
-    it.each(CALLS.map((entry) => [entry.name, entry]))(
+    // Every write of this table. A lost reply to one of them may follow a request the API carried
+    // out, so its message says the outcome is unknown (#2293). The evaluations and the sweep are
+    // POSTs that record an evaluation, apply holds and start a sweep run.
+    const WRITES_WITH_UNKNOWN_OUTCOME = [
+        "createComplianceSchema",
+        "updateComplianceSchema",
+        "evaluateAssetCompliance",
+        "evaluateDatabaseCompliance",
+        "sweepSchema",
+        "releaseFromQuarantine",
+        "grantException",
+        "revokeException",
+        "approveCascade",
+        "rejectCascade",
+        "bindSchemaToDatabase",
+        "unbindSchemaFromDatabase",
+        "bindSchemaToAsset",
+        "unbindSchemaFromAsset",
+    ];
+
+    it("names only calls of this table as writes with an unknown outcome", () => {
+        const names = CALLS.map((entry) => entry.name);
+        expect(WRITES_WITH_UNKNOWN_OUTCOME.filter((name) => !names.includes(name))).toEqual([]);
+    });
+
+    it.each(
+        CALLS.filter((entry) => !WRITES_WITH_UNKNOWN_OUTCOME.includes(entry.name)).map((entry) => [
+            entry.name,
+            entry,
+        ])
+    )(
         "%s: a request that got no response reads as a failure with the network message",
         async (_name, entry) => {
             mocked(entry.method).mockRejectedValue(new TypeError("Failed to fetch"));
             expect((await entry.call()).slice(0, 2)).toEqual([false, NETWORK_FAILURE_MESSAGE]);
+        }
+    );
+
+    it.each(
+        CALLS.filter((entry) => WRITES_WITH_UNKNOWN_OUTCOME.includes(entry.name)).map((entry) => [
+            entry.name,
+            entry,
+        ])
+    )(
+        "%s: a write that got no response says it may have been carried out",
+        async (_name, entry) => {
+            mocked(entry.method).mockRejectedValue(new TypeError("Failed to fetch"));
+            expect(await entry.call()).toEqual([false, WRITE_OUTCOME_UNKNOWN_MESSAGE]);
         }
     );
 });
