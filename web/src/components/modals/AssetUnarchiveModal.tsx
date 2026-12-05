@@ -100,9 +100,23 @@ const AssetUnarchiveModal: React.FC<AssetUnarchiveModalProps> = ({
                 return;
             }
 
+            const details = Array.isArray(response) ? response[1] : response;
+            // A failed read answers with its message (or false), which is not the asset record.
+            if (!details || typeof details !== "object") {
+                setState((prev) => ({
+                    ...prev,
+                    error:
+                        typeof details === "string" && details
+                            ? details
+                            : `Failed to fetch ${Synonyms.asset} details`,
+                    loadingDetails: false,
+                }));
+                return;
+            }
+
             setState((prev) => ({
                 ...prev,
-                assetDetails: Array.isArray(response) ? response[1] : response,
+                assetDetails: details,
                 loadingDetails: false,
             }));
         } catch (error: any) {

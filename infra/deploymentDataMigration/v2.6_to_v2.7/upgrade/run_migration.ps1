@@ -20,7 +20,7 @@ param(
     [switch]$ClearVectors,
     [switch]$Async,
     [switch]$GenerateMetadataForExistingFiles,
-    [ValidateSet("all", "assetLocationFolderKeys", "assetLocationFileToFolder", "fileVersionHistoryBackfill", "orphanedTriggers", "vectorBackfill", "metadataBackfill", "systemPipelineRetirement", "commentSubscriptionKeys", "assetLocationIndex", "bucketRegistrationLayouts", "bucketReadConstraints", "workflowStateMachineLogging", "bucketsAndAssetLifecycleReport")]
+    [ValidateSet("all", "assetLocationFolderKeys", "assetLocationFileToFolder", "fileVersionHistoryBackfill", "orphanedTriggers", "searchValueCopies", "vectorBackfill", "metadataBackfill", "systemPipelineRetirement", "commentSubscriptionKeys", "assetLocationIndex", "bucketRegistrationLayouts", "bucketReadConstraints", "workflowStateMachineLogging", "bucketsAndAssetLifecycleReport")]
     [string]$Steps,
     [int]$Limit,
     [string]$Profile,

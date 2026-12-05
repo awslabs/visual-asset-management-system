@@ -34,6 +34,7 @@ import { FileVersionsContainer } from "./FileVersionsContainer";
 import { BaseVersionSelectionContainer } from "./BaseVersionSelectionContainer";
 import { AssetVersion, S3File, SelectedFile, S3FileVersion, CreationMode } from "./types";
 import { normalizePath, formatFileSize, formatDate } from "./utils";
+import { versionFilePath } from "../versionFilePath";
 import Synonyms from "../../../../synonyms";
 
 interface CreateAssetVersionModalProps {
@@ -420,15 +421,17 @@ export const CreateAssetVersionModal: React.FC<CreateAssetVersionModalProps> = (
         const dbId = databaseId;
         const aId = assetId;
 
-        // Normalize the path
-        const normalizedPath = normalizePath(relativeKey);
+        // The file's path in the asset, with its leading "/": the API reads a value without one as a full
+        // S3 key when the asset holds that key, which names another file for a path that starts with the
+        // asset's location ("A1/cloud.las" in an asset stored at "A1/", #2297)
+        const filePath = versionFilePath(relativeKey);
 
         setLoadingFileVersions(true);
         try {
             const [success, response] = await fetchFileVersions({
                 databaseId: dbId,
                 assetId: aId,
-                filePath: normalizedPath,
+                filePath,
             });
 
             if (success && response && response.versions) {

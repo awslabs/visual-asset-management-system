@@ -26,7 +26,7 @@ cursor, so there is no pagination and ``size`` is the whole window.
 import json
 import os
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -35,11 +35,16 @@ import boto3
 from aws_lambda_powertools.utilities.parser import ValidationError, parse
 from aws_lambda_powertools.utilities.typing import LambdaContext
 from botocore.config import Config
+from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError, ConnectTimeoutError, EndpointConnectionError, ReadTimeoutError
 
 from common.apiRoutes import API_SEARCH_NLP
 from common.auditSearchText import search_text_parameters
 from common.databaseAccess import DatabaseAccessManager
+from common.indexing.geoLocation import build_geo_location
+from common.indexing.metadataRecords import (
+    METADATA_INDEX_NAME, METADATA_KEY_ATTRIBUTE, asset_metadata_key, file_metadata_key, metadata_from_records,
+)
 from common.resourceNames import ResourceKeys, get_table_name
 from common.vectorsearch import fileClassIntent
 from common.vectorsearch.embeddings import EmbeddingModelError, embed_text
@@ -113,6 +118,11 @@ PARTIAL_ACCESS_WINDOW_MESSAGE = (
 INDEX_BUILDING_MESSAGE = "Vector index is being built"
 ROUTE_NOT_SERVED_MESSAGE = "Route is not served by this function"
 INVALID_BODY_MESSAGE = "Request body is not valid JSON"
+# Without OpenSearch, a hit's location comes from the metadata table (_metadata_location_step): at most
+# MAX_SIZE reads, all done within this many seconds of the step's start (OpenSearch's own API deadline does
+# not exist in that mode), and a read that fails or runs out of time leaves its hit unlocated with a warning.
+LOCATION_STEP_SECONDS = 8.0
+LOCATION_UNAVAILABLE_MESSAGE = "Locations could not be loaded for some hits."
 # Without OpenSearch-only constraints, a failed OpenSearch step costs only the extra file details: the
 # hits are answered with this warning. With a constraint the step decides which hits qualify, so its
 # failure answers 503 with CONSTRAINTS_FAILED_MESSAGE rather than hits the constraint was not applied to.
@@ -789,6 +799,95 @@ def _asset_index_step(request: NlpSearchRequestModel, search_module, manager,
     return kept
 
 
+def _read_location_fields(table, key: str, keep_empty: bool, deadline: float) -> Dict[str, Any]:
+    """The location fields (``_location_fields``) of the metadata the table holds under ``key``: one paged
+    Query of the metadata table's index, the indexers' read, then their rules for the metadata object and
+    ``geo_MD_location``. Raises OpenSearchStepOutOfTime once ``deadline`` has passed, and any read error."""
+    kwargs: Dict[str, Any] = {
+        "IndexName": METADATA_INDEX_NAME,
+        "KeyConditionExpression": Key(METADATA_KEY_ATTRIBUTE).eq(key),
+    }
+    items: List[Dict[str, Any]] = []
+    while True:
+        if time.monotonic() >= deadline:
+            raise OpenSearchStepOutOfTime("the location reads ran out of time")
+        response = table.query(**kwargs)
+        items.extend(response.get("Items", []))
+        if "LastEvaluatedKey" not in response:
+            break
+        kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
+    metadata = metadata_from_records(items, keep_empty)
+    source: Dict[str, Any] = {"MD_": metadata}
+    geo = build_geo_location(metadata)
+    if geo is not None:
+        source[GEO_LOCATION_FIELD] = geo
+    return _location_fields(source)
+
+
+def _metadata_location_step(request: NlpSearchRequestModel, file_hits: List[Dict[str, Any]],
+                            warnings: List[Dict[str, str]]) -> List[Dict[str, Any]]:
+    """The location of each hit of the answer page when no OpenSearch mode is enabled, read from the metadata
+    table as the indexers read it (#1738). Runs after ``_authorize``, so only a record the caller may open is
+    read, and only the location keys (``_location_fields``) reach the answer, the same as keyword search's
+    ``geo_MD_location`` and location ``MD_`` keys.
+
+    An asset answer reads the first ``size`` distinct assets (those ``_asset_hits`` returns) under the asset's
+    own key, and puts the fields under ASSET_LOCATION_KEY as ``_asset_index_step`` does; a file answer reads
+    the first ``size`` hits under the file's key and merges the fields into the hit's ``_source``. Reads run on
+    SEARCH_WORKERS threads, at most MAX_SIZE of them, and all end by LOCATION_STEP_SECONDS from now. A read that
+    fails, or does not finish in time, leaves its hit without a location and adds one
+    ``location:unavailable`` warning; the hits are always answered."""
+    if not file_hits:
+        return file_hits
+    asset_answer = request.entityTypes == ["asset"]
+    targets: List[Tuple[Dict[str, Any], str]] = []
+    seen = set()
+    for hit in file_hits:
+        source = hit["_source"]
+        asset_key = (source["str_databaseid"], source["str_assetid"])
+        if asset_answer:
+            if asset_key in seen:
+                continue
+            seen.add(asset_key)
+            key = asset_metadata_key(*asset_key)
+        else:
+            key = file_metadata_key(asset_key[0], asset_key[1], source["str_key"])
+        targets.append((hit, key))
+        if len(targets) >= request.size:
+            break
+    failed = False
+    executor = ThreadPoolExecutor(max_workers=max(1, min(SEARCH_WORKERS, len(targets))))
+    try:
+        table = dynamodb.Table(get_table_name(ResourceKeys.ASSET_FILE_METADATA_STORAGE_TABLE))
+        deadline = time.monotonic() + LOCATION_STEP_SECONDS
+        futures = [executor.submit(_read_location_fields, table, key, not asset_answer, deadline)
+                   for _, key in targets]
+        wait(futures, timeout=LOCATION_STEP_SECONDS)
+        for (hit, _), future in zip(targets, futures):
+            fields = None
+            if future.done() and not future.cancelled() and future.exception() is None:
+                fields = future.result()
+            else:
+                failed = True
+                if future.done() and not future.cancelled():
+                    logger.warning(f"Location read failed: {type(future.exception()).__name__}")
+                future.cancel()
+            if not fields:
+                continue
+            if asset_answer:
+                hit[ASSET_LOCATION_KEY] = fields
+            else:
+                hit["_source"].update(fields)
+    except Exception:
+        logger.exception("Location reads failed")
+        failed = True
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
+    if failed:
+        warnings.append(_warning("location:unavailable", LOCATION_UNAVAILABLE_MESSAGE))
+    return file_hits
+
+
 def _parse_request(event) -> NlpSearchRequestModel:
     try:
         body = json.loads(event.get("body") or "{}")
@@ -891,6 +990,8 @@ def handle_nlp_search(event, claims_and_roles, api_deadline: Optional[float] = N
         file_hits = [_file_hit(h) for h in authorized]
         if not opensearch_disabled and (request.enrich or ignored):
             file_hits = _opensearch_step(request, file_hits, warnings, api_deadline)
+        elif opensearch_disabled and request.enrich:
+            file_hits = _metadata_location_step(request, file_hits, warnings)
     result = _asset_hits(file_hits) if request.entityTypes == ["asset"] else file_hits
     page = result[: request.size]
     body = _envelope(

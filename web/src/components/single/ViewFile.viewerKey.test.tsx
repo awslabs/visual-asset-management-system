@@ -110,6 +110,37 @@ const renderSettled = async () => {
     return { ...view, mountsBefore: mockMounts.length };
 };
 
+describe("ViewFile first mount", () => {
+    it("mounts the viewer once, only after the asset lookup has answered", async () => {
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const { fetchAssetWithStatus } = require("../../services/APIService");
+        let answer!: (value: unknown) => void;
+        fetchAssetWithStatus.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    answer = resolve;
+                })
+        );
+        at(fileState("/models/a.glb", "s3-a", "3"));
+        render(<ViewFile />);
+        await act(async () => {
+            await Promise.resolve();
+        });
+        // The lookup is still pending: no viewer yet, so nothing started downloading.
+        expect(screen.queryByTestId("viewer")).not.toBeInTheDocument();
+        expect(mockMounts).toEqual([]);
+
+        await act(async () => {
+            answer([
+                true,
+                { assetId: "asset1", databaseId: "db1", assetName: "A", isDistributable: true },
+            ]);
+        });
+        await waitFor(() => expect(screen.getByTestId("viewer")).toBeInTheDocument());
+        expect(mockMounts).toEqual(["/models/a.glb"]);
+    });
+});
+
 describe("ViewFile viewer key", () => {
     it("mounts a new viewer for another file of the same asset version", async () => {
         at(fileState("/models/a.glb", "s3-a", "3"));

@@ -57,7 +57,9 @@ export const getAmplifyConfig = async () => {
             console.error("getAmplifyConfig: HTTP error", response.status, response.statusText);
             return {
                 _configError: true,
-                _errorMessage: `Unable to reach the API configuration endpoint. The server returned HTTP ${response.status} (${response.statusText}).`,
+                _errorMessage: `Unable to reach the API configuration endpoint. The server returned HTTP ${
+                    response.status
+                }${response.statusText ? ` (${response.statusText})` : ""}.`,
                 _attemptedUrl: amplifyConfigUrl.href,
             };
         }
@@ -517,6 +519,21 @@ export const fetchAssetWithStatus = async ({
         if (isNetworkFailure(error)) {
             return [false, NETWORK_FAILURE_MESSAGE, undefined];
         }
+        return [false, error?.message, isRequestBlocked(error) ? undefined : error?.status];
+    }
+};
+/**
+ * Reads one database and answers with the HTTP status of a refusal, so a page can tell a database
+ * the role cannot read (403) or that is not there (404) from a failure that may pass.
+ * @returns `[true, database]`, or `[false, message, status?]`
+ */
+export const fetchDatabaseWithStatus = async ({
+    databaseId,
+}: any): Promise<[boolean, any, number?]> => {
+    try {
+        const response = await apiClient.get(`database/${encodeURIComponent(databaseId)}`, {});
+        return [true, response?.message ?? response];
+    } catch (error: any) {
         return [false, error?.message, isRequestBlocked(error) ? undefined : error?.status];
     }
 };

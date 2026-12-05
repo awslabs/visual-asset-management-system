@@ -37,6 +37,10 @@ def rn(monkeypatch):
                         ("_missing_keys", {}), ("_failed_sweeps", 0), ("_sweep_retry_after", 0.0),
                         ("_window_logged_for", None), ("_cache_complete", True)):
         monkeypatch.setattr(resourceNames, name, value, raising=False)
+    # The clock the refresh budget and back-off read stands still, so a slow or loaded worker cannot
+    # spend the sweep's wall-clock budget between two lines of a test (#1859). A test that is about time
+    # sets its own clock.
+    monkeypatch.setattr(resourceNames, "_monotonic", lambda: 100000.0, raising=False)
     return resourceNames
 
 
