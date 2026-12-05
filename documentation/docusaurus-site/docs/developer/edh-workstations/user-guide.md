@@ -47,6 +47,8 @@ In a deployment with the add-on, the default `basicReadOnly` role can also open 
 
 The **EDH User** and **EDH Admin** permission templates (`edh-user.json` and `edh-admin.json`) grant the workstation and administration rows and `GET` on the `/auth/routes` prefix, which covers the `GET /auth/routes/api/allowed` call the **Workstations** and **Workstation Admin** pages make to decide which actions to offer; neither grants the container job routes that the **Simulations** tab uses. For the templates, the constraint fields and the roles to create, see [Permissions](overview.md#permissions).
 
+On the **Sessions** tab of **Workstation Admin**, **Stop** is offered only for sessions the API would stop. A new launch that EDH lists as `pending` or `placing` and has not placed on an instance cannot be stopped (the API answers 409 "This workstation has not been placed yet. Deactivate it instead."), so its menu offers **Deactivate** alone.
+
 :::info[Administrator roles that require MFA]
 The administrator role for the **Workstation Admin** page is created with **Require Multi-Factor Authentication** selected before the `edh-admin.json` template is imported into it (see [Roles](overview.md#roles)). Such a role applies only in a session signed in with multi-factor authentication through Amazon Cognito, so **Admin - Workstations** appears only after an MFA sign-in. See [MFA-required roles](../../user-guide/permissions.md#mfa-required-roles).
 :::

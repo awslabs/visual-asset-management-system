@@ -74,6 +74,8 @@ interface AssetDetailsPaneProps {
     assetId: string;
     onOpenUpdateAsset: () => void;
     onOpenDeleteModal: () => void;
+    /** Why Edit is unavailable to the signed-in role; Edit is enabled when undefined. */
+    updateDisabledReason?: string;
     /** Why Delete is unavailable to the signed-in role; Delete is enabled when undefined. */
     deleteDisabledReason?: string;
     /** The asset is archived: shown read-only, offering Unarchive and Delete permanently. */
@@ -110,6 +112,7 @@ export const AssetDetailsPane: React.FC<AssetDetailsPaneProps> = ({
     assetId,
     onOpenUpdateAsset,
     onOpenDeleteModal,
+    updateDisabledReason,
     deleteDisabledReason,
     isArchived = false,
     onOpenUnarchiveModal,
@@ -394,7 +397,13 @@ export const AssetDetailsPane: React.FC<AssetDetailsPaneProps> = ({
                                     >
                                         Delete
                                     </Button>
-                                    <Button onClick={onOpenUpdateAsset}>Edit</Button>
+                                    <Button
+                                        onClick={onOpenUpdateAsset}
+                                        disabled={!!updateDisabledReason}
+                                        disabledReason={updateDisabledReason}
+                                    >
+                                        Edit
+                                    </Button>
                                     {asset && (
                                         <Button
                                             iconAlign="right"

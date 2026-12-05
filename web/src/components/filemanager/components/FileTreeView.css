@@ -211,14 +211,19 @@
 .toggle-row {
     display: flex;
     flex-direction: row;
+    /* A narrow panel wraps the second toggle onto its own line instead of clipping the label. */
+    flex-wrap: wrap;
     justify-content: center;
-    gap: 16px;
+    gap: 4px 16px;
 }
 
 .archived-toggle,
 .non-included-toggle {
     display: flex;
     margin-top: 4px;
+    min-width: 0;
+    /* The toggle label may wrap rather than run past the panel edge. */
+    overflow-wrap: anywhere;
 }
 
 .archived-label {
