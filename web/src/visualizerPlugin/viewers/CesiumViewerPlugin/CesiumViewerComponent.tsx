@@ -7,7 +7,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState, useCallback } from
 import { getDualValidAccessToken } from "../../../utils/authTokenUtils";
 import { appCache } from "../../../services/appCache";
 import { ViewerPluginProps } from "../../core/types";
-import { VIEWER_LAYER } from "../../core/viewerLayers";
+import { VIEWER_LAYER, PANEL_BOTTOM } from "../../core/viewerLayers";
 import { CesiumDependencyManager } from "./dependencies";
 import { installPresignedStreamReads } from "./presignedStreamReads";
 import CesiumSceneGraph from "./components/CesiumSceneGraph";
@@ -1791,7 +1791,7 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
                         position: "fixed",
                         top: overlayTop,
                         left: "10px",
-                        bottom: "20px",
+                        bottom: PANEL_BOTTOM,
                         backgroundColor: "rgba(0, 0, 0, 0.85)",
                         color: "white",
                         borderRadius: "8px",

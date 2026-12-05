@@ -8,7 +8,7 @@ import NeedleUSDControls from "./NeedleUSDControls";
 import NeedleUSDSceneGraph from "./NeedleUSDSceneGraph";
 import NeedleUSDMaterialLibrary, { MaterialLibraryItem } from "./NeedleUSDMaterialLibrary";
 import { KeptSceneTreeHeight } from "../../components/useKeptSceneTreeHeight";
-import { VIEWER_LAYER } from "../../core/viewerLayers";
+import { VIEWER_LAYER, PANEL_BOTTOM } from "../../core/viewerLayers";
 
 interface NeedleUSDPanelProps {
     scene: any;
@@ -120,7 +120,7 @@ const NeedleUSDPanel: React.FC<NeedleUSDPanelProps> = ({
                 position: "fixed",
                 top: "20px",
                 left: "10px",
-                bottom: "20px",
+                bottom: PANEL_BOTTOM,
                 backgroundColor: "rgba(0, 0, 0, 0.85)",
                 color: "white",
                 borderRadius: "8px",
