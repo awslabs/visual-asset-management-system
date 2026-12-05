@@ -28,6 +28,8 @@ Clauses join terms with ``AND`` or with whitespace under default_operator OR. An
 import re
 
 ENGINES = ("serverless", "provisioned")
+# The lower-cased value copy fields and the flat_object root each is derived from
+VALUE_COPY_FIELDS = {"txt_md_values": "MD_", "txt_ab_values": "AB_"}
 FLAT_OBJECT_ROOTS = ("MD_", "AB_")
 
 # query_string filters sent directly to the asset and file indexes of a provisioned OpenSearch 3.5 domain
@@ -290,9 +292,39 @@ def clause_matches(clause, document, engine):
         if should:
             return sum(clause_matches(c, document, engine) for c in should) >= body.get("minimum_should_match", 1)
         return True
+    if "wildcard" in clause or "regexp" in clause:
+        return keyword_clause_matches(clause, document)
     body = clause["query_string"]
     assert body.get("default_operator", "OR") == "OR"
     return matches(body["query"], document, engine, body.get("fields"))
+
+
+def keyword_clause_matches(clause, document):
+    """A ``wildcard`` (``case_insensitive``) or ``regexp`` query on a keyword-typed field: a ``<field>.keyword``
+    subfield (the field's exact values) or a flat_object ``<root>._value`` (each leaf value; a wildcard or
+    regexp query is not rewritten there, the same on both engines). The query matches the WHOLE value; the
+    ``wildcard`` form without ``case_insensitive`` is case-sensitive, as OpenSearch reads it. Any other
+    field raises: those clauses are for keyword-typed fields only. A case-insensitive wildcard on a flat_object
+    ``_value`` is refused here: it matches nothing on OpenSearch 3.x (#2310 S0), so no builder may send one."""
+    kind_name = "wildcard" if "wildcard" in clause else "regexp"
+    (field, spec), = clause[kind_name].items()
+    if field.endswith(".keyword"):
+        raw = document.get(field[: -len(".keyword")])
+        values = [str(v) for v in (raw if isinstance(raw, list) else [raw]) if v is not None]
+    elif field in VALUE_COPY_FIELDS:
+        # The lower-cased value copy the indexers write (common/indexing/valueCopies.py): a plain keyword
+        # array, derived here from the document's flat_object leaf values
+        root = VALUE_COPY_FIELDS[field]
+        values = [str(v).lower() for v in (document.get(root) or {}).values()]
+        assert not clause[kind_name][field].get("case_insensitive"), "a plain keyword needs no case_insensitive"
+    else:
+        raise AssertionError(f"{kind_name} on {field}: matches nothing on OpenSearch 3.x, use the value copy field")
+    if kind_name == "wildcard":
+        insensitive = bool(spec.get("case_insensitive"))
+        pattern = _pattern(spec["value"], lower=insensitive)
+        return any(pattern.fullmatch(v.lower() if insensitive else v) for v in values)
+    # Lucene regexp: the subset the builders emit (`.*`, `[xX]` classes, backslash escapes, literals)
+    return any(re.compile(spec["value"], re.S).fullmatch(v) for v in values)
 
 
 def unscoped_terms(text):

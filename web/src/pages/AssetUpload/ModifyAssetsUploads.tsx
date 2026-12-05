@@ -288,7 +288,8 @@ export default function ModifyAssetsUploadsPage() {
                         showArchived: false,
                     });
 
-                    if (assetInfo && assetInfo !== false) {
+                    // A failed read answers with its message (or false), which is not the asset record.
+                    if (assetInfo && typeof assetInfo === "object") {
                         console.log("ModifyAssetsUploads - Fetched asset info:", assetInfo);
                         setAssetDetail((prev) => ({
                             ...prev,

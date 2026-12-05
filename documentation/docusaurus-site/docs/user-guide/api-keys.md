@@ -114,6 +114,8 @@ For CI/CD pipelines, create a dedicated VAMS user with a role that has only the 
 
 ### Listing API keys
 
+Select a column header to sort the keys on the page by that column; select it again to reverse the order. The server pages the list, so a sort orders the keys of the page shown.
+
 The **API Key Management** page displays all API keys in a table with the following columns:
 
 | Column      | Description                                                         |

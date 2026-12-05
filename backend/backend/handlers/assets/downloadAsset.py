@@ -42,7 +42,8 @@ from models.common import BucketNotConnectedError, bucket_not_connected_error
 from common.bucketRegistrations import require_connected
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, validation_error_message
 from models.assetsV3 import (
-    DownloadAssetRequestModel, DownloadAssetResponseModel, DownloadAssetFileUrlModel
+    DownloadAssetRequestModel, DownloadAssetResponseModel, DownloadAssetFileUrlModel,
+    MAX_DOWNLOAD_RESPONSE_BYTES
 )
 from handlers.assets.assetVersions import (
     resolve_file_version_from_asset_version,
@@ -263,6 +264,15 @@ def download_asset_file(databaseId, assetId, request_model):
         versionId=version_id
     )
 
+def bulk_response_bytes(response):
+    """The size of a bulk download response as the Lambda proxy sends it.
+
+    The body is serialized to JSON and then carried as a string inside the proxy
+    envelope, which escapes it once more, so a quote or the backslash of an
+    escaped non-ASCII character in a key costs an extra byte there.
+    """
+    return len(json.dumps(json.dumps(response.dict())))
+
 def download_asset_files_bulk(databaseId, assetId, request_model):
     """Generate download URLs for multiple files of the same asset
 
@@ -321,13 +331,27 @@ def download_asset_files_bulk(databaseId, assetId, request_model):
 
     # Top-level downloadUrl carries the first successful URL for compatibility
     # with single-URL response consumers
-    return DownloadAssetResponseModel(
+    response = DownloadAssetResponseModel(
         downloadUrl=successful[0].downloadUrl,
         expiresIn=int(token_timeout),
         downloadType="assetFile",
         files=file_entries,
         message=message
     )
+
+    # Each URL carries its file's key percent-encoded, so the key-count cap alone does not keep
+    # the response under the Lambda response limit. Refuse a response over the budget here, with
+    # a message that does not echo the keys, so the caller gets a 400 it can act on and not the
+    # opaque 502 of an oversized Lambda response. No URL is returned, so nothing is audited.
+    response_bytes = bulk_response_bytes(response)
+    if response_bytes > MAX_DOWNLOAD_RESPONSE_BYTES:
+        logger.warning("Bulk download response over the response budget; request refused",
+                       extra={'keyCount': len(file_entries), 'responseBytes': response_bytes,
+                              'budgetBytes': MAX_DOWNLOAD_RESPONSE_BYTES})
+        raise VAMSGeneralErrorResponse(
+            "Download request too large; split the keys across several requests")
+
+    return response
 
 def download_asset_preview(databaseId, assetId, request_model):
     """Generate download URL for asset preview

@@ -80,14 +80,13 @@ function synthPrecreated(
 }
 
 /**
- * The two custom resources the AWS CDK `opensearchservice.Domain` creates for itself (its CloudWatch Logs
- * resource policy and its access policy). They take no role, so each attaches a `CustomResourcePolicy` to
- * the stack's provider role. Only a provisioned OpenSearch domain has them. The statements are in the IAM
- * policy report; the deploy role needs `iam:PutRolePolicy` on that one role, which the pre-created roles
- * documentation says. Removing them is part of #1287.
+ * The one custom resource the AWS CDK `opensearchservice.Domain` creates for itself (its access policy).
+ * It takes no role, so it attaches a `CustomResourcePolicy` to the stack's provider role. Only a
+ * provisioned OpenSearch domain has it. The statement is in the IAM policy report; the deploy role needs
+ * `iam:PutRolePolicy` on that one role, which the pre-created roles documentation says. The domain's
+ * CloudWatch Logs resource policy is gone: log publishing uses log-group-scoped policies (#1287).
  */
-const CDK_OPENSEARCH_DOMAIN_POLICY =
-    /AOSOpenSearchDomain(ESLogGroupPolicy|AccessPolicy)[0-9a-f]*CustomResourcePolicy/;
+const CDK_OPENSEARCH_DOMAIN_POLICY = /AOSOpenSearchDomainAccessPolicy[0-9a-f]*CustomResourcePolicy/;
 
 /** `AWS::IAM::Policy` and `AWS::IAM::ManagedPolicy` resources whose `Roles` name a pre-created role. */
 function policiesNamingRoles(s: SynthResult, names: Set<string>): Resource[] {

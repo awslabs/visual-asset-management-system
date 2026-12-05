@@ -4,7 +4,7 @@
  */
 
 import React, { useState } from "react";
-import { useLocation } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import {
     useExecutionDetails,
     useExecutionDetailMetadata,
@@ -817,6 +817,22 @@ const WorkflowVersionValue: React.FC<{
     );
 };
 
+/**
+ * What the error screen says when the execution cannot be read. A link with an id the API refuses
+ * (400) or no run (404) is a bad link, and a 403 is a role limit; neither shows the API's validation
+ * text. Any other failure keeps its own message.
+ */
+export function executionLoadErrorMessage(error: unknown): string {
+    const status = (error as { status?: unknown } | null)?.status;
+    if (status === 400 || status === 404) {
+        return "This execution does not exist or the link is not valid.";
+    }
+    if (status === 403) {
+        return "Your role does not allow viewing this execution.";
+    }
+    return toastErrorMessage(error);
+}
+
 const ExecutionDetailPage: React.FC<ExecutionDetailPageProps> = ({ executionId }) => {
     // Sub-processes and their stages are resolved only on request; this page is the one view that
     // renders them. The poll cadence is the hook's own.
@@ -937,7 +953,12 @@ const ExecutionDetailPage: React.FC<ExecutionDetailPageProps> = ({ executionId }
                 <div className="text-center">
                     <p className="text-vams-error text-xl mb-2">Error Loading Execution</p>
                     <p className="text-text-secondary">
-                        {error ? String(error) : "Execution not found"}
+                        {error ? executionLoadErrorMessage(error) : "Execution not found"}
+                    </p>
+                    <p className="mt-3">
+                        <Link to="/executions" className="text-vams-link underline">
+                            Back to executions
+                        </Link>
                     </p>
                 </div>
             </div>

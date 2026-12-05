@@ -39,6 +39,8 @@ The details pane is the top section and displays the asset's core properties alo
 
 ### Action Buttons
 
+The buttons follow what your role may do. **Edit**, **Delete** and **Subscribe** are shown disabled, with the reason on hover or focus, when your role does not include the action. The API checks every request, so a button that is enabled can still be refused for one asset. If the permission check could not run, the buttons say so and are checked again when you select one or return to the page. A server error while loading the asset says to try again in a moment.
+
 The details pane header includes three action buttons:
 
 | Button                     | Description                                                                                                                                        |
@@ -134,7 +136,7 @@ Uploading or changing files never creates an asset version. A version is recorde
 To create a version:
 
 1. Select the **Versions** tab.
-2. Use the **Create Version** action to create a new version snapshot of the current asset state.
+2. Use the **Create New Version** action to create a new version snapshot of the current asset state.
 3. Optionally provide a **version alias** (a human-friendly label like "v2.0-final") and a **version comment** describing the changes.
 
 **Create New Version** is greyed out, with the reason, when your role may not create versions of the asset. When the API refuses a create, the dialog says that the version was not created and why.
@@ -163,6 +165,8 @@ To restore an archived version:
 3. Confirm the unarchive operation. The version becomes fully accessible again.
 
 ### Reverting to a Previous Version
+
+In the file versions list, **Revert To** and **Download** are disabled, with the reason, when your role does not allow them. **Download** is also disabled when the asset is not marked as distributable.
 
 To restore the asset to the state of a previous version:
 
@@ -195,6 +199,10 @@ The left panel displays a hierarchical directory tree:
 ![File Manager tab showing directory tree and file operations](/img/file_manager_operations_20260323_v2.5.png)
 
 ### File Details Panel
+
+**Automation > Execute Workflow** is disabled, with the reason, when your role may not run workflows. When the asset's details cannot be loaded, the panel shows an error and hides the export actions, because it cannot tell whether the asset is distributable. The **Show archived files** and **Filter for non-included** toggles under the file tree wrap onto two lines in a narrow panel.
+
+![Automation menu with Execute Workflow disabled and the reason shown for a read-only role](/img/file_manager_automation_readonly_20261204_v2.7.png)
 
 When you select a file in the tree, the right panel displays:
 
@@ -245,7 +253,7 @@ You can also navigate to the dedicated upload page for the asset from the asset 
 
 ### Moving and Renaming Files
 
-The file details panel's **File Operations** menu greys out **Rename File**, **Move/Copy File** and **Delete File**, with the reason, when your role may not perform that action. In the move and copy dialog, an operation your role may not perform is greyed out the same way.
+The file details panel's **File Operations** menu greys out **Rename File**, **Move/Copy File** and **Delete File**, with the reason, when your role may not perform that action. **Delete File** stays available while your role may archive or permanently delete files; for a role that may only permanently delete, the dialog opens set to permanent deletion. In the move and copy dialog, an operation your role may not perform is greyed out the same way.
 
 To move or rename a file:
 
@@ -295,6 +303,8 @@ Archiving a file moves it to lower-cost storage while retaining it in the file l
 2. Select the **Archive** action.
 3. Confirm the operation. The file is marked as archived and may not be downloadable until unarchived.
 
+Archiving several selected files works the same way as deleting them: every file is attempted, and the dialog names each one the API refused. See [Permanently Deleting Files](#permanently-deleting-files).
+
 To unarchive:
 
 1. Enable the **Show archived files** toggle at the bottom of the File Manager file tree to display archived files.
@@ -305,6 +315,8 @@ To unarchive:
 **Unarchive File** and **Unarchive Files** are greyed out, with the reason, when your role may not unarchive files. A folder's **Delete Folder** is greyed out the same way when your role may neither archive nor permanently delete files; when it may only permanently delete, its dialog offers the permanent delete.
 
 ### Permanently Deleting Files
+
+When you archive or delete several selected files, every file is attempted, even after one is refused. If the API refuses some, the dialog stays open and lists each refused item with the API's message and how many were done; closing it refreshes the list.
 
 :::warning
 Permanent deletion is irreversible. The file and all its versions are removed from Amazon S3.
