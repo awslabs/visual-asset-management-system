@@ -166,7 +166,7 @@ To restore an archived version:
 
 ### Reverting to a Previous Version
 
-In the file versions list, **Revert To** and **Download** are disabled, with the reason, when your role does not allow them. **Download** is also disabled when the asset is not marked as distributable.
+In the file versions list, each version's actions are icon buttons named for the version, for screen readers and in their tooltip: a download icon (**Download version**), an external-link icon (**View version**) and an undo icon (**Revert to version**). **Revert to version** and **Download version** are disabled, with the reason, when your role does not allow them. **Download version** is also disabled when the asset is not marked as distributable.
 
 To restore the asset to the state of a previous version:
 
