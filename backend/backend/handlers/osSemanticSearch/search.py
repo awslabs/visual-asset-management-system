@@ -25,7 +25,7 @@ from common.databaseAccess import DatabaseAccessManager  # noqa: F401 -- the sea
 from common.apiRoutes import API_SEARCH, API_SEARCH_SIMPLE
 from common.validators import validate
 from common.searchTerms import (
-    MAX_SEARCH_TERMS, TOO_MANY_TERMS_MESSAGE, distinct_words, keyword_contains_clauses, parse_search_terms,
+    MAX_SEARCH_TERMS, TOO_MANY_TERMS_MESSAGE, distinct_words, request_fields_sent, validate_query_clauses, keyword_contains_clauses, parse_search_terms,
     value_copy_contains_clause,
 )
 from common.indexing.valueCopies import ATTRIBUTE_VALUES_FIELD, METADATA_VALUES_FIELD
@@ -1094,6 +1094,24 @@ def apply_search_authz_filters(asset_query: Dict[str, Any], file_query: Dict[str
 
 
 #######################
+# Query clause budget
+#######################
+
+SIMPLE_SEARCH_SENT_FIELDS = ("query", "metadataKey", "metadataValue", "assetName", "assetId", "assetType",
+                             "fileKey", "fileExtension", "databaseId", "tags")
+SEARCH_SENT_FIELDS = ("query", "metadataQuery", "filters")
+
+
+def enforce_clause_budget(request: Any, queries: Tuple[Dict[str, Any], ...], field_names: Tuple[str, ...]) -> None:
+    """Answer 400 when a finished index query holds more clauses than OpenSearch accepts (``max_clause_count``),
+    naming the request fields sent, instead of letting the engine fail the search with a 500 (#2362)."""
+    try:
+        validate_query_clauses(queries, request_fields_sent(request, field_names))
+    except ValueError as error:
+        raise VAMSGeneralErrorResponse(str(error))
+
+
+#######################
 # Simple Search Query Building
 #######################
 
@@ -1275,7 +1293,8 @@ class SimpleSearchQueryBuilder:
         asset_query, file_query, self.authz_filters, self.fallback_queries = apply_search_authz_filters(
             asset_query, file_query, claims_and_roles
         )
-        
+        enforce_clause_budget(request, (asset_query, file_query), SIMPLE_SEARCH_SENT_FIELDS)
+
         return asset_query, file_query
     
     def _build_simple_index_query(self, request: SimpleSearchRequestModel, accessible_databases: List[str], index_type: str) -> Dict[str, Any]:
@@ -1646,7 +1665,8 @@ class DualIndexQueryBuilder:
         asset_query, file_query, self.authz_filters, self.fallback_queries = apply_search_authz_filters(
             asset_query, file_query, claims_and_roles
         )
-        
+        enforce_clause_budget(request, (asset_query, file_query), SEARCH_SENT_FIELDS)
+
         return asset_query, file_query
     
     def _build_index_query(self, request: SearchRequestModel, accessible_databases: List[str], index_type: str) -> Dict[str, Any]:
