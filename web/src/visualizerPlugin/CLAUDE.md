@@ -446,6 +446,14 @@ its own; at an equal z-index the element later in the document is drawn above. T
     `styles/index.scss` makes `.visualizer-container` a size container and sets the variable to 48px on
     `.visualizer-container-canvases` when the container is under 480px, so the panel ends above the host's
     wide and fullscreen buttons. Wider containers keep 20px.
+-   **Bottom offset of a box in the bottom-right corner (#2344).** The host's wide and fullscreen buttons
+    (`.visualizer-footer`) sit in that corner above the whole viewer at every width and in every mode, and
+    their top edge is `HOST_FOOTER_TOP_PX` (59px) up. A box a viewer anchors on the right side takes
+    `bottom: aboveHostFooter(gap)` (`core/viewerLayers.ts`), never a literal pixel value: the Cesium
+    viewer's controls hint, tileset count and measurement hint (gaps 10, 70 and 120) and the Needle USD
+    and VEERUM info box while it is at the bottom. `core/hostFooterClearance.test.ts` checks the constant
+    against the footer's geometry in `styles/index.scss` and fails on a literal bottom offset beside a
+    `right`. The VNTANA viewer lifts its vendor library's rows by the same amount in its stylesheet.
 
 -   **Local to the viewer.** `DynamicViewer` mounts every viewer inside `.visualizer-container-canvases`,
     whose `transform` (`web/src/styles/index.scss`) makes it a stacking context and the containing block
