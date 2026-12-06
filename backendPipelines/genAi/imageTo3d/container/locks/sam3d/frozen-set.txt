@@ -6,7 +6,8 @@
 # packages built from source and kaolin's wheel are in out-of-lock.json; the prebuilt flash-attn wheel is listed by
 # its version.
 # Moved on purpose since: smplx 0.1.28 left out (pyproject.toml override-dependencies); upstream's requirements.txt
-# names it, and no SAM 3D code imports it.
+# names it, and no SAM 3D code imports it. openexr 3.3.3 -> 3.3.9 (pyproject.toml override-dependencies), a security
+# fix (#1909); upstream's requirements.txt pins 3.3.3, and no SAM 3D code imports it.
 absl-py==2.5.1
 accelerate==1.15.0
 addict==2.4.0
@@ -254,7 +255,7 @@ onnxruntime-gpu==1.22.0
 open3d==0.18.0
 opencv-python==4.9.0.80
 opencv-python-headless==4.11.0.86
-openexr==3.3.3
+openexr==3.3.9
 opentelemetry-api==1.45.2
 optimum==1.18.1
 optree==0.14.1
