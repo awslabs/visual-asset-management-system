@@ -791,6 +791,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Three.js viewer canvas after a switch to fullscreen** — The Three.js viewer's canvas fills the viewer area after a switch to wide or fullscreen and back, instead of keeping the size it had before the switch. (issue #2343)
 -   **Potree preview of a point cloud with no extent** — The Potree point cloud preview refuses a `.ply` file whose header declares fewer than two vertices before any job starts, and a run that PotreeConverter stops with exit code 123 names the usual cause, a point cloud with no extent (no points, or all of them at one position), and still points to the container logs for the other input errors that use that code. (issue #2230)
 -   **Fewer calls from a throttled Parameter Store read** — A single-parameter read that stays throttled makes at most five calls inside its 4-second budget, instead of about 11, so it takes less of the account's Parameter Store capacity from the reads that can succeed. (issue #1900)
+-   **Splat Toolbox run with both steps off** — A Gaussian Splat Toolbox run with "Run camera reconstruction" and "Run splat training" both off while the blur filter is on and neither pose prior is on fails at once with the reason, instead of running without end until the job is stopped. (issue #2235)
 
 **Documentation:**
 
