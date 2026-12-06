@@ -154,10 +154,14 @@ flowchart LR
 ### Event flow
 
 1. **File upload:** S3 `ObjectCreated` event → `fileIndexerSnsTopic` → file sync Lambda → downloads to `/tmp` → `POST /tenants/{tenant}/assets` with merged metadata → cleans up `/tmp`.
-2. **File deletion:** S3 `ObjectRemoved` event → file sync Lambda → `DELETE /tenants/{tenant}/assets`.
+2. **File deletion:** S3 `ObjectRemoved` event → file sync Lambda. The Lambda deletes the Physna copy with `DELETE /tenants/{tenant}/assets` only when Amazon S3 holds no version of the object any more, which is a permanent delete. An archive, which leaves a delete marker and the earlier versions, keeps the Physna copy, because VAMS can still show the file and no upload can rebuild a copy from bytes that are not readable. When the version state cannot be read, the copy is kept and the next asset-level sync prunes a genuine orphan.
 3. **File metadata or attribute change:** DynamoDB stream → file sync Lambda → attempts `PATCH` on Physna asset metadata; if the asset does not exist yet, falls back to the upload flow.
 4. **Asset metadata change:** DynamoDB stream on `assetStorageTable` → asset sync Lambda → lists all Physna assets under `{dbId}/{assetId}/` and rebuilds their metadata; removes Physna assets that no longer have a matching VAMS file.
-5. **Asset permanent deletion or archive:** asset sync Lambda deletes every Physna asset under the VAMS asset folder. The emptied folders themselves stay in the tenant.
+5. **Asset permanent deletion or archive:** an archive or unarchive of an asset keeps its Physna copies, and the asset sync Lambda re-syncs their metadata. Only a permanent delete, when the asset row is gone under both its live and its archived key, makes the asset sync Lambda delete every Physna asset under the VAMS asset folder that its folder-scoped listing returns, and then the asset folder when it is empty; a copy in a nested subfolder can remain, and the database folder stays in the tenant.
+
+### Download controls do not apply to the sync
+
+The sync and the viewer are outside the core download controls by design. The core download paths refuse an asset whose `isDistributable` flag is `false`, refuse a file on the blocked extension or MIME type list, refuse a quarantined asset when `app.compliance.quarantineBlocksDownload` is `true`, and write a download audit record. The Physna sync does none of this: it uploads every supported file of an asset to the deployment's own Physna tenant whatever the asset's `isDistributable` flag, the blocked type lists and the quarantine state say, and it writes no download audit entry (only its own sync action record). The Physna Viewer route (`GET /addon/physna/viewer`) answers a caller who has `GET` on the asset with a viewer token for the synced copies, whatever those flags and the quarantine state say. Enable the add-on only where every asset that can reach Physna may leave VAMS for that tenant, and use the `GET` permission on the asset to control who can open its files in the viewer.
 
 ### Metadata precedence
 
