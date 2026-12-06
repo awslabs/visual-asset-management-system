@@ -160,7 +160,7 @@ class TestDependencyLock:
         assert len(installs) == 1, installs
         assert "--require-hashes" in installs[0]
         assert "--only-binary=:all:" in installs[0]
-        assert re.search(r"-r \$\{LAMBDA_TASK_ROOT\}/requirements\.txt$", installs[0]), installs[0]
+        assert re.search(r"-r \$\{LAMBDA_TASK_ROOT\}/requirements\.txt( &&|$)", installs[0]), installs[0]
 
     def test_the_lock_header_names_the_command_that_regenerates_it(self):
         with open(_LOCK, encoding="utf-8") as handle:
@@ -234,6 +234,30 @@ class TestRuntimeStage:
         lines = _instruction_lines()
         assert "ENV IMAGEIO_FFMPEG_EXE=/usr/local/bin/ffmpeg" in lines
         assert any("ln -s" in line and "/usr/local/bin/ffmpeg" in line and "chmod a+rx" in line for line in lines)
+
+    def test_the_ffmpeg_release_archive_is_checksummed_in_its_download_layer(self):
+        """The ffmpeg the image runs is a pinned release archive whose SHA-256 is checked in the RUN that
+        downloads it, before anything is unpacked, and the build confirms the unpacked binary's version."""
+        text = "\n".join(_dockerfile_lines())
+        args = dict(re.findall(r"^ARG\s+(FFMPEG_[A-Z0-9_]+)=(\S+)$", text, re.MULTILINE))
+        assert re.fullmatch(r"\d+\.\d+(\.\d+)?", args["FFMPEG_VERSION"]), args
+        assert re.fullmatch(r"[0-9a-f]{64}", args["FFMPEG_SHA256"]), args
+        assert args["FFMPEG_URL"].startswith("https://") and args["FFMPEG_URL"].endswith(".tar.xz")
+        assert f"n{args['FFMPEG_VERSION']}" in args["FFMPEG_URL"], "the archive must be the pinned release"
+        runs = [line for line in _instruction_lines() if line.startswith("RUN ") and '"${FFMPEG_URL}"' in line]
+        assert len(runs) == 1, runs
+        run = runs[0]
+        check = 'echo "${FFMPEG_SHA256}  /tmp/ffmpeg.tar.xz" | sha256sum -c -'
+        assert check in run
+        assert run.index('"${FFMPEG_URL}"') < run.index(check) < run.index("tar -xJf")
+        assert 'grep -q "^ffmpeg version n${FFMPEG_VERSION}"' in run
+
+    def test_the_wheels_bundled_ffmpeg_is_deleted_where_it_is_installed(self):
+        """imageio-ffmpeg's own binary never reaches a layer: the pip install that unpacks it removes it."""
+        install = next(line for line in _instruction_lines()
+                       if line.startswith("RUN pip install") and "requirements.txt" in line)
+        assert 'rm -f "${FFMPEG_WHEEL_BINARIES}"/ffmpeg-*' in install
+        assert '! ls "${FFMPEG_WHEEL_BINARIES}"/ffmpeg-*' in install
 
     def test_task_root_is_world_readable(self):
         assert any("chmod -R a+rX ${LAMBDA_TASK_ROOT}" in line for line in _instruction_lines())
