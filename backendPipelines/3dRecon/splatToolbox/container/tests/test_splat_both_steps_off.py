@@ -103,6 +103,21 @@ class TestBothStepsOffCause:
 
         assert container_main.both_steps_off_cause(_settings(container_main, **environ)) is None
 
+    # `main.py` compares each setting with the exact words 'true' and 'false' after lower-casing and
+    # stripping, so any other value (`1`, `yes`, `0`, `no`, an empty string) matches neither branch the
+    # refusal is built on. Such a run is not refused and goes ahead as it does on `development`.
+    @pytest.mark.parametrize("key,value", [
+        ("FILTER_BLURRY_IMAGES", "1"), ("FILTER_BLURRY_IMAGES", "yes"), ("FILTER_BLURRY_IMAGES", ""),
+        ("USE_POSE_PRIOR_TRANSFORM_JSON", "0"), ("USE_POSE_PRIOR_TRANSFORM_JSON", "no"),
+        ("USE_POSE_PRIOR_TRANSFORM_JSON", ""),
+        ("USE_POSE_PRIOR_COLMAP_MODEL_FILES", "0"), ("USE_POSE_PRIOR_COLMAP_MODEL_FILES", ""),
+        ("RUN_RECON", "0"), ("RUN_TRAIN", "no"), ("RUN_TRAIN", ""),
+    ])
+    def test_a_value_other_than_true_or_false_is_not_refused(self, container_main, key, value):
+        environ = {"RUN_RECON": "false", "RUN_TRAIN": "false", key: value}
+
+        assert container_main.both_steps_off_cause(_settings(container_main, **environ)) is None
+
 
 def _definition(object_key):
     return json.dumps({
