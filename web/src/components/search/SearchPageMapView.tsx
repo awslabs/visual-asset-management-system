@@ -38,6 +38,11 @@ import { extractLocationData } from "./utils/locationUtils";
 import { hasLocationOnlyMetadata, isFileHitSource } from "./utils/recordType";
 import { colorForKey } from "./utils/polygonColor";
 import { FIT_BOUNDS_OPTIONS, locationDataBounds } from "./utils/mapBounds";
+import {
+    FOOTPRINT_FILL_FILTER,
+    FOOTPRINT_LINE_FILTER,
+    pagePointMarkers,
+} from "./utils/geoJsonPoints";
 import { footprintFallbackAnchor, pickFootprint } from "./utils/mapPick";
 import {
     MAP_MARKER_SIZE_PX,
@@ -611,8 +616,8 @@ function SearchPageMapView({ state, dispatch }: SearchPageViewProps) {
                             A <strong>location</strong> metadata field containing an LLA object
                             (e.g. <code>{`{"lat":..,"long":..,"alt":..}`}</code>), a GeoPoint (e.g.{" "}
                             <code>{`{"type":"Point","coordinates":[lon,lat]}`}</code>), or any
-                            GeoJSON Geometry / Feature / FeatureCollection (Point, Polygon,
-                            MultiPolygon).
+                            GeoJSON Geometry / Feature / FeatureCollection (Point, MultiPoint,
+                            LineString, Polygon, MultiPolygon).
                         </li>
                         <li>
                             Or individual <strong>latitude</strong>, <strong>longitude</strong>, and
@@ -691,6 +696,7 @@ function SearchPageMapView({ state, dispatch }: SearchPageViewProps) {
                                 <Layer
                                     id={`geojson-fill-${item.id}`}
                                     type="fill"
+                                    filter={FOOTPRINT_FILL_FILTER}
                                     paint={{
                                         "fill-color": fillColor,
                                         "fill-opacity": isSelected ? 0.45 : 0.3,
@@ -699,6 +705,7 @@ function SearchPageMapView({ state, dispatch }: SearchPageViewProps) {
                                 <Layer
                                     id={`geojson-outline-${item.id}`}
                                     type="line"
+                                    filter={FOOTPRINT_LINE_FILTER}
                                     paint={{
                                         "line-color": lineColor,
                                         "line-width": isSelected ? 3 : 2,
@@ -707,6 +714,45 @@ function SearchPageMapView({ state, dispatch }: SearchPageViewProps) {
                             </Source>
                         );
                     })}
+
+                {/* The points of a GeoJSON result (a MultiPoint, or the points of a
+                    GeometryCollection) get the marker a Point location gets; the fill and
+                    outline layers above leave them out. A click opens the result's popup
+                    at that point. pagePointMarkers caps the markers of one page. */}
+                {pagePointMarkers(
+                    locationData.filter((item) => item.type === "geojson" && item.geoJson)
+                ).map(({ item, longitude: lon, latitude: lat, index }) => (
+                    <Marker
+                        key={`${item.id}-point-${index}`}
+                        latitude={lat}
+                        longitude={lon}
+                        anchor="bottom"
+                        onClick={(e) => {
+                            e.originalEvent.stopPropagation();
+                            setClickAnchor([lon, lat]);
+                            setSelectedItem(item);
+                        }}
+                    >
+                        <div
+                            style={{
+                                width: `${MAP_MARKER_SIZE_PX}px`,
+                                height: `${MAP_MARKER_SIZE_PX}px`,
+                                cursor: "pointer",
+                            }}
+                        >
+                            <svg
+                                viewBox={MAP_PIN_VIEW_BOX}
+                                width={MAP_MARKER_SIZE_PX}
+                                height={MAP_MARKER_SIZE_PX}
+                                style={{ display: "block" }}
+                                fill={selectedItem?.id === item.id ? "#0972d3" : "#d91515"}
+                                xmlns="http://www.w3.org/2000/svg"
+                            >
+                                <path d={MAP_PIN_PATH} />
+                            </svg>
+                        </div>
+                    </Marker>
+                ))}
 
                 {/* Render point markers */}
                 {locationData
@@ -1039,9 +1085,9 @@ function SearchPageMapView({ state, dispatch }: SearchPageViewProps) {
             {/* Informational note about location requirements */}
             <Box variant="p" color="text-body-secondary">
                 <Icon name="status-info" /> <strong>Note:</strong> Results appear on the map if they
-                have a {`"location"`} metadata field (LLA, GeoPoint, or GeoJSON — Point, Polygon,
-                MultiPolygon) or separate {`"latitude"`}, {`"longitude"`}, and optional{" "}
-                {`"altitude"`} metadata fields (numeric or string values).
+                have a {`"location"`} metadata field (LLA, GeoPoint, or GeoJSON — Point, MultiPoint,
+                LineString, Polygon, MultiPolygon) or separate {`"latitude"`}, {`"longitude"`}, and
+                optional {`"altitude"`} metadata fields (numeric or string values).
             </Box>
         </SpaceBetween>
     );

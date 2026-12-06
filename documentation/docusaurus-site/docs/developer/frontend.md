@@ -419,11 +419,14 @@ if (config?.featuresEnabled?.includes("LOCATIONSERVICES")) {
 
 Known feature flags:
 
-| Flag               | Purpose                                         |
-| ------------------ | ----------------------------------------------- |
-| `LOCATIONSERVICES` | Map and geospatial features                     |
-| `NOOPENSEARCH`     | Disable OpenSearch-dependent features           |
-| `ALLOWUNSAFEEVAL`  | Required for certain 3D file visualizer viewers |
+| Flag               | Purpose                                                                           |
+| ------------------ | --------------------------------------------------------------------------------- |
+| `LOCATIONSERVICES` | Map and geospatial features                                                       |
+| `NOOPENSEARCH`     | Disable OpenSearch-dependent features                                             |
+| `ALLOWUNSAFEEVAL`  | Required for certain 3D file visualizer viewers                                   |
+| `VECTORSEARCH`     | Natural-language (vector) search mode                                             |
+| `ZIPDOWNLOADS`     | Download as Zip and the Download Queue                                            |
+| `AUDITLOGSEARCH`   | Audit Log Search page (present unless `app.auditLogging.search.enabled` is false) |
 
 ### Display Name Customization (Synonyms)
 

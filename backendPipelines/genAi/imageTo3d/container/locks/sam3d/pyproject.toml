@@ -217,11 +217,13 @@ build = [
 package = false
 required-version = "==0.13.8"
 # This image has no shipped baseline: on 2026-11-24 development's build failed in pip's resolver (ResolutionTooDeep)
-# after upstream releases of 2026-11-22. The set is a fresh resolution with this cutoff, the start of the day after
-# #1667 last changed this image's recipe (merged 2026-11-20 23:40Z) and before those releases; the constraints
-# below hold every package to it.
+# after upstream releases of 2026-11-22. The set is a fresh resolution with the cutoff 2026-11-21T00:00Z, the start of
+# the day after #1667 last changed this image's recipe (merged 2026-11-20 23:40Z) and before those releases; the
+# constraints below hold every package to it. The cutoff moved to 2026-11-22T03:00Z only to admit filelock 4.3.0
+# (uploaded 02:15Z); every other package is still the 2026-11-21T00:00Z resolution (with the overrides below), held
+# by the == constraints. A re-resolution with the constraints emptied at this cutoff picks up the 2026-11-22 releases.
 # nosemgrep: package_managers.uv.uv-missing-dependency-cooldown.uv-missing-dependency-cooldown -- frozen lock (#1726): every package is held to frozen-set.txt by == constraints, and locks/tools/relock.md step 5 keeps the cutoff an absolute date
-exclude-newer = "2026-11-21T00:00:00Z"
+exclude-newer = "2026-11-22T03:00:00Z"
 environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]
 # Upstream lines that the image has never installed as written:
 #   xatlas: upstream pins 0.0.9; the shared pipeline pin 0.0.11 was installed over it, and texturing.py's layout
@@ -338,7 +340,7 @@ constraint-dependencies = [
     "fasteners==0.19",
     "fastjsonschema==2.22.3",
     "ffmpy==1.0.0",
-    "filelock==4.2.12",
+    "filelock==4.3.0",
     "findpydeps==0.2.8",
     "fire==0.7.1",
     "flake8==7.0.0",

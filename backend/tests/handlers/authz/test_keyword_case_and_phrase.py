@@ -312,3 +312,124 @@ class TestHighlightsAndExplanationsNameValueMatches:
         explanation = processor._add_search_explanation(
             hit, search_module.SearchRequestModel(query="notes", explainResults=True))["explanation"]
         assert explanation["match_reasons"] == {"str_key": "Matched core file field 'str_key'"}
+
+
+@pytest.mark.unit
+class TestRequestClauseBudget:
+    """The finished query of each index is held under the engine's clause limit, so a request that adds up
+    over it is a 400 naming the fields sent, not an engine failure (#2362)."""
+
+    CLAIMS = {"tokens": ["budget-user"], "roles": []}
+
+    def _words(self, count, prefix="w"):
+        return " ".join(f"{prefix}{i}" for i in range(count))
+
+    def _manager(self):
+        from unittest.mock import MagicMock
+        manager = MagicMock()
+        manager.get_accessible_databases.return_value = ["db1"]
+        return manager
+
+    def _simple(self, search_module, **fields):
+        builder = search_module.SimpleSearchQueryBuilder(self._manager())
+        return builder.build_simple_dual_index_queries(search_module.SimpleSearchRequestModel(**fields), self.CLAIMS)
+
+    def _full(self, search_module, **fields):
+        builder = search_module.DualIndexQueryBuilder(self._manager())
+        return builder.build_dual_index_queries(search_module.SearchRequestModel(**fields), self.CLAIMS)
+
+    def _refused(self, search_module, build, **fields):
+        with pytest.raises(search_module.VAMSGeneralErrorResponse) as raised:
+            build(search_module, **fields)
+        assert raised.value.status_code == 400
+        assert "too large for the search engine" in str(raised.value)
+        return str(raised.value)
+
+    def _largest(self, queries):
+        from common.searchTerms import count_query_clauses
+        return max(count_query_clauses(q["query"]) for q in queries)
+
+    def test_40_words_and_40_value_words_are_a_400_naming_both_fields(self, search_module):
+        message = self._refused(search_module, self._simple, query=self._words(40), metadataValue=self._words(40, "v"))
+        assert "`query` and `metadataValue`" in message
+
+    def test_each_field_alone_at_its_cap_is_accepted(self, search_module):
+        assert self._largest(self._simple(search_module, query=self._words(40))) <= 1000
+        self._simple(search_module, metadataValue=self._words(40, "v"))
+
+    def test_40_words_with_one_metadata_filter_row_is_accepted(self, search_module):
+        # The web Search page sends this; it worked before the budget (#2362 D1)
+        self._simple(search_module, query=self._words(40), metadataKey="Plant", metadataValue="")
+        self._simple(search_module, query=self._words(40), metadataValue="x")
+
+    def test_the_boundary_is_the_clause_count_not_a_word_count(self, search_module):
+        # 40 words use 962 clauses on the file index and a value word 4: 9 fit under 1,000, 10 do not
+        queries = self._simple(search_module, query=self._words(40), metadataValue=self._words(9, "v"))
+        assert 990 < self._largest(queries) <= 1000
+        self._refused(search_module, self._simple, query=self._words(40), metadataValue=self._words(10, "v"))
+
+    def test_tags_count_toward_the_budget(self, search_module):
+        # Live on the base build: 40 words and 64 tags was an engine max_clause_count 500 (#2362 F2)
+        tags = [f"t{i}" for i in range(64)]
+        message = self._refused(search_module, self._simple, query=self._words(40), tags=tags)
+        assert "`query` and `tags`" in message
+        self._simple(search_module, query=self._words(40), tags=tags[:38])
+
+    def test_field_filters_count_toward_the_budget(self, search_module):
+        self._simple(search_module, query=self._words(40), assetName="pump", fileKey="a/b.txt")
+        self._refused(search_module, self._simple, query=self._words(40), assetName="pump",
+                      tags=[f"t{i}" for i in range(60)])
+
+    def test_the_complex_route_prices_metadata_query_by_its_parsed_terms(self, search_module):
+        # A field:value pair is about one clause: 250 AND pairs alone were refused by the first budget
+        def pairs(count):
+            return " AND ".join(f"key{i}:val{i}" for i in range(count))
+        self._full(search_module, metadataQuery=pairs(250), metadataSearchMode="both")
+        queries = self._full(search_module, query=self._words(40), metadataQuery=pairs(30), metadataSearchMode="both")
+        assert self._largest(queries) <= 1000
+        self._refused(search_module, self._full, query=self._words(40), metadataQuery=pairs(60),
+                      metadataSearchMode="both")
+
+    def test_the_complex_route_refuses_what_adds_up_over_the_budget(self, search_module):
+        message = self._refused(search_module, self._full, query=self._words(40),
+                                metadataQuery=self._words(40, "v"), metadataSearchMode="value")
+        assert "`query` and `metadataQuery`" in message
+
+    def test_a_message_names_only_the_fields_sent(self, search_module):
+        message = self._refused(search_module, self._simple, tags=[f"t{i}" for i in range(2000)][:500],
+                                metadataValue=self._words(40, "v"), query=self._words(40))
+        assert "`query`, `metadataValue` and `tags`" in message
+
+    def _phrases(self, count):
+        return " ".join(f'"p{i} x{i}"' for i in range(count))
+
+    def test_40_two_word_quoted_phrases_are_accepted(self, search_module):
+        # A phrase is one term to the engine: its escaped space does not split it (#2362 D2)
+        queries = self._simple(search_module, query=self._phrases(40))
+        assert self._largest(queries) <= 1000
+        self._full(search_module, query=self._phrases(40))
+
+    def test_phrases_and_words_count_alike_at_the_boundary(self, search_module):
+        words = self._largest(self._simple(search_module, query=self._words(40)))
+        phrases = self._largest(self._simple(search_module, query=self._phrases(40)))
+        assert abs(words - phrases) <= 10
+        self._simple(search_module, query=self._phrases(38) + " " + self._words(2, "z"))
+
+
+@pytest.mark.unit
+class TestQueryStringTermCount:
+    def test_escaped_whitespace_and_quoted_phrases_are_one_term(self):
+        from common.searchTerms import count_query_string_terms
+        assert count_query_string_terms(r"*p0\ x0* *p1\ x1*") == 2
+        assert count_query_string_terms('"p0 x0" "p1 x1" w') == 3
+        assert count_query_string_terms("a  b\tc") == 3
+        assert count_query_string_terms("") == 0
+
+    def test_a_single_field_message_reads_in_the_singular(self):
+        from common.searchTerms import MAX_QUERY_CLAUSES, validate_query_clauses
+        big = {"query": {"bool": {"must": [{"term": {"f": str(i)}} for i in range(MAX_QUERY_CLAUSES + 1)]}}}
+        with pytest.raises(ValueError, match="`query` holds too many"):
+            validate_query_clauses([big], "`query`")
+        with pytest.raises(ValueError, match="`query` and `tags` together hold too many"):
+            validate_query_clauses([big], "`query` and `tags`")
+

@@ -116,26 +116,17 @@ def relative_subdir_from_asset_id(input_s3_asset_file_key, asset_id):
 def input_relative_subdir(event, input_s3_asset_file_key):
     """The subdirectory the converted file is written under, relative to the output-files prefix.
 
-    The preferred source is the workflow manifest's first input file relativePath, which is
-    asset-relative already; the threaded assetId is the fallback. The subdirectory is never derived
-    from the S3 key on its own: an asset's root prefix within its bucket is configurable per bucket
-    (baseAssetsPrefix) and per asset (assetLocation), so the asset-relative part of a key is not
-    recoverable from the key alone.
-
-    The manifest read is best-effort. The vamsExecute lambda already read the same manifest at
-    launch, and this state carries no catch, so a transient read failure writes at the output root
-    rather than failing the state machine and leaving the workflow's task token unreported.
+    The preferred source is the input's asset-relative manifest path (``inputRelativePath``), which
+    ``vamsExecute`` read once from the workflow manifest at launch and ``openPipeline`` forwarded; a
+    read failure there reaches the task token, so this state never reads the manifest. The threaded
+    assetId is the fallback for an event from an older launcher (a run in flight during an upgrade).
+    The subdirectory is never derived from the S3 key on its own: an asset's root prefix within its
+    bucket is configurable per bucket (baseAssetsPrefix) and per asset (assetLocation), so the
+    asset-relative part of a key is not recoverable from the key alone.
     """
-    manifest_s3_location = manifestHelper.manifest_location(event)
-    if manifest_s3_location:
-        try:
-            manifest = manifestHelper.fetch_manifest(s3, manifest_s3_location)
-        except Exception as e:
-            logger.warning(f"Could not read the input manifest at {manifest_s3_location}: {e}")
-            manifest = None
-        input_files = (manifest or {}).get('inputFiles') or []
-        if input_files:
-            return relative_subdir_from_manifest_path((input_files[0] or {}).get('relativePath'))
+    relative_path = event.get('inputRelativePath') or ''
+    if relative_path:
+        return relative_subdir_from_manifest_path(relative_path)
     return relative_subdir_from_asset_id(input_s3_asset_file_key, event.get('assetId', ''))
 
 

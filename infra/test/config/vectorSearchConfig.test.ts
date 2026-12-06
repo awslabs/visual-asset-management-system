@@ -202,6 +202,20 @@ describe("app.vectorSearch backfill", () => {
         expect(warnings()).not.toContain("app.vectorSearch is not set");
     });
 
+    test("an absent block in the EU Sovereign partition without the restricted flag never fails on vector search (#2364)", () => {
+        // The default follows the partition allow-list, not only app.govCloud.enabled. The partition's own
+        // govCloud.enabled check still refuses this configuration, but it is the error the operator should
+        // see: the vector search partition error names a setting they never wrote.
+        const resolveIt = eusovereign((c) => {
+            delete c.app.vectorSearch;
+            c.app.govCloud.enabled = false;
+            c.app.pipelines.useSystemGenAiMetadata.enabled = true;
+            c.app.pipelines.useSystemGenAiMetadata.autoRegisterAutoTriggerOnFileUpload = true;
+        });
+        expect(resolveIt).toThrow(/app\.govCloud\.enabled/);
+        expect(resolveIt).not.toThrow(/vector search/);
+    });
+
     test("an absent block with the pipeline's upload trigger unset resolves to disabled, naming the settings to add", () => {
         // The trigger flag resolves to false when absent (defaultAutoRegisterFlags), so the default must
         // not turn vector search on and then fail on a flag the operator never wrote.
