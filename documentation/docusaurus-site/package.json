@@ -56,6 +56,6 @@
         },
         "qs": ">=6.16.0",
         "tinypool": "2.1.2",
-        "websocket-driver": "^0.8.0"
+        "websocket-driver": "^0.8.2"
     }
 }

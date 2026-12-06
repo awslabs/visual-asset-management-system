@@ -12,14 +12,17 @@
 #   TOK=$(curl -s "https://public.ecr.aws/token/?scope=repository:lambda/python:pull" | jq -r .token)
 #   curl -s -H "Authorization: Bearer $TOK" -H "Accept: application/vnd.docker.distribution.manifest.list.v2+json" \
 #        https://public.ecr.aws/v2/lambda/python/manifests/3.12 | sha256sum
-FROM --platform=linux/amd64 public.ecr.aws/lambda/python:3.12@sha256:32c247e8b227e6d1ef8b7f7a6d18dfa544b71b08f830d97d997fd68648d9d3fa
+FROM --platform=linux/amd64 public.ecr.aws/lambda/python:3.12@sha256:b327a528f50b83d3f53d7a6179de586e6439893dba7647c10746aade8cfff4c9
 
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 
 # Blender links X11, GL, and audio libraries and dlopens them even in --background mode; mesa-dri-drivers
 # supplies the software GL that Cycles' display code probes at start-up. shadow-utils supplies useradd for the
-# runtime user below (harmless when the base already carries it).
+# runtime user below (harmless when the base already carries it). The digest's Amazon Linux release lock
+# predates the rpm security update, so rpm and rpm-libs are then upgraded from one named Amazon Linux 2023
+# release, which keeps two builds of one commit on the same packages. dnf upgrade never downgrades: once the
+# pinned base carries these versions the upgrade installs nothing, and it can go with the next digest move.
 RUN dnf install -y \
     tar \
     xz \
@@ -42,6 +45,7 @@ RUN dnf install -y \
     alsa-lib \
     pulseaudio-libs \
     shadow-utils \
+    && dnf upgrade -y --releasever=2023.12.20261127 rpm rpm-libs \
     && dnf clean all \
     && rm -rf /var/cache/dnf
 
@@ -58,8 +62,8 @@ RUN dnf install -y \
 # dropped costs about a minute and a half rather than about seven, and the 385 MB transfer itself is not
 # limited. The browser User-Agent is sent because the primary host has refused automated clients before.
 ARG BLENDER_SERIES=5.2
-ARG BLENDER_VERSION=5.2.3
-ARG BLENDER_SHA256=78486c018b4443efe5e75ab54c290ed8c15abafd249b862c2c9ce2530a918eec
+ARG BLENDER_VERSION=5.2.5
+ARG BLENDER_SHA256=6a93f1316ea794dec3027129fbc05f48b368184be25a8f993dd0301a6020a204
 ARG BLENDER_DOWNLOAD_BASE=https://download.blender.org/release
 RUN for base in "${BLENDER_DOWNLOAD_BASE}" \
                 "https://ftp.nluug.nl/pub/graphics/blender/release" \
@@ -84,6 +88,22 @@ RUN for base in "${BLENDER_DOWNLOAD_BASE}" \
 ENV BLENDER_VERSION=${BLENDER_VERSION}
 ENV DISPLAY=
 ENV XDG_RUNTIME_DIR=/tmp/runtime
+
+# Blender's own Python (CPython 3.13 under /opt/blender/<series>/python) ships urllib3 and setuptools releases
+# with published advisories. Its pip replaces them from bundledPython/requirements.txt, exported from
+# bundledPython/uv.lock, installed with --require-hashes so two builds of one commit ship the same packages;
+# nothing else in Blender's Python changes. The interpreter is named by its version, so a Blender release
+# that bundles another Python fails here until bundledPython/pyproject.toml follows it.
+# Lambda runs the function as a user that owns nothing in the image, so every file pip writes must be readable
+# by others. pip writes them 644 and their directories 755 (root's umask 022), so nothing is chmod-ed: a
+# chmod -R over the Python tree would copy the whole tree into this layer. The check below reads only the
+# modes of the files the two installed distributions list in their RECORD, and fails the build on any file
+# that is not world-readable or any directory that is not world-traversable.
+COPY bundledPython/requirements.txt /tmp/blender-python-requirements.txt
+RUN /opt/blender/${BLENDER_SERIES}/python/bin/python3.13 -m pip install --no-cache-dir --no-deps --require-hashes \
+        --only-binary=:all: --no-warn-script-location -r /tmp/blender-python-requirements.txt \
+    && /opt/blender/${BLENDER_SERIES}/python/bin/python3.13 -c "import importlib.metadata as md, os, stat, urllib3, setuptools; paths = [str(f.locate()) for name in ('urllib3', 'setuptools') for f in md.distribution(name).files]; paths = [p for p in paths if os.path.exists(p)]; dirs = sorted({os.path.dirname(p) for p in paths}); bad = [p for p in paths if not os.stat(p).st_mode & stat.S_IROTH] + [d for d in dirs if (os.stat(d).st_mode & (stat.S_IROTH | stat.S_IXOTH)) != (stat.S_IROTH | stat.S_IXOTH)]; assert paths and not bad, bad[:20]; print('blender python', urllib3.__version__, setuptools.__version__, 'world-readable files', len(paths))" \
+    && rm /tmp/blender-python-requirements.txt
 
 # The handler's Python packages come from requirements.txt, exported from uv.lock (the command is in its
 # header; direct dependencies are in pyproject.toml), installed with --require-hashes so two builds of one

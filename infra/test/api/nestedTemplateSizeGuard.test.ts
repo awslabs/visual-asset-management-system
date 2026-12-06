@@ -126,7 +126,7 @@ const COSMOS_EVERY_MODEL = (c: any): void => {
     c.app.useKmsCmkEncryption.enabled = true;
     c.app.useGlobalVpc.enabled = true;
     c.app.openSearch.useServerless.allowPublic = false;
-    const tokenSecretArn = `arn:${c.env.partition}:secretsmanager:${c.env.region}:${c.env.account}:secret:hf-token-AbCdEf`;
+    const tokenSecretArn = `arn:${c.env.partition}:secretsmanager:${c.env.region}:${c.env.account}:secret:hf-token-AbCdEf`; // pragma: allowlist secret - synthetic secret ARN for a template-size test, not a secret value
     const models: Record<string, string[]> = {
         useNvidiaCosmos: ["modelsPredict", "modelsTransfer", "modelsReason"],
         useNvidiaCosmos3: ["modelsOmni"],

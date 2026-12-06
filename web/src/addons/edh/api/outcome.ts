@@ -8,7 +8,7 @@ import {
     ServiceCallError,
     unwrapMessage,
 } from "../../../features/orchestration/api/client";
-import { requestFailureMessage } from "../../../services/networkFailure";
+import { writeFailureMessage } from "../../../services/networkFailure";
 
 /** The parsed body of a failed EDH request. */
 export interface EdhErrorBody {
@@ -60,12 +60,13 @@ export async function callService<T>(
 }
 
 /**
- * An `apiClient` rejection as an `EdhRequestError`, keeping whatever status and body it carried. A
- * request that got no response carries `NETWORK_FAILURE_MESSAGE` and no status.
+ * An `apiClient` rejection as an `EdhRequestError`, keeping whatever status and body it carried.
+ * Every caller is a mutation, so a request that got no response carries
+ * `WRITE_OUTCOME_UNKNOWN_MESSAGE` and no status: EDH may have carried it out.
  */
 export function edhRequestError(e: any): EdhRequestError {
     return new EdhRequestError(
-        requestFailureMessage(e, "Request failed"),
+        writeFailureMessage(e, "Request failed"),
         e?.status,
         e?.body ?? undefined
     );

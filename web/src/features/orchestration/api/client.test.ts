@@ -5,12 +5,16 @@ import {
     unwrapMessage,
     toTuple,
     toTupleWithWarnings,
+    toWriteTuple,
     pageAll,
     PAGE_ALL_MAX_PAGES,
     failureStatus,
     ServiceCallError,
 } from "./client";
-import { NETWORK_FAILURE_MESSAGE } from "../../../services/networkFailure";
+import {
+    NETWORK_FAILURE_MESSAGE,
+    WRITE_OUTCOME_UNKNOWN_MESSAGE,
+} from "../../../services/networkFailure";
 
 describe("orchestration api client helpers", () => {
     it("unwrapMessage returns .message when present", () => {
@@ -58,6 +62,28 @@ describe("orchestration api client helpers", () => {
             throw new TypeError("Failed to fetch");
         });
         expect(warned).toEqual([false, NETWORK_FAILURE_MESSAGE]);
+    });
+    it("a write with no response says it may have been carried out, and has no status", async () => {
+        const lost = async () => {
+            throw new TypeError("Failed to fetch");
+        };
+        const written = await toWriteTuple(lost);
+        expect(written).toEqual([false, WRITE_OUTCOME_UNKNOWN_MESSAGE]);
+        expect(failureStatus(written)).toBeUndefined();
+        const warned = await toTupleWithWarnings(lost, [], true);
+        expect(warned).toEqual([false, WRITE_OUTCOME_UNKNOWN_MESSAGE]);
+        expect(failureStatus(warned)).toBeUndefined();
+    });
+    it("a refused write keeps the API's message and status", async () => {
+        const refused = await toWriteTuple(async () => {
+            throw Object.assign(new Error("Not Authorized"), { status: 403 });
+        });
+        expect(refused).toEqual([false, "Not Authorized"]);
+        expect(failureStatus(refused)).toBe(403);
+        expect(await toWriteTuple(async () => ({ message: { id: "w1" } }))).toEqual([
+            true,
+            { id: "w1" },
+        ]);
     });
     it("ServiceCallError keeps the plain Error text", () => {
         const e = new ServiceCallError("Not Authorized", 403);
