@@ -78,6 +78,11 @@
                     "why": "a preview marker with a dot and no extension is not a preview either"
                 },
                 {
+                    "key": "other/model.glb/model.glb",
+                    "path": null,
+                    "why": "spells the chain in its tail, but sits under another folder, so the location does not hold it"
+                },
+                {
                     "key": "projects/model.glb//x",
                     "path": "//x",
                     "why": "an empty segment is kept: exactly one leading \"/\" is dropped"
