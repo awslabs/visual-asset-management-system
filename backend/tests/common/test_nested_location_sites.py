@@ -44,6 +44,10 @@ REVIEWED = {
         "attributes each listed key to its deepest owner through the location index once it is ready",
     "handlers/osSemanticSearch/osFileIndexer.py":
         "attributes each file event with fileAttribution.attribute_object (the deepest owner)",
+    "handlers/osVectorSearch/vectorReindexer.py":
+        "lists no keys itself: the enqueue walk is enumerate_latest_live_files (reviewed above), which attributes "
+        "each key to its deepest owner; the module only reads the location index state (index_ready) to report "
+        "and refresh it",
     "handlers/osVectorSearch/vectorIndexer.py":
         "attributes each file event with fileAttribution.attribute_object (the deepest owner)",
     "handlers/workflows/executionService.py":

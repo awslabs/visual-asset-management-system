@@ -65,9 +65,11 @@ class TestPlan:
 @pytest.mark.unit
 class TestRun:
     def test_the_payload_overwrites_in_place_and_never_clears(self):
-        assert SVC.build_reindexer_payload(False) == {"operation": "both", "dry_run": False, "clear_indexes": False}
+        assert SVC.build_reindexer_payload(False) == {"operation": "both", "dry_run": False, "clear_indexes": False,
+                                                          "refresh_location_index": True}
         assert SVC.build_reindexer_payload(True, 10) == {"operation": "both", "dry_run": True,
-                                                         "clear_indexes": False, "limit": 10}
+                                                         "clear_indexes": False, "refresh_location_index": True,
+                                                         "limit": 10}
 
     def test_a_dry_run_asks_the_reindexer_to_count(self):
         client = _lambda()
@@ -93,6 +95,37 @@ class TestRun:
         client = _lambda({"results": {"files": {"total_count": 5, "success_count": 4, "failed_count": 1}}})
         result = SVC.run_step(client, SVC.ValueCopiesPlan("run", "fn"), False, None, False, LOG)
         assert result["rc"] == 1 and "1 document" in result["outcome"]
+
+    def test_a_reindexer_that_lists_failures_fails_the_step(self):
+        """#2389: a 200 answer with a `failures` list is a partial run, not a completed one."""
+        body = {"failures": ["1 error(s) during files reindex"],
+                "results": {"assets": {"total_count": 3, "success_count": 3, "failed_count": 0},
+                            "files": {"total_count": 5, "success_count": 5, "failed_count": 0}}}
+        result = SVC.run_step(_lambda(body), SVC.ValueCopiesPlan("run", "fn"), False, None, False, LOG)
+        assert result["rc"] == 1 and "did not finish" in result["outcome"]
+
+    def test_a_scan_that_aborted_fails_the_step(self):
+        body = {"results": {"assets": {"total_count": 3, "success_count": 3, "failed_count": 0},
+                            "files": {"total_count": 500, "success_count": 500, "failed_count": 0, "aborted": True,
+                                      "errors": [{"bucket": "b", "error": "Aborted mid-scan"}]}}}
+        result = SVC.run_step(_lambda(body), SVC.ValueCopiesPlan("run", "fn"), False, None, False, LOG)
+        assert result["rc"] == 1 and "did not finish" in result["outcome"]
+
+    def test_the_payload_asks_for_an_uncached_marker_read(self):
+        """#2388: the marker is written seconds before the invoke; a warm reindexer may hold a cached "not ready"."""
+        assert SVC.build_reindexer_payload(False)["refresh_location_index"] is True
+        client = _lambda()
+        SVC.run_step(client, SVC.ValueCopiesPlan("run", "fn"), False, None, False, LOG)
+        assert json.loads(client.invoke.call_args.kwargs["Payload"])["refresh_location_index"] is True
+
+    def test_a_walk_without_the_location_index_fails_a_real_run_and_only_warns_a_dry_run(self):
+        body = {"locationIndexUsed": False,
+                "results": {"assets": {"total_count": 3, "success_count": 3, "failed_count": 0},
+                            "files": {"total_count": 5, "success_count": 5, "failed_count": 0}}}
+        real = SVC.run_step(_lambda(body), SVC.ValueCopiesPlan("run", "fn"), False, None, False, LOG)
+        assert real["rc"] == 1 and "did not finish" in real["outcome"]
+        dry = SVC.run_step(_lambda(body), SVC.ValueCopiesPlan("run", "fn"), True, None, False, LOG)
+        assert dry["rc"] == 0
 
     def test_a_function_error_fails_the_step(self):
         client = _lambda(function_error="Unhandled")
