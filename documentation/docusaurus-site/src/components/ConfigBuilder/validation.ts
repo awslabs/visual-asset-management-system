@@ -375,6 +375,31 @@ function anyImageTo3dModelEnabled(cfg: ConfigShape): boolean {
 const HF_SECRET_ARN =
     /^arn:aws(?:-[a-z]+)*:secretsmanager:[a-z0-9-]+:\d{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$/;
 
+/**
+ * The warning getConfig() prints for an enabled pipeline whose token is the literal value
+ * (config.ts: "huggingFaceToken holds the HuggingFace token value"). Both set is refused by the
+ * `-hf-token-source-both` rule instead, as getConfig() throws before it warns.
+ */
+function hfTokenLiteralWarnRule(prefix: string, pipelineKey: string): Rule {
+    const base = `app.pipelines.${pipelineKey}`;
+    return {
+        id: `${prefix}-hf-token-literal-warn`,
+        severity: "warning",
+        fieldPaths: [`${base}.huggingFaceToken`, `${base}.huggingFaceTokenSecretArn`],
+        appliesWhen: (c) =>
+            !!g(c, `${base}.enabled`) &&
+            !isBlank(g(c, `${base}.huggingFaceToken`)) &&
+            isBlank(g(c, `${base}.huggingFaceTokenSecretArn`)),
+        message:
+            `${pipelineKey}.huggingFaceToken holds the HuggingFace token value. Deployment packages the value ` +
+            "into a Lambda function's code to store it in Secrets Manager, so anyone allowed lambda:GetFunction " +
+            "on that function can read it, and it stays in the CDK assets bucket after you rotate it. Create a " +
+            `Secrets Manager secret that holds the token and set ${pipelineKey}.huggingFaceTokenSecretArn to its ` +
+            "ARN instead (leave huggingFaceToken empty). The token value is still accepted, for example for a " +
+            "test deployment.",
+    };
+}
+
 /** True when an enabled Image to 3D model other than the Blender agent needs the token (config.ts). */
 function imageTo3dNeedsToken(cfg: ConfigShape): boolean {
     const p = "app.pipelines.useImageTo3d.models";
@@ -1498,6 +1523,7 @@ const CORE_RULES: Rule[] = [
         message:
             "useNvidiaCosmos.huggingFaceTokenSecretArn must be the complete ARN of a Secrets Manager secret (arn:<partition>:secretsmanager:<region>:<account>:secret:<name>-<6 characters>).",
     },
+    hfTokenLiteralWarnRule("cosmos", "useNvidiaCosmos"),
     {
         id: "cosmos-text2world2b-instancetypes",
         severity: "error",
@@ -1633,6 +1659,7 @@ const CORE_RULES: Rule[] = [
         message:
             "useNvidiaGr00t.huggingFaceTokenSecretArn must be the complete ARN of a Secrets Manager secret (arn:<partition>:secretsmanager:<region>:<account>:secret:<name>-<6 characters>).",
     },
+    hfTokenLiteralWarnRule("gr00t", "useNvidiaGr00t"),
     {
         id: "gr00t-instancetypes",
         severity: "error",
@@ -1875,6 +1902,7 @@ const CORE_RULES: Rule[] = [
         message:
             "useNvidiaCosmos3.huggingFaceTokenSecretArn must be the complete ARN of a Secrets Manager secret (arn:<partition>:secretsmanager:<region>:<account>:secret:<name>-<6 characters>).",
     },
+    hfTokenLiteralWarnRule("cosmos3", "useNvidiaCosmos3"),
     {
         id: "cosmos3-nano16b-instancetypes",
         severity: "error",
@@ -1974,6 +2002,7 @@ const CORE_RULES: Rule[] = [
         message:
             "useImageTo3d.huggingFaceTokenSecretArn must be the complete ARN of a Secrets Manager secret (arn:<partition>:secretsmanager:<region>:<account>:secret:<name>-<6 characters>).",
     },
+    hfTokenLiteralWarnRule("imageto3d", "useImageTo3d"),
     {
         id: "imageto3d-instancetypes",
         severity: "error",

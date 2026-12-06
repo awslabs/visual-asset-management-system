@@ -43,7 +43,11 @@ from common.apiRouteTypes import DELETE, GET, HEAD, POST, PUT, ApiRoute, _route_
 # Add-on routes are declared in common/addonApiRoutes.py; every name there is re-exported here.
 from common.addonApiRoutes import *  # noqa: F401,F403
 from common.addonApiRoutes import ADDON_ROUTES
-from common.addonFeatures import CORE_FEATURE_AUDIT_LOG_SEARCH, addon_feature_deployed
+from common.addonFeatures import (
+    CORE_FEATURE_AUDIT_LOG_SEARCH,
+    CORE_FEATURE_VECTOR_SEARCH,
+    addon_feature_deployed,
+)
 
 # Routes a fork adds are declared in custom/customApiRoutes.py (fork-owned, shipped empty).
 from custom.customApiRoutes import CUSTOM_ROUTES
@@ -549,7 +553,10 @@ USER_ROUTES: Tuple[ApiRoute, ...] = (
 # ---------------------------------------------------------------------------
 API_SEARCH = ApiRoute("/search", (GET, POST), "search")
 API_SEARCH_SIMPLE = ApiRoute("/search/simple", (POST,), "search")
-API_SEARCH_NLP = ApiRoute("/search/nlp", (POST,), "search")
+# Natural-language search is deployed only with app.vectorSearch.enabled (a capability of the system
+# GenAI metadata pipeline), so the route carries the VECTORSEARCH switch and the listings leave it out
+# when the feature is off.
+API_SEARCH_NLP = ApiRoute("/search/nlp", (POST,), "search", addon_feature=CORE_FEATURE_VECTOR_SEARCH)
 
 SEARCH_ROUTES: Tuple[ApiRoute, ...] = (API_SEARCH, API_SEARCH_SIMPLE, API_SEARCH_NLP)
 
@@ -695,7 +702,8 @@ def get_public_api_routes() -> Tuple[ApiRoute, ...]:
     """Return the API routes a client can reach on this deployment.
 
     Internal cross-call routes are left out, and so is an add-on route whose add-on (or optional
-    add-on feature) the deployment did not enable (``ApiRoute.addon_feature``,
+    add-on feature) the deployment did not enable, and the route of a core feature that is switched
+    off (audit log search, natural-language search) (``ApiRoute.addon_feature``,
     ``common/addonFeatures.py``): API Gateway serves no such route, so neither the route listing nor
     the allowed-route check offers or evaluates it.
     """

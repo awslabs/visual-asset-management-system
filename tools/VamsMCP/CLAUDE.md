@@ -99,7 +99,8 @@ tools/VamsMCP/
     test_setup_remote.py     # `vams-mcp setup-remote`
     test_search_nlp_remote.py
                              # search_nlp in the consumer and operator sets only; in remote mode each
-                             # user's token reaches /search/nlp, and an error never shows it
+                             # user's token reaches /search/nlp, and an error never shows it; without
+                             # VECTORSEARCH it answers the CLI's sentence and sends no search
     api_coverage.py          # COVERAGE MANIFEST: every public APIClient method -> the tools that call
                              # it, an exclusion with its reason, or a not-yet-exposed gap (Rule 15)
     test_api_coverage.py     # the manifest against APIClient and the tools' client.api calls

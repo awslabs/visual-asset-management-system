@@ -260,7 +260,7 @@ constraints = [
     { name = "open3d", specifier = "==0.18.0" },
     { name = "opencv-python", specifier = "==4.9.0.80" },
     { name = "opencv-python-headless", specifier = "==4.11.0.86" },
-    { name = "openexr", specifier = "==3.3.3" },
+    { name = "openexr", specifier = "==3.3.9" },
     { name = "opentelemetry-api", specifier = "==1.45.2" },
     { name = "optimum", specifier = "==1.18.1" },
     { name = "optree", specifier = "==0.14.1" },
@@ -455,6 +455,7 @@ constraints = [
 ]
 overrides = [
     { name = "nvidia-pyindex", marker = "sys_platform == 'never'" },
+    { name = "openexr", specifier = "==3.3.9" },
     { name = "smplx", marker = "sys_platform == 'never'" },
     { name = "xatlas", specifier = "==0.0.11" },
 ]
@@ -3812,15 +3813,15 @@ wheels = [
 
 [[package]]
 name = "openexr"
-version = "3.3.3"
+version = "3.3.9"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/85/27/e15c927f422daaf00caf8448cac77221c298cc3ae6f03ed3c8d95b71abdb/openexr-3.3.3.tar.gz", hash = "sha256:f443b0e05cc6874e291e64e5e169d3bc772199da4b5f9f43b373b0103f603f5b", size = 21072144, upload-time = "2025-03-24T04:24:13.397Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/c8/0d/4a501586c3dccd06761503b2a6a1fbc93ce6645e1de354d8e58953b7d0e6/openexr-3.3.9.tar.gz", hash = "sha256:6b6fda2a3fb3fbcc76fa9391e77bbd306db2a63377fc1864a3df97718c1adf64", size = 21078183, upload-time = "2026-04-03T21:35:35.013Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/1e/a5/233dff38714ddbccd6129ae03de091d8330dafb1130ebfb328ce5d098f84/openexr-3.3.3-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:098b5a5f6ad5881b6da2ccb5bf53ba13d1431364974d52b354ec5a19efce9ec8", size = 1176278, upload-time = "2025-03-24T04:23:14.324Z" },
-    { url = "https://files.pythonhosted.org/packages/e8/d3/9e0e4fe992b2e01e9f28a572c8d7648eec80e9ce8801f02a2e89467979d3/openexr-3.3.3-cp311-cp311-musllinux_1_2_x86_64.whl", hash = "sha256:06f46d043444c6a1d2d12a0aee35fc47874b94311563f1bf932568c3cc0a9710", size = 2192956, upload-time = "2025-03-24T04:23:18.27Z" },
+    { url = "https://files.pythonhosted.org/packages/83/76/9d302decdc662576ba35dc9b35ed5e78ad82d02b00be735b6ddf17a3d44a/openexr-3.3.9-cp311-cp311-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:47f09b8d5eb44db16bd85e1c6cde59944c28e7cabd3f738716db96525c7e2790", size = 1202153, upload-time = "2026-04-03T21:34:35.192Z" },
+    { url = "https://files.pythonhosted.org/packages/c4/4e/7885fa18cb67e67df8584d68a63d75cde36eb5c91845dc094370d318547b/openexr-3.3.9-cp311-cp311-musllinux_1_2_x86_64.whl", hash = "sha256:5036fba1d0c16237d4dbbc79d33d87878091ef7a294053919ba5376cf13890a0", size = 2219171, upload-time = "2026-04-03T21:34:38.856Z" },
 ]
 
 [[package]]

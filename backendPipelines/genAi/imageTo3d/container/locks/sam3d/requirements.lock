@@ -774,10 +774,10 @@ opencv-python==4.9.0.80 ; platform_machine == 'x86_64' and sys_platform == 'linu
 opencv-python-headless==4.11.0.86 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
     --hash=sha256:0e0a27c19dd1f40ddff94976cfe43066fbbe9dfbb2ec1907d66c19caef42a57b \
     --hash=sha256:996eb282ca4b43ec6a3972414de0e2331f5d9cda2b41091a49739c19fb843798
-openexr==3.3.3 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
-    --hash=sha256:06f46d043444c6a1d2d12a0aee35fc47874b94311563f1bf932568c3cc0a9710 \
-    --hash=sha256:098b5a5f6ad5881b6da2ccb5bf53ba13d1431364974d52b354ec5a19efce9ec8 \
-    --hash=sha256:f443b0e05cc6874e291e64e5e169d3bc772199da4b5f9f43b373b0103f603f5b
+openexr==3.3.9 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
+    --hash=sha256:47f09b8d5eb44db16bd85e1c6cde59944c28e7cabd3f738716db96525c7e2790 \
+    --hash=sha256:5036fba1d0c16237d4dbbc79d33d87878091ef7a294053919ba5376cf13890a0 \
+    --hash=sha256:6b6fda2a3fb3fbcc76fa9391e77bbd306db2a63377fc1864a3df97718c1adf64
 opentelemetry-api==1.45.2 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
     --hash=sha256:2cbd737377e710ee740d261c94e93fa0f08e6d037c18f17513cc0a2d94479a34 \
     --hash=sha256:d7b0008e21e5fd61cbe7a7f34ca3b6905a78ab677d9bc395e299359c75cda6b4
