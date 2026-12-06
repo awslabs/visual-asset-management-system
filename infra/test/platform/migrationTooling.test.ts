@@ -460,9 +460,11 @@ describe("the v2.6 to v2.7 vectorBackfill grant names the function the script re
             [].concat(s.Action).includes("lambda:InvokeFunction" as never)
         );
         expect(invoke).toHaveLength(1);
-        expect(invoke[0].Resource).toBe(
-            "arn:*:lambda:*:*:function:<VECTOR_REINDEXER_FUNCTION_NAME>"
-        );
+        // The vector reindexer (vectorBackfill) and the OpenSearch reindexer (searchValueCopies), by name
+        expect(invoke[0].Resource).toEqual([
+            "arn:*:lambda:*:*:function:<VECTOR_REINDEXER_FUNCTION_NAME>",
+            "arn:*:lambda:*:*:function:<CR_OS_REINDEXER_FUNCTION_NAME>",
+        ]);
         expect(policyBlock).not.toContain("*vectorReindexer*");
     });
 
@@ -1180,7 +1182,19 @@ describe("the v2.6 to v2.7 assetLocationIndex step writes what the backend reads
         const steps = Array.from(
             (/^STEP_CHOICES\s*=\s*\(([^)]*)\)/m.exec(script)?.[1] ?? "").matchAll(/'([A-Za-z]+)'/g)
         ).map((m) => m[1]);
-        expect(steps.indexOf("assetLocationIndex")).toBe(steps.indexOf("all") - 1);
+        // #2388: the index is built before the steps that enumerate files, which a real run refuses without its marker
+        expect(steps.indexOf("assetLocationIndex")).toBeGreaterThan(
+            steps.indexOf("fileVersionHistoryBackfill")
+        );
+        for (const enumerating of ["searchValueCopies", "vectorBackfill", "metadataBackfill"]) {
+            expect(steps.indexOf("assetLocationIndex")).toBeLessThan(steps.indexOf(enumerating));
+            expect(body.indexOf("run_asset_location_index_step(")).toBeLessThan(
+                body.indexOf(
+                    `run_${enumerating.replace(/[A-Z]/g, (c) => "_" + c.toLowerCase())}_step(`
+                )
+            );
+        }
+        expect(body).toContain("asset_location_index_problem(");
         expect(steps.slice(0, 2)).toEqual(["commentSubscriptionKeys", "assetLocationFolderKeys"]);
         expect(body).toMatch(/if run_asset_location_index and location_keys_unfinished:/);
         // A key the folder-keys step fixes after the index ran keeps its indexed key in step.

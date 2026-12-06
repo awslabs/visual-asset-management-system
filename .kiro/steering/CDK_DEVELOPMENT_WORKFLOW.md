@@ -4003,7 +4003,7 @@ standard-library harness under `infra/test/platform/fixtures/` (`bucketReadConst
 `retirementConstraintReportHarness.py`), driven by a jest test beside `migrationTooling.test.ts`; the
 `systemPipelineRetirement` report also lists role and user constraints whose criteria name a retired
 pipeline id (`find_constraints_naming_retired_pipelines`; report only, nothing is repointed). Guard:
-`infra/test/platform/migrationNoCommittedTests.test.ts`.
+`infra/test/platform/migrationNoCommittedTests.test.ts`. Tests of a step's behaviour live in the backend test tree, which pytest collects: `backend/tests/common/test_migration_data_harness.py` runs the script's `main()` against a `moto` copy of a 2.6.7-shaped deployment, `test_migration_helper_parity.py` pins every copy of an asset-location helper in the scripts to `common.assetLocations` (add a new copy to its `ONE_ARGUMENT` or `TWO_ARGUMENTS` table), and `test_migration_wrapper_flags.py` pins the wrappers' flags and `-Steps` list to the script's parser.
 
 ## 📚 **Detailed Implementation Guide**
 
