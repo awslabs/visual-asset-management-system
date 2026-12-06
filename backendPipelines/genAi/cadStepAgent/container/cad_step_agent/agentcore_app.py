@@ -10,7 +10,8 @@ the session alive while the task runs (its ping reports busy). One run per sessi
 payload that arrives while a run is active is answered ``accepted: false``. Each run starts with no
 process from an earlier run in the session: once a run holds the slot, and again when it ends, every
 process in the container other than the init and this server is ended. A SIGTERM (the session
-ending) stops the active run through ``cancellation`` and then lets the server shut down.
+ending) stops the active run through ``cancellation`` and then lets the server shut down. A server that
+could not make itself non-dumpable answers every payload ``accepted: false`` and runs nothing.
 """
 
 import asyncio
@@ -118,6 +119,11 @@ async def run_in_background(definition, task_token, job_name):
 @app.entrypoint
 async def invoke(payload, context=None):
     logger.info("container.runtime_uid uid=%s euid=%s non_dumpable=%s", os.getuid(), os.geteuid(), _NON_DUMPABLE)
+    if not _NON_DUMPABLE:
+        # Refused before the slot is claimed. The invoke Lambda fails the task token on any reply that
+        # is not accepted (and retries only one that starts with "busy").
+        logger.error("rejected invocation: %s", sandbox.NOT_HARDENED_MESSAGE)
+        return {"accepted": False, "error": sandbox.NOT_HARDENED_MESSAGE}
     try:
         definition, task_token, job_name = validate_payload(payload)
     except ValueError as exc:
