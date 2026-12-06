@@ -1369,7 +1369,7 @@ def _fallback_database(bucket_id: str, bucket_name: str, prefix: str, cache_key:
     # No matching database found - need to create one
     # Generate unique database ID based on bucket and prefix
     prefix_for_hash = prefix.rstrip('/') if prefix else 'root'
-    prefix_hash = hashlib.md5(f"{bucket_name}:{prefix_for_hash}".encode()).hexdigest()[:8] # nosec B324
+    prefix_hash = hashlib.md5(f"{bucket_name}:{prefix_for_hash}".encode(), usedforsecurity=False).hexdigest()[:8]
     unique_db_id = f"{fallback_database_id}-{prefix_hash}"
     
     # Check cache for this specific database ID

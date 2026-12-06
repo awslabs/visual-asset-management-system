@@ -315,9 +315,9 @@ fastjsonschema==2.22.3 ; platform_machine == 'x86_64' and sys_platform == 'linux
 ffmpy==1.0.0 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
     --hash=sha256:5640e5f0fd03fb6236d0e119b16ccf6522db1c826fdf35dcb87087b60fd7504f \
     --hash=sha256:b12932e95435c8820f1cd041024402765f821971e4bae753b327fc02a6e12f8b
-filelock==4.2.12 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
-    --hash=sha256:21decfec02f116ed4c954433cdb31f28c3b346b784543177b6d7059da2702ee9 \
-    --hash=sha256:7e7da24d3ac39268b0f156e56870001de44886318f092f9d851e692f7114d6dd
+filelock==4.3.0 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
+    --hash=sha256:143407310acf479e82d88068e3b9a6486f45fb410c0ed8729fe7359eaabeb6f1 \
+    --hash=sha256:f933f39f7e01249a4a49b9abab30edc6d4b874624c3de5dd0b0d137aa8adb979
 findpydeps==0.2.8 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
     --hash=sha256:025dac77d71519f702266bb1fb68bde8cd420a5b338092e052843d16e771052c
 fire==0.7.1 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
@@ -774,10 +774,10 @@ opencv-python==4.9.0.80 ; platform_machine == 'x86_64' and sys_platform == 'linu
 opencv-python-headless==4.11.0.86 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
     --hash=sha256:0e0a27c19dd1f40ddff94976cfe43066fbbe9dfbb2ec1907d66c19caef42a57b \
     --hash=sha256:996eb282ca4b43ec6a3972414de0e2331f5d9cda2b41091a49739c19fb843798
-openexr==3.3.3 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
-    --hash=sha256:06f46d043444c6a1d2d12a0aee35fc47874b94311563f1bf932568c3cc0a9710 \
-    --hash=sha256:098b5a5f6ad5881b6da2ccb5bf53ba13d1431364974d52b354ec5a19efce9ec8 \
-    --hash=sha256:f443b0e05cc6874e291e64e5e169d3bc772199da4b5f9f43b373b0103f603f5b
+openexr==3.3.9 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
+    --hash=sha256:47f09b8d5eb44db16bd85e1c6cde59944c28e7cabd3f738716db96525c7e2790 \
+    --hash=sha256:5036fba1d0c16237d4dbbc79d33d87878091ef7a294053919ba5376cf13890a0 \
+    --hash=sha256:6b6fda2a3fb3fbcc76fa9391e77bbd306db2a63377fc1864a3df97718c1adf64
 opentelemetry-api==1.45.2 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
     --hash=sha256:2cbd737377e710ee740d261c94e93fa0f08e6d037c18f17513cc0a2d94479a34 \
     --hash=sha256:d7b0008e21e5fd61cbe7a7f34ca3b6905a78ab677d9bc395e299359c75cda6b4
