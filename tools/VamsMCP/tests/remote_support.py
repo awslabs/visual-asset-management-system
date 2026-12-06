@@ -73,6 +73,8 @@ class FakeDeployment:
         self.refused_users: set = set()
         # The /secure-config feature list (a comma-separated string, as the API may send it).
         self.features = "AUTHPROVIDER_COGNITO"
+        # The status the /secure-config route answers; anything but 200 is a failed feature-list read.
+        self.secure_config_status = 200
         self.port = free_port()
         self.base = f"http://127.0.0.1:{self.port}"
         self._server = ThreadingHTTPServer(("127.0.0.1", self.port), self._handler())
@@ -208,6 +210,8 @@ class FakeDeployment:
                 if deployment.api_delay:
                     time.sleep(deployment.api_delay)
                 if route == "/secure-config":
+                    if deployment.secure_config_status != 200:
+                        return self._json(deployment.secure_config_status, {"message": "Service unavailable"})
                     return self._json(200, {"featuresEnabled": deployment.features})
                 if route == "/database":
                     query = parse_qs(urlsplit(self.path).query)

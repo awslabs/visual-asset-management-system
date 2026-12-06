@@ -3942,52 +3942,17 @@
             "reviewBy": "2027-02-28"
         },
         {
-            "id": "PYSEC-2026-2843",
-            "package": "openexr",
-            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/sam3d"],
-            "reason": "openexr 3.3.3 is the version the SAM 3D image's lock holds: the resolution of the image's inputs at the 2026-11-21 cutoff (#1726; the image had no shipped set to freeze), held there so a rebuild ships the same code, and the fix (newest listed: 3.4.3) is not taken here. SAM 3D's requirements.txt pins OpenEXR==3.3.3 exactly. #1909 tracks the version bumps for the SAM 3D image; this entry is removed with it.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-2844",
-            "package": "openexr",
-            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/sam3d"],
-            "reason": "openexr 3.3.3 is the version the SAM 3D image's lock holds: the resolution of the image's inputs at the 2026-11-21 cutoff (#1726; the image had no shipped set to freeze), held there so a rebuild ships the same code, and the fix (newest listed: 3.4.3) is not taken here. SAM 3D's requirements.txt pins OpenEXR==3.3.3 exactly. #1909 tracks the version bumps for the SAM 3D image; this entry is removed with it.",
-            "reviewBy": "2027-02-28"
-        },
-        {
             "id": "PYSEC-2026-2847",
             "package": "openexr",
             "projects": ["backendPipelines/genAi/imageTo3d/container/locks/sam3d"],
-            "reason": "openexr 3.3.3 is the version the SAM 3D image's lock holds: the resolution of the image's inputs at the 2026-11-21 cutoff (#1726; the image had no shipped set to freeze), held there so a rebuild ships the same code, and the fix (newest listed: 3.4.8) is not taken here. SAM 3D's requirements.txt pins OpenEXR==3.3.3 exactly. #1909 tracks the version bumps for the SAM 3D image; this entry is removed with it.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-2848",
-            "package": "openexr",
-            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/sam3d"],
-            "reason": "openexr 3.3.3 is the version the SAM 3D image's lock holds: the resolution of the image's inputs at the 2026-11-21 cutoff (#1726; the image had no shipped set to freeze), held there so a rebuild ships the same code, and the fix (newest listed: 3.4.9) is not taken here. SAM 3D's requirements.txt pins OpenEXR==3.3.3 exactly. #1909 tracks the version bumps for the SAM 3D image; this entry is removed with it.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-2849",
-            "package": "openexr",
-            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/sam3d"],
-            "reason": "openexr 3.3.3 is the version the SAM 3D image's lock holds: the resolution of the image's inputs at the 2026-11-21 cutoff (#1726; the image had no shipped set to freeze), held there so a rebuild ships the same code, and the fix (newest listed: 3.4.5) is not taken here. SAM 3D's requirements.txt pins OpenEXR==3.3.3 exactly. #1909 tracks the version bumps for the SAM 3D image; this entry is removed with it.",
+            "reason": "openexr 3.3.9 is the version the SAM 3D image's lock holds: #1909 moved it from upstream's exact pin OpenEXR==3.3.3 (pyproject.toml override-dependencies). The advisory's GitHub record (GHSA-h762-rhv3-h25v) lists 3.3.9 as a fixed release, but this PyPI record lists only 3.4.8, so pip-audit still reports it for 3.3.9. 3.4 is a new minor series that upstream does not pin. Remove this entry when the PyPI record lists 3.3.9, or when the lock moves to 3.4.8 or later (#1909).",
             "reviewBy": "2027-02-28"
         },
         {
             "id": "PYSEC-2026-2850",
             "package": "openexr",
             "projects": ["backendPipelines/genAi/imageTo3d/container/locks/sam3d"],
-            "reason": "openexr 3.3.3 is the version the SAM 3D image's lock holds: the resolution of the image's inputs at the 2026-11-21 cutoff (#1726; the image had no shipped set to freeze), held there so a rebuild ships the same code, and the fix (newest listed: 3.4.8) is not taken here. SAM 3D's requirements.txt pins OpenEXR==3.3.3 exactly. #1909 tracks the version bumps for the SAM 3D image; this entry is removed with it.",
-            "reviewBy": "2027-02-28"
-        },
-        {
-            "id": "PYSEC-2026-2851",
-            "package": "openexr",
-            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/sam3d"],
-            "reason": "openexr 3.3.3 is the version the SAM 3D image's lock holds: the resolution of the image's inputs at the 2026-11-21 cutoff (#1726; the image had no shipped set to freeze), held there so a rebuild ships the same code, and the fix (newest listed: 3.4.3) is not taken here. SAM 3D's requirements.txt pins OpenEXR==3.3.3 exactly. #1909 tracks the version bumps for the SAM 3D image; this entry is removed with it.",
+            "reason": "openexr 3.3.9 is the version the SAM 3D image's lock holds: #1909 moved it from upstream's exact pin OpenEXR==3.3.3 (pyproject.toml override-dependencies). The advisory's GitHub record (GHSA-vc68-257w-m432) lists 3.3.9 as a fixed release, but this PyPI record lists only 3.4.8, so pip-audit still reports it for 3.3.9. 3.4 is a new minor series that upstream does not pin. Remove this entry when the PyPI record lists 3.3.9, or when the lock moves to 3.4.8 or later (#1909).",
             "reviewBy": "2027-02-28"
         },
         {

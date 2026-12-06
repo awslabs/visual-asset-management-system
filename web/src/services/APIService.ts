@@ -9,7 +9,12 @@ import {
     isRequestBlocked,
     NETWORK_FAILURE_MESSAGE,
 } from "./apiClient";
-import { markUnanswered, requestFailureMessage } from "./networkFailure";
+import {
+    markUnanswered,
+    requestFailureMessage,
+    WRITE_OUTCOME_UNKNOWN_MESSAGE,
+    writeFailureMessage,
+} from "./networkFailure";
 import { default as vamsConfig } from "../config";
 import { ensureApiStage } from "../utils/apiEndpoint";
 import type { NlpSearchRequest, NlpSearchResponse } from "../components/search/types";
@@ -3458,7 +3463,7 @@ export const archiveFile = async ({ databaseId, assetId, body }: any) => {
         return [true, response];
     } catch (error: any) {
         console.log(error);
-        return [false, requestFailureMessage(error, "Failed to archive file.")];
+        return [false, writeFailureMessage(error, "Failed to archive file.")];
     }
 };
 
@@ -3481,7 +3486,7 @@ export const deleteFilePermanent = async ({ databaseId, assetId, body }: any) =>
         return [true, response];
     } catch (error: any) {
         console.log(error);
-        return [false, requestFailureMessage(error, "Failed to delete file.")];
+        return [false, writeFailureMessage(error, "Failed to delete file.")];
     }
 };
 
@@ -3553,8 +3558,9 @@ export const ingestAsset = async (body: any) => {
         return [true, response];
     } catch (error: any) {
         console.log(error);
+        // An ingest request that got no reply may have been carried out.
         if (isNetworkFailure(error)) {
-            return [false, NETWORK_FAILURE_MESSAGE];
+            return [false, WRITE_OUTCOME_UNKNOWN_MESSAGE];
         }
         return [false, error?.message];
     }
@@ -3582,11 +3588,16 @@ export const fetchLoginProfile = async ({ username }: any) => {
 const zipAssetPath = (databaseId: string, assetId: string) =>
     `database/${encodeURIComponent(databaseId)}/assets/${encodeURIComponent(assetId)}/download/zip`;
 
-const zipFailure = (error: any, fallback: string): [false, string, number | undefined] => {
+// `write` is for the cancel and delete: one that got no reply may have been carried out.
+const zipFailure = (
+    error: any,
+    fallback: string,
+    write = false
+): [false, string, number | undefined] => {
     console.log(error);
     return [
         false,
-        requestFailureMessage(error, fallback),
+        write ? writeFailureMessage(error, fallback) : requestFailureMessage(error, fallback),
         isRequestBlocked(error) ? undefined : error?.status,
     ];
 };
@@ -3751,7 +3762,7 @@ export const deleteZipDownload = async ({ databaseId, assetId, requestId, intent
         }
         return [true, response];
     } catch (error: any) {
-        return zipFailure(error, "Failed to remove the zip download");
+        return zipFailure(error, "Failed to remove the zip download", true);
     }
 };
 

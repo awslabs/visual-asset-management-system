@@ -15,7 +15,7 @@ from ..utils.exceptions import (
     InvalidSearchParametersError, SearchQueryError, SearchMappingError
 )
 from ..utils.features import is_feature_enabled
-from ..constants import FEATURE_NOOPENSEARCH, FEATURE_VECTORSEARCH
+from ..constants import FEATURE_NOOPENSEARCH, FEATURE_VECTORSEARCH, VECTOR_SEARCH_DISABLED_MESSAGE
 
 # Shown under a keyword search 503 (OpenSearch enabled but unreachable for now).
 _KEYWORD_SEARCH_RETRY_HINT = "Retry in a moment; if it keeps failing, contact your administrator."
@@ -1153,8 +1153,7 @@ def _require_vector_search(profile_manager) -> None:
             "has no VAMS role, or the login did not finish), so it cannot tell whether natural-language "
             "search is enabled. Run 'vamscli auth login' again, or ask an administrator to assign you a "
             "role.")
-    message = ("Natural-language search is not enabled for this environment "
-               "(the VECTORSEARCH feature switch is off).")
+    message = VECTOR_SEARCH_DISABLED_MESSAGE
     if not is_feature_enabled(FEATURE_NOOPENSEARCH, profile_manager):
         message += " Use 'vamscli search assets' or 'vamscli search files' instead."
     raise click.ClickException(message)
