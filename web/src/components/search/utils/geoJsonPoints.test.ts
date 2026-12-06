@@ -16,6 +16,7 @@ import {
     geoJsonPointCoordinates,
     pagePointMarkers,
 } from "./geoJsonPoints";
+import { extractLocationData } from "./locationUtils";
 
 const MULTIPOINT = {
     type: "MultiPoint",
@@ -139,6 +140,40 @@ describe("geoJsonPointCoordinates", () => {
         expect(geoJsonPointCoordinates(nest(MAX_GEOJSON_NESTING_DEPTH))).toEqual([[1, 2]]);
         expect(geoJsonPointCoordinates(nest(MAX_GEOJSON_NESTING_DEPTH + 1))).toEqual([]);
         expect(() => geoJsonPointCoordinates(nest(200000))).not.toThrow();
+    });
+
+    it("does not count a Feature or a FeatureCollection as a nesting level", () => {
+        const nest = (levels: number) => {
+            let value: any = { type: "Point", coordinates: [1, 2] };
+            for (let i = 1; i < levels; i++) {
+                value = { type: "GeometryCollection", geometries: [value] };
+            }
+            return value;
+        };
+        const deepest = nest(MAX_GEOJSON_NESTING_DEPTH);
+        const asFeature = extractLocationData({ geo_MD_location: deepest });
+        expect(asFeature?.type).toBe("geojson");
+        expect(geoJsonPointCoordinates(asFeature?.geoJson)).toEqual([[1, 2]]);
+        const collection = {
+            type: "FeatureCollection",
+            features: [{ type: "Feature", geometry: deepest, properties: {} }],
+        };
+        expect(geoJsonPointCoordinates(collection)).toEqual([[1, 2]]);
+        expect(
+            geoJsonPointCoordinates({
+                type: "Feature",
+                geometry: nest(MAX_GEOJSON_NESTING_DEPTH + 1),
+                properties: {},
+            })
+        ).toEqual([]);
+    });
+
+    it("stops reading Features wrapped inside Features", () => {
+        let value: any = { type: "Point", coordinates: [1, 2] };
+        for (let i = 0; i < 3; i++) value = { type: "Feature", geometry: value, properties: {} };
+        expect(geoJsonPointCoordinates(value)).toEqual([]);
+        for (let i = 0; i < 200000; i++) value = { type: "Feature", geometry: value };
+        expect(() => geoJsonPointCoordinates(value)).not.toThrow();
     });
 });
 

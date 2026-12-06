@@ -29,9 +29,17 @@ export const MAX_POINT_MARKERS_PER_PAGE = 1000;
 /**
  * How deep a GeoJSON value is read for points, the depth the backend accepts for a location
  * (`MAX_GEOJSON_NESTING_DEPTH` in `backend/backend/models/metadata.py`). Deeper parts are not read,
- * so a deeply nested value cannot exhaust the stack.
+ * so a deeply nested value cannot exhaust the stack. As in the backend, only GeometryCollection
+ * levels count: a Feature, or a Feature inside a FeatureCollection, does not.
  */
 export const MAX_GEOJSON_NESTING_DEPTH = 32;
+
+/**
+ * The most Feature and FeatureCollection wrappers read around a geometry. A valid value has at most
+ * two (a FeatureCollection, then a Feature), so deeper wrapping is not read and cannot exhaust the
+ * stack either.
+ */
+const MAX_FEATURE_WRAPPERS = 2;
 
 /**
  * Two finite numbers in the WGS84 range, the rule the indexer applies (`_is_valid_lon_lat` in
@@ -61,9 +69,10 @@ export function geoJsonPointCoordinates(
     limit: number = Number.POSITIVE_INFINITY
 ): Array<[number, number]> {
     const points: Array<[number, number]> = [];
-    const walk = (value: any, depth: number): void => {
+    const walk = (value: any, depth: number, wrappers: number): void => {
         if (!value || typeof value !== "object") return;
-        if (depth > MAX_GEOJSON_NESTING_DEPTH || points.length >= limit) return;
+        if (depth > MAX_GEOJSON_NESTING_DEPTH || wrappers > MAX_FEATURE_WRAPPERS) return;
+        if (points.length >= limit) return;
         switch (value.type) {
             case "Point":
                 if (isPosition(value.coordinates)) {
@@ -80,22 +89,22 @@ export function geoJsonPointCoordinates(
                 break;
             case "GeometryCollection":
                 if (Array.isArray(value.geometries)) {
-                    for (const geometry of value.geometries) walk(geometry, depth + 1);
+                    for (const geometry of value.geometries) walk(geometry, depth + 1, wrappers);
                 }
                 break;
             case "Feature":
-                walk(value.geometry, depth + 1);
+                walk(value.geometry, depth, wrappers + 1);
                 break;
             case "FeatureCollection":
                 if (Array.isArray(value.features)) {
-                    for (const feature of value.features) walk(feature, depth + 1);
+                    for (const feature of value.features) walk(feature, depth, wrappers + 1);
                 }
                 break;
             default:
                 break;
         }
     };
-    walk(geoJson, 1);
+    walk(geoJson, 1, 0);
     return points;
 }
 
