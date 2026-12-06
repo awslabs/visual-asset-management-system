@@ -550,34 +550,42 @@ export const FileVersionsTable: React.FC<FileVersionsTableProps> = ({
         {
             id: "actions",
             header: "Actions",
+            // The row's actions are icon buttons, as the frontend rules put several row actions
+            // (WEB_FRONTEND.md, "Table width"). As text buttons side by side they need 320 px, and at
+            // a laptop width the column had about 96 px, so each label broke one letter per line
+            // (#2322). A minimum column width that wide makes the table wider than its area. An icon
+            // button's name is its ariaLabel, and it shows a disabled action's reason as a text
+            // button does.
             cell: (item: FileVersion) => (
-                <SpaceBetween direction="horizontal" size="xs">
+                <SpaceBetween direction="horizontal" size="xxs">
                     <Button
-                        variant={!item.isArchived && downloadDisabledReason ? "normal" : "link"}
-                        onClick={() => handleDownloadVersion(item.versionId)}
+                        variant="icon"
+                        iconName="download"
+                        ariaLabel={`Download version ${item.versionId}`}
                         disabled={item.isArchived || !!downloadDisabledReason}
                         disabledReason={item.isArchived ? undefined : downloadDisabledReason}
-                    >
-                        Download
-                    </Button>
+                        onClick={() => handleDownloadVersion(item.versionId)}
+                    />
+                    {/* View is for a version other than the current one. */}
                     {currentVersionId !== item.versionId && (
                         <Button
-                            variant="link"
-                            onClick={() => handleViewVersion(item.versionId)}
+                            variant="icon"
+                            iconName="external"
+                            ariaLabel={`View version ${item.versionId}`}
                             disabled={item.isArchived}
-                        >
-                            View
-                        </Button>
+                            onClick={() => handleViewVersion(item.versionId)}
+                        />
                     )}
+                    {/* Revert To is for a version that is not the latest and is not archived. */}
                     {!item.isLatest && !item.isArchived && (
                         <Button
-                            variant={revertDisabledReason ? "normal" : "link"}
-                            onClick={() => handleRevertVersion(item.versionId)}
+                            variant="icon"
+                            iconName="undo"
+                            ariaLabel={`Revert to version ${item.versionId}`}
                             disabled={!!revertDisabledReason}
                             disabledReason={revertDisabledReason}
-                        >
-                            Revert To
-                        </Button>
+                            onClick={() => handleRevertVersion(item.versionId)}
+                        />
                     )}
                 </SpaceBetween>
             ),

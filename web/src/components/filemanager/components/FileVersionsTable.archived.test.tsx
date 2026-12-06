@@ -60,14 +60,25 @@ describe("FileVersionsTable on an archived asset", () => {
         expect(fetchFileVersions).toHaveBeenCalledWith(
             expect.objectContaining({ filePath: "/a.txt", showArchived: true })
         );
-        expect(screen.queryByRole("button", { name: "Download" })).not.toBeInTheDocument();
-        expect(screen.queryByRole("button", { name: "Revert To" })).not.toBeInTheDocument();
+        // On an archived asset the table drops the Actions column, so no row has an action button.
+        expect(
+            screen.queryByRole("button", { name: /^Download version / })
+        ).not.toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: /^View version / })).not.toBeInTheDocument();
+        expect(
+            screen.queryByRole("button", { name: /^Revert to version / })
+        ).not.toBeInTheDocument();
     });
 
     it("a live asset's versions keep their actions", async () => {
         renderTable(false);
-        expect((await screen.findAllByRole("button", { name: "Download" })).length).toBe(2);
-        expect(screen.getByRole("button", { name: "Revert To" })).toBeInTheDocument();
+        // Both rows keep a Download. v1 is not the latest, so it also has Revert To; and it is not
+        // the current version, so it has View.
+        expect((await screen.findAllByRole("button", { name: /^Download version / })).length).toBe(
+            2
+        );
+        expect(screen.getByRole("button", { name: "View version v1" })).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Revert to version v1" })).toBeInTheDocument();
         expect(fetchFileVersions).toHaveBeenCalledWith(
             expect.objectContaining({ showArchived: false })
         );
