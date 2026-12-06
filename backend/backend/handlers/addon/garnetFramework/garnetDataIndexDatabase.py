@@ -20,7 +20,7 @@ from botocore.exceptions import ClientError
 from botocore.config import Config
 from aws_lambda_powertools.utilities.typing import LambdaContext
 from aws_lambda_powertools.utilities.parser import parse, ValidationError
-from common.assetLocations import normalize_base_prefix
+from common.assetLocations import layout_fields, normalize_base_prefix
 from common.resourceNames import get_table_name, ResourceKeys
 from customLogging.logger import safeLogger
 from customLogging.auditLogging import audited_handler, current_audit_context, log_action
@@ -251,6 +251,12 @@ def convert_database_to_ngsi_ld(database_data: Dict[str, Any], bucket_details: O
                     "type": "Property",
                     "value": bucket_details['baseAssetsPrefix']
                 }
+            
+            if bucket_details.get('assetLayout'):
+                ngsi_ld_entity["assetLayout"] = {
+                    "type": "Property",
+                    "value": bucket_details['assetLayout']
+                }
         
         # Add metadata properties
         if database_data.get('createdBy'):
@@ -419,7 +425,8 @@ def get_bucket_details(bucket_id: str) -> Optional[Dict[str, Any]]:
         result = {
             'bucketId': bucket_id,
             'bucketName': bucket_name,
-            'baseAssetsPrefix': base_assets_prefix
+            'baseAssetsPrefix': base_assets_prefix,
+            **layout_fields(bucket)
         }
         
         logger.info(f"Returning bucket details: {json.dumps(result, default=decimal_to_number)}")

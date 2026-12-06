@@ -20,7 +20,8 @@ from botocore.exceptions import ClientError
 from botocore.config import Config
 from aws_lambda_powertools.utilities.typing import LambdaContext
 from aws_lambda_powertools.utilities.parser import parse, ValidationError
-from common.assetLocations import normalize_base_prefix
+from common.assetLocations import layout_fields, normalize_base_prefix
+from common.fileAttribution import stored_location
 from common.resourceNames import get_table_name, ResourceKeys
 from customLogging.logger import safeLogger
 from customLogging.auditLogging import audited_handler, current_audit_context, log_action
@@ -511,6 +512,16 @@ def convert_asset_to_ngsi_ld(
                     "value": bucket_details['baseAssetsPrefix']
                 }
         
+        # The asset's location in its bucket: the stored location, or the folder the registration's
+        # layout derives for a row that stores none
+        asset_location = stored_location(asset_data, bucket_details) if (
+            (asset_data.get('assetLocation') or {}).get('Key') or bucket_details) else ''
+        if asset_location:
+            ngsi_ld_entity["assetLocation"] = {
+                "type": "Property",
+                "value": asset_location
+            }
+        
         # Add boolean properties
         if 'isDistributable' in asset_data:
             ngsi_ld_entity["isDistributable"] = {
@@ -708,7 +719,8 @@ def get_bucket_details(bucket_id: str) -> Optional[Dict[str, Any]]:
         return {
             'bucketId': bucket_id,
             'bucketName': bucket_name,
-            'baseAssetsPrefix': base_assets_prefix
+            'baseAssetsPrefix': base_assets_prefix,
+            **layout_fields(bucket)
         }
     except Exception as e:
         logger.exception(f"Error getting bucket details for {bucket_id}: {e}")
