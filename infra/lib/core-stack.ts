@@ -407,9 +407,12 @@ export class CoreVAMSStack extends cdk.Stack {
             // does not build. The value is a plain string, so it adds no cross-stack reference.
             // The audit log search switch (a core feature gated like an add-on, so its /audit routes
             // leave the listings when it is off) is carried in the same list.
+            // Natural-language search (app.vectorSearch.enabled) is the other such core feature: its
+            // POST /search/nlp route exists only when it is on (SearchBuilderNestedStack).
             const addonFeaturesEnabled = [
                 ...addonBuilderNestedStack.enabledFeatures,
                 ...(auditSearchEnabled ? [VAMS_APP_FEATURES.AUDITLOGSEARCH] : []),
+                ...(props.config.app.vectorSearch.enabled ? [VAMS_APP_FEATURES.VECTORSEARCH] : []),
             ].join(",");
             for (const listingFunction of [
                 ...apiBuilderNestedStack.addonFeatureListingFunctions,

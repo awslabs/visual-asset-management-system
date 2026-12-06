@@ -128,6 +128,82 @@ class TestReadBudget:
 
 
 @pytest.mark.unit
+class TestReadCallCap:
+    """#1900: a read that stays throttled makes at most READ_MAX_CALLS calls, whatever the jitter,
+    and its sleeps keep those calls apart inside the budget."""
+
+    JITTERS = {
+        "shortest": lambda low, high: low,
+        "middle": lambda low, high: (low + high) / 2,
+        "longest": lambda low, high: high,
+    }
+
+    @pytest.mark.parametrize("jitter", sorted(JITTERS))
+    def test_a_read_throttled_for_its_whole_budget_makes_five_calls(self, make_helper, clock, jitter):
+        stub = ParameterStoreStub(fault=always(throttled))
+        helper = make_helper(stub)
+        helper._uniform = self.JITTERS[jitter]
+        started = clock.now
+
+        with pytest.raises(helper.ParameterUnavailableError):
+            helper.get_parameter_value(NAME)
+
+        assert helper.READ_MAX_CALLS == 5
+        assert stub.calls == [NAME] * helper.READ_MAX_CALLS
+        assert len(clock.sleeps) == helper.READ_MAX_CALLS - 1, "the read slept after its last call"
+        assert clock.now - started < helper.PARAMETER_READ_BUDGET_SECONDS
+
+    def test_the_sleeps_between_calls_have_a_floor_of_half_their_cap(self, make_helper, clock):
+        stub = ParameterStoreStub(fault=always(throttled))
+        helper = make_helper(stub)
+        bounds = []
+        helper._uniform = lambda low, high: bounds.append((low, high)) or low
+
+        with pytest.raises(helper.ParameterUnavailableError):
+            helper.get_parameter_value(NAME)
+
+        # The fifth draw is the back-off window's jitter, taken after the read gave up.
+        assert bounds[:4] == [(0.125, 0.25), (0.25, 0.5), (0.5, 1.0), (0.5, 1.0)]
+        assert len(bounds) == 5
+        assert [seconds for _, seconds in clock.sleeps] == [0.125, 0.25, 0.5, 0.5]
+
+    def test_a_read_that_succeeds_on_its_last_call_completes(self, make_helper):
+        helper_calls = load_ssm_parameters().READ_MAX_CALLS
+        stub = ParameterStoreStub({NAME: "https://search.example"},
+                                  errors={NAME: [throttled] * (helper_calls - 1)})
+        helper = make_helper(stub)
+
+        assert helper.get_parameter_value(NAME) == "https://search.example"
+        assert stub.calls == [NAME] * helper_calls
+        assert helper._failed_reads == 0
+
+    def test_the_capped_read_opens_the_back_off_window_and_logs_its_calls(self, make_helper, clock):
+        stub = ParameterStoreStub(fault=always(throttled))
+        helper = make_helper(stub)
+
+        with pytest.raises(helper.ParameterUnavailableError) as refused:
+            helper.get_parameter_value(NAME)
+
+        assert _error_code_of(refused.value.__cause__) == "ThrottlingException"
+        assert helper._failed_reads == 1 and window_left(helper, clock) > 0
+        errors = helper.logger.at("error")
+        assert len(errors) == 1 and f"after {helper.READ_MAX_CALLS} calls" in errors[0]
+
+    def test_the_uncached_read_is_capped_too(self, make_helper):
+        stub = ParameterStoreStub(fault=always(throttled))
+        helper = make_helper(stub)
+
+        with pytest.raises(helper.ParameterUnavailableError):
+            helper.read_parameter_value(NAME)
+
+        assert stub.calls == [NAME] * helper.READ_MAX_CALLS
+
+
+def _error_code_of(error):
+    return error.response["Error"]["Code"]
+
+
+@pytest.mark.unit
 class TestReadClient:
     """R1: the client gives up a call quickly and leaves the retries to the read loop. Search, the
     indexers and the secure-config handler built theirs with Rule 6's dict: 60 s timeouts, six attempts."""

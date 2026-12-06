@@ -51,8 +51,9 @@ class ApiRoute(NamedTuple):
     ``addon_feature`` names the add-on feature switch (``common/addonFeatures.py``)
     a route of ``common/addonApiRoutes.py`` is deployed under, so the route
     listings leave it out on a deployment without that add-on; ``None`` for a
-    route every deployment serves. A core feature that can be switched off (audit log search) uses
-    the same field with its own switch name (``CORE_FEATURE_AUDIT_LOG_SEARCH``).
+    route every deployment serves. A core feature that can be switched off uses the same field with
+    its own switch name: audit log search (``CORE_FEATURE_AUDIT_LOG_SEARCH``) and natural-language
+    search (``CORE_FEATURE_VECTOR_SEARCH``).
     """
 
     path: str
