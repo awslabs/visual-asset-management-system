@@ -1020,6 +1020,10 @@ def execution_row_is_system(main_item) -> bool:
 # rows. SKIPPED is terminal from the moment it is written: the record has no state machine, no pipeline
 # rows and no locks, so no abort, reconcile, log capture or terminal writer ever acts on it.
 EXECUTION_STATUS_SKIPPED = "SKIPPED"
+# The statuses a main or pipeline execution row ends in, the one set every handler reads (abort,
+# reconcile, error handler, slot reclaim, system workflow launcher). A status added here reaches all of
+# them; a handler keeps no copy of its own.
+TERMINAL_EXECUTION_STATUSES = ("SUCCEEDED", "FAILED", "ABORTED", "TIMED_OUT", EXECUTION_STATUS_SKIPPED)
 MAX_SKIP_RECORD_INPUT_ROWS = 100
 # How many of the skipped files the details view's `skip` block names; the rest are read through the
 # details files route (collection=input), which pages the same input rows.

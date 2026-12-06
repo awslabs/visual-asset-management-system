@@ -473,7 +473,7 @@ NON_SUCCESS_TERMINAL_STATUSES = ("FAILED", "ABORTED", "TIMED_OUT")
 # All Step Functions / VAMS terminal statuses. A pipeline or workflow row already in one
 # of these is finished and is left untouched by an abort (only in-flight rows are aborted). SKIPPED is
 # a refused trigger launch's record (er.EXECUTION_STATUS_SKIPPED), terminal from its first write.
-TERMINAL_STATUSES = ("SUCCEEDED", "FAILED", "ABORTED", "TIMED_OUT", er.EXECUTION_STATUS_SKIPPED)
+TERMINAL_STATUSES = er.TERMINAL_EXECUTION_STATUSES
 
 # Status written to the main row and to each still-running pipeline row by an abort.
 ABORTED_STATUS = "ABORTED"
