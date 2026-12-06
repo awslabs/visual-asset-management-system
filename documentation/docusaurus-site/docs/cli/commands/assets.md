@@ -80,6 +80,12 @@ vamscli assets get <ASSET_ID> [OPTIONS]
 | `--show-archived`     | Flag | No       | Include archived assets           |
 | `--json-output`       | Flag | No       | Output raw JSON response          |
 
+The output prints a `Bucket Status` line when the asset's bucket registration is not `active`; a `disconnected` registration answers `409` to file and workflow actions on the asset. `--json-output` carries `bucketStatus` when the API returns it.
+
+:::note[Two meanings of `assetLocation`]
+In the asset JSON, `assetLocation.Key` (printed as `S3 Location`) is a key counted from the bucket root. In the results of `sync file push` and `sync file pull`, and in the `--asset-location` options of `file upload` and `sync`, `assetLocation` is a folder path inside the asset (`/textures/`). The sync results also carry that path as `assetPath`; use it when a script compares the two.
+:::
+
 ---
 
 ## assets update
