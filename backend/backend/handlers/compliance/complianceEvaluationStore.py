@@ -81,7 +81,10 @@ from common.compliance import listing
 from common.compliance.auditRecord import build_audit_item
 from common.dynamodb import query_all_items, to_update_expr
 from common.resourceNames import ResourceKeys, get_table_name
-from common.assetLocations import contains, normalize_location, object_key_for_path, relative_path_in
+from common.assetLocations import (
+    NestedLocations, contains, normalize_location, object_key_for_path, relative_path_in)
+from common.bucketRegistrations import STATE_ACTIVE, registration_state
+from common.fileAttribution import nested_locations_of_asset
 from common.s3 import (
     bucket_region_fields,
     list_all_object_versions,
@@ -721,6 +724,11 @@ def asset_s3_location(asset: Dict[str, Any]) -> Optional[Tuple[str, str]]:
     bucket_name = rows[0].get("bucketName") if rows else None
     if not bucket_name:
         return None
+    if registration_state(rows[0]) != STATE_ACTIVE:
+        # The shared answer of the other file routes: a disconnected registration's bucket is not listed.
+        # The caller reports the files as not listable (a tooling error, not a verdict on the files).
+        logger.warning(f"The bucket registration {bucket_id} of the asset is not connected; its files are not listed")
+        return None
     bucket_region_fields(rows[0])
     return bucket_name, key
 
@@ -735,15 +743,26 @@ def resolve_asset_s3_location(database_id: str, asset_id: str) -> Optional[Tuple
     return location
 
 
-def list_file_keys_under(bucket: str, prefix: str) -> List[str]:
+def asset_nested_locations(asset: Optional[Dict[str, Any]], bucket: str, prefix: str) -> NestedLocations:
+    """The stored locations of other assets nested in the asset's location: the files they hold are
+    those assets', so the asset's evaluation leaves them out, as every file route does
+    (`common.fileAttribution.nested_locations_of_asset`, a read). Raises when the lookup fails: the
+    caller treats the files as not listable rather than evaluating another asset's files."""
+    return nested_locations_of_asset(asset_table, None, asset, bucket, prefix,
+                                     asset_table_name=asset_table_name)
+
+
+def list_file_keys_under(bucket: str, prefix: str, nested: Optional[NestedLocations] = None) -> List[str]:
     """The asset-relative `/…` keys of every object under an asset's S3 prefix, paged to exhaustion,
     folder markers dropped, sorted. An archived file's current version is a delete marker, so it is
-    not listed."""
+    not listed. Keys a nested asset's location holds (`nested`) are left out."""
     keys = set()
     # Under the location without a stored leading '/', the keys uploads write and the file routes act on (#2240)
     for entry in list_all_objects(bucket, normalize_location(prefix), client=s3_client):
         key = entry.get("Key", "")
         if not key or key.endswith("/") or not contains(prefix, key):
+            continue
+        if nested is not None and not nested.keep(key):
             continue
         keys.add(relative_path_in(prefix, key))
     return sorted(keys)
@@ -755,7 +774,12 @@ def list_asset_file_keys(database_id: str, asset_id: str) -> Optional[List[str]]
     location = resolve_asset_s3_location(database_id, asset_id)
     if location is None:
         return None
-    return list_file_keys_under(*location)
+    try:
+        nested = asset_nested_locations(None, *location)
+    except Exception as e:
+        logger.exception(f"Could not read the locations nested in asset {database_id}:{asset_id}: {e}")
+        return None
+    return list_file_keys_under(*location, nested=nested)
 
 
 def object_change_source(bucket: str, key: str) -> str:
@@ -805,6 +829,7 @@ def get_current_files(database_id: str, asset_id: str,
         return None
     bucket, prefix = location
     try:
+        nested = asset_nested_locations(asset, bucket, prefix)
         # Under the location without a stored leading '/', the keys uploads write and the file routes act on (#2240)
         listing = list_all_object_versions(bucket, normalize_location(prefix), client=s3_client)
     except Exception as e:
@@ -814,7 +839,7 @@ def get_current_files(database_id: str, asset_id: str,
     for version in listing.get("Versions") or []:
         key = version.get("Key", "")
         if (not version.get("IsLatest") or not key or key.endswith("/")
-                or not contains(prefix, key)):
+                or not contains(prefix, key) or not nested.keep(key)):
             continue
         relative = relative_path_in(prefix, key)
         version_id = version.get("VersionId")
@@ -1718,7 +1743,14 @@ def start_pipeline_rule_executions(
     def asset_file_keys() -> Optional[List[str]]:
         if "keys" not in cache:
             location = asset_location()
-            cache["keys"] = list_file_keys_under(*location) if location else None
+            keys = None
+            if location:
+                try:
+                    nested = asset_nested_locations(None, *location)
+                    keys = list_file_keys_under(*location, nested=nested)
+                except Exception as e:
+                    logger.exception(f"Could not list the files of asset {database_id}:{asset_id}: {e}")
+            cache["keys"] = keys
         return cache["keys"]
 
     def file_change_source(relative_key: str) -> str:
