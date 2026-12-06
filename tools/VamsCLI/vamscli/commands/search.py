@@ -1178,6 +1178,8 @@ def _require_vector_search(profile_manager) -> None:
               help='Hard filter on the file extension, e.g. glb (repeatable)')
 @click.option('--no-segments', is_flag=True,
               help='Match whole-file vectors only; skip video windows and text chunks')
+@click.option('--no-enrich', is_flag=True,
+              help='Skip the OpenSearch enrichment step (hits then carry no OpenSearch fields)')
 @click.option('--filters', '--filter', 'filters',
               help='OpenSearch filters in JSON array or query string format '
                    '(ignored with a warning when OpenSearch is disabled)')
@@ -1189,7 +1191,7 @@ def _require_vector_search(profile_manager) -> None:
 @click.pass_context
 @requires_setup_and_auth
 def nlp(ctx: click.Context, query: str, entity_type: str, databases: tuple, include_archived: bool,
-        size: int, file_classes: tuple, file_exts: tuple, no_segments: bool,
+        size: int, file_classes: tuple, file_exts: tuple, no_segments: bool, no_enrich: bool,
         filters: Optional[str], metadata_query: Optional[str], output_format: str, json_output: bool):
     """
     Search files by meaning, using a natural-language query (vector search).
@@ -1205,11 +1207,14 @@ def nlp(ctx: click.Context, query: str, entity_type: str, databases: tuple, incl
     were ranked; narrow the search with -d, --file-class or --file-ext rather than raising
     --size (100 is the ceiling).
 
+    --no-enrich skips the OpenSearch enrichment step (API field `enrich`, default on).
+
     Examples:
         vamscli search nlp -q "rusty pipe near the north tank"
         vamscli search nlp -q "forklift safety training video" -d plant-a -d plant-b --size 10
         vamscli search nlp -q "hydraulic schematic" --file-class document --no-segments
         vamscli search nlp -q "turbine blade" --entity-type asset --json-output
+        vamscli search nlp -q "turbine blade" --no-enrich
     """
     # Setup/auth already validated by the decorator; the feature gate names why it refuses
     profile_manager = get_profile_manager_from_context(ctx)
@@ -1240,6 +1245,8 @@ def nlp(ctx: click.Context, query: str, entity_type: str, databases: tuple, incl
             search_request["fileExtensions"] = list(file_exts)
         if no_segments:
             search_request["includeSegments"] = False
+        if no_enrich:
+            search_request["enrich"] = False
         if filters:
             search_request["filters"] = _parse_filters(filters)
         if metadata_query:
