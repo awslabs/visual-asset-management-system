@@ -291,6 +291,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 **Changed:**
 
 -   **CAD STEP agent scripts without network** — The GenAI CAD STEP agent runs the scripts it generates without network access, on both runtimes; the agent keeps its own model and AWS calls. (issue #2405)
+-   **CAD STEP agent fails closed** — The GenAI CAD STEP agent runs no generated script when its process hardening is missing: the `fargate` job fails with the reason and the `agentcore` runtime refuses the run. (issue #2424)
 -   The 3D Preview Thumbnail pipeline is a system pipeline in the `SYSTEM - Preview` category. (issue #340)
 -   The backend Lambda layer pins boto3/botocore 1.43.126. (issue #316)
 -   The `/search` routes read their OpenSearch environment lazily and return `404` when OpenSearch is disabled. (issue #342)
