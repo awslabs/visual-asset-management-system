@@ -417,7 +417,8 @@ describe("skills restate the steering they scaffold", () => {
 
     test("/add-api-endpoint cites the /search/nlp route as its worked example, spelled as apiRoutes.py spells it", () => {
         const routes = readRepo(path.join("backend", "backend", "common", "apiRoutes.py"));
-        const declaration = 'API_SEARCH_NLP = ApiRoute("/search/nlp", (POST,), "search")';
+        const declaration =
+            'API_SEARCH_NLP = ApiRoute("/search/nlp", (POST,), "search", addon_feature=CORE_FEATURE_VECTOR_SEARCH)';
         expect(routes).toContain(declaration);
         const skill = readRepo(path.join(".claude", "commands", "add-api-endpoint.md"));
         expect(skill).toContain(declaration);
