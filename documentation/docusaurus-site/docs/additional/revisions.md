@@ -792,6 +792,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Potree preview of a point cloud with no extent** — The Potree point cloud preview refuses a `.ply` file whose header declares fewer than two vertices before any job starts, and a run that PotreeConverter stops with exit code 123 names the usual cause, a point cloud with no extent (no points, or all of them at one position), and still points to the container logs for the other input errors that use that code. (issue #2230)
 -   **Fewer calls from a throttled Parameter Store read** — A single-parameter read that stays throttled makes at most five calls inside its 4-second budget, instead of about 11, so it takes less of the account's Parameter Store capacity from the reads that can succeed. (issue #1900)
 -   **Garnet bucket details carry the registration layout** — The Garnet Framework add-on's asset, database and file indexers pass `assetLayout` with the bucket details, so an asset row with no stored location on a `{databaseId}/{assetId}` registration resolves to its database folder. (issue #2397)
+-   **Garnet entities say where an asset's files are** — The Garnet Framework add-on's `VAMSAsset` entity carries `assetLocation` (the stored location, or the folder the registration's layout derives) and `VAMSDatabase` carries `assetLayout`, so a consumer can find an asset's files on a `{databaseId}/{assetId}` registration or an existing bucket folder. (issue #2398)
 
 **Documentation:**
 
