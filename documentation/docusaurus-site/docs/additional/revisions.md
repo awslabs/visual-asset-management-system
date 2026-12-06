@@ -305,6 +305,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 
 **Key fixes:**
 
+-   **File versions actions readable on a laptop screen** — The file versions table's Download, View and Revert To are icon buttons in each row, where at about 1280 px their labels wrapped one letter per line; each is still disabled for the same reasons and still says why. (issue #2322)
 -   **Workflow shown read-only without the update route** — A workflow opened by a role that may not update it is shown read-only, and the templates of pipelines the role cannot read are not requested. (issue #1176)
 -   **Execute dialog describes whole-asset and folder selections** — The execute dialog describes whole-asset and folder selections correctly and shows a loading state, with Retry on failure, for the workflow list. (issue #1144)
 -   **Pipeline form fields announce hints and errors** — Pipeline form fields announce their hint and validation message to screen readers. (issue #1142)
