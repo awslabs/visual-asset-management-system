@@ -2093,7 +2093,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "text",
         section: "pipelines-gpu",
         advanced: true,
-        help: "Set this or the secret ARN (exactly one). Stored in Secrets Manager at deploy.",
+        help: "For test deployments; a warning is shown. The token value, stored in Secrets Manager at deploy through a Lambda function's code. Set this or the secret ARN (recommended), not both.",
         visibleWhen: (c) => !!getByPath(c, `${COSMOS}.enabled`),
     },
     {
@@ -2102,7 +2102,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "text",
         section: "pipelines-gpu",
         advanced: true,
-        help: "Alternative to the token value: the complete ARN of an existing Secrets Manager secret that holds the token as plain text. Set exactly one of the two. The token then never enters the config file or the CDK assets bucket.",
+        help: "Recommended. The complete ARN of an existing Secrets Manager secret that holds the token as plain text. Set this or the token value, not both. The token then never enters the config file or the CDK assets bucket.",
         visibleWhen: (c) => !!getByPath(c, `${COSMOS}.enabled`),
     },
     {
@@ -2150,7 +2150,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "text",
         section: "pipelines-gpu",
         advanced: true,
-        help: "Set this or the secret ARN (exactly one). Must have access to nvidia/GR00T-N1.5-3B.",
+        help: "For test deployments; a warning is shown. The token value, stored in Secrets Manager at deploy through a Lambda function's code. Set this or the secret ARN (recommended), not both. Must have access to nvidia/GR00T-N1.5-3B.",
         visibleWhen: (c) => !!getByPath(c, `${GR00T}.enabled`),
     },
     {
@@ -2159,7 +2159,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "text",
         section: "pipelines-gpu",
         advanced: true,
-        help: "Alternative to the token value: the complete ARN of an existing Secrets Manager secret that holds the token as plain text. Set exactly one of the two. The token then never enters the config file or the CDK assets bucket.",
+        help: "Recommended. The complete ARN of an existing Secrets Manager secret that holds the token as plain text. Set this or the token value, not both. The token then never enters the config file or the CDK assets bucket.",
         visibleWhen: (c) => !!getByPath(c, `${GR00T}.enabled`),
     },
     {
@@ -2209,7 +2209,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "text",
         section: "pipelines-gpu",
         advanced: true,
-        help: "Set this or the secret ARN (exactly one). Stored in Secrets Manager at deploy.",
+        help: "For test deployments; a warning is shown. The token value, stored in Secrets Manager at deploy through a Lambda function's code. Set this or the secret ARN (recommended), not both.",
         visibleWhen: (c) => !!getByPath(c, `${COSMOS3}.enabled`),
     },
     {
@@ -2218,7 +2218,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "text",
         section: "pipelines-gpu",
         advanced: true,
-        help: "Alternative to the token value: the complete ARN of an existing Secrets Manager secret that holds the token as plain text. Set exactly one of the two. The token then never enters the config file or the CDK assets bucket.",
+        help: "Recommended. The complete ARN of an existing Secrets Manager secret that holds the token as plain text. Set this or the token value, not both. The token then never enters the config file or the CDK assets bucket.",
         visibleWhen: (c) => !!getByPath(c, `${COSMOS3}.enabled`),
     },
     {
@@ -2267,7 +2267,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "text",
         section: "pipelines-gpu",
         advanced: true,
-        help: "Set this or the secret ARN (exactly one), unless only the Blender agent is enabled. Stored in Secrets Manager at deploy.",
+        help: "For test deployments; a warning is shown. The token value, stored in Secrets Manager at deploy through a Lambda function's code. Set this or the secret ARN (recommended), not both, unless only the Blender agent is enabled.",
         visibleWhen: (c) => !!getByPath(c, `${IMAGETO3D}.enabled`),
     },
     {
@@ -2276,7 +2276,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "text",
         section: "pipelines-gpu",
         advanced: true,
-        help: "Alternative to the token value: the complete ARN of an existing Secrets Manager secret that holds the token as plain text. Set exactly one of the two. The token then never enters the config file or the CDK assets bucket.",
+        help: "Recommended. The complete ARN of an existing Secrets Manager secret that holds the token as plain text. Set this or the token value, not both. The token then never enters the config file or the CDK assets bucket.",
         visibleWhen: (c) => !!getByPath(c, `${IMAGETO3D}.enabled`),
     },
     {
