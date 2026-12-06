@@ -25,8 +25,21 @@ const viewerSources = fs
     )
     .filter((f) => /\.tsx$/.test(f) && !/\.test\./.test(f));
 
-/** A style block that sets `bottom` to a literal pixel string and `right` on the next line. */
-const LITERAL_BOTTOM_RIGHT = /bottom:[^\n]*"\d+px"[^\n]*\r?\n\s*right:/;
+/** `bottom` set to a literal offset: a pixel string such as "10px" or a plain number such as 10. */
+const LITERAL_BOTTOM =
+    /(?:^|[\s{,;])bottom:\s*(?:["']\d+(?:\.\d+)?px["']|\d+(?:\.\d+)?)\s*(?:[,;}\r\n]|$)/;
+const SETS_RIGHT = /(?:^|[\s{,;])right:/;
+const SETS_TOP = /(?:^|[\s{,;])top:/;
+
+/**
+ * The style blocks (object literals with no nested braces) that anchor a box to the bottom-right
+ * corner at a literal bottom offset, with `bottom` and `right` in either order. A block that also
+ * sets `top` stretches from top to bottom, such as a full-size overlay, and is not a corner box.
+ */
+const literalBottomRightBlocks = (src: string): string[] =>
+    (src.match(/\{[^{}]*\}/g) ?? []).filter(
+        (block) => LITERAL_BOTTOM.test(block) && SETS_RIGHT.test(block) && !SETS_TOP.test(block)
+    );
 
 describe("bottom-right viewer boxes clear the host footer (#2344)", () => {
     it("HOST_FOOTER_TOP_PX is the footer's top edge in the host stylesheet", () => {
@@ -54,9 +67,27 @@ describe("bottom-right viewer boxes clear the host footer (#2344)", () => {
         expect(viewerSources.length).toBeGreaterThan(10);
     });
 
+    it.each([
+        ["bottom first", '{ position: "absolute", bottom: "10px", right: "10px" }'],
+        ["right first", '{\n    right: "10px",\n    bottom: "10px",\n}'],
+        ["a numeric bottom", "{ bottom: 10, right: 10 }"],
+        ["single quotes", "{ right: 0, bottom: '70px' }"],
+    ])("the guard catches a bottom-right box with %s", (_label, block) => {
+        expect(literalBottomRightBlocks(block)).toHaveLength(1);
+    });
+
+    it.each([
+        ["aboveHostFooter", "{ bottom: aboveHostFooter(10), right: 10 }"],
+        ["a full-size overlay", "{ top: 0, left: 0, right: 0, bottom: 0 }"],
+        ["a bottom-left box", '{ bottom: "10px", left: "10px" }'],
+        ["a bottom offset of a different name", '{ marginBottom: "10px", right: 0 }'],
+    ])("the guard lets %s through", (_label, block) => {
+        expect(literalBottomRightBlocks(block)).toEqual([]);
+    });
+
     it("no viewer anchors a right-side box at a literal bottom offset", () => {
         const offenders = viewerSources
-            .filter((f) => LITERAL_BOTTOM_RIGHT.test(fs.readFileSync(f, "utf8")))
+            .filter((f) => literalBottomRightBlocks(fs.readFileSync(f, "utf8")).length > 0)
             .map((f) => path.basename(f));
         expect(offenders).toEqual([]);
     });
