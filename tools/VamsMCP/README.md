@@ -630,9 +630,13 @@ paginated request per hit, so its `size` is clamped to 25; use
 `search_nlp` is the natural-language search: the query is embedded with the
 deployment's Amazon Bedrock model and ranked against the vector index, with or
 without OpenSearch (it needs the `VECTORSEARCH` feature switch instead). The tool
-is registered on every deployment and does not read the switch itself: where vector
-search is off the route does not exist, and the call returns an `APIError` result
-(`No deployed API route matches POST …/search/nlp (HTTP 403)…`) instead of hits. It takes
+is registered on every deployment and checks the switch before each call, as the
+CLI's `search nlp` does: where vector search is off the route does not exist, and
+the call returns the CLI's sentence `Natural-language search is not enabled for this
+environment (the VECTORSEARCH feature switch is off).` without sending a request. Only
+a feature list that was read and lacks the switch gives that answer: a local server
+whose CLI profile recorded no feature list, and a remote server whose read of the
+deployment's feature list fails, send the request and let the API answer. It takes
 `database_ids`, `entity_type`, `size` (1–100), `include_archived`, `file_classes`
 (validated against the indexed class ids, which the docstring lists),
 `file_extensions`, `metadata_query`, `geo_search`, `tags` and `include_segments`,

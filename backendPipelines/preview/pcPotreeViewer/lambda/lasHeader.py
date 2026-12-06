@@ -52,8 +52,10 @@ def needs_pdal_conversion(point_format: Optional[int]) -> bool:
     return point_format is not None and point_format not in POTREE_CONVERTER_POINT_FORMATS
 
 
-def _ranged_read(s3_client, bucket_name: str, object_key: str, version_id: str, first: int, last: int) -> bytes:
-    """Bytes ``first`` to ``last`` (inclusive) of the object; raises on any S3 failure."""
+def ranged_read(s3_client, bucket_name: str, object_key: str, version_id: str, first: int, last: int) -> bytes:
+    """Bytes ``first`` to ``last`` (inclusive) of the object; raises on any S3 failure.
+
+    plyHeader reads a PLY header with it as well."""
     kwargs = {
         "Bucket": bucket_name,
         "Key": object_key,
@@ -185,7 +187,7 @@ def read_routing_facts(s3_client, bucket_name: str, object_key: str, version_id:
     facts = {}
     location = f"s3://{bucket_name}/{object_key}"
     try:
-        prefix = _ranged_read(s3_client, bucket_name, object_key, version_id, 0, HEADER_PREFIX_BYTES - 1)
+        prefix = ranged_read(s3_client, bucket_name, object_key, version_id, 0, HEADER_PREFIX_BYTES - 1)
     except Exception as e:  # nosec B110 - the header read is advisory; the run keeps the direct path
         logger.warning(f"Could not read the LAS header of {location}: {e}")
         return facts
@@ -201,7 +203,7 @@ def read_routing_facts(s3_client, bucket_name: str, object_key: str, version_id:
         return facts
     first, last = block_range
     try:
-        vlr_block = _ranged_read(s3_client, bucket_name, object_key, version_id, first, last)
+        vlr_block = ranged_read(s3_client, bucket_name, object_key, version_id, first, last)
     except Exception as e:  # nosec B110 - advisory, as above
         logger.warning(f"Could not read the LAS VLRs of {location}: {e}")
         return facts

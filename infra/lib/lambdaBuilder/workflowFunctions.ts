@@ -2042,11 +2042,16 @@ export function buildWorkflowServiceV2Function(
             ],
         })
     );
+    // Create/UpdateStateMachine pass LAMBDA_ROLE_ARN (the workflow role) and nothing else, so the grant
+    // names that one role and only for Step Functions.
     fun.addToRolePolicy(
         new iam.PolicyStatement({
             effect: iam.Effect.ALLOW,
             actions: ["iam:PassRole"],
-            resources: [IAMArn("*" + config.name + "*").role],
+            resources: [workflowRole.roleArn],
+            conditions: {
+                StringEquals: { "iam:PassedToService": Service("STATES").PrincipalString },
+            },
         })
     );
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);

@@ -564,6 +564,30 @@ describe("the dependency maintenance of #2108", () => {
     });
 });
 
+describe("the filelock 4.3.0 bump", () => {
+    const pinOf = (model: string) =>
+        new Map(
+            ["requirements-build.lock", "requirements.lock", "requirements-gpl.lock"].flatMap(
+                (file) =>
+                    exportPins(
+                        fs.readFileSync(path.join(CONTAINER_DIR, "locks", model, file), "utf-8")
+                    ).map((p) => [normalize(p.name), p.version] as [string, string])
+            )
+        ).get("filelock");
+
+    it.each(["hunyuan3d", "stable3dgen", "step1x3d", "triposr", "sam3d"])(
+        "locks filelock 4.3.0, the release that fixes the filelock advisories, in the %s image",
+        (model) => {
+            expect(pinOf(model)).toBe("4.3.0");
+            const frozen = fs.readFileSync(
+                path.join(CONTAINER_DIR, "locks", model, "frozen-set.txt"),
+                "utf-8"
+            );
+            expect(frozen).toMatch(/^filelock==4\.3\.0$/m);
+        }
+    );
+});
+
 describe("the shared requirement files", () => {
     const root = path.join(__dirname, "..", "..", "..");
     const exemptions = (): string[] =>
@@ -674,5 +698,58 @@ describe("the SAM 3D conda environment", () => {
         const clone = steps.findIndex((s) => /git clone "\$SAM3D_REPO_URL" \/opt\/sam3d/.test(s));
         expect(clone).toBeGreaterThan(create);
         expect(steps[clone]).toContain("environments/default.yml");
+    });
+});
+
+/**
+ * An override that moves a package away from upstream's exact pin leaves `sam3d-objects` with an unmet requirement,
+ * which the build's `pip check` step fails on unless one of its allowed lines names it. The step is the last check
+ * before the image ships, so every such override must have its line there (#1909: OpenEXR 3.3.3 -> 3.3.9).
+ */
+describe("the SAM 3D build's pip check", () => {
+    const dir = path.join(CONTAINER_DIR, "locks", "sam3d");
+    const steps = instructions(
+        fs.readFileSync(path.join(CONTAINER_DIR, "Dockerfile.sam3d"), "utf-8")
+    );
+    const check = steps.find(
+        (s) => /^RUN /.test(s) && /pip check > \/tmp\/pip-check\.txt/.test(s)
+    )!;
+    const allowed = [...check.matchAll(/-e '([^']+)'/g)].map((m) => new RegExp(m[1]));
+    const upstream = new Map(
+        fs
+            .readFileSync(path.join(dir, "upstream", "requirements.txt.recorded"), "utf-8")
+            .split(/\r?\n/)
+            .map((l) => /^([A-Za-z0-9][A-Za-z0-9._-]*)==(\S+)$/.exec(l.trim()))
+            .filter((m): m is RegExpExecArray => m !== null)
+            .map((m) => [normalize(m[1]), m[2]] as [string, string])
+    );
+    const moved = tomlArray(
+        fs.readFileSync(path.join(dir, "pyproject.toml"), "utf-8"),
+        "override-dependencies"
+    )
+        .map((o) => /^([A-Za-z0-9][A-Za-z0-9._-]*)==(\S+)$/.exec(o))
+        .filter((m): m is RegExpExecArray => m !== null)
+        .map((m) => ({
+            name: normalize(m[1]),
+            version: m[2],
+            pinned: upstream.get(normalize(m[1])),
+        }))
+        .filter((o) => o.pinned !== undefined && o.pinned !== o.version);
+
+    it("allows the unmet upstream pin of every override that moves one", () => {
+        // [control] the step and its allowed lines were found, and xatlas and openexr are moved.
+        expect(allowed.length).toBeGreaterThanOrEqual(3);
+        expect(moved.map((o) => o.name).sort()).toEqual(["openexr", "xatlas"]);
+        for (const o of moved) {
+            const line = `sam3d-objects 0.0.1 has requirement ${o.name}==${o.pinned}, but you have ${o.name} ${o.version}.`;
+            expect([line, allowed.some((re) => re.test(line))]).toEqual([line, true]);
+        }
+    });
+
+    it("allows nothing else for the moved packages", () => {
+        for (const o of moved) {
+            const other = `sam3d-objects 0.0.1 has requirement ${o.name}==${o.pinned}, but you have ${o.name} 0.0.0.`;
+            expect([other, allowed.some((re) => re.test(other))]).toEqual([other, false]);
+        }
     });
 });
