@@ -1916,9 +1916,9 @@ def list_executions(
     """Use to find workflow runs across every workflow and asset, newest first. For ONE asset's runs
     use list_workflow_executions().
 
-    Equality filters: status (RUNNING, SUCCEEDED, FAILED, ABORTED, SKIPPED), workflow_id,
+    Equality filters: status (NEW, RUNNING, SUCCEEDED, FAILED, ABORTED, TIMED_OUT, SKIPPED), workflow_id,
     workflow_database_id, trigger_type ('manual', 'fileUpload', or a system value such as
-    'System-Reindex'), group_id, triggered_by_user_id; exclude_status drops statuses (e.g. "SKIPPED").
+    'System-Reindex'), group_id, triggered_by_user_id; exclude_status drops statuses.
     A SKIPPED row is not a run: do not count it. System runs are hidden unless include_system=true,
     both workflow ids name one, or a system trigger_type or group_id is given (`includeSystem`,
     `systemRunsHint`; `isSystem`).
