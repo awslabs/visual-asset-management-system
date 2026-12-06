@@ -82,6 +82,10 @@ async function renderTable(isDistributable?: boolean) {
 const rowAction = (action: string, versionId: string) =>
     screen.getByRole("button", { name: `${action} version ${versionId}` });
 
+/** Every row's button for an action, one per version the table lists. */
+const everyRowAction = (action: string) =>
+    screen.getAllByRole("button", { name: new RegExp(`^${action} version `) });
+
 /** The reason a disabled control announces: the hidden text its aria-describedby names. */
 const describedReason = (el: HTMLElement) =>
     (el.getAttribute("aria-describedby") ?? "")
@@ -104,7 +108,11 @@ describe("FileVersionsTable action gates", () => {
         mockState = allow(DOWNLOAD, REVERT);
         await renderTable(true);
         expect(isDisabled(rowAction("Revert to", "v1"))).toBe(false);
-        expect(isDisabled(rowAction("Download", "v1"))).toBe(false);
+        const downloads = everyRowAction("Download");
+        expect(downloads).toHaveLength(versions.length);
+        for (const download of downloads) {
+            expect(isDisabled(download)).toBe(false);
+        }
     });
 
     it("disables Revert To for a role without the revert route, and says why", async () => {
@@ -118,24 +126,34 @@ describe("FileVersionsTable action gates", () => {
     it("disables Download for a role without the download route", async () => {
         mockState = allow(REVERT);
         await renderTable(true);
-        const download = rowAction("Download", "v1");
-        expect(isDisabled(download)).toBe(true);
-        expect(describedReason(download)).toMatch(/does not allow downloading/);
+        const downloads = everyRowAction("Download");
+        expect(downloads).toHaveLength(versions.length);
+        for (const download of downloads) {
+            expect(isDisabled(download)).toBe(true);
+            expect(describedReason(download)).toMatch(/does not allow downloading/);
+        }
     });
 
     it("disables Download for a non-distributable asset even when the route is allowed", async () => {
         mockState = allow(DOWNLOAD, REVERT);
         await renderTable(false);
-        const download = rowAction("Download", "v1");
-        expect(isDisabled(download)).toBe(true);
-        expect(describedReason(download)).toMatch(/not distributable/);
+        const downloads = everyRowAction("Download");
+        expect(downloads).toHaveLength(versions.length);
+        for (const download of downloads) {
+            expect(isDisabled(download)).toBe(true);
+            expect(describedReason(download)).toMatch(/not distributable/);
+        }
         expect(isDisabled(rowAction("Revert to", "v1"))).toBe(false);
     });
 
     it("leaves Download to the route alone when the distributable flag is unknown", async () => {
         mockState = allow(DOWNLOAD, REVERT);
         await renderTable(undefined);
-        expect(isDisabled(rowAction("Download", "v1"))).toBe(false);
+        const downloads = everyRowAction("Download");
+        expect(downloads).toHaveLength(versions.length);
+        for (const download of downloads) {
+            expect(isDisabled(download)).toBe(false);
+        }
     });
 
     it("disables both while the route check loads, with the loading reason available", async () => {
