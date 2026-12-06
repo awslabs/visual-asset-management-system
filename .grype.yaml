@@ -264,25 +264,6 @@ ignore:
     # reviewBy: 2027-02-28. Tracking: #1726, #1909.
     - { vulnerability: GHSA-6966-vjj6-99xv, package: { name: notebook, version: "7.5.8", location: "/backendPipelines/genAi/imageTo3d/container/locks/sam3d/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4112; reviewBy 2027-02-28; #1726 #1909" }
 
-    # openexr 3.3.3 (2 High)
-    # reason: openexr 3.3.3 is the version the SAM 3D image's lock holds: the resolution of the image's
-    #   inputs at the 2026-11-21 cutoff (#1726; the image had no shipped set to freeze), held there so a
-    #   rebuild ships the same code, and the fix (newest listed: 3.4.8) is not taken here. SAM 3D's
-    #   requirements.txt pins OpenEXR==3.3.3 exactly. #1909 tracks the version bumps for the SAM 3D image;
-    #   this entry is removed with it.
-    # reviewBy: 2027-02-28. Tracking: #1726, #1909.
-    - { vulnerability: GHSA-h762-rhv3-h25v, package: { name: openexr, version: "3.3.3", location: "/backendPipelines/genAi/imageTo3d/container/locks/sam3d/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-2847; reviewBy 2027-02-28; #1726 #1909" }
-    - { vulnerability: GHSA-vc68-257w-m432, package: { name: openexr, version: "3.3.3", location: "/backendPipelines/genAi/imageTo3d/container/locks/sam3d/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-2850; reviewBy 2027-02-28; #1726 #1909" }
-
-    # openexr 3.3.3 (1 High)
-    # reason: openexr 3.3.3 is the version the SAM 3D image's lock holds: the resolution of the image's
-    #   inputs at the 2026-11-21 cutoff (#1726; the image had no shipped set to freeze), held there so a
-    #   rebuild ships the same code, and the fix (newest listed: 3.4.9) is not taken here. SAM 3D's
-    #   requirements.txt pins OpenEXR==3.3.3 exactly. #1909 tracks the version bumps for the SAM 3D image;
-    #   this entry is removed with it.
-    # reviewBy: 2027-02-28. Tracking: #1726, #1909.
-    - { vulnerability: GHSA-p8xc-w3q4-h64x, package: { name: openexr, version: "3.3.3", location: "/backendPipelines/genAi/imageTo3d/container/locks/sam3d/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-2848; reviewBy 2027-02-28; #1726 #1909" }
-
     # orjson 3.10.0 (1 High)
     # reason: orjson 3.10.0 is the version the SAM 3D image's lock holds: the resolution of the image's
     #   inputs at the 2026-11-21 cutoff (#1726; the image had no shipped set to freeze), held there so a

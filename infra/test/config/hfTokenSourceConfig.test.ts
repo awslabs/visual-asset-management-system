@@ -85,6 +85,54 @@ describe.each(["useNvidiaCosmos", "useNvidiaCosmos3", "useNvidiaGr00t", "useImag
     }
 );
 
+/** The console.warn messages `run` emits that name huggingFaceToken; console.warn is silenced meanwhile. */
+const literalWarnings = (run: () => unknown): string[] => {
+    const seen: string[] = [];
+    const spy = jest.spyOn(console, "warn").mockImplementation((...args: unknown[]) => {
+        seen.push(args.map(String).join(" "));
+    });
+    try {
+        run();
+    } finally {
+        spy.mockRestore();
+    }
+    return seen.filter((message) =>
+        /\.huggingFaceToken holds the HuggingFace token value/.test(message)
+    );
+};
+
+describe.each(["useNvidiaCosmos", "useNvidiaCosmos3", "useNvidiaGr00t", "useImageTo3d"])(
+    "%s literal token warning (the secret ARN is the recommended source)",
+    (key) => {
+        afterEach(() => (fs.readFileSync as unknown as jest.Mock).mockReset());
+
+        test("the literal warns once, naming the pipeline and the ARN setting, and still synthesizes", () => {
+            const warnings = literalWarnings(loadConfig(enable(key, "hf_x", "")));
+            expect(warnings).toHaveLength(1);
+            expect(warnings[0]).toContain(`Configuration Warning: ${key}.huggingFaceToken`);
+            expect(warnings[0]).toContain(`${key}.huggingFaceTokenSecretArn`);
+            expect(warnings[0]).toContain("lambda:GetFunction");
+            // The warning never repeats the value.
+            expect(warnings[0]).not.toContain("hf_x");
+        });
+
+        test("[control] the secret ARN alone does not warn", () => {
+            expect(literalWarnings(loadConfig(enable(key, "", ARN)))).toEqual([]);
+        });
+
+        test("a disabled pipeline with a literal does not warn", () => {
+            expect(
+                literalWarnings(
+                    loadConfig((c) => {
+                        enable(key, "hf_x", "")(c);
+                        c.app.pipelines[key].enabled = false;
+                    })
+                )
+            ).toEqual([]);
+        });
+    }
+);
+
 describe("Image to 3D with only the Blender agent", () => {
     afterEach(() => (fs.readFileSync as unknown as jest.Mock).mockReset());
 
@@ -133,5 +181,19 @@ describe.each([
         expect(fired(true, "hf_x", ARN)).toEqual([`${prefix}-hf-token-source-both`]);
         expect(fired(true, "", "not-an-arn")).toEqual([`${prefix}-hf-token-secret-arn-shape`]);
         expect(fired(true, "", ARN)).toEqual([]);
+    });
+
+    test("an enabled pipeline with the literal alone gets the warning getConfig() prints", () => {
+        expect(fired(true, "hf_x", "")).toEqual([`${prefix}-hf-token-literal-warn`]);
+        const rule = evaluateRules(
+            (() => {
+                const c: any = makeDefaultConfig("commercial");
+                c.app.pipelines[key].enabled = true;
+                c.app.pipelines[key].huggingFaceToken = "hf_x";
+                return c;
+            })()
+        ).find((r: any) => r.id === `${prefix}-hf-token-literal-warn`) as any;
+        expect(rule.severity).toBe("warning");
+        expect(rule.message).toContain(`${key}.huggingFaceTokenSecretArn`);
     });
 });
