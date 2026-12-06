@@ -5,7 +5,7 @@
 
 import { apiClient } from "../../../services/apiClient";
 import { isNetworkFailure } from "../../../services/networkFailure";
-import { toTuple } from "../../../features/orchestration/api/client";
+import { toTuple, toWriteTuple } from "../../../features/orchestration/api/client";
 import {
     type EdhRequestError,
     RESERVATION_FULL_LAUNCH_MESSAGE,
@@ -77,7 +77,7 @@ export async function startWorkstation(
 export async function renewWorkstation(
     sessionId: string
 ): Promise<[boolean, WorkstationRecord | string]> {
-    return toTuple(() => apiClient.post(workstationPath(sessionId, "renew"), {}));
+    return toWriteTuple(() => apiClient.post(workstationPath(sessionId, "renew"), {}));
 }
 
 /** The identifier is the EDH session id, or the bootstrapId of an ORPHANED launch that never received one. */

@@ -28,6 +28,10 @@ import {
     getAdminSettings,
     updateAdminSettings,
 } from "./admin";
+import {
+    NETWORK_FAILURE_MESSAGE,
+    WRITE_OUTCOME_UNKNOWN_MESSAGE,
+} from "../../../services/networkFailure";
 import { EdhRequestError } from "./outcome";
 
 describe("edh admin service", () => {
@@ -221,5 +225,26 @@ describe("edh admin service", () => {
         (apiClient.put as jest.Mock).mockRejectedValue(new Error("Invalid lease hours"));
         const r = await updateAdminSettings({ leaseHours: 1000 });
         expect(r).toEqual([false, "Invalid lease hours"]);
+    });
+});
+
+describe("EDH admin settings: a request that got no response", () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        jest.spyOn(console, "log").mockImplementation(() => undefined);
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    it("updateAdminSettings says the change may have been carried out", async () => {
+        (apiClient.put as jest.Mock).mockRejectedValue(new TypeError("Failed to fetch"));
+        expect(await updateAdminSettings({ leaseHours: 12 })).toEqual([
+            false,
+            WRITE_OUTCOME_UNKNOWN_MESSAGE,
+        ]);
+    });
+
+    it("getAdminSettings keeps the network message", async () => {
+        (apiClient.get as jest.Mock).mockRejectedValue(new TypeError("Failed to fetch"));
+        expect(await getAdminSettings()).toEqual([false, NETWORK_FAILURE_MESSAGE]);
     });
 });

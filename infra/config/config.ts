@@ -1723,6 +1723,19 @@ export function validateHuggingFaceTokenSource(
                 "(the ARN of an existing Secrets Manager secret that holds the token as plain text), not both."
         );
     }
+    //The literal keeps working; the ARN is the recommended source. The literal is written into the code
+    //asset of the custom resource that fills the secret (populateHuggingFaceTokenSecret.ts), so it is
+    //readable through lambda:GetFunction and stays in the CDK assets bucket after a rotation.
+    if (hasLiteral) {
+        console.warn(
+            `Configuration Warning: ${pipelineKey}.huggingFaceToken holds the HuggingFace token value. ` +
+                "Deployment packages the value into a Lambda function's code to store it in Secrets Manager, so " +
+                "anyone allowed lambda:GetFunction on that function can read it, and it stays in the CDK assets " +
+                "bucket after you rotate it. Create a Secrets Manager secret that holds the token and set " +
+                `${pipelineKey}.huggingFaceTokenSecretArn to its ARN instead (leave huggingFaceToken empty). ` +
+                "The token value is still accepted, for example for a test deployment."
+        );
+    }
 }
 
 export function getConfig(app: cdk.App): Config {
