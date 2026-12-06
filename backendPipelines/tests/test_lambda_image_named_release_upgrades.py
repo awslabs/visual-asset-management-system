@@ -15,8 +15,10 @@ instruction by instruction, with continuation lines joined. Each ``dnf``, ``micr
 ``RUN`` is checked, in shell form or exec form (``RUN ["dnf", ...]``) and also behind ``env``, ``sh -c`` or
 ``bash -c``: every upgrade command must name a dated release and at least one package by its exact name, any
 other command that sets ``--releasever`` (an ``install``, say) must name a dated one, and an option this check
-does not know, written before the command word, fails the check instead of being read as the command. A ``RUN``
-heredoc is not read. The Debian images are held to their own rule
+does not know, written before the command word, fails the check instead of being read as the command. Only
+simple commands are read: not a ``RUN`` heredoc, a subshell, an ``if`` or ``{ }`` block, a shell option before
+``-c`` (``sh -o pipefail -c``), or other wrappers such as ``nice``, ``timeout`` or ``xargs``. The Debian images
+are held to their own rule
 (``preview/3dThumbnail/container/tests/test_thumbnail_dockerfile_security_updates.py``).
 """
 
