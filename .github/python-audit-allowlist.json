@@ -449,6 +449,195 @@
             "reviewBy": "2027-02-28"
         },
         {
+            "id": "CVE-2026-144333",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
+            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's StrictSoftFileLock, which needs another local account with write access to the lock directory or sentinel. Nothing in the image calls that class (the importing packages use FileLock only), and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144334",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
+            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns a Windows-only behavior (opportunistic locks, claim-file handles, drive-root directories), and the image is Linux x86_64 only, so the affected code path does not run. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144335",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
+            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's SQLite-backed ReadWriteLock/AsyncReadWriteLock, which needs another local account with write access to the lock database or its directory. Nothing in the image calls that class: the packages that import filelock (huggingface-hub, transformers, torch, ray) use FileLock only, and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144336",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
+            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's SQLite-backed ReadWriteLock/AsyncReadWriteLock, which needs another local account with write access to the lock database or its directory. Nothing in the image calls that class: the packages that import filelock (huggingface-hub, transformers, torch, ray) use FileLock only, and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144338",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
+            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's SQLite-backed ReadWriteLock/AsyncReadWriteLock, which needs another local account with write access to the lock database or its directory. Nothing in the image calls that class: the packages that import filelock (huggingface-hub, transformers, torch, ray) use FileLock only, and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144339",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
+            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns a Windows-only behavior (opportunistic locks, claim-file handles, drive-root directories), and the image is Linux x86_64 only, so the affected code path does not run. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144340",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
+            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's SoftReadWriteLock/AsyncSoftReadWriteLock, which needs another local account with write or rename access in a shared lock directory. Nothing in the image calls that class (the importing packages use FileLock only), and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144342",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
+            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns a Windows-only behavior (opportunistic locks, claim-file handles, drive-root directories), and the image is Linux x86_64 only, so the affected code path does not run. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144352",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
+            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's SQLite-backed ReadWriteLock/AsyncReadWriteLock, which needs another local account with write access to the lock database or its directory. Nothing in the image calls that class: the packages that import filelock (huggingface-hub, transformers, torch, ray) use FileLock only, and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144353",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
+            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's SQLite-backed ReadWriteLock/AsyncReadWriteLock, which needs another local account with write access to the lock database or its directory. Nothing in the image calls that class: the packages that import filelock (huggingface-hub, transformers, torch, ray) use FileLock only, and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144381",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
+            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's StrictSoftFileLock, which needs another local account with write access to the lock directory or sentinel. Nothing in the image calls that class (the importing packages use FileLock only), and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144382",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
+            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's SoftReadWriteLock/AsyncSoftReadWriteLock, which needs another local account with write or rename access in a shared lock directory. Nothing in the image calls that class (the importing packages use FileLock only), and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144383",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
+            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns the async lock classes losing mutual exclusion after an executor submission fails during release. Nothing in the image uses the async lock classes, and triggering the failure needs a second local account sharing the process quota, which a one-user container does not have. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144384",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
+            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns a soft lock that reads /proc from a different PID namespace than its holder. huggingface-hub falls back to SoftFileLock only when the filesystem lacks flock, and the holders would have to sit in separate PID namespaces on one shared lock directory and collide on a PID. The worst outcome is two cache-fill processes entering the same section. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144385",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
+            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's SQLite-backed ReadWriteLock/AsyncReadWriteLock, which needs another local account with write access to the lock database or its directory. Nothing in the image calls that class: the packages that import filelock (huggingface-hub, transformers, torch, ray) use FileLock only, and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144386",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
+            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's SoftReadWriteLock/AsyncSoftReadWriteLock, which needs another local account with write or rename access in a shared lock directory. Nothing in the image calls that class (the importing packages use FileLock only), and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144387",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
+            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's SoftReadWriteLock/AsyncSoftReadWriteLock, which needs another local account with write or rename access in a shared lock directory. Nothing in the image calls that class (the importing packages use FileLock only), and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144388",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
+            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's StrictSoftFileLock, which needs another local account with write access to the lock directory or sentinel. Nothing in the image calls that class (the importing packages use FileLock only), and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144389",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
+            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns a Windows-only behavior (opportunistic locks, claim-file handles, drive-root directories), and the image is Linux x86_64 only, so the affected code path does not run. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144391",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
+            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's StrictSoftFileLock, which needs another local account with write access to the lock directory or sentinel. Nothing in the image calls that class (the importing packages use FileLock only), and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144392",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
+            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns a Windows-only behavior (opportunistic locks, claim-file handles, drive-root directories), and the image is Linux x86_64 only, so the affected code path does not run. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144393",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
+            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's SoftReadWriteLock/AsyncSoftReadWriteLock, which needs another local account with write or rename access in a shared lock directory. Nothing in the image calls that class (the importing packages use FileLock only), and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144394",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
+            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's SoftReadWriteLock/AsyncSoftReadWriteLock, which needs another local account with write or rename access in a shared lock directory. Nothing in the image calls that class (the importing packages use FileLock only), and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144395",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
+            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's SQLite-backed ReadWriteLock/AsyncReadWriteLock, which needs another local account with write access to the lock database or its directory. Nothing in the image calls that class: the packages that import filelock (huggingface-hub, transformers, torch, ray) use FileLock only, and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144403",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
+            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns filelock's StrictSoftFileLock, which needs another local account with write access to the lock directory or sentinel. Nothing in the image calls that class (the importing packages use FileLock only), and the container runs one non-root user (uid 10000) per job, so no second account exists. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144404",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
+            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.3.0) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory concerns a Windows-only behavior (opportunistic locks, claim-file handles, drive-root directories), and the image is Linux x86_64 only, so the affected code path does not run. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144405",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
+            "reason": "filelock 4.1.0 is the newest release for the GR00T image's Python 3.10; the fixed release (4.2.12) needs Python 3.11 or later, which the CUDA 12.4 / Ubuntu 22.04 base image does not provide. Exposure: this advisory needs another local account to create a file at the lock path inside a sticky directory such as /tmp, then remove it while a lock is held. FileLock is the class huggingface-hub, transformers, torch and ray use, so this is the one advisory here that reaches code the image runs. The container runs one non-root user (uid 10000) per job and its lock paths sit under that user's own cache directories, so no second account exists to plant or remove the file. The fix (4.2.12) also needs Python 3.11 or later. Tracked in #1816 (move the image to a newer Isaac-GR00T commit and a Python 3.11+ base); the entry is removed with that change.",
+            "reviewBy": "2027-02-28"
+        },
+        {
             "id": "PYSEC-2026-2477",
             "package": "flash-attn",
             "projects": ["backendPipelines/genAi/nvidia/gr00t/container"],
@@ -3071,6 +3260,195 @@
             "package": "filelock",
             "projects": ["backendPipelines/genAi/imageTo3d/container/locks/trellis2"],
             "reason": "filelock 4.1.0 is the version the TRELLIS.2 image installs today. #1726 locks the installed set exactly as built, so a rebuild ships the same code and the fix (newest listed: 4.2.1) is not taken here. The Dockerfile does not pin it itself: it is one of the image's packages, installed at the version the baseline build resolved. #1892 tracks the version bumps for the TRELLIS.2 image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144333",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/trellis2"],
+            "reason": "filelock 4.1.0 is the newest release for the TRELLIS.2 image's Python 3.10, the interpreter upstream's setup pins; the fixed release (4.3.0) needs Python 3.11 or later. #1726 locks the installed set exactly as built. Exposure: this advisory concerns filelock's StrictSoftFileLock, which needs another local account with write access to the lock directory or sentinel. Nothing in the image calls that class (the importing packages use FileLock only), and the container runs one non-root user (uid 10000) per job, so no second account exists. #1892 tracks the version bumps for the TRELLIS.2 image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144334",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/trellis2"],
+            "reason": "filelock 4.1.0 is the newest release for the TRELLIS.2 image's Python 3.10, the interpreter upstream's setup pins; the fixed release (4.3.0) needs Python 3.11 or later. #1726 locks the installed set exactly as built. Exposure: this advisory concerns a Windows-only behavior (opportunistic locks, claim-file handles, drive-root directories), and the image is Linux x86_64 only, so the affected code path does not run. #1892 tracks the version bumps for the TRELLIS.2 image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144335",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/trellis2"],
+            "reason": "filelock 4.1.0 is the newest release for the TRELLIS.2 image's Python 3.10, the interpreter upstream's setup pins; the fixed release (4.3.0) needs Python 3.11 or later. #1726 locks the installed set exactly as built. Exposure: this advisory concerns filelock's SQLite-backed ReadWriteLock/AsyncReadWriteLock, which needs another local account with write access to the lock database or its directory. Nothing in the image calls that class: the packages that import filelock (huggingface-hub, transformers, torch, ray) use FileLock only, and the container runs one non-root user (uid 10000) per job, so no second account exists. #1892 tracks the version bumps for the TRELLIS.2 image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144336",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/trellis2"],
+            "reason": "filelock 4.1.0 is the newest release for the TRELLIS.2 image's Python 3.10, the interpreter upstream's setup pins; the fixed release (4.3.0) needs Python 3.11 or later. #1726 locks the installed set exactly as built. Exposure: this advisory concerns filelock's SQLite-backed ReadWriteLock/AsyncReadWriteLock, which needs another local account with write access to the lock database or its directory. Nothing in the image calls that class: the packages that import filelock (huggingface-hub, transformers, torch, ray) use FileLock only, and the container runs one non-root user (uid 10000) per job, so no second account exists. #1892 tracks the version bumps for the TRELLIS.2 image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144338",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/trellis2"],
+            "reason": "filelock 4.1.0 is the newest release for the TRELLIS.2 image's Python 3.10, the interpreter upstream's setup pins; the fixed release (4.3.0) needs Python 3.11 or later. #1726 locks the installed set exactly as built. Exposure: this advisory concerns filelock's SQLite-backed ReadWriteLock/AsyncReadWriteLock, which needs another local account with write access to the lock database or its directory. Nothing in the image calls that class: the packages that import filelock (huggingface-hub, transformers, torch, ray) use FileLock only, and the container runs one non-root user (uid 10000) per job, so no second account exists. #1892 tracks the version bumps for the TRELLIS.2 image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144339",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/trellis2"],
+            "reason": "filelock 4.1.0 is the newest release for the TRELLIS.2 image's Python 3.10, the interpreter upstream's setup pins; the fixed release (4.3.0) needs Python 3.11 or later. #1726 locks the installed set exactly as built. Exposure: this advisory concerns a Windows-only behavior (opportunistic locks, claim-file handles, drive-root directories), and the image is Linux x86_64 only, so the affected code path does not run. #1892 tracks the version bumps for the TRELLIS.2 image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144340",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/trellis2"],
+            "reason": "filelock 4.1.0 is the newest release for the TRELLIS.2 image's Python 3.10, the interpreter upstream's setup pins; the fixed release (4.3.0) needs Python 3.11 or later. #1726 locks the installed set exactly as built. Exposure: this advisory concerns filelock's SoftReadWriteLock/AsyncSoftReadWriteLock, which needs another local account with write or rename access in a shared lock directory. Nothing in the image calls that class (the importing packages use FileLock only), and the container runs one non-root user (uid 10000) per job, so no second account exists. #1892 tracks the version bumps for the TRELLIS.2 image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144342",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/trellis2"],
+            "reason": "filelock 4.1.0 is the newest release for the TRELLIS.2 image's Python 3.10, the interpreter upstream's setup pins; the fixed release (4.3.0) needs Python 3.11 or later. #1726 locks the installed set exactly as built. Exposure: this advisory concerns a Windows-only behavior (opportunistic locks, claim-file handles, drive-root directories), and the image is Linux x86_64 only, so the affected code path does not run. #1892 tracks the version bumps for the TRELLIS.2 image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144352",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/trellis2"],
+            "reason": "filelock 4.1.0 is the newest release for the TRELLIS.2 image's Python 3.10, the interpreter upstream's setup pins; the fixed release (4.3.0) needs Python 3.11 or later. #1726 locks the installed set exactly as built. Exposure: this advisory concerns filelock's SQLite-backed ReadWriteLock/AsyncReadWriteLock, which needs another local account with write access to the lock database or its directory. Nothing in the image calls that class: the packages that import filelock (huggingface-hub, transformers, torch, ray) use FileLock only, and the container runs one non-root user (uid 10000) per job, so no second account exists. #1892 tracks the version bumps for the TRELLIS.2 image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144353",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/trellis2"],
+            "reason": "filelock 4.1.0 is the newest release for the TRELLIS.2 image's Python 3.10, the interpreter upstream's setup pins; the fixed release (4.3.0) needs Python 3.11 or later. #1726 locks the installed set exactly as built. Exposure: this advisory concerns filelock's SQLite-backed ReadWriteLock/AsyncReadWriteLock, which needs another local account with write access to the lock database or its directory. Nothing in the image calls that class: the packages that import filelock (huggingface-hub, transformers, torch, ray) use FileLock only, and the container runs one non-root user (uid 10000) per job, so no second account exists. #1892 tracks the version bumps for the TRELLIS.2 image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144381",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/trellis2"],
+            "reason": "filelock 4.1.0 is the newest release for the TRELLIS.2 image's Python 3.10, the interpreter upstream's setup pins; the fixed release (4.3.0) needs Python 3.11 or later. #1726 locks the installed set exactly as built. Exposure: this advisory concerns filelock's StrictSoftFileLock, which needs another local account with write access to the lock directory or sentinel. Nothing in the image calls that class (the importing packages use FileLock only), and the container runs one non-root user (uid 10000) per job, so no second account exists. #1892 tracks the version bumps for the TRELLIS.2 image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144382",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/trellis2"],
+            "reason": "filelock 4.1.0 is the newest release for the TRELLIS.2 image's Python 3.10, the interpreter upstream's setup pins; the fixed release (4.3.0) needs Python 3.11 or later. #1726 locks the installed set exactly as built. Exposure: this advisory concerns filelock's SoftReadWriteLock/AsyncSoftReadWriteLock, which needs another local account with write or rename access in a shared lock directory. Nothing in the image calls that class (the importing packages use FileLock only), and the container runs one non-root user (uid 10000) per job, so no second account exists. #1892 tracks the version bumps for the TRELLIS.2 image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144383",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/trellis2"],
+            "reason": "filelock 4.1.0 is the newest release for the TRELLIS.2 image's Python 3.10, the interpreter upstream's setup pins; the fixed release (4.3.0) needs Python 3.11 or later. #1726 locks the installed set exactly as built. Exposure: this advisory concerns the async lock classes losing mutual exclusion after an executor submission fails during release. Nothing in the image uses the async lock classes, and triggering the failure needs a second local account sharing the process quota, which a one-user container does not have. #1892 tracks the version bumps for the TRELLIS.2 image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144384",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/trellis2"],
+            "reason": "filelock 4.1.0 is the newest release for the TRELLIS.2 image's Python 3.10, the interpreter upstream's setup pins; the fixed release (4.3.0) needs Python 3.11 or later. #1726 locks the installed set exactly as built. Exposure: this advisory concerns a soft lock that reads /proc from a different PID namespace than its holder. huggingface-hub falls back to SoftFileLock only when the filesystem lacks flock, and the holders would have to sit in separate PID namespaces on one shared lock directory and collide on a PID. The worst outcome is two cache-fill processes entering the same section. #1892 tracks the version bumps for the TRELLIS.2 image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144385",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/trellis2"],
+            "reason": "filelock 4.1.0 is the newest release for the TRELLIS.2 image's Python 3.10, the interpreter upstream's setup pins; the fixed release (4.3.0) needs Python 3.11 or later. #1726 locks the installed set exactly as built. Exposure: this advisory concerns filelock's SQLite-backed ReadWriteLock/AsyncReadWriteLock, which needs another local account with write access to the lock database or its directory. Nothing in the image calls that class: the packages that import filelock (huggingface-hub, transformers, torch, ray) use FileLock only, and the container runs one non-root user (uid 10000) per job, so no second account exists. #1892 tracks the version bumps for the TRELLIS.2 image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144386",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/trellis2"],
+            "reason": "filelock 4.1.0 is the newest release for the TRELLIS.2 image's Python 3.10, the interpreter upstream's setup pins; the fixed release (4.3.0) needs Python 3.11 or later. #1726 locks the installed set exactly as built. Exposure: this advisory concerns filelock's SoftReadWriteLock/AsyncSoftReadWriteLock, which needs another local account with write or rename access in a shared lock directory. Nothing in the image calls that class (the importing packages use FileLock only), and the container runs one non-root user (uid 10000) per job, so no second account exists. #1892 tracks the version bumps for the TRELLIS.2 image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144387",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/trellis2"],
+            "reason": "filelock 4.1.0 is the newest release for the TRELLIS.2 image's Python 3.10, the interpreter upstream's setup pins; the fixed release (4.3.0) needs Python 3.11 or later. #1726 locks the installed set exactly as built. Exposure: this advisory concerns filelock's SoftReadWriteLock/AsyncSoftReadWriteLock, which needs another local account with write or rename access in a shared lock directory. Nothing in the image calls that class (the importing packages use FileLock only), and the container runs one non-root user (uid 10000) per job, so no second account exists. #1892 tracks the version bumps for the TRELLIS.2 image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144388",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/trellis2"],
+            "reason": "filelock 4.1.0 is the newest release for the TRELLIS.2 image's Python 3.10, the interpreter upstream's setup pins; the fixed release (4.3.0) needs Python 3.11 or later. #1726 locks the installed set exactly as built. Exposure: this advisory concerns filelock's StrictSoftFileLock, which needs another local account with write access to the lock directory or sentinel. Nothing in the image calls that class (the importing packages use FileLock only), and the container runs one non-root user (uid 10000) per job, so no second account exists. #1892 tracks the version bumps for the TRELLIS.2 image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144389",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/trellis2"],
+            "reason": "filelock 4.1.0 is the newest release for the TRELLIS.2 image's Python 3.10, the interpreter upstream's setup pins; the fixed release (4.3.0) needs Python 3.11 or later. #1726 locks the installed set exactly as built. Exposure: this advisory concerns a Windows-only behavior (opportunistic locks, claim-file handles, drive-root directories), and the image is Linux x86_64 only, so the affected code path does not run. #1892 tracks the version bumps for the TRELLIS.2 image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144391",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/trellis2"],
+            "reason": "filelock 4.1.0 is the newest release for the TRELLIS.2 image's Python 3.10, the interpreter upstream's setup pins; the fixed release (4.3.0) needs Python 3.11 or later. #1726 locks the installed set exactly as built. Exposure: this advisory concerns filelock's StrictSoftFileLock, which needs another local account with write access to the lock directory or sentinel. Nothing in the image calls that class (the importing packages use FileLock only), and the container runs one non-root user (uid 10000) per job, so no second account exists. #1892 tracks the version bumps for the TRELLIS.2 image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144392",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/trellis2"],
+            "reason": "filelock 4.1.0 is the newest release for the TRELLIS.2 image's Python 3.10, the interpreter upstream's setup pins; the fixed release (4.3.0) needs Python 3.11 or later. #1726 locks the installed set exactly as built. Exposure: this advisory concerns a Windows-only behavior (opportunistic locks, claim-file handles, drive-root directories), and the image is Linux x86_64 only, so the affected code path does not run. #1892 tracks the version bumps for the TRELLIS.2 image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144393",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/trellis2"],
+            "reason": "filelock 4.1.0 is the newest release for the TRELLIS.2 image's Python 3.10, the interpreter upstream's setup pins; the fixed release (4.3.0) needs Python 3.11 or later. #1726 locks the installed set exactly as built. Exposure: this advisory concerns filelock's SoftReadWriteLock/AsyncSoftReadWriteLock, which needs another local account with write or rename access in a shared lock directory. Nothing in the image calls that class (the importing packages use FileLock only), and the container runs one non-root user (uid 10000) per job, so no second account exists. #1892 tracks the version bumps for the TRELLIS.2 image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144394",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/trellis2"],
+            "reason": "filelock 4.1.0 is the newest release for the TRELLIS.2 image's Python 3.10, the interpreter upstream's setup pins; the fixed release (4.3.0) needs Python 3.11 or later. #1726 locks the installed set exactly as built. Exposure: this advisory concerns filelock's SoftReadWriteLock/AsyncSoftReadWriteLock, which needs another local account with write or rename access in a shared lock directory. Nothing in the image calls that class (the importing packages use FileLock only), and the container runs one non-root user (uid 10000) per job, so no second account exists. #1892 tracks the version bumps for the TRELLIS.2 image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144395",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/trellis2"],
+            "reason": "filelock 4.1.0 is the newest release for the TRELLIS.2 image's Python 3.10, the interpreter upstream's setup pins; the fixed release (4.3.0) needs Python 3.11 or later. #1726 locks the installed set exactly as built. Exposure: this advisory concerns filelock's SQLite-backed ReadWriteLock/AsyncReadWriteLock, which needs another local account with write access to the lock database or its directory. Nothing in the image calls that class: the packages that import filelock (huggingface-hub, transformers, torch, ray) use FileLock only, and the container runs one non-root user (uid 10000) per job, so no second account exists. #1892 tracks the version bumps for the TRELLIS.2 image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144403",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/trellis2"],
+            "reason": "filelock 4.1.0 is the newest release for the TRELLIS.2 image's Python 3.10, the interpreter upstream's setup pins; the fixed release (4.3.0) needs Python 3.11 or later. #1726 locks the installed set exactly as built. Exposure: this advisory concerns filelock's StrictSoftFileLock, which needs another local account with write access to the lock directory or sentinel. Nothing in the image calls that class (the importing packages use FileLock only), and the container runs one non-root user (uid 10000) per job, so no second account exists. #1892 tracks the version bumps for the TRELLIS.2 image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144404",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/trellis2"],
+            "reason": "filelock 4.1.0 is the newest release for the TRELLIS.2 image's Python 3.10, the interpreter upstream's setup pins; the fixed release (4.3.0) needs Python 3.11 or later. #1726 locks the installed set exactly as built. Exposure: this advisory concerns a Windows-only behavior (opportunistic locks, claim-file handles, drive-root directories), and the image is Linux x86_64 only, so the affected code path does not run. #1892 tracks the version bumps for the TRELLIS.2 image; this entry is removed with it.",
+            "reviewBy": "2027-02-28"
+        },
+        {
+            "id": "CVE-2026-144405",
+            "package": "filelock",
+            "projects": ["backendPipelines/genAi/imageTo3d/container/locks/trellis2"],
+            "reason": "filelock 4.1.0 is the newest release for the TRELLIS.2 image's Python 3.10, the interpreter upstream's setup pins; the fixed release (4.2.12) needs Python 3.11 or later. #1726 locks the installed set exactly as built. Exposure: this advisory needs another local account to create a file at the lock path inside a sticky directory such as /tmp, then remove it while a lock is held. FileLock is the class huggingface-hub, transformers, torch and ray use, so this is the one advisory here that reaches code the image runs. The container runs one non-root user (uid 10000) per job and its lock paths sit under that user's own cache directories, so no second account exists to plant or remove the file. The fix (4.2.12) also needs Python 3.11 or later. #1892 tracks the version bumps for the TRELLIS.2 image; this entry is removed with it.",
             "reviewBy": "2027-02-28"
         },
         {
