@@ -256,6 +256,52 @@ Output #0, null, to 'pipe:':
 frame=    1 fps=0.0 q=-0.0 Lsize=N/A time=00:00:00.03 bitrate=N/A speed=1.2x
 """
 
+# ffmpeg 9.1 stderr for a 720p H.264/AAC MP4 recorded in portrait (display-matrix rotation of 90 degrees), as
+# printed by the media image's FFmpeg 9.1 release build for
+# `ffmpeg -hide_banner -nostdin -i portrait9.mp4 -frames:v 1 -frames:a 1 -f null -`. FFmpeg 9 prints each
+# stream's Metadata and Side data blocks two spaces shallower than FFmpeg 7, names the rotation
+# `Display Matrix:` (FFmpeg 7: `displaymatrix:`) and no longer prints `vendor_id`.
+FFMPEG9_HEADER_ROTATED = """Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'portrait9.mp4':
+  Metadata:
+    major_brand     : isom
+    minor_version   : 512
+    compatible_brands: isomiso2avc1mp41
+    creation_time   : 2026-11-30T10:00:00.000000Z
+    encoder         : Lavf61.1.100
+    location-eng    : +47.6062-122.3321/
+    location        : +47.6062-122.3321/
+  Duration: 00:00:06.00, start: 0.000000, bitrate: 3169 kb/s
+  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(progressive), 1280x720 [SAR 1:1 DAR 16:9], 3089 kb/s, 30 fps, 30 tbr, 15360 tbn (default)
+    Metadata:
+      creation_time   : 2026-11-30T10:00:00.000000Z
+      handler_name    : VideoHandler
+      encoder         : Lavc61.3.100 libx264
+    Side data:
+      Display Matrix: rotation of 90.00 degrees
+  Stream #0:1[0x2](und): Audio: aac (LC) (mp4a / 0x6134706D), 44100 Hz, mono, fltp, 69 kb/s (default)
+    Metadata:
+      creation_time   : 2026-11-30T10:00:00.000000Z
+      handler_name    : SoundHandler
+Stream mapping:
+  Stream #0:0 -> #0:0 (h264 (native) -> wrapped_avframe (native))
+  Stream #0:1 -> #0:1 (aac (native) -> pcm_s16le (native))
+Output #0, null, to 'pipe:':
+  Metadata:
+    location-eng    : +47.6062-122.3321/
+    location        : +47.6062-122.3321/
+    encoder         : Lavf63.16.100
+  Stream #0:0(und): Video: wrapped_avframe, yuv420p(progressive), 720x1280 [SAR 1:1 DAR 9:16], q=2-31, 200 kb/s, 30 fps, 30 tbn (default)
+    Metadata:
+      encoder         : Lavc63.24.100 wrapped_avframe
+      creation_time   : 2026-11-30T10:00:00.000000Z
+      handler_name    : VideoHandler
+  Stream #0:1(und): Audio: pcm_s16le, 44100 Hz, mono, s16, 705 kb/s (default)
+    Metadata:
+      encoder         : Lavc63.24.100 pcm_s16le
+      creation_time   : 2026-11-30T10:00:00.000000Z
+      handler_name    : SoundHandler
+"""
+
 # The same clip with format-level tags, as a tagged MP4 prints them; the stream-level Metadata blocks (eight
 # spaces deep) are unchanged, so a parser that read them would pick up `handler_name` by mistake.
 FFMPEG_HEADER_WITH_TAGS = FFMPEG_HEADER_SAMPLE.replace(

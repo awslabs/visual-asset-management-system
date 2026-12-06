@@ -72,11 +72,11 @@ cd backend
 pip install -r requirements.txt
 export USE_LOCAL_MOCKS=true
 export COGNITO_AUTH_ENABLED=false
-python3 backend/localDev_api_server.py   # Runs on port 8002
+python3 backend/localDev_api_server.py   # Listens on localhost:8002 only
 
 # Terminal 2: Start the mocked OAuth server
 cd backend
-python3 localDev_oauth2_server.py        # Runs on port 9031
+python3 localDev_oauth2_server.py        # Listens on localhost:9031 only
 
 # Terminal 3: Start the frontend
 cd web

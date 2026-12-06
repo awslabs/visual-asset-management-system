@@ -26,7 +26,10 @@ import {
     stopWorkstation,
 } from "./workstations";
 import { EdhRequestError } from "./outcome";
-import { NETWORK_FAILURE_MESSAGE } from "../../../services/networkFailure";
+import {
+    NETWORK_FAILURE_MESSAGE,
+    WRITE_OUTCOME_UNKNOWN_MESSAGE,
+} from "../../../services/networkFailure";
 
 const LAUNCH_BODY = {
     bootstrapId: "11111111-1111-4111-8111-111111111111",
@@ -183,13 +186,16 @@ describe("workstations service", () => {
             ["startWorkstation", startWorkstation, "post"],
             ["deleteWorkstation", deleteWorkstation, "del"],
         ] as const)(
-            "%s words a request that got no response as the network message",
+            "%s words a request that got no response as one that may have been carried out",
             async (_name, call, verb) => {
                 (apiClient[verb] as jest.Mock).mockRejectedValue(new TypeError("Failed to fetch"));
                 const [ok, err] = await call("s-1");
                 expect(ok).toBe(false);
                 expect(err).toBeInstanceOf(EdhRequestError);
-                expect(err).toMatchObject({ message: NETWORK_FAILURE_MESSAGE, status: undefined });
+                expect(err).toMatchObject({
+                    message: WRITE_OUTCOME_UNKNOWN_MESSAGE,
+                    status: undefined,
+                });
             }
         );
     });
@@ -221,6 +227,11 @@ describe("workstations service", () => {
                 false,
                 "Workstation has no lease to renew",
             ]);
+        });
+
+        it("says a renew that got no response may have been carried out", async () => {
+            (apiClient.post as jest.Mock).mockRejectedValue(new TypeError("Failed to fetch"));
+            expect(await renewWorkstation("s-1")).toEqual([false, WRITE_OUTCOME_UNKNOWN_MESSAGE]);
         });
     });
 

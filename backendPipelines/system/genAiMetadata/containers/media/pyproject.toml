@@ -12,7 +12,7 @@ dependencies = [
     "botocore==1.43.89",
     "charset-normalizer==3.5.1",
     "defusedxml==0.7.1",
-    "imageio-ffmpeg==0.6.0",
+    "imageio-ffmpeg==0.8.2",
     "numpy==2.5.5",
     "openpyxl==3.1.5",
     "Pillow==13.0.0",

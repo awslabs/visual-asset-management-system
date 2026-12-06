@@ -739,18 +739,28 @@ const ThreeJSViewerComponent: React.FC<ViewerPluginProps> = ({
                 // Held on the instance so cleanup can detach it; an inline listener could never be
                 // removed and kept the camera, renderer and container alive after unmount.
                 const handleResize = () => {
-                    if (containerRef.current) {
-                        camera.aspect =
-                            containerRef.current.clientWidth / containerRef.current.clientHeight;
-                        camera.updateProjectionMatrix();
-                        renderer.setSize(
-                            containerRef.current.clientWidth,
-                            containerRef.current.clientHeight
-                        );
-                    }
+                    const container = containerRef.current;
+                    if (!container) return;
+                    const width = container.clientWidth;
+                    const height = container.clientHeight;
+                    // A hidden container measures 0; a 0 height would make the aspect NaN.
+                    if (width <= 0 || height <= 0) return;
+                    camera.aspect = width / height;
+                    camera.updateProjectionMatrix();
+                    renderer.setSize(width, height);
                 };
                 viewerInstanceRef.current.resizeHandler = handleResize;
                 window.addEventListener("resize", handleResize);
+
+                // The host's wide and fullscreen modes change the container's size without
+                // necessarily resizing the window, so the container itself is observed (#2343).
+                // The observer also reports the size on observe(), which picks up a mode change
+                // made while the files were loading.
+                if (typeof ResizeObserver !== "undefined" && containerRef.current) {
+                    const resizeObserver = new ResizeObserver(handleResize);
+                    resizeObserver.observe(containerRef.current);
+                    viewerInstanceRef.current.resizeObserver = resizeObserver;
+                }
 
                 setIsLoading(false);
             } catch (error) {
@@ -784,6 +794,7 @@ const ThreeJSViewerComponent: React.FC<ViewerPluginProps> = ({
                 if (viewerInstanceRef.current.resizeHandler) {
                     window.removeEventListener("resize", viewerInstanceRef.current.resizeHandler);
                 }
+                viewerInstanceRef.current.resizeObserver?.disconnect();
 
                 controls?.dispose();
             }

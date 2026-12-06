@@ -13,7 +13,7 @@
 #   curl -sI -H "Authorization: Bearer $TOK" \
 #        -H "Accept: application/vnd.docker.distribution.manifest.list.v2+json" \
 #        https://public.ecr.aws/v2/lambda/python/manifests/3.12 | grep -i docker-content-digest
-FROM --platform=linux/amd64 public.ecr.aws/lambda/python:3.12@sha256:a89893d9c93a9ffbf9e35ca32d7cadc635cbf3a9aec94480c75ed07150a05daa
+FROM --platform=linux/amd64 public.ecr.aws/lambda/python:3.12@sha256:b327a528f50b83d3f53d7a6179de586e6439893dba7647c10746aade8cfff4c9
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
@@ -36,7 +36,10 @@ ENV HOME=/tmp/home \
     XDG_RUNTIME_DIR=/tmp/runtime
 
 # The X server, Mesa software GL, the X client libraries the vtk and cadquery-ocp wheels link against,
-# and shadow-utils for useradd.
+# and shadow-utils for useradd. The digest's Amazon Linux release lock predates the security updates of
+# rpm, the X server and libfontenc, so those are then upgraded from one named Amazon Linux 2023 release,
+# which keeps two builds of one commit on the same packages. dnf upgrade never downgrades: once the pinned
+# base release carries these versions the upgrade installs nothing, and it can go with the next digest move.
 RUN dnf install -y --setopt=install_weak_deps=0 \
         xorg-x11-server-Xvfb \
         mesa-libGL \
@@ -57,6 +60,12 @@ RUN dnf install -y --setopt=install_weak_deps=0 \
         glib2 \
         libgomp \
         shadow-utils \
+    && dnf upgrade -y --releasever=2023.12.20261127 \
+        rpm \
+        rpm-libs \
+        xorg-x11-server-Xvfb \
+        xorg-x11-server-common \
+        libfontenc \
     && dnf clean all \
     && rm -rf /var/cache/dnf
 

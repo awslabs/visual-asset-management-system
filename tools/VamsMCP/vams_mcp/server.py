@@ -69,8 +69,9 @@ from .custom_tools import register_custom_tools  # noqa: E402
 
 # The CLI's own audit filter building, so a tool and `vamscli audit search` send the same body.
 from vamscli.constants import AUDIT_SEARCH_DISABLED_MESSAGE, FEATURE_AUDITLOGSEARCH  # noqa: E402
+from vamscli.constants import FEATURE_VECTORSEARCH, VECTOR_SEARCH_DISABLED_MESSAGE  # noqa: E402
 from vamscli.utils import audit_search  # noqa: E402
-from vamscli.utils.exceptions import error_type_name  # noqa: E402
+from vamscli.utils.exceptions import VamsCLIError, error_type_name  # noqa: E402
 
 # The CLI's own selection parsing, so a tool and `vamscli zip-download create` build the same body.
 from vamscli.utils.zip_downloads import (  # noqa: E402
@@ -1480,6 +1481,20 @@ def _build_nlp_search_request(
     return request
 
 
+def _require_vector_search() -> None:
+    """Pre-flight of ``search_nlp`` (the CLI's ``search nlp`` gate): only a feature list that was read
+    and lacks VECTORSEARCH answers ``FeatureDisabledError``, since ``POST /search/nlp`` is not deployed
+    there. A list that is not available lets the request through so the API answers, as the tool did
+    before it read the switch: a stdio profile with no recorded snapshot, or a remote server whose read
+    of the deployment's feature list fails."""
+    try:
+        snapshot_read = CLIENT.feature_switches()["has_feature_switches"]
+    except VamsCLIError:
+        return
+    if snapshot_read:
+        CLIENT.require_feature(FEATURE_VECTORSEARCH, VECTOR_SEARCH_DISABLED_MESSAGE)
+
+
 # Not in the README's autoApprove sample: every call is a billed Amazon Bedrock embedding request.
 @mcp.tool(title="Natural-language search", annotations=READ)
 @tool_result
@@ -1510,6 +1525,7 @@ def search_nlp(
     `warnings`: truncated:window,
     truncated:targets, databases:none_accessible (no readable database, not "no match"),
     opensearch:fields_ignored, opensearch:enrichment_failed, segments:window_full. A 503: retry later."""
+    _require_vector_search()
     request = _build_nlp_search_request(
         query, database_ids, entity_type, size, include_archived, file_classes, metadata_query,
         include_segments, file_extensions=file_extensions, geo_search=geo_search, tags=tags,
