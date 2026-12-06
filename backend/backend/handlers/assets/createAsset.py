@@ -39,6 +39,7 @@ from common.assetLocations import (
     locations_share_key,
     names_database,
     normalize_base_prefix,
+    ARCHIVED_DATABASE_SUFFIX,
 )
 from common.s3PathPatterns import AUXILIARY_PREPARED_DOWNLOADS_PREFIX, RESERVED_S3_PREFIX_FOLDERS
 from models.common import BucketNotConnectedError, bucket_not_connected_error
@@ -687,6 +688,58 @@ def assert_existing_key_not_owned(bucket_ids, resolved_s3_key, bucket_name=None)
         raise VAMSGeneralErrorResponse("Error validating S3 location")
 
 
+def other_bucket_names(bucket_name):
+    """The distinct S3 bucket names of every registration except `bucket_name`, read from the (small)
+    registrations table."""
+    names = set()
+    scan_kwargs = {'ProjectionExpression': 'bucketName'}
+    while True:
+        response = buckets_table.scan(**scan_kwargs)
+        for row in response.get('Items', []):
+            name = row.get('bucketName')
+            if name and name != bucket_name:
+                names.add(name)
+        if 'LastEvaluatedKey' not in response:
+            return sorted(names)
+        scan_kwargs['ExclusiveStartKey'] = response['LastEvaluatedKey']
+
+
+def assert_location_unique_in_database(database_id, bucket_name, resolved_s3_key):
+    """Refuse a location that shares a key with an asset of the SAME database in ANOTHER bucket.
+
+    The auxiliary bucket holds the preview and viewer data of every asset bucket under
+    `{databaseId}/{file key}/`, with no bucket in the key. Two assets of one database that hold the
+    same key in two buckets (a database moved to another registration, then an asset onto a key an
+    asset left in the old bucket already holds) would read and delete each other's auxiliary data.
+    The location index is read for each other registered bucket; an asset of another database does
+    not collide (its auxiliary keys start with its own database id). Before the location index is
+    ready, or for a location it cannot answer for, the check is skipped as the ownership check is.
+
+    Raises:
+        AssetLocationInUseError: with the message of the in-bucket ownership refusal.
+    """
+    if not bucket_name or not index_ready(asset_storage_table_name):
+        return
+    try:
+        for other in other_bucket_names(bucket_name):
+            for entry in find_conflicts(asset_table, other, resolved_s3_key):
+                if entry.database_id.replace(ARCHIVED_DATABASE_SUFFIX, '') != database_id:
+                    continue
+                holder = f"{entry.database_id}:{entry.asset_id} at {entry.location} in bucket {other}"
+                logger.warning(f"Location {resolved_s3_key} conflicts with asset {holder} of the same database "
+                               "in another bucket (shared auxiliary data)")
+                raise AssetLocationInUseError(
+                    "The specified bucketExistingKey is already in use by another asset of this database "
+                    "in a different bucket.", owner=holder)
+    except VAMSGeneralErrorResponse:
+        raise
+    except (LocationTooDeepError, RuntimeError) as e:
+        logger.warning(f"Location {resolved_s3_key} cannot be checked against the other buckets of the database ({e})")
+    except Exception as e:
+        logger.exception(f"Error validating the location against the database's other buckets: {e}")
+        raise VAMSGeneralErrorResponse("Error validating S3 location")
+
+
 def assert_derived_asset_key_not_owned(bucket_ids, asset_id, resolved_s3_key, database_id=None):
     """Ensure no asset RECORD already owns the location derived from an assetId.
 
@@ -1025,6 +1078,7 @@ def create_asset(request_model: CreateAssetRequestModel, claims_and_roles, s3Ext
         # Reject if another asset (in any database sharing this bucket) already owns
         # this S3 location, so an asset cannot be bound onto another asset's data.
         assert_existing_key_not_owned(colocated_bucket_ids, s3_key, s3_bucket)
+        assert_location_unique_in_database(databaseId, s3_bucket, s3_key)
 
         logger.info(f"Using existing S3 key: {s3_key} in bucket: {s3_bucket}")
     else:
