@@ -343,11 +343,16 @@ A role that is inactive for a session is dropped whole: its `deny` constraints g
 
 The Casbin enforcer caches compiled user policies per user for `CASBIN_REFRESH_POLICY_SECONDS` (60 seconds). This reduces Amazon DynamoDB reads while ensuring policy changes propagate within one minute. Because a user's MFA state changes which of their roles are active, the cache is also keyed on that state and is invalidated when it changes.
 
-### Pipeline Lambda invocation scope
+### Role passing by the pipeline and workflow services
 
-Pipelines can invoke customer-registered AWS Lambda functions, so the pipeline-management Lambda holds an `iam:PassRole` grant scoped by role-name pattern rather than to a single fixed role ARN. This is intentional: it lets an operator register pipelines that run under different roles without a CDK change for each one. Two controls bound this openness — the Casbin API-tier authorization gates who may create or update a pipeline (`pipeline` object type), and `iam:PassRole` can only pass roles within the same account.
+In core VAMS, two Lambda functions hold `iam:PassRole`, and each may pass exactly one role that the deployment creates:
 
-To narrow the scope in a hardened deployment, give the roles VAMS pipelines are allowed to assume a common, dedicated name prefix (for example `{config.name}-pipeline-*`) and tighten the `iam:PassRole` resource in the pipeline Lambda builder to that prefix and to the deployment account, rather than an account-wildcard name-substring pattern. Keeping a prefix pattern (rather than a single ARN) preserves the ability to register multiple pipeline roles while removing the account wildcard.
+-   **Pipeline service.** When it creates the AWS Lambda function for an auto-provisioned Lambda pipeline, the pipeline service passes the pipeline Lambda execution role to that function. Its grant names that role's ARN.
+-   **Workflow service.** When it creates or updates a workflow's AWS Step Functions state machine, the workflow service passes the workflow role, the role every VAMS workflow state machine runs as. Its grant names that role's ARN, with an `iam:PassedToService` condition that allows passing it to Step Functions only.
+
+Neither grant uses a role-name pattern, so neither service can pass another role in the account, including the roles of another VAMS deployment there. The role each service passes is set at deployment and is not taken from the API request. The Casbin API-tier authorization still gates who may create or update a pipeline (`pipeline` object type) or a workflow (`workflow` object type).
+
+An enabled add-on can hold `iam:PassRole` grants of its own. Each add-on's pages, linked from the [Add-ons Overview](../developer/addons-overview.md), describe its grants.
 
 ## Encryption
 
@@ -408,7 +413,7 @@ The value is still present in that Lambda's deployment package. Two consequences
 -   **`lambda:GetFunction` is sufficient to read it.** That action is part of the AWS managed `ReadOnlyAccess` and `ViewOnlyAccess` policies, and it returns a download URL for the deployment package. A principal holding it does not need `secretsmanager:GetSecretValue` or `kms:Decrypt` on the secret.
 -   **A rotated credential remains readable in the CDK assets bucket.** CDK assets are content-addressed and are not garbage collected, so changing the value in configuration uploads a new asset and leaves the previous one in `cdk-hnb659fds-assets-<account>-<region>`.
 
-Where a credential must be reachable only through Secrets Manager, create the secret out of band and have VAMS reference it. The Physna add-on supports this with `app.addons.usePhysnaSync.credentialsSecretArn`; on that path no credential passes through synthesis and the populate custom resource is not created. The NVIDIA pipelines accept the token value only, so their credential does pass through synthesis — scope `lambda:GetFunction` and access to the CDK assets bucket accordingly, and rotate the HuggingFace token on the HuggingFace side when a principal's access is revoked.
+Where a credential must be reachable only through Secrets Manager, create the secret out of band and have VAMS reference it. The Physna add-on supports this with `app.addons.usePhysnaSync.credentialsSecretArn`; on that path no credential passes through synthesis and the populate custom resource is not created. The NVIDIA pipelines support this with `huggingFaceTokenSecretArn`, described above. A HuggingFace token given as the literal `huggingFaceToken` does pass through synthesis: scope `lambda:GetFunction` and access to the CDK assets bucket accordingly, and rotate the token on the HuggingFace side when a principal's access is revoked.
 
 The temporary directory that carries a credential into a code asset is removed as soon as CDK has staged it, so a build or CI host does not accumulate cleartext copies across synthesis runs.
 
