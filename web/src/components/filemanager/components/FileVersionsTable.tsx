@@ -550,12 +550,9 @@ export const FileVersionsTable: React.FC<FileVersionsTableProps> = ({
         {
             id: "actions",
             header: "Actions",
-            // The row's actions are icon buttons, as the frontend rules put several row actions
-            // (WEB_FRONTEND.md, "Table width"). As text buttons side by side they need 320 px, and at
-            // a laptop width the column had about 96 px, so each label broke one letter per line
-            // (#2322). A minimum column width that wide makes the table wider than its area. An icon
-            // button's name is its ariaLabel, and it shows a disabled action's reason as a text
-            // button does.
+            // Several row actions are icon buttons (WEB_FRONTEND.md, "Table width"), so the column
+            // fits a laptop width without a minimum width. An icon button's name is its ariaLabel,
+            // and it shows a disabled action's reason as a text button does.
             cell: (item: FileVersion) => (
                 <SpaceBetween direction="horizontal" size="xxs">
                     <Button
