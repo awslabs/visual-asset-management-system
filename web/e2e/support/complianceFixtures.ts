@@ -241,18 +241,33 @@ export async function removeScratch(api: ApiCaller, scratch: Scratch): Promise<s
     const problems: string[] = [];
     // Each delete is retried while the API answers 409 or 400 (a binding change is still applied in
     // the background), then the record is read back: what is left is reported, never hidden.
-    const until = async (what: string, call: () => Promise<ApiResult>, done: number[]) => {
+    const until = async (
+        what: string,
+        call: () => Promise<ApiResult>,
+        done: number[],
+        gone?: RegExp
+    ) => {
         let last: ApiResult = { status: 0, body: null };
         for (let i = 0; i < 20; i++) {
-            last = await call();
+            try {
+                last = await call();
+            } catch (error) {
+                // A call that throws is a leftover to report; the next steps still run.
+                problems.push(`${what}: ${String(error).slice(0, 200)}`);
+                return;
+            }
             if (done.includes(last.status)) return;
+            // An answer saying the record does not exist means there is nothing left to delete.
+            if (gone && last.status === 400 && gone.test(JSON.stringify(last.body ?? ""))) return;
             if (![400, 409, 429].includes(last.status)) break;
             await new Promise((r) => setTimeout(r, 3000));
         }
         problems.push(`${what}: ${last.status} ${JSON.stringify(last.body).slice(0, 200)}`);
     };
     // Unbinding a database that has no binding answers 404 or 400; both mean nothing is bound.
-    const unbind = await api.del(`/compliance/bind/${scratch.databaseId}`);
+    const unbind = await api
+        .del(`/compliance/bind/${scratch.databaseId}`)
+        .catch((error) => ({ status: 0, body: String(error) }));
     if (![200, 202, 204, 400, 404].includes(unbind.status)) {
         problems.push(`unbind: ${unbind.status} ${JSON.stringify(unbind.body).slice(0, 200)}`);
     }
@@ -273,13 +288,16 @@ export async function removeScratch(api: ApiCaller, scratch: Scratch): Promise<s
     await until(
         "delete schema",
         () => api.del(`/compliance/schemas/${scratch.schemaName}`),
-        [200, 204, 404]
+        [200, 204, 404],
+        // A schema the first case never created, or one already deleted, answers 400 "Schema not
+        // found"; the read-back below still reports a schema that is left.
+        /Schema not found/i
     );
     for (const [what, path] of [
         ["database", `/database/${scratch.databaseId}`],
         ["schema", `/compliance/schemas/${scratch.schemaName}`],
     ]) {
-        const left = await api.get(path);
+        const left = await api.get(path).catch(() => ({ status: 200, body: null }));
         if (left.status === 200) problems.push(`${what} still readable after cleanup`);
     }
     return problems;

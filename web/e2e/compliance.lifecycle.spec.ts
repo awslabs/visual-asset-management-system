@@ -98,8 +98,14 @@ test.beforeAll(async ({ browser }) => {
 });
 
 test.afterAll(async () => {
-    if (state.scratch && api) {
-        state.cleaned = await removeScratch(api, state.scratch);
+    test.setTimeout(240_000);
+    if (state.scratch && admin) {
+        // A fresh page of the admin context: a failed case can leave the shared page mid-navigation,
+        // where the token read times out and no delete would run.
+        const cleanup = await admin.context().newPage();
+        await cleanup.goto("/", { waitUntil: "domcontentloaded" });
+        const caller = (await apiCaller(cleanup)) ?? api;
+        state.cleaned = await removeScratch(caller, state.scratch);
         // A leftover is reported, not hidden: a scratch record the next run would trip over.
         expect(state.cleaned, `cleanup left: ${state.cleaned.join(" | ")}`).toEqual([]);
     }
