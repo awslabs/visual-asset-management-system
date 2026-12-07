@@ -163,23 +163,16 @@ describe("AssetDetailsPane for an archived asset", () => {
         await waitFor(() => expect(mockDownloadAsset).toHaveBeenCalled());
     });
 
-    it("disables Edit with its reason when the role may not update the asset, and enables it otherwise", async () => {
-        renderPane({
+    it("renders Edit enabled on a live asset, with no gate prop (#2451)", async () => {
+        // The pane takes no Edit gate; ViewAsset.permissions.test.tsx holds the per-role proof.
+        const { onOpenUpdateAsset } = renderPane({
             isArchived: false,
             asset: { ...archivedAsset, status: undefined },
-            updateDisabledReason: "Your role does not allow editing this asset.",
         });
         const edit = screen.getByRole("button", { name: "Edit" });
-        expect(edit).toHaveAttribute("aria-disabled", "true");
-        await screen.findByRole("button", { name: /subscribe/i });
-    });
-
-    it("leaves Edit enabled when no reason is passed", async () => {
-        renderPane({ isArchived: false, asset: { ...archivedAsset, status: undefined } });
-        expect(screen.getByRole("button", { name: "Edit" })).not.toHaveAttribute(
-            "aria-disabled",
-            "true"
-        );
+        expect(edit).not.toHaveAttribute("aria-disabled", "true");
+        fireEvent.click(edit);
+        expect(onOpenUpdateAsset).toHaveBeenCalledTimes(1);
         await screen.findByRole("button", { name: /subscribe/i });
     });
 });
