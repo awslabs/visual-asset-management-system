@@ -42,6 +42,7 @@ PROTO_DIR = os.path.join(HERE, "_proto")
 if PROTO_DIR not in sys.path:
     sys.path.insert(0, PROTO_DIR)
 
+from cli_version import MIN_CLI_VERSION_STORAGE_ADAPTER, parse_version, version_problem  # noqa: E402
 from naming import MAX_SEGMENT_BYTES, asset_folder, asset_id_of  # noqa: E402
 
 ROOT = "vams://vams"
@@ -487,6 +488,17 @@ def main(argv=None):
                         "VAMS_STORAGE_ADAPTER_LOG environment variable")
     args = parser.parse_args(argv)
     args.log = args.log or os.environ.get("VAMS_STORAGE_ADAPTER_LOG") or None
+
+    try:
+        from vamscli.version import get_version
+
+        problem = version_problem(parse_version(get_version()), MIN_CLI_VERSION_STORAGE_ADAPTER,
+                                  "The Content window connection")
+    except ImportError:
+        problem = None
+    if problem:
+        sys.stderr.write(problem + "\n")
+        return 2
 
     import grpc
 

@@ -25,6 +25,8 @@ import time
 import warnings
 from urllib.parse import urlsplit
 
+from .storage_adapter.cli_version import MIN_CLI_VERSION_STORAGE_ADAPTER, parse_version, version_problem
+
 logger = logging.getLogger(__name__)
 
 SERVICE_NAME = "VAMS"
@@ -84,6 +86,17 @@ def cli_python(vamscli_path=None):
         if os.path.isfile(interpreter):
             return interpreter
     return None
+
+
+def installed_cli_version(python, run=subprocess.run):
+    """The version of the VAMS CLI installed in ``python``'s environment as (major, minor, patch), or None when
+    it cannot be read (an unreadable version never blocks the start)."""
+    try:
+        result = run([python, "-c", "from vamscli.version import get_version; print(get_version())"],
+                     capture_output=True, text=True, timeout=TOKEN_TIMEOUT_SECONDS, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return parse_version(result.stdout) if result.returncode == 0 else None
 
 
 def has_storage_support(omni_client):
@@ -238,6 +251,10 @@ class VamsContentConnection:
             python = cli_python(self.vamscli_path)
             if not python:
                 raise ContentConnectionError("the VAMS CLI's Python environment was not found")
+            problem = version_problem(installed_cli_version(python, self._run), MIN_CLI_VERSION_STORAGE_ADAPTER,
+                                      "The Content window connection")
+            if problem:
+                raise ContentConnectionError(problem)
             try:
                 # stdin is a pipe held only by this process: when Isaac Sim ends, however it ends, the pipe closes
                 # and the adapter exits (--watch-stdin), so no adapter outlives it.
