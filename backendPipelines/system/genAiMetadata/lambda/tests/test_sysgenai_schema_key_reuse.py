@@ -25,6 +25,7 @@ FILE_METADATA_KEY = base.META_PREFIX + "models/pump.glb.metadata.json"
 ASSET_METADATA_KEY = base.META_PREFIX + "asset.metadata.json"
 SUMMARY_KEY = base.RESULTS_PREFIX + "analysis-summary.json"
 STATUS_KEY = base.RESULTS_PREFIX + "execution.status.json"
+SKIPPED_KEY = base.RESULTS_PREFIX + "analysis-skipped.json"
 # keyReuse.FILE_TARGETS_KEY, spelled out so the tests run (and fail) on a module without it.
 TARGETS_KEY = "genai_targets"
 
@@ -462,8 +463,8 @@ class TestStructuredOutput:
         guardrail = [h.apply_guardrail_response(assessments=[h.prompt_attack_assessment()])]
         _mod, s3, _bedrock, state = _run(_envelope([_schema_entry()]), env=GUARDRAIL_ENV,
                                          guardrail_script=guardrail)
-        assert state["analysisStatus"] == "FAILED"
-        assert s3.json_at("abkt", STATUS_KEY)["error"] == "BedrockGuardrailIntervened"
+        assert state["analysisStatus"] == "SKIPPED"
+        assert s3.json_at("abkt", SKIPPED_KEY)["error"] == "BedrockGuardrailIntervened"
         assert _rows(s3, FILE_METADATA_KEY) is None or "Material" not in _rows(s3, FILE_METADATA_KEY)
 
     def test_a_blocked_tool_answers_cause_names_the_output_side(self):
@@ -472,9 +473,9 @@ class TestStructuredOutput:
                                                 assessments=[h.prompt_attack_assessment()])]
         _mod, s3, bedrock, state = _run(_envelope([_schema_entry()]), env=GUARDRAIL_ENV,
                                         guardrail_script=guardrail)
-        assert state["analysisStatus"] == "FAILED"
+        assert state["analysisStatus"] == "SKIPPED"
         assert [call["source"] for call in bedrock.guardrail_calls] == ["OUTPUT"]
-        cause = s3.json_at("abkt", STATUS_KEY)["cause"]
+        cause = s3.json_at("abkt", SKIPPED_KEY)["cause"]
         prefix = "guardrail intervened: Blocked by the guardrail. "
         assert cause.startswith(prefix)
         assert json.loads(cause[len(prefix):]) == {"output": [

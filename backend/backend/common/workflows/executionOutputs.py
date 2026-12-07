@@ -45,7 +45,7 @@ logger = safeLogger()
 # re-stamped by the error handler (only in-flight rows are marked terminal). SKIPPED is the main row of a
 # fileUpload trigger launch a concurrency restriction refused (er.EXECUTION_STATUS_SKIPPED): terminal
 # from its first write, so no abort, reconcile or terminal writer ever overwrites it.
-TERMINAL_STATUSES = ("SUCCEEDED", "FAILED", "ABORTED", "TIMED_OUT", er.EXECUTION_STATUS_SKIPPED)
+TERMINAL_STATUSES = er.TERMINAL_EXECUTION_STATUSES
 
 # Sub-process resource types a registered locator can name (mirrors registerPipelineExecution).
 RESOURCE_TYPE_STEP_FUNCTIONS_EXECUTION = "stepFunctionsExecution"
@@ -157,11 +157,14 @@ def _list_current_output_files_unversioned(s3_client, bucket, files_prefix):
 
 
 def _output_file_entry(key, files_prefix, version_id, size):
-    """One output-files listing entry. relativePath is asset-relative to the files prefix."""
+    """One output-files listing entry. relativePath is the path in the asset the output is written back
+    at: '/' and the key below the files prefix, an empty segment kept, as relative_path_in reads an asset
+    key (processWorkflowExecutionOutput writes it there). So 'files/x.glb' is '/x.glb' and 'files//x.glb'
+    is '//x.glb', another file (#2126)."""
     relative = key[len(files_prefix):] if key.startswith(files_prefix) else key
     return {
         "key": key,
-        "relativePath": er.normalize_file_key(relative),
+        "relativePath": "/" + relative,
         "versionId": version_id,
         "fileSize": size or 0,
         "contentType": "",
@@ -352,7 +355,7 @@ def record_pipeline_output_files(dynamo, output_files_table, pipeline_execution_
             batch.put_item(Item=er.build_output_file_record(
                 pipeline_execution_id=pipeline_execution_id,
                 file_type=f.get("fileType", "file"),
-                relative_file_path=f.get("relativePath", "").lstrip("/"),
+                relative_file_path=er.output_file_record_path(f.get("relativePath", "")),
                 s3_bucket=bucket, s3_key=f.get("key", ""),
                 file_size=f.get("fileSize", 0), content_type=f.get("contentType", ""),
                 s3_version_id=f.get("versionId", ""),
@@ -421,6 +424,7 @@ def write_ingest_ledger(dynamo, output_files_table, workflow_execution_id, descr
                 s3_bucket=d.get("s3Bucket", ""), s3_key=d.get("s3Key", ""),
                 file_size=d.get("fileSize", 0), content_type=d.get("contentType", ""),
                 s3_version_id=d.get("s3VersionId", ""),
+                asset_file_version_id=d.get("assetFileVersionId", ""),
             )
             item["ingestState"] = state
             if upload_id:
@@ -475,6 +479,7 @@ def claim_ingest_rows(dynamo, output_files_table, workflow_execution_id, descrip
             s3_bucket=d.get("s3Bucket", ""), s3_key=d.get("s3Key", ""),
             file_size=d.get("fileSize", 0), content_type=d.get("contentType", ""),
             s3_version_id=d.get("s3VersionId", ""),
+            asset_file_version_id=d.get("assetFileVersionId", ""),
         )
         item.update({"ingestState": INGEST_STATE_MOVING, "ingestHolder": holder, "movingSince": now})
         if upload_id:
@@ -623,7 +628,7 @@ def read_ingest_ledger(dynamo, output_files_table, workflow_execution_id):
 
 def ledger_row_descriptor(row):
     """The output descriptor (the shape the end-state step collects) a ledger row records."""
-    return {
+    descriptor = {
         "fileType": row.get("fileType", "file"),
         "relativeFilePath": row.get("relativeFilePath", ""),
         "s3Bucket": row.get("s3Bucket", ""),
@@ -632,6 +637,9 @@ def ledger_row_descriptor(row):
         "contentType": row.get("contentType", ""),
         "s3VersionId": row.get("s3VersionId", ""),
     }
+    if row.get("assetFileVersionId"):
+        descriptor["assetFileVersionId"] = row["assetFileVersionId"]
+    return descriptor
 
 
 def is_conditional_check_failure(error):

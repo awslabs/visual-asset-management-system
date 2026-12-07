@@ -97,8 +97,8 @@ const CONVERTED: ConvertedImage[] = [
     {
         // SAM 3D: a conda environment (conda-explicit.txt) and the CUDA 12.1 torch stack from its own explicit index. The git
         // requirements are built from pinned clones, kaolin is NVIDIA's wheel by its SHA-256 (PyPI does not carry it), the
-        // flash-attn wheel is locked by URL, pymeshfix is the GPL group's, and nvidia-pyindex is left out (out-of-lock.json,
-        // pyproject.toml).
+        // flash-attn wheel is locked by URL, pymeshfix is the GPL group's, and nvidia-pyindex and smplx are left out
+        // (out-of-lock.json, pyproject.toml).
         model: "sam3d",
         dockerfile: "Dockerfile.sam3d",
         upstreamFiles: [
@@ -111,7 +111,7 @@ const CONVERTED: ConvertedImage[] = [
             /^MoGe @ git\+https:\/\/github\.com\/microsoft\/MoGe\.git@[0-9a-f]{40}$/,
             /^gsplat @ git\+https:\/\/github\.com\/nerfstudio-project\/gsplat\.git@[0-9a-f]{40}$/,
             /^pytorch3d @ git\+https:\/\/github\.com\/facebookresearch\/pytorch3d\.git@[0-9a-f]{40}$/,
-            /^(kaolin|flash_attn|pymeshfix|nvidia-pyindex)==/,
+            /^(kaolin|flash_attn|pymeshfix|nvidia-pyindex|smplx)==/,
         ],
         torchIndex: { name: "pytorch-cu121", url: "https://download.pytorch.org/whl/cu121" },
     },
@@ -467,6 +467,127 @@ describe("the Stable3DGen image's pillow and gradio", () => {
     });
 });
 
+/**
+ * Packages an image's inputs name but the image never runs, left out because their licences do not fit an
+ * optional pipeline image VAMS builds for its users: litellm-enterprise (BerriAI Enterprise License, named by
+ * litellm[proxy]) and smplx (MPI non-commercial research licence, named by SAM 3D's requirements.txt). The override
+ * keeps a re-lock from bringing either back, and the build proves the image works without it.
+ */
+const LEFT_OUT: { model: string; dockerfile: string; pkg: string; buildCheck: string[] }[] = [
+    {
+        model: "blenderagent",
+        dockerfile: "Dockerfile.blenderagent",
+        pkg: "litellm-enterprise",
+        buildCheck: [
+            "find_spec('litellm_enterprise') is None",
+            "import litellm.proxy.proxy_server",
+        ],
+    },
+    {
+        model: "sam3d",
+        dockerfile: "Dockerfile.sam3d",
+        pkg: "smplx",
+        buildCheck: [
+            "^sam3d-objects 0\\.0\\.1 requires (nvidia-pyindex|smplx), which is not installed\\.$",
+            "import inference",
+        ],
+    },
+];
+
+describe.each(LEFT_OUT)(
+    "the $model image without $pkg",
+    ({ model, dockerfile, pkg, buildCheck }) => {
+        const dir = path.join(CONTAINER_DIR, "locks", model);
+        const read = (name: string) => fs.readFileSync(path.join(dir, name), "utf-8");
+
+        it("leaves it out of the lock through an override", () => {
+            expect(
+                tomlArray(read("pyproject.toml"), "override-dependencies").filter(
+                    (o) => normalize(o.split(/[\s;=<>!~[]/)[0]) === pkg
+                )
+            ).toEqual([`${pkg} ; sys_platform == 'never'`]);
+        });
+
+        it("has no line for it in the frozen set, the constraints, any export or uv.lock", () => {
+            expect(frozenPins(read("frozen-set.txt")).has(pkg)).toBe(false);
+            const constraints = tomlArray(
+                read("pyproject.toml"),
+                "constraint-dependencies",
+                read("pyproject.toml").indexOf("# BEGIN frozen-set constraints")
+            );
+            expect(constraints.filter((c) => normalize(c.split("==")[0]) === pkg)).toEqual([]);
+            for (const file of [
+                "requirements-build.lock",
+                "requirements.lock",
+                "requirements-gpl.lock",
+            ]) {
+                expect([file, exportPins(read(file)).some((p) => p.name === pkg)]).toEqual([
+                    file,
+                    false,
+                ]);
+            }
+            expect(read("uv.lock")).not.toMatch(new RegExp(`^name = "${pkg}"$`, "m"));
+        });
+
+        it("proves at build time that the image runs without it", () => {
+            const steps = instructions(
+                fs.readFileSync(path.join(CONTAINER_DIR, dockerfile), "utf-8")
+            );
+            for (const needle of buildCheck) {
+                expect([needle, steps.some((s) => /^RUN /.test(s) && s.includes(needle))]).toEqual([
+                    needle,
+                    true,
+                ]);
+            }
+        });
+    }
+);
+
+describe("the dependency maintenance of #2108", () => {
+    const lockedPins = (model: string) => {
+        const dir = path.join(CONTAINER_DIR, "locks", model);
+        return new Map(
+            ["requirements-build.lock", "requirements.lock", "requirements-gpl.lock"].flatMap(
+                (file) =>
+                    exportPins(fs.readFileSync(path.join(dir, file), "utf-8")).map(
+                        (p) => [normalize(p.name), p.version] as [string, string]
+                    )
+            )
+        );
+    };
+    it("locks transformers 4 in the Hunyuan3D-2 image, whose checkpoint keeps the transformers 4 image-encoder key names", () => {
+        const pins = lockedPins("hunyuan3d");
+        expect(Number((pins.get("transformers") ?? "0").split(".")[0])).toBe(4);
+        // transformers 4 needs huggingface_hub below 1, and diffusers 0.43 needs 1.32 or later.
+        expect(Number((pins.get("huggingface-hub") ?? "9").split(".")[0])).toBe(0);
+        expect(pins.get("diffusers")).toBe("0.36.0");
+    });
+});
+
+describe("the filelock 4.3.0 bump", () => {
+    const pinOf = (model: string) =>
+        new Map(
+            ["requirements-build.lock", "requirements.lock", "requirements-gpl.lock"].flatMap(
+                (file) =>
+                    exportPins(
+                        fs.readFileSync(path.join(CONTAINER_DIR, "locks", model, file), "utf-8")
+                    ).map((p) => [normalize(p.name), p.version] as [string, string])
+            )
+        ).get("filelock");
+
+    it.each(["hunyuan3d", "stable3dgen", "step1x3d", "triposr", "sam3d"])(
+        "locks filelock 4.3.0, the release that fixes the filelock advisories, in the %s image",
+        (model) => {
+            expect(pinOf(model)).toBe("4.3.0");
+            const frozen = fs.readFileSync(
+                path.join(CONTAINER_DIR, "locks", model, "frozen-set.txt"),
+                "utf-8"
+            );
+            expect(frozen).toMatch(/^filelock==4\.3\.0$/m);
+        }
+    );
+});
+
 describe("the shared requirement files", () => {
     const root = path.join(__dirname, "..", "..", "..");
     const exemptions = (): string[] =>
@@ -577,5 +698,58 @@ describe("the SAM 3D conda environment", () => {
         const clone = steps.findIndex((s) => /git clone "\$SAM3D_REPO_URL" \/opt\/sam3d/.test(s));
         expect(clone).toBeGreaterThan(create);
         expect(steps[clone]).toContain("environments/default.yml");
+    });
+});
+
+/**
+ * An override that moves a package away from upstream's exact pin leaves `sam3d-objects` with an unmet requirement,
+ * which the build's `pip check` step fails on unless one of its allowed lines names it. The step is the last check
+ * before the image ships, so every such override must have its line there (#1909: OpenEXR 3.3.3 -> 3.3.9).
+ */
+describe("the SAM 3D build's pip check", () => {
+    const dir = path.join(CONTAINER_DIR, "locks", "sam3d");
+    const steps = instructions(
+        fs.readFileSync(path.join(CONTAINER_DIR, "Dockerfile.sam3d"), "utf-8")
+    );
+    const check = steps.find(
+        (s) => /^RUN /.test(s) && /pip check > \/tmp\/pip-check\.txt/.test(s)
+    )!;
+    const allowed = [...check.matchAll(/-e '([^']+)'/g)].map((m) => new RegExp(m[1]));
+    const upstream = new Map(
+        fs
+            .readFileSync(path.join(dir, "upstream", "requirements.txt.recorded"), "utf-8")
+            .split(/\r?\n/)
+            .map((l) => /^([A-Za-z0-9][A-Za-z0-9._-]*)==(\S+)$/.exec(l.trim()))
+            .filter((m): m is RegExpExecArray => m !== null)
+            .map((m) => [normalize(m[1]), m[2]] as [string, string])
+    );
+    const moved = tomlArray(
+        fs.readFileSync(path.join(dir, "pyproject.toml"), "utf-8"),
+        "override-dependencies"
+    )
+        .map((o) => /^([A-Za-z0-9][A-Za-z0-9._-]*)==(\S+)$/.exec(o))
+        .filter((m): m is RegExpExecArray => m !== null)
+        .map((m) => ({
+            name: normalize(m[1]),
+            version: m[2],
+            pinned: upstream.get(normalize(m[1])),
+        }))
+        .filter((o) => o.pinned !== undefined && o.pinned !== o.version);
+
+    it("allows the unmet upstream pin of every override that moves one", () => {
+        // [control] the step and its allowed lines were found, and xatlas and openexr are moved.
+        expect(allowed.length).toBeGreaterThanOrEqual(3);
+        expect(moved.map((o) => o.name).sort()).toEqual(["openexr", "xatlas"]);
+        for (const o of moved) {
+            const line = `sam3d-objects 0.0.1 has requirement ${o.name}==${o.pinned}, but you have ${o.name} ${o.version}.`;
+            expect([line, allowed.some((re) => re.test(line))]).toEqual([line, true]);
+        }
+    });
+
+    it("allows nothing else for the moved packages", () => {
+        for (const o of moved) {
+            const other = `sam3d-objects 0.0.1 has requirement ${o.name}==${o.pinned}, but you have ${o.name} 0.0.0.`;
+            expect([other, allowed.some((re) => re.test(other))]).toEqual([other, false]);
+        }
     });
 });

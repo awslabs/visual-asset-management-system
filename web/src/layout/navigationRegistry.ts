@@ -113,11 +113,6 @@ function coreAdminNavEntries(): NavEntry[] {
             items: [
                 { type: "link", text: "Metadata Schema", href: "#/metadataschema/" },
                 { type: "link", text: "Tags Management", href: "#/auth/tags/" },
-                {
-                    type: "link",
-                    text: "Subscription Management",
-                    href: "#/auth/subscriptions/",
-                },
             ],
         },
         {

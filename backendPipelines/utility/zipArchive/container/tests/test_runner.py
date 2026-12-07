@@ -290,6 +290,30 @@ class TestZipDownloadMode:
         assert table.row["status"] == "FAILED"
         assert s3.completed == {} and s3.uploads == {} and s3.aborted == []
 
+    @pytest.mark.parametrize("folder_key", ["a.glb/b.txt", "a.glb/"], ids=["file-in-folder", "empty-folder"])
+    def test_a_file_and_a_folder_of_its_name_refuse_the_archive_before_the_upload(self, s3, folder_key):
+        """#2070: 'a.glb' and 'a.glb/...' cannot both be extracted; the job fails with both paths in its
+        errorMessage, which the job status shows, and nothing is uploaded."""
+        s3.add(BASE + folder_key, b"" if folder_key.endswith("/") else b"B", content_type="")
+        job, table = _zip_job(s3, _manifest(entries=[{"type": "asset", "key": BASE, "relativePath": "/"}]))
+        with pytest.raises(runner.ArchiveFailure) as e:
+            job.run()
+        assert e.value.refusal
+        for text in (e.value.reason, table.row["errorMessage"]):
+            assert "'/a.glb'" in text and repr("/" + folder_key) in text and "download them separately" in text
+        assert table.row["status"] == "FAILED"
+        assert s3.completed == {} and s3.uploads == {} and s3.aborted == []
+
+    def test_the_file_alone_and_the_folder_alone_still_archive(self, s3):
+        s3.add(BASE + "a.glb/b.txt", b"B")
+        job, _ = _zip_job(s3, _manifest(entries=[{"type": "file", "key": BASE + "a.glb", "relativePath": "/a.glb"}]))
+        assert job.run()["status"] == "succeeded"
+        s3.completed.clear()
+        job, _ = _zip_job(s3, _manifest(entries=[{"type": "folder", "key": BASE + "a.glb/", "relativePath": "/a.glb/"}]))
+        assert job.run()["status"] == "succeeded"
+        with zipfile.ZipFile(io.BytesIO(next(iter(s3.completed.values())))) as z:
+            assert z.namelist() == ["a.glb/b.txt"]
+
     def test_deleted_pinned_version_refused(self, s3):
         s3.add(BASE + "gone.glb", b"", version="dm", delete_marker=True)
         job, table = _zip_job(s3, _manifest(pinned=[{"key": BASE + "gone.glb", "relativePath": "/gone.glb", "versionId": "dm", "size": 0}]))
@@ -441,6 +465,72 @@ class TestZipArchiveRunMode:
         with zipfile.ZipFile(io.BytesIO(s3.completed[(ASSETS, result["archiveKey"])])) as z:
             assert sorted(z.namelist()) == ["scan", "tex/t1.png", "tex/t2.png"]
 
+    def test_a_pinned_empty_segment_entry_reads_its_own_key(self, s3, monkeypatch):
+        """D7 (#1977): a version entry stored as '//x.las' is the key '{base}/x.las' at its version; it was read
+        as '{base}x.las' at that version id and failed ("/x.las was not found")."""
+        monkeypatch.setenv("ASSET_FILE_VERSIONS_STORAGE_TABLE_NAME", "versions")
+        s3.add(BASE + "/x.las", b"EMPTY-SEGMENT")
+        s3.add(BASE + "m.txt", b"M", content_type="text/plain")
+        rows = [{"fileKey": "//x.las", "versionId": "v1", "size": 13}, {"fileKey": "m.txt", "versionId": "v1", "size": 1}]
+        job = self._job(s3, [{"bucket": ASSETS, "key": BASE, "versionId": ""}],
+                        {"format": "zip", "assetVersionId": "10"}, FakeDynamo(FakeVersionsTable(rows)))
+        assert sorted(m["key"] for m in job._pinned_members(job._run_inputs(job.definition["archiveRun"]), "10")) == [
+            BASE + "/x.las", BASE + "m.txt"]
+        result = job.run()
+        with zipfile.ZipFile(io.BytesIO(s3.completed[(ASSETS, result["archiveKey"])])) as z:
+            assert sorted(z.namelist()) == ["m.txt", "x.las"]
+            assert z.read("x.las") == b"EMPTY-SEGMENT"
+
+    def test_an_unpinned_empty_segment_file_reads_its_own_key(self, s3):
+        """#2197: without an asset version, a file stored at '{base}/x.las' ('//x.las') is read at that key; it
+        was read as '{base}x.las' and failed ("/x.las was not found"), or took the other file's bytes."""
+        s3.add(BASE + "/x.las", b"EMPTY-SEGMENT")
+        s3.add(BASE + "m.txt", b"M", content_type="text/plain")
+        job = self._job(s3, [{"bucket": ASSETS, "key": BASE + "/x.las"}, {"bucket": ASSETS, "key": BASE + "m.txt"}],
+                        {"format": "zip"})
+        result = job.run()
+        with zipfile.ZipFile(io.BytesIO(s3.completed[(ASSETS, result["archiveKey"])])) as z:
+            assert sorted(z.namelist()) == ["m.txt", "x.las"]
+            assert z.read("x.las") == b"EMPTY-SEGMENT"
+
+    def test_an_unpinned_empty_segment_file_is_not_read_as_the_file_beside_it(self, s3):
+        """#2197: '{base}/x.las' selected alone is never archived with the bytes of '{base}x.las'."""
+        s3.add(BASE + "/x.las", b"EMPTY-SEGMENT")
+        s3.add(BASE + "x.las", b"ROOT")
+        job = self._job(s3, [{"bucket": ASSETS, "key": BASE + "/x.las"}], {"format": "zip"})
+        result = job.run()
+        with zipfile.ZipFile(io.BytesIO(s3.completed[(ASSETS, result["archiveKey"])])) as z:
+            assert z.namelist() == ["x.las"]
+            assert z.read("x.las") == b"EMPTY-SEGMENT"
+
+    def test_an_unpinned_empty_segment_folder_lists_its_own_prefix(self, s3):
+        """#2197: the folder '{base}/scans/' ('//scans/') lists that prefix, not '{base}scans/'."""
+        s3.add(BASE + "/scans/a.las", b"EMPTY-SEGMENT")
+        s3.add(BASE + "scans/b.las", b"ROOT")
+        job = self._job(s3, [{"bucket": ASSETS, "key": BASE + "/scans/"}], {"format": "zip"})
+        result = job.run()
+        with zipfile.ZipFile(io.BytesIO(s3.completed[(ASSETS, result["archiveKey"])])) as z:
+            assert z.namelist() == ["scans/a.las"]
+            assert z.read("scans/a.las") == b"EMPTY-SEGMENT"
+
+    @pytest.mark.parametrize("plain", ["x.las", "/x.las"], ids=["stored", "legacy"])
+    def test_a_version_holding_both_files_is_refused_naming_both(self, s3, monkeypatch, plain):
+        """D6: '/x.las' and '//x.las' would both be the member 'x.las'; the run is refused with both paths,
+        never archived with one file read at the other's key or version."""
+        monkeypatch.setenv("ASSET_FILE_VERSIONS_STORAGE_TABLE_NAME", "versions")
+        s3.add(BASE + "/x.las", b"EMPTY-SEGMENT")
+        s3.add(BASE + "x.las", b"ROOT")
+        rows = [{"fileKey": "//x.las", "versionId": "v1", "size": 13}, {"fileKey": plain, "versionId": "v1", "size": 4}]
+        job = self._job(s3, [{"bucket": ASSETS, "key": BASE, "versionId": ""}],
+                        {"format": "zip", "assetVersionId": "10"}, FakeDynamo(FakeVersionsTable(rows)))
+        assert sorted(m["key"] for m in job._pinned_members(job._run_inputs(job.definition["archiveRun"]), "10")) == [
+            BASE + "/x.las", BASE + "x.las"]
+        with pytest.raises(runner.ArchiveFailure) as failure:
+            job.run()
+        assert failure.value.refusal
+        message = str(failure.value)
+        assert "'//x.las'" in message and "'/x.las'" in message and "download them separately" in message
+
     def test_archive_into_outputs(self, s3):
         job = self._job(s3, [{"bucket": ASSETS, "key": BASE, "versionId": ""}],
                         {"format": "zip", "outputFileName": "../bundle", "excludePatterns": ["*.png"]})
@@ -477,7 +567,7 @@ class TestZipArchiveRunMode:
         with zipfile.ZipFile(io.BytesIO(s3.completed[(ASSETS, result["archiveKey"])])) as z:
             assert z.namelist() == ["left/part.glb"]
 
-    def test_an_earlier_steps_output_read_from_the_run_bucket_is_refused(self, s3):
+    def test_an_earlier_steps_output_with_no_path_to_its_original_is_refused(self, s3):
         entry = {"bucket": "run-bkt", "key": "pipelines/p0/J/output/E1/files/a.glb", "versionId": "v1",
                  "assetRootS3Key": "projects/site-a/", "assetRootBucket": ASSETS}
         with pytest.raises(runner.ArchiveFailure) as e:
@@ -543,9 +633,37 @@ def test_output_names_are_safe():
     assert runner.safe_output_name("", "tar.gz") == "archive.tar.gz"
 
 
+# (extension, the registered MIME type as Amazon S3 reports it)
+MACRO_ENABLED_TYPES = [
+    (".dotm", "application/vnd.ms-word.template.macroEnabled.12"),
+    (".xlsm", "application/vnd.ms-excel.sheet.macroEnabled.12"),
+    (".xltm", "application/vnd.ms-excel.template.macroEnabled.12"),
+    (".xlam", "application/vnd.ms-excel.addin.macroEnabled.12"),
+    (".pptm", "application/vnd.ms-powerpoint.presentation.macroEnabled.12"),
+    (".potm", "application/vnd.ms-powerpoint.template.macroEnabled.12"),
+    (".ppsm", "application/vnd.ms-powerpoint.slideshow.macroEnabled.12"),
+    (".ppam", "application/vnd.ms-powerpoint.addin.macroEnabled.12"),
+    (".sldm", "application/vnd.ms-powerpoint.slide.macroEnabled.12"),
+]
+
+
 @pytest.mark.parametrize("key,ctype,blocked", [
     ("a.EXE", "", True), ("a.exe.", "", True), ("a.exe::$DATA", "", True), ("a:b.exe", "", True),
-    ("notes:v2.txt", "", False), ("a.glb", "Application/X-MSDownload", True), ("a.glb", "model/gltf-binary", False)])
+    ("notes:v2.txt", "", False), ("a.glb", "Application/X-MSDownload", True), ("a.glb", "model/gltf-binary", False),
+    # A Word document and a JavaScript file stored with their real types are archived; the
+    # macro-enabled Word document is refused by its extension and by its type.
+    ("report.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", False),
+    ("viewer.js", "application/javascript", False),
+    ("macro.docm", "application/octet-stream", True),
+    ("renamed.docx", "application/vnd.ms-word.document.macroEnabled.12", True),
+    # Macro-free Excel and PowerPoint files and the Excel binary workbook are archived; every macro-enabled Office file is refused
+    # by its extension and by its type.
+    ("sheet.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", False),
+    ("deck.pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation", False),
+    ("module.mjs", "text/javascript", False),
+    ("book.xlsb", "application/vnd.ms-excel.sheet.binary.macroEnabled.12", False),
+    *[case for ext, ctype in MACRO_ENABLED_TYPES
+      for case in ((f"macro{ext}", "application/octet-stream", True), ("renamed.dat", ctype, True))]])
 def test_blocklist_matching_mirrors_backend(key, ctype, blocked):
     assert is_blocked(key, ctype, CORE_BLOCKED_EXTENSIONS, CORE_BLOCKED_CONTENT_TYPES) is blocked
 

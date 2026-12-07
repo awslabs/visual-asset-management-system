@@ -64,8 +64,10 @@ API_MY_RESOURCE = ApiRoute("/myResource/{resourceId}", (GET, PUT), "myDomain")
 MY_DOMAIN_ROUTES: Tuple[ApiRoute, ...] = (API_MY_RESOURCE, ...)
 
 # A worked example: the natural-language search route lives under the existing search prefix so it
-# inherits the `starts_with "/search"` permission templates, and is added to the existing group.
-API_SEARCH_NLP = ApiRoute("/search/nlp", (POST,), "search")
+# inherits the `starts_with "/search"` permission templates, and is added to the existing group. It is
+# deployed only with app.vectorSearch.enabled, so it names that feature's switch (common/addonFeatures.py)
+# and the route listings leave it out when the feature is off. A route every deployment serves omits it.
+API_SEARCH_NLP = ApiRoute("/search/nlp", (POST,), "search", addon_feature=CORE_FEATURE_VECTOR_SEARCH)
 
 SEARCH_ROUTES: Tuple[ApiRoute, ...] = (API_SEARCH, API_SEARCH_SIMPLE, API_SEARCH_NLP)
 ```

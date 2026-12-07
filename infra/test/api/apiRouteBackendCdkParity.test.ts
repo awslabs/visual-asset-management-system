@@ -172,7 +172,8 @@ const BACKEND_PAIRS = new Set(
 /** Enable every optional feature that contributes an API route. */
 function withRouteContributingFeatures(c: any) {
     c.app.useGlobalVpc.enabled = true;
-    // Vector search registers POST /search/nlp and ships disabled in the templates.
+    // Vector search registers POST /search/nlp. The commercial template ships it on and the GovCloud and
+    // EU Sovereign templates off, so it is set here rather than taken from the template.
     c.app.vectorSearch.enabled = true;
     // Every add-on that registers routes ships disabled; the hook turns each one on.
     enableRouteContributingAddons(c);
@@ -300,6 +301,47 @@ describe("with audit log search switched off the audit routes are in neither lis
     test("EU Sovereign as shipped (search off): no audit route, and nothing the backend lacks", () => {
         const cdk = restApiPairs(synthTemplate("eusovereign"));
         for (const pair of AUDIT_PAIRS) expect(cdk.has(pair)).toBe(false);
+        expect([...cdk].filter((pair) => !BACKEND_PAIRS.has(pair))).toEqual([]);
+        expect(cdk.size).toBeGreaterThan(100);
+    });
+});
+
+describe("with vector search switched off the natural-language search route is in neither listing nor spec", () => {
+    // POST /search/nlp carries the VECTORSEARCH switch in apiRoutes.py (ApiRoute addon_feature), and the
+    // search nested stack registers it only with app.vectorSearch.enabled, so a deployment with vector
+    // search off lists and registers no natural-language search route. Keyword search stays in both.
+    const NLP_PAIRS = DECLARED.filter((r) => r.name === "API_SEARCH_NLP").flatMap(
+        (r) => r.methodPathPairs
+    );
+    const KEYWORD_PAIRS = ["GET /search", "POST /search", "POST /search/simple"];
+    const withoutVectorSearch = (c: any) => {
+        withRouteContributingFeatures(c);
+        c.app.vectorSearch.enabled = false;
+    };
+
+    test("[control] the natural-language search route was parsed, one method+path pair", () => {
+        expect(NLP_PAIRS).toEqual(["POST /search/nlp"]);
+        for (const pair of [...NLP_PAIRS, ...KEYWORD_PAIRS])
+            expect(BACKEND_PAIRS.has(pair)).toBe(true);
+    });
+
+    test("commercial, all route features on, vector search off: exactly the backend minus the NLP pair", () => {
+        const synth = synthTemplate("commercial", {
+            mutate: withoutVectorSearch,
+            mutateKey: "route-parity-vector-search-off",
+        });
+        const cdk = restApiPairs(synth);
+        expect(cdk.has("POST /search/nlp")).toBe(false);
+        for (const pair of KEYWORD_PAIRS) expect(cdk.has(pair)).toBe(true);
+        expect(cdk.has("GET /addon/physna/viewer")).toBe(true); // control: the mutation took effect
+        const expected = [...BACKEND_PAIRS].filter((pair) => !NLP_PAIRS.includes(pair)).sort();
+        expect([...cdk].sort()).toEqual(expected);
+    });
+
+    test("GovCloud as shipped (vector search off): no natural-language search route, and nothing the backend lacks", () => {
+        const cdk = restApiPairs(synthTemplate("govcloud"));
+        expect(cdk.has("POST /search/nlp")).toBe(false);
+        for (const pair of KEYWORD_PAIRS) expect(cdk.has(pair)).toBe(true);
         expect([...cdk].filter((pair) => !BACKEND_PAIRS.has(pair))).toEqual([]);
         expect(cdk.size).toBeGreaterThan(100);
     });

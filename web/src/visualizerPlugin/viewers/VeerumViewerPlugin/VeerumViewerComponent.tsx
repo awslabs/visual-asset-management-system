@@ -8,7 +8,7 @@ import { appCache } from "../../../services/appCache";
 import { VeerumDependencyManager } from "./dependencies";
 import { VeerumViewerProps } from "./types/viewer.types";
 import LoadingSpinner from "../../components/LoadingSpinner";
-import { VIEWER_LAYER } from "../../core/viewerLayers";
+import { VIEWER_LAYER, aboveHostFooter } from "../../core/viewerLayers";
 import { useInfoBoxClearOfPanel } from "../../core/useOverlap";
 import { auxiliaryPreviewStreamUrl, POTREE_VIEWER_METADATA } from "../../core/viewerData";
 import { getDualAuthorizationHeader } from "../../../utils/authTokenUtils";
@@ -46,6 +46,7 @@ const VeerumViewerComponent: React.FC<VeerumViewerProps> = ({
     databaseId,
     assetKey,
     multiFileKeys,
+    multiFiles,
     versionId,
     assetVersionId,
 }) => {
@@ -193,6 +194,10 @@ const VeerumViewerComponent: React.FC<VeerumViewerProps> = ({
                 for (let i = 0; i < filesToLoad.length; i++) {
                     const fileKey = filesToLoad[i];
                     const ext = getFileExtension(fileKey);
+                    // A multi-file selection can span assets: each file streams from its OWN asset
+                    // and database, falling back to the shared pair for a single-file open.
+                    const fileAssetId = multiFiles?.[i]?.assetId || assetId;
+                    const fileDatabaseId = multiFiles?.[i]?.databaseId || databaseId;
 
                     console.log(
                         `VEERUM Viewer: Loading file ${i + 1}/${filesToLoad.length}: ${fileKey}`
@@ -210,8 +215,8 @@ const VeerumViewerComponent: React.FC<VeerumViewerProps> = ({
                             const encodedFileKey = encodedSegments.join("/");
                             let assetUrl = `${
                                 config.api
-                            }database/${databaseId}/assets/${encodeURIComponent(
-                                assetId
+                            }database/${fileDatabaseId}/assets/${encodeURIComponent(
+                                fileAssetId
                             )}/download/stream/${encodedFileKey}`;
 
                             // assetVersionId takes precedence (used for all files including deps)
@@ -226,7 +231,7 @@ const VeerumViewerComponent: React.FC<VeerumViewerProps> = ({
 
                             // TileModel constructor: new TileModel(id, url, type?, headers?)
                             const tileModel = new TileModel(
-                                `tileset-${assetId}-${i}`,
+                                `tileset-${fileAssetId}-${i}`,
                                 assetUrl,
                                 "3DTILES", // type parameter
                                 headers // headers is the fourth parameter
@@ -262,8 +267,8 @@ const VeerumViewerComponent: React.FC<VeerumViewerProps> = ({
                             // it names.
                             const assetUrl = auxiliaryPreviewStreamUrl(
                                 config.api,
-                                databaseId,
-                                assetId,
+                                fileDatabaseId,
+                                fileAssetId,
                                 fileKey,
                                 POTREE_VIEWER_METADATA
                             );
@@ -326,7 +331,7 @@ const VeerumViewerComponent: React.FC<VeerumViewerProps> = ({
                             console.log(`VEERUM Viewer: Loading point cloud from ${assetUrl}`);
 
                             const pointCloudModel = new PointCloudModel(
-                                `pointcloud-${assetId}-${i}`,
+                                `pointcloud-${fileAssetId}-${i}`,
                                 assetUrl,
                                 headers
                             );
@@ -437,7 +442,7 @@ const VeerumViewerComponent: React.FC<VeerumViewerProps> = ({
                 }
             }
         };
-    }, [assetKey, multiFileKeys, assetId, databaseId, versionId, assetVersionId]);
+    }, [assetKey, multiFileKeys, multiFiles, assetId, databaseId, versionId, assetVersionId]);
 
     return (
         <div
@@ -684,7 +689,7 @@ const VeerumViewerComponent: React.FC<VeerumViewerProps> = ({
                     style={{
                         position: "absolute",
                         top: initError || fileErrors.length > 0 ? "auto" : "10px",
-                        bottom: initError || fileErrors.length > 0 ? "10px" : "auto",
+                        bottom: initError || fileErrors.length > 0 ? aboveHostFooter(10) : "auto",
                         right: "10px",
                         color: "white",
                         fontSize: "12px",

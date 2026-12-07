@@ -87,7 +87,7 @@ sys.modules['handlers.auth'].request_to_claims = lambda event: {"tokens": ["test
 # The authMethod values handlers compare a caller's claims with; tests/handlers/auth/
 # test_request_to_claims_authMethod.py pins the real module's values to these.
 sys.modules['handlers.auth'].AUTH_METHOD_JWT = "jwt"
-sys.modules['handlers.auth'].AUTH_METHOD_API_KEY = "apiKey"
+sys.modules['handlers.auth'].AUTH_METHOD_API_KEY = "apiKey"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 # The claims key request_to_claims sets when the custom claims check raised (pinned to the real
 # module's value in tests/handlers/auth/test_init.py).
 sys.modules['handlers.auth'].CLAIMS_CHECK_FAILED = "claimsCheckFailed"
@@ -145,16 +145,6 @@ _s3pp_spec = _s3mk_importlib_util.spec_from_file_location(
 _s3pp_module = _s3mk_importlib_util.module_from_spec(_s3pp_spec)
 _s3pp_spec.loader.exec_module(_s3pp_module)
 sys.modules['common.s3PathPatterns'] = _s3pp_module
-# bucketRegistrations is pure (the retired and duplicate rules of a bucket registration row), so load
-# the REAL module by path, before fileAttribution and the workflow helpers, which import it.
-_brg_spec = _s3mk_importlib_util.spec_from_file_location(
-    'common.bucketRegistrations',
-    os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', 'bucketRegistrations.py')
-)
-_brg_module = _s3mk_importlib_util.module_from_spec(_brg_spec)
-_brg_spec.loader.exec_module(_brg_module)
-sys.modules['common.bucketRegistrations'] = _brg_module
-sys.modules['common'].bucketRegistrations = _brg_module
 # assetLocations holds the location-key rules (they import common.s3PathPatterns, registered above)
 # and the location-index reads. It builds no client at import (index reads take the caller's table
 # handle; the readiness check builds its SSM client on first use), so load the REAL module by path.
@@ -167,6 +157,17 @@ _alc_module = _s3mk_importlib_util.module_from_spec(_alc_spec)
 _alc_spec.loader.exec_module(_alc_module)
 sys.modules['common.assetLocations'] = _alc_module
 sys.modules['common'].assetLocations = _alc_module
+# bucketRegistrations is pure (the retired and duplicate rules of a bucket registration row), so load
+# the REAL module by path, after assetLocations (whose prefix normalizer it uses) and before
+# fileAttribution and the workflow helpers, which import it.
+_brg_spec = _s3mk_importlib_util.spec_from_file_location(
+    'common.bucketRegistrations',
+    os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', 'bucketRegistrations.py')
+)
+_brg_module = _s3mk_importlib_util.module_from_spec(_brg_spec)
+_brg_spec.loader.exec_module(_brg_module)
+sys.modules['common.bucketRegistrations'] = _brg_module
+sys.modules['common'].bucketRegistrations = _brg_module
 # fileAttribution decides which asset an S3 object belongs to from the record's binding, the location
 # index and, before the index is ready, the stamp and the first folder. It builds no client (callers pass
 # their table handles), so load the REAL module by path, after assetLocations, which it imports.
@@ -178,6 +179,17 @@ _fat_module = _s3mk_importlib_util.module_from_spec(_fat_spec)
 _fat_spec.loader.exec_module(_fat_module)
 sys.modules['common.fileAttribution'] = _fat_module
 sys.modules['common'].fileAttribution = _fat_module
+# assetLocationConversion reads a v2.6 to v2.7 move's record from the asset row and deletes the old versions
+# it left through the S3 client its caller passes; it builds no client, so load the REAL module by path,
+# after assetLocations and s3MetadataKeys, which it imports.
+_alcv_spec = _s3mk_importlib_util.spec_from_file_location(
+    'common.assetLocationConversion',
+    os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', 'assetLocationConversion.py')
+)
+_alcv_module = _s3mk_importlib_util.module_from_spec(_alcv_spec)
+_alcv_spec.loader.exec_module(_alcv_module)
+sys.modules['common.assetLocationConversion'] = _alcv_module
+sys.modules['common'].assetLocationConversion = _alcv_module
 # vamsObjectTags writes the two VAMS object tags through the S3 client its caller passes and builds no
 # client of its own, so load the REAL module by path.
 _vot_spec = _s3mk_importlib_util.spec_from_file_location(
@@ -269,6 +281,16 @@ _csk_module = _s3mk_importlib_util.module_from_spec(_csk_spec)
 _csk_spec.loader.exec_module(_csk_module)
 sys.modules['common.commentSubscriptionKeys'] = _csk_module
 sys.modules['common'].commentSubscriptionKeys = _csk_module
+# subscriptionCaller is pure (the caller rule the subscription routes share, over the real
+# common.validators registered above), so load the REAL module by path as well.
+_sbc_spec = _s3mk_importlib_util.spec_from_file_location(
+    'common.subscriptionCaller',
+    os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', 'subscriptionCaller.py')
+)
+_sbc_module = _s3mk_importlib_util.module_from_spec(_sbc_spec)
+_sbc_spec.loader.exec_module(_sbc_module)
+sys.modules['common.subscriptionCaller'] = _sbc_module
+sys.modules['common'].subscriptionCaller = _sbc_module
 # assetProvenance builds the asset-row change-provenance attributes (stdlib + the s3MetadataKeys
 # constants). The upload and large-file completion handlers import it at module level.
 _apv_spec = _s3mk_importlib_util.spec_from_file_location(
@@ -313,6 +335,27 @@ _saf_module = _s3mk_importlib_util.module_from_spec(_saf_spec)
 _saf_spec.loader.exec_module(_saf_module)
 sys.modules['common.searchAuthzFilter'] = _saf_module
 sys.modules['common'].searchAuthzFilter = _saf_module
+# searchTerms parses a keyword search text and builds the case-insensitive keyword clauses (pure `re`
+# and dicts), so load the REAL module here too; the search handler and models.search import it.
+_st_spec = _s3mk_importlib_util.spec_from_file_location(
+    'common.searchTerms',
+    os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', 'searchTerms.py')
+)
+_st_module = _s3mk_importlib_util.module_from_spec(_st_spec)
+_st_spec.loader.exec_module(_st_module)
+sys.modules['common.searchTerms'] = _st_module
+sys.modules['common'].searchTerms = _st_module
+# valueCopies builds the lower-cased metadata and attribute value copies the indexers write (pure Python);
+# models.indexing and the search handler import it, and `common.indexing` is a mock package here.
+_vc_spec = _s3mk_importlib_util.spec_from_file_location(
+    'common.indexing.valueCopies',
+    os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', 'indexing', 'valueCopies.py')
+)
+_vc_module = _s3mk_importlib_util.module_from_spec(_vc_spec)
+_vc_spec.loader.exec_module(_vc_module)
+sys.modules['common.indexing.valueCopies'] = _vc_module
+if 'common.indexing' in sys.modules:
+    sys.modules['common.indexing'].valueCopies = _vc_module
 # `query_all_items` is the shared read-to-exhaustion helper (backend/CLAUDE.md Rule 14). Bind the
 # REAL one onto the MagicMock module, for the same reason `get_asset_object_from_id` is bound above:
 # a handler does `from common.dynamodb import query_all_items` at import time, so it captures
@@ -372,6 +415,7 @@ sys.modules['common.dynamodb'].get_asset_record = _real_ddb_module.get_asset_rec
 # asset_authorization_object builds the record or stand-in Tier 2 decides; a MagicMock stand-in
 # would hand enforce() a mock instead of the identifiers a test asserts on.
 sys.modules['common.dynamodb'].asset_authorization_object = _real_ddb_module.asset_authorization_object
+sys.modules['common.dynamodb'].database_authorization_object = _real_ddb_module.database_authorization_object
 sys.modules['common.dynamodb'].ARCHIVED_ASSET_DATABASE_SUFFIX = \
     _real_ddb_module.ARCHIVED_ASSET_DATABASE_SUFFIX
 # apiRoutes is pure constants (no AWS deps), so load the REAL module by path
@@ -615,6 +659,20 @@ sys.modules['common.largeObjectCopy'] = _loc_module
 _loc_spec.loader.exec_module(_loc_module)
 sys.modules['common'].largeObjectCopy = _loc_module
 
+# notificationRecipients is the subscriber check sendEmail and the compliance notifications make
+# before they publish. Load the REAL module by path, after customLogging, commentSubscriptionKeys,
+# apiRoutes, resourceNames and the real asset_authorization_object above: it binds handlers.auth and
+# handlers.authz (mocks here), which a test patches on the module. Its boto3 clients are built at
+# import and never reached unpatched.
+_nr_spec = _importlib_util.spec_from_file_location(
+    'common.notificationRecipients',
+    os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', 'notificationRecipients.py')
+)
+_nr_module = _importlib_util.module_from_spec(_nr_spec)
+sys.modules['common.notificationRecipients'] = _nr_module
+_nr_spec.loader.exec_module(_nr_module)
+sys.modules['common'].notificationRecipients = _nr_module
+
 # ssmParameters is the bounded, cached single-parameter lookup that search, the indexers and the
 # secure-config handler import at module level. Its SSM client is built on first read, so the REAL
 # module loads with no AWS access; tests that read through it give it a fake client
@@ -736,11 +794,59 @@ os.environ["METADATA_SCHEMA_STORAGE_TABLE_V2_NAME"] = "metadataSchemaTableV2"
 # File version history (the sync ledger): bucket sync writes it, the file indexer records indexedAt
 os.environ.setdefault("ASSET_FILE_VERSION_HISTORY_STORAGE_TABLE_NAME", "assetFileVersionHistoryTable")
 
+# Download as Zip jobs: the zip download service, and the asset service's permanent delete, read it
+os.environ.setdefault("ZIP_DOWNLOAD_REQUESTS_STORAGE_TABLE_NAME", "zipDownloadRequestsTable")
+
 # Vector search + workflow coordination tables
 os.environ["VECTOR_EMBEDDINGS_STORAGE_TABLE_NAME"] = "vectorEmbeddingsStorageTable"
 os.environ["WORKFLOW_EXECUTION_LOCKS_STORAGE_TABLE_NAME"] = "workflowExecutionLocksStorageTable"
 # Miris add-on viewer key table (mintViewerKey resolves it at module load)
 os.environ["MIRIS_VIEWER_KEY_STORAGE_TABLE_NAME"] = "mirisViewerKeyTable"
+
+# The module the assetFiles and assetService handlers record their Lambda context in
+# (assetFiles.record_invocation_context). Tests import it under this name only.
+_ASSET_FILES_MODULE = "backend.backend.handlers.assets.assetFiles"
+
+
+def _clear_recorded_lambda_context():
+    module = sys.modules.get(_ASSET_FILES_MODULE)
+    if module is not None and hasattr(module, "_invocation_context"):
+        module._invocation_context = None
+
+
+@pytest.fixture(autouse=True)
+def _no_recorded_lambda_context():
+    """A handler call records its Lambda context in a module global, and the version row cleanup stops
+    before that context's time limit. Cleared before and after each test, so a context one test gives a
+    handler (30 s left, say) does not stop the deletes of a later test in the same worker."""
+    _clear_recorded_lambda_context()
+    yield
+    _clear_recorded_lambda_context()
+
+
+def _clear_location_attribution_caches():
+    """Forget what the shared attribution modules cache per process: bucket registrations, location
+    lookups, nested locations and the location-index readiness answer."""
+    for module_name, clearers in (
+        ("common.fileAttribution", ("clear_registration_cache",)),
+        ("common.assetLocations", ("clear_location_cache", "clear_nested_locations_cache",
+                                   "reset_index_ready_cache")),
+    ):
+        module = sys.modules.get(module_name)
+        for clearer in clearers:
+            fn = getattr(module, clearer, None)
+            if callable(fn) and not isinstance(fn, MagicMock):
+                fn()
+
+
+@pytest.fixture(autouse=True)
+def _isolated_location_attribution_caches():
+    """The attribution caches live in module state that every test in a worker shares, so a registration
+    or readiness answer one test caches would otherwise decide the next test's attribution (the vector
+    indexer's permanent-delete tests failed in a parallel run for this reason). Cleared around each test."""
+    _clear_location_attribution_caches()
+    yield
+    _clear_location_attribution_caches()
 
 
 @pytest.fixture(scope="function")

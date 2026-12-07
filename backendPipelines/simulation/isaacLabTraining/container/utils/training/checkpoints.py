@@ -73,7 +73,11 @@ def old_rsl_rl_checkpoint_message(path: str, loader=None):
     try:
         if loader is None:
             import torch
-            loader = lambda p: torch.load(p, map_location="cpu", weights_only=True)  # noqa: E731
+
+            def loader(p):
+                # nosemgrep: trailofbits.python.pickles-in-pytorch.pickles-in-pytorch -- weights_only=True loads tensors and plain containers only
+                return torch.load(p, map_location="cpu", weights_only=True)
+
         content = loader(path)
     except Exception:
         return None

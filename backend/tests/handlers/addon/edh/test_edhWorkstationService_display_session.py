@@ -34,7 +34,7 @@ FALLBACK_URL = "https://edh.example.internal/?#" + "a" * 36
 GOOD_URL = "https://edh.example.internal/?authToken=s3cr3t&username=vabc#" + SESSION_OWN
 MESSAGE = ("The workstation is running but its remote display session has ended. "
            "Stop it, then start it again, to reconnect.")
-PASSWORD = "winpw-" + "x" * 12
+PASSWORD = "winpw-" + "x" * 12  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
 
 def _desktop(connection_string, state="running"):

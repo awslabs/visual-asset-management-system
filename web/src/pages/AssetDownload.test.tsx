@@ -18,7 +18,7 @@
  */
 
 import React from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 const mockNavigate = jest.fn();
@@ -118,3 +118,37 @@ describe("AssetDownloadsPage without router state", () => {
         expect(screen.getByRole("heading", { name: /Downloading Folder/i })).toBeInTheDocument();
     });
 });
+
+it("opens the local file only after a successful download, including after a retry", async () => {
+    const { downloadAsset } = jest.requireMock("../services/APIService");
+    const axios = jest.requireMock("axios").default;
+    const write = jest.fn().mockResolvedValue(undefined);
+    const close = jest.fn().mockResolvedValue(undefined);
+    const getFileHandle = jest.fn().mockResolvedValue({
+        createWritable: jest.fn().mockResolvedValue({ write, close }),
+    });
+    const previousPicker = Object.getOwnPropertyDescriptor(window, "showDirectoryPicker");
+    Object.defineProperty(window, "showDirectoryPicker", {
+        configurable: true,
+        value: jest.fn().mockResolvedValue({ name: "Downloads", getFileHandle }),
+    });
+    try {
+        const blob = new Blob(["part"]);
+        downloadAsset
+            .mockResolvedValueOnce([false, "unavailable"])
+            .mockResolvedValueOnce([true, "test-url"]);
+        axios.mockResolvedValueOnce({ data: blob });
+        mockState = { assetName: "Seeded Asset", fileTree };
+        renderPage();
+        fireEvent.click(screen.getByRole("button", { name: /start download/i }));
+        await waitFor(() => expect(close).toHaveBeenCalled(), { timeout: 5000 });
+        expect(getFileHandle).toHaveBeenCalledTimes(1);
+        expect(getFileHandle.mock.invocationCallOrder[0]).toBeGreaterThan(
+            axios.mock.invocationCallOrder[0]
+        );
+        expect(write).toHaveBeenCalledWith(blob);
+    } finally {
+        if (previousPicker) Object.defineProperty(window, "showDirectoryPicker", previousPicker);
+        else Reflect.deleteProperty(window, "showDirectoryPicker");
+    }
+}, 10000);

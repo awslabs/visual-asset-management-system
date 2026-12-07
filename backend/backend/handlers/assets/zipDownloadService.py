@@ -101,6 +101,8 @@ from customLogging.auditLogging import audited_handler, current_audit_context, l
 from customLogging.logger import safeLogger
 from handlers.auth import request_to_claims
 from handlers.authz import CasbinEnforcer
+from models.common import BucketNotConnectedError, bucket_not_connected_error
+from common.bucketRegistrations import require_connected
 from models.common import (
     APIGatewayProxyResponseV2,
     VAMSGeneralErrorResponse,
@@ -402,7 +404,7 @@ def _bucket_details(bucket_id):
     items = response.get("Items") or []
     if not items or not items[0].get("bucketName"):
         raise VAMSGeneralErrorResponse("Error getting asset bucket details.")
-    return items[0]
+    return require_connected(items[0])
 
 
 def _plain(value):
@@ -534,6 +536,13 @@ def _enforce_limits(files, size):
         raise ZipRefusal(f"The selection is larger than {MAX_TOTAL_BYTES_PER_REQUEST} bytes")
 
 
+def _version_entry_key(path) -> str:
+    """A version entry's or a selected file's path with exactly one leading '/' removed (the rule of
+    assetVersions.version_entry_key), so 'x' and '/x' name one file and '//x' another."""
+    path = str(path or "")
+    return path[1:] if path.startswith("/") else path
+
+
 def _resolve_pinned(database_id, asset_id, bucket, base_key, request, nested=None):
     """Resolve the selection against an asset version snapshot: every selected file, folder or the
     whole asset becomes the file versions recorded in that version. A recorded file a nested asset's
@@ -553,12 +562,13 @@ def _resolve_pinned(database_id, asset_id, bucket, base_key, request, nested=Non
     snapshot = get_asset_file_versions(database_id, asset_id, asset_version_id, raise_errors=True) or {}
     recorded = {}
     for f in snapshot.get("files") or []:
-        rel = (f.get("relativeKey") or "").lstrip("/")
+        rel = _version_entry_key(f.get("relativeKey"))
+        # A stored '//x' is '/x' here and resolves below as the path '//x', the key '{folder}/x' (#1977)
         if rel and f.get("versionId") and _archived_key(rel) and (not nested or nested.keep(base_key + rel)):
             recorded[rel] = f
     chosen = {}
     for entry in request.selection:
-        rel = entry.relativePath.lstrip("/")
+        rel = _version_entry_key(entry.relativePath)
         if entry.type == "file" and not _archived_key(rel):
             # A preview companion is left out like in a folder or the whole asset, not refused.
             continue
@@ -1008,6 +1018,8 @@ def create_job(event, database_id, asset_id):
             entries, files, total, complete = _resolve_current(bucket, base_key, request, nested)
     except QuarantineBlockedResponse as refusal:
         return quarantine_refusal(refusal, event)
+    except BucketNotConnectedError as e:
+        return bucket_not_connected_error(e, event)
     except VAMSGeneralErrorResponse as e:
         # The request outcome records the refusal as failed, with the status's generic reason.
         return general_error(status_code=getattr(e, "status_code", 400),
@@ -1402,6 +1414,9 @@ def _recheck_members(asset, row) -> bool:
     try:
         location = require_distributable_asset(asset)
         bucket = _bucket_details(asset.get("bucketId"))["bucketName"]
+    except BucketNotConnectedError:
+        # The caller answers the 409 of a disconnected bucket registration, not "a file is unavailable"
+        raise
     except VAMSGeneralErrorResponse:
         return False
     base_key = location.get("Key")
@@ -1461,6 +1476,11 @@ def job_url(event, database_id, asset_id, request_id):
         return general_error(status_code=409, body={"message": zd.MSG_NOT_READY}, event=event)
     try:
         members_ok = _recheck_members(asset, row)
+    except BucketNotConnectedError as e:
+        # AUDIT LOG: the asset's bucket registration is not connected; nothing is signed.
+        log_action(event, "zipDownloadUrl", outcome="failed", reason="validation",
+                   database_id=database_id, asset_id=asset_id, entity_id=request_id, details=users)
+        return bucket_not_connected_error(e, event)
     except MemberCheckIncomplete:
         logger.warning(f"Zip download {request_id}: member check did not finish within "
                        f"{SHARED_RECHECK_MAX_SECONDS} s; nothing signed")
@@ -1686,6 +1706,8 @@ def handle_api_request(event, context: LambdaContext) -> APIGatewayProxyResponse
     except ValidationError as v:
         logger.exception(f"Validation error: {v}")
         return validation_error(body={"message": validation_error_message(v)}, event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(status_code=getattr(v, "status_code", 400),

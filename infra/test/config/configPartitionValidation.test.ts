@@ -80,8 +80,13 @@ const templateFor = (base: unknown, region: string) => {
     config.app.baseStackName = "vamstest";
     if (config.app.useAlb?.enabled) {
         config.app.useAlb.domainHost = "vams.example.com";
-        config.app.useAlb.certificateArn =
-            "arn:aws:acm:us-east-1:123456789012:certificate/11111111-2222-3333-4444-555555555555";
+        config.app.useAlb.certificateArn = `arn:${
+            config.env.region.startsWith("us-gov")
+                ? "aws-us-gov"
+                : config.env.region.startsWith("eusc")
+                ? "aws-eusc"
+                : "aws"
+        }:acm:${config.env.region}:123456789012:certificate/11111111-2222-3333-4444-555555555555`;
     }
     return config;
 };
@@ -566,6 +571,183 @@ describe("cross-Region S3 interface endpoint partition gate", () => {
             warn.mockRestore();
         }
     });
+
+    // #2112: the search and indexer Lambdas also run in the VPC for a provisioned OpenSearch domain
+    // or a private Serverless collection, with useForAllLambdas false. Those deployments got no
+    // warning, and their file-indexer records timed out and were redriven (#2112).
+    test("warns for a private Serverless collection with useForAllLambdas false (#2112)", () => {
+        const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+        try {
+            const run = loadConfig(
+                commercialTemplate,
+                "us-west-2",
+                withCrossRegionBucket("us-east-1", "aws", (c) => {
+                    c.app.useGlobalVpc.enabled = true;
+                    c.app.useGlobalVpc.useForAllLambdas = false;
+                    c.app.useGlobalVpc.addCrossRegionS3Endpoints = false;
+                    c.app.openSearch.useServerless.enabled = true;
+                    c.app.openSearch.useServerless.allowPublic = false;
+                })
+            );
+            expect(run).not.toThrow();
+            const message = warn.mock.calls
+                .map(String)
+                .find((call) => /addCrossRegionS3Endpoints is false/.test(call));
+            expect(message).toBeDefined();
+            // Names the affected Lambdas, both fixes, and the dead-letter redrive (#2112).
+            expect(message).toMatch(/the search and indexing Lambdas run in the VPC/);
+            // Only those Lambdas are in the VPC; uploads and downloads still work.
+            expect(message).toMatch(/indexing and search of those buckets fail/);
+            expect(message).not.toMatch(/uploads, downloads and indexing/);
+            expect(message).toMatch(/turn app\.useGlobalVpc\.addCrossRegionS3Endpoints on/);
+            expect(message).toMatch(
+                /redrive the file indexer and vector indexer dead-letter queues/
+            );
+            // It is not the useForAllLambdas case, so it must not say so.
+            expect(message).not.toMatch(/useForAllLambdas is true/);
+        } finally {
+            warn.mockRestore();
+        }
+    });
+
+    test("warns for a provisioned OpenSearch domain with useForAllLambdas false (#2112)", () => {
+        const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+        try {
+            const run = loadConfig(
+                commercialTemplate,
+                "us-west-2",
+                withCrossRegionBucket("us-east-1", "aws", (c) => {
+                    c.app.useGlobalVpc.enabled = true;
+                    c.app.useGlobalVpc.useForAllLambdas = false;
+                    c.app.useGlobalVpc.addCrossRegionS3Endpoints = false;
+                    // Exactly one OpenSearch method (config.ts rejects both).
+                    c.app.openSearch.useServerless.enabled = false;
+                    c.app.openSearch.useProvisioned.enabled = true;
+                })
+            );
+            expect(run).not.toThrow();
+            expect(
+                warn.mock.calls.some(
+                    (call) =>
+                        /the search and indexing Lambdas run in the VPC/.test(String(call[0])) &&
+                        /indexing and search of those buckets fail/.test(String(call[0])) &&
+                        /addCrossRegionS3Endpoints is false/.test(String(call[0]))
+                )
+            ).toBe(true);
+        } finally {
+            warn.mockRestore();
+        }
+    });
+
+    // Outside the commercial partition getConfig() rejects addCrossRegionS3Endpoints with a
+    // cross-Region bucket (the error above), so the warning must not offer it as a fix there:
+    // the only fix is the VPC's own path. Both VPC placements, both restricted partitions.
+    test.each(restrictedArms)(
+        "%s (%s) does not offer the flag as a fix, for useForAllLambdas and for search only",
+        (region, partition, bucketRegion, base) => {
+            const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+            try {
+                // The same shape as the config the preset helpers hand to their callbacks.
+                const arms: [string, (c: ReturnType<typeof makeDefaultConfig>) => void][] = [
+                    ["useForAllLambdas", (c) => (c.app.useGlobalVpc.useForAllLambdas = true)],
+                    [
+                        "search only",
+                        (c) => {
+                            c.app.useGlobalVpc.useForAllLambdas = false;
+                            // Both restricted templates ship a provisioned OpenSearch domain, so
+                            // their search and indexer Lambdas run in the VPC as it is.
+                        },
+                    ],
+                ];
+                for (const [label, extra] of arms) {
+                    warn.mockClear();
+                    const run = loadConfig(
+                        base(),
+                        region,
+                        withCrossRegionBucket(bucketRegion, partition, (c) => {
+                            c.app.useGlobalVpc.enabled = true;
+                            c.app.useGlobalVpc.addCrossRegionS3Endpoints = false;
+                            c.app.openSearch.useServerless.allowPublic = false;
+                            extra(c);
+                        })
+                    );
+                    expect(run).not.toThrow();
+                    const message = warn.mock.calls
+                        .map(String)
+                        .find((call) => /addCrossRegionS3Endpoints is false/.test(call));
+                    expect(message).toBeDefined();
+                    // The label prefixes the value so a failure names the arm that produced it.
+                    expect(`${label}: ${message}`).not.toMatch(
+                        /turn app\.useGlobalVpc\.addCrossRegionS3Endpoints on/
+                    );
+                    // It still names the fix that works there.
+                    expect(message).toMatch(/give the VPC its own path/);
+                    // And the impact that fits the arm: every Lambda in the VPC, or search only.
+                    expect(message).toMatch(
+                        label === "useForAllLambdas"
+                            ? /uploads, downloads and indexing of those buckets fail/
+                            : /indexing and search of those buckets fail/
+                    );
+                }
+            } finally {
+                warn.mockRestore();
+            }
+        }
+    );
+
+    // A private Serverless collection requires the VPC (config.ts rejects it otherwise), so the
+    // control with no Lambda in the VPC is a public collection with useForAllLambdas false.
+    test("does not warn when no Lambda runs in the VPC", () => {
+        const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+        try {
+            const run = loadConfig(
+                commercialTemplate,
+                "us-west-2",
+                withCrossRegionBucket("us-east-1", "aws", (c) => {
+                    c.app.useGlobalVpc.enabled = true;
+                    c.app.useGlobalVpc.useForAllLambdas = false;
+                    c.app.useGlobalVpc.addCrossRegionS3Endpoints = false;
+                    c.app.openSearch.useServerless.enabled = true;
+                    c.app.openSearch.useServerless.allowPublic = true;
+                    c.app.openSearch.useProvisioned.enabled = false;
+                })
+            );
+            expect(run).not.toThrow();
+            expect(
+                warn.mock.calls.some((call) =>
+                    /addCrossRegionS3Endpoints is false/.test(String(call[0]))
+                )
+            ).toBe(false);
+        } finally {
+            warn.mockRestore();
+        }
+    });
+
+    test("the useForAllLambdas warning keeps its original wording", () => {
+        const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+        try {
+            loadConfig(
+                commercialTemplate,
+                "us-west-2",
+                withCrossRegionBucket("us-east-1", "aws", (c) => {
+                    c.app.useGlobalVpc.enabled = true;
+                    c.app.useGlobalVpc.useForAllLambdas = true;
+                    c.app.useGlobalVpc.addCrossRegionS3Endpoints = false;
+                    c.app.openSearch.useServerless.allowPublic = false;
+                })
+            )();
+            const message = warn.mock.calls
+                .map(String)
+                .find((call) => /addCrossRegionS3Endpoints is false/.test(call));
+            expect(message).toMatch(
+                /^Configuration Warning: app\.useGlobalVpc\.useForAllLambdas is true and app\.useGlobalVpc\.addCrossRegionS3Endpoints is false/
+            );
+            // The impact names every Lambda, because all of them run in the VPC here.
+            expect(message).toMatch(/uploads, downloads and indexing of those buckets fail/);
+        } finally {
+            warn.mockRestore();
+        }
+    });
 });
 
 describe("ConfigBuilder mirror of the cross-Region S3 endpoint rules", () => {
@@ -614,17 +796,22 @@ describe("ConfigBuilder mirror of the cross-Region S3 endpoint rules", () => {
         }
     );
 
+    // Both restricted presets ship with a provisioned OpenSearch domain, so their search and
+    // indexer Lambdas run in the VPC with useForAllLambdas false (#2112). With the flag false and
+    // a cross-Region bucket, the endpoint rule must not fire (the flag is false) and the warning
+    // must: those Lambdas have no route to Amazon S3 in the bucket's Region.
     test.each([
         ["govcloud", "us-gov-west-1", "us-gov-east-1", "aws-us-gov"],
         ["eusovereign", "eusc-de-east-1", "eusc-de-west-1", "aws-eusc"],
     ])(
-        "%s preset as it ships reports no endpoint rule with a cross-Region bucket",
+        "%s preset as it ships warns, and reports no endpoint rule, with a cross-Region bucket",
         (profile, region, bucketRegion, partition) => {
             const cfg = makeDefaultConfig(profile as any);
             cfg.env.region = region;
             withBucket(cfg, bucketRegion, partition);
             expect(cfg.app.useGlobalVpc.addCrossRegionS3Endpoints).toBe(false);
-            expect(ruleIds(cfg)).toEqual([]);
+            expect(cfg.app.openSearch.useProvisioned.enabled).toBe(true);
+            expect(ruleIds(cfg)).toEqual([CROSS_REGION_NO_ENDPOINT_WARNING_RULE_ID]);
         }
     );
 
@@ -666,6 +853,52 @@ describe("ConfigBuilder mirror of the cross-Region S3 endpoint rules", () => {
         const cfg = makeDefaultConfig("govcloud");
         (cfg.env as any).region = null;
         withBucket(cfg, "us-gov-east-1", "aws-us-gov", true);
+        expect(ruleIds(cfg)).toEqual([]);
+    });
+
+    // #2112: the rule follows the search Lambdas' placement, not only useForAllLambdas.
+    test("reports the warning for a private Serverless collection with useForAllLambdas false (#2112)", () => {
+        const cfg = makeDefaultConfig("govcloud");
+        cfg.env.region = "us-gov-west-1";
+        withBucket(cfg, "us-gov-east-1", "aws-us-gov");
+        cfg.app.useGlobalVpc.enabled = true;
+        cfg.app.useGlobalVpc.useForAllLambdas = false;
+        cfg.app.useGlobalVpc.addCrossRegionS3Endpoints = false;
+        cfg.app.openSearch.useServerless.enabled = true;
+        cfg.app.openSearch.useServerless.allowPublic = false;
+        expect(ruleIds(cfg)).toEqual([CROSS_REGION_NO_ENDPOINT_WARNING_RULE_ID]);
+        const rule = evaluateRules(cfg).find(
+            (r) => r.id === CROSS_REGION_NO_ENDPOINT_WARNING_RULE_ID
+        );
+        expect(rule?.severity).toBe("warning");
+        expect(rule?.message).toMatch(
+            /redrive the file indexer and vector indexer dead-letter queues/
+        );
+        // One message serves every partition and both placements. It must not tell a restricted
+        // partition to turn the flag on, which getConfig() rejects there, so the flag is offered
+        // only as the commercial-partition alternative to the VPC's own path.
+        expect(rule?.message).not.toMatch(
+            /To fix it, turn app\.useGlobalVpc\.addCrossRegionS3Endpoints on/
+        );
+        expect(rule?.message).toMatch(
+            /To fix it, give the VPC its own path to Amazon S3 in that Region; in the commercial partition, app\.useGlobalVpc\.addCrossRegionS3Endpoints can instead be turned on/
+        );
+        // With useForAllLambdas false only indexing and search fail.
+        expect(rule?.message).toMatch(
+            /indexing and search of that bucket fail \(and with app\.useGlobalVpc\.useForAllLambdas, its uploads and downloads too\)/
+        );
+    });
+
+    test("stays silent for a public Serverless collection with useForAllLambdas false (#2112)", () => {
+        const cfg = makeDefaultConfig("govcloud");
+        cfg.env.region = "us-gov-west-1";
+        withBucket(cfg, "us-gov-east-1", "aws-us-gov");
+        cfg.app.useGlobalVpc.enabled = true;
+        cfg.app.useGlobalVpc.useForAllLambdas = false;
+        cfg.app.useGlobalVpc.addCrossRegionS3Endpoints = false;
+        cfg.app.openSearch.useProvisioned.enabled = false;
+        cfg.app.openSearch.useServerless.enabled = true;
+        cfg.app.openSearch.useServerless.allowPublic = true;
         expect(ruleIds(cfg)).toEqual([]);
     });
 });

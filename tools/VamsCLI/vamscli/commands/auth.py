@@ -7,6 +7,7 @@ import sys
 from ..auth.cognito import CognitoAuthenticator
 from ..utils.decorators import requires_api_access, requires_setup_and_auth, get_profile_manager_from_context
 from ..utils.api_client import APIClient
+from ..utils.logging import log_warning
 from ..utils.json_output import output_status, output_result, output_error, output_warning, output_info, mask_url_key
 from ..utils.exceptions import (
     AuthenticationError, ConfigurationError, OverrideTokenError, AuthRoutesError,
@@ -15,6 +16,23 @@ from ..utils.exceptions import (
 
 # The errors call_login_profile lets through when the API refuses the token (#817).
 LOGIN_REFUSED_ERRORS = (AuthenticationError, OverrideTokenError, TokenExpiredError, PermissionDeniedError)
+
+NO_PROFILE_EMAIL_WARNING = (
+    "No email address is recorded for user '{user_id}': this sign-in carries none. Asset "
+    "subscriptions for this user are refused unless the user ID is itself an email address. Add an "
+    "email to the user's account, or have the identity provider issue an email claim, then sign in again."
+)
+
+
+def warn_on_login_profile(login_profile_result, user_id: str, json_output: bool) -> None:
+    """Warn when the sign-in could not record the user's login profile, or recorded it without an email."""
+    if not isinstance(login_profile_result, dict):
+        return
+    if login_profile_result.get('profile_record_error'):
+        output_warning(
+            f"Could not record the user profile: {login_profile_result['profile_record_error']}", json_output)
+    elif login_profile_result.get('email_recorded') is False:
+        output_warning(NO_PROFILE_EMAIL_WARNING.format(user_id=user_id), json_output)
 
 
 def get_authenticator(config: dict) -> CognitoAuthenticator:
@@ -211,6 +229,13 @@ def login(ctx: click.Context, username: str, password: str, password_stdin: bool
         api_client = APIClient(config['api_gateway_url'], profile_manager)
         output_status("Checking API version...", json_output)
         version_info = api_client.check_version()
+        try:
+            profile_manager.record_api_version(version_info['api_version'])
+        except Exception as e:
+            # The stored version only feeds the minimum-version check, so login goes on; the failed
+            # profile write is logged rather than dropped.
+            log_warning(f"Could not store the API version in profile '{profile_manager.profile_name}': {e}",
+                        show_console=False)
         
         if not version_info['match']:
             warning_msg = (
@@ -231,6 +256,11 @@ def login(ctx: click.Context, username: str, password: str, password_stdin: bool
                 output_info("Skipping version check confirmation (--skip-version-check enabled)", json_output)
         else:
             output_status(f"✓ Version match: {version_info['cli_version']}", json_output)
+    except click.Abort:
+        # Ctrl+C or end of input at the prompt is a "no". click.Abort is a RuntimeError, so the
+        # handler below would otherwise report it as a failed version check and sign the user in.
+        output_info("Authentication cancelled.", json_output)
+        return
     except Exception as e:
         # Version check failure shouldn't block authentication
         output_warning(f"Could not check API version: {e}", json_output)
@@ -291,6 +321,7 @@ def login(ctx: click.Context, username: str, password: str, password_stdin: bool
             try:
                 login_profile_result = api_client.call_login_profile(user_id)
                 output_status("User profile refreshed successfully.", json_output)
+                warn_on_login_profile(login_profile_result, user_id, json_output)
             except LOGIN_REFUSED_ERRORS as e:
                 # The API refused the token: clear it and fail the login (#817)
                 profile_manager.delete_auth_profile()
@@ -403,6 +434,7 @@ def login(ctx: click.Context, username: str, password: str, password_stdin: bool
             try:
                 login_profile_result = api_client.call_login_profile(username)
                 output_status("User profile refreshed successfully.", json_output)
+                warn_on_login_profile(login_profile_result, username, json_output)
             except LOGIN_REFUSED_ERRORS as e:
                 # The API refused the token: clear it and fail the login (#817)
                 profile_manager.delete_auth_profile()
@@ -1187,6 +1219,7 @@ def set_override(ctx: click.Context, user_id: str, token: str, token_stdin: bool
         try:
             login_profile_result = api_client.call_login_profile(user_id)
             output_status("User profile refreshed successfully.", json_output)
+            warn_on_login_profile(login_profile_result, user_id, json_output)
             validation_successful = True
         except LOGIN_REFUSED_ERRORS as e:
             # The API refused the token: clear it and fail the login (#817)

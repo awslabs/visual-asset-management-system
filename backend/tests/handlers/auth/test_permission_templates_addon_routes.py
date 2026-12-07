@@ -33,7 +33,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 import backend.backend.handlers.authz as authz_module  # noqa: E402
-from backend.backend.common.apiRoutes import ADDON_ROUTES, API_ADDON_PHYSNA_VIEWER  # noqa: E402
+from backend.backend.common.apiRoutes import (  # noqa: E402
+    ADDON_ROUTES, ALL_API_ROUTES, API_ADDON_PHYSNA_VIEWER, API_UNSUBSCRIBE)
 from backend.backend.handlers.auth import authConstraintsTemplateService as svc  # noqa: E402
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[4]
@@ -282,3 +283,40 @@ class TestTemplatesMatchTheSeededGrant:
     def test_the_template_spells_the_criterion_as_the_seed_does(self, template_name):
         physna = [c for c in _addon_criteria(template_name) if c[1].startswith("/addon/physna/")]
         assert physna == [("starts_with", API_ADDON_PHYSNA_VIEWER.path)]
+
+
+READ_ONLY_TEMPLATES = ("database-readonly.json", "global-readonly.json")
+
+
+def _deletes_allowed(enforcer):
+    """Every DELETE route path, each parameter filled, the enforcer allows."""
+    return sorted(route.path for route in ALL_API_ROUTES if "DELETE" in route.methods
+                  and enforcer.enforce(_api_request(_concrete_path(route.path)), "DELETE"))
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("template_name", READ_ONLY_TEMPLATES)
+class TestReadOnlyTemplatesUnsubscribeOnly:
+    """A read-only template role unsubscribes itself (DELETE /unsubscribe, which removes only the
+    caller's own entry) and reaches no other DELETE route but its own Download as Zip jobs."""
+
+    def test_delete_is_allowed_on_unsubscribe(self, template_enforcer, template_name):
+        enforcer = template_enforcer(_stored_constraints(template_name))
+        assert enforcer.enforce(_api_request(API_UNSUBSCRIBE.path), "DELETE") is True
+
+    def test_no_other_delete_route_is_reached(self, template_enforcer, template_name):
+        enforcer = template_enforcer(_stored_constraints(template_name))
+        others = [path for path in _deletes_allowed(enforcer)
+                  if path != API_UNSUBSCRIBE.path and "/download/zip" not in path
+                  and not path.startswith("/auth/user/api-keys")]
+        assert others == []
+
+    def test_the_grant_is_the_unsubscribe_constraint_alone(self, template_enforcer, template_name):
+        enforcer = template_enforcer(_stored_constraints(template_name, drop_value=API_UNSUBSCRIBE.path))
+        assert enforcer.enforce(_api_request(API_UNSUBSCRIBE.path), "DELETE") is False
+
+    def test_subscribing_and_list_writes_stay_refused(self, template_enforcer, template_name):
+        enforcer = template_enforcer(_stored_constraints(template_name))
+        assert enforcer.enforce(_api_request("/subscriptions"), "POST") is False
+        assert enforcer.enforce(_api_request("/subscriptions"), "PUT") is False
+        assert enforcer.enforce(_api_request("/subscriptions"), "DELETE") is False

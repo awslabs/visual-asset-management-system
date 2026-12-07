@@ -318,6 +318,7 @@ def setup(ctx: click.Context, base_url: str, force: bool, skip_version_check: bo
             'api_gateway_url': api_gateway_url,
             'amplify_config': amplify_config,
             'cli_version': get_version(),
+            'api_version': version_info['api_version'],
             'setup_timestamp': datetime.now(timezone.utc).isoformat()
         }
         

@@ -169,6 +169,9 @@ regexes = [
     # the variable name as the secret. Anchored at both ends of the rule's match, so only that exact
     # assignment is skipped and any other value assigned to `key` is still reported.
     '''^key = legacy_temp_s3_key$''',
+    # Config key name compared in two infra tests added by 9f4765a5b7 (#2109): generic-api-key reads
+    # `key === "useNvidiaGr00t"` as an assignment. Anchored on the whole match, so it cannot cover a value.
+    '''^key === "useNvidiaGr00t"$''',
     '''tagKey:'COSMOS3_(GUIDANCE|NEGATIVE_PROMPT)[']''',
     '''(t|e)\._sortKey(Forward|Shadow),i=e\._sortKey(Forward|Shadow);''',
     '''this\._keys0,r=this\._indices0;''',
@@ -211,6 +214,14 @@ regexes = [
     # segments are 0 to 24 characters, or the header says alg none; an HS256 signature is 43 characters
     # and an RS256 one 342, so none was ever a valid token. Listed in full.
     '''(?:^|["])(?:eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiJ1MSIsInBhZCI6IiJ9\.|eyJhbGciOiJIUzI1NiJ9\.eyJzdWIiOiJ4In0\.c2lnbmF0dXJl(?:c2lnbmF0dXJl)?|eyJhbGciOiJSUzI1NiJ9\.eyJzdWIiOiJ1c2VyLWEifQ\.c2lnbmF0dXJlLWE|eyJhbGciOiJSUzI1NiJ9\.eyJzdWIiOiJ1c2VyLWIifQ\.c2lnbmF0dXJlLWI|eyJhbGciOiJSUzI1NiJ9\.eyJzdWIiOiJleGFtcGxlLXVzZXIifQ\.c2lnbmF0dXJlLXZhbHVl|eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0\.eyJ1c2VybmFtZSI6ImFsaWNlIn0\.)["]''',  # pragma: allowlist secret
+
+    # Token stubs in tools/VamsCLI/tests/test_api_client_login_profile_record.py, whose subject is which
+    # token a sign-in's login-profile POST sends. Each is an {"alg":"RS256"} header, a one-claim payload
+    # ({"token_use":"access"}, {"token_use":"id"}, {"iss":"external"}) and a signature segment of 8 to 14
+    # characters that is base64 of the words sig-access, sig-id and sig-ext; an RS256 signature is 342
+    # characters, so none was ever a valid token. Listed in full, anchored on the closing quote and on the
+    # opening quote or the start of the rule's match, as the JWT entry above is.
+    '''(?:^|["])(?:eyJhbGciOiJSUzI1NiJ9\.eyJ0b2tlbl91c2UiOiJhY2Nlc3MifQ\.c2lnLWFjY2Vzcw|eyJhbGciOiJSUzI1NiJ9\.eyJ0b2tlbl91c2UiOiJpZCJ9\.c2lnLWlk|eyJhbGciOiJSUzI1NiJ9\.eyJpc3MiOiJleHRlcm5hbCJ9\.c2lnLWV4dA)["]''',  # pragma: allowlist secret
 
     # LOCAL_ADMIN_PASSWORD in backend/tests/handlers/addon/edh/test_edh_log_redaction_keys.py: a
     # readable lowercase test word used as redaction-test input. Anchored on the closing quote.

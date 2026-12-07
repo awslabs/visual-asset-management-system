@@ -32,6 +32,7 @@ from backend.tests.handlers.workflows import test_processOutput_retry_records_al
 from backend.backend.handlers.workflows.sfn import processWorkflowExecutionOutput as po
 from backend.backend.handlers.assets import uploadFile as uf
 from backend.backend.common.workflows import executionOutputs as eo
+from backend.backend.common.workflows import workflowAslBuilder as asl
 
 # The module objects the step itself uses, so exception classes and patches are the ones it sees.
 loc = po.loc
@@ -53,17 +54,20 @@ def _function_error(error_type, message=RESOLVER_MESSAGE):
 
 
 def _is_refusal(error):
-    return type(error).__name__ == ERROR
+    # The state's retriers: a refused start and a call Lambda throttled on every attempt (#1857).
+    return type(error).__name__ in (ERROR, "CrossCallThrottled")
 
 
 def _run(refuse_upload=None, refuse_engine=None, refuse_metadata=None, with_preview=False,
          with_large=False, with_metadata=False, files_per_call=None, real_stamp=False,
-         upload_error_type=None, max_attempts=5):
+         upload_error_type=None, max_attempts=5, throttle_upload=None, throttle_metadata=None):
     """Run the output step until an attempt answers (or max_attempts attempts raised the refusal).
 
     ``refuse_upload(attempt, call_index)``, ``refuse_engine(attempt, operation)`` and
     ``refuse_metadata(attempt)`` decide whether that call answers with the refusal. ``upload_error_type``
-    makes every ingestion call of attempt 0 answer with that other function error instead."""
+    makes every ingestion call of attempt 0 answer with that other function error instead.
+    ``throttle_upload(attempt, call_index)`` and ``throttle_metadata(attempt)`` make that call raise
+    CrossCallThrottled, as _invoke_request_response does after its last throttled attempt."""
     s3 = boto3.client("s3", region_name=h.REGION)
     h._stage(s3, with_preview=with_preview, with_large=with_large)
     if with_metadata:
@@ -82,7 +86,11 @@ def _run(refuse_upload=None, refuse_engine=None, refuse_metadata=None, with_prev
     def invoke_upload(payload):
         index = calls_this_attempt[0]
         calls_this_attempt[0] += 1
-        files = sorted(f["relativeKey"] for f in json.loads(payload["body"])["files"])
+        # Each output is sent as its path in the asset with a leading '/'; recorded here by its name
+        files = sorted(f["relativeKey"].lstrip("/") for f in json.loads(payload["body"])["files"])
+        if throttle_upload and throttle_upload(attempt[0], index):
+            handed.append((attempt[0], files, "throttled"))
+            raise po.CrossCallThrottled("throttled")
         if refuse_upload and refuse_upload(attempt[0], index):
             handed.append((attempt[0], files, "refused"))
             return _function_error(ERROR)
@@ -96,6 +104,9 @@ def _run(refuse_upload=None, refuse_engine=None, refuse_metadata=None, with_prev
         return {"StatusCode": 200, "Payload": io.BytesIO(json.dumps(response).encode("utf-8"))}
 
     def invoke_metadata(_event):
+        if throttle_metadata and throttle_metadata(attempt[0]):
+            metadata_calls.append((attempt[0], "throttled"))
+            raise po.CrossCallThrottled("throttled")
         if refuse_metadata and refuse_metadata(attempt[0]):
             metadata_calls.append((attempt[0], "refused"))
             return _function_error(ERROR)
@@ -196,10 +207,12 @@ def _run(refuse_upload=None, refuse_engine=None, refuse_metadata=None, with_prev
         for v in s3.list_object_versions(Bucket=h.ASSET_BUCKET).get("Versions", []):
             versions.setdefault(v["Key"], []).append(v["VersionId"])
         recorded = []
+        output_files = []
         status = error = None
         if record.call_args:
             kwargs = record.call_args.kwargs
             recorded = sorted((f["fileType"], f["relativeFilePath"].lstrip("/")) for f in kwargs["output_files"])
+            output_files = list(kwargs["output_files"])
             status, error = kwargs["execution_status"], kwargs["execution_error"]
         staged_versions = sorted(
             v["Key"] for v in s3.list_object_versions(Bucket=h.RUN_BUCKET).get("Versions", [])
@@ -208,7 +221,7 @@ def _run(refuse_upload=None, refuse_engine=None, refuse_metadata=None, with_prev
             "versions": versions, "recorded": recorded, "status": status, "error": error,
             "record_calls": record.call_count, "staged_versions": staged_versions,
             "metadata_calls": metadata_calls, "engine_calls": engine_calls, "starts": engine.starts,
-            "finalized": finalized}
+            "finalized": finalized, "output_files": output_files}
 
 
 def _states(ledger):
@@ -431,3 +444,80 @@ class TestARefusedMetadataCallIsRetried:
                                   return_value=_function_error("KeyError", message="other")):
                     rejected = po.process_metadata_file(*args)
         assert not _is_refusal(rejected) and rejected is not None
+
+
+THROTTLED = "CrossCallThrottled"
+
+
+@pytest.mark.unit
+@pytest.mark.aws
+class TestAThrottledCrossCallIsRetriedNotRecordedAsFailed:
+    """#1857: a call Lambda throttled on every in-invocation attempt never ran, so the step ends its
+    attempt with CrossCallThrottled (retried by THROTTLE_RETRIER) instead of recording a write-back
+    failure on a run whose outputs were fine."""
+
+    def test_the_attempt_raises_and_releases_its_claims(self):
+        with mock_aws():
+            result = _run(throttle_upload=lambda attempt, _i: attempt == 0, max_attempts=1)
+        assert result["raised"] == [THROTTLED]
+        assert result["record_calls"] == 0
+        assert _states(result["ledgers"][0]) == {}
+
+    def test_the_retry_ingests_every_output_once_and_the_run_succeeds(self):
+        with mock_aws():
+            result = _run(throttle_upload=lambda attempt, _i: attempt < 2)
+        assert result["raised"] == [THROTTLED, THROTTLED]
+        assert result["status"] == "SUCCEEDED"
+        assert result["error"] in (None, "")
+        assert result["recorded"] == sorted(("file", n) for n in h.SMALL)
+        _once(result, h.SMALL)
+
+    def test_a_later_chunk_throttled_keeps_the_earlier_chunk_ingested_once(self):
+        with mock_aws():
+            result = _run(throttle_upload=lambda attempt, i: attempt == 0 and i == 1, files_per_call=1)
+        assert result["handed"] == [(0, [h.SMALL[0]], "called"), (0, [h.SMALL[1]], "throttled"),
+                                    (1, [h.SMALL[1]], "called")]
+        assert _states(result["ledgers"][0]) == {h.SMALL[0]: eo.INGEST_STATE_INGESTED}
+        assert result["status"] == "SUCCEEDED"
+        _once(result, h.SMALL)
+
+    def test_a_throttled_preview_call_is_retried(self):
+        with mock_aws():
+            result = _run(throttle_upload=lambda attempt, i: attempt == 0 and i == 0, with_preview=True)
+        assert result["raised"] == [THROTTLED]
+        assert result["status"] == "SUCCEEDED"
+        assert ("preview", h.PREVIEW) in result["recorded"]
+
+    def test_the_throttled_metadata_service_is_retried_and_reapplied(self):
+        with mock_aws():
+            result = _run(throttle_metadata=lambda attempt: attempt == 0, with_metadata=True)
+        assert result["raised"] == [THROTTLED]
+        # Repeating the (idempotent update / replace_all) metadata write is the retry's whole effect.
+        assert result["metadata_calls"] == [(0, "throttled"), (1, "called")]
+        assert result["status"] == "SUCCEEDED"
+        _once(result, h.SMALL)
+
+    def test_process_metadata_file_raises_it(self):
+        with mock_aws():
+            s3 = boto3.client("s3", region_name=h.REGION)
+            s3.create_bucket(Bucket=h.RUN_BUCKET)
+            s3.put_object(Bucket=h.RUN_BUCKET, Key=METADATA_PREFIX + "asset.metadata.json",
+                          Body=json.dumps({"metadata": [{"metadataKey": "k", "metadataValue": "v"}]}))
+            args = (h.RUN_BUCKET, METADATA_PREFIX + "asset.metadata.json", METADATA_PREFIX, h.DATABASE_ID,
+                    h.ASSET_ID, None, "metadata", None)
+            with patch.object(po, "s3c", s3), \
+                    patch.object(po, "_lambda_metadata_service", side_effect=po.CrossCallThrottled("t")):
+                with pytest.raises(po.CrossCallThrottled):
+                    po.process_metadata_file(*args)
+
+    def test_the_error_type_is_the_class_name_the_state_matches(self):
+        assert po.CrossCallThrottled.__name__ == THROTTLED
+        assert THROTTLED in asl.THROTTLE_RETRIER["ErrorEquals"]
+
+    def test_a_read_timeout_is_still_a_recorded_failure_and_not_repeated(self):
+        from botocore.exceptions import ReadTimeoutError
+        invoke_client = MagicMock()
+        invoke_client.invoke.side_effect = ReadTimeoutError(endpoint_url="x")
+        with patch.object(po, "invoke_client", invoke_client), pytest.raises(ReadTimeoutError):
+            po._lambda_file_ingestion({})
+        invoke_client.invoke.assert_called_once()

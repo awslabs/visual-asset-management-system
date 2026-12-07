@@ -23,20 +23,21 @@ OPEN_PIPELINE_FUNCTION_NAME = os.environ["OPEN_PIPELINE_FUNCTION_NAME"]
 logger = safeLogger(service="VamsExecuteRapidPipeline")
 lambda_client = boto3.client('lambda', config=retry_config)
 s3_client = boto3.client('s3', config=retry_config)
-sfn_client = boto3.client('stepfunctions', region_name=os.environ.get('AWS_REGION', 'us-east-1'), config=retry_config)
+sfn_client = boto3.client('stepfunctions', region_name=os.environ['AWS_REGION'], config=retry_config)
 
 def execute_pipeline(input_s3_asset_file_path, output_s3_asset_files_path, output_s3_asset_preview_path, output_s3_asset_metadata_path
                                         , inputOutput_s3_assetAuxiliary_files_path, input_metadata_s3_location, input_configuration_s3_location, external_task_token
                                         , executing_userName, executing_requestContext, output_file_type, orchestration_event_prefix=""
-                                        , input_manifest_s3_location="", asset_id="", input_version_id=""):
+                                        , input_relative_path="", asset_id="", input_version_id=""):
 
     # Create the object message to be sent
     #
-    # inputManifestS3Location and assetId locate the input file WITHIN its asset. The
-    # constructPipeline state reads them to keep the converted file under the same subdirectory
-    # within the output-files prefix as its source file sits within the asset, so both are part of
-    # this payload: openPipeline forwards only the keys named here into the state machine input,
-    # and a key absent here cannot be recovered by any later state.
+    # inputRelativePath (the first manifest entry's relativePath, read once here) and assetId
+    # locate the input file WITHIN its asset. The constructPipeline state keeps the converted file
+    # under the same subdirectory within the output-files prefix as its source file sits within the
+    # asset, so both are part of this payload: openPipeline forwards only the keys named here into
+    # the state machine input, and a key absent here cannot be recovered by any later state. The
+    # manifest is not read again after this handler, where a read failure reaches the task token.
     messagePayload = {
         "inputS3AssetFilePath": input_s3_asset_file_path,
         "outputS3AssetFilesPath": output_s3_asset_files_path,
@@ -45,7 +46,7 @@ def execute_pipeline(input_s3_asset_file_path, output_s3_asset_files_path, outpu
         "inputOutputS3AssetAuxiliaryFilesPath": inputOutput_s3_assetAuxiliary_files_path,
         "inputMetadataS3Location": input_metadata_s3_location,
         "inputConfigurationS3Location": input_configuration_s3_location,
-        "inputManifestS3Location": input_manifest_s3_location,
+        "inputRelativePath": input_relative_path,
         "assetId": asset_id,
         "inputVersionId": input_version_id,
         "sfnExternalTaskToken": external_task_token,
@@ -154,14 +155,13 @@ def lambda_handler(event, context):
         manifestHelper.enforce_same_region_io(resolved)
         logger.info(f"Resolved pipeline inputs (manifestUsed={resolved['manifestUsed']}): {resolved}")
 
-        # Starts excution of pipeline. The manifest pointer travels from the payload body (it locates
-        # the manifest this handler just read) and the assetId from the resolved manifest, which is
-        # the only carrier of asset identity.
+        # Starts excution of pipeline. The input's path within its asset and the assetId come from
+        # the resolved manifest, which is the only carrier of both.
         execute_pipeline(resolved['inputS3AssetFilePath'], resolved['outputS3AssetFilesPath'], resolved['outputS3AssetPreviewPath']
                                             , resolved['outputS3AssetMetadataPath'], resolved['inputOutputS3AssetAuxiliaryFilesPath']
                                             , resolved['inputMetadataS3Location'], resolved['inputConfigurationS3Location'], external_task_token, executing_userName,
                                             executing_requestContext, output_file_type, resolved['orchestrationEventPrefix'],
-                                            input_manifest_s3_location=manifestHelper.manifest_location(data),
+                                            input_relative_path=((resolved['inputFiles'] or [{}])[0] or {}).get('relativePath') or '',
                                             asset_id=resolved['assetId'],
                                             input_version_id=resolved['inputVersionId'])
 

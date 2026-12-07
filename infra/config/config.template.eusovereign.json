@@ -16,6 +16,8 @@
             },
             "useS3TransferAcceleration": false,
             "tagSyncedObjects": true,
+            "autoCreateAssets": true,
+            "autoCreateDatabases": false,
             "externalAssetBuckets": null
         },
         "adminUserId": "administrator",
@@ -273,6 +275,7 @@
             "useNvidiaCosmos": {
                 "enabled": false,
                 "huggingFaceToken": "",
+                "huggingFaceTokenSecretArn": "",
                 "useCodeBuild": false,
                 "useWarmInstances": false,
                 "warmInstanceCount": 1,
@@ -333,6 +336,7 @@
             "useNvidiaCosmos3": {
                 "enabled": false,
                 "huggingFaceToken": "",
+                "huggingFaceTokenSecretArn": "",
                 "useCodeBuild": false,
                 "useWarmInstances": false,
                 "warmInstanceCount": 1,
@@ -369,6 +373,7 @@
             "useNvidiaGr00t": {
                 "enabled": false,
                 "huggingFaceToken": "",
+                "huggingFaceTokenSecretArn": "",
                 "useCodeBuild": false,
                 "useWarmInstances": false,
                 "warmInstanceCount": 1,
@@ -384,6 +389,7 @@
             "useImageTo3d": {
                 "enabled": false,
                 "huggingFaceToken": "",
+                "huggingFaceTokenSecretArn": "",
                 "useCodeBuild": false,
                 "autoRegisterWithVAMS": true,
                 "autoTriggerOnFileExtensionsUpload": "",

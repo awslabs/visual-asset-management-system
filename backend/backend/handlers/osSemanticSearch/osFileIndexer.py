@@ -21,7 +21,12 @@ from aws_lambda_powertools.utilities.parser import parse, ValidationError
 from common.constants import STANDARD_JSON_RESPONSE
 from common.batchItemFailures import failed_records_log_line
 from common.eventLogSummary import event_log_summary, exception_log_summary
-from common.bucketRegistrations import REGISTRATION_DUPLICATE_OF_FIELD, active_registrations
+from common.bucketRegistrations import (
+    REGISTRATION_DUPLICATE_OF_FIELD,
+    active_registrations,
+    find_registration,
+    primary_bucket_id,
+)
 from common.indexerEvents import carry_bucket_id_stamp, s3_records_from_indexer_message, stamped_bucket_id
 from common.resourceNames import get_table_name, ResourceKeys
 from common.deployTimeValues import DeployTimeKeys, resolve_together
@@ -42,7 +47,15 @@ from common.indexing.geoLocation import build_geo_location
 from common.indexing.documentIds import MAX_OPENSEARCH_DOCUMENT_ID_BYTES, build_file_document_id
 from common.s3 import S3_VERSIONS_PAGE_SIZE, is_object_version_archived, list_all_object_versions, list_key_versions_to_newest_version, region_routing_s3_client, bucket_region_fields
 from common.s3PathPatterns import RESERVED_S3_PREFIX_FOLDERS, PREVIEW_FILE_PATTERN
-from common.assetLocations import contains, normalize_base_prefix, object_key_for
+from common.assetLocations import (
+    _is_preview_of,
+    contains,
+    names_database,
+    normalize_base_prefix,
+    object_key_for_path,
+    parse_layout,
+    relative_path_in,
+)
 from common.fileAttribution import AMBIGUOUS, FileAttribution, attribute_object, binding_of, stored_location
 from common.dynamoDbMetadataKeys import is_excluded_metadata_record, is_internal_metadata_field
 
@@ -357,6 +370,23 @@ _registered_prefix_cache: Dict[str, Tuple[float, List[str]]] = {}
 _REGISTERED_PREFIX_CACHE_TTL_SECONDS = 300
 
 
+# The registration rows of a bucket name for the permanent-delete fallback (permanent_delete_by_layout), cached the
+# same way, so a bulk permanent delete of keys no asset owns reads them once per container rather than per key.
+_registration_rows_cache: Dict[str, Tuple[float, List[Dict[str, Any]]]] = {}
+
+
+def registration_rows_for_bucket(bucket_name: str) -> List[Dict[str, Any]]:
+    """Every registration row of a bucket name (bucketNameGSI), cached per container for
+    _REGISTERED_PREFIX_CACHE_TTL_SECONDS. A read that fails raises and is not cached."""
+    cached = _registration_rows_cache.get(bucket_name)
+    if cached and cached[0] > time.time():
+        return cached[1]
+    rows = query_all_pages(s3_asset_buckets_table, IndexName='bucketNameGSI',
+                           KeyConditionExpression=Key('bucketName').eq(bucket_name))
+    _registration_rows_cache[bucket_name] = (time.time() + _REGISTERED_PREFIX_CACHE_TTL_SECONDS, rows)
+    return rows
+
+
 def get_registered_bucket_prefixes(bucket_name: str) -> List[str]:
     """Normalized ``baseAssetsPrefix`` values registered for a bucket name.
 
@@ -615,6 +645,43 @@ def asset_record_belongs_to_event_bucket(
     return False
 
 
+def permanent_delete_by_layout(bucket_name: str, s3_key: str) -> Optional[IndexOperationResponse]:
+    """The permanent-delete fallback of a key on a `{databaseId}/{assetId}` registration (#1979), or None when the
+    key's registration has another layout (the caller then splits the key by its first folder).
+
+    The key names its asset by its key (database id, asset id), where two databases may each hold an asset with
+    one id, so the id alone is never looked up. The document is removed only when that asset (live or archived)
+    is one of this registration's rows and its stored location holds the key; otherwise it is kept."""
+    try:
+        rows = registration_rows_for_bucket(bucket_name)
+    except Exception as e:
+        logger.exception(f"Error reading the registrations of bucket {bucket_name}: {e}")
+        return None
+    registration = find_registration(bucket_name, s3_key, rows)
+    if not registration or not names_database(registration):
+        return None
+    parsed = parse_layout(registration, s3_key)
+    row = None
+    if parsed is not None:
+        row, _ = get_asset_details_any_state(parsed.database_id, parsed.asset_id)
+    group = {str(r.get('bucketId') or '') for r in rows if primary_bucket_id(r) == primary_bucket_id(registration)}
+    location = ((row or {}).get('assetLocation') or {}).get('Key')
+    relative = relative_path_in(location, s3_key) if location else None
+    if not row or str(row.get('bucketId') or '') not in group or relative is None:
+        logger.warning(f"Permanently deleted {s3_key} names no asset of its registration that holds it; "
+                       "its documents are kept")
+        return IndexOperationResponse(success=True, operation="skip", indexName=opensearch_file_index,
+                                      message="Permanently deleted file is not in any asset's location, skipping")
+    success = delete_file_document(parsed.database_id, parsed.asset_id, relative)
+    return IndexOperationResponse(
+        success=success,
+        message="Permanently deleted file removed from index" if success else "Failed to delete file document",
+        documentId=build_file_document_id(parsed.database_id, parsed.asset_id, relative),
+        indexName=opensearch_file_index,
+        operation="delete",
+    )
+
+
 def lookup_database_id_for_permanent_delete(
     asset_id: str,
     bucket_name: str,
@@ -859,7 +926,9 @@ def find_preview_file_key(bucket_name: str, s3_key: str) -> str:
     """Check if a .previewFile.* exists for this file in S3.
 
     Preview files are stored as ``{s3_key}.previewFile.{ext}`` (e.g.
-    ``myasset/photo.e57.previewFile.gif``).
+    ``myasset/photo.e57.previewFile.gif``). Only a preview directly beside the file counts
+    (``_is_preview_of``): the prefix also matches keys inside a folder named like the preview,
+    which the ``/`` delimiter lists as one common prefix instead of as keys.
 
     Args:
         bucket_name: The S3 bucket name.
@@ -873,11 +942,12 @@ def find_preview_file_key(bucket_name: str, s3_key: str) -> str:
         response = s3_client.list_objects_v2(
             Bucket=bucket_name,
             Prefix=prefix,
+            Delimiter='/',
             MaxKeys=5
         )
         for obj in response.get('Contents', []):
             key = obj.get('Key', '')
-            if key.startswith(prefix):
+            if _is_preview_of(s3_key, key):
                 return key
         return ''
     except Exception as e:
@@ -1765,6 +1835,9 @@ def handle_s3_notification(event_record: Dict[str, Any]) -> IndexOperationRespon
                     # as the asset ID and leaves the asset ID inside the relative path,
                     # matching no document.
                     event_bucket_name = event_record.get('ASSET_BUCKET_NAME') or bucket_name
+                    layout_response = permanent_delete_by_layout(event_bucket_name, s3_key)
+                    if layout_response is not None:
+                        return layout_response
                     event_bucket_prefix = resolve_registered_bucket_prefix(
                         event_bucket_name, s3_key, event_record.get('ASSET_BUCKET_PREFIX')
                     )
@@ -2031,9 +2104,11 @@ def handle_metadata_stream(event_record: Dict[str, Any]) -> IndexOperationRespon
                     operation="skip"
                 )
             
-            # Calculate S3 key (the single-file rule: the object, an own preview or a companion entry)
-            s3_key = object_key_for(stored_location({**asset_details, 'assetId': asset_id}, bucket_details),
-                                    file_path)
+            # Calculate S3 key (the single-file rule: the object, an own preview or a companion entry). The path is
+            # the one relative_path_in gives the key, so the key is that function's inverse, which drops exactly one
+            # leading slash: in the folder A1/, /x names A1/x and //x names A1//x.
+            s3_key = object_key_for_path(stored_location({**asset_details, 'assetId': asset_id}, bucket_details),
+                                         file_path)
             if not s3_key:
                 logger.warning(f"File path {file_path} names no single file of asset {asset_id}; skipping")
                 return IndexOperationResponse(
@@ -2154,8 +2229,9 @@ def handle_metadata_stream(event_record: Dict[str, Any]) -> IndexOperationRespon
                 operation="skip"
             )
         
-        # Calculate S3 key (the single-file rule: the object, an own preview or a companion entry)
-        s3_key = object_key_for(stored_location({**asset_details, 'assetId': asset_id}, bucket_details), file_path)
+        # Calculate S3 key (the single-file rule: the object, an own preview or a companion entry), as above: the
+        # path is relative_path_in's, so the key is resolved with its inverse, which drops exactly one leading slash.
+        s3_key = object_key_for_path(stored_location({**asset_details, 'assetId': asset_id}, bucket_details), file_path)
         if not s3_key:
             logger.warning(f"File path {file_path} names no single file of asset {asset_id}; skipping")
             return IndexOperationResponse(

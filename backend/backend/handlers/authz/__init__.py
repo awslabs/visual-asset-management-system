@@ -476,6 +476,15 @@ class CasbinEnforcer:
         per-object enforce() check stays authoritative."""
         return self.service_object.effective_object_policies(object_type, action)
 
+    def policy_unavailable(self):
+        """Whether the caller's checks are denied because their policy could not be read or built
+        (CasbinEnforcerService.policy_unavailable), rather than by the policy itself. A caller that
+        acts on a denial beyond refusing the request asks it first; True when it cannot be told."""
+        service = self.service_object
+        if service is None:
+            return True
+        return service.policy_unavailable()
+
     def enforceAPI(self, lambdaEvent, apiMethodOverrideValue = ''):
         """Enforce API authorization with audit logging"""
         claims_and_roles = request_to_claims(lambdaEvent)
@@ -542,6 +551,9 @@ class CasbinEnforcerService:
         self._pending_structured_policy = None
         self._structured_policy = None
         self._enforcer_policy_text = None
+        # Set when the user's policy could not be read or built and every check is denied in its
+        # place (see policy_unavailable).
+        self._policy_unavailable = False
 
         try:
             self._user_roles_table_name = get_table_name(ResourceKeys.USER_ROLES_STORAGE_TABLE)
@@ -972,6 +984,7 @@ class CasbinEnforcerService:
             # can be retrieved normally.
             #
             policy_text = POLICY_TEXT_DENY_ALL
+            self._policy_unavailable = True
             logger.info("Failed to determine policy_text after multiple attempts. Denying all access.")
         else:
             structured = getattr(self, "_pending_structured_policy", None)
@@ -1194,6 +1207,13 @@ class CasbinEnforcerService:
     # deny-all policy. If Casbin fails to initialize, then this method will 'skip' the internal Casbin enforcer
     # (None) and automatically deny all requests.
     #
+    def policy_unavailable(self):
+        """Whether every check is denied because this user's policy could not be read (the retries
+        of _create_policy_text ran out) or the enforcer could not be built from it. A user with no
+        effective role assignments, and the deny-all service of a failed claims check, are decided
+        by policy, so this is False for them."""
+        return self._policy_unavailable or self._enforcer is None
+
     def _create_casbin_enforcer(self, policy_text):
         self._enforcer_policy_text = None
         try:
@@ -1202,6 +1222,7 @@ class CasbinEnforcerService:
         except Exception as e:
             logger.info("Casbin Enforcer policy_text is invalid. Denying all access.")
             logger.exception(e)
+            self._policy_unavailable = True
             try:
                 self._enforcer = self._create_casbin_enforcer_helper(POLICY_TEXT_DENY_ALL)
             except Exception as inner_exception:

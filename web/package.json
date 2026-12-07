@@ -79,6 +79,19 @@
         "dompurify": "^3.4.17",
         "@istanbuljs/load-nyc-config": {
             "js-yaml": "^3.15.2"
+        },
+        "minimatch@>=7.0.0 <11.0.1": "^11.0.9",
+        "test-exclude": {
+            "glob": "^14.0.6"
+        },
+        "@jest/reporters": {
+            "glob": "^14.0.6"
+        },
+        "jest-config": {
+            "glob": "^14.0.6"
+        },
+        "jest-runtime": {
+            "glob": "^14.0.6"
         }
     },
     "engines": {

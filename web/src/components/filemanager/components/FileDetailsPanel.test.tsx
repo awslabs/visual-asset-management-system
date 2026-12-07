@@ -42,12 +42,14 @@ jest.mock("../../../visualizerPlugin/core/viewableExtensions", () => ({
 }));
 jest.mock("../../../visualizerPlugin/components/EyeIconSvg", () => ({ EYE_ICON_SVG: null }));
 jest.mock("../../metadata/FileMetadata", () => ({ __esModule: true, default: () => null }));
+// The name the stand-in create-folder modal submits; a test may set another
+let mockNewFolderName = "new-folder";
 jest.mock("../modals/CreateFolderModal", () => ({
     CreateFolderModal: ({ visible, onSubmit, submitError }: any) =>
         visible ? (
             <div data-testid="create-folder-modal">
                 <span data-testid="create-folder-error">{submitError}</span>
-                <button onClick={() => onSubmit("new-folder")}>Submit folder</button>
+                <button onClick={() => onSubmit(mockNewFolderName)}>Submit folder</button>
             </div>
         ) : null,
 }));
@@ -258,6 +260,29 @@ describe("FileDetailsPanel — request failures", () => {
         expect(screen.getByTestId("create-folder-modal")).toBeInTheDocument();
     });
 
+    it("sends a root folder named like the asset as a path in the asset (#1943)", async () => {
+        // In an asset stored at "a1/", the folder "a1" at the root is "a1/a1/". Without its leading
+        // "/" the path "a1/" is the asset's own folder key, which the API reads as that key.
+        mockNewFolderName = "a1";
+        createFolder.mockResolvedValue([false, "stop here"]);
+        try {
+            renderPanel(root);
+
+            await userEvent.click(screen.getByRole("button", { name: "Asset Operations" }));
+            await userEvent.click(await screen.findByText("Create Sub-Folder"));
+            await userEvent.click(screen.getByRole("button", { name: "Submit folder" }));
+
+            await waitFor(() => expect(createFolder).toHaveBeenCalled());
+            expect(createFolder).toHaveBeenCalledWith({
+                databaseId: "db1",
+                assetId: "a1",
+                relativeKey: "/a1/",
+            });
+        } finally {
+            mockNewFolderName = "new-folder";
+        }
+    });
+
     it("treats an empty create-folder reply as a failure", async () => {
         createFolder.mockResolvedValue(false);
         renderPanel(folderNode());
@@ -287,7 +312,8 @@ describe("FileDetailsPanel — request failures", () => {
             expect.objectContaining({
                 assetId: "a1",
                 databaseId: "db1",
-                key: "a1/optimized/BoomBox.glb",
+                // The file's path in the asset, never its full key
+                key: "/optimized/BoomBox.glb",
                 versionId: "g.cFP5H7RuKiXmhtKp26tyfdu3_IF8Bg",
             })
         );
@@ -368,5 +394,61 @@ describe("FileDetailsPanel — toolbar at phone width", () => {
         expect(base).toMatch(/\.file-actions\s*{[^}]*flex-wrap:\s*nowrap/);
         expect(base).toMatch(/\.file-actions\s*{[^}]*flex-shrink:\s*0/);
         expect(base).toMatch(/\.file-info-title\s*{[^}]*max-width:\s*50%/);
+    });
+});
+
+describe("FileDetailsPanel — a version the upgrade relocated (#1888 in-dev D23)", () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockCan.mockReturnValue(true);
+    });
+
+    it("shows the current version's original source with the relocation, as the version list does", () => {
+        renderPanel(
+            fileNode({
+                changeSource: "direct",
+                changeUserId: undefined,
+                changeWorkflowId: undefined,
+                changeWorkflowExecutionId: undefined,
+                relocatedBy: "fileRelocate",
+            }),
+            jest.fn()
+        );
+        expect(changeSourceRow()).toHaveTextContent("Direct S3 · relocated (upgrade)");
+    });
+
+    it("shows a current version recorded as the relocation as the relocation alone", () => {
+        renderPanel(
+            fileNode({
+                changeSource: "fileRelocate",
+                changeUserId: "SYSTEM_USER",
+                changeWorkflowId: undefined,
+                changeWorkflowExecutionId: undefined,
+                relocatedBy: "fileRelocate",
+            }),
+            jest.fn()
+        );
+        expect(changeSourceRow()).toHaveTextContent("File Relocate (upgrade) (SYSTEM_USER)");
+    });
+});
+
+describe("FileDetailsPanel — a file written straight to Amazon S3 (#2151)", () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockCan.mockReturnValue(true);
+    });
+
+    it("shows Direct S3 as the current version's source", () => {
+        renderPanel(
+            fileNode({
+                changeSource: "direct",
+                changeUserId: undefined,
+                changeWorkflowId: undefined,
+                changeWorkflowExecutionId: undefined,
+                relocatedBy: undefined,
+            }),
+            jest.fn()
+        );
+        expect(changeSourceRow()).toHaveTextContent("Direct S3");
     });
 });

@@ -16,7 +16,9 @@ STALE_MINUTES=${HF_CACHE_STALE_MINUTES:-}
 if [ -d "$HF_CACHE" ] && [[ "$STALE_MINUTES" =~ ^[1-9][0-9]*$ ]]; then
     find "$HF_CACHE" -name "*.incomplete" -mmin +"$STALE_MINUTES" -delete 2>/dev/null || true
     find "$HF_CACHE" -name "*.lock"       -mmin +"$STALE_MINUTES" -delete 2>/dev/null || true
-    rm -rf "$HF_CACHE/xet" 2>/dev/null || true
+    if [ -d "$HF_CACHE/xet" ]; then
+        find "$HF_CACHE/xet" -mindepth 1 -type f -mmin +"$STALE_MINUTES" -delete 2>/dev/null || true
+    fi
 elif [ -d "$HF_CACHE" ]; then
     echo "HF_CACHE_STALE_MINUTES is not set to a whole number of minutes; leaving the shared cache as it is" >&2
 fi

@@ -13,8 +13,21 @@ from aws_lambda_powertools.utilities.parser import parse, ValidationError
 from common.constants import STANDARD_JSON_RESPONSE
 from common.apiRoutes import API_DATABASE, API_DATABASE_BY_ID, API_BUCKETS
 from common.validators import validate
-from common.dynamodb import validate_pagination_info, to_update_expr
-from common.bucketRegistrations import is_retired
+from common.dynamodb import validate_pagination_info, to_update_expr, database_authorization_object
+from common.bucketRegistrations import (
+    BUCKET_NOT_AVAILABLE_MESSAGE,
+    RESERVED_DATABASE_ID_MESSAGE,
+    bucket_authorization_object,
+    choosable_registration,
+    database_id_reserved_on,
+    layout_of,
+    names_database,
+    STATE_ACTIVE,
+    STATE_DISCONNECTED,
+    bucket_status,
+    registration_source,
+    registration_state,
+)
 from handlers.auth import request_to_claims
 from common.auth.apiEvent import normalize_event
 from handlers.authz import CasbinEnforcer
@@ -169,6 +182,7 @@ def get_database(database_id, show_deleted=False, claims_and_roles=None):
                 # Get bucket information if defaultBucketId exists
                 bucket_name = None
                 base_assets_prefix = None
+                bucket_state = None
                 if database.get('defaultBucketId'):
                     buckets_table = dynamodb.Table(s3_asset_buckets_table)
                     bucket_response = buckets_table.query(
@@ -179,6 +193,7 @@ def get_database(database_id, show_deleted=False, claims_and_roles=None):
                     bucket = bucket_response.get("Items", [{}])[0] if bucket_response.get("Items") else {}
                     bucket_name = bucket.get('bucketName')
                     base_assets_prefix = bucket.get('baseAssetsPrefix')
+                    bucket_state = bucket_status(bucket) if bucket else None
                 
                 # Convert to model with bucket information and new config fields
                 return GetDatabaseResponseModel(
@@ -189,6 +204,7 @@ def get_database(database_id, show_deleted=False, claims_and_roles=None):
                     defaultBucketId=database.get('defaultBucketId'),
                     bucketName=bucket_name,
                     baseAssetsPrefix=base_assets_prefix,
+                    bucketStatus=bucket_state,
                     restrictMetadataOutsideSchemas=database.get('restrictMetadataOutsideSchemas', False),
                     restrictFileUploadsToExtensions=database.get('restrictFileUploadsToExtensions', ''),
                     complianceSchemaName=database.get('complianceSchemaName'),
@@ -256,6 +272,7 @@ def get_databases(query_params, show_deleted=False, claims_and_roles=None):
                     # Get bucket information if defaultBucketId exists
                     bucket_name = None
                     base_assets_prefix = None
+                    bucket_state = None
                     if deserialized_document.get('defaultBucketId'):
                         buckets_table = dynamodb.Table(s3_asset_buckets_table)
                         bucket_response = buckets_table.query(
@@ -266,6 +283,7 @@ def get_databases(query_params, show_deleted=False, claims_and_roles=None):
                         bucket = bucket_response.get("Items", [{}])[0] if bucket_response.get("Items") else {}
                         bucket_name = bucket.get('bucketName')
                         base_assets_prefix = bucket.get('baseAssetsPrefix')
+                        bucket_state = bucket_status(bucket) if bucket else None
                     
                     # Convert to model with bucket information and new config fields
                     database_model = GetDatabaseResponseModel(
@@ -276,6 +294,7 @@ def get_databases(query_params, show_deleted=False, claims_and_roles=None):
                         defaultBucketId=deserialized_document.get('defaultBucketId'),
                         bucketName=bucket_name,
                         baseAssetsPrefix=base_assets_prefix,
+                        bucketStatus=bucket_state,
                         restrictMetadataOutsideSchemas=deserialized_document.get('restrictMetadataOutsideSchemas', False),
                         restrictFileUploadsToExtensions=deserialized_document.get('restrictFileUploadsToExtensions', ''),
                         complianceSchemaName=deserialized_document.get('complianceSchemaName'),
@@ -300,6 +319,16 @@ class DatabaseAccessDeniedError(VAMSGeneralErrorResponse):
     """An object-level authorization denial on a database, answered with 403 rather than 400."""
 
 
+class BucketNotAvailableError(VAMSGeneralErrorResponse):
+    """The bucket an update moves the database to is unknown, not active or not readable to the caller.
+    Answered as database create answers it: 400 {"message": BUCKET_NOT_AVAILABLE_MESSAGE}."""
+
+
+class ReservedDatabaseIdError(VAMSGeneralErrorResponse):
+    """The database id is a reserved folder name and the bucket it moves to stores assets under
+    {databaseId}/{assetId}. Answered 400 {"message": RESERVED_DATABASE_ID_MESSAGE}, as database create does."""
+
+
 def update_database(database_id, update_data, claims_and_roles=None, event=None):
     """Update an existing database with new data
     
@@ -317,23 +346,26 @@ def update_database(database_id, update_data, claims_and_roles=None, event=None)
         db_response = table.get_item(Key={'databaseId': database_id})
         database = db_response.get("Item", {})
         
-        if not database:
-            raise VAMSGeneralErrorResponse("Database not found")
-        
-        # Check authorization. The empty-token and absent-claims cases deny explicitly rather than
-        # skipping the check: without an authenticated identity there is nothing to evaluate, and
-        # falling through would reach the update_item below unauthorized (backend/CLAUDE.md Rule 4).
-        database.update({"object__type": "database"})
+        # Check authorization before the database's existence is reported, on the record or, when
+        # there is none, the requested id, so a refused caller gets the same 403 either way. The
+        # empty-token and absent-claims cases deny explicitly rather than skipping the check: without
+        # an authenticated identity there is nothing to evaluate, and falling through would reach the
+        # update_item below unauthorized (backend/CLAUDE.md Rule 4).
         if not claims_and_roles or len(claims_and_roles["tokens"]) == 0:
             raise DatabaseAccessDeniedError("Access denied")
         casbin_enforcer = CasbinEnforcer(claims_and_roles)
-        if not casbin_enforcer.enforce(database, "PUT"):
+        if not casbin_enforcer.enforce(database_authorization_object(database, database_id), "PUT"):
             raise DatabaseAccessDeniedError("Access denied")
+
+        if not database:
+            raise VAMSGeneralErrorResponse("Database not found")
         
-        # If defaultBucketId is being updated, verify it exists. A retired registration (it left the
-        # configuration) is not offered for a database, so moving a database onto one is refused as an
-        # unknown id, as create refuses it. A database already on it keeps it: the edit form sends the
-        # current id with every update, and refusing it would block editing the other fields.
+        # If defaultBucketId is being updated, verify it exists. Moving a database onto a bucket also
+        # needs it to be active (a retired registration left the configuration) and the caller to be
+        # allowed to read it (Tier 2 `bucket` GET); the three refusals give one answer, as create's do,
+        # so the answer does not tell them apart. A database already on its bucket keeps it: the edit
+        # form sends the current id with every update, and refusing it would block editing the other
+        # fields.
         if 'defaultBucketId' in update_data and update_data['defaultBucketId'] is not None:
             buckets_table = dynamodb.Table(s3_asset_buckets_table)
             bucket_response = buckets_table.query(
@@ -341,8 +373,17 @@ def update_database(database_id, update_data, claims_and_roles=None, event=None)
             )
             items = bucket_response.get('Items') or []
             moving = update_data['defaultBucketId'] != database.get('defaultBucketId')
-            if not items or (moving and all(is_retired(item) for item in items)):
-                raise VAMSGeneralErrorResponse("Bucket ID not found")
+            if not items:
+                raise BucketNotAvailableError(BUCKET_NOT_AVAILABLE_MESSAGE)
+            if moving:
+                registration = choosable_registration(items)
+                if registration is None or not casbin_enforcer.enforce(
+                        bucket_authorization_object(registration), "GET"):
+                    raise BucketNotAvailableError(BUCKET_NOT_AVAILABLE_MESSAGE)
+                # A reserved folder name cannot be a database's folder on a {databaseId}/{assetId}
+                # registration, so such a database cannot move onto one.
+                if database_id_reserved_on(registration, database_id):
+                    raise ReservedDatabaseIdError(RESERVED_DATABASE_ID_MESSAGE)
         
         updates = {
             field: update_data[field]
@@ -353,8 +394,7 @@ def update_database(database_id, update_data, claims_and_roles=None, event=None)
             raise VAMSGeneralErrorResponse("At least one field must be provided for update")
 
         # Write only the supplied fields, so a concurrent writer's attributes (the recount's assetCount)
-        # are not reverted and the object__type marker set for the Casbin check is never stored. The
-        # condition keeps a database deleted mid-edit from being recreated.
+        # are not reverted. The condition keeps a database deleted mid-edit from being recreated.
         logger.info(f"Updating database {database_id}")
         keys_map, values_map, expr = to_update_expr(updates)
         try:
@@ -410,28 +450,25 @@ def delete_database(database_id, claims_and_roles=None):
         )
         database = db_response.get("Item", {})
 
-        if not database:
-            return DeleteDatabaseResponseModel(
-                message="Record not found",
-                statusCode=404
-            )
-
-        # Authorize before the content checks, so a caller denied on the database learns
-        # nothing about what it contains
+        # Authorize before the database's existence is reported and before the content checks, on
+        # the record or, when there is none, the requested id, so a caller denied on the database
+        # gets the same 403 whether or not it exists and learns nothing about what it contains
         allowed = False
-        database.update({
-            "object__type": "database"
-        })
-        
         if claims_and_roles and len(claims_and_roles["tokens"]) > 0:
             casbin_enforcer = CasbinEnforcer(claims_and_roles)
-            if casbin_enforcer.enforce(database, "DELETE"):
+            if casbin_enforcer.enforce(database_authorization_object(database, database_id), "DELETE"):
                 allowed = True
 
         if not allowed:
             return DeleteDatabaseResponseModel(
                 message="Action not allowed",
                 statusCode=403
+            )
+
+        if not database:
+            return DeleteDatabaseResponseModel(
+                message="Record not found",
+                statusCode=404
             )
 
         # Check for active workflows, pipelines, and assets
@@ -472,8 +509,6 @@ def delete_database(database_id, claims_and_roles=None):
                 message=databaseRetirement.WAIT_INDEX_NOT_READY_MESSAGE,
                 statusCode=databaseRetirement.WAIT_INDEX_NOT_READY_STATUS
             )
-        # The Casbin type marker is not part of the stored record
-        database.pop("object__type", None)
         database['databaseId'] = database_id + "#deleted"
         try:
             table.put_item(Item=database)
@@ -587,6 +622,10 @@ def update_database_handler(event, path_parameters, body, claims_and_roles):
 
     except DatabaseAccessDeniedError:
         return authorization_error(event=event)
+    except BucketNotAvailableError:
+        return validation_error(body={'message': BUCKET_NOT_AVAILABLE_MESSAGE}, event=event)
+    except ReservedDatabaseIdError:
+        return validation_error(body={'message': RESERVED_DATABASE_ID_MESSAGE}, event=event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -632,25 +671,25 @@ def delete_database_handler(event, path_parameters, claims_and_roles):
 
 
 def get_buckets(query_params, claims_and_roles=None):
-    """Get all S3 bucket configurations with pagination.
+    """Get the S3 bucket registrations the caller may read, with pagination.
 
-    Authorization is Tier 1 only. `bucket` is not one of the constraint objectTypes, so no
-    per-bucket constraint can be authored and this listing applies no entity-level filter: a role
-    that holds the api route receives every registered bucket. The route grant is therefore the
-    whole gate, and the shipped permission templates and the seeded default role constraints grant
-    it to administrator roles alone. A deployment rewrites the seeded default role constraints, but
-    it does not reconcile constraints authored within it, so a role built from an earlier template
-    keeps its grant until that constraint is re-authored or the template re-imported.
-
-    `claims_and_roles` is accepted for call-shape parity with the other listings in this module;
-    there is no entity-level check for it to run.
+    Both tiers apply: the route (Tier 1, in lambda_handler) and, per row, a `bucket` GET check on the
+    registration (Tier 2). A row is returned only when the caller may read it, so a role without a
+    `bucket` constraint gets an empty list. The filter applies to each scanned page, so a page can
+    hold fewer rows than its size; NextToken still continues the scan. Each refused row writes the
+    authorization audit record.
     """
     try:
+        casbin_enforcer = None
+        if claims_and_roles and len(claims_and_roles.get("tokens") or []) > 0:
+            casbin_enforcer = CasbinEnforcer(claims_and_roles)
+
         # Parse query parameters
         request_model = GetBucketsRequestModel(
             maxItems=int(query_params.get('maxItems', 10000)),
             pageSize=int(query_params.get('pageSize', BUCKETS_DEFAULT_PAGE_SIZE)),
-            startingToken=query_params.get('startingToken')
+            startingToken=query_params.get('startingToken'),
+            showDisconnected=str(query_params.get('showDisconnected', 'false')).strip().lower() == 'true'
         )
         
         # Build scan parameters
@@ -674,10 +713,18 @@ def get_buckets(query_params, claims_and_roles=None):
         items = []
         for item in response.get('Items', []):
             deserialized_document = {k: deserializer.deserialize(v) for k, v in item.items()}
-            # A retired registration left the configuration: no bucket sync and no grants serve it, so
-            # it is not offered for a database. Its row stays for the assets that name its bucketId.
-            # A page can therefore hold fewer rows than its size; NextToken still continues the scan.
-            if is_retired(deserialized_document):
+            # Only an active registration is offered for a database. A retired one left the
+            # configuration (no bucket sync and no grants serve it; its row stays for the assets that
+            # name its bucketId), and a runtime one that is pending or disabled is not connected. A page
+            # can therefore hold fewer rows than its size; NextToken still continues the scan.
+            # With showDisconnected the registrations that left the configuration are listed too.
+            state = registration_state(deserialized_document)
+            if state != STATE_ACTIVE and not (request_model.showDisconnected and state == STATE_DISCONNECTED):
+                continue
+
+            # Tier 2: the row is listed only when the caller may read the registration.
+            if not (casbin_enforcer is not None and len(claims_and_roles["tokens"]) > 0
+                    and casbin_enforcer.enforce(bucket_authorization_object(deserialized_document), "GET")):
                 continue
 
             # Convert to model
@@ -688,7 +735,15 @@ def get_buckets(query_params, claims_and_roles=None):
                 isDefault=bool(deserialized_document.get('isDefault', False)),
                 bucketRegion=deserialized_document.get('bucketRegion') or None,
                 bucketAccountId=deserialized_document.get('bucketAccountId') or None,
-                isAccelerated=deserialized_document.get('isAccelerated') is True
+                isAccelerated=deserialized_document.get('isAccelerated') is True,
+                source=registration_source(deserialized_document),
+                status=registration_state(deserialized_document),
+                assetLayout=layout_of(deserialized_document),
+                autoCreateAssets=deserialized_document.get('autoCreateAssets') is not False,
+                # Bucket sync creates databases only on a `{databaseId}/{assetId}` registration; on a row whose
+                # stored layout is `{assetId}` the stored flag has no effect and is reported false (#1979).
+                autoCreateDatabases=(names_database(deserialized_document)
+                                     and deserialized_document.get('autoCreateDatabases') is True)
             )
             items.append(bucket_model)
 

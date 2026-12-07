@@ -35,6 +35,7 @@ import {
     generateUniqueNameHash,
     grantExternalAssetBucketKmsKeys,
     kmsKeyPolicyStatementGenerator,
+    addRoleDefaultPolicySuppressionsByPath,
 } from "../../../../../helper/security";
 import { VamsSchemaRegistration } from "../../../constructs/vamsSchemaRegistration-construct";
 import {
@@ -47,7 +48,8 @@ import {
     grantBatchStateTimeoutCleanup,
 } from "../../../constructs/stateTimeoutBatchSubmitJob";
 import { ImageTo3dModelImage } from "./imageTo3dCodeBuild-construct";
-import { populateHuggingFaceTokenSecret } from "../../nvidia/customResources/populateHuggingFaceTokenSecret";
+import { huggingFaceTokenSecret } from "../../nvidia/customResources/huggingFaceTokenSecret";
+import { stateMachineLogs } from "../../../../../helper/stateMachineLogging";
 
 export interface ImageTo3dConstructProps extends cdk.StackProps {
     config: Config.Config;
@@ -265,38 +267,21 @@ export class ImageTo3dConstruct extends Construct {
          * resource that carries the token in its code asset, so the token never lands in the
          * synthesized CloudFormation template.
          */
-        const hfTokenSecret = new secretsmanager.Secret(this, "ImageTo3dHfTokenSecret", {
+        // Undefined when no enabled model needs a token (only the Blender agent) and none is configured.
+        const hfToken = huggingFaceTokenSecret(this, {
+            secretId: "ImageTo3dHfTokenSecret", // pragma: allowlist secret - constant, a CDK construct id, not a secret
+            populateId: "ImageTo3dHfTokenSecretPopulate",
             description: "HuggingFace API token for downloading image-to-3D model weights",
-            // Imported by ARN, not passed as the key object: the grants CDK derives from
-            // grantRead/grantWrite then land only on each grantee's own policy. Passing the object
-            // writes those grantees into the key's resource policy, which makes the storage stack
-            // that owns the key reference this pipeline stack and forms a circular dependency.
-            encryptionKey: props.storageResources.encryption.kmsKey
-                ? kms.Key.fromKeyArn(
-                      this,
-                      "HfTokenSecretKmsKeyRef",
-                      props.storageResources.encryption.kmsKey.keyArn
-                  )
-                : undefined,
+            literalToken: imageTo3dConfig.huggingFaceToken,
+            secretArn: imageTo3dConfig.huggingFaceTokenSecretArn,
+            kmsKeyArn: props.storageResources.encryption.kmsKey?.keyArn,
+            // Any enabled model other than the Blender agent reads it (getConfig() has refused a
+            // deployment with none).
+            createWhenEmpty: enabledModelKeys.some(
+                (modelKey) => !MODELS_WITHOUT_HF_TOKEN.has(modelKey)
+            ),
         });
-
-        populateHuggingFaceTokenSecret(
-            this,
-            "ImageTo3dHfTokenSecretPopulate",
-            hfTokenSecret,
-            imageTo3dConfig.huggingFaceToken
-        );
-
-        NagSuppressions.addResourceSuppressions(
-            hfTokenSecret,
-            [
-                {
-                    id: "AwsSolutions-SMG4",
-                    reason: "HuggingFace API token is externally managed by the user. Automatic rotation is not applicable as the token lifecycle is controlled by the HuggingFace account holder, not AWS.",
-                },
-            ],
-            true
-        );
+        const hfTokenSecret = hfToken?.secret;
 
         /**
          * Shared Image to 3D resources (provided by ImageTo3dCommonConstruct)
@@ -381,24 +366,27 @@ export class ImageTo3dConstruct extends Construct {
 
         // The ECS agent, not the container, fetches the secret, so the read grant belongs on the
         // execution role.
-        hfTokenSecret.grantRead(containerExecutionRole);
-        // grantRead adds no KMS permission for a key imported by ARN (the ViaService grant it derives
-        // has no policy to land on), so under a customer managed key the agent's GetSecretValue was
-        // refused "Access to KMS is not allowed" and no job started. Decrypt with that key, only
-        // through Secrets Manager and only for this secret.
-        if (props.storageResources.encryption.kmsKey) {
-            containerExecutionRole.addToPolicy(
-                new iam.PolicyStatement({
-                    actions: ["kms:Decrypt"],
-                    resources: [props.storageResources.encryption.kmsKey.keyArn],
-                    conditions: {
-                        StringEquals: {
-                            "kms:ViaService": Service("SECRETSMANAGER", false).Endpoint,
-                            "kms:EncryptionContext:SecretARN": hfTokenSecret.secretArn,
+        if (hfToken && hfTokenSecret) {
+            hfToken.grantRead(containerExecutionRole);
+            // grantRead adds no KMS permission for a key imported by ARN (the ViaService grant it derives
+            // has no policy to land on), so under a customer managed key the agent's GetSecretValue was
+            // refused "Access to KMS is not allowed" and no job started. Decrypt with that key, only
+            // through Secrets Manager and only for this secret. (An imported secret gets the same
+            // statement from hfToken.grantRead.)
+            if (props.storageResources.encryption.kmsKey && !hfToken.imported) {
+                containerExecutionRole.addToPolicy(
+                    new iam.PolicyStatement({
+                        actions: ["kms:Decrypt"],
+                        resources: [props.storageResources.encryption.kmsKey.keyArn],
+                        conditions: {
+                            StringEquals: {
+                                "kms:ViaService": Service("SECRETSMANAGER", false).Endpoint,
+                                "kms:EncryptionContext:SecretARN": hfTokenSecret.secretArn,
+                            },
                         },
-                    },
-                })
-            );
+                    })
+                );
+            }
         }
 
         const efsClientPolicy = new iam.PolicyDocument({
@@ -987,6 +975,12 @@ aws s3 cp /var/log/imageto3d-efs-mount.log s3://${modelCacheBucket.bucketName}/m
                 // MoGe-2 weights, and its agent runs model-written commands.
                 secrets: MODELS_WITHOUT_HF_TOKEN.has(modelKey)
                     ? undefined
+                    : !hfTokenSecret
+                    ? (() => {
+                          throw new Error(
+                              `Image to 3D model ${modelKey} needs a HuggingFace token: set huggingFaceToken or huggingFaceTokenSecretArn.`
+                          );
+                      })()
                     : [
                           {
                               name: "HF_TOKEN",
@@ -1168,11 +1162,7 @@ aws s3 cp /var/log/imageto3d-efs-mount.log s3://${modelCacheBucket.bucketName}/m
             // states around it, so pipelineEnd always runs and closes the token; the pipeline's own
             // 4h task timeout in turn envelopes this.
             timeout: IMAGE_TO_3D_STATE_MACHINE_TIMEOUT,
-            logs: {
-                destination: stateMachineLogGroup,
-                includeExecutionData: true,
-                level: sfn.LogLevel.ALL,
-            },
+            logs: stateMachineLogs(stateMachineLogGroup),
             tracingEnabled: true,
         });
 
@@ -1181,13 +1171,20 @@ aws s3 cp /var/log/imageto3d-efs-mount.log s3://${modelCacheBucket.bucketName}/m
         // TerminateJob. Without it an abort leaves the GPU job running to its attempt limit and the
         // execution reports stopped while the compute is still billing. DescribeJobs is granted
         // alongside it because the `.sync` integration reads the job's terminal state. Batch job ids
-        // are runtime-generated with no name pattern to scope on, so both actions take a wildcard
-        // resource. Matches the NVIDIA GPU pipelines.
+        // are generated at submit time, so TerminateJob is scoped to jobs in this account and Region
+        // (job/*, the narrowest ARN); DescribeJobs supports no resource-level permission.
         pipelineStateMachine.addToRolePolicy(
             new iam.PolicyStatement({
                 effect: iam.Effect.ALLOW,
-                actions: ["batch:DescribeJobs", "batch:TerminateJob"],
+                actions: ["batch:DescribeJobs"],
                 resources: ["*"],
+            })
+        );
+        pipelineStateMachine.addToRolePolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: ["batch:TerminateJob"],
+                resources: [`arn:${Partition()}:batch:${region}:${account}:job/*`],
             })
         );
 
@@ -1428,19 +1425,20 @@ aws s3 cp /var/log/imageto3d-efs-mount.log s3://${modelCacheBucket.bucketName}/m
             true
         );
 
-        NagSuppressions.addResourceSuppressionsByPath(
+        addRoleDefaultPolicySuppressionsByPath(
             Stack.of(this),
             `/${this.toString()}/ImageTo3d-StateMachine/Role/DefaultPolicy/Resource`,
             [
                 {
                     id: "AwsSolutions-IAM5",
-                    reason: "AWS Batch generates a job id at submit time, so the job this state machine describes and terminates cannot be named at synthesis.",
+                    reason: "AWS Batch generates a job id at submit time, so the job this state machine terminates cannot be named at synthesis: TerminateJob is scoped to job/* in this account and Region, and batch:DescribeJobs supports no resource-level permission.",
                     appliesTo: [
                         "Resource::*",
                         "Action::kms:GenerateDataKey*",
                         {
                             regex: "/^Resource::arn:<AWS::Partition>:batch:(?:[a-z0-9-]+|<AWS::Region>):(?:\\d{12}|<AWS::AccountId>):job-definition\\/\\*$/g",
                         },
+                        { regex: "/^Resource::arn:.*:batch:.*:job/\\*$/g" },
                         {
                             regex: "/^Resource::<.*Function.*.Arn>:.*$/g",
                         },
@@ -1488,7 +1486,7 @@ aws s3 cp /var/log/imageto3d-efs-mount.log s3://${modelCacheBucket.bucketName}/m
                 },
                 {
                     id: "AwsSolutions-IAM5",
-                    reason: "pipelineEnd uses default policy that contains wildcard",
+                    reason: "pipelineEnd ends the run's AWS Batch job after a state timeout: batch:ListJobs supports no resource-level permission, so its statement names Resource::*; the same function also holds grants CDK derives for the pipeline buckets and log groups. The job is found by the run's unique job name on this pipeline's own queues, and batch:TerminateJob is limited to job/* in this account and Region.",
                     appliesTo: ["Resource::*"],
                 },
             ],

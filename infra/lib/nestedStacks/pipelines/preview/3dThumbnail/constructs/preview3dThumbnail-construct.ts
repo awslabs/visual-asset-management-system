@@ -33,6 +33,7 @@ import * as Config from "../../../../../../config/config";
 import {
     NAG_REASON_ECS_TASK_EXECUTION_MANAGED,
     generateUniqueNameHash,
+    addRoleDefaultPolicySuppressionsByPath,
 } from "../../../../../helper/security";
 import { kmsKeyPolicyStatementGenerator } from "../../../../../helper/security";
 import { grantExternalAssetBucketKmsKeys } from "../../../../../helper/security";
@@ -42,6 +43,7 @@ import {
     suppressBatchJobTaggingNag,
     VAMS_PIPELINE_TAG_VALUES,
 } from "../../../constructs/pipelineJobTags";
+import { stateMachineLogs } from "../../../../../helper/stateMachineLogging";
 
 export interface Preview3dThumbnailConstructProps extends cdk.StackProps {
     config: Config.Config;
@@ -466,11 +468,7 @@ export class Preview3dThumbnailConstruct extends NestedStack {
             {
                 definitionBody: sfn.DefinitionBody.fromChainable(sfnPipelineDefinition),
                 timeout: PREVIEW_3D_THUMBNAIL_STATE_MACHINE_TIMEOUT,
-                logs: {
-                    destination: stateMachineLogGroup,
-                    includeExecutionData: true,
-                    level: sfn.LogLevel.ALL,
-                },
+                logs: stateMachineLogs(stateMachineLogGroup),
                 tracingEnabled: true,
             }
         );
@@ -721,7 +719,7 @@ export class Preview3dThumbnailConstruct extends NestedStack {
             true
         );
 
-        NagSuppressions.addResourceSuppressionsByPath(
+        addRoleDefaultPolicySuppressionsByPath(
             Stack.of(this),
             `/${this.toString()}/Preview3dThumbnailProcessing-StateMachine/Role/DefaultPolicy/Resource`,
             [
@@ -794,7 +792,7 @@ export class Preview3dThumbnailConstruct extends NestedStack {
             true
         );
 
-        NagSuppressions.addResourceSuppressionsByPath(
+        addRoleDefaultPolicySuppressionsByPath(
             Stack.of(this),
             `/${this.toString()}/vamsExecutePreview3dThumbnailPipeline/ServiceRole/DefaultPolicy/Resource`,
             [

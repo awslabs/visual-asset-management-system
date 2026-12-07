@@ -1,6 +1,7 @@
 """Role management commands for VamsCLI."""
 
 import json
+import re
 import click
 from typing import Dict, Any, Optional
 
@@ -1728,13 +1729,32 @@ def template():
 constraint.add_command(template)
 
 
+_TEMPLATE_VARIABLE_KEY = re.compile(r'^\w+$')
+
+
+def _parse_template_variables(variables) -> Dict[str, str]:
+    """Parse repeated KEY=VALUE options; the key is a word (letters, digits, underscore)."""
+    parsed: Dict[str, str] = {}
+    for pair in variables or ():
+        key, separator, value = pair.partition('=')
+        if not separator or not _TEMPLATE_VARIABLE_KEY.match(key):
+            raise click.UsageError(f"Invalid --var '{pair}': expected KEY=VALUE where KEY is letters, digits or underscore")
+        parsed[key] = value
+    return parsed
+
+
 @template.command('import')
 @click.option('--json-input', '-j', required=True,
               help='Template JSON data as a string or path to a JSON file')
+@click.option('--var', 'variables', multiple=True, metavar='KEY=VALUE',
+              help='Template variable, repeatable (for example --var DATABASE_ID=my-db). '
+                   'Overrides the same key in the template file')
+@click.option('--role-name', help='Role name for the template (sets the ROLE_NAME variable)')
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
 @requires_setup_and_auth
-def template_import(ctx: click.Context, json_input: str, json_output: bool):
+def template_import(ctx: click.Context, json_input: str, variables: tuple, role_name: Optional[str],
+                    json_output: bool):
     """
     Import constraints from a permission template.
 
@@ -1752,6 +1772,9 @@ def template_import(ctx: click.Context, json_input: str, json_output: bool):
         # Import from inline JSON
         vamscli role constraint template import -j '{"variableValues": {"ROLE_NAME": "my-admin", "DATABASE_ID": "db1"}, "constraints": [...]}'
 
+        # Fill the variables from the command line, no edited copy of the file needed
+        vamscli role constraint template import -j ./database-admin.json --role-name my-admin --var DATABASE_ID=db1
+
         # Import with JSON output
         vamscli role constraint template import -j ./database-admin.json --json-output
     """
@@ -1763,6 +1786,14 @@ def template_import(ctx: click.Context, json_input: str, json_output: bool):
     try:
         # Parse JSON input (handles both JSON strings and file paths)
         template_data = parse_json_input(json_input)
+
+        # --var and --role-name win over the file's variableValues (same names as
+        # tools/permissionsSetup/apply_template.py). A malformed pair is a usage error.
+        overrides = _parse_template_variables(variables)
+        if role_name:
+            overrides['ROLE_NAME'] = role_name
+        if overrides and isinstance(template_data, dict) and template_data:
+            template_data['variableValues'] = {**(template_data.get('variableValues') or {}), **overrides}
 
         if not template_data:
             output_error(

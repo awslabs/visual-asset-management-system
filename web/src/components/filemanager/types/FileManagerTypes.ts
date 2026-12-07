@@ -18,6 +18,7 @@ export interface FileKey {
     changeUserId?: string;
     changeWorkflowId?: string;
     changeWorkflowExecutionId?: string;
+    relocatedBy?: string;
 }
 
 export interface FileTree {
@@ -41,6 +42,7 @@ export interface FileTree {
     changeUserId?: string;
     changeWorkflowId?: string;
     changeWorkflowExecutionId?: string;
+    relocatedBy?: string;
 }
 
 export type LoadingPhase =

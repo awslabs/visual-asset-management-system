@@ -284,15 +284,16 @@ DELETE is granted at Tier 2 because archive operations require it. Permanent del
 
 ### Database read-only
 
-View-only access scoped to a single database. Can browse assets, view files, and read metadata but cannot modify anything.
+View-only access scoped to a single database. Can browse assets, view files, and read metadata but cannot modify anything, except that its users can unsubscribe themselves from asset notifications.
 
-**Key constraints (16 constraints):**
+**Key constraints (18 constraints):**
 
 -   `web` -- Allow GET on viewing pages only (no `/upload`, no `/metadataschema`)
 -   `api` -- Allow GET on all read routes; allow POST only on `/auth/routes`, `/auth/loginProfile`, `/search`, `/check-subscription`; allow GET only on `/auth/user/api-keys` (the user can view their own API keys but cannot create, extend, or delete them)
 -   `api` (download) -- Allow POST where `route__path` equals the pattern `/database/[^/]+/assets/[^/]+/download`: the file download request the file viewers and the download action make, a read whose body names the file and version. The pattern matches that one route, whatever its path parameters are, so no write route under `/database` matches the grant; a suffix match such as `ends_with /download` would also reach `revertAssetVersion` and `revertFileVersion` with a version ID of `download`
 -   `api` (export) -- Allow POST where `route__path` equals the pattern `/database/[^/]+/assets/[^/]+/export`: the asset export request (`vamscli assets export`), a read whose body carries the export options. It lists the asset tree, its metadata and its files, and signs download links under the controls the file download applies (a distributable asset, a file type outside the executable blocklist, an audit record per link). The pattern keeps it off every write route, as for the download
 -   `api` (zip downloads) -- Allow GET, POST and DELETE on paths that start with `/database/` and contain `/download/zip`, and GET on `/download/zip`: Download as Zip jobs, which are a download. Each user creates, gets, cancels and deletes only their own jobs; the criterion also reaches `/download/zip-all-users`, every user's jobs for an asset, and the URL route signs another user's archive only when the role also reaches the file download route. Every zip download call also requires asset GET permission
+-   `api` (unsubscribe) -- Allow DELETE where `route__path` equals `/unsubscribe`, so users unsubscribe themselves from notifications on assets they can read. The role holds no `POST /subscriptions`, so its users cannot subscribe
 -   `api` (deny) -- Deny GET on paths ending in `/logs`, withholding the detailed execution-logs route that the broad `/workflows` GET allow would otherwise reach
 -   `database` -- Allow GET where `databaseId equals {DATABASE_ID}`
 -   `asset` -- Allow GET where `databaseId equals {DATABASE_ID}`
@@ -301,14 +302,15 @@ View-only access scoped to a single database. Can browse assets, view files, and
 -   `api` -- Allow POST where `route__path ends_with /execute` and `route__path starts_with /workflows/GLOBAL/` (the workflow execute route only)
 -   `workflow`, `pipeline` -- Allow GET where `databaseId equals GLOBAL`, so the role may run `GLOBAL` workflows and save pipeline rules in `GLOBAL` schemas. A `GLOBAL` schema may name only `GLOBAL` workflows; a `GLOBAL` workflow that uses a database's pipeline needs `GET` on that pipeline from another role
 
-Key differences from the admin and user roles: web routes are a narrower set of pages, and the UI respects the lack of write permissions. API routes only allow `GET` method, plus `POST` on non-mutating operations. Data constraints have only `GET` permission on all object types. They name only `{DATABASE_ID}`, so archived assets and the archived database record are not matched.
+Key differences from the admin and user roles: web routes are a narrower set of pages, and the UI respects the lack of write permissions. API routes only allow `GET` method, plus `POST` on non-mutating operations and `DELETE` on `/unsubscribe`. Data constraints have only `GET` permission on all object types. They name only `{DATABASE_ID}`, so archived assets and the archived database record are not matched.
 
 :::note[A role keeps the grants it was imported with]
-Importing a template creates constraints; it does not modify the constraints of an existing role, and each import creates new constraint identifiers, so re-importing the template adds a second constraint alongside the first. A read-only role whose `<role>-user-api-keys` constraint allows `POST`, `PUT` or `DELETE` on `/auth/user/api-keys` lets its users create, extend and delete their own API keys; to make it view-only, edit that constraint to `GET` only (`vamscli role constraint update`) or delete it (`vamscli role constraint delete`). A role without the `<role>-api-routes-download` constraint cannot request a file download, so most file viewers report that the file failed to download; add that one constraint to the role. Likewise, a role without the `<role>-api-routes-export` constraint receives `403` from `vamscli assets export`; add that constraint the same way. The API takes the permission as `groupId`, `permission` and `permissionType`, not the template's `action` and `type`, so pass the constraint in the API's format, with `<role>` replaced by the role name:
+Importing a template creates constraints; it does not modify the constraints of an existing role, and each import creates new constraint identifiers, so re-importing the template adds a second constraint alongside the first. A read-only role whose `<role>-user-api-keys` constraint allows `POST`, `PUT` or `DELETE` on `/auth/user/api-keys` lets its users create, extend and delete their own API keys; to make it view-only, edit that constraint to `GET` only (`vamscli role constraint update`) or delete it (`vamscli role constraint delete`). A role without the `<role>-api-routes-download` constraint cannot request a file download, so most file viewers report that the file failed to download; add that one constraint to the role. Likewise, a role without the `<role>-api-routes-export` constraint receives `403` from `vamscli assets export`, and a role without the `<role>-api-routes-unsubscribe` constraint cannot unsubscribe its users from asset notifications; add each constraint the same way. The API takes the permission as `groupId`, `permission` and `permissionType`, not the template's `action` and `type`, so pass the constraint in the API's format, with `<role>` replaced by the role name:
 
 ```bash
 vamscli role constraint create -c <role>-api-routes-download --json-input '{"name":"<role>-api-routes-download","description":"Allow requesting a file download","objectType":"api","criteriaAnd":[{"field":"route__path","operator":"equals","value":"/database/[^/]+/assets/[^/]+/download"}],"criteriaOr":[],"groupPermissions":[{"groupId":"<role>","permission":"POST","permissionType":"allow"}]}'
 vamscli role constraint create -c <role>-api-routes-export --json-input '{"name":"<role>-api-routes-export","description":"Allow requesting an asset export","objectType":"api","criteriaAnd":[{"field":"route__path","operator":"equals","value":"/database/[^/]+/assets/[^/]+/export"}],"criteriaOr":[],"groupPermissions":[{"groupId":"<role>","permission":"POST","permissionType":"allow"}]}'
+vamscli role constraint create -c <role>-api-routes-unsubscribe --json-input '{"name":"<role>-api-routes-unsubscribe","description":"Allow users to unsubscribe themselves from asset notifications","objectType":"api","criteriaAnd":[{"field":"route__path","operator":"equals","value":"/unsubscribe"}],"criteriaOr":[],"groupPermissions":[{"groupId":"<role>","permission":"DELETE","permissionType":"allow"}]}'
 ```
 
 Each grant takes effect within about a minute, when the role's cached policy expires. The same applies to the Global read-only template below.
@@ -316,13 +318,13 @@ Each grant takes effect within about a minute, when the role's cached policy exp
 
 ### Global read-only
 
-View-only access across all databases (16 constraints). Same as database read-only, except the entity constraints match every database with `databaseId contains .*` instead of scoping to one `databaseId`. That criterion matches both forms of an archived record's id, so this role also views archived assets and archived database records.
+View-only access across all databases, plus unsubscribing yourself from asset notifications (18 constraints). Same as database read-only, except the entity constraints match every database with `databaseId contains .*` instead of scoping to one `databaseId`. That criterion matches both forms of an archived record's id, so this role also views archived assets and archived database records.
 
 ### Database tag admin
 
 Tag and tag type management scoped to a single database, combined with unconstrained read access so the role sees every tag and tag type in the deployment.
 
-**Key constraints (6 constraints):**
+**Key constraints (7 constraints):**
 
 -   `web` -- Allow GET on paths starting with `/auth/tags`, the web route for the Tags Management page
 -   `api` -- Allow GET, PUT, POST, and DELETE on paths starting with `/secure-config`, `/auth/routes`, `/auth/loginProfile`, `/tags`, or `/tag-types` (one `criteriaOr` constraint)
@@ -337,7 +339,7 @@ The split between the two constraint pairs is what makes the pattern work. Read 
 
 Compliance management for one database: the database's schemas, read access to `GLOBAL` schemas (bindable, not editable), schema binding on the database and its assets, evaluation and sweeps, quarantine release and exceptions, and approval of the database's cascades.
 
-**Key constraints (15 constraints):**
+**Key constraints (16 constraints):**
 
 -   `web` -- Allow GET on paths starting with `/compliance` or `/databases` (the compliance pages and the database compliance overview)
 -   `api` -- Allow GET, PUT, POST, and DELETE on paths starting with `/compliance`, `/secure-config`, `/auth/routes`, or `/auth/loginProfile` (one `criteriaOr` constraint)
@@ -358,7 +360,7 @@ Binding a schema is authorized on the database's `complianceBinding` object (`PU
 
 Read-only compliance access: the database's and `GLOBAL` schemas, and the evaluation history, compliance state, quarantine list, cascades and audit trail of one database. The Database User template carries the same compliance constraints for its database.
 
-**Key constraints (10 constraints):**
+**Key constraints (11 constraints):**
 
 -   `web` -- Allow GET on paths starting with `/compliance` or `/databases`
 -   `api` -- Allow GET on paths starting with `/compliance`, `/secure-config`, `/auth/routes`, or `/auth/loginProfile`
@@ -377,7 +379,7 @@ The role reads each asset's evaluation history from **History** on the database 
 
 Management of `GLOBAL` compliance schemas and read access to every database's compliance, for a central compliance team (`compliance-global-admin.json`, `ROLE_NAME` only).
 
-**Key constraints (13 constraints):**
+**Key constraints (14 constraints):**
 
 -   `web` -- Allow GET on paths starting with `/compliance` or `/databases`
 -   `api` -- Allow GET on paths starting with `/compliance`, `/secure-config`, `/auth/routes`, or `/auth/loginProfile`, and POST on `/auth/routes` and `/auth/loginProfile`
@@ -487,6 +489,7 @@ Even though the admin role has full CRUD on assets, this deny constraint matches
 -   You can stack multiple deny constraints for different tag values (for example, one for "locked" and another for "approved").
 -   Deny constraints can be applied to any role.
 -   The deny applies to the data entity operation (Tier 2). The user can still call the API endpoint (Tier 1), but the operation is denied when Casbin evaluates the asset entity.
+-   Subscribing and unsubscribing yourself check `GET` on the asset, so users of a role with a deny-by-tag constraint can subscribe and unsubscribe themselves on tagged assets they can read.
 
 **Example: Deny archived asset deletion**
 
@@ -517,6 +520,20 @@ A constraint that pairs a pattern-matching operator (`equals`, `contains`, `does
 Deny-by-tag is useful for restricting access to sensitive assets across roles. Because deny always overrides allow, you can add this constraint to any role to block tagged assets regardless of other permissions.
 :::
 
+### Notification subscriptions
+
+Every subscription route acts only for the caller, administrators included, and no role or constraint lets a caller subscribe, list, check, or remove another user. A role grants self-service through the routes and an `asset` constraint:
+
+| Action                      | Tier 1 route                      | Tier 2                    | Shipped roles that hold it                                                                    |
+| --------------------------- | --------------------------------- | ------------------------- | --------------------------------------------------------------------------------------------- |
+| Subscribe yourself          | `POST /subscriptions`             | `GET` on the asset        | `admin`, Database Admin, Database User                                                        |
+| Unsubscribe yourself        | `DELETE /unsubscribe`             | `GET` on the asset        | `admin`, `basicReadOnly`, Database Admin, Database User, Database Read-Only, Global Read-Only |
+| Check your own status       | `POST /check-subscription`        | `GET` on the asset        | `admin`, `basicReadOnly`, Database Admin, Database User, Database Read-Only, Global Read-Only |
+| List your own entries       | `GET /subscriptions`              | `GET` on each row's asset | `admin`, `basicReadOnly`, Database Admin, Database User, Database Read-Only, Global Read-Only |
+| Edit or delete a whole list | `PUT` and `DELETE /subscriptions` | --                        | None: `403` for every caller                                                                  |
+
+The read-only roles hold `DELETE /unsubscribe` but no `POST /subscriptions`, so their users can unsubscribe themselves but cannot subscribe. Because every action checks `GET` rather than a write on the asset, a deny-by-tag constraint on writes leaves subscribing and unsubscribing on tagged assets the user can read in place.
+
 ---
 
 ## Permission templates
@@ -527,18 +544,20 @@ VAMS includes pre-built permission templates that you can import to quickly set 
 
 | Template                  | File                           | Variables                     | Description                                                                                                                                                                                                                           |
 | ------------------------- | ------------------------------ | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Database Admin            | `database-admin.json`          | `DATABASE_ID`, `ROLE_NAME`    | Full management of a specific database, including its compliance (20 constraints)                                                                                                                                                     |
-| Database User             | `database-user.json`           | `DATABASE_ID`, `ROLE_NAME`    | Standard user access with archive-only delete, read-only compliance (24 constraints)                                                                                                                                                  |
-| Database Read-Only        | `database-readonly.json`       | `DATABASE_ID`, `ROLE_NAME`    | View-only access to a specific database (16 constraints)                                                                                                                                                                              |
-| Database Tag Admin        | `database-tag-admin.json`      | `DATABASE_ID`, `ROLE_NAME`    | Database-scoped tag and tag type management with global read (6 constraints)                                                                                                                                                          |
-| Global Read-Only          | `global-readonly.json`         | `ROLE_NAME`                   | Read-only access across all databases (16 constraints)                                                                                                                                                                                |
+| Database Admin            | `database-admin.json`          | `DATABASE_ID`, `ROLE_NAME`    | Full management of a specific database, including its compliance (21 constraints)                                                                                                                                                     |
+| Database User             | `database-user.json`           | `DATABASE_ID`, `ROLE_NAME`    | Standard user access with archive-only delete, read-only compliance (25 constraints)                                                                                                                                                  |
+| Database Read-Only        | `database-readonly.json`       | `DATABASE_ID`, `ROLE_NAME`    | View-only access to a specific database, plus unsubscribing yourself from asset notifications (18 constraints)                                                                                                                        |
+| Database Tag Admin        | `database-tag-admin.json`      | `DATABASE_ID`, `ROLE_NAME`    | Database-scoped tag and tag type management with global read (7 constraints)                                                                                                                                                          |
+| Global Read-Only          | `global-readonly.json`         | `ROLE_NAME`                   | Read-only access across all databases, plus unsubscribing yourself from asset notifications (18 constraints)                                                                                                                          |
 | Deny Tagged Asset Editing | `deny-tagged-assets.json`      | `ROLE_NAME`, `TAG_VALUE`      | Overlay: deny editing of assets with a specific tag (1 constraint)                                                                                                                                                                    |
-| Compliance Admin          | `compliance-admin.json`        | `DATABASE_ID`, `ROLE_NAME`    | Compliance schema management, schema binding, evaluation, quarantine actions and cascade approval for one database; runs the database's and `GLOBAL` workflows so it can save pipeline rules (15 constraints)                         |
-| Compliance Readonly       | `compliance-readonly.json`     | `DATABASE_ID`, `ROLE_NAME`    | Read-only compliance access for one database (10 constraints)                                                                                                                                                                         |
-| Compliance Global Admin   | `compliance-global-admin.json` | `ROLE_NAME`                   | `GLOBAL` schema management and read-only compliance across every database; runs `GLOBAL` workflows so it can save pipeline rules (13 constraints)                                                                                     |
-| Audit Reader              | `audit-reader.json`            | `ROLE_NAME`, `ALLOWED_GROUPS` | Search and read the audit log groups matching `ALLOWED_GROUPS` (default `.*`, every group): the Audit Log Search page, the audit routes, the sign-in probes and one `auditLog` constraint (5 constraints). Use an `mfaRequired` role. |
+| Compliance Admin          | `compliance-admin.json`        | `DATABASE_ID`, `ROLE_NAME`    | Compliance schema management, schema binding, evaluation, quarantine actions and cascade approval for one database; runs the database's and `GLOBAL` workflows so it can save pipeline rules (16 constraints)                         |
+| Compliance Readonly       | `compliance-readonly.json`     | `DATABASE_ID`, `ROLE_NAME`    | Read-only compliance access for one database (11 constraints)                                                                                                                                                                         |
+| Compliance Global Admin   | `compliance-global-admin.json` | `ROLE_NAME`                   | `GLOBAL` schema management and read-only compliance across every database; runs `GLOBAL` workflows so it can save pipeline rules (14 constraints)                                                                                     |
+| Audit Reader              | `audit-reader.json`            | `ROLE_NAME`, `ALLOWED_GROUPS` | Search and read the audit log groups matching `ALLOWED_GROUPS` (default `.*`, every group): the Audit Log Search page, the audit routes, the sign-in probes and one `auditLog` constraint (6 constraints). Use an `mfaRequired` role. |
 
 Templates are located in the `documentation/permissionsTemplates/` directory.
+
+Every role template, the add-on ones included, carries one `bucket` constraint that allows `GET` on every asset bucket registration (`bucketId` `contains` `.*`), so a role built from it keeps its bucket listing and can put a database on any bucket where it holds the routes. Narrow it, for example to `bucketName` `starts_with` `team-a-`, to limit a team to its own buckets. The Deny Tagged Asset Editing overlay carries none: it is applied on top of an existing role, which keeps that role's own `bucket` constraint. A role built from an older template has no `bucket` constraint: the migration's `bucketReadConstraints` step adds this one to every role allowed `GET /buckets`, `POST /database` or `PUT /database/{databaseId}` that has none; without it, re-import the template.
 
 The Database Admin, Database User, Database Read-Only, and Global Read-Only templates grant `GET` on `/addon/physna/viewer`, the route the Physna viewer plugin calls, with a `starts_with` criterion in their GET API route constraint (the all-methods API route constraint in Database Admin). On a deployment without the Physna add-on the criterion matches no route. The viewer token that route returns is tenant-scoped (see [Physna Viewer](./physna-integration.md#physna-viewer)); to withhold the viewer from a template-built role, remove the `/addon/physna/viewer` criterion from its imported constraint.
 
@@ -673,7 +692,7 @@ Key differences between the template format and the constraint creation API form
 -   Variable placeholders (`{{VARIABLE}}`) are replaced with values from `variableValues`.
 
 :::note[Templates create constraints only]
-The template import API creates constraints but does not create roles or assign users to roles. You must create the role and assign users separately using the `/roles` and `/user-roles` API endpoints.
+The template import API creates constraints but does not create roles or assign users to roles. Create the role first, then import the template: an import whose `ROLE_NAME` does not exist is refused with a `400` that names the role, and no constraint is written. Assign users separately using the `/user-roles` API endpoint.
 :::
 
 ---

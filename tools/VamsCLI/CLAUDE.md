@@ -11,7 +11,7 @@ VamsCLI is a Python command-line interface built with the **Click** framework fo
 
 -   **Entry point**: `vamscli/main.py`
 -   **Version**: Defined in `vamscli/version.py` (`__version__` and `CLI_VERSION`)
--   **Minimum API version**: `2.2` (constant `MINIMUM_API_VERSION` in `constants.py`)
+-   **Minimum API version**: `2.7` (constant `MINIMUM_API_VERSION` in `constants.py`). `requires_setup_and_auth` refuses a command when the `api_version` stored in the profile config (written by `setup` and refreshed by `auth login` through `ProfileManager.record_api_version`) is older than it, raising `VersionMismatchError` with `api_version_too_old_message()`, whose advice names the profile; no request is sent, and a profile with no or an unreadable stored version is not blocked. Raise it whenever a route the CLI calls is removed or moved without an alias. `setup` and `auth login` are not gated: they use `check_version()` (a warning and a prompt that is skipped for `--json-output`, `--skip-version-check` and stdin credentials), and `check_api_availability()` reports `compatible` without refusing.
 
 ---
 
@@ -93,7 +93,7 @@ tools/VamsCLI/
       retry_config.py        # Retry settings with env var overrides
       features.py            # Feature switch utilities
       upload_manager.py      # Multi-part upload orchestration
-      download_manager.py    # Parallel download orchestration (atomic writes, size verify, mtime preservation; confined_local_path keeps each file under the download directory)
+      download_manager.py    # Parallel download orchestration (atomic writes, size verify, mtime preservation; confined_local_path keeps each file under the download directory; saves the stored bytes, never decoding a Content-Encoding: tests/test_download_content_encoding.py; check_no_file_folder_collision refuses a download holding a file and a folder of one name before anything is written, in assets download, assets export --download-files (default layout) and sync file pull (dry runs included), with a per-command hint, one command per line (hint_lines), every value in it passed through shell_quote, which prints a value holding a control character in $'...' form; a hint names no asset whose id holds a raw C0 control character or DEL (cli_cannot_name_asset, api_client.has_control_character), and prints a local path that starts with - as ./ (path_argument): tests/test_download_file_folder_collision.py, tests/test_export_sync_file_folder_collision.py, tests/test_file_folder_hint_control_characters.py)
       file_processor.py      # File validation and processing
       sync_engine.py         # Sync plan computation (local/remote diff)
       vamsignore.py          # .vamsignore gitignore-style pattern matching
@@ -111,7 +111,7 @@ tools/VamsCLI/
                              #   regenerate with the command in its header (infra/test/addon/edh/edhAmiRecipeLocks.test.ts)
 ```
 
-### Command Groups (27 core + add-on groups)
+### Command Groups (`setup` plus 26 core groups, and add-on groups)
 
 The core groups are registered in `main.py` via `cli.add_command()`:
 
@@ -134,11 +134,13 @@ Pipeline / workflow / execution cover the overhauled pipeline/workflow/execution
 -   `workflow create|get|list|update|delete|unarchive`, `workflow trigger list|get|set|delete`, `workflow execute` (asset-less multi-file), `workflow list-executions` (per-asset history)
 -   `execution list` (global, permission-filtered, filterable; each row carries `outputTypes`, the File/Metadata/Result subset the run produced), `execution details` (a nested group via `DetailsGroup`: `execution details <id>` is the whole detail view unchanged, and `execution details metadata|files|results <id>` page one part of it past the bound the whole view applies — `metadata` renamed from the shipped flat `details-metadata`, a BREAKING change; `files` pages the input/output file collections; `results` pages the concatenated result text (`--auto-paginate`, the default with `--output/-o FILE`, concatenates every page; `--starting-token` resumes)), `execution logs`, `execution abort` (single or `--group-id`; `--json-output` carries every top-level sibling of the handler's `message` — `warnings`, `notAbortable` — through `_payload_with_warnings`, so a field added upstream reaches scripts, the MCP server and the connectors without a CLI change), `execution rerun`, `execution permanent-delete`
 
+Execution input file keys: `inputAssetFileKey` is the file's full bucket key and does not always start with `/{assetId}`. Text output shows the path in the asset through `utils/asset_paths.py` (`AssetPathResolver`, one `get_asset` per asset per command, mirrors backend `relative_path_in`), falling back to `(stored key: ...)`. `--json-output` stays the raw API response, with no lookup.
+
 Comment and subscription cover the comments and subscriptions APIs:
 
 -   `comment list|get|add|update|delete` -- every command takes `-d/--database-id` and `-a/--asset-id` (two databases may hold assets with the same asset ID). `list` takes `-v/--asset-version-id` as a query filter; `add` sends the version in the body and reports the `commentId` the API generates; `get`, `update` and `delete` address a comment by its own `-c/--comment-id`
 -   `subscription create|update|delete|unsubscribe|check` -- each takes a required `-d/--database-id`, sent as `databaseId` in the body
--   `subscription list|create|update|delete|unsubscribe|check` -- `delete` removes the whole subscription (and, for an asset, its notification topic); `unsubscribe` removes one subscriber and is a different route
+-   `subscription list|create|update|delete|unsubscribe|check` -- every command acts only for the signed-in user: `create` and `unsubscribe` take only the caller's own user ID (`unsubscribe` removes only that entry, through its own route), `list` and `check` show only the caller, and the API refuses `update` and `delete` with 403 for every caller
 
 Zip-download covers the Download as Zip (prepared downloads) API:
 
@@ -288,7 +290,7 @@ api_client = APIClient(config['api_gateway_url'], profile_manager)
     -   `409` --> `AlreadyExistsError` variants
     -   `403` --> `RequestBlockedError`, `PermissionDeniedError`, `TokenExpiredError` or `APIError`, raised by `_make_request` itself
     -   `429` --> `RateLimitExceededError` / `RetryExhaustedError`
--   A method that maps its own status codes (catches `requests.exceptions.HTTPError` and raises its own error for a `400`, `404` or `503`) passes `raise_http_errors=True` to `post()` / `get()`. Without it the request wrapper turns every non-2xx into its generic error first, and the method's own branches never run. Its tests replace only `session.request`, so the call goes through the wrapper; a test that mocks `post()` cannot catch the gap (`search_nlp`, `search_query`, `search_simple`).
+-   A method that maps its own status codes (catches `requests.exceptions.HTTPError` and raises its own error for a `400`, `404` or `503`) passes `raise_http_errors=True` to `post()` / `get()`. Without it the request wrapper turns every non-2xx into its generic error first, and the method's own branches never run. Its tests replace only `session.request`, so the call goes through the wrapper; a test that mocks `post()` cannot catch the gap (`search_nlp`, `search_query`, `search_simple`). `tests/test_api_client_status_mapping.py` is the ratchet: it parses `api_client.py` and fails for any method with an `except requests.exceptions.HTTPError` arm that sends a request without `raise_http_errors=True`, or that keeps a `401`/`403` arm (the request wrapper raises `AuthenticationError` and `PermissionDeniedError` before any arm runs). Such a method ends its arm with `raise _generic_api_error(e, "Failed to ...: ")`, so a status it does not map reads, and is scrubbed, as it does for a method that does not opt in; never `str(e)`, which carries the request URL. Every typed error raised in such an arm goes through `_json_as_api_error(e, TypedError(...))`: the class stays typed for the commands' `except` clauses, but its `--json-output` and MCP `error_type` stays `APIError` (owner decision 45; read it with `error_type_name`, never `type(e).__name__`), and a 404 appends the server's message to the CLI's wording. A command catches the typed errors of the methods it calls (the same test audits it), and `utils/global_exceptions.py` reports any `BusinessLogicError` a command missed as "Error" with `error_type` set, not "Unexpected error".
 
 **HTTP 403 classification.** `_classify_403(response)` (module level in `api_client.py`, never raises) names the party that answered from the response alone, and `_make_request` raises before the `raise_http_errors` re-raise. A 403 from another host that a followed redirect reached (`_redirected_host`: a non-empty `response.history` and a final host other than the request's, such as the presigned Amazon S3 URL of a staged `assets export` payload) is not classified: it is `APIError` (`_REDIRECT_TARGET_REFUSED_MESSAGE`) naming that host, never the URL, after one send. Any other status from such a host is `APIError` (`_REDIRECT_TARGET_FAILED_MESSAGE`) naming the host and status, a transport failure there names the host and the failure type (`_raise_if_redirect_target_unreachable`), and the fallback text of every other transport error passes through `scrub_text`. Only the authorizer's deny can be cured by a fresh token, so only it and an unclassified (`unknown`) 403, which may be one, are refreshed and resent:
 
@@ -335,6 +337,7 @@ output_info("Hint text", json_output)          # Suppressed in JSON mode
 5. The JSON error object is `{"error", "error_type"}` plus the exception's `json_fields`, merged without replacing those two and only when it is a dict, whether it is set on the class or on the instance (any other value is left out) -- `RequestBlockedError` carries `{"blockedBy": "waf" | "waf-or-stage", "requestId"?}` on the instance, and an add-on's exceptions set theirs on the class ([Add-on Commands](#add-on-commands)); `tests/test_json_output_error_fields.py` holds `output_error` to that. A global error's document (`_global_error_data` in `utils/global_exceptions.py`) is `{"error": "<Heading>: <message>", "error_type", ...json_fields, "additional_info"?}`, also on stdout; in text mode its `✗ <Heading>: <message>` line goes to stderr and its `additional_info` lines to stdout. Both exit 1
 6. A command that runs another command (`industry spatial glbassetcombine` runs `assets export`, `assets create` and `file upload`; `industry engineering bom bomassemble` runs `glbassetcombine`, `assets create` and `file upload`) calls it through `invoke_nested_command(ctx, json_output, command, **params)`, never by swapping `sys.stdout` by hand. It runs the command with `json_output=True` and its stdout captured, restores stdout on every path, and passes a nested `output_error()` failure on as one error document (JSON mode) or a `✗` line on stderr (CLI mode) with the nested exit code. Its keyword-only `error_fields` adds fields to that document: once `--asset-create-name` has created the asset, both commands add `createdAssetId` to any later error, so a caller does not retry and create a second asset. A nested `file upload` returns its result with `overall_success: false` instead of exiting 1 (`invoked_from_another_command`), so both commands pass each upload's result to `raise_if_upload_failed()` (`commands/industry/spatial/glb.py`), which raises `FileUploadError` naming the files that were not stored (#1349, #1359)
 7. **A command that ends non-zero without raising exits with `sys.exit(n)`, never `ctx.exit(n)`.** `main()` runs the CLI with `standalone_mode=False`, under which Click turns `ctx.exit(n)` into a return value that the entry point drops, so the installed CLI exits 0 while `CliRunner` (standalone) sees `n`. `compliance bind|unbind --wait` exited 0 on a timeout, failure or stop this way (D167, #335). Test such an exit through `main()`, as `TestTheWaitsExitStatusThroughTheEntryPoint` in `tests/test_compliance_commands.py` does.
+8. **State fields the API returns are shown in the text formatter and passed through unchanged in JSON.** `bucketStatus` (asset and database) and `status` (bucket) print as a `Bucket Status` / `Status` line only when the registration is not `active`; `--json-output` prints the response as received. `database list-buckets --show-disconnected` sends the `showDisconnected` query parameter (`BUCKET_QUERY_SHOW_DISCONNECTED`). `assetLocation` has two meanings: in asset JSON `assetLocation.Key` is a key from the bucket root; in `sync file` results and `--asset-location` options it is a folder inside the asset, which `sync` results also carry as `assetPath`. `tests/test_cli_gaps_2371.py` fails when a click `--option` or a command is named on no docs-site page that names its command path, so a new option needs its row in `documentation/docusaurus-site/docs/`.
 
 ### 5. Decorator Usage
 
@@ -468,7 +471,7 @@ Login flow:
 
 1. `CognitoAuthenticator.authenticate()` (handles MFA, new password challenges)
 2. Save auth profile via `ProfileManager`
-3. Call `/auth/loginProfile/{userId}` to get user profile
+3. `APIClient.call_login_profile`: `GET /auth/loginProfile/{userId}` validates the sign-in; when the stored profile has no email, the web application's `POST` follows with no body (the Cognito ID token, else the GET's credential; never for a `vams_` API key), so the API records the email from the token's claims. The CLI never sends an email of its own
 4. Call `/secure-config` for feature switches
 5. Store feature switches in profile config
 
@@ -907,6 +910,8 @@ Follow this checklist:
 
     To validate the command surface, walk `cli.commands[group].commands[cmd].params` for every group/subcommand/flag the connectors pass, then spot-check a live `--json-output` response for the keys each connector parses.
 
+11. **Update every document the change touches, in the same change.** Step 7 covers the CLI pages; a CLI change also reaches the MCP pages, the API reference, the user guides, the steering of both families and the changelog files. Check each: `documentation/docusaurus-site/docs/cli/` (`command-reference.md`, the command's page under `commands/`, the troubleshooting page), `documentation/docusaurus-site/docs/mcp/` (and the add-on MCP page) when a tool is added, renamed or removed, so that every registered MCP tool is named on the docs site and not only in `tools/VamsMCP/README.md`, the API reference under `documentation/docusaurus-site/docs/api/` and `documentation/VAMS_API.yaml`, the user-guide pages that describe the operation, `tools/VamsCLI/CLAUDE.md` and `.kiro/steering/CLI_DEVELOPMENT_WORKFLOW.md`, and `CHANGELOG.md` with `documentation/docusaurus-site/docs/additional/revisions.md`. Do not type command, group or tool counts into prose unless a repo script derives them. Root `CLAUDE.md` Pattern 7 rule 8 is the canonical statement.
+
 ### Adding Commands in a Fork
 
 An add-on is optional, upstream-maintained code enabled by configuration: it either integrates VAMS with an external solution deployed and run separately (Garnet Framework, Physna), supplying the VAMS-side components, or is a stand-alone non-core component that VAMS deploys in full when enabled (the licensed VNTANA and VEERUM viewers). Custom is fork code, which upstream ships empty. Upstream functionality goes in the add-on lane when it integrates an external solution, depends on an AWS service outside the tier-1 set, or implements a use-case lens for an industry; viewers and pipelines keep their own lanes, and a fork uses the custom lane. The tier-1 services, the exemptions and the toggle rule: root `CLAUDE.md` "Core, add-on and custom". Definition and current add-ons: `documentation/docusaurus-site/docs/developer/addons-overview.md`.
@@ -1225,6 +1230,8 @@ constant is a gate no command can name, and an extra one names a gate no deploym
 | `FEATURE_MIRIS_ADDON` (`addon_constants.py`)      | `"MIRIS_ADDON"`                   | Miris streaming add-on   |
 | `FEATURE_MIRIS_UPLOAD` (`addon_constants.py`)     | `"MIRIS_UPLOAD"`                  | Miris upload pipeline    |
 | `FEATURE_VECTORSEARCH`                            | `"VECTORSEARCH"`                  | `search nlp` available   |
+
+`VECTOR_SEARCH_DISABLED_MESSAGE` is the sentence `search nlp` raises when the deployment's feature list lacks `VECTORSEARCH` (the route is not deployed). The MCP `search_nlp` tool answers the same sentence, so keep the two in step through the constant.
 
 ---
 

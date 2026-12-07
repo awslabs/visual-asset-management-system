@@ -344,7 +344,7 @@ describe("ssm_resource_lookup.py mirrors resourceParamKeys.ts", () => {
 describe("the v2.6 to v2.7 migration's terminal statuses mirror the backend's", () => {
     const BACKEND_WORKFLOWS = path.join(__dirname, "..", "../../backend/backend/common/workflows");
 
-    /** The quoted strings of a Python tuple assignment, with `er.NAME` resolved from executionRecords.py. */
+    /** The quoted strings of a Python tuple assignment, with `er.NAME` or a bare NAME resolved from executionRecords.py. */
     function tupleValues(source: string, name: string): string[] {
         const body = new RegExp(`^${name}\\s*=\\s*\\(([^)]*)\\)`, "m").exec(source)?.[1] ?? "";
         const records = fs.readFileSync(
@@ -358,7 +358,7 @@ describe("the v2.6 to v2.7 migration's terminal statuses mirror the backend's", 
             .map((item) => {
                 const quoted = /^["']([^"']+)["']$/.exec(item);
                 if (quoted) return quoted[1];
-                const constant = /^er\.([A-Z0-9_]+)$/.exec(item)?.[1];
+                const constant = /^(?:er\.)?([A-Z0-9_]+)$/.exec(item)?.[1];
                 const value = constant
                     ? new RegExp(`^${constant}\\s*=\\s*["']([^"']+)["']`, "m").exec(records)?.[1]
                     : undefined;
@@ -368,8 +368,8 @@ describe("the v2.6 to v2.7 migration's terminal statuses mirror the backend's", 
 
     it("lists every status the backend treats as finished, SKIPPED included", () => {
         const backend = tupleValues(
-            fs.readFileSync(path.join(BACKEND_WORKFLOWS, "executionOutputs.py"), "utf8"),
-            "TERMINAL_STATUSES"
+            fs.readFileSync(path.join(BACKEND_WORKFLOWS, "executionRecords.py"), "utf8"),
+            "TERMINAL_EXECUTION_STATUSES"
         );
         const release = MIGRATIONS.find((m) => m.dir === "v2.6_to_v2.7");
         if (!release) throw new Error("the v2.6_to_v2.7 migration is not listed");
@@ -460,9 +460,11 @@ describe("the v2.6 to v2.7 vectorBackfill grant names the function the script re
             [].concat(s.Action).includes("lambda:InvokeFunction" as never)
         );
         expect(invoke).toHaveLength(1);
-        expect(invoke[0].Resource).toBe(
-            "arn:*:lambda:*:*:function:<VECTOR_REINDEXER_FUNCTION_NAME>"
-        );
+        // The vector reindexer (vectorBackfill) and the OpenSearch reindexer (searchValueCopies), by name
+        expect(invoke[0].Resource).toEqual([
+            "arn:*:lambda:*:*:function:<VECTOR_REINDEXER_FUNCTION_NAME>",
+            "arn:*:lambda:*:*:function:<CR_OS_REINDEXER_FUNCTION_NAME>",
+        ]);
         expect(policyBlock).not.toContain("*vectorReindexer*");
     });
 
@@ -588,8 +590,12 @@ describe("the v2.6 to v2.7 migration leaves Download as Zip and large outputs al
     });
 
     it("walks no Amazon S3 bucket itself; the backfills hand the walk to the reindexer", () => {
-        // Only assetLocationFolderKeys reads Amazon S3: one HeadObject, the versions of one exact key at a
-        // time, one single-key listing under '{key}/', and one single-version listing under '{key}/'.
+        // Only the two location steps and fileVersionHistoryBackfill, whose runner sits between them and
+        // orphanedTriggers and whose reads are in its own module (pinned below), reach Amazon S3. assetLocationFolderKeys reads one HeadObject, the
+        // versions of one exact key at a time, the versions under the key's preview stem '{key}.previewFile.'
+        // until one is a preview of the key (#2131), one single-key listing under '{key}/', and one
+        // single-version listing under '{key}/'; assetLocationFileToFolder makes its calls from its own module
+        // (pinned below).
         const start = script.indexOf("# STEP: assetLocationFolderKeys\n");
         const end = script.indexOf("# STEP: orphanedTriggers\n");
         expect(start).toBeGreaterThan(-1);
@@ -604,14 +610,32 @@ describe("the v2.6 to v2.7 migration leaves Download as Zip and large outputs al
         expect(listings).toHaveLength(1);
         expect(listings[0]).toContain("MaxKeys=1");
         const versionListings = locationStep.match(/\.list_object_versions\([^)]*\)/g) ?? [];
-        expect(versionListings).toHaveLength(2);
+        expect(versionListings).toHaveLength(3);
+        const previews = locationStep.slice(locationStep.indexOf("def has_own_preview_versions("));
+        expect(previews.slice(0, 900)).toContain(
+            "kwargs = {'Bucket': bucket, 'Prefix': key + ASSET_LOCATION_PREVIEW_FILE_PATTERN}"
+        );
+        expect(previews.slice(0, 900)).toContain(
+            "if any(_is_preview_of(key, entry['Key']) for entry in entries):"
+        );
         // The second listing is the archived-folder probe under '{key}/', one entry only.
         expect(versionListings.filter((call) => call.includes('Prefix=f"{key}/"'))).toEqual([
             '.list_object_versions(Bucket=bucket, Prefix=f"{key}/", MaxKeys=1)',
         ]);
         const exact = locationStep.slice(locationStep.indexOf("def exact_key_versions("));
         expect(exact.slice(0, 900)).toContain("if entry['Key'] == key");
-        expect(script).not.toMatch(/auxiliary/i);
+        // The auxiliary bucket, which holds vams.preparedDownloads/, is named only where
+        // assetLocationFileToFolder resolves it for a move, and the move reaches only a file's preview/ keys.
+        const fileToFolderRun = script.slice(
+            script.indexOf("def run_asset_location_file_to_folder_step("),
+            script.indexOf("# STEP: orphanedTriggers\n")
+        );
+        expect(fileToFolderRun).toMatch(/ASSET_AUXILIARY_BUCKET/);
+        expect(script.split(fileToFolderRun).join("")).not.toMatch(/auxiliary/i);
+        const module = readMigrationFile(release, "asset_location_file_to_folder.py");
+        expect(module).not.toMatch(/preparedDownloads/);
+        const auxMove = module.slice(module.indexOf("def move_auxiliary("));
+        expect(auxMove.slice(0, 600)).toMatch(/\/preview\/"/);
     });
 
     it("moves the copy's records without overwriting, and leaves vectors and execution history", () => {
@@ -952,16 +976,34 @@ describe("the v2.6 to v2.7 commentSubscriptionKeys step and what users did befor
         expect(deleted).toContain("if asset_id not in self._deleted:");
         expect(deleted).toContain("self._permanent_deletes().get(asset_id, {})");
         expect(deleted).not.toMatch(/\.(query|scan)\b|for database_id in self\._all_databases/);
-        expect(script).not.toContain("database_storage_table_name");
+        // The step's own code, config block and IAM clause name no database table. (bucketReadConstraints,
+        // a separate step, reads the database ids; these pins are scoped so it does not hide a regression.)
+        const commentSection = script.slice(
+            script.indexOf("\n# STEP: commentSubscriptionKeys\n"),
+            script.indexOf("\n# CLI\n")
+        );
+        expect(commentSection.length).toBeGreaterThan(1000);
+        expect(commentSection).not.toContain("database_storage_table_name");
+        expect(commentSection).not.toContain("DATABASE_STORAGE_TABLE");
         const step = pyFunction("run_comment_subscription_keys_step");
         expect(step).toContain("ResourceParamKeys.ASSET_HISTORY_STORAGE_TABLE");
         expect(step).not.toContain("ResourceParamKeys.DATABASE_STORAGE_TABLE");
         expect(config).toContain('"asset_history_storage_table_name": null');
-        expect(config).not.toContain("database_storage_table_name");
+        const commentConfig = config.slice(
+            config.indexOf('"_comment_comments_step"'),
+            config.indexOf('"_comment_index_step"')
+        );
+        expect(commentConfig).toContain('"comment_subscription_resolution_file"');
+        expect(commentConfig).not.toContain("database_storage_table_name");
         expect(readme).toContain(
             "`Scan` on the asset history table (its `permanentDelete` records)"
         );
-        expect(readme).not.toContain("`Scan` on the database table");
+        const commentIam = readme.slice(
+            readme.indexOf("commentSubscriptionKeys step: DynamoDB"),
+            readme.indexOf("bucketReadConstraints step: DynamoDB")
+        );
+        expect(commentIam).toContain("`Scan` on the asset history table");
+        expect(commentIam).not.toContain("`Scan` on the database table");
     });
 
     it("tries a failed history read once per run: it ends the step, never a row", () => {
@@ -1140,7 +1182,19 @@ describe("the v2.6 to v2.7 assetLocationIndex step writes what the backend reads
         const steps = Array.from(
             (/^STEP_CHOICES\s*=\s*\(([^)]*)\)/m.exec(script)?.[1] ?? "").matchAll(/'([A-Za-z]+)'/g)
         ).map((m) => m[1]);
-        expect(steps.indexOf("assetLocationIndex")).toBe(steps.indexOf("all") - 1);
+        // #2388: the index is built before the steps that enumerate files, which a real run refuses without its marker
+        expect(steps.indexOf("assetLocationIndex")).toBeGreaterThan(
+            steps.indexOf("fileVersionHistoryBackfill")
+        );
+        for (const enumerating of ["searchValueCopies", "vectorBackfill", "metadataBackfill"]) {
+            expect(steps.indexOf("assetLocationIndex")).toBeLessThan(steps.indexOf(enumerating));
+            expect(body.indexOf("run_asset_location_index_step(")).toBeLessThan(
+                body.indexOf(
+                    `run_${enumerating.replace(/[A-Z]/g, (c) => "_" + c.toLowerCase())}_step(`
+                )
+            );
+        }
+        expect(body).toContain("asset_location_index_problem(");
         expect(steps.slice(0, 2)).toEqual(["commentSubscriptionKeys", "assetLocationFolderKeys"]);
         expect(body).toMatch(/if run_asset_location_index and location_keys_unfinished:/);
         // A key the folder-keys step fixes after the index ran keeps its indexed key in step.
@@ -1271,5 +1325,344 @@ describe("reindex_utility.py --tag-synced reaches its readiness check with the b
         expect(outcome.result?.objectsSeen).toBe(0);
         expect(outcome.sessionResources).toEqual(["dynamodb"]);
         expect(outcome.scans).toEqual(["vams-test-s3AssetBucketsStorageTable"]);
+    });
+});
+
+describe("the v2.6 to v2.7 assetLocationFileToFolder step", () => {
+    // The step converts asset locations that name a file into folders. It runs on an operator
+    // machine without the backend, so its copies of the backend's names are pinned to the backend here.
+    const release = MIGRATIONS.find((m) => m.dir === "v2.6_to_v2.7");
+    if (!release) throw new Error("the v2.6_to_v2.7 migration is not listed");
+    const script = readMigrationFile(release, release.script);
+    const module = readMigrationFile(release, "asset_location_file_to_folder.py");
+    const readme = readMigrationFile(release, release.readme);
+    const config = JSON.parse(readMigrationFile(release, release.configFile));
+    const backend = (relative: string) =>
+        fs.readFileSync(path.join(__dirname, "..", "../../backend/backend", relative), "utf8");
+
+    function pyString(source: string, name: string): string {
+        const match = new RegExp(`^${name}\\s*=\\s*(?:'([^']*)'|"([^"]*)"|(\\d+))\\s*$`, "m").exec(
+            source
+        );
+        if (!match) throw new Error(`${name} is not assigned a literal`);
+        return match[1] ?? match[2] ?? match[3];
+    }
+
+    it("runs right after assetLocationFolderKeys and not after it failed, and is gated", () => {
+        const steps = Array.from(
+            (/^STEP_CHOICES\s*=\s*\(([^)]*)\)/m.exec(script)?.[1] ?? "").matchAll(/'([A-Za-z]+)'/g)
+        ).map((m) => m[1]);
+        // commentSubscriptionKeys, which reads no location, runs before both location steps
+        expect(steps.slice(0, 3)).toEqual([
+            "commentSubscriptionKeys",
+            "assetLocationFolderKeys",
+            "assetLocationFileToFolder",
+        ]);
+        expect(pyString(module, "STEP")).toBe("assetLocationFileToFolder");
+        const body = script.slice(script.indexOf("def main("));
+        const folderKeys = body.indexOf("run_asset_location_folder_keys_step(");
+        const convert = body.indexOf("run_asset_location_file_to_folder_step(");
+        expect(convert).toBeGreaterThan(folderKeys);
+        expect(convert).toBeLessThan(body.indexOf("run_orphaned_triggers_step("));
+        expect(body.indexOf("step_plan.append('assetLocationFileToFolder')")).toBeGreaterThan(
+            body.indexOf("step_plan.append('assetLocationFolderKeys')")
+        );
+        expect(body.indexOf("step_plan.append('assetLocationFileToFolder')")).toBeLessThan(
+            body.indexOf("step_plan.append('orphanedTriggers')")
+        );
+        expect(body).toMatch(/if run_file_to_folder and location_keys_unfinished:/);
+        // Run alone, the step's dry run reports a row assetLocationFolderKeys has not marked as
+        // folder-keys-pending, as a real run does; with that step in the run it plans the row (D19)
+        expect(body).toMatch(/folder_keys_in_run=run_location_keys\)/);
+        expect(module).toContain(
+            "if not candidate.copy_done and not (dry_run and folder_keys_in_run):"
+        );
+        expect(body).toMatch(/gated=run_location_keys or run_file_to_folder or /);
+        // A conversion that did not finish keeps the billed backfills from analysing files at old paths.
+        expect(body).toMatch(
+            /backfills_wait = file_to_folder_failed and not dry_run and not location_keys_unfinished/
+        );
+        expect(body).toMatch(/if run_vector_backfill and backfills_wait:/);
+    });
+
+    it("stamps a move's copies with the backend's relocation source, which starts no trigger", () => {
+        // A copy stamped fileMove ran the fileUpload workflows and re-embedded every copied version (D15)
+        const keys = backend("common/s3MetadataKeys.py");
+        const relocation =
+            /VAMS_CHANGE_SOURCE_RELOCATION_VALUES[^=]*=\s*frozenset\(\s*\{([^}]*)\}/.exec(keys);
+        expect(relocation?.[1]).toContain("VAMS_CHANGE_SOURCE_FILE_RELOCATE");
+        expect(module).toContain("CHANGE_SOURCE_METADATA_KEY: CHANGE_SOURCE_FILE_RELOCATE,");
+        expect(module).not.toMatch(/'fileMove'/);
+        const matching = backend("common/workflows/triggerMatching.py");
+        expect(matching).toContain("if change_source in RELOCATION_CHANGE_SOURCES:");
+    });
+
+    it("notes a multipart copy's upload and aborts it when the move is resumed", () => {
+        const execute = module.slice(
+            module.indexOf("def _execute("),
+            module.indexOf("def _stop_move(")
+        );
+        expect(execute).toContain("abort_noted_upload(s3_client, bucket, candidate.conversion)");
+        expect(module).toContain("events.register('after-call.s3.CreateMultipartUpload'");
+        expect(readme).toContain("`AbortIncompleteMultipartUpload`");
+    });
+
+    it("reads a path in the asset by one leading slash, as the backend's object_key_for_path does", () => {
+        // '//x' is the key with an empty segment after the location; stripping every '/' made it 'x' (#1977)
+        const mirror = module.slice(module.indexOf("def object_key_for_path("));
+        expect(mirror.slice(0, mirror.indexOf("\ndef "))).toContain("relative = relative[1:]");
+        const shipped = backend("common/assetLocations.py");
+        const backendPath = shipped.slice(shipped.indexOf("def object_key_for_path("));
+        expect(backendPath.slice(0, backendPath.indexOf("\ndef "))).toContain(
+            "relative = relative[1:]"
+        );
+        for (const use of [
+            "if object_key_for_path(target, old) in keys_with_versions",
+            "return object_key_for_path(target, old) in target_keys",
+            "if legacy_form(old) is not None:",
+        ]) {
+            expect(module).toContain(use);
+        }
+        expect(module).not.toMatch(/target \+ old\.lstrip\('\/'\)|old\.lstrip\('\/'\)\] =/);
+    });
+
+    it("ships with no resolutions, so a copied config never moves a file", () => {
+        expect(config.asset_location_file_to_folder_resolutions).toBeNull();
+        expect(config.dry_run).toBe(true);
+    });
+
+    it("names the backend's preview pattern, vector keys, touch record and move metadata", () => {
+        const pairs: ReadonlyArray<[string, string, string]> = [
+            ["PREVIEW_FILE_PATTERN", "common/s3PathPatterns.py", "PREVIEW_FILE_PATTERN"],
+            ["VECTOR_PARTITION_KEY", "common/vectorsearch/vectorStore.py", "PARTITION_KEY"],
+            ["VECTOR_SORT_KEY", "common/vectorsearch/vectorStore.py", "SORT_KEY"],
+            [
+                "VECTOR_FILE_PATH_KEY_BUDGET",
+                "common/indexing/documentIds.py",
+                "FILE_PATH_KEY_BUDGET",
+            ],
+            ["VECTOR_SORT_KEY_MAX_BYTES", "common/indexing/documentIds.py", "SORT_KEY_MAX_BYTES"],
+            [
+                "REINDEX_METADATA_RECORD_KEY",
+                "common/dynamoDbMetadataKeys.py",
+                "REINDEX_METADATA_RECORD_KEY",
+            ],
+            [
+                "CHANGE_SOURCE_METADATA_KEY",
+                "common/s3MetadataKeys.py",
+                "VAMS_CHANGE_SOURCE_METADATA_KEY",
+            ],
+            [
+                "CHANGE_USER_ID_METADATA_KEY",
+                "common/s3MetadataKeys.py",
+                "VAMS_CHANGE_USER_ID_METADATA_KEY",
+            ],
+            [
+                "CHANGE_FILE_VERSION_FROM_METADATA_KEY",
+                "common/s3MetadataKeys.py",
+                "VAMS_CHANGE_ASSET_FILE_VERSION_FROM_METADATA_KEY",
+            ],
+            [
+                "CHANGE_SOURCE_FILE_RELOCATE",
+                "common/s3MetadataKeys.py",
+                "VAMS_CHANGE_SOURCE_FILE_RELOCATE",
+            ],
+            ["HISTORY_CHANGE_SOURCE", "common/assetHistory.py", "CHANGE_SOURCE_EDIT"],
+        ];
+        for (const [name, file, backendName] of pairs) {
+            expect({ name, value: pyString(module, name) }).toEqual({
+                name,
+                value: pyString(backend(file), backendName),
+            });
+        }
+        // The row marker assetLocationFolderKeys writes, which the step waits for
+        expect(pyString(module, "COPY_DONE_ATTRIBUTE")).toBe(
+            pyString(script, "COPY_DONE_ATTRIBUTE")
+        );
+    });
+
+    it("never deletes an object version, and writes every record move as put-if-absent", () => {
+        expect(module).not.toMatch(/delete_object_version|delete_objects\(/);
+        for (const call of module.match(/\.delete_object\([^)]*\)/g) ?? []) {
+            expect(call).not.toContain("VersionId");
+        }
+        // A record is moved as assetLocationFolderKeys moves one: read again consistently, compared with the
+        // listing, written only where no record is, and deleted only while every attribute is as read.
+        const move = module.slice(
+            module.indexOf("def move_record("),
+            module.indexOf("\ndef move_item(")
+        );
+        expect(move).toContain("ConsistentRead=True");
+        expect(move).toContain("if current != item:");
+        expect(move).toContain("'ConditionExpression': 'attribute_not_exists(#k)'");
+        expect(move).toContain('unchanged.append(f"#a{index} = :a{index}")');
+        expect(move).toContain("return 'changed' if reasons[1].get('Item') else 'gone'");
+        const step0 = script.slice(script.indexOf("def move_record("));
+        expect(step0.slice(0, 3000)).toContain('unchanged.append(f"#a{index} = :a{index}")');
+        // The row flip is conditional on the file key and on no conversion having started.
+        const flip = module.slice(module.indexOf("def flip_row("));
+        expect(flip.slice(0, 1600)).toContain("#al.#k = :from AND attribute_not_exists(#c)");
+    });
+
+    /** boto3 call -> the IAM action the README must name for it. */
+    const MODULE_CALLS: ReadonlyArray<[RegExp, string]> = [
+        ...CALL_TO_ACTION,
+        [/\.copy\(/, "s3:PutObject"],
+        [/\.copy\(/, "s3:GetObjectVersion"],
+        [/\.get_bucket_versioning\(/, "s3:GetBucketVersioning"],
+        [/\.get_object_tagging\(/, "s3:GetObjectVersionTagging"],
+        [/\.put_object_tagging\(/, "s3:PutObjectVersionTagging"],
+        [/\.list_objects_v2\(/, "s3:ListBucket"],
+        [/\.head_object\(/, "s3:GetObject"],
+    ];
+
+    it("documents an IAM action for every call the step module makes", () => {
+        const missing = MODULE_CALLS.filter(
+            ([call, action]) => call.test(module) && !readme.includes(action)
+        ).map(([, action]) => action);
+        expect(missing).toEqual([]);
+        // control: the module makes the calls the list expects
+        expect(MODULE_CALLS.filter(([call]) => call.test(module)).length).toBeGreaterThan(10);
+    });
+
+    it("is documented in the README and the upgrade guide, with its report name", () => {
+        expect(readme).toContain(
+            "### Step 0b — Asset location file to folder (`assetLocationFileToFolder`)"
+        );
+        expect(readme).toContain(
+            "assetLocationFileToFolder-<dry-run|execute>-report-<UTC time>.jsonl"
+        );
+        expect(readme).toContain("asset_location_file_to_folder_resolutions");
+        expect(module).toMatch(/f"\{STEP\}-\{mode\}-report-\{stamp\}\.jsonl"/);
+        const page = fs.readFileSync(
+            path.join(DOCS_ROOT, "deployment/update-the-solution.md"),
+            "utf8"
+        );
+        const checklist = page.slice(page.indexOf("\n## Breaking changes checklist\n"));
+        expect(checklist).toMatch(
+            /\| Existing-key assets are folders only[^\n]*\| v2\.6 to v2\.7 /
+        );
+    });
+});
+
+describe("the v2.6 to v2.7 fileVersionHistoryBackfill step", () => {
+    // The step writes the file version history rows existing files and delete markers lack (#2151). It runs on
+    // an operator machine without the backend, so its copies of the backend's names are pinned to the backend.
+    const release = MIGRATIONS.find((m) => m.dir === "v2.6_to_v2.7");
+    if (!release) throw new Error("the v2.6_to_v2.7 migration is not listed");
+    const script = readMigrationFile(release, release.script);
+    const module = readMigrationFile(release, "file_version_history_backfill.py");
+    const readme = readMigrationFile(release, release.readme);
+    const backend = (relative: string) =>
+        fs.readFileSync(path.join(__dirname, "..", "../../backend/backend", relative), "utf8");
+    const steps = Array.from(
+        (/^STEP_CHOICES\s*=\s*\(([^)]*)\)/m.exec(script)?.[1] ?? "").matchAll(/'([A-Za-z]+)'/g)
+    ).map((m) => m[1]);
+
+    it("runs right after the location steps, is held after either one failed, and is gated", () => {
+        expect(steps.indexOf("fileVersionHistoryBackfill")).toBe(
+            steps.indexOf("assetLocationFileToFolder") + 1
+        );
+        expect(/^STEP = '([^']*)'$/m.exec(module)?.[1]).toBe("fileVersionHistoryBackfill");
+        const body = script.slice(script.indexOf("def main("));
+        const run = body.indexOf("run_file_version_history_backfill_step(");
+        expect(run).toBeGreaterThan(body.indexOf("run_asset_location_file_to_folder_step("));
+        expect(run).toBeLessThan(body.indexOf("run_orphaned_triggers_step("));
+        expect(body).toMatch(
+            /if run_history_backfill and not dry_run and \(location_keys_unfinished or file_to_folder_failed\):/
+        );
+        expect(body).toMatch(/or run_history_backfill,/);
+    });
+
+    it("puts the step's own outcome in the run summary, so a --limit stop is not 'completed'", () => {
+        const body = script.slice(script.indexOf("def main("));
+        expect(body).toContain("outcomes.append((FILE_VERSION_HISTORY_STEP, result.outcome))");
+        expect(body).not.toMatch(/_record\(FILE_VERSION_HISTORY_STEP, /);
+        expect(module).toMatch(/^def outcome\(counts/m);
+        expect(module).toContain("stopped at --limit");
+    });
+
+    it("is named in the README's --steps flag list with every other step", () => {
+        const flags = /^Flags: `--steps \{([^}]*)\}`/m.exec(readme);
+        expect(flags).not.toBeNull();
+        expect((flags?.[1] ?? "").split(",")).toEqual(steps);
+    });
+
+    it("writes conditional rows only and changes no Amazon S3 object", () => {
+        expect(module).toContain("ConditionExpression='attribute_not_exists(versionId)'");
+        expect(module).not.toMatch(
+            /put_object|copy_object|delete_object|\.copy\(|put_object_tagging|update_item|delete_item/
+        );
+        expect(module.match(/\.put_item\(/g) ?? []).toHaveLength(1);
+    });
+
+    it("copies the backend's change-source names, reserved folders and history index", () => {
+        const keys = backend("common/s3MetadataKeys.py");
+        expect(module).toMatch(/^CHANGE_SOURCE_DIRECT = 'direct'$/m);
+        expect(keys).toMatch(/^VAMS_CHANGE_SOURCE_DIRECT = "direct"$/m);
+        expect(keys).toMatch(/^VAMS_CHANGE_SOURCE_FILE_RELOCATE = "fileRelocate"$/m);
+        const pairs = (source: string, pattern: RegExp) =>
+            Array.from(source.matchAll(pattern)).map((m) => `${m[1]}=${m[2]}`);
+        const backendColumns = keys.slice(keys.indexOf("CHANGE_PROVENANCE_COLUMNS = ("));
+        const backendKeyValues = new Map(
+            Array.from(keys.matchAll(/^(VAMS_CHANGE_[A-Z_]+_METADATA_KEY) = "([^"]+)"$/gm)).map(
+                (m) => [m[1], m[2]] as [string, string]
+            )
+        );
+        const expected = pairs(
+            backendColumns.slice(0, backendColumns.indexOf("\n)\n")),
+            /\((VAMS_CHANGE_[A-Z_]+), "([A-Za-z]+)"\)/g
+        ).map((pair) => {
+            const [name, column] = pair.split("=");
+            return `${backendKeyValues.get(name)}=${column}`;
+        });
+        const moduleColumns = module.slice(module.indexOf("PROVENANCE_COLUMNS = ("));
+        expect(
+            pairs(
+                moduleColumns.slice(0, moduleColumns.indexOf("\n)\n")),
+                /\('([a-z-]+)', '([A-Za-z]+)'\)/g
+            )
+        ).toEqual(expected);
+        expect(expected.length).toBe(7);
+        const reserved = (source: string, start: string) => {
+            const block = source.slice(source.indexOf(start));
+            return Array.from(block.slice(0, block.indexOf(")")).matchAll(/['"]([a-z-]+)['"]/g))
+                .map((m) => m[1])
+                .sort();
+        };
+        expect(reserved(module, "RESERVED_S3_PREFIX_FOLDERS = frozenset(")).toEqual(
+            reserved(
+                backend("common/s3PathPatterns.py"),
+                "RESERVED_S3_PREFIX_FOLDERS: FrozenSet[str] = frozenset("
+            )
+        );
+        const storage = fs.readFileSync(
+            path.join(__dirname, "..", "../lib/nestedStacks/storage/storageBuilder-nestedStack.ts"),
+            "utf8"
+        );
+        expect(module).toMatch(/^HISTORY_BY_ASSET_INDEX = 'DatabaseIdAssetIdIndex'$/m);
+        expect(storage).toContain('indexName: "DatabaseIdAssetIdIndex"');
+    });
+
+    it("is documented in the README, the config and the upgrade guide", () => {
+        expect(readme).toContain(
+            "### Step 0c — File version history backfill (`fileVersionHistoryBackfill`)"
+        );
+        expect(readme).toContain(
+            "fileVersionHistoryBackfill-<dry-run|execute>-report-<UTC time>.jsonl"
+        );
+        // Every HeadObject the step makes names a version id, "null" included
+        expect(readme).toContain(
+            "authorizes a read of a version by its id with `s3:GetObjectVersion`"
+        );
+        const config = JSON.parse(readMigrationFile(release, release.configFile));
+        expect(config).toHaveProperty("file_version_history_output_dir", null);
+        const page = fs.readFileSync(
+            path.join(DOCS_ROOT, "deployment/update-the-solution.md"),
+            "utf8"
+        );
+        expect(page).toMatch(
+            /\| File version history backfill\s+\| `fileVersionHistoryBackfill`\s+\|/
+        );
     });
 });

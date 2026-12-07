@@ -200,10 +200,17 @@ class TestTheDispatcherCarriesTheBound:
 class TestExistingRulesStillFire:
     """Regression: the pre-existing minimum-length and traversal rules were not displaced."""
 
+    def test_relative_file_path_accepts_a_one_character_file_at_the_root(self):
+        # `/x` is a one-character file name at the asset root; the old minimum
+        # of 3 refused it, so its metadata could not be read or written (#2021).
+        valid, message = validate_relative_file_path("key", "/x")
+        assert valid is True
+        assert message == ""
+
     def test_relative_file_path_minimum_length_still_fires(self):
-        valid, message = validate_relative_file_path("key", "/a")
+        valid, message = validate_relative_file_path("key", "/")
         assert valid is False
-        assert "at least 3 characters" in message
+        assert "at least 2 characters" in message
 
     def test_relative_file_path_traversal_still_fires(self):
         valid, message = validate_relative_file_path("key", "/dir/../etc/passwd")
@@ -218,7 +225,14 @@ class TestExistingRulesStillFire:
     def test_download_key_array_traversal_still_fires(self):
         valid, message = validate_download_key_array("keys", ["/dir/../other.txt"])
         assert valid is False
-        assert "'..' path segments" in message
+        assert message == "keys is invalid. Cannot contain '..'."
+
+    def test_download_key_array_refuses_two_dots_that_are_no_path_segment(self):
+        # The rule refuses any '..', and the message says so rather than naming a path segment
+        valid, message = validate_download_key_array("keys", ["a..b/model.glb"])
+        assert valid is False
+        assert message == "keys is invalid. Cannot contain '..'."
+        assert "segment" not in message
 
     def test_download_key_array_empty_entry_still_fires(self):
         valid, message = validate_download_key_array("keys", ["   "])

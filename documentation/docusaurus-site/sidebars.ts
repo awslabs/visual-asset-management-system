@@ -134,6 +134,7 @@ const sidebars: SidebarsConfig = {
                                 "developer/edh-workstations/uninstall",
                                 "developer/edh-workstations/cli-commands",
                                 "developer/edh-workstations/cli-troubleshooting",
+                                "developer/edh-workstations/mcp-tools",
                             ],
                         },
                         {
@@ -188,6 +189,7 @@ const sidebars: SidebarsConfig = {
                         "pipelines/zip-archive",
                         "pipelines/custom-pipelines",
                         "pipelines/migrating-pipelines-v25-to-v26",
+                        "pipelines/migrating-pipelines-v26-to-v27",
                     ],
                 },
                 {

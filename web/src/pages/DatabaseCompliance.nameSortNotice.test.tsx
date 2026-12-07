@@ -25,7 +25,11 @@ jest.mock("../services/ComplianceService", () => ({
 }));
 
 jest.mock("../features/orchestration/permissions/useAllowedRoutes", () => ({
-    useAllowedRoutes: () => ({ loading: false, can: () => false }),
+    useAllowedRoutes: () => ({
+        loading: false,
+        can: (method: string, path: string) =>
+            method === "GET" && path === "/compliance/state/{databaseId}",
+    }),
 }));
 
 const service = () =>

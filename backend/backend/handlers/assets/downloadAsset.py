@@ -38,9 +38,12 @@ from common.s3 import (
 from common.compliance.quarantineGuard import (
     QuarantineBlockedResponse, check_quarantine_block, quarantine_refusal,
 )
+from models.common import BucketNotConnectedError, bucket_not_connected_error
+from common.bucketRegistrations import require_connected
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, validation_error_message
 from models.assetsV3 import (
-    DownloadAssetRequestModel, DownloadAssetResponseModel, DownloadAssetFileUrlModel
+    DownloadAssetRequestModel, DownloadAssetResponseModel, DownloadAssetFileUrlModel,
+    MAX_DOWNLOAD_RESPONSE_BYTES
 )
 from handlers.assets.assetVersions import (
     resolve_file_version_from_asset_version,
@@ -96,6 +99,7 @@ def get_default_bucket_details(bucketId):
         )
         # Use the first item from the query results
         bucket = bucket_response.get("Items", [{}])[0] if bucket_response.get("Items") else {}
+        require_connected(bucket)
         bucket_id = bucket.get('bucketId')
         bucket_name = bucket.get('bucketName')
         base_assets_prefix = bucket.get('baseAssetsPrefix')
@@ -112,6 +116,8 @@ def get_default_bucket_details(bucketId):
             'baseAssetsPrefix': base_assets_prefix,
             **bucket_region_fields(bucket)
         }
+    except BucketNotConnectedError:
+        raise
     except Exception as e:
         logger.exception(f"Error getting bucket details: {e}")
         raise VAMSGeneralErrorResponse(f"Error getting bucket details.")
@@ -216,10 +222,11 @@ def resolve_and_sign_file_key(databaseId, assetId, asset_bucket, asset_base_key,
         if version_id:
             params['VersionId'] = version_id
 
-        # SVG keys get the image/svg+xml type and an attachment disposition (common.s3)
+        # A download URL saves the file under its own name (an attachment disposition); SVG keys
+        # also get the image/svg+xml type (common.s3)
         url = s3.generate_presigned_url(
             'get_object',
-            Params=presigned_get_object_params(params),
+            Params=presigned_get_object_params(params, attachment=True),
             ExpiresIn=int(token_timeout)
         )
         return url, version_id
@@ -256,6 +263,15 @@ def download_asset_file(databaseId, assetId, request_model):
         downloadType="assetFile",
         versionId=version_id
     )
+
+def bulk_response_bytes(response):
+    """The size of a bulk download response as the Lambda proxy sends it.
+
+    The body is serialized to JSON and then carried as a string inside the proxy
+    envelope, which escapes it once more, so a quote or the backslash of an
+    escaped non-ASCII character in a key costs an extra byte there.
+    """
+    return len(json.dumps(json.dumps(response.dict())))
 
 def download_asset_files_bulk(databaseId, assetId, request_model):
     """Generate download URLs for multiple files of the same asset
@@ -315,13 +331,27 @@ def download_asset_files_bulk(databaseId, assetId, request_model):
 
     # Top-level downloadUrl carries the first successful URL for compatibility
     # with single-URL response consumers
-    return DownloadAssetResponseModel(
+    response = DownloadAssetResponseModel(
         downloadUrl=successful[0].downloadUrl,
         expiresIn=int(token_timeout),
         downloadType="assetFile",
         files=file_entries,
         message=message
     )
+
+    # Each URL carries its file's key percent-encoded, so the key-count cap alone does not keep
+    # the response under the Lambda response limit. Refuse a response over the budget here, with
+    # a message that does not echo the keys, so the caller gets a 400 it can act on and not the
+    # opaque 502 of an oversized Lambda response. No URL is returned, so nothing is audited.
+    response_bytes = bulk_response_bytes(response)
+    if response_bytes > MAX_DOWNLOAD_RESPONSE_BYTES:
+        logger.warning("Bulk download response over the response budget; request refused",
+                       extra={'keyCount': len(file_entries), 'responseBytes': response_bytes,
+                              'budgetBytes': MAX_DOWNLOAD_RESPONSE_BYTES})
+        raise VAMSGeneralErrorResponse(
+            "Download request too large; split the keys across several requests")
+
+    return response
 
 def download_asset_preview(databaseId, assetId, request_model):
     """Generate download URL for asset preview
@@ -493,11 +523,16 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                     {"downloadType": request_model.downloadType}
                 )
             else:
+                # An asset preview is the stored preview the URL was signed for; the request names none
+                if request_model.downloadType == "assetPreview":
+                    audited_path = (asset.get('previewLocation') or {}).get('Key') or "asset_preview"
+                else:
+                    audited_path = request_model.key if request_model.key else "asset_root"
                 log_file_download(
                     event,
                     database_id,
                     asset_id,
-                    request_model.key if request_model.key else "asset_root",
+                    audited_path,
                     {
                         "downloadType": request_model.downloadType,
                         "versionId": request_model.versionId
@@ -508,6 +543,8 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         except QuarantineBlockedResponse as refusal:
             # An expected refusal: one INFO line, no traceback (D174).
             return quarantine_refusal(refusal, event)
+        except BucketNotConnectedError as e:
+            return bucket_not_connected_error(e, event)
         except VAMSGeneralErrorResponse as e:
             # Extract status code if provided
             status_code = getattr(e, 'status_code', 400)
@@ -521,6 +558,8 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         return validation_error(body={'message': str(v)}, event=event)
     except QuarantineBlockedResponse as refusal:
         return quarantine_refusal(refusal, event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         # Extract status code if provided

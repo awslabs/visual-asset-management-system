@@ -139,7 +139,7 @@ class TestManifestReadFailsLoudly:
                 {"inputManifestS3Location": _MANIFEST_LOCATION})
         assert input_path == "s3://abkt/xd130a6d6/parts/housing/model.obj"
         assert output_path == _OUTPUT_PATH
-        assert relative_subdir == "parts/housing"
+        assert relative_subdir == "parts/housing/"
 
 
 class _Conversion:

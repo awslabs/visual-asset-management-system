@@ -27,15 +27,16 @@ VAMS documentation is built with **Docusaurus** (React-based static site generat
 docusaurus-site/docs/
 ├── index.mdx                   # Landing page
 ├── overview/                   # Solution overview, benefits, use cases, features, costs
-├── concepts/                   # Core concepts: databases, assets, files, pipelines, metadata, permissions, compliance, tags, subscriptions, viewers
+├── concepts/                   # Core concepts: databases, assets, files, pipelines, metadata, permissions, compliance, vector search, tags, subscriptions, viewers
 ├── architecture/               # Architecture overview, details, AWS resources, security, networking, data model
 ├── deployment/                 # Prerequisites, deploy, config reference, external S3, update, uninstall
-├── user-guide/                 # Getting started, web UI, upload tutorial, asset mgmt, search, metadata, tags, pipelines, subscriptions, permissions, users, API keys, automation, compliance
-├── cli/                        # CLI getting started, installation, command reference, automation
-├── pipelines/                  # Pipeline overview, the system pipelines category page and its pipelines, one page per built-in pipeline family, custom pipeline guide, v2.5-to-v2.6 migration guide
+├── user-guide/                 # Getting started, web UI, upload tutorial, asset mgmt, search, metadata, tags, pipelines, subscriptions, permissions, users, API keys, automation, compliance, audit logs, audit and cost attribution, zip downloads
+├── cli/                        # CLI getting started, installation, command reference, automation; `commands/` (one page per command group) and `troubleshooting/` (one page per area) subfolders
+├── pipelines/                  # Pipeline overview, the system pipelines category page and its pipelines, one page per built-in pipeline family, custom pipeline guide, v2.5-to-v2.6 and v2.6-to-v2.7 migration guides
 ├── developer/                  # Dev setup, backend, frontend, CDK, viewer plugins, audit logging, fork extension points, add-ons overview
 │   └── <addon>/                # One folder per add-on with several pages (overview, enablement, user guide, resources, uninstall, CLI), in the sidebar's Add-ons category
-├── api/                        # API overview, authentication, auth, databases, assets, asset versions, asset links, files, metadata, comments, subscriptions, search, pipelines, workflows, tags, compliance, add-ons
+├── api/                        # API overview, authentication, auth, databases, assets, asset versions, asset links, files, metadata, comments, subscriptions, search, pipelines, workflows, tags, compliance, audit, zip downloads, add-ons
+├── mcp/                        # MCP server (stdio) and remote MCP server
 ├── troubleshooting/            # Common issues, known limitations, FAQ
 └── additional/                 # Quotas, partner integrations, viewer plugins ref, notices, revisions
 ```
@@ -78,6 +79,7 @@ Follow AWS documentation standards:
     - `deployment/update-the-solution.md` (the "Update the solution" / migration guide)
     - `additional/revisions.md` (the document revision history)
     - `pipelines/migrating-pipelines-v25-to-v26.md` (the custom-pipeline porting guide)
+    - `pipelines/migrating-pipelines-v26-to-v27.md` (the custom-pipeline porting guide for v2.6 to v2.7)
 
     A new page of the same kind — any upgrade, migration, or version-history guide — is covered by that reasoning and belongs on this list; add it here when you create it. The test is whether the page's purpose is to get the reader **across** a version boundary. A page that merely mentions a feature which happens to be recent is not such a page.
 
@@ -197,6 +199,7 @@ Home (index.mdx)
 │   ├── Addons
 │   ├── Pipelines (including the System pipelines subcategory)
 │   ├── CLI Reference (with Command Details and Troubleshooting subcategories)
+│   ├── MCP Server and Remote MCP Server (two pages)
 │   ├── API Reference
 │   ├── Utilities
 │   ├── External Tool Integrations

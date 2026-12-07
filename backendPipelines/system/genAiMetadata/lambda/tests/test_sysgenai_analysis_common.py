@@ -64,6 +64,18 @@ class TestS3Helpers:
         assert common.join_key("pipelines/x/E1/", "/analysis.json") == "pipelines/x/E1/analysis.json"
         assert common.join_key("", "analysis.json") == "analysis.json"
 
+    @pytest.mark.parametrize("relative_path, uri", [
+        ("/x.glb", "s3://abkt/p/metadata/x.glb.metadata.json"),
+        ("//x.glb", "s3://abkt/p/metadata//x.glb.metadata.json"),
+        ("///x.glb", "s3://abkt/p/metadata///x.glb.metadata.json"),
+        ("/a//b.glb", "s3://abkt/p/metadata/a//b.glb.metadata.json"),
+        ("/sub/y.glb", "s3://abkt/p/metadata/sub/y.glb.metadata.json"),
+        ("x.glb", "s3://abkt/p/metadata/x.glb.metadata.json"),
+    ])
+    def test_a_file_document_keeps_every_slash_after_the_first(self, relative_path, uri):
+        assert common.file_document_uri("s3://abkt/p/metadata/", relative_path, ".metadata.json") == uri
+        assert common.file_document_uri("s3://abkt/p/metadata", relative_path, ".metadata.json") == uri
+
     def test_uri_join(self):
         assert common.uri_join("s3://aux/pipelines/x/E1/", "analysis.json") == \
             "s3://aux/pipelines/x/E1/analysis.json"

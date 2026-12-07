@@ -450,8 +450,15 @@ def lambda_handler(event, context):
                     "description)")
     except gm.BedrockAnalysisFailure as failure:
         logger.error(f"Bedrock summary failed ({failure.code}): {failure.cause}")
-        common.write_execution_status(s3_client, results_prefix, failure.code, failure.cause)
-        summary["status"] = common.STATUS_FAILED
-        summary["error"] = failure.code
-        event["analysisStatus"] = common.STATUS_FAILED
+        if common.is_content_filter_block(failure.code):
+            common.write_skipped_record(s3_client, results_prefix, failure.code, failure.cause)
+            summary["status"] = common.STATUS_SKIPPED
+            summary["error"] = failure.code
+            summary["skippedReason"] = common.SKIPPED_CONTENT_FILTER_REASON
+            event["analysisStatus"] = common.STATUS_SKIPPED
+        else:
+            common.write_execution_status(s3_client, results_prefix, failure.code, failure.cause)
+            summary["status"] = common.STATUS_FAILED
+            summary["error"] = failure.code
+            event["analysisStatus"] = common.STATUS_FAILED
     return finish()

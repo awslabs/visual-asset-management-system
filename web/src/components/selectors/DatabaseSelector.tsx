@@ -7,9 +7,13 @@ import React, { useEffect, useState } from "react";
 import { fetchAllDatabases } from "../../services/APIService";
 import { Select } from "@cloudscape-design/components";
 import Synonyms from "../../synonyms";
+import { isBucketDisconnected } from "../../context/BucketDisconnectedContext";
 
 const DatabaseSelector = (props: any) => {
-    const { showGlobal = false, ...restProps } = props;
+    // `disableDisconnected`: a database whose bucket registration left the configuration cannot take new
+    // assets (the API answers 409), so the create-asset picker lists it disabled with the reason. Absent or
+    // false elsewhere: the database itself is still valid, e.g. for tags and metadata.
+    const { showGlobal = false, disableDisconnected = false, ...restProps } = props;
     const [reload, setReload] = useState(true);
     const [allItems, setAllItems] = useState<any[]>([]);
 
@@ -74,9 +78,17 @@ const DatabaseSelector = (props: any) => {
                 // matching ScopeBadge, which labels a global tag/tag type the same way.
                 ...(showGlobal ? [{ label: "🌐 GLOBAL", value: "GLOBAL" }] : []),
                 ...allItems.map((item) => {
+                    const disconnected = disableDisconnected && isBucketDisconnected(item);
                     return {
                         label: item.databaseId,
                         value: item.databaseId,
+                        ...(disconnected
+                            ? {
+                                  disabled: true,
+                                  description:
+                                      "The storage bucket of this database is not connected",
+                              }
+                            : {}),
                     };
                 }),
             ]}

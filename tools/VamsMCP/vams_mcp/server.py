@@ -69,7 +69,10 @@ from .custom_tools import register_custom_tools  # noqa: E402
 
 # The CLI's own audit filter building, so a tool and `vamscli audit search` send the same body.
 from vamscli.constants import AUDIT_SEARCH_DISABLED_MESSAGE, FEATURE_AUDITLOGSEARCH  # noqa: E402
+from vamscli.constants import BUCKET_QUERY_SHOW_DISCONNECTED  # noqa: E402
+from vamscli.constants import FEATURE_VECTORSEARCH, VECTOR_SEARCH_DISABLED_MESSAGE  # noqa: E402
 from vamscli.utils import audit_search  # noqa: E402
+from vamscli.utils.exceptions import VamsCLIError, error_type_name  # noqa: E402
 
 # The CLI's own selection parsing, so a tool and `vamscli zip-download create` build the same body.
 from vamscli.utils.zip_downloads import (  # noqa: E402
@@ -284,7 +287,7 @@ def tool_result(fn: Callable[..., Any]) -> Callable[..., Any]:
             _SIGN_IN_FAILURE = (reason, sign_in_marker(CONFIG))
             return _not_authenticated(reason, login_step_for(CONFIG))
         except Exception as exc:  # noqa: BLE001 - surface any failure cleanly
-            result = {"error": str(exc), "error_type": type(exc).__name__}
+            result = {"error": str(exc), "error_type": error_type_name(exc)}
             # Machine-readable facts the exception carries (for example blockedBy and requestId), as
             # the CLI's --json-output carries them.
             fields = getattr(exc, "json_fields", None)
@@ -345,7 +348,7 @@ def _run_remote_body(fn: Callable[..., Any], args: Tuple[Any, ...], kwargs: Dict
             # may be narrowed and retried, while a non-read call may still have been carried out by the
             # API, so its outcome is unknown and no retry is invited.
             return _remote_timeout(fn.__name__)
-        result = {"error": _scrub(str(exc)), "error_type": type(exc).__name__}
+        result = {"error": _scrub(str(exc)), "error_type": error_type_name(exc)}
         fields = getattr(exc, "json_fields", None)
         if isinstance(fields, dict):
             for key, value in fields.items():
@@ -929,7 +932,7 @@ def list_databases(
     starting_token: Optional[str] = None,
 ) -> results.DatabasePage:
     """Use to find databases (most asset tools need a databaseId). Rows: databaseId, description,
-    assetCount, defaultBucketId. include_deleted adds deleted ones.
+    assetCount, defaultBucketId. include_deleted=True: ONLY deleted ones.
 
     BOUNDED: `truncated`: pass `NextToken` as `starting_token`.
     Never report a count, or conclude something does not exist, from a truncated
@@ -952,14 +955,22 @@ def get_database(database_id: str, include_deleted: bool = False) -> results.Dat
 @mcp.tool(title="List asset buckets", annotations=READ)
 @tool_result
 def list_buckets(
-    max_items: Optional[int] = None, starting_token: Optional[str] = None
+    max_items: Optional[int] = None,
+    starting_token: Optional[str] = None,
+    show_disconnected: bool = False,
 ) -> Dict[str, Any]:
-    """Use before create_database to pick a default_bucket_id. Rows carry the bucket id, name,
-    `bucketRegion`, `isAccelerated` (S3 Transfer Acceleration on) and, for another account's bucket,
-    `bucketAccountId`.
+    """Use before create_database to pick a default_bucket_id; lists only readable buckets.
+    Disconnected ones are hidden unless show_disconnected=True (`status` "disconnected").
+    Rows: id, name, `bucketRegion`, `isAccelerated`, `source`, `status`, `assetLayout`, `autoCreateAssets`, `autoCreateDatabases`, cross-account `bucketAccountId`.
     BOUNDED: `truncated`: pass `NextToken` as `starting_token`."""
+
+    def fetch(params: Dict[str, Any]) -> Dict[str, Any]:
+        if show_disconnected:
+            params = {**params, BUCKET_QUERY_SHOW_DISCONNECTED: "true"}
+        return CLIENT.api.list_buckets(params=params)
+
     return CLIENT.paginate(
-        lambda params: CLIENT.api.list_buckets(params=params),
+        fetch,
         max_items=max_items,
         starting_token=starting_token,
     )
@@ -1038,7 +1049,7 @@ def get_file_info(
     include_archived: bool = False,
 ) -> results.FileInfo:
     """Use to read one file by file_key: size, contentType, lastModified, isArchived, primaryType,
-    previewFile. include_versions adds its versions; include_archived finds an archived asset's file."""
+    previewFile, changeSource. include_versions adds its versions; include_archived finds an archived asset's file."""
     params: Dict[str, Any] = {
         "filePath": file_key,
         "includeVersions": "true" if include_versions else "false",
@@ -1443,6 +1454,7 @@ def _build_nlp_search_request(
     file_extensions: Optional[List[str]] = None,
     geo_search: Optional[Dict[str, Any]] = None,
     tags: Optional[List[str]] = None,
+    enrich: bool = True,
 ) -> Dict[str, Any]:
     if entity_type not in _NLP_ENTITY_TYPES:
         raise ValueError(f"entity_type must be one of {_NLP_ENTITY_TYPES}, got {entity_type!r}")
@@ -1476,7 +1488,23 @@ def _build_nlp_search_request(
     # The server default is to search segments; only the opt-out travels on the wire.
     if not include_segments:
         request["includeSegments"] = False
+    if not enrich:
+        request["enrich"] = False
     return request
+
+
+def _require_vector_search() -> None:
+    """Pre-flight of ``search_nlp`` (the CLI's ``search nlp`` gate): only a feature list that was read
+    and lacks VECTORSEARCH answers ``FeatureDisabledError``, since ``POST /search/nlp`` is not deployed
+    there. A list that is not available lets the request through so the API answers, as the tool did
+    before it read the switch: a stdio profile with no recorded snapshot, or a remote server whose read
+    of the deployment's feature list fails."""
+    try:
+        snapshot_read = CLIENT.feature_switches()["has_feature_switches"]
+    except VamsCLIError:
+        return
+    if snapshot_read:
+        CLIENT.require_feature(FEATURE_VECTORSEARCH, VECTOR_SEARCH_DISABLED_MESSAGE)
 
 
 # Not in the README's autoApprove sample: every call is a billed Amazon Bedrock embedding request.
@@ -1494,6 +1522,7 @@ def search_nlp(
     geo_search: Optional[Dict[str, Any]] = None,
     tags: Optional[List[str]] = None,
     include_segments: bool = True,
+    enrich: bool = True,
 ) -> results.NlpSearchResult:
     """Use to find files or assets by meaning (vector index; needs the VECTORSEARCH switch, not
     OpenSearch). Each call embeds `query` with Amazon Bedrock and is billed.
@@ -1502,16 +1531,18 @@ def search_nlp(
     asset's best file). size: 1..100; no offset paging, so narrow the filters instead.
     file_classes: image, video, audio, document, text, data, tiles3d, raster, mesh, usd, cad, pointcloud,
     splat, ifc, other. metadata_query, geo_search and tags need OpenSearch (else ignored with a
-    warning). include_segments=False matches whole-file vectors only.
+    warning). include_segments=False matches whole-file vectors only. enrich=False: no OpenSearch fields.
 
     Every `total` that is not zero is a LOWER BOUND (`relation` "gte"; report `total_display`):
     approximate nearest-neighbour search can miss weak matches; so is zero when nlp.truncated.
     `warnings`: truncated:window,
     truncated:targets, databases:none_accessible (no readable database, not "no match"),
     opensearch:fields_ignored, opensearch:enrichment_failed, segments:window_full. A 503: retry later."""
+    _require_vector_search()
     request = _build_nlp_search_request(
         query, database_ids, entity_type, size, include_archived, file_classes, metadata_query,
         include_segments, file_extensions=file_extensions, geo_search=geo_search, tags=tags,
+        enrich=enrich,
     )
     raw = CLIENT.api.search_nlp(request)
     trimmed = CLIENT.trim_search_results(raw, max_hits=request["size"])
@@ -1958,18 +1989,14 @@ def get_execution_details(execution_id: str, include_sub_executions: bool = Fals
     inputs, outputs, config and `availableLogs` (a `logId` for get_execution_logs).
 
     It can be PARTIAL: `truncatedCollections` names each cut collection. Check it before reporting a
-    count or an absence; read the rest with page_execution_detail_metadata(),
-    page_execution_detail_files() or get_execution_results().
+    count or an absence; read the rest with page_execution_detail_metadata/_files or get_execution_results.
 
-    `inputMetadata` (asset/file rows) and `inputDatabaseMetadata` (database rows) carry `metadata` and
-    `attributes`; `expanded` true marks context, not an input file. `metadataSourceDatabases` lists
-    every database read. `renderedConfig` is the PRE-system-tag copy (`renderedConfigTruncated`);
-    `renderedConfigLocation` (NOT only on truncation) holds the FULLY substituted body; its `bucketId`
-    names the run bucket's registration.
+    `inputMetadata` (asset/file rows), `inputDatabaseMetadata` (database rows) carry `metadata`, `attributes`; `expanded` true: context, not an input file. `metadataSourceDatabases`: databases read. `renderedConfig` is the PRE-system-tag copy (`renderedConfigTruncated`);
+    `renderedConfigLocation` (NOT only on truncation): the FULLY substituted body; `bucketId`: run bucket.
 
     A SKIPPED execution never ran (`skip` says why). include_sub_executions=True adds each step's
-    `subExecutions` (state machines, Batch and Deadline Cloud jobs: status, error, `stages`; `caught`
-    is a handled failure). Partial reads: `stagesTruncated`, `historyTruncated`,
+    `subExecutions` (state machines, Batch, Deadline Cloud jobs: status, error, `stages`; `caught`:
+    handled failure). Partial reads: `stagesTruncated`, `historyTruncated`,
     `subExecutionsTruncated`, `subExecutionWarnings`, "pipelines.subExecutions"."""
     params = {"includeSubExecutions": "true"} if include_sub_executions else None
     return CLIENT.unwrap_message(CLIENT.api.get_execution_details(execution_id, params=params))
@@ -2027,7 +2054,7 @@ def page_execution_detail_files(
     """Use when get_execution_details' `truncatedCollections` names "inputFiles" or "outputs.files":
     reads that file collection in full. `collection`: "input" (workflow input files, default) or
     "output" (per-step output files; pipeline_id narrows it to one step). Output rows carry
-    relativeFilePath, fileType, fileSize and s3VersionId; no S3 bucket/key. `truncated`: pass
+    relativeFilePath, fileType, fileSize, s3VersionId, assetFileVersionId; no bucket/key. `truncated`: pass
     `NextToken` as `starting_token` with the SAME collection and pipeline_id (a mismatch is a 400)."""
     if collection not in EXECUTION_DETAIL_FILE_COLLECTIONS:
         return {
@@ -2140,20 +2167,20 @@ def get_execution_logs(
     stage_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Use to read a run's logs after get_execution_details. Administrative route: a role without it
-    gets a 403, not empty output.
+    gets 403, not empty output.
 
-    mode="full" (default) reads live CloudWatch; "truncated" the stored copy (often empty).
+    mode="full" (default): live CloudWatch; "truncated": the stored copy (often empty).
     pipeline_execution_id scopes to one step; log_id (an `availableLogs` logId) reads ONE source and
     stage_name one stage, both in full mode with pipeline_execution_id only (an unknown log_id: 404).
 
-    Full mode returns at most `limit` events (default 100, cap 1000) and a `nextToken` when more
+    Full mode returns at most `limit` events (default 100, cap 1000) and a `nextToken` if more
     remain: pass it back with the SAME mode, pipeline_execution_id, limit and filter_pattern; it
-    continues only the `events` list. "The
-    logs show no error" from a page that returned a token is a wrong conclusion. `filter_pattern` is a
+    continues only the `events` list. "No
+    error in the logs" from a page that returned a token is wrong. `filter_pattern` is a
     literal substring; `start_time` / `end_time` are epoch MILLISECONDS.
 
     Without a step the first call also returns `sfnHistoryEvents`; with one, `logSources` gives each
-    source's `status` ("error": cause in `warnings`; "unscoped" and empty: unresolved, not silent)."""
+    source's `status` ("error": cause in `warnings`; "unscoped", empty: unresolved)."""
     params: Dict[str, Any] = {"mode": mode}
     if pipeline_execution_id:
         params["pipelineExecutionId"] = pipeline_execution_id
@@ -2246,9 +2273,9 @@ def list_subscriptions(
     max_items: Optional[int] = None,
     starting_token: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Use to see e-mail event subscriptions (eventName, entityName, databaseId, entityId, subscribers).
-    BOUNDED: `truncated`: pass `NextToken` as `starting_token`.
-    For one asset and user use check_subscription()."""
+    """Use to see YOUR e-mail event subscriptions (eventName, entityName, databaseId, entityId,
+    subscribers): only rows that list the caller, each with the caller as its one subscriber.
+    BOUNDED: `truncated`: pass `NextToken` as `starting_token`."""
     return CLIENT.paginate(
         lambda params: CLIENT.api.list_subscriptions(
             page_size=params["pageSize"],
@@ -2262,8 +2289,9 @@ def list_subscriptions(
 @mcp.tool(title="Check subscription", annotations=READ)
 @tool_result
 def check_subscription(database_id: str, asset_id: str, user_id: str) -> Dict[str, Any]:
-    """Use to tell whether one user is subscribed to an asset's version changes: `subscribed`. The route
-    answers 200 in BOTH cases; `unrecognizedResponse` set means the verdict is unknown."""
+    """Use to tell whether YOU are subscribed to an asset's version changes: `subscribed`. user_id must
+    be your own user ID (vams_status().userId; else 403). The route answers 200 in BOTH cases;
+    `unrecognizedResponse` set means the verdict is unknown."""
     response = CLIENT.api.check_subscription(database_id, asset_id, user_id)
     message = response.get("message") if isinstance(response, dict) else response
     result: Dict[str, Any] = {"subscribed": message == SUBSCRIBED_MESSAGE, "message": message}
@@ -3280,7 +3308,7 @@ if CONFIG.enable_writes:
         """Use to edit a comment's text. Only its CREATOR may (403 otherwise)."""
         return CLIENT.api.update_comment(database_id, asset_id, comment_id, comment_body)
 
-    @mcp.tool(title="Subscribe users", annotations=WRITE)
+    @mcp.tool(title="Subscribe yourself", annotations=WRITE)
     @tool_result
     def create_subscription(
         database_id: str,
@@ -3289,9 +3317,10 @@ if CONFIG.enable_writes:
         event_name: str = SUBSCRIPTION_EVENT_ASSET_VERSION_CHANGE,
         entity_name: str = SUBSCRIPTION_ENTITY_ASSET,
     ) -> Dict[str, Any]:
-        """Use to subscribe users (VAMS user IDs) to an entity's e-mail events (default: an asset's version
-        changes). A user already subscribed is an ERROR, not a no-op, and rejects the whole call; check
-        first, or use update_subscription()."""
+        """Use to subscribe YOURSELF to an entity's e-mail events (default: an asset's version changes).
+        `subscribers` takes exactly one value, your own user ID (vams_status().userId): another ID is 403,
+        more IDs 400.
+        Already subscribed is an ERROR, not a no-op."""
         return CLIENT.api.create_subscription(event_name, entity_name, database_id, entity_id, subscribers)
 
     @mcp.tool(title="Replace subscribers", annotations=WRITE)
@@ -3303,8 +3332,8 @@ if CONFIG.enable_writes:
         event_name: str = SUBSCRIPTION_EVENT_ASSET_VERSION_CHANGE,
         entity_name: str = SUBSCRIPTION_ENTITY_ASSET,
     ) -> Dict[str, Any]:
-        """Use to REPLACE a subscription's subscriber list; this is not an addition: every user not in
-        `subscribers` is unsubscribed. To add one, read list_subscriptions() and send the full list."""
+        """Use create_subscription() or unsubscribe() instead: the API refuses this with 403 for EVERY
+        caller."""
         return CLIENT.api.update_subscription(event_name, entity_name, database_id, entity_id, subscribers)
 
     @mcp.tool(title="Create metadata schema", annotations=WRITE)
@@ -3851,11 +3880,10 @@ if CONFIG.enable_destructive:
         event_name: str = SUBSCRIPTION_EVENT_ASSET_VERSION_CHANGE,
         entity_name: str = SUBSCRIPTION_ENTITY_ASSET,
     ) -> Dict[str, Any]:
-        """Use to delete a WHOLE subscription, every subscriber and the asset's notification topic;
-        `subscribers` is required but the endpoint IGNORES it. To remove one user use unsubscribe()."""
+        """Use unsubscribe() instead: the API refuses this with 403 for EVERY caller."""
         return CLIENT.api.delete_subscription(event_name, entity_name, database_id, entity_id, subscribers)
 
-    @mcp.tool(title="Unsubscribe user", annotations=DESTRUCTIVE)
+    @mcp.tool(title="Unsubscribe yourself", annotations=DESTRUCTIVE)
     @tool_result
     def unsubscribe(
         database_id: str,
@@ -3864,7 +3892,8 @@ if CONFIG.enable_destructive:
         event_name: str = SUBSCRIPTION_EVENT_ASSET_VERSION_CHANGE,
         entity_name: str = SUBSCRIPTION_ENTITY_ASSET,
     ) -> Dict[str, Any]:
-        """Use to remove ONE subscriber and keep the subscription (delete_subscription() removes it all)."""
+        """Use to remove YOUR OWN entry from a subscription; other entries stay. `subscriber` must be
+        your own user ID (vams_status().userId; else 403)."""
         return CLIENT.api.unsubscribe(event_name, entity_name, database_id, entity_id, subscriber)
 
     @mcp.tool(title="Delete metadata schema", annotations=DESTRUCTIVE)

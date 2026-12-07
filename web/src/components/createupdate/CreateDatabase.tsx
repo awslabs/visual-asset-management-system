@@ -44,12 +44,14 @@ const COMPLIANCE_BIND_DATABASE_API_ROUTE = "/compliance/bind/{databaseId}";
 // this component mounted (as the create modal and as the edit modal of a selected row) for
 // callers who may only list databases.
 const BUCKETS_API_ROUTE = "/buckets";
+const NO_BUCKET_AVAILABLE_MESSAGE =
+    "No bucket is available to your role. Ask an administrator for a bucket permission.";
 
 interface CreateDatabaseProps {
     open: boolean;
     setOpen: (open: boolean) => void;
     setReload: (reload: boolean) => void;
-    initState?: DatabaseFields;
+    initState?: DatabaseRecord;
 }
 
 interface DatabaseFields {
@@ -58,6 +60,13 @@ interface DatabaseFields {
     defaultBucketId?: string;
     restrictMetadataOutsideSchemas?: boolean;
     restrictFileUploadsToExtensions?: string;
+}
+
+// The database as GET /database returns it: the saved fields plus the name and prefix of its bucket,
+// which the edit form shows for a bucket the role's bucket list does not include.
+interface DatabaseRecord extends DatabaseFields {
+    bucketName?: string;
+    baseAssetsPrefix?: string;
 }
 
 interface BucketOption {
@@ -199,11 +208,22 @@ export default function CreateDatabase({
     const [buckets, setBuckets] = useState<BucketOption[]>([]);
     const [selectedBucket, setSelectedBucket] = useState<SelectProps.Option | null>(null);
     const [loadingBuckets, setLoadingBuckets] = useState(false);
+    // Whether GET /buckets answered with a list. The API lists only the buckets the role may read, so
+    // an empty answer means no bucket is available to the role.
+    const [bucketsLoaded, setBucketsLoaded] = useState(false);
+    // Whether the bucket list request ended, with or without a list.
+    const [bucketsSettled, setBucketsSettled] = useState(false);
 
     const [groupOptions, setGroupOptions] = useState<MultiselectProps.Option[]>([]);
     const [loadingGroups, setLoadingGroups] = useState(true);
     const [inProgress, setInProgress] = useState(false);
     const [formError, setFormError] = useState("");
+    // Validation messages wait for the first edit, as in UpdateAsset. The dialog opens with an
+    // empty name and description, and each fails its check; the Create button is disabled for the
+    // invalid form whether or not the messages are shown. One bucket message is different: with no
+    // bucket for the role, the field says so at once, because that explains an empty list rather
+    // than something the user typed.
+    const [isFormTouched, setIsFormTouched] = useState(false);
 
     // A failed permissions check is retried once each time the form opens (by the bucket list
     // below); the schema-binding field follows the retried answer.
@@ -330,7 +350,7 @@ export default function CreateDatabase({
                     // API returns an object with Items array
                     const items: BucketOption[] = bucketsData.Items;
                     setBuckets(items);
-                    console.log("Loaded buckets:", items);
+                    setBucketsLoaded(true);
 
                     // Show the bucket the database already uses as selected.
                     const current = items.find(
@@ -362,6 +382,7 @@ export default function CreateDatabase({
                 console.error("Error fetching buckets:", error);
             } finally {
                 setLoadingBuckets(false);
+                setBucketsSettled(true);
             }
         };
 
@@ -375,6 +396,27 @@ export default function CreateDatabase({
         formState.defaultBucketId,
     ]);
 
+    // The bucket list as the API answered it. With none, the role has no bucket to choose; a database
+    // whose bucket is not in the list keeps it, and the form shows the bucket name and prefix the
+    // database record carries instead of a placeholder.
+    const noBucketAvailable = bucketsLoaded && !loadingBuckets && buckets.length === 0;
+    const bucketListSettled =
+        bucketsSettled || (!permissionsLoading && !canListBuckets && !permissionsFailed);
+    const currentBucketNotListed =
+        !!initState?.databaseId &&
+        bucketListSettled &&
+        !!savedState?.defaultBucketId &&
+        formState.defaultBucketId === savedState.defaultBucketId &&
+        !loadingBuckets &&
+        !buckets.some((bucket) => bucket.bucketId === formState.defaultBucketId);
+    // The kept bucket as GET /database named it; never the internal bucket id.
+    const currentBucketLabel =
+        initState?.bucketName && initState.defaultBucketId === formState.defaultBucketId
+            ? `${initState.bucketName}${
+                  initState.baseAssetsPrefix ? ` - ${initState.baseAssetsPrefix}` : ""
+              }`
+            : `the bucket this ${Synonyms.database} uses now`;
+
     // An empty create form for the next database; it keeps the selected bucket so the selector and
     // the form agree.
     const resetCreateForm = () => {
@@ -386,6 +428,7 @@ export default function CreateDatabase({
         setSavedState(null);
         setSelectedSchema(null);
         setInitialSchemaValue(null);
+        setIsFormTouched(false);
     };
 
     // Cancel or dismiss: the unsaved edits are dropped, so an edit form reopens on the database as
@@ -393,6 +436,7 @@ export default function CreateDatabase({
     const closeModal = () => {
         setOpen(false);
         setFormError("");
+        setIsFormTouched(false);
         if (!initState?.databaseId) {
             resetCreateForm();
             return;
@@ -432,6 +476,7 @@ export default function CreateDatabase({
             return;
         }
 
+        setIsFormTouched(true);
         setInProgress(true);
         setFormError("");
         try {
@@ -551,15 +596,18 @@ export default function CreateDatabase({
                         <SpaceBetween direction="vertical" size="s">
                             <FormField
                                 label={`${Synonyms.Database} Name`}
-                                errorText={validateDatabaseName(formState.databaseId)}
+                                errorText={
+                                    isFormTouched && validateDatabaseName(formState.databaseId)
+                                }
                                 constraintText="Required. 4-63 characters: letters, numbers, - and _ only."
                             >
                                 <Input
                                     value={formState.databaseId}
                                     disabled={inProgress || savedState !== null}
-                                    onChange={({ detail }) =>
-                                        setFormState({ ...formState, databaseId: detail.value })
-                                    }
+                                    onChange={({ detail }) => {
+                                        setIsFormTouched(true);
+                                        setFormState({ ...formState, databaseId: detail.value });
+                                    }}
                                     placeholder={`${Synonyms.Database} Name`}
                                     data-testid="database-name"
                                 />
@@ -567,14 +615,18 @@ export default function CreateDatabase({
                             <FormField
                                 label={`${Synonyms.Database} Description`}
                                 constraintText="Required. Max 256 characters."
-                                errorText={validateDatabaseDescriptionLength(formState.description)}
+                                errorText={
+                                    isFormTouched &&
+                                    validateDatabaseDescriptionLength(formState.description)
+                                }
                             >
                                 <Textarea
                                     value={formState.description}
                                     disabled={inProgress}
-                                    onChange={({ detail }) =>
-                                        setFormState({ ...formState, description: detail.value })
-                                    }
+                                    onChange={({ detail }) => {
+                                        setIsFormTouched(true);
+                                        setFormState({ ...formState, description: detail.value });
+                                    }}
                                     rows={4}
                                     placeholder={`${Synonyms.Database} Description`}
                                     data-testid="database-desc"
@@ -582,16 +634,32 @@ export default function CreateDatabase({
                             </FormField>
                             <FormField
                                 label="Default Bucket and Prefix"
-                                constraintText={`Required. Select a bucket and prefix for this ${Synonyms.database}.`}
+                                constraintText={
+                                    currentBucketNotListed
+                                        ? undefined
+                                        : `Required. Select a bucket and prefix for this ${Synonyms.database}.`
+                                }
                                 errorText={
                                     !formState.defaultBucketId
-                                        ? "A default bucket is required"
+                                        ? noBucketAvailable
+                                            ? NO_BUCKET_AVAILABLE_MESSAGE
+                                            : isFormTouched
+                                            ? "A default bucket is required"
+                                            : null
                                         : null
                                 }
                             >
+                                {currentBucketNotListed && (
+                                    <Box margin={{ bottom: "xs" }}>
+                                        <span data-testid="database-bucket-current">
+                                            Current bucket: {currentBucketLabel}
+                                        </span>
+                                    </Box>
+                                )}
                                 <Select
                                     selectedOption={selectedBucket}
                                     onChange={({ detail }) => {
+                                        setIsFormTouched(true);
                                         setSelectedBucket(detail.selectedOption);
                                         setFormState({
                                             ...formState,
@@ -602,10 +670,16 @@ export default function CreateDatabase({
                                         label: bucketOptionLabel(bucket),
                                         value: bucket.bucketId,
                                     }))}
-                                    placeholder="Select a bucket"
+                                    placeholder={
+                                        currentBucketNotListed
+                                            ? "Keep the current bucket"
+                                            : "Select a bucket"
+                                    }
                                     empty={
                                         permissionsLoading || canListBuckets
-                                            ? undefined
+                                            ? noBucketAvailable
+                                                ? NO_BUCKET_AVAILABLE_MESSAGE
+                                                : undefined
                                             : permissionsFailed
                                             ? "The permissions check failed, so the bucket list could not be loaded. Close and reopen this form to try again."
                                             : "Your role does not allow listing buckets."
@@ -622,12 +696,13 @@ export default function CreateDatabase({
                             >
                                 <Checkbox
                                     checked={formState.restrictMetadataOutsideSchemas || false}
-                                    onChange={({ detail }) =>
+                                    onChange={({ detail }) => {
+                                        setIsFormTouched(true);
                                         setFormState({
                                             ...formState,
                                             restrictMetadataOutsideSchemas: detail.checked,
-                                        })
-                                    }
+                                        });
+                                    }}
                                     disabled={inProgress}
                                 >
                                     Enable metadata schema restrictions
@@ -643,12 +718,13 @@ export default function CreateDatabase({
                             >
                                 <Input
                                     value={formState.restrictFileUploadsToExtensions || ""}
-                                    onChange={({ detail }) =>
+                                    onChange={({ detail }) => {
+                                        setIsFormTouched(true);
                                         setFormState({
                                             ...formState,
                                             restrictFileUploadsToExtensions: detail.value,
-                                        })
-                                    }
+                                        });
+                                    }}
                                     placeholder="e.g., .jpg,.png,.pdf or leave blank for all"
                                     disabled={inProgress}
                                     data-testid="database-file-extensions"
@@ -676,13 +752,14 @@ export default function CreateDatabase({
                                 >
                                     <Select
                                         selectedOption={selectedSchema}
-                                        onChange={({ detail }) =>
+                                        onChange={({ detail }) => {
+                                            setIsFormTouched(true);
                                             setSelectedSchema(
                                                 detail.selectedOption?.value
                                                     ? detail.selectedOption
                                                     : null
-                                            )
-                                        }
+                                            );
+                                        }}
                                         options={[
                                             ...(canUnbindComplianceSchema || !initialSchemaValue
                                                 ? [

@@ -390,8 +390,8 @@ async def test_the_new_mutating_tools_are_gated_off_by_default():
 # --- Docstring contracts ----------------------------------------------------
 #
 # Each fragment names a behavior that reads as its opposite: a comment write that overwrites, a
-# subscriber list that replaces, a "remove this user" that removes everyone. The docstring is the only
-# place an agent learns any of it.
+# subscription tool that names only the caller, an update or delete that is always refused. The
+# docstring is the only place an agent learns any of it.
 
 
 @pytest.mark.parametrize("fragment", ["`commentId` the API generates", "16384"])
@@ -404,26 +404,58 @@ def test_update_comment_docstring_states_the_creator_only_rule():
     assert "CREATOR" in docstring and "403" in docstring
 
 
-@pytest.mark.parametrize("fragment", ["REPLACE", "not an addition", "unsubscribed"])
-def test_update_subscription_docstring_states_the_replacement_semantics(fragment):
-    assert fragment in _docstring_of("update_subscription")
-
-
-def test_create_subscription_docstring_states_that_a_duplicate_is_an_error():
-    assert "ERROR, not a no-op" in _docstring_of("create_subscription")
+@pytest.mark.parametrize(
+    "tool,fragments",
+    [
+        ("update_subscription", ["403 for EVERY caller", "create_subscription()", "unsubscribe()"]),
+        ("delete_subscription", ["403 for EVERY caller", "unsubscribe()"]),
+    ],
+)
+def test_the_list_write_docstrings_state_that_every_caller_is_refused(tool, fragments):
+    docstring = _docstring_of(tool)
+    for fragment in fragments:
+        assert fragment in docstring
 
 
 @pytest.mark.parametrize(
-    "fragment", ["WHOLE subscription", "IGNORES", "unsubscribe()", "notification topic"]
+    "tool,fragment",
+    [
+        ("update_subscription", "REPLACE"),
+        ("update_subscription", "not an addition"),
+        ("delete_subscription", "WHOLE subscription"),
+        ("delete_subscription", "IGNORES"),
+        ("create_subscription", "subscribe users"),
+        ("unsubscribe", "ONE subscriber"),
+    ],
 )
-def test_delete_subscription_docstring_states_it_removes_every_subscriber(fragment):
-    assert fragment in _docstring_of("delete_subscription")
+def test_no_subscription_docstring_offers_to_act_for_other_users(tool, fragment):
+    """These phrases describe replacing, deleting or naming other users' entries, which the API
+    refuses for every caller."""
+    assert fragment not in _docstring_of(tool)
 
 
-def test_unsubscribe_docstring_distinguishes_it_from_delete_subscription():
-    docstring = _docstring_of("unsubscribe")
-    assert "ONE subscriber" in docstring
-    assert "delete_subscription()" in docstring
+@pytest.mark.parametrize(
+    "fragment",
+    ["YOURSELF", "exactly one value, your own user ID", "403", "400", "ERROR, not a no-op"],
+)
+def test_create_subscription_docstring_states_the_caller_only_rule(fragment):
+    assert fragment in _docstring_of("create_subscription")
+
+
+@pytest.mark.parametrize(
+    "tool,fragment",
+    [
+        ("unsubscribe", "YOUR OWN entry"),
+        ("unsubscribe", "your own user ID"),
+        ("unsubscribe", "403"),
+        ("check_subscription", "your own user ID"),
+        ("check_subscription", "403"),
+        ("list_subscriptions", "only rows that list the caller"),
+        ("list_subscriptions", "the caller as its one subscriber"),
+    ],
+)
+def test_the_self_service_docstrings_name_only_the_caller(tool, fragment):
+    assert fragment in _docstring_of(tool)
 
 
 @pytest.mark.parametrize(

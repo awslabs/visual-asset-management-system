@@ -69,6 +69,15 @@ def table():
                 {"AttributeName": "metadataSchemaId", "AttributeType": "S"},
                 {"AttributeName": "databaseId:metadataEntityType", "AttributeType": "S"},
             ],
+            GlobalSecondaryIndexes=[{
+                # The index a rename's name-uniqueness check reads.
+                "IndexName": "DatabaseIdMetadataEntityTypeIndex",
+                "KeySchema": [
+                    {"AttributeName": "databaseId:metadataEntityType", "KeyType": "HASH"},
+                    {"AttributeName": "metadataSchemaId", "KeyType": "RANGE"},
+                ],
+                "Projection": {"ProjectionType": "ALL"},
+            }],
             BillingMode="PAY_PER_REQUEST",
         )
         created.put_item(Item=_stored_schema())

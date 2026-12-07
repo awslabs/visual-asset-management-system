@@ -34,6 +34,7 @@ META_PREFIX = "pipelines/sgas/sgas/output/E2/metadata/"
 RESULTS_PREFIX = "pipelines/sgas/sgas/output/E2/results/"
 SUMMARY_KEY = RESULTS_PREFIX + "analysis-summary.json"
 STATUS_KEY = RESULTS_PREFIX + "execution.status.json"
+SKIPPED_KEY = RESULTS_PREFIX + "analysis-skipped.json"
 UNDESCRIBED_KEY = RESULTS_PREFIX + "files-without-description.json"
 ASSET_METADATA_KEY = META_PREFIX + "asset.metadata.json"
 TEXT_MODEL = "us.amazon.nova-pro-v1:0"
@@ -340,9 +341,9 @@ class TestSummary:
         envelope = _envelope(schemas=[er.build_metadata_schema_entry("dbM")])
         _mod, s3, bedrock, state = _summarize(envelope, script=[h.converse_tool_response(dict(SUMMARY_REPLY))],
                                               env=GUARDRAIL_ENV, guardrail_script=guardrail)
-        assert state["analysisStatus"] == "FAILED"
+        assert state["analysisStatus"] == "SKIPPED"
         assert [call["source"] for call in bedrock.guardrail_calls] == ["OUTPUT"]
-        status = s3.json_at("abkt", STATUS_KEY)
+        status = s3.json_at("abkt", SKIPPED_KEY)
         assert status["error"] == "BedrockGuardrailIntervened"
         prefix = "guardrail intervened: Blocked by the guardrail. "
         assert status["cause"].startswith(prefix)

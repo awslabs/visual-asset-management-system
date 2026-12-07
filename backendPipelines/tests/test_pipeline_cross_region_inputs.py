@@ -20,7 +20,7 @@ the Lambda-container pipelines are not gated, because their compute has a route 
 bucket Region, except the same-Region-only class below (third-party container images, and the Miris
 upload, whose client is built for the deployment Region).
 
-The eighteen `manifestHelper.py` copies are one file; byte identity is asserted first so an edit
+The vendored `manifestHelper.py` copies are one file; byte identity is asserted first so an edit
 applied to one copy and not propagated fails here.
 """
 

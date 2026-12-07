@@ -84,15 +84,26 @@ class TestModes:
 @pytest.mark.unit
 class TestKeys:
 
-    def test_keys_gain_a_single_leading_slash(self):
-        selection = PipelineInputFiles(mode="explicit", keys=["a.stl", "//b.obj", " /c/d.ply "])
-        assert selection.keys == ["/a.stl", "/b.obj", "/c/d.ply"]
+    def test_a_key_without_a_leading_slash_gains_one(self):
+        selection = PipelineInputFiles(mode="explicit", keys=["a.stl", " /c/d.ply "])
+        assert selection.keys == ["/a.stl", "/c/d.ply"]
 
-    @pytest.mark.parametrize("key", ["/../x.stl", "/a/../b.stl", "/a", ""],
+    def test_repeated_leading_slashes_are_kept(self):
+        """`//b.obj` is the file whose key has an empty segment after the location, listed at
+        `//b.obj`; it is not the other file `/b.obj`."""
+        selection = PipelineInputFiles(mode="explicit", keys=["/b.obj", "//b.obj", "///b.obj", "/a//b.obj"])
+        assert selection.keys == ["/b.obj", "//b.obj", "///b.obj", "/a//b.obj"]
+
+    @pytest.mark.parametrize("key", ["/../x.stl", "/a/../b.stl", "/", ""],
                              ids=["traversal", "inner-traversal", "too-short", "empty"])
     def test_a_key_the_relative_path_rule_refuses_is_rejected(self, key):
         message = _rejects(mode="explicit", keys=[key])
         assert "keys" in message
+
+    @pytest.mark.parametrize("key", ["//", "///"], ids=["two-slashes", "three-slashes"])
+    def test_a_key_made_only_of_slashes_is_rejected(self, key):
+        message = _rejects(mode="explicit", keys=["//x.glb", key])
+        assert "Every 'keys' entry must name a file" in message
 
     def test_the_key_count_is_bounded(self):
         keys = [f"/file-{i}.stl" for i in range(MAX_EXPLICIT_INPUT_KEYS)]

@@ -55,6 +55,11 @@ def subscription():
     A subscription is keyed on an event, an entity type, the entity's database and its ID (two
     databases may hold assets with the same asset ID), and carries the list of subscribed VAMS users. Notifications are delivered by e-mail, resolved from each
     subscriber's user profile.
+
+    Every command acts only for you, the signed-in user: create and unsubscribe take only your own
+    user ID, list and check show only you, and update and delete are refused for every caller. A
+    403 from these commands means another user's ID was named, the command was update or delete, or
+    your role lacks the command's route or read access to the asset.
     """
     pass
 
@@ -68,10 +73,10 @@ def subscription():
 @requires_setup_and_auth
 def list(ctx: click.Context, page_size: Optional[int], max_items: Optional[int],
          starting_token: Optional[str], json_output: bool):
-    """List subscriptions.
+    """List your subscriptions.
 
-    The listing is filtered to the assets you may read, so it shows the subscriptions you have
-    access to rather than every subscription in the deployment.
+    The listing holds only the subscriptions that list you, on assets you may read, and each one
+    shows you as its only subscriber.
 
     Examples:
         vamscli subscription list
@@ -108,7 +113,7 @@ def list(ctx: click.Context, page_size: Optional[int], max_items: Optional[int],
 @click.option('-i', '--entity-id', required=True,
               help='[REQUIRED] ID of the entity to subscribe to (the assetId for an Asset)')
 @click.option('-s', '--subscriber', multiple=True, required=True,
-              help='[REQUIRED] VAMS user ID to subscribe (repeat for several)')
+              help='[REQUIRED] Your own VAMS user ID; the API accepts exactly one')
 @click.option('--event-name', default=SUBSCRIPTION_EVENT_ASSET_VERSION_CHANGE,
               show_default=True, help='Event to subscribe to')
 @click.option('--entity-name', default=SUBSCRIPTION_ENTITY_ASSET,
@@ -118,25 +123,25 @@ def list(ctx: click.Context, page_size: Optional[int], max_items: Optional[int],
 @requires_setup_and_auth
 def create(ctx: click.Context, database_id: str, entity_id: str, subscriber: Tuple[str, ...], event_name: str,
            entity_name: str, json_output: bool):
-    """Subscribe users to an entity's events.
+    """Subscribe yourself to an entity's events.
 
-    When a subscription already exists for the entity, the listed users are added to it. A user
-    who is already subscribed is rejected rather than ignored, so add only the new ones.
+    Pass your own VAMS user ID as the one --subscriber. Another user's ID is refused (403), and
+    more than one --subscriber is refused (400). Subscribing needs read access to the asset. If you
+    are already subscribed, the call is rejected rather than ignored.
 
-    Each subscriber needs an e-mail address: either on their VAMS user profile, or as their user
-    ID itself.
+    Notifications go to the e-mail address on your VAMS user profile, or to your user ID when it is
+    itself an e-mail address. Amazon SNS sends a confirmation request to each new address.
 
     Examples:
-        vamscli subscription create -d my-db -i my-asset -s alice@example.com
-        vamscli subscription create -d my-db -i my-asset -s alice@example.com -s bob@example.com
-        vamscli subscription create -d my-db -i my-asset -s alice@example.com --json-output
+        vamscli subscription create -d my-db -i my-asset -s your-username@example.com
+        vamscli subscription create -d my-db -i my-asset -s your-username@example.com --json-output
     """
     # Setup/auth already validated by decorator
     profile_manager = get_profile_manager_from_context(ctx)
     config = profile_manager.load_config()
     api_client = APIClient(config['api_gateway_url'], profile_manager)
 
-    output_status(f"Subscribing {len(subscriber)} user(s) to '{entity_id}'...", json_output)
+    output_status(f"Subscribing to '{entity_id}'...", json_output)
 
     try:
         result = api_client.create_subscription(
@@ -150,7 +155,7 @@ def create(ctx: click.Context, database_id: str, entity_id: str, subscriber: Tup
         output_error(
             e, json_output,
             error_type="Subscription Already Exists",
-            helpful_message="Use 'vamscli subscription list' to see who is already subscribed.",
+            helpful_message="You are already subscribed; 'vamscli subscription list' shows your subscriptions.",
         )
         raise click.ClickException(str(e))
     except InvalidSubscriptionDataError as e:
@@ -171,7 +176,7 @@ def create(ctx: click.Context, database_id: str, entity_id: str, subscriber: Tup
 @click.option('-i', '--entity-id', required=True,
               help='[REQUIRED] ID of the subscribed entity (the assetId for an Asset)')
 @click.option('-s', '--subscriber', multiple=True, required=True,
-              help='[REQUIRED] The complete new list of subscribed VAMS user IDs (repeat for several)')
+              help='[REQUIRED] VAMS user ID (repeat for several); the API refuses every update')
 @click.option('--event-name', default=SUBSCRIPTION_EVENT_ASSET_VERSION_CHANGE,
               show_default=True, help='Event the subscription is for')
 @click.option('--entity-name', default=SUBSCRIPTION_ENTITY_ASSET,
@@ -181,14 +186,11 @@ def create(ctx: click.Context, database_id: str, entity_id: str, subscriber: Tup
 @requires_setup_and_auth
 def update(ctx: click.Context, database_id: str, entity_id: str, subscriber: Tuple[str, ...], event_name: str,
            entity_name: str, json_output: bool):
-    """Replace a subscription's subscriber list.
+    """Replace a subscription's subscriber list (refused for every caller).
 
-    The list is a replacement, not an addition: a user left out of it is unsubscribed. To remove
-    one user and leave the rest alone, use 'vamscli subscription unsubscribe'.
-
-    Examples:
-        vamscli subscription update -d my-db -i my-asset -s alice@example.com -s carol@example.com
-        vamscli subscription update -d my-db -i my-asset -s alice@example.com --json-output
+    The API refuses this command with a 403 for every caller: subscriber lists cannot be edited.
+    To subscribe yourself, use 'vamscli subscription create'; to unsubscribe yourself, use
+    'vamscli subscription unsubscribe'.
     """
     # Setup/auth already validated by decorator
     profile_manager = get_profile_manager_from_context(ctx)
@@ -226,8 +228,7 @@ def update(ctx: click.Context, database_id: str, entity_id: str, subscriber: Tup
 @click.option('-i', '--entity-id', required=True,
               help='[REQUIRED] ID of the subscribed entity (the assetId for an Asset)')
 @click.option('-s', '--subscriber', multiple=True, required=True,
-              help='[REQUIRED] Subscribed VAMS user ID; the endpoint requires the list even though '
-                   'the whole subscription is removed')
+              help='[REQUIRED] VAMS user ID (repeat for several); the API refuses every delete')
 @click.option('--event-name', default=SUBSCRIPTION_EVENT_ASSET_VERSION_CHANGE,
               show_default=True, help='Event the subscription is for')
 @click.option('--entity-name', default=SUBSCRIPTION_ENTITY_ASSET,
@@ -238,17 +239,13 @@ def update(ctx: click.Context, database_id: str, entity_id: str, subscriber: Tup
 @requires_setup_and_auth
 def delete(ctx: click.Context, database_id: str, entity_id: str, subscriber: Tuple[str, ...], event_name: str,
            entity_name: str, confirm: bool, json_output: bool):
-    """Delete a whole subscription.
+    """Delete a whole subscription (refused for every caller).
 
-    ⚠️  This removes the subscription record and, for an Asset, deletes the asset's notification
-    topic — so every subscriber is unsubscribed, not only the ones named here. To remove one
-    subscriber, use 'vamscli subscription unsubscribe'.
+    The API refuses this command with a 403 for every caller: subscriptions cannot be deleted, and
+    no subscriber or notification topic is removed. To unsubscribe yourself, use
+    'vamscli subscription unsubscribe'.
 
     The --confirm flag is required.
-
-    Examples:
-        vamscli subscription delete -d my-db -i my-asset -s alice@example.com --confirm
-        vamscli subscription delete -d my-db -i my-asset -s alice@example.com --confirm --json-output
     """
     # Setup/auth already validated by decorator
     profile_manager = get_profile_manager_from_context(ctx)
@@ -258,19 +255,20 @@ def delete(ctx: click.Context, database_id: str, entity_id: str, subscriber: Tup
     try:
         # Require confirmation for deletion
         if not confirm:
+            refused_message = ("The API refuses a subscription delete for every caller, with or without "
+                               "--confirm; use 'vamscli subscription unsubscribe' to remove your own entry.")
             if json_output:
                 import sys
                 error_result = {
                     "error": "Confirmation required",
-                    "message": "Subscription deletion requires the --confirm flag",
+                    "message": refused_message,
                     "entityId": entity_id
                 }
                 output_result(error_result, json_output=True)
                 sys.exit(1)
             else:
-                click.secho("⚠️  Subscription deletion requires explicit confirmation!", fg='yellow', bold=True)
-                click.echo("This deletes the notification topic, unsubscribing every subscriber.")
-                click.echo("Use --confirm flag to proceed with subscription deletion.")
+                click.secho("⚠️  Subscriptions cannot be deleted.", fg='yellow', bold=True)
+                click.echo(refused_message)
                 raise click.ClickException("Confirmation required for subscription deletion")
 
         output_status(f"Deleting the subscription on '{entity_id}'...", json_output)
@@ -289,6 +287,9 @@ def delete(ctx: click.Context, database_id: str, entity_id: str, subscriber: Tup
             helpful_message="Use 'vamscli subscription list' to see existing subscriptions.",
         )
         raise click.ClickException(str(e))
+    except AssetNotFoundError as e:
+        output_error(e, json_output, error_type="Asset Not Found")
+        raise click.ClickException(str(e))
     except InvalidSubscriptionDataError as e:
         output_error(e, json_output, error_type="Invalid Subscription Data")
         raise click.ClickException(str(e))
@@ -300,7 +301,7 @@ def delete(ctx: click.Context, database_id: str, entity_id: str, subscriber: Tup
 @click.option('-i', '--entity-id', required=True,
               help='[REQUIRED] ID of the subscribed entity (the assetId for an Asset)')
 @click.option('-s', '--subscriber', required=True,
-              help='[REQUIRED] The one VAMS user ID to remove from the subscription')
+              help='[REQUIRED] Your own VAMS user ID')
 @click.option('--event-name', default=SUBSCRIPTION_EVENT_ASSET_VERSION_CHANGE,
               show_default=True, help='Event the subscription is for')
 @click.option('--entity-name', default=SUBSCRIPTION_ENTITY_ASSET,
@@ -311,14 +312,15 @@ def delete(ctx: click.Context, database_id: str, entity_id: str, subscriber: Tup
 @requires_setup_and_auth
 def unsubscribe(ctx: click.Context, database_id: str, entity_id: str, subscriber: str, event_name: str,
                 entity_name: str, confirm: bool, json_output: bool):
-    """Remove one subscriber from a subscription.
+    """Unsubscribe yourself from an entity's events.
 
-    The subscription and its remaining subscribers stay. The endpoint removes a single user, so
-    this takes one --subscriber. The --confirm flag is required.
+    Pass your own VAMS user ID as --subscriber; another user's ID is refused (403). Only your entry
+    is removed: the subscription and its other entries stay. Unsubscribing needs read access to the
+    asset. The --confirm flag is required.
 
     Examples:
-        vamscli subscription unsubscribe -d my-db -i my-asset -s bob@example.com --confirm
-        vamscli subscription unsubscribe -d my-db -i my-asset -s bob@example.com --confirm --json-output
+        vamscli subscription unsubscribe -d my-db -i my-asset -s your-username@example.com --confirm
+        vamscli subscription unsubscribe -d my-db -i my-asset -s your-username@example.com --confirm --json-output
     """
     # Setup/auth already validated by decorator
     profile_manager = get_profile_manager_from_context(ctx)
@@ -358,6 +360,9 @@ def unsubscribe(ctx: click.Context, database_id: str, entity_id: str, subscriber
             helpful_message="Use 'vamscli subscription list' to see who is subscribed.",
         )
         raise click.ClickException(str(e))
+    except AssetNotFoundError as e:
+        output_error(e, json_output, error_type="Asset Not Found")
+        raise click.ClickException(str(e))
     except InvalidSubscriptionDataError as e:
         output_error(e, json_output, error_type="Invalid Subscription Data")
         raise click.ClickException(str(e))
@@ -366,19 +371,20 @@ def unsubscribe(ctx: click.Context, database_id: str, entity_id: str, subscriber
 @subscription.command()
 @click.option('-d', '--database-id', required=True, help='[REQUIRED] Database ID of the asset')
 @click.option('-a', '--asset-id', required=True, help='[REQUIRED] Asset ID to check')
-@click.option('-u', '--user-id', required=True, help='[REQUIRED] VAMS user ID to look for')
+@click.option('-u', '--user-id', required=True, help='[REQUIRED] Your own VAMS user ID')
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
 @requires_setup_and_auth
 def check(ctx: click.Context, database_id: str, asset_id: str, user_id: str, json_output: bool):
-    """Check whether a user is subscribed to an asset's version changes.
+    """Check whether you are subscribed to an asset's version changes.
 
-    The endpoint answers for the asset version-change event only, so neither the event nor the
-    entity type is an option here.
+    Pass your own VAMS user ID as --user-id; another user's ID is refused (403). The endpoint
+    answers for the asset version-change event only, so neither the event nor the entity type is
+    an option here.
 
     Examples:
-        vamscli subscription check -d my-db -a my-asset -u alice@example.com
-        vamscli subscription check -d my-db -a my-asset -u alice@example.com --json-output
+        vamscli subscription check -d my-db -a my-asset -u your-username@example.com
+        vamscli subscription check -d my-db -a my-asset -u your-username@example.com --json-output
     """
     # Setup/auth already validated by decorator
     profile_manager = get_profile_manager_from_context(ctx)

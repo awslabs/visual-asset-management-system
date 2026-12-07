@@ -81,6 +81,10 @@ With ordinary keys, 1,500 parts and 1,000 files give a response of about 4.5 MB,
 Because one file is initialized in one request, the cap also bounds a single file's part count: at 1 GiB parts, which the web app uses for files over 15 GB, one file can be up to 1,500 GiB.
 :::
 
+### Bulk Download Request Size Limits
+
+A bulk download request (`keys`) returns one presigned URL per file, and each URL carries the file's Amazon S3 key, percent-encoded, beside a signed query string. The 1,500-key cap bounds the number of URLs. The backend also measures the response it built and refuses one over **6 MiB less 64 KiB** (6,225,920 bytes) with `400` ("Download request too large; split the keys across several requests"), which keeps the response under the **AWS Lambda synchronous response limit (6 MB)**. A request of 1,500 files stays inside the budget with keys of letters and digits, even at the 1,024-byte Amazon S3 key limit. Keys with characters a URL percent-encodes reach it at fewer files, and keys of non-ASCII characters reach it soonest, because each such character costs up to twelve bytes in a URL. Send such a request as several smaller ones.
+
 ### Internal Pagination of Large Listings
 
 Several backend reads page through their data source **internally** (server-side), so callers always receive the complete result without supplying pagination parameters:
@@ -197,18 +201,20 @@ To limit the exposure:
 
 The blocked extension list is enforced only on files written through the VAMS API: uploads, and the destination file name of a move, rename or copy. Files added directly to the Amazon S3 asset bucket bypass it when they are written. The blocked MIME type list does not refuse an upload (see [Blocked File Types](../architecture/security.md#blocked-file-types)). Both lists are checked against a stored file's name and content type when it is downloaded, streamed, exported or zipped. The following file extensions are blocked on upload:
 
-| Extension              | Description                  |
-| ---------------------- | ---------------------------- |
-| `.exe`, `.dll`, `.com` | Executable files             |
-| `.bat`, `.cmd`         | Batch and command scripts    |
-| `.jar`, `.java`        | Java archives and source     |
-| `.php`                 | PHP scripts                  |
-| `.vbs`                 | VBScript files               |
-| `.reg`                 | Registry files               |
-| `.pif`, `.lnk`         | Shortcut files               |
-| `.bak`                 | Backup files                 |
-| `.nat`                 | NAT files                    |
-| `.docm`                | Macro-enabled Word documents |
+| Extension                                   | Description                                                                        |
+| ------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `.exe`, `.dll`, `.com`                      | Executable files                                                                   |
+| `.bat`, `.cmd`                              | Batch and command scripts                                                          |
+| `.jar`, `.java`                             | Java archives and source                                                           |
+| `.php`                                      | PHP scripts                                                                        |
+| `.vbs`                                      | VBScript files                                                                     |
+| `.reg`                                      | Registry files                                                                     |
+| `.pif`, `.lnk`                              | Shortcut files                                                                     |
+| `.bak`                                      | Backup files                                                                       |
+| `.nat`                                      | NAT files                                                                          |
+| `.docm`, `.dotm`                            | Macro-enabled Word documents and templates                                         |
+| `.xlsm`, `.xltm`, `.xlam`                   | Macro-enabled Excel workbooks and templates, and Excel add-ins                     |
+| `.pptm`, `.potm`, `.ppsm`, `.ppam`, `.sldm` | Macro-enabled PowerPoint presentations, templates, slide shows, add-ins and slides |
 
 ### Folder Selection in Firefox
 

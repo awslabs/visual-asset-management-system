@@ -26,7 +26,7 @@ rowModel = importlib.import_module("common.auditSearch.rowModel")
 parsers = importlib.import_module("common.auditSearch.parsers")
 GROUPS = importlib.import_module("common.auditLogGroups")
 
-TOKEN = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl"
+TOKEN = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl"  # pragma: allowlist secret - test fixture, a token stub with no valid signature
 
 
 def parse(message, group="auditActions"):
@@ -44,8 +44,8 @@ class TestRedaction:
     @pytest.mark.parametrize("text,gone", [
         (f"Authorization: Bearer {TOKEN}", TOKEN),
         (f"token {TOKEN} end", TOKEN),
-        ("key AKIAABCDEFGHIJKLMNOP end", "AKIAABCDEFGHIJKLMNOP"),
-        ("key ASIAABCDEFGHIJKLMNOP end", "ASIAABCDEFGHIJKLMNOP"),
+        ("key AKIAABCDEFGHIJKLMNOP end", "AKIAABCDEFGHIJKLMNOP"),  # pragma: allowlist secret - test fixture, an example key id, not a credential
+        ("key ASIAABCDEFGHIJKLMNOP end", "ASIAABCDEFGHIJKLMNOP"),  # pragma: allowlist secret - test fixture, an example key id, not a credential
         ("https://b.s3.amazonaws.com/k?X-Amz-Signature=deadbeef&X-Amz-Date=1", "deadbeef"),
         ("https://b.s3.amazonaws.com/k?X-Amz-Credential=AKIA%2F2026&a=1", "AKIA%2F2026"),
         ("https://b.s3.amazonaws.com/k?X-Amz-Security-Token=zzz999&a=1", "zzz999"),
@@ -61,7 +61,7 @@ class TestRedaction:
         assert value == {"note": "a plain sentence", "n": 3, "ok": True, "none": None} and truncated is False
 
     def test_key_name_redaction_still_applies(self):
-        value, _ = redaction.redact_value({"password": "p4ss", "configBody": "PROMPT", "searchText": {"q": "x"},
+        value, _ = redaction.redact_value({"password": "p4ss", "configBody": "PROMPT", "searchText": {"q": "x"},  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
                                            "nested": {"secretAccessKey": "k"}})
         text = json.dumps(value)
         for secret in ("p4ss", "PROMPT", '"q"', '"k"'):
@@ -423,18 +423,18 @@ class TestInvisibleCharacters:
 @pytest.mark.unit
 class TestMoreCredentialShapes:
     @pytest.mark.parametrize("text,gone", [
-        ("token ghp_" + "a1B2c3D4e5" * 4 + " end", "ghp_a1B2c3D4e5"),
+        ("token ghp_" + "a1B2c3D4e5" * 4 + " end", "ghp_a1B2c3D4e5"),  # pragma: allowlist secret - test fixture, a hash or id, not a secret
         ("github_pat_" + "11ABCDEFG0_" * 4 + " end", "github_pat_11ABCDEFG0_"),
-        ("slack xoxb-1234567890-abcdefghij end", "xoxb-1234567890"),
+        ("slack xoxb-1234567890-abcdefghij end", "xoxb-1234567890"),  # pragma: allowlist secret - test fixture, a fake token with a sequential body
         ("slack xapp-1-A0123456789-abcdef end", "xapp-1-A0123456789"),
         ("Authorization: Basic dXNlcjpwYXNzd29yZDEyMw==", "dXNlcjpwYXNzd29yZDEyMw"),
         ("basic QWxhZGRpbjpvcGVuIHNlc2FtZQ", "QWxhZGRpbjpvcGVuIHNlc2FtZQ"),
-        ("key AIza" + "A1b2C3d4E5" * 3 + "abcde end", "AIzaA1b2C3d4E5"),
+        ("key AIza" + "A1b2C3d4E5" * 3 + "abcde end", "AIzaA1b2C3d4E5"),  # pragma: allowlist secret - test fixture, a hash or id, not a secret
         ("sk_live_" + "A1b2C3d4E5f6G7h8", "sk_live_A1b2"),
-        ("npm_" + "A1b2C3d4E5" * 3 + "abcdef", "npm_A1b2C3d4E5"),
-        ("clone https://deploy:s3cr3tPassw0rd@git.example.com/org/repo.git", "s3cr3tPassw0rd"),
-        ("-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----", "MIIEowIBAAKCAQEA"),
-        ("-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkq", "MIIEvQIBADANBgkq"),
+        ("npm_" + "A1b2C3d4E5" * 3 + "abcdef", "npm_A1b2C3d4E5"),  # pragma: allowlist secret - test fixture, a hash or id, not a secret
+        ("clone https://deploy:s3cr3tPassw0rd@git.example.com/org/repo.git", "s3cr3tPassw0rd"),  # pragma: allowlist secret - test fixture, example URL credentials
+        ("-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEA\n-----END RSA PRIVATE KEY-----", "MIIEowIBAAKCAQEA"),  # pragma: allowlist secret - test fixture, a PEM header stub, not a key
+        ("-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkq", "MIIEvQIBADANBgkq"),  # pragma: allowlist secret - test fixture, a PEM header stub, not a key
     ])
     def test_the_credential_is_replaced(self, text, gone):
         value, _ = redaction.redact_value({"note": text})
@@ -450,14 +450,14 @@ class TestMoreCredentialShapes:
         assert redaction.redact_string_shapes(text) == text
 
     def test_a_credential_after_a_long_prefix_is_still_replaced(self):
-        text = "x " * 3000 + "ghp_" + "a1B2c3D4e5" * 4
+        text = "x " * 3000 + "ghp_" + "a1B2c3D4e5" * 4  # pragma: allowlist secret - test fixture, a hash or id, not a secret
         assert "ghp_a1B2" not in redaction.redact_string_shapes(text)
 
     def test_hostile_text_does_not_blow_up_the_scan(self):
         import time
         hostile = ["Basic " + "A" * 100000, "-----BEGIN " + "A " * 20000, "xoxb-" + "-" * 100000,
                    "https://" + "a" * 100000 + ":", "ghp_" + "a" * 100000, "Basic " + "+/" * 50000,
-                   "://" * 30000, "-----BEGIN PRIVATE KEY-----" * 2000]
+                   "://" * 30000, "-----BEGIN PRIVATE KEY-----" * 2000]  # pragma: allowlist secret - test fixture, a PEM header stub, not a key
         started = time.monotonic()
         for text in hostile:
             redaction.redact_string_shapes(text)

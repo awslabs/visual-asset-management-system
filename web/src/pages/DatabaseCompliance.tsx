@@ -174,6 +174,10 @@ export const bindingApplyBusy = (apply: ComplianceBindingApply | null | undefine
     !!apply && (apply.status === BINDING_APPLY_APPLYING || apply.status === BINDING_APPLY_STALLED);
 
 const COMPLIANCE_SCHEMAS_API_ROUTE = "/compliance/schemas";
+// The route the overview reads. The page loads only when the API's route listing allows it, so a
+// role with web access to /databases and no compliance API routes sees the no-access panel
+// instead of two refused calls.
+export const COMPLIANCE_STATE_DATABASE_API_ROUTE = "/compliance/state/{databaseId}";
 const COMPLIANCE_BIND_DATABASE_API_ROUTE = "/compliance/bind/{databaseId}";
 // Evaluate All (the database's tracked assets); offered only to a caller who may call it.
 export const COMPLIANCE_EVALUATE_DATABASE_API_ROUTE = "/compliance/evaluate/{databaseId}";
@@ -277,7 +281,13 @@ const DatabaseCompliancePage: React.FC = () => {
 
     // The database's schema binding. The control is offered to a caller who may list schemas and
     // bind or unbind one; asset-level bindings are set in the asset editor.
-    const { can: canCallRoute } = useAllowedRoutes();
+    const { can: canCallRoute, loading: routesLoading, failed: routesFailed } = useAllowedRoutes();
+    // The decision comes from the API's route listing. Nothing is read while it loads; when the
+    // listing itself cannot be fetched the page reads as before and the API answers each call.
+    const routesDecided = !routesLoading;
+    const noAccess =
+        routesDecided && !routesFailed && !canCallRoute("GET", COMPLIANCE_STATE_DATABASE_API_ROUTE);
+    const mayRead = routesDecided && !noAccess;
     const canListSchemas = canCallRoute("GET", COMPLIANCE_SCHEMAS_API_ROUTE);
     const canBind = canListSchemas && canCallRoute("PUT", COMPLIANCE_BIND_DATABASE_API_ROUTE);
     const canUnbind = canListSchemas && canCallRoute("DELETE", COMPLIANCE_BIND_DATABASE_API_ROUTE);
@@ -318,7 +328,7 @@ const DatabaseCompliancePage: React.FC = () => {
 
     const loadPage = useCallback(
         async (pageNumber: number, startingToken: string | undefined) => {
-            if (!databaseId) return;
+            if (!databaseId || !mayRead) return;
             const isCurrent = beginOverviewLoad();
             // The URL already names another database: the filters followed it before the route's
             // `databaseId` did, and the load for that database follows. Nothing is requested for
@@ -389,6 +399,7 @@ const DatabaseCompliancePage: React.FC = () => {
             filters.evaluationError,
             filters.text,
             filters.sort,
+            mayRead,
         ]
     );
 
@@ -407,7 +418,7 @@ const DatabaseCompliancePage: React.FC = () => {
     // showing what it shows (no loading state), and a failed read is left to the next one.
     const loadBinding = useCallback(
         async (options?: { quiet?: boolean }) => {
-            if (!databaseId) return;
+            if (!databaseId || !mayRead) return;
             const quiet = !!options?.quiet;
             const isCurrent = beginBindingLoad();
             const routeDatabaseId = overviewRouteDatabaseId();
@@ -455,7 +466,7 @@ const DatabaseCompliancePage: React.FC = () => {
                 );
             }
         },
-        [beginBindingLoad, databaseId, restartWalk]
+        [beginBindingLoad, databaseId, mayRead, restartWalk]
     );
 
     // While a binding change is applied, or its evaluations are queued, the binding is read again
@@ -808,6 +819,29 @@ const DatabaseCompliancePage: React.FC = () => {
                 {applyDescription}
             </SpaceBetween>
         );
+
+    if (noAccess) {
+        return (
+            <Box padding={VAMS_PAGE_PADDING}>
+                <SpaceBetween size="l">
+                    <BreadcrumbGroup
+                        items={[
+                            { text: Synonyms.Databases, href: "#/databases" },
+                            { text: `${databaseId || ""} Compliance`, href: "" },
+                        ]}
+                    />
+                    <Alert
+                        type="info"
+                        statusIconAriaLabel="Info"
+                        data-testid="compliance-no-access"
+                    >
+                        You do not have access to the compliance overview of this{" "}
+                        {Synonyms.database}.
+                    </Alert>
+                </SpaceBetween>
+            </Box>
+        );
+    }
 
     return (
         // The page margins every VAMS list page uses (VAMS_PAGE_PADDING).

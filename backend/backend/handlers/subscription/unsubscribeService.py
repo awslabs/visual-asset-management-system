@@ -14,11 +14,12 @@ from common.auth.apiEvent import normalize_event
 from common.constants import STANDARD_JSON_RESPONSE
 from common.validators import validate, normalize_userid_array
 from handlers.authz import CasbinEnforcer
-from common.dynamodb import get_asset_object_from_id, asset_authorization_object
+from common.dynamodb import get_asset_object_from_id, asset_authorization_object, batch_get_items
 from common.commentSubscriptionKeys import subscription_audit_id, subscription_key
+from common.subscriptionCaller import refusal_audit_data, self_only_refusal
 from models.common import VAMSGeneralErrorResponse
 from customLogging.logger import safeLogger
-from customLogging.auditLogging import audited_handler, log_action
+from customLogging.auditLogging import audited_handler, log_action, log_authorization
 
 claims_and_roles = {}
 logger = safeLogger(service="UnsubscriptionService")
@@ -33,6 +34,7 @@ sns_client = boto3.client('sns', config=retry_config)
 try:
     subscription_table_name = get_table_name(ResourceKeys.SUBSCRIPTIONS_STORAGE_TABLE)
     asset_table_name = get_table_name(ResourceKeys.ASSET_STORAGE_TABLE)
+    user_table_name = get_table_name(ResourceKeys.USER_STORAGE_TABLE)
 except Exception as e:
     logger.exception("Failed loading resource names")
     raise e
@@ -68,7 +70,12 @@ def delete_sns_subscriptions(database_id, asset_id, subscribers, delete_sns=Fals
         return
 
     resp = sns_client.list_subscriptions_by_topic(TopicArn=asset_obj.get("snsTopic"))
-    subscription_arns = [subscription['SubscriptionArn'] for subscription in resp['Subscriptions'] if subscription['Endpoint'] in subscribers]
+    wanted_endpoints = {endpoint.lower() for endpoint in subscribers}
+    subscription_arns = [
+        subscription['SubscriptionArn']
+        for subscription in resp['Subscriptions']
+        if subscription['Endpoint'].lower() in wanted_endpoints
+    ]
 
     for subscription_arn in subscription_arns:
         if subscription_arn != "PendingConfirmation":
@@ -104,6 +111,45 @@ def get_subscription_obj(body):
     return resp.get('Item')
 
 
+def _resolve_profile_email(user_id):
+    """The address the asset topic uses for a user: the profile email, like the subscribe path."""
+    from .subscriptionService import (  # noqa: WPS433 (lazy import)
+        get_userProfile_Email,
+    )
+
+    return get_userProfile_Email(user_id)
+
+
+def _profile_emails(user_ids):
+    """{userId: profile email} for the user records among `user_ids` that carry a non-empty email.
+
+    One BatchGetItem per 100 IDs; a key the batch read could not complete is read again on its own,
+    so a throttled read is never taken for a user without a profile email."""
+    if not user_ids:
+        return {}
+    rows, unresolved = batch_get_items(dynamodb, user_table_name, [{'userId': user_id} for user_id in user_ids])
+    if unresolved:
+        user_table = dynamodb.Table(user_table_name)
+        for key in unresolved:
+            item = user_table.get_item(Key=key).get('Item')
+            if item:
+                rows.append(item)
+    return {row['userId']: row['email'] for row in rows if row.get('userId') and row.get('email')}
+
+
+def _addresses_of_other_entries(entries, caller):
+    """The lower-cased topic addresses the row's entries other than the caller's resolve to.
+
+    Each entry stands for its own value (an email-shaped user ID or an address that is no user's ID)
+    and, for a user with a profile email, for that email: the two forms the subscribe path puts on
+    the topic. The caller's release keeps these, so another entry's mail is not stopped."""
+    others = sorted({entry for entry in entries if entry != caller})
+    profile_emails = _profile_emails(others)
+    addresses = {entry.lower() for entry in others}
+    addresses.update(email.lower() for email in profile_emails.values())
+    return addresses
+
+
 def delete_subscription(body):
     response = copy.deepcopy(STANDARD_JSON_RESPONSE)
     subscription_table = dynamodb.Table(subscription_table_name)
@@ -122,8 +168,24 @@ def delete_subscription(body):
     # for a subscriber the row no longer lists -- a retry after a failure between the two writes
     # still owes the SNS half, and it is a no-op for an endpoint the topic never carried.
     if body["entityName"] == "Asset":
-        delete_sns_subscriptions(body["databaseId"], body["entityId"], list(body["subscribers"]),
-                                 delete_sns=False)
+        # The topic carries resolved addresses: the profile email, or the value as submitted
+        # when no profile email is set. Resolve every submitted value -- an email-shaped user
+        # ID can still have a different profile email -- and keep the submitted one as a match
+        # too, so a topic endpoint stored under it is released as well (#2028).
+        endpoints = set(body["subscribers"])
+        for submitted in body["subscribers"]:
+            email = _resolve_profile_email(submitted)
+            if email != "INVALID_FORMAT":
+                endpoints.add(email)
+
+        # An address another entry on the row still resolves to stays on the topic: that entry is
+        # still subscribed, so only the caller's entry leaves the row and the address keeps its mail
+        kept = _addresses_of_other_entries(existing_subscribers, subscriber)
+        endpoints = {endpoint for endpoint in endpoints if endpoint.lower() not in kept}
+
+        if endpoints:
+            delete_sns_subscriptions(body["databaseId"], body["entityId"], endpoints,
+                                     delete_sns=False)
 
     if subscriber in existing_subscribers:
         existing_subscribers.remove(subscriber)
@@ -213,11 +275,22 @@ def lambda_handler(event, context):
             response['body'] = json.dumps({"message": "Not Authorized"})
             return response
 
-        # Tier 2 on the asset of the named database, decided before its existence is revealed
+        # The one subscriber removed is the caller, decided before the asset is read
+        refusal = self_only_refusal(body['subscribers'], claims_and_roles)
+        if refusal:
+            response['statusCode'], message = refusal
+            if response['statusCode'] == 403:
+                log_authorization(claims_and_roles, False, refusal_audit_data(
+                    httpMethod, "/unsubscribe", body["databaseId"], body["entityId"]))
+            response['body'] = json.dumps({"message": message})
+            return response
+
+        # Tier 2 on the asset of the named database, decided before its existence is revealed.
+        # Unsubscribing yourself needs read access to the asset.
         database_id, asset_id = body["databaseId"], body["entityId"]
         asset_object = get_asset_object_from_id(database_id, asset_id)
         authorization_object = asset_authorization_object(asset_object, database_id, asset_id)
-        if httpMethod != 'DELETE' or not casbin_enforcer.enforce(authorization_object, "POST"):
+        if httpMethod != 'DELETE' or not casbin_enforcer.enforce(authorization_object, "GET"):
             response['statusCode'] = 403
             response['body'] = json.dumps({"message": "Not Authorized"})
             return response

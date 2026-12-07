@@ -51,6 +51,9 @@ os.environ.setdefault("AWS_LAMBDA_FUNCTION_NAME", "vectorReindexer-test")
 _REAL_MODULES = {
     "common.indexing.documentIds": os.path.join(_BACKEND, "common", "indexing", "documentIds.py"),
     "common.indexing.fileEnumeration": os.path.join(_BACKEND, "common", "indexing", "fileEnumeration.py"),
+    "common.indexing.geoLocation": os.path.join(_BACKEND, "common", "indexing", "geoLocation.py"),
+    "common.indexing.metadataRecords": os.path.join(_BACKEND, "common", "indexing", "metadataRecords.py"),
+    "common.dynamoDbMetadataKeys": os.path.join(_BACKEND, "common", "dynamoDbMetadataKeys.py"),
     "common.vectorsearch.embeddings": os.path.join(_BACKEND, "common", "vectorsearch", "embeddings.py"),
     "common.vectorsearch.vectorStore": os.path.join(_BACKEND, "common", "vectorsearch", "vectorStore.py"),
 }
@@ -103,13 +106,13 @@ SEGMENT_KEY = "t0000083456"
 
 
 def seeded_item(pk, file_version_key, version_id, is_latest=True, is_archived=False,
-                segment_kind="none", pipeline_execution_id="pe-1"):
+                segment_kind="none", pipeline_execution_id="pe-1", embedding_model_id=None):
     """A stored vector item reduced to the attributes the lifecycle rules read.
 
     The two flags are the bools `VectorItem` carries; their `"true"`/`"false"` wire form is the store's to
     write and the Stubber contract tests assert it, so nothing in this fake spells a flag as a string.
     """
-    return {
+    item = {
         "databaseId:assetId": pk,
         "fileVersionKey": file_version_key,
         "versionId": version_id,
@@ -118,6 +121,9 @@ def seeded_item(pk, file_version_key, version_id, is_latest=True, is_archived=Fa
         "segmentKind": segment_kind,
         "pipelineExecutionId": pipeline_execution_id,
     }
+    if embedding_model_id is not None:
+        item["embeddingModelId"] = embedding_model_id
+    return item
 
 
 def _seeded_from(item):
@@ -225,6 +231,11 @@ class FakeVectorStore:
     def item_exists(self, pk, sort_key):
         self.calls.append(("item_exists", pk, sort_key))
         return any(item["databaseId:assetId"] == pk and item["fileVersionKey"] == sort_key for item in self.seeded)
+
+    def item_exists_for_model(self, pk, sort_key, model_id):
+        self.calls.append(("item_exists_for_model", pk, sort_key, model_id))
+        return any(item["databaseId:assetId"] == pk and item["fileVersionKey"] == sort_key
+                   and item.get("embeddingModelId") == model_id for item in self.seeded)
 
     def delete_other_run_segments(self, pk, key_path, version_id, pipeline_execution_id):
         self.calls.append(("delete_other_run_segments", pk, key_path, version_id, pipeline_execution_id))

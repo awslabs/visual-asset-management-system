@@ -13,6 +13,7 @@ dependencies = [
 [tool.uv]
 package = false
 required-version = "==0.13.8"
+exclude-newer = "7 days"
 # These packages install into the VAMS CLI's virtual environment, so a package both sets share is held to the
 # version tools/VamsCLI/requirements.lock pins. Keep this list in step with that lock.
 constraint-dependencies = ["typing-extensions==4.16.0"]

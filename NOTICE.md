@@ -71,6 +71,7 @@ This software includes third party software subject to the following copyrights:
 | fast-xml-parser                     | ^5.12.0       | MIT                     |
 | fcs                                 | ^0.1.3        | MIT                     |
 | geotiff                             | ^3.0.5        | MIT                     |
+| jest                                | ^30.5.2       | MIT                     |
 | jodit                               | 4.13.10       | MIT                     |
 | jodit-react                         | ^5.3.21       | MIT                     |
 | localforage                         | ^1.10.0       | Apache-2.0              |
@@ -191,6 +192,8 @@ This software includes third party software subject to the following copyrights:
 | casbin                | 1.36.0     | Apache-2.0 |
 | locked-dict           | 2023.10.22 | MIT        |
 | boto3                 | 1.43.126   | Apache-2.0 |
+| botocore              | 1.43.126   | Apache-2.0 |
+| urllib3               | >=2.6.0,<3 | MIT        |
 
 ---
 
@@ -336,13 +339,15 @@ release's PyPI metadata.
 
 | Name                  | Version | License                        | Notes                                                                                                                            |
 | :-------------------- | :------ | :----------------------------- | :------------------------------------------------------------------------------------------------------------------------------- |
-| Blender               | 5.2.3   | GPL-3.0-or-later               | Invoked as a subprocess inside an image built in the deploying account; not linked. https://projects.blender.org/blender/blender |
+| Blender               | 5.2.5   | GPL-3.0-or-later               | Invoked as a subprocess inside an image built in the deploying account; not linked. https://projects.blender.org/blender/blender |
 | boto3                 | 1.43.89 | Apache-2.0                     | AWS SDK for Python                                                                                                               |
 | botocore              | 1.43.89 | Apache-2.0                     | AWS SDK for Python (core)                                                                                                        |
 | numpy                 | 2.4.3   | BSD-3-Clause                   | Mesh attribute computation                                                                                                       |
 | trimesh               | 4.11.4  | MIT                            | Mesh loading and attribute extraction                                                                                            |
 | aws-lambda-powertools | 3.2.0   | MIT-0                          | Lambda utilities                                                                                                                 |
 | usd-core              | 26.8    | Modified Apache-2.0 (TOST-1.0) | OpenUSD Python bindings: the handler reads USD layers to find the files a scene references                                       |
+| urllib3               | 2.8.0   | MIT                            | Installed into Blender's bundled Python, replacing the release the Blender archive ships                                         |
+| setuptools            | 84.2.1  | MIT                            | Installed into Blender's bundled Python, replacing the release the Blender archive ships                                         |
 
 **3D render Lambda image (Dockerfile.lambda)**
 
@@ -370,34 +375,34 @@ release's PyPI metadata.
 
 **Media extraction image**
 
-| Name                               | Version     | License                                | Notes                                                                                                                                                                  |
-| :--------------------------------- | :---------- | :------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| FFmpeg (bundled by imageio-ffmpeg) | 7.0.2       | GPL-3.0-or-later                       | Static binary shipped inside the imageio-ffmpeg wheel (the johnvansickle.com static build, configured with `--enable-gpl --enable-version3`); invoked as a subprocess. |
-| aws-lambda-powertools              | 3.2.0       | MIT-0                                  | Lambda utilities                                                                                                                                                       |
-| boto3                              | 1.43.89     | Apache-2.0                             | AWS SDK for Python                                                                                                                                                     |
-| botocore                           | 1.43.89     | Apache-2.0                             | AWS SDK for Python (core)                                                                                                                                              |
-| certifi                            | 2026.10.23  | MPL-2.0                                | CA bundle (pyproj dependency)                                                                                                                                          |
-| charset-normalizer                 | 3.5.1       | MIT                                    | Text encoding detection                                                                                                                                                |
-| defusedxml                         | 0.7.1       | PSF-2.0                                | Safe XML parsing                                                                                                                                                       |
-| et_xmlfile                         | 2.0.0       | MIT                                    | Streaming XML writer (openpyxl dependency)                                                                                                                             |
-| imageio-ffmpeg                     | 0.6.0       | BSD-2-Clause                           | FFmpeg wrapper for video frame extraction                                                                                                                              |
-| jmespath                           | 1.1.0       | MIT                                    | JSON querying (boto3 dependency)                                                                                                                                       |
-| lxml                               | 6.1.3       | BSD-3-Clause                           | XML processing (python-docx / python-pptx dependency)                                                                                                                  |
-| numpy                              | 2.5.5       | BSD-3-Clause AND 0BSD AND MIT AND Zlib | Array library (tifffile); bundles OpenBLAS, libgfortran (GCC exception)                                                                                                |
-| openpyxl                           | 3.1.5       | MIT                                    | Excel workbook text extraction                                                                                                                                         |
-| Pillow                             | 13.0.0      | MIT-CMU                                | Image processing                                                                                                                                                       |
-| pyproj                             | 3.8.0       | MIT                                    | Footprint reprojection; bundles PROJ, libcurl, libtiff, SQLite                                                                                                         |
-| pypdfium2                          | 5.13.0      | BSD-3-Clause / Apache-2.0 (PDFium)     | PDF page rendering                                                                                                                                                     |
-| python-dateutil                    | 2.9.0.post0 | Apache-2.0 / BSD-3-Clause (dual)       | Date parsing (boto3 dependency)                                                                                                                                        |
-| python-docx                        | 1.2.0       | MIT                                    | Word document text extraction                                                                                                                                          |
-| python-pptx                        | 1.0.2       | MIT                                    | PowerPoint document text extraction                                                                                                                                    |
-| s3transfer                         | 0.19.2      | Apache-2.0                             | S3 transfer manager (boto3 dependency)                                                                                                                                 |
-| six                                | 1.17.0      | MIT                                    | Python 2/3 compatibility (dependency)                                                                                                                                  |
-| tifffile                           | 2026.11.16  | BSD-3-Clause                           | TIFF header reading for GeoTIFF/COG facts                                                                                                                              |
-| tinytag                            | 2.3.2       | MIT                                    | Audio and video metadata tags                                                                                                                                          |
-| typing-extensions                  | 4.16.0      | PSF-2.0                                | Typing backports                                                                                                                                                       |
-| urllib3                            | 2.8.0       | MIT                                    | HTTP client (boto3 dependency)                                                                                                                                         |
-| XlsxWriter                         | 3.2.9       | BSD-2-Clause                           | Excel writer (python-pptx dependency)                                                                                                                                  |
+| Name                  | Version     | License                                | Notes                                                                                                                               |
+| :-------------------- | :---------- | :------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------- |
+| FFmpeg                | 9.1         | GPL-3.0-or-later                       | FFmpeg-Builds (BtbN) static linux64 GPL release build, checksum-verified at build time; run through imageio-ffmpeg as a subprocess. |
+| aws-lambda-powertools | 3.2.0       | MIT-0                                  | Lambda utilities                                                                                                                    |
+| boto3                 | 1.43.89     | Apache-2.0                             | AWS SDK for Python                                                                                                                  |
+| botocore              | 1.43.89     | Apache-2.0                             | AWS SDK for Python (core)                                                                                                           |
+| certifi               | 2026.10.23  | MPL-2.0                                | CA bundle (pyproj dependency)                                                                                                       |
+| charset-normalizer    | 3.5.1       | MIT                                    | Text encoding detection                                                                                                             |
+| defusedxml            | 0.7.1       | PSF-2.0                                | Safe XML parsing                                                                                                                    |
+| et_xmlfile            | 2.0.0       | MIT                                    | Streaming XML writer (openpyxl dependency)                                                                                          |
+| imageio-ffmpeg        | 0.8.2       | BSD-2-Clause                           | FFmpeg wrapper for video frame extraction; the binary the wheel bundles is removed from the image                                   |
+| jmespath              | 1.1.0       | MIT                                    | JSON querying (boto3 dependency)                                                                                                    |
+| lxml                  | 6.1.3       | BSD-3-Clause                           | XML processing (python-docx / python-pptx dependency)                                                                               |
+| numpy                 | 2.5.5       | BSD-3-Clause AND 0BSD AND MIT AND Zlib | Array library (tifffile); bundles OpenBLAS, libgfortran (GCC exception)                                                             |
+| openpyxl              | 3.1.5       | MIT                                    | Excel workbook text extraction                                                                                                      |
+| Pillow                | 13.0.0      | MIT-CMU                                | Image processing                                                                                                                    |
+| pyproj                | 3.8.0       | MIT                                    | Footprint reprojection; bundles PROJ, libcurl, libtiff, SQLite                                                                      |
+| pypdfium2             | 5.13.0      | BSD-3-Clause / Apache-2.0 (PDFium)     | PDF page rendering                                                                                                                  |
+| python-dateutil       | 2.9.0.post0 | Apache-2.0 / BSD-3-Clause (dual)       | Date parsing (boto3 dependency)                                                                                                     |
+| python-docx           | 1.2.0       | MIT                                    | Word document text extraction                                                                                                       |
+| python-pptx           | 1.0.2       | MIT                                    | PowerPoint document text extraction                                                                                                 |
+| s3transfer            | 0.19.2      | Apache-2.0                             | S3 transfer manager (boto3 dependency)                                                                                              |
+| six                   | 1.17.0      | MIT                                    | Python 2/3 compatibility (dependency)                                                                                               |
+| tifffile              | 2026.11.16  | BSD-3-Clause                           | TIFF header reading for GeoTIFF/COG facts                                                                                           |
+| tinytag               | 2.3.2       | MIT                                    | Audio and video metadata tags                                                                                                       |
+| typing-extensions     | 4.16.0      | PSF-2.0                                | Typing backports                                                                                                                    |
+| urllib3               | 2.8.0       | MIT                                    | HTTP client (boto3 dependency)                                                                                                      |
+| XlsxWriter            | 3.2.9       | BSD-2-Clause                           | Excel writer (python-pptx dependency)                                                                                               |
 
 \* **Blender License Note**: Blender is the GPL-3.0 renderer of the pipeline's BLENDER branch. The image installs the official Blender release and runs it as a separate process (`blender --background`), writing rendered views to disk; no VAMS code is linked against Blender and no Blender code is modified or redistributed by this repository. The GPL-3.0 terms apply to Blender's own files, whose license text ships beside it in the image (`GPL3-license.txt`).
 
@@ -871,7 +876,7 @@ This software includes third party software subject to the following copyrights:
 | @opensearch-project/opensearch   | ^3.9.0           | Apache-2.0   |
 | @types/aws-lambda                | ^8.10.164        | MIT          |
 | @types/aws4                      | ^1.11.6          | MIT          |
-| aws-cdk-lib                      | ^2.275.0         | Apache-2.0   |
+| aws-cdk-lib                      | ^2.278.0         | Apache-2.0   |
 | aws4                             | ^1.13.2          | MIT          |
 | cdk-nag                          | ^2.38.2          | Apache-2.0   |
 | constructs                       | ^10.8.1          | Apache-2.0   |
@@ -891,18 +896,20 @@ This software includes third party software subject to the following copyrights:
 
 **VamsCLI Python Dependencies**
 
-| Name       | Version    | License      |
-| :--------- | :--------- | :----------- |
-| click      | >=8.0.0    | BSD-3-Clause |
-| requests   | >=2.25.0   | Apache-2.0   |
-| boto3      | >=1.26.0   | Apache-2.0   |
-| pycognito  | >=2024.5.1 | Apache-2.0   |
-| aiohttp    | >=3.8.0    | Apache-2.0   |
-| aiofiles   | >=23.0.0   | Apache-2.0   |
-| geojson    | >=3.2.0    | BSD-3-Clause |
-| rich       | >=14.2.0   | MIT          |
-| tqdm       | >=4.67.1   | MPL-2.0/MIT  |
-| defusedxml | >=0.7.1    | Python-2.0   |
+| Name       | Version     | License      |
+| :--------- | :---------- | :----------- |
+| click      | >=8.3.1     | BSD-3-Clause |
+| requests   | >=2.25.0    | Apache-2.0   |
+| boto3      | >=1.26.0    | Apache-2.0   |
+| botocore   | >=1.29.0    | Apache-2.0   |
+| pathspec   | >=0.12.0,<2 | MPL-2.0      |
+| pycognito  | >=2024.5.1  | Apache-2.0   |
+| aiohttp    | >=3.8.0     | Apache-2.0   |
+| aiofiles   | >=23.0.0    | Apache-2.0   |
+| geojson    | >=3.2.0     | BSD-3-Clause |
+| rich       | >=14.2.0    | MIT          |
+| tqdm       | >=4.67.1    | MPL-2.0/MIT  |
+| defusedxml | >=0.7.1     | Python-2.0   |
 
 ## THIRD PARTY COMPONENTS - TOOLS (VAMSMCP)
 
@@ -912,13 +919,14 @@ This software includes third party software subject to the following copyrights:
 
 **VamsMCP Python Dependencies**
 
-| Name         | Version                                      | License                    |
-| :----------- | :------------------------------------------- | :------------------------- |
-| mcp          | >=1.10.0,<3.0.0                              | MIT                        |
-| pydantic     | >=2.11.0,<3.0.0                              | MIT                        |
-| requests     | >=2.25.0                                     | Apache-2.0                 |
-| PyJWT        | ==2.15.1 (with the `crypto` extra)           | MIT                        |
-| cryptography | >=3.4.0 (required by PyJWT's `crypto` extra) | Apache-2.0 OR BSD-3-Clause |
+| Name         | Version                                           | License                    |
+| :----------- | :------------------------------------------------ | :------------------------- |
+| mcp          | >=1.10.0,<3.0.0                                   | MIT                        |
+| pydantic     | >=2.11.0,<3.0.0                                   | MIT                        |
+| requests     | >=2.25.0                                          | Apache-2.0                 |
+| vamscli      | the VAMS CLI in this repository (`tools/VamsCLI`) | Apache-2.0                 |
+| PyJWT        | ==2.15.1 (with the `crypto` extra)                | MIT                        |
+| cryptography | >=3.4.0 (required by PyJWT's `crypto` extra)      | Apache-2.0 OR BSD-3-Clause |
 
 ---
 

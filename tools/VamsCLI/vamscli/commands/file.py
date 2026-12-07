@@ -26,7 +26,7 @@ from ..utils.file_processor import (
     create_upload_sequences, validate_file_for_upload, 
     validate_preview_files_have_base_files, get_upload_summary, format_file_size
 )
-from ..utils.upload_manager import UploadManager, UploadProgress, format_duration
+from ..utils.upload_manager import UploadManager, UploadProgress, failed_file_reasons, format_duration
 from ..utils.api_client import APIClient
 from ..utils.profile import ProfileManager
 from ..constants import DEFAULT_PARALLEL_UPLOADS, DEFAULT_RETRY_ATTEMPTS, DEFAULT_ASYNC_INGESTION_TIMEOUT_SECONDS
@@ -372,7 +372,7 @@ def upload_status(ctx: click.Context, database_id: str, asset_id: str, upload_id
               help='Upload as asset preview (single file only; .png, .jpg, .jpeg, .svg, .gif, .webp or .bmp, '
                    'at most 5 MiB)')
 @click.option('--asset-location', default='/',
-              help='Base asset location (default: "/")')
+              help='Folder path in the asset to upload into, with a leading "/" (default: "/")')
 @click.option('--recursive', is_flag=True,
               help='Include subdirectories when uploading directory')
 @click.option('--parallel-uploads', type=int, default=DEFAULT_PARALLEL_UPLOADS,
@@ -607,10 +607,16 @@ def upload(ctx: click.Context, files_or_directory, database_id, asset_id, direct
                 clean_sequence_results = []
                 for seq_result in result['sequence_results']:
                     clean_seq = {
-                        'sequence_number': seq_result.get('sequence_number'),
+                        'sequence_number': seq_result.get('sequence_id'),
                         'successful_files': seq_result.get('successful_files', 0),
                         'failed_files': seq_result.get('failed_files', [])
                     }
+                    # Why each failed file was not stored (#1072), and the sequence's own error
+                    # when the whole sequence failed (for example a 400 or 403 at initialization).
+                    if seq_result.get('error'):
+                        clean_seq['error'] = seq_result['error']
+                    if seq_result.get('failed_file_errors'):
+                        clean_seq['failed_file_errors'] = seq_result['failed_file_errors']
                     if 'completion_result' in seq_result:
                         clean_seq['completion_result'] = seq_result['completion_result']
                     clean_sequence_results.append(clean_seq)
@@ -682,15 +688,12 @@ def upload(ctx: click.Context, files_or_directory, database_id, asset_id, direct
             lines.append(f"  Duration: {format_duration(data['upload_duration'])}")
             lines.append(f"  Average speed: {data['average_speed_formatted']}")
             
-            # Show failed files if any
-            failed_files = []
-            for seq_result in data["sequence_results"]:
-                failed_files.extend(seq_result.get("failed_files", []))
-            
+            # Show each failed file with the reason it was not stored (#1072)
+            failed_files = failed_file_reasons(data)
             if failed_files:
                 lines.append("\nFailed files:")
                 for failed_file in failed_files:
-                    lines.append(f"  - {failed_file}")
+                    lines.append(f"  - {failed_file['relative_key']}: {failed_file['error']}")
 
             lines.extend(format_async_ingestion_lines(data.get("async_ingestion") or []))
             
@@ -1006,6 +1009,8 @@ def list_files(ctx: click.Context, database_id: str, asset_id: str, prefix: str,
                     change_info = f" [{item.get('changeSource')}"
                     if item.get('changeUserId'):
                         change_info += f" by {item.get('changeUserId')}"
+                    if item.get('relocatedBy') and item.get('relocatedBy') != item.get('changeSource'):
+                        change_info += f", relocated by {item.get('relocatedBy')}"
                     change_info += "]"
 
                 lines.append(f"  {file_type} {item.get('relativePath', '')}{size_info}{primary_type}{change_info}{archived}")
@@ -1446,6 +1451,8 @@ def file_info(ctx: click.Context, database_id: str, asset_id: str, file_path: st
 
             if data.get('changeSource'):
                 lines.append(f"Change Source: {data.get('changeSource')}")
+            if data.get('relocatedBy'):
+                lines.append(f"Relocated By: {data.get('relocatedBy')}")
             if data.get('changeUserId'):
                 lines.append(f"Changed By: {data.get('changeUserId')}")
             if data.get('changeWorkflowId'):
@@ -1467,6 +1474,8 @@ def file_info(ctx: click.Context, database_id: str, asset_id: str, file_path: st
                         lines.append(f"    Asset Versions: {', '.join(labels)}")
                     if version.get('changeSource'):
                         lines.append(f"    Change Source: {version.get('changeSource')}")
+                    if version.get('relocatedBy'):
+                        lines.append(f"    Relocated By: {version.get('relocatedBy')}")
                     if version.get('changeUserId'):
                         lines.append(f"    Changed By: {version.get('changeUserId')}")
                     if version.get('changeWorkflowId'):
@@ -1476,7 +1485,13 @@ def file_info(ctx: click.Context, database_id: str, asset_id: str, file_path: st
                     if version.get('changeAssetFilePathFrom'):
                         src_db = version.get('changeDatabaseIdFrom', '')
                         src_asset = version.get('changeAssetIdFrom', '')
-                        lines.append(f"    Changed From: {src_db}/{src_asset}/{version.get('changeAssetFilePathFrom')}")
+                        # The path already starts with "/", so the join adds no second separator.
+                        # Only that one leading character is removed: a path that really starts with
+                        # an empty segment ("//x") keeps it.
+                        src_path = version.get('changeAssetFilePathFrom', '')
+                        if src_path.startswith('/'):
+                            src_path = src_path[1:]
+                        lines.append(f"    Changed From: {src_db}/{src_asset}/{src_path}")
                     if version.get('changeAssetFileVersionFrom'):
                         lines.append(f"    Changed From Version: {version.get('changeAssetFileVersionFrom')}")
 

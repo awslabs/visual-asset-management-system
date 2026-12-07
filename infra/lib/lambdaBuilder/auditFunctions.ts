@@ -109,8 +109,7 @@ export function buildAuditLogService(
     const queryTable = storageResources.dynamo.auditLogQueriesStorageTable;
     if (!queryTable) {
         throw new Error(
-            "buildAuditLogService needs the audit log queries table, which the storage stack builds " +
-                "only when app.auditLogging.search.enabled is true."
+            "buildAuditLogService needs the audit log queries table from the storage stack."
         );
     }
     fun.addToRolePolicy(

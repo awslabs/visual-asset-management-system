@@ -101,8 +101,8 @@ INDEXES_QUERIED_ELSEWHERE = {"WorkflowExecutionLocksByHolderGSI", "bucketNameGSI
 ROUTE_SET_CALLS = {
     "service": AUTHORIZATION_READS | LOCK_RELEASE | RECONCILE_WRITES | COPY_STOP | {
         ("main/index/WorkflowExecutionsByWorkflowGSI", "Query"),
-        ("main/index/WorkflowExecutionsByGroupGSI", "Query"),
-        ("main/index/WorkflowExecutionsByDateGSI", "Query"),
+        ("main/index/WorkflowExecutionsByGroupGSI", "Query"),  # pragma: allowlist secret - test fixture, an id or placeholder, not a credential
+        ("main/index/WorkflowExecutionsByDateGSI", "Query"),  # pragma: allowlist secret - test fixture, an id or placeholder, not a credential
         ("inputs/index/WorkflowExecInputsByAssetGSI", "Query"),
         ("configuration/index/WorkflowExecConfigByOutputAssetGSI", "Query"),  # pragma: allowlist secret
         PIPELINE_ROWS,

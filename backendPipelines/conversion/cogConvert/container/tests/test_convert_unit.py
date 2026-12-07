@@ -31,7 +31,7 @@ class TestNaming:
 
     @pytest.mark.parametrize("key,asset,subdir", [
         ("xA1/scene.tif", "xA1", ""),
-        ("xA1/maps/2026/scene.tiff", "xA1", "maps/2026"),
+        ("xA1/maps/2026/scene.tiff", "xA1", "maps/2026/"),
         ("other/scene.tif", "xA1", ""),
         ("xA1/maps/scene.tif", "", ""),
     ])

@@ -26,7 +26,7 @@ import { newTestApp } from "../support/testApp";
 
 // schemaHash of this bundle with no override, computed on development before the property existed.
 const ABSENT_OVERRIDE_SCHEMA_HASH =
-    "48386ce911b32e957d8566939e4e568916a493e623a0448fbb6fccf2c7043de2";
+    "48386ce911b32e957d8566939e4e568916a493e623a0448fbb6fccf2c7043de2"; // pragma: allowlist secret - test fixture, a hash or id, not a secret
 
 function writeBundle(): string {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "vamsSchemaExecOverrides-"));

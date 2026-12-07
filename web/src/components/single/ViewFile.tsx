@@ -3,7 +3,13 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { CSSProperties, useEffect, useMemo, useRef, useState } from "react";
+import {
+    fontSizeHeadingXl,
+    fontWeightHeadingXl,
+    letterSpacingHeadingXl,
+    lineHeightHeadingXl,
+} from "@cloudscape-design/design-tokens";
 import { archiveFile } from "../../services/FileOperationsService";
 import {
     Alert,
@@ -40,6 +46,18 @@ import {
     previewIsOfLatestVersionOnly,
 } from "./singleViewerEntry";
 import "./ViewFile.css";
+
+// The page heading is a raw h1 inside a Box, which sets the body line-height; it takes Cloudscape's
+// h1 metrics, as a Header variant="h1" has, so a wrapped name keeps even line spacing, and a name
+// with no spaces breaks anywhere instead of overflowing its column.
+const FILE_TITLE_STYLE: CSSProperties = {
+    margin: "9px 0 0 0",
+    fontSize: fontSizeHeadingXl,
+    lineHeight: lineHeightHeadingXl,
+    fontWeight: fontWeightHeadingXl,
+    letterSpacing: letterSpacingHeadingXl,
+    overflowWrap: "anywhere",
+};
 
 // TypeScript interfaces
 interface FileInfo {
@@ -681,10 +699,14 @@ function ViewFileForAsset() {
                         ? fileInfo.versions[0].lastModified
                         : undefined);
 
+                // The page names the file by its path in the asset, as the File Manager does: the
+                // API reads it inside the asset whatever the asset's location key holds
+                const filePathInAsset: string = fileInfo.relativePath || fileInfo.key;
+
                 // Create file info object with correct field mappings
                 const loadedFile: FileInfo = {
                     filename: filename,
-                    key: fileInfo.key,
+                    key: filePathInAsset,
                     isDirectory: fileInfo.isFolder || false,
                     versionId: versionToUse,
                     size: fileInfo.size,
@@ -699,7 +721,7 @@ function ViewFileForAsset() {
                     : undefined;
                 setLoadedLatest(
                     latestEntry?.versionId
-                        ? { key: fileInfo.key, versionId: latestEntry.versionId }
+                        ? { key: filePathInAsset, versionId: latestEntry.versionId }
                         : null
                 );
 
@@ -915,18 +937,10 @@ function ViewFileForAsset() {
             return;
         }
 
-        // Get the relative path from the file key
-        // The key format is typically: assetId/relativePath
-        // We need to extract just the relativePath part
-        const keyParts = singleFileInfo.key.split("/");
-        // Remove the first part (assetId) if it matches
-        let relativePath = singleFileInfo.key;
-        if (keyParts.length > 1 && keyParts[0] === assetId) {
-            relativePath = keyParts.slice(1).join("/");
-        }
-
-        // Encode the path for URL
-        const encodedPath = encodeURIComponent(relativePath);
+        // The URL keeps the file part it names the file by (its path in the asset, or its key); only the
+        // version changes. A URL without one names the file by its key. No path is derived from the key
+        // here: the API reads either form (#1943)
+        const encodedPath = encodeURIComponent(urlFilePath || singleFileInfo.key);
 
         // Build the new URL with version query parameter
         const newUrl = `/databases/${databaseId}/assets/${encodeURIComponent(
@@ -967,6 +981,7 @@ function ViewFileForAsset() {
         navigate,
         location.pathname,
         location.search,
+        urlFilePath,
         location.state,
     ]);
 
@@ -1085,10 +1100,16 @@ function ViewFileForAsset() {
                                     ariaLabel="Breadcrumbs"
                                 />
                                 <div>
-                                    {/* Main title and File/Preview buttons on same row */}
-                                    <Grid gridDefinition={[{ colspan: 6 }, { colspan: 6 }]}>
+                                    {/* Main title and File/Preview buttons on same row; on a narrow
+                                        screen the title takes the full width and the buttons go below. */}
+                                    <Grid
+                                        gridDefinition={[
+                                            { colspan: { default: 12, s: 6 } },
+                                            { colspan: { default: 12, s: 6 } },
+                                        ]}
+                                    >
                                         <Box>
-                                            <h1 style={{ margin: "9px 0 0 0" }}>
+                                            <h1 style={FILE_TITLE_STYLE}>
                                                 {getHeaderText()}{" "}
                                                 {asset?.status === "archived" && (
                                                     <span
@@ -1201,6 +1222,17 @@ function ViewFileForAsset() {
                                                         : `Visualizer is not available because this ${Synonyms.asset}'s details could not be loaded.`}
                                                 </Box>
                                             </Container>
+                                        ) : !assetDetailsLoaded ? (
+                                            // The viewer waits for the first asset lookup: mounting it
+                                            // before the answer and again after it started its
+                                            // downloads twice.
+                                            <Container>
+                                                <Box padding="m" textAlign="center">
+                                                    <StatusIndicator type="loading">
+                                                        Loading
+                                                    </StatusIndicator>
+                                                </Box>
+                                            </Container>
                                         ) : (
                                             <>
                                                 {showOlderVersionPreviewNotice && (
@@ -1234,7 +1266,7 @@ function ViewFileForAsset() {
                                                         }}
                                                     >
                                                         <DynamicViewer
-                                                            key={`${viewType}-${effectiveFileViewMode}-${assetId}-${
+                                                            key={`${effectiveFileViewMode}-${assetId}-${
                                                                 singleFileInfo?.key || "no-file"
                                                             }-${
                                                                 effectiveAssetVersionId ||
@@ -1336,6 +1368,7 @@ function ViewFileForAsset() {
                                                     databaseId={databaseId!}
                                                     assetId={assetId!}
                                                     filePath={singleFileInfo.key}
+                                                    linkFilePath={urlFilePath || undefined}
                                                     fileName={singleFileInfo.filename}
                                                     currentVersionId={singleFileInfo.versionId}
                                                     onVersionRevert={handleVersionRevert}
@@ -1343,6 +1376,11 @@ function ViewFileForAsset() {
                                                     visible={true}
                                                     assetVersionId={effectiveAssetVersionId}
                                                     previewFile={singleFileInfo.previewFile}
+                                                    isDistributable={
+                                                        asset?.assetId
+                                                            ? !isNotDistributable
+                                                            : undefined
+                                                    }
                                                 />
                                             )}
                                     </SpaceBetween>

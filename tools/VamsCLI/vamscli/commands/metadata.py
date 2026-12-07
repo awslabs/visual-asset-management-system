@@ -1,6 +1,7 @@
 """Unified metadata management commands for VamsCLI - All entity types."""
 
 import json
+import sys
 import click
 from typing import Dict, Any, Optional, List
 from pathlib import Path
@@ -152,6 +153,31 @@ def format_bulk_operation_result(result: Dict[str, Any], operation: str) -> str:
             lines.append(f"  • {item.get('key', 'unknown')}: {item.get('error', 'unknown error')}")
     
     return '\n'.join(lines)
+
+
+def output_delete_result(result: Dict[str, Any], json_output: bool, success_message: str,
+                         cli_formatter) -> None:
+    """Print a bulk metadata delete result and exit non-zero when any item failed.
+
+    With --json-output the body is the API response as returned. In text mode, when any item failed,
+    the success banner is left out and a closing line counts the failed items. The process exits 1
+    when any item failed, so scripts can detect a partial or total failure, as `file upload` does.
+    """
+    failed = (result or {}).get('failureCount', 0) if isinstance(result, dict) else 0
+    try:
+        failed = int(failed or 0)
+    except (TypeError, ValueError):
+        failed = 0
+    output_result(
+        result,
+        json_output,
+        success_message=None if failed > 0 else success_message,
+        cli_formatter=cli_formatter,
+    )
+    if failed > 0:
+        if not json_output:
+            output_status(f"{failed} metadata item(s) could not be deleted.", json_output)
+        sys.exit(1)
 
 
 #######################
@@ -349,12 +375,7 @@ def delete(ctx: click.Context, database_id: str, asset_id: str, json_input: str,
         def format_delete_output(data):
             return format_bulk_operation_result(data, 'deleted')
         
-        output_result(
-            result,
-            json_output,
-            success_message="✓ Asset metadata deleted successfully!",
-            cli_formatter=format_delete_output
-        )
+        output_delete_result(result, json_output, "✓ Asset metadata deleted successfully!", format_delete_output)
         
         return result
         
@@ -554,12 +575,7 @@ def delete(ctx: click.Context, database_id: str, asset_id: str, file_path: str, 
         def format_delete_output(data):
             return format_bulk_operation_result(data, 'deleted')
         
-        output_result(
-            result,
-            json_output,
-            success_message=f"✓ File {metadata_type} deleted successfully!",
-            cli_formatter=format_delete_output
-        )
+        output_delete_result(result, json_output, f"✓ File {metadata_type} deleted successfully!", format_delete_output)
         
         return result
         
@@ -741,12 +757,7 @@ def delete(ctx: click.Context, asset_link_id: str, json_input: str, json_output:
         def format_delete_output(data):
             return format_bulk_operation_result(data, 'deleted')
         
-        output_result(
-            result,
-            json_output,
-            success_message="✓ Asset link metadata deleted successfully!",
-            cli_formatter=format_delete_output
-        )
+        output_delete_result(result, json_output, "✓ Asset link metadata deleted successfully!", format_delete_output)
         
         return result
         
@@ -924,12 +935,7 @@ def delete(ctx: click.Context, database_id: str, json_input: str, json_output: b
         def format_delete_output(data):
             return format_bulk_operation_result(data, 'deleted')
         
-        output_result(
-            result,
-            json_output,
-            success_message="✓ Database metadata deleted successfully!",
-            cli_formatter=format_delete_output
-        )
+        output_delete_result(result, json_output, "✓ Database metadata deleted successfully!", format_delete_output)
         
         return result
         

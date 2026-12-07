@@ -86,8 +86,8 @@ def routes():
 
   # FIXME Issue with accessing header outside of route.
   access_token = request.headers['Authorization'].split()[1]
-  header = pyjwt.get_unverified_header(access_token) # nosemgrep: unverified-jwt-decode
-  claims = pyjwt.decode(access_token, options={ 'verify_signature': False }) # nosemgrep: unverified-jwt-decode
+  header = pyjwt.get_unverified_header(access_token) # nosemgrep: unverified-jwt-decode -- local development server run by hand, never deployed as a server: reads the developer's own mock sign-in token
+  claims = pyjwt.decode(access_token, options={ 'verify_signature': False }) # nosemgrep: unverified-jwt-decode -- local development server run by hand, never deployed as a server: reads the developer's own mock sign-in token
   print('header', header)
   print('claims', claims)
 
@@ -125,8 +125,8 @@ def routes():
 def decode_access_token(access_token):
   print('access_token', access_token)
 
-  header = pyjwt.get_unverified_header(access_token)  # nosemgrep: unverified-jwt-decode
-  claims = pyjwt.decode(access_token, options={ 'verify_signature': False })  # nosemgrep: unverified-jwt-decode
+  header = pyjwt.get_unverified_header(access_token)  # nosemgrep: unverified-jwt-decode -- local development server run by hand, never deployed as a server: reads the developer's own mock sign-in token
+  claims = pyjwt.decode(access_token, options={ 'verify_signature': False })  # nosemgrep: unverified-jwt-decode -- local development server run by hand, never deployed as a server: reads the developer's own mock sign-in token
   print('header', header)
   print('claims', claims)
 
@@ -177,9 +177,10 @@ def roles():
 
 if __name__ == '__main__':
   app = Flask(__name__)
-  app.secret_key = 'development'  # pragma: allowlist secret
+  app.secret_key = 'development'  # pragma: allowlist secret - session key of the local dev server, not a deployed secret
   app.register_blueprint(vams)
-  # Local-development server only: run by hand under __main__, never packaged or deployed; 0.0.0.0
-  # and debug=True are intentional for the dev loop (bandit B201 already annotated).
-  # nosemgrep: python.flask.security.audit.app-run-param-config.avoid_app_run_with_bad_host, python.flask.security.audit.debug-enabled.debug-enabled
-  app.run(debug=True, port=8002, host='0.0.0.0') # nosec B201
+  # Local-development server only: a developer starts it by hand, and app.run runs only under __main__.
+  # The file ships in the backend Lambda code asset, but no handler imports it and Flask is not installed there.
+  # It listens on 127.0.0.1 only; from another machine, use an SSH tunnel (ssh -L 8002:127.0.0.1:8002 <host>).
+  # nosemgrep: python.flask.security.audit.debug-enabled.debug-enabled -- local dev server run by hand and listening on 127.0.0.1 only; the debugger is for the dev loop
+  app.run(debug=True, port=8002, host='127.0.0.1') # nosec B201 - local dev server run by hand under __main__, listening on 127.0.0.1 only

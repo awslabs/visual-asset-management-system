@@ -897,6 +897,28 @@ class TestPipelineEnd:
         assert failure.call_args.kwargs["cause"] == "Essential container in task exited"
         assert out == event
 
+    def test_a_lambda_error_document_reports_its_message_not_the_stack_trace(self):
+        # #1155: a Lambda function error carries a JSON document with a stack trace; the waiting task
+        # gets the message, not the document cut at a character limit.
+        mod = self._load()
+        document = json.dumps({"errorMessage": "The photograph is larger than the limit",
+                               "errorType": "Exception",
+                               "stackTrace": ["  File \"/var/task/constructPipeline.py\", line 9"]})
+        event = {"jobName": "ImageTo3dJob_x", "externalSfnTaskToken": "tok-123",
+                 "error": {"Error": "Exception", "Cause": document}}
+        failure = MagicMock()
+        with patch.object(mod.sfn, "send_task_failure", failure):
+            mod.lambda_handler(event, MagicMock())
+        cause = failure.call_args.kwargs["cause"]
+        assert cause == "The photograph is larger than the limit"
+        assert "stackTrace" not in cause and "/var/task" not in cause
+
+    def test_a_plain_cause_is_bounded_and_a_missing_one_gets_the_default(self):
+        mod = self._load()
+        assert mod.failure_cause({"Cause": "x" * 1000}) == "x" * 256
+        assert mod.failure_cause({"Error": "States.TaskFailed"}) == mod.DEFAULT_CAUSE
+        assert mod.failure_cause({"Cause": "  "}) == mod.DEFAULT_CAUSE
+
     def test_a_batch_state_timeout_names_the_queue_wait(self):
         # The Batch state's own bound ends a job that waited for GPU capacity; Step Functions gives
         # that States.Timeout no cause, so the waiting task gets one that says what the limit counts.
@@ -972,7 +994,7 @@ class TestPipelineEnd:
         with patch.object(mod.sfn, "send_task_failure", failure):
             mod.lambda_handler(event, MagicMock())
         assert len(failure.call_args.kwargs["error"]) == 256
-        assert len(failure.call_args.kwargs["cause"]) == 32000
+        assert len(failure.call_args.kwargs["cause"]) == 256
 
     def test_no_token_sends_nothing(self):
         mod = self._load()

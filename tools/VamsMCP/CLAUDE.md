@@ -99,7 +99,8 @@ tools/VamsMCP/
     test_setup_remote.py     # `vams-mcp setup-remote`
     test_search_nlp_remote.py
                              # search_nlp in the consumer and operator sets only; in remote mode each
-                             # user's token reaches /search/nlp, and an error never shows it
+                             # user's token reaches /search/nlp, and an error never shows it; without
+                             # VECTORSEARCH it answers the CLI's sentence and sends no search
     api_coverage.py          # COVERAGE MANIFEST: every public APIClient method -> the tools that call
                              # it, an exclusion with its reason, or a not-yet-exposed gap (Rule 15)
     test_api_coverage.py     # the manifest against APIClient and the tools' client.api calls
@@ -491,8 +492,8 @@ asymmetry other callers rely on):
       named user, the machine-token rules of the API authorizer). For an external IdP the verifier
       mirrors `authorizerCore.py`: the audience is read through the auth file's `audienceClaims`
       (default `aud`; first claim present decides) and the user through `userIdClaim` (default the
-      chain `cognito:username`, `username`, `sub`). Keep both in step with the authorizer:
-      `tests/parity/external_token_cases.json` is run through each side
+      chain `cognito:username`, `username`, `sub`: the first that is a non-empty string). Keep both
+      in step with the authorizer: `tests/parity/external_token_cases.json` is run through each side
       (`tests/test_remote_auth_parity.py`, `backend/tests/common/auth/test_authorizerCore_remote_mcp_parity.py`),
       so change a rule in both places and add a case to the file. No token or a bad one: `401` with
       `WWW-Authenticate: Bearer resource_metadata="..."`. Keys that cannot be read: `503`, nothing
@@ -768,6 +769,12 @@ time. Root `CLAUDE.md` Pattern 7 defines the propagation chain; when a CLI chang
 reveals a missing or wrong `APIClient` method, fix it in the CLI instead of
 hand-rolling raw requests here. A new `APIClient` method also needs its entry in
 `tests/api_coverage.py` (Mandatory Rule 15), or this suite fails.
+
+---
+
+## Documentation Travels With the Tool
+
+Every MCP tool the server registers is named on the docs site, in the MCP server page (`documentation/docusaurus-site/docs/mcp/mcp-server.md`) or, for an add-on tool, the add-on's MCP page, as well as in `tools/VamsMCP/README.md`. A change that adds, renames, removes or changes the parameters of a tool updates the README tool list, those docs-site pages, the `autoApprove` sample if it applies, the CLI docs page of the matching command, the steering of both families and `CHANGELOG.md` with `documentation/docusaurus-site/docs/additional/revisions.md`, in the same change. Tool counts are not typed into prose unless a repo script derives them (the docs-site counts must equal the number of registered tools). Root `CLAUDE.md` Pattern 7 rule 8 is the canonical statement.
 
 ---
 

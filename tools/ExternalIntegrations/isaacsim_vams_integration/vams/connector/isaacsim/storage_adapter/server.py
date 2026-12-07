@@ -42,6 +42,7 @@ PROTO_DIR = os.path.join(HERE, "_proto")
 if PROTO_DIR not in sys.path:
     sys.path.insert(0, PROTO_DIR)
 
+from cli_version import MIN_CLI_VERSION_STORAGE_ADAPTER, parse_version, version_problem  # noqa: E402
 from naming import MAX_SEGMENT_BYTES, asset_folder, asset_id_of  # noqa: E402
 
 ROOT = "vams://vams"
@@ -131,6 +132,11 @@ def status_for(error):
     # The CLI raises a plain APIError for a 404 or 403 from routes without their own error type, such as a file
     # listing of an asset that does not exist. Missing and denied answer alike, so no response says which ids exist.
     if name == "APIError" and ("(404)" in str(error) or "(403)" in str(error)):
+        return grpc.StatusCode.NOT_FOUND
+    # A download of a file that does not exist. The API answers a 400 "File not found in S3", which the CLI
+    # reports as "Invalid download request: File not found in S3"; a 404 it maps itself reads "File not found: ...".
+    if name == "APIError" and (str(error).startswith("File not found")
+                               or str(error).startswith("Invalid download request: File not found")):
         return grpc.StatusCode.NOT_FOUND
     return grpc.StatusCode.UNAVAILABLE
 
@@ -224,8 +230,13 @@ class VamsTree:
             for items in self._pages(lambda t: api.list_asset_files(database_id, asset_id,
                                                                     {"startingToken": t} if t else {})):
                 for item in items:
-                    rel = (item.get("relativePath") or "").lstrip("/")
-                    if rel and not item.get("isFolder") and not item.get("isArchived"):
+                    path = item.get("relativePath") or ""
+                    # The path without its one leading '/' marker. A file whose key has an empty segment
+                    # (listed at '//x') cannot be named by a content URL, whose path drops empty segments,
+                    # so it is left out rather than shown, and served, as the file at '/x' (#1977)
+                    rel = path[1:] if path.startswith("/") else path
+                    if (rel and not rel.startswith("/") and "//" not in rel
+                            and not item.get("isFolder") and not item.get("isArchived")):
                         found[rel] = item
             return found
         return self._cached(("files", who, database_id, asset_id), load)
@@ -477,6 +488,17 @@ def main(argv=None):
                         "VAMS_STORAGE_ADAPTER_LOG environment variable")
     args = parser.parse_args(argv)
     args.log = args.log or os.environ.get("VAMS_STORAGE_ADAPTER_LOG") or None
+
+    try:
+        from vamscli.version import get_version
+
+        problem = version_problem(parse_version(get_version()), MIN_CLI_VERSION_STORAGE_ADAPTER,
+                                  "The Content window connection")
+    except ImportError:
+        problem = None
+    if problem:
+        sys.stderr.write(problem + "\n")
+        return 2
 
     import grpc
 

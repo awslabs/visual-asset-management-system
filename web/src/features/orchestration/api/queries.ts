@@ -82,6 +82,8 @@ export const qk = {
         ["assetFilePages", databaseId, assetId, prefix] as const,
     fileVersions: (databaseId: string, assetId: string, relativeFileKey: string) =>
         ["fileVersions", databaseId, assetId, relativeFileKey] as const,
+    assetLocation: (databaseId: string, assetId: string) =>
+        ["assetLocation", databaseId, assetId] as const,
 };
 
 /** All databases the caller can see — for the create-in-database picker on the global list pages. */
@@ -168,6 +170,21 @@ export function useFileVersions(databaseId?: string, assetId?: string, relativeF
                 assetService.listFileVersions(databaseId as string, assetId as string, key)
             ),
         enabled: !!databaseId && !!assetId && !!key && !key.endsWith("/"),
+    });
+}
+
+/**
+ * An asset's stored location key (`assetLocation.Key` of GET /database/{databaseId}/assets/{assetId}),
+ * or null when the asset cannot be read. The execution views read a stored input key against it
+ * (`storedKeyPathInAsset`), once per asset however many of its files a run read (#2139).
+ */
+export function useAssetLocationKey(databaseId?: string, assetId?: string) {
+    return useQuery({
+        queryKey: qk.assetLocation(databaseId || "", assetId || ""),
+        queryFn: () => assetService.getAssetLocationKey(databaseId as string, assetId as string),
+        enabled: !!databaseId && !!assetId,
+        // A location does not change while an execution is viewed.
+        staleTime: 5 * 60 * 1000,
     });
 }
 

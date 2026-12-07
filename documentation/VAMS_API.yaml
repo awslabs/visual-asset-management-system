@@ -2,7 +2,7 @@ openapi: "3.0.1"
 info:
     title: "Amazon Visual Asset Management System API"
     description: "REST API (v1) for the Visual Asset Management System (VAMS). All endpoints are secured by a custom Lambda authorizer that validates JWT tokens from Amazon Cognito or external OAuth providers, and enforces two-tier ABAC/RBAC authorization. Surrounding whitespace is removed from a submitted `description` or version `comment` before any length constraint is applied and before the value is stored, so the value returned by a subsequent read is the trimmed one; a padded value whose trimmed length falls below the declared minLength is rejected. This applies to asset, asset version, database, tag, tag type, role, permission constraint and API key requests, and to compliance requests, whose schema names, database and asset ids, descriptions and reasons are trimmed the same way. Pipeline, pipeline template and workflow descriptions are stored as submitted. File paths, S3 keys, echoed upload tokens and search terms are never trimmed, because a surrounding space is part of the key or changes which rows match. With AWS WAF enabled (`app.useWaf`), any operation can answer `403` before the request reaches VAMS when the deployment's web ACL blocks it at the API Gateway stage; that answer is the `RequestBlocked` response (`#/components/responses/RequestBlocked`), whose body carries `message`, `blockedBy: waf` and `requestId`, API Gateway's extended request ID, while a `403` from an authorization denial carries no `blockedBy`. Any authenticated operation answers `401` (the `Unauthorized` response, `#/components/responses/Unauthorized`) when the custom authorizer does not accept the credential (missing, expired or invalid token; unknown, disabled or expired API key, or an API key record with an unreadable expiration date or no user ID), and `403` when it accepts the credential and refuses the request (source IP not allowed, an API key whose user has no roles)."
-    version: "2022-01-27 01:29:36UTC"
+    version: "2.7.0"
 servers:
     - url: "{apiGatewayUrl}"
       description: "Amazon API Gateway REST API invoke URL, including the fixed `api` stage path: `https://{restApiId}.execute-api.{region}.amazonaws.com/api`, with the domain suffix of the deployment's partition. Every path in this document is relative to it, so `/assets` is requested at `.../api/assets` and `/api/amplify-config` at `.../api/api/amplify-config`. The URL is the same whether the web application is served through Amazon CloudFront, through an Application Load Balancer (ALB), or not deployed. The CloudFront web application URL reaches every path as well: its `/api/*` behavior forwards `/api/amplify-config` and `/api/version` to the stage under their own path and every other path without the `/api` prefix, so `https://{web-domain}/api/assets` is the same request as `.../api/assets`. The ALB answers `/api*` and `/secure-config*` with a 302 redirect to the stage. When the deployment enables `app.api.apiGatewayRest.customDomain`, `https://{api-domain}/api` serves every path in this document as well. A `PRIVATE` endpoint is reachable only through an execute-api VPC interface endpoint, either one VAMS created or one supplied through `optionalExternalPrivateApigVPCEId`. `GET /api/amplify-config` returns the base URL the clients use, with a trailing slash, in `api`. Stage Path Fronting in the VAMS networking architecture documentation describes how each front maps the web application's paths onto the stage."
@@ -189,7 +189,7 @@ paths:
                             schema:
                                 $ref: "#/components/schemas/createAssetResponse"
                 "400":
-                    description: Invalid parameters or validation error, including a bucketExistingKey inside a folder VAMS reserves for system use (a message that contains "The specified bucketExistingKey is inside a folder VAMS reserves for system use. Choose another location.") and an assetId equal to the name of such a folder (a message that contains "The specified assetId is the name of a folder VAMS reserves for system use. Choose another asset ID.").
+                    description: Invalid parameters or validation error, including a bucketExistingKey inside a folder VAMS reserves for system use (a message that contains "The specified bucketExistingKey is inside a folder VAMS reserves for system use. Choose another location."), a bucketExistingKey that names a file (a message that contains "The specified bucketExistingKey names a file. It must name a folder (a key ending in /) that holds the asset's files."), a bucketExistingKey that shares a key with another asset of the same database in a different bucket (a message that contains "The specified bucketExistingKey is already in use by another asset of this database in a different bucket."), a bucketExistingKey outside the database's own folder on a {databaseId}/{assetId} registration (a message that contains "The specified bucketExistingKey must name a folder inside this database's own folder (the folder named after the database ID) in the database default S3 bucket location."), an assetId equal to the name of such a folder (a message that contains "The specified assetId is the name of a folder VAMS reserves for system use. Choose another asset ID.") and an assetId with two dots in a row (a message that contains "Asset identifier cannot contain two dots in a row ('..')").
                     content:
                         application/json:
                             schema:
@@ -206,6 +206,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -281,13 +283,13 @@ paths:
                             schema:
                                 $ref: "#/components/schemas/createAssetLinkResponse"
                 "400":
-                    description: Invalid parameters or validation error.
+                    description: "Invalid parameters or validation error, or, for a caller allowed on both assets, one of them does not exist ('One or both assets do not exist')."
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized to create asset link.
+                    description: "Not authorized to create asset link. Decided on both assets before the API reports whether they exist, so a refused caller gets this whether or not they do."
                     content:
                         application/json:
                             schema:
@@ -314,19 +316,13 @@ paths:
                                   - $ref: "#/components/schemas/getAssetLinksResponse"
                                   - $ref: "#/components/schemas/getAssetLinksTreeViewResponse"
                 "400":
-                    description: Invalid parameters, or the child tree walk failed and no partial tree is returned in its place.
+                    description: "Invalid parameters, the child tree walk failed and no partial tree is returned in its place, or, for a caller allowed on the asset, the asset does not exist ('Asset not found in database')."
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized to view asset links.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/error'
-                "404":
-                    description: Asset not found.
+                    description: "Not authorized to view asset links. Decided before the asset is looked up, so a refused caller gets this whether or not the asset exists."
                     content:
                         application/json:
                             schema:
@@ -372,19 +368,13 @@ paths:
                             schema:
                                 $ref: "#/components/schemas/getSingleAssetLinkResponse"
                 "400":
-                    description: Invalid parameters.
+                    description: "Invalid parameters, the asset link does not exist ('Asset link not found'), or, for a caller allowed on both linked assets, one of them no longer exists ('One or both linked assets no longer exist')."
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized to view this asset link.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/error'
-                "404":
-                    description: Asset link not found.
+                    description: "Not authorized to view this asset link. Decided on both linked assets before the API reports whether they still exist, so a refused caller gets this whether or not they do."
                     content:
                         application/json:
                             schema:
@@ -422,19 +412,13 @@ paths:
                             schema:
                                 $ref: "#/components/schemas/updateAssetLinkResponse"
                 "400":
-                    description: Invalid parameters.
+                    description: "Invalid parameters or alias conflict, the asset link does not exist ('Asset link not found'), or, for a caller allowed on both linked assets, one of them no longer exists ('One or both linked assets no longer exist')."
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized to update this asset link.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/error'
-                "404":
-                    description: Asset link not found.
+                    description: "Not authorized to update this asset link. Decided on both linked assets before the API reports whether they still exist, so a refused caller gets this whether or not they do."
                     content:
                         application/json:
                             schema:
@@ -458,19 +442,13 @@ paths:
                             schema:
                                 $ref: "#/components/schemas/deleteAssetLinkResponse"
                 "400":
-                    description: Invalid parameters.
+                    description: "Invalid parameters, or the asset link does not exist ('Asset link not found')."
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
                     description: Not authorized to delete asset link.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/error'
-                "404":
-                    description: Asset link not found.
                     content:
                         application/json:
                             schema:
@@ -502,19 +480,13 @@ paths:
                             schema:
                                 $ref: "#/components/schemas/getAssetLinkMetadataResponse"
                 "400":
-                    description: Invalid parameters or pagination token.
+                    description: "Invalid parameters or pagination token, or the asset link does not exist ('VAMS General Error: Asset link not found'), or, for a caller allowed on both linked assets, one of them does not exist ('VAMS General Error: Asset not found')."
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized to view metadata for this asset link.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/error'
-                "404":
-                    description: Asset link not found.
+                    description: Not authorized to view metadata for this asset link. Decided before the linked assets are looked up, so a refused caller gets this whether or not they exist.
                     content:
                         application/json:
                             schema:
@@ -555,19 +527,13 @@ paths:
                             schema:
                                 $ref: "#/components/schemas/bulkMetadataOperationResponse"
                 "400":
-                    description: Invalid parameters or validation error.
+                    description: "Invalid parameters or validation error, or the asset link does not exist ('VAMS General Error: Asset link not found'), or, for a caller allowed on both linked assets, one of them does not exist ('VAMS General Error: Asset not found')."
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized to create metadata for this asset link.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/error'
-                "404":
-                    description: Asset link not found.
+                    description: Not authorized to create metadata for this asset link. Decided before the linked assets are looked up, so a refused caller gets this whether or not they exist.
                     content:
                         application/json:
                             schema:
@@ -610,19 +576,13 @@ paths:
                             schema:
                                 $ref: "#/components/schemas/bulkMetadataOperationResponse"
                 "400":
-                    description: Invalid parameters or validation error.
+                    description: "Invalid parameters or validation error, or the asset link does not exist ('VAMS General Error: Asset link not found'), or, for a caller allowed on both linked assets, one of them does not exist ('VAMS General Error: Asset not found')."
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized to update metadata for this asset link.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/error'
-                "404":
-                    description: Asset link not found.
+                    description: Not authorized to update metadata for this asset link. Decided before the linked assets are looked up, so a refused caller gets this whether or not they exist.
                     content:
                         application/json:
                             schema:
@@ -659,19 +619,13 @@ paths:
                             schema:
                                 $ref: "#/components/schemas/bulkMetadataOperationResponse"
                 "400":
-                    description: Invalid parameters or validation error.
+                    description: "Invalid parameters or validation error, or the asset link does not exist ('VAMS General Error: Asset link not found'), or, for a caller allowed on both linked assets, one of them does not exist ('VAMS General Error: Asset not found')."
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized to delete metadata for this asset link.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/error'
-                "404":
-                    description: Asset link not found.
+                    description: Not authorized to delete metadata for this asset link. Decided before the linked assets are looked up, so a refused caller gets this whether or not they exist.
                     content:
                         application/json:
                             schema:
@@ -1014,7 +968,7 @@ paths:
     /auth/routes/api:
         get:
             summary: "List all available API routes."
-            description: "Retrieve the full list of VAMS API endpoint routes with their HTTP methods and categories from the deployment's master route definitions. An add-on route is listed only when the deployment enables the add-on, or the optional add-on feature that registers it. Useful when authoring API authorization constraints (route__path values)."
+            description: "Retrieve the full list of VAMS API endpoint routes with their HTTP methods and categories from the deployment's master route definitions. An add-on route is listed only when the deployment enables the add-on, or the optional add-on feature that registers it. The routes of a core feature the deployment can turn off are listed only while it is on: the /audit routes with app.auditLogging.search.enabled, and POST /search/nlp with app.vectorSearch.enabled. Useful when authoring API authorization constraints (route__path values)."
             responses:
                 "200":
                     description: API routes retrieved successfully.
@@ -1048,7 +1002,8 @@ paths:
                 documentation/permissionsTemplates/ can be posted unmodified apart from
                 that addition. The template header is read from metadata (template is
                 accepted as an alternative key). A criterion whose field is not valid
-                for its object type is rejected.
+                for its object type is rejected. The role named by variableValues.ROLE_NAME must
+                already exist; otherwise the request is refused before anything is written.
             requestBody:
                 required: true
                 content:
@@ -1063,7 +1018,7 @@ paths:
                             schema:
                                 $ref: "#/components/schemas/importConstraintsTemplateResponse"
                 "400":
-                    description: "Invalid template: a required variable without a value, an unknown object type or criteria field, an object type of an add-on the deployment has not enabled, or no constraints."
+                    description: "Invalid template: a ROLE_NAME that is not an existing role (the message names the value sent; nothing is written), a required variable without a value, an unknown object type or criteria field, an object type of an add-on the deployment has not enabled, or no constraints."
                     content:
                         application/json:
                             schema:
@@ -1108,7 +1063,7 @@ paths:
     /auth/routes/api/allowed:
         get:
             summary: "List the API routes the current user is authorized to call."
-            description: "Retrieve the API routes (and the HTTP methods on each) that the requesting user is authorized to call based on their authorization constraints. Routes with no allowed methods are omitted, and the routes of an add-on the deployment has not enabled are not evaluated. Each {param} path segment is evaluated with the placeholder value 'vams:any', so a route__path criterion that names a concrete value in a parameter position (for example starts_with '/database/projA/') never matches a templated route on this check: under an allow with a positive operator, or a deny with does_not_contain or is_not_one_of, the route is left out although calls on the matching concrete paths are allowed; under a deny with a positive operator, or an allow with does_not_contain or is_not_one_of, the route is listed although those calls are refused with 403. Constraints whose values name only literal segments (for example starts_with '/database/') are reflected exactly."
+            description: "Retrieve the API routes (and the HTTP methods on each) that the requesting user is authorized to call based on their authorization constraints. Routes with no allowed methods are omitted, and the routes of an add-on the deployment has not enabled, or of a core feature it has turned off (audit log search, natural-language search), are not evaluated. Each {param} path segment is evaluated with the placeholder value 'vams:any', so a route__path criterion that names a concrete value in a parameter position (for example starts_with '/database/projA/') never matches a templated route on this check: under an allow with a positive operator, or a deny with does_not_contain or is_not_one_of, the route is left out although calls on the matching concrete paths are allowed; under a deny with a positive operator, or an allow with does_not_contain or is_not_one_of, the route is listed although those calls are refused with 403. Constraints whose values name only literal segments (for example starts_with '/database/') are reflected exactly."
             responses:
                 "200":
                     description: Allowed API routes retrieved successfully.
@@ -1346,7 +1301,8 @@ paths:
                 - DefaultCognitoAuthorizer: []
     /check-subscription:
         post:
-            summary: "Verify if subscription exists or not."
+            summary: "Check whether the caller is subscribed to an asset."
+            description: "Reports whether the caller is subscribed to the version change events of the asset that databaseId and assetId name. userId must be the caller's own user ID, for every caller, administrators included; any other value returns 403 with `You can only check your own subscription.` The caller needs the route and GET on the asset."
             requestBody:
                 required: true
                 content:
@@ -1355,7 +1311,7 @@ paths:
                             $ref: "#/components/schemas/checkSubscription"
             responses:
                 "200":
-                    description: OK
+                    description: "OK. `message` is `success` when the caller is subscribed and `Subscription doesn't exists.` when not."
                 "400":
                     description: Invalid parameters.
                     content:
@@ -1363,7 +1319,7 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Action not allowed or not authorized.
+                    description: "userId is not the caller's own user ID (`You can only check your own subscription.`), or the caller may not call the route or read the asset."
                     content:
                         application/json:
                             schema:
@@ -1790,13 +1746,13 @@ paths:
                             schema:
                                 $ref: "#/components/schemas/updateDatabaseResponse"
                 "400":
-                    description: Validation error, no updatable field supplied, or database or bucket not found.
+                    description: "Validation error, no updatable field supplied, bucket not found, or, for a caller allowed to update it, the database does not exist ('VAMS General Error: Database not found')."
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized to update database. Nothing is written.
+                    description: "Not authorized to update database. Decided before the database is looked up, so a refused caller gets this whether or not the database exists. Nothing is written."
                     content:
                         application/json:
                             schema:
@@ -1818,16 +1774,16 @@ paths:
               - DefaultCognitoAuthorizer: []
         delete:
             summary: "Delete a database (soft-delete)."
-            description: "The dependency check runs after the database is found and the caller is authorized to delete it, so an unauthorized caller receives 403 and a missing database 404 whatever the database contains."
+            description: "The caller's permission is decided first, then the database is looked up, then the dependency check runs, so a refused caller receives 403 whether or not the database exists, and an allowed caller 404 for a missing database, whatever the database contains."
             responses:
                 "200":
                     description: Database deleted.
                 "400":
                     description: "Database contains an active workflow, pipeline, or assets, or an unexpected error stopped the delete ('VAMS General Error: Error deleting database.')."
                 "403":
-                    description: Action not allowed or not authorized.
+                    description: "Action not allowed or not authorized. Decided before the database is looked up, so a refused caller gets this whether or not the database exists."
                 "404":
-                    description: Database not found.
+                    description: "Database not found ('Record not found'), for a caller allowed to delete it."
                     content:
                         application/json:
                             schema:
@@ -1855,7 +1811,8 @@ paths:
               - DefaultCognitoAuthorizer: []
     /buckets:
         get:
-            summary: "List all S3 bucket configurations."
+            summary: "List the S3 bucket configurations the caller may read."
+            description: "Lists the active bucket configurations (and, with showDisconnected=true, the disconnected ones) that the caller may GET through a `bucket` permission constraint (fields bucketId, bucketName, bucketRegion, source). A role without a `bucket` constraint gets an empty list. A page can hold fewer items than its size; follow NextToken until it is absent."
             responses:
                 "200":
                     description: OK
@@ -1899,6 +1856,12 @@ paths:
                     maximum: 10000
                     default: 3000
               - $ref: "#/components/parameters/startingTokenParam"
+              - name: showDisconnected
+                in: query
+                description: "When true, also list the bucket configurations that left the deployment's configuration, with status disconnected. Each row is still listed only when the caller may GET it through a `bucket` permission constraint. Default false."
+                schema:
+                    type: boolean
+                    default: false
             security:
               - DefaultCognitoAuthorizer: []
     /database/{databaseId}/assets:
@@ -2077,7 +2040,7 @@ paths:
     /database/{databaseId}/assets/{assetId}/download:
         post:
             summary: "Generate presigned url(s) for downloading the given or latest version of an asset"
-            description: "Generate presigned url(s) for downloading the given or latest version of an asset. Provide an optional key to specify a single file within the asset, or keys to generate URLs for multiple files of the same asset in one request (max 1500 keys per request; assetFile only; key and keys are mutually exclusive). Each keys entry is either a relative-path string (latest version) or an object {key, versionId} pinning that file to a specific S3 version; per-file versionIds are mutually exclusive with a request-level assetVersionId/assetVersionIdAlias. Version resolution per file: assetVersionId/assetVersionIdAlias pins ALL files to that asset version snapshot; otherwise a per-file versionId (or the single versionId for a single key) selects that S3 version; with no version specified the latest file version is returned. Only one of versionId, assetVersionId, or assetVersionIdAlias can be specified; versionId cannot be combined with keys (put versions on individual keys instead). Version parameters are not allowed for assetPreview downloads. Bulk requests skip file paths that do not exist or are not downloadable (reported per file with success=false and a warning in the message) and fail only when no URL can be generated."
+            description: "Generate presigned url(s) for downloading the given or latest version of an asset. Provide an optional key to specify a single file within the asset, or keys to generate URLs for multiple files of the same asset in one request (max 1500 keys per request; assetFile only; key and keys are mutually exclusive). Each keys entry is either a relative-path string (latest version) or an object {key, versionId} pinning that file to a specific S3 version; per-file versionIds are mutually exclusive with a request-level assetVersionId/assetVersionIdAlias. Version resolution per file: assetVersionId/assetVersionIdAlias pins ALL files to that asset version snapshot; otherwise a per-file versionId (or the single versionId for a single key) selects that S3 version; with no version specified the latest file version is returned. Only one of versionId, assetVersionId, or assetVersionIdAlias can be specified; versionId cannot be combined with keys (put versions on individual keys instead). Version parameters are not allowed for assetPreview downloads. An assetPreview download signs the preview the asset record stores, so a key sent with it is ignored. A key or keys entry that contains two dots in a row ('..') anywhere is refused; name a file of an asset whose id contains '..' by its path in the asset (leading '/'). Bulk requests skip file paths that do not exist or are not downloadable (reported per file with success=false and a warning in the message) and fail only when no URL can be generated. Every assetFile URL downloads its file as an attachment (Content-Disposition attachment), so opening it saves the file whatever content type or download name the file was stored with. A file URL names the file by the last segment of its key, with filename and an RFC 8187 filename*, always sent together. A folder URL carries attachment alone, as does a file whose named header would exceed 640 characters once percent-encoded in the URL (every name of up to 255 ASCII letters, digits and -._~ is named; a name in three-byte characters, such as Chinese, up to about 35 characters); the browser then names the file from the URL path, which ends in the same name. The assetPreview URL is served inline. A key that names a folder (ending in `/`, `/` for the asset's own folder, or no key on a folder asset) answers `400` with `A folder cannot be downloaded with downloadType assetFile; list the folder and download each file, or use Download as Zip.` before any Amazon S3 call. In a bulk request it is that key's failure."
             requestBody:
                 required: true
                 content:
@@ -2090,7 +2053,7 @@ paths:
                                 downloadType:
                                     type: string
                                     enum: [assetFile, assetPreview]
-                                    description: "assetFile signs URLs for the asset's files; assetPreview signs a URL for the asset's preview image (its previewLocation)."
+                                    description: "assetFile signs URLs for the asset's files; assetPreview signs a URL for the asset's preview image (its previewLocation) and ignores key."
                                 key:
                                     $ref: "#/components/schemas/asset_path_pattern_regex"
                                 keys:
@@ -2129,7 +2092,7 @@ paths:
                                 properties:
                                     downloadUrl:
                                         type: string
-                                        description: "Presigned URL (first successful URL for bulk requests)."
+                                        description: "Presigned URL (first successful URL for bulk requests). An assetFile URL downloads the file as an attachment; the operation description says when the header carries the file name."
                                     expiresIn:
                                         type: integer
                                         description: "Longest the URL can remain valid, in seconds, from the deployment's app.authProvider.presignedUrlTimeoutSeconds. The URL stops working sooner if the Lambda role credentials that signed it expire first."
@@ -2171,7 +2134,9 @@ paths:
                         - Only one of versionId, assetVersionId, or assetVersionIdAlias can be specified.
                         - Only one of key or keys can be specified; keys not allowed for assetPreview; versionId cannot be combined with keys.
                         - keys exceeds the maximum of 1500 entries.
+                        - The response for keys is over 6 MiB less 64 KiB (6,225,920 bytes), which is refused with "Download request too large; split the keys across several requests". Each URL carries its file's key, so long keys of non-ASCII or percent-encoded characters can reach this below 1500 entries.
                         - Version parameters are not allowed for assetPreview downloads.
+                        - A key or keys entry contains '..'.
                         - No download URLs could be generated for the requested files (bulk request where every path was invalid).
                         - Ambiguous alias: multiple versions share this alias.
                         - Asset version or file not found (also when no asset version carries the specified alias).
@@ -2193,6 +2158,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -2215,7 +2182,7 @@ paths:
     /database/{databaseId}/assets/{assetId}/download/zip:
         post:
             summary: "Create a Download as Zip job for files, folders, or the whole asset."
-            description: "Creates a zip download job that packages the selected files, folders, or the whole asset into one zip (ZIP64), tar, or tar.gz archive in the background. The job is owned by the authenticated caller, and only the caller can cancel or delete it. A caller whose role grants the all-users list route (GET /database/{databaseId}/assets/{assetId}/download/zip-all-users) and who holds asset GET permission also sees the job in that list. The download URL route also signs another user's finished archive for a caller who holds asset GET permission and may download from the asset. The request requires API access to this route and asset GET permission, the same asset action a file download requires. The asset must be distributable and not archived. The whole job is refused when any selected file is archived, a deleted version, in the GLACIER or DEEP_ARCHIVE storage class, or has an extension or media type on the executable blocklist, and when the selection exceeds the deployment's file count or total size limit. Folder and whole-asset entries are checked within a bounded pre-scan; members beyond that budget are checked by the Zip Archive job before it writes, and a refusal there ends the job FAILED with a reason naming the file. Error messages never echo a requested version ID or alias. A single-file asset (one created from a bucketExistingKey without a trailing '/') is refused with 400: download its files directly instead. Answers 404 when Download as Zip is not enabled for the deployment (app.pipelines.useZipDownloads.enabled)."
+            description: "Creates a zip download job that packages the selected files, folders, or the whole asset into one zip (ZIP64), tar, or tar.gz archive in the background. The job is owned by the authenticated caller, and only the caller can cancel or delete it. A caller whose role grants the all-users list route (GET /database/{databaseId}/assets/{assetId}/download/zip-all-users) and who holds asset GET permission also sees the job in that list. The download URL route also signs another user's finished archive for a caller who holds asset GET permission and may download from the asset. The request requires API access to this route and asset GET permission, the same asset action a file download requires. The asset must be distributable and not archived. The whole job is refused when any selected file is archived, a deleted version, in the GLACIER or DEEP_ARCHIVE storage class, or has an extension or media type on the executable blocklist, and when the selection exceeds the deployment's file count or total size limit. Folder and whole-asset entries are checked within a bounded pre-scan; members beyond that budget are checked by the Zip Archive job before it writes, and a refusal there ends the job FAILED with a reason naming the file. Error messages never echo a requested version ID or alias. A single-file asset (one created before v2.7 from a bucketExistingKey that named a file, and not yet converted to a folder by the upgrade step assetLocationFileToFolder) is refused with 400: download its files directly instead. Answers 404 when Download as Zip is not enabled for the deployment (app.pipelines.useZipDownloads.enabled)."
             requestBody:
                 required: true
                 content:
@@ -2269,6 +2236,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: "Error processing request, or the archive job could not be started for another reason ('The archive job could not be started'; a run may exist, so the job is recorded as FAILED)."
                     content:
@@ -2595,7 +2564,7 @@ paths:
                                 generatePresignedUrls:
                                     type: boolean
                                     default: false
-                                    description: "Generate presigned S3 URLs for file downloads. URLs are issued only for files of assets whose isDistributable is true (a non-distributable asset is still exported, with presignedFileDownloadUrl null on each file), and are never issued for folders or archived files. A file whose extension or content type is on the executable blocklist is listed but receives no download URL. Every URL issued is recorded in the file download audit log."
+                                    description: "Generate presigned S3 URLs for file downloads. URLs are issued only for files of assets whose isDistributable is true (a non-distributable asset is still exported, with presignedFileDownloadUrl null on each file), and are never issued for folders or archived files. A file whose extension or content type is on the executable blocklist is listed but receives no download URL. Each URL downloads its file as an attachment, named as the download endpoint's file URLs are. Every URL issued is recorded in the file download audit log."
                                 includeFolderFiles:
                                     type: boolean
                                     default: false
@@ -2696,7 +2665,7 @@ paths:
                                                     type: boolean
                                                     description: "Whether the asset's files can be downloaded. When false, no file of this asset carries a presignedFileDownloadUrl regardless of generatePresignedUrls."
                                                 tags:
-                                                    type: array
+                                                    type: array # ash-ignore: CKV_OPENAPI_21 an asset holds any number of tags (the API checks each tag's length, not their count), so this response array has no bound to state
                                                     items:
                                                         type: string
                                                 asset_version_id:
@@ -2797,6 +2766,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing export request.
                     content:
@@ -2821,7 +2792,7 @@ paths:
     /database/{databaseId}/assets/{assetId}/assetHistory:
         get:
             summary: "Get asset lifecycle history records."
-            description: "Returns the lifecycle history records for an asset (create, edit, archive, unarchive, permanent delete), newest first, with the acting user and a snapshot of the asset fields after each operation. History records persist across permanent deletion and are returned again if an asset is recreated with the same asset ID. Returns 404 when no asset record exists (live or archived) for the ID."
+            description: "Returns the lifecycle history records for an asset (create, edit, archive, unarchive, permanent delete), newest first, with the acting user and a snapshot of the asset fields after each operation. History records persist across permanent deletion and are returned again if an asset is recreated with the same asset ID. When no asset record exists (live or archived) for the ID, the endpoint returns 403 to a caller without read access (the same answer as for an existing asset they may not read) and 404 only to a caller who may read the asset's archived record (for example an admin or a database-admin role)."
             responses:
                 "200":
                     description: OK
@@ -2836,13 +2807,13 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized to view history for this asset.
+                    description: Not authorized to view history for this asset. A caller without read access also gets this for a missing asset.
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "404":
-                    description: Asset not found.
+                    description: Asset not found, for a caller who may read the asset's archived record (for example an admin or a database-admin role).
                     content:
                         application/json:
                             schema:
@@ -2990,6 +2961,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -3011,7 +2984,7 @@ paths:
                       $ref: '#/components/schemas/id_regex'
                 - name: "proxy+"
                   in: "path"
-                  description: "File path within the asset to stream. Can include subdirectories and filename."
+                  description: "The file to stream: its path in the asset with a leading / (the file list's relativePath, so the request path has two slashes after stream), or its full S3 key (the file list's key). A value with a leading / is always a path in the asset: /a1/cloud.laz in an asset stored at a1/ is the file a1/a1/cloud.laz of a subfolder named like the asset. A value without one is the full key when it is one of the asset's keys, else a path in the asset."
                   required: true
                   schema:
                     type: "string"
@@ -3406,6 +3379,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -3497,6 +3472,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -3550,7 +3527,7 @@ paths:
                             schema:
                                 $ref: "#/components/schemas/fileOperationResponse"
                 "400":
-                    description: Invalid parameters, file already exists at destination, source file is archived, the source is the file of a single-file asset (it cannot be moved or renamed), or the destination file name has a blocked extension. A missing source file also answers 400.
+                    description: Invalid parameters, file already exists at destination, source file is archived, the source or the destination is the top-level asset folder (`/`, or a path that resolves to the asset's location folder or to a single-object asset's companion folder), a file's destination ends in `/` (a folder entry), the source is the file of a single-file asset (it cannot be moved or renamed), the destination file name has a blocked extension, or the destination name carries the `.previewFile.` marker reserved for preview files (message "The destination file name is reserved for preview files."). A missing source file also answers 400.
                     content:
                         application/json:
                             schema:
@@ -3561,6 +3538,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -3601,7 +3580,7 @@ paths:
                             schema:
                                 $ref: "#/components/schemas/fileOperationResponse"
                 "400":
-                    description: Invalid parameters, file already exists at destination, or the destination file name has a blocked extension. A missing source file also answers 400. With app.compliance.quarantineBlocksDownload, a copy to another asset or database of a file whose asset is quarantined without an exception answers "Asset is quarantined and its files cannot be copied to another asset".
+                    description: Invalid parameters, file already exists at destination, the destination is the destination asset's top-level folder (`/`, or a path that resolves to its location folder or to a single-object asset's companion folder), a file's destination ends in `/` (a folder entry), the destination file name has a blocked extension, or the destination name carries the `.previewFile.` marker reserved for preview files (message "The destination file name is reserved for preview files."). A missing source file also answers 400. With app.compliance.quarantineBlocksDownload, a copy to another asset or database of a file whose asset is quarantined without an exception answers "Asset is quarantined and its files cannot be copied to another asset".
                     content:
                         application/json:
                             schema:
@@ -3612,6 +3591,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -3651,7 +3632,7 @@ paths:
                             schema:
                                 $ref: "#/components/schemas/fileOperationResponse"
                 "400":
-                    description: Invalid parameters. A missing or already archived file also answers 400.
+                    description: Invalid parameters. A missing or already archived file also answers 400, as does the top-level asset folder (`/`, or a path that resolves to the asset's location folder or to a single-object asset's companion folder, with or without isPrefix); an empty filePath is an invalid parameter.
                     content:
                         application/json:
                             schema:
@@ -3662,6 +3643,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -3713,6 +3696,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -3752,7 +3737,7 @@ paths:
                             schema:
                                 $ref: "#/components/schemas/fileOperationResponse"
                 "400":
-                    description: Invalid parameters or confirmation required. A missing file also answers 400, as does a delete Amazon S3 does not complete; the files it deleted lose their records and the remaining files are kept.
+                    description: Invalid parameters or confirmation required. A missing file also answers 400, as does the top-level asset folder (`/`, or a path that resolves to the asset's location folder or to a single-object asset's companion folder, with or without isPrefix); an empty filePath is an invalid parameter. A delete Amazon S3 does not complete also answers 400; the files it deleted lose their records and the remaining files are kept. A delete of a moved file whose v2.6 to v2.7 upgrade move (assetLocationFileToFolder) is still pending answers 400 too.
                     content:
                         application/json:
                             schema:
@@ -3763,6 +3748,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -3808,6 +3795,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -3898,7 +3887,7 @@ paths:
                             schema:
                                 $ref: "#/components/schemas/revertFileVersionResponse"
                 "400":
-                    description: Invalid parameters. A missing file or version also answers 400.
+                    description: Invalid parameters. A missing file or version also answers 400, as does the top-level asset folder (`/`, or a path that resolves to the asset's location folder or to a single-object asset's companion folder).
                     content:
                         application/json:
                             schema:
@@ -3909,6 +3898,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -3966,6 +3957,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -4016,6 +4009,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -4066,6 +4061,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -4394,7 +4391,7 @@ paths:
                             schema:
                                 $ref: "#/components/schemas/assetOperationResponse"
                 "400":
-                    description: Invalid parameters.
+                    description: Invalid parameters, or the asset's stored location is not valid (a message that contains "The asset's storage location is not valid, so its files cannot be changed. Nothing was changed."); nothing is archived.
                     content:
                         application/json:
                             schema:
@@ -4411,6 +4408,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -4444,7 +4443,7 @@ paths:
                             schema:
                                 $ref: "#/components/schemas/assetOperationResponse"
                 "400":
-                    description: Invalid parameters, or Amazon S3 did not delete every object version of the asset. The asset keeps its records and remaining files, so the delete can be retried; the files that were deleted lose their records.
+                    description: Invalid parameters, or Amazon S3 did not delete every object version of the asset, or the asset's zip downloads could not all be removed. The asset keeps its records and remaining files, so the delete can be retried; the files that were deleted lose their records. Also returned, with nothing deleted, while the asset's v2.6 to v2.7 upgrade move (assetLocationFileToFolder) is still pending, and when the asset's stored location is not valid (a message that contains "The asset's storage location is not valid, so its files cannot be changed. Nothing was changed.").
                     content:
                         application/json:
                             schema:
@@ -4461,6 +4460,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -4543,17 +4544,19 @@ paths:
                                     - operation
                                     - timestamp
                 "400":
-                    description: Invalid parameters, asset not found, asset not archived, confirmation not provided, or the asset's database has been deleted.
+                    description: Invalid parameters, asset not found, asset not archived, confirmation not provided, the asset's database has been deleted, or unarchiveFiles is true and the asset's stored location is not valid (a message that contains "The asset's storage location is not valid, so its files cannot be changed. Nothing was changed."); nothing is restored.
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized to unarchive this asset.
+                    description: Not authorized to unarchive this asset. Decided before existence; an asset ID with no asset record is evaluated as an archived asset of the database, so a caller without permission on its archived assets gets 403 rather than 400.
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -4578,7 +4581,7 @@ paths:
     /database/{databaseId}/assets/{assetId}/createFolder:
         post:
             summary: "Create a folder in S3 for the specified asset"
-            description: "Creates a folder (zero-byte object with trailing slash) in S3 for the specified asset. The key path must be a folder prefix (ends with a slash) and must contain the base assetlocation key as the start of the path."
+            description: "Creates a folder (zero-byte object with trailing slash) in S3 for the specified asset. relativeKey is the folder's path in the asset with a leading / and a trailing / (/models/v2/). A value with a leading / is always a path in the asset, so / followed by the asset's location key names a subfolder of that name; a value without one is the folder's full S3 key when it is one of the asset's keys, else a path in the asset. Exactly one leading / is the marker. A value with a .. segment is refused."
             requestBody:
                 required: true
                 content:
@@ -4586,11 +4589,11 @@ paths:
                         schema:
                             type: object
                             required:
-                                - keyPath
+                                - relativeKey
                             properties:
-                                keyPath:
+                                relativeKey:
                                     type: string
-                                    description: "The key path for the folder to create. Must end with a slash and start with the asset's base key."
+                                    description: "The folder's path in the asset, with a leading / and ending with / (for example /models/v2/)."
             responses:
                 "200":
                     description: Folder created successfully.
@@ -4602,9 +4605,10 @@ paths:
                                     message:
                                         type: string
                                         example: "Folder created successfully"
-                                    keyPath:
+                                    relativeKey:
                                         type: string
-                                        example: "asset-id/folder/subfolder/"
+                                        description: "The folder's path in the asset, as the request sent it."
+                                        example: "/models/v2/"
                 "400":
                     description: Invalid parameters or key path. A missing asset also answers 400.
                     content:
@@ -4617,6 +4621,8 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -4865,12 +4871,18 @@ paths:
                                 $ref: '#/components/schemas/error'
                 "409":
                     description: >
+                        Also returned, with the message of the BucketNotConnected response, when the bucket
+                        registration of an input or output asset is not connected (removed from the
+                        configuration); no execution row or lock is written. Otherwise:
                         The workflow's state machine could not be brought up to date with its
                         pipelines' current execution settings, so no execution was started. A launch
                         whose workflow was deployed from different pipeline settings redeploys it first
                         and starts on the published state machine version built from the current ones;
                         this is returned when that redeploy fails or a pipeline changed again during it.
-                        Retryable; the message carries any reason.
+                        Retryable; the message carries any reason. A fileUpload trigger launch refused
+                        this way is recorded as a SKIPPED execution with skipScope deployment once its
+                        input checks pass; a launch that fails one of them gets that check's response
+                        and is not recorded.
                     content:
                         application/json:
                             schema:
@@ -4965,13 +4977,13 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized (API, or GET on the asset).
+                    description: Not authorized (API, or GET on the asset). A caller without read access also gets this for a missing asset.
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "404":
-                    description: Asset not found.
+                    description: Asset not found, for a caller who may read the asset's archived record (for example an admin or a database-admin role).
                     content:
                         application/json:
                             schema:
@@ -5108,13 +5120,13 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized (API, or GET on the asset).
+                    description: Not authorized (API, or GET on the asset). A caller without read access also gets this for a missing asset.
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "404":
-                    description: Asset not found.
+                    description: Asset not found, for a caller who may read the asset's archived record (for example an admin or a database-admin role).
                     content:
                         application/json:
                             schema:
@@ -5864,6 +5876,8 @@ Several triggers of one type are supported: address each with its own key ('<typ
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -5882,19 +5896,13 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/getAssetMetadataResponse"
                 "400":
-                    description: Invalid parameters or pagination token.
+                    description: "Invalid parameters or pagination token, or, for a caller allowed on the asset, the asset does not exist ('VAMS General Error: Asset not found')."
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized to view metadata for this asset.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/error'
-                "404":
-                    description: Asset not found.
+                    description: Not authorized to view metadata for this asset. Decided before the asset is looked up, so a refused caller gets this whether or not the asset exists.
                     content:
                         application/json:
                             schema:
@@ -5947,19 +5955,13 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/bulkMetadataOperationResponse"
                 "400":
-                    description: Invalid parameters or validation error.
+                    description: "Invalid parameters or validation error, or, for a caller allowed on the asset, the asset does not exist ('VAMS General Error: Asset not found')."
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized to create metadata for this asset.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/error'
-                "404":
-                    description: Asset not found.
+                    description: Not authorized to create metadata for this asset. Decided before the asset is looked up, so a refused caller gets this whether or not the asset exists.
                     content:
                         application/json:
                             schema:
@@ -6008,19 +6010,13 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/bulkMetadataOperationResponse"
                 "400":
-                    description: Invalid parameters or validation error.
+                    description: "Invalid parameters or validation error, or, for a caller allowed on the asset, the asset does not exist ('VAMS General Error: Asset not found')."
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized to update metadata for this asset.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/error'
-                "404":
-                    description: Asset not found.
+                    description: Not authorized to update metadata for this asset. Decided before the asset is looked up, so a refused caller gets this whether or not the asset exists.
                     content:
                         application/json:
                             schema:
@@ -6063,19 +6059,13 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/bulkMetadataOperationResponse"
                 "400":
-                    description: Invalid parameters or validation error.
+                    description: "Invalid parameters or validation error, or, for a caller allowed on the asset, the asset does not exist ('VAMS General Error: Asset not found')."
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized to delete metadata for this asset.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/error'
-                "404":
-                    description: Asset not found.
+                    description: Not authorized to delete metadata for this asset. Decided before the asset is looked up, so a refused caller gets this whether or not the asset exists.
                     content:
                         application/json:
                             schema:
@@ -6113,19 +6103,13 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/getFileMetadataResponse"
                 "400":
-                    description: Invalid parameters, pagination token, or file path is a folder.
+                    description: "Invalid parameters, pagination token, or file path is a folder, or, for a caller allowed on the asset, the asset does not exist ('VAMS General Error: Asset not found')."
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized to view metadata for this file.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/error'
-                "404":
-                    description: Asset or file not found.
+                    description: Not authorized to view metadata for this file. Decided before the asset is looked up, so a refused caller gets this whether or not the asset exists.
                     content:
                         application/json:
                             schema:
@@ -6151,7 +6135,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                     $ref: "#/components/schemas/id_regex"
               - name: "filePath"
                 in: "query"
-                description: "The file's path as the file list shows it (relativePath), or its full S3 key (key); both name the same records. The exception is a file whose listed path starts with the asset ID as a folder (/{assetId}/...) or with the asset's location (assetLocation.Key): that listed path is read as another file's path, so name such a file by its full key. Must not end with / (a folder)."
+                description: "The file's path as the file list shows it (relativePath), or its full S3 key (key); both name the same records. A value with a leading / is always the file's path in the asset (/{assetId}/x.glb in an asset stored at {assetId}/ is the file in the subfolder {assetId}/); a value without one is the full key when it is one of the asset's keys, else a path in the asset. Must not end with / (a folder)."
                 required: true
                 schema:
                     type: string
@@ -6191,23 +6175,19 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/bulkMetadataOperationResponse"
                 "400":
-                    description: Invalid parameters, validation error, or file path is a folder.
+                    description: "Invalid parameters, validation error, or file path is a folder, or, for a caller allowed on the asset, the asset does not exist ('VAMS General Error: Asset not found') or the file does not exist ('VAMS General Error: File not found in S3')."
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized to create metadata for this file.
+                    description: Not authorized to create metadata for this file. Decided before the asset is looked up, so a refused caller gets this whether or not the asset exists.
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
-                "404":
-                    description: Asset or file not found.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -6252,23 +6232,19 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/bulkMetadataOperationResponse"
                 "400":
-                    description: Invalid parameters, validation error, or file path is a folder.
+                    description: "Invalid parameters, validation error, or file path is a folder, or, for a caller allowed on the asset, the asset does not exist ('VAMS General Error: Asset not found') or the file does not exist ('VAMS General Error: File not found in S3')."
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized to update metadata for this file.
+                    description: Not authorized to update metadata for this file. Decided before the asset is looked up, so a refused caller gets this whether or not the asset exists.
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
-                "404":
-                    description: Asset or file not found.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -6307,19 +6283,13 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/bulkMetadataOperationResponse"
                 "400":
-                    description: Invalid parameters, validation error, or file path is a folder.
+                    description: "Invalid parameters, validation error, or file path is a folder, or, for a caller allowed on the asset, the asset does not exist ('VAMS General Error: Asset not found')."
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized to delete metadata for this file.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/error'
-                "404":
-                    description: Asset or file not found.
+                    description: Not authorized to delete metadata for this file. Decided before the asset is looked up, so a refused caller gets this whether or not the asset exists.
                     content:
                         application/json:
                             schema:
@@ -6357,19 +6327,13 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/getDatabaseMetadataResponse"
                 "400":
-                    description: Invalid parameters or pagination token.
+                    description: "Invalid parameters or pagination token, or, for a caller allowed on the database, the database does not exist ('VAMS General Error: Database not found')."
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized to view metadata for this database.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/error'
-                "404":
-                    description: Database not found.
+                    description: Not authorized to view metadata for this database. Decided before the database is looked up, so a refused caller gets this whether or not the database exists.
                     content:
                         application/json:
                             schema:
@@ -6409,19 +6373,13 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/bulkMetadataOperationResponse"
                 "400":
-                    description: Invalid parameters or validation error.
+                    description: "Invalid parameters or validation error, or, for a caller allowed on the database, the database does not exist ('VAMS General Error: Database not found')."
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized to create metadata for this database.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/error'
-                "404":
-                    description: Database not found.
+                    description: Not authorized to create metadata for this database. Decided before the database is looked up, so a refused caller gets this whether or not the database exists.
                     content:
                         application/json:
                             schema:
@@ -6464,19 +6422,13 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/bulkMetadataOperationResponse"
                 "400":
-                    description: Invalid parameters or validation error.
+                    description: "Invalid parameters or validation error, or, for a caller allowed on the database, the database does not exist ('VAMS General Error: Database not found')."
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized to update metadata for this database.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/error'
-                "404":
-                    description: Database not found.
+                    description: Not authorized to update metadata for this database. Decided before the database is looked up, so a refused caller gets this whether or not the database exists.
                     content:
                         application/json:
                             schema:
@@ -6513,19 +6465,13 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/bulkMetadataOperationResponse"
                 "400":
-                    description: Invalid parameters or validation error.
+                    description: "Invalid parameters or validation error, or, for a caller allowed on the database, the database does not exist ('VAMS General Error: Database not found')."
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized to delete metadata for this database.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/error'
-                "404":
-                    description: Database not found.
+                    description: Not authorized to delete metadata for this database. Decided before the database is looked up, so a refused caller gets this whether or not the database exists.
                     content:
                         application/json:
                             schema:
@@ -6715,7 +6661,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/metadataSchemaOperationResponse"
                 "400":
-                    description: Invalid parameters, validation error, or database does not exist.
+                    description: Invalid parameters, validation error, database does not exist, or a schema of the same database and entity type already carries the name.
                     content:
                         application/json:
                             schema:
@@ -6751,7 +6697,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/metadataSchemaOperationResponse"
                 "400":
-                    description: Invalid parameters or validation error.
+                    description: Invalid parameters, validation error, or a new schemaName that another schema of the same database and entity type already carries.
                     content:
                         application/json:
                             schema:
@@ -7534,7 +7480,8 @@ Several triggers of one type are supported: address each with its own key ('<typ
               - DefaultCognitoAuthorizer: []
     /subscriptions:
         get:
-            summary: "List all subscriptions."
+            summary: "List the caller's subscriptions."
+            description: "Returns only the subscriptions whose subscribers include the caller, for every caller, administrators included. Each returned subscription carries `subscribers` with the caller's own user ID as its one entry, and is returned only when the caller has GET on its asset."
             responses:
                 "200":
                     description: OK
@@ -7575,24 +7522,11 @@ Several triggers of one type are supported: address each with its own key ('<typ
             security:
               - DefaultCognitoAuthorizer: []
         delete:
-            summary: "Delete specified subscription."
-            requestBody:
-                required: true
-                content:
-                    application/json:
-                        schema:
-                            $ref: "#/components/schemas/subscription"
+            summary: "Delete a subscription (refused for every caller)."
+            description: "Refused for every caller, administrators included. A caller the route allows receives 403 with `Subscriber lists cannot be edited or deleted. Each user subscribes and unsubscribes themselves.`, whatever the request body holds; the body is not read. To remove your own entry, call DELETE /unsubscribe."
             responses:
-                "200":
-                    description: OK
-                "400":
-                    description: Invalid parameters.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/error'
                 "403":
-                    description: Action not allowed or not authorized.
+                    description: "Refused for every caller (`Subscriber lists cannot be edited or deleted. Each user subscribes and unsubscribes themselves.`), or the caller may not call the route."
                     content:
                         application/json:
                             schema:
@@ -7606,7 +7540,8 @@ Several triggers of one type are supported: address each with its own key ('<typ
             security:
               - DefaultCognitoAuthorizer: []
         post:
-            summary: "Create subscriptions."
+            summary: "Subscribe the caller to an asset."
+            description: "Subscribes the caller to the version change events of the asset that databaseId and entityId name. `subscribers` holds exactly one value, the caller's own user ID, for every caller, administrators included: more than one value returns 400 with `Exactly one subscriber is accepted: your own user ID.`, and a value that is not the caller's user ID returns 403 with `You can only subscribe or unsubscribe your own user ID.` The caller needs the route and GET on the asset. The address subscribed is the caller's profile email, or the user ID itself when the profile email is blank and the user ID is email-shaped. Amazon SNS sends a confirmation request to each new address."
             requestBody:
                 required: true
                 content:
@@ -7617,13 +7552,19 @@ Several triggers of one type are supported: address each with its own key ('<typ
                 "200":
                     description: OK
                 "400":
-                    description: Invalid parameters.
+                    description: "Invalid parameters, more than one subscriber (`Exactly one subscriber is accepted: your own user ID.`), the caller is already subscribed, or the caller has no valid email."
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Action not allowed or not authorized.
+                    description: "The subscriber is not the caller's own user ID (`You can only subscribe or unsubscribe your own user ID.`), or the caller may not call the route or read the asset."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "404":
+                    description: Asset not found.
                     content:
                         application/json:
                             schema:
@@ -7636,25 +7577,12 @@ Several triggers of one type are supported: address each with its own key ('<typ
                                 $ref: '#/components/schemas/error'
             security:
               - DefaultCognitoAuthorizer: []
-        put: 
-            summary: "Update subscriptions."
-            requestBody:
-                required: true
-                content:
-                    application/json:
-                        schema:
-                            $ref: "#/components/schemas/subscription"
+        put:
+            summary: "Update a subscription (refused for every caller)."
+            description: "Refused for every caller, administrators included. A caller the route allows receives 403 with `Subscriber lists cannot be edited or deleted. Each user subscribes and unsubscribes themselves.`, whatever the request body holds; the body is not read. Each user subscribes with POST /subscriptions and unsubscribes with DELETE /unsubscribe."
             responses:
-                "200":
-                    description: OK
-                "400":
-                    description: Invalid parameters.
-                    content:
-                        application/json:
-                            schema:
-                                $ref: '#/components/schemas/error'
                 "403":
-                    description: Action not allowed or not authorized.
+                    description: "Refused for every caller (`Subscriber lists cannot be edited or deleted. Each user subscribes and unsubscribes themselves.`), or the caller may not call the route."
                     content:
                         application/json:
                             schema:
@@ -8034,19 +7962,31 @@ Several triggers of one type are supported: address each with its own key ('<typ
               - DefaultCognitoAuthorizer: []
     /unsubscribe:
         delete:
-            summary: "Unsubscribe."
-            description: "eventName (object regex), entityName (object regex), databaseId (ID regex), entityId (asset ID regex), and the list of subscribers (email array regex) are required fields"
+            summary: "Unsubscribe the caller from an asset."
+            description: "eventName (object regex), entityName (object regex), databaseId (ID regex), entityId (asset ID regex), and subscribers (one user ID) are required fields. Removes the caller's own entry from the subscription of the asset that databaseId and entityId name, and releases the caller's address on the asset's Amazon SNS topic; other subscribers stay, and an address another entry still resolves to stays on the topic. `subscribers` holds exactly one value, the caller's own user ID, for every caller, administrators included: more than one value returns 400 with `Exactly one subscriber is accepted: your own user ID.`, and a value that is not the caller's user ID returns 403 with `You can only subscribe or unsubscribe your own user ID.` The caller needs the route and GET on the asset."
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/subscription"
             responses:
                 "200":
                     description: OK
                 "400":
-                    description: Invalid parameters.
+                    description: "Invalid parameters, more than one subscriber (`Exactly one subscriber is accepted: your own user ID.`), or no subscription exists for the asset."
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Action not allowed or not authorized.
+                    description: "The subscriber is not the caller's own user ID (`You can only subscribe or unsubscribe your own user ID.`), or the caller may not call the route or read the asset."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "404":
+                    description: Asset not found.
                     content:
                         application/json:
                             schema:
@@ -8243,6 +8183,8 @@ Several triggers of one type are supported: address each with its own key ('<typ
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -8340,6 +8282,8 @@ Several triggers of one type are supported: address each with its own key ('<typ
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/error'
+                "409":
+                    $ref: '#/components/responses/BucketNotConnected'
                 "500":
                     description: Error processing request.
                     content:
@@ -9131,7 +9075,11 @@ Several triggers of one type are supported: address each with its own key ('<typ
                 template tag values, the custom configuration body of a template-less step, or the
                 execution's metadata source asset list — cannot
                 be reproduced exactly, so the re-run is answered 400 instead of launching a run that
-                differs from the original. Start a new execution supplying those values.
+                differs from the original. Start a new execution supplying those values. A SKIPPED
+                record that holds more than one input file (repeated uploads into one asset) is
+                answered 400 when its workflow takes one input file per execution (inputFileArity
+                one, the default), and nothing is launched; run the workflow on the files one at a
+                time.
 
 
                 A system pipeline run (a triggerType that starts with System-, launched by VAMS for a system
@@ -9369,7 +9317,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
     /search/nlp:
         post:
             summary: "Natural-language search over vector embeddings."
-            description: "Embed a natural-language query with the deployment's embedding model and match it against the latest, non-archived vector items of every database the caller may read. The route exists only when app.vectorSearch.enabled is set. The answer is one page: size is the whole window and there is no pagination or cursor. Segment items (video windows, text chunks) collapse to one hit per file; the hit's _vector carries segmentHits and the best matching segment. hits.total.relation is gte for every answer with at least one hit: the vector index uses approximate nearest-neighbour (ANN) search, so a weak match can be left out even when no window filled, and identical requests can differ in their weakest matches. A total of 0 is eq unless nlp.truncated is true; nlp.truncated is true when a whole-file result window filled, the accessible database list was cut, or a searched database is one the caller may open only in part. OpenSearch-only constraints (filters, metadataQuery, metadataSearchMode, geoSearch, tags) are applied, on the file index for a file answer and on the asset index for an asset answer as in keyword search, and hits enriched, only when an OpenSearch mode is enabled; otherwise they are ignored with an opensearch:fields_ignored warning. When an OpenSearch mode is enabled and an OpenSearch-only constraint cannot be applied, the request fails with 503 rather than returning hits the constraint was not applied to. The OpenSearch reads are bounded by keyword search's deadline, 26.5 seconds after API Gateway received the request: none starts later than 26 seconds after that, each waits at most the time left for its connection and for its answer, and none is retried, so a slow or cold index answers the hits with the opensearch:enrichment_failed warning (or 503 under an OpenSearch-only constraint) instead of API Gateway's 504. File-type words in the query (for example 'video', 'point cloud', 'pdf') add a fixed bonus of 0.1 to the ranking value of hits of those file classes, so such a hit moves ahead of a hit of another class that scores less than 0.1 higher; _score and _vector.distance are the similarity without the bonus, and the detected classes are reported in nlp.classIntent."
+            description: "Embed a natural-language query with the deployment's embedding model and match it against the latest, non-archived vector items of every database the caller may read. The route exists only when app.vectorSearch.enabled is set, and it carries the `VECTORSEARCH` feature switch, so `GET /auth/routes/api` lists it only while natural-language search is on. The answer is one page: size is the whole window and there is no pagination or cursor. Segment items (video windows, text chunks) collapse to one hit per file; the hit's _vector carries segmentHits and the best matching segment. hits.total.relation is gte for every answer with at least one hit: the vector index uses approximate nearest-neighbour (ANN) search, so a weak match can be left out even when no window filled, and identical requests can differ in their weakest matches. A total of 0 is eq unless nlp.truncated is true; nlp.truncated is true when a whole-file result window filled, the accessible database list was cut, or a searched database is one the caller may open only in part. OpenSearch-only constraints (filters, metadataQuery, metadataSearchMode, geoSearch, tags) are applied, on the file index for a file answer and on the asset index for an asset answer as in keyword search, and hits enriched, only when an OpenSearch mode is enabled; otherwise they are ignored with an opensearch:fields_ignored warning. When an OpenSearch mode is enabled and an OpenSearch-only constraint cannot be applied, the request fails with 503 rather than returning hits the constraint was not applied to. The OpenSearch reads are bounded by keyword search's deadline, 26.5 seconds after API Gateway received the request: none starts later than 26 seconds after that, each waits at most the time left for its connection and for its answer, and none is retried, so a slow or cold index answers the hits with the opensearch:enrichment_failed warning (or 503 under an OpenSearch-only constraint) instead of API Gateway's 504. Without an OpenSearch mode, each hit of the returned page (at most 100) carries its location, read after the per-hit permission check from the asset's or file's own metadata: geo_MD_location and, in MD_, only the location, latitude, lat, longitude, lon and long keys; a read that fails leaves the hit without it and adds the location:unavailable warning. File-type words in the query (for example 'video', 'point cloud', 'pdf') add a fixed bonus of 0.1 to the ranking value of hits of those file classes, so such a hit moves ahead of a hit of another class that scores less than 0.1 higher; _score and _vector.distance are the similarity without the bonus, and the detected classes are reported in nlp.classIntent."
             requestBody:
                 required: true
                 content:
@@ -9906,7 +9854,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                 - name: relativePath
                   in: query
                   required: true
-                  description: "Relative path of the file within the asset, beginning with `/`."
+                  description: "Relative path of the file within the asset, beginning with `/`. For an asset record with no stored location, the file's key `/{assetId}/{path}` is also accepted."
                   schema:
                       type: string
             responses:
@@ -10931,7 +10879,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/error"
                 "409":
-                    description: "EDH no longer lists the session; deactivate it instead."
+                    description: "EDH no longer lists the session, or it is a new launch EDH has not placed on an instance yet (`This workstation has not been placed yet. Deactivate it instead.`); deactivate it instead. Nothing reaches EDH and the record is unchanged."
                     content:
                         application/json:
                             schema:
@@ -11995,7 +11943,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                 - DefaultCognitoAuthorizer: []
         delete:
             summary: "Delete a compliance schema."
-            description: "Deletes every version of a compliance schema that no database or asset is bound to, and records a `schema_deleted` audit entry."
+            description: "Deletes every version of a compliance schema that no database or asset is bound to, and records a `schema_deleted` audit entry. A deleted database's row and asset compliance records (`<databaseId>#deleted`) do not count as bindings, and the delete does not change them."
             parameters:
                 - name: schemaName
                   in: path
@@ -12011,7 +11959,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: "#/components/schemas/deleteComplianceSchemaResponse"
                 "400":
-                    description: "Invalid schema name, the schema does not exist, the schema is bound to a database or asset, or it belongs to a deleted database (or to one whose move is running)."
+                    description: "Invalid schema name, the schema does not exist, the schema is bound to a database or asset (a deleted database's binding does not count), or it belongs to a deleted database (or to one whose move is running)."
                     content:
                         application/json:
                             schema:
@@ -13480,6 +13428,11 @@ components:
                     type: string
                     nullable: true
                     description: "Name of the S3 bucket that stores the asset's files."
+                bucketStatus:
+                    type: string
+                    enum: [active, disconnected]
+                    nullable: true
+                    description: "Whether the bucket registration that stores the asset's files is connected. disconnected: the registration was removed from the deployment's configuration; the asset's records still answer, and file, upload, download, workflow and archive actions answer 409 until an administrator adds the bucket back. Absent when the registration row could not be read."
                 currentVersion:
                     type: object
                     nullable: true
@@ -13582,9 +13535,10 @@ components:
                     description: "Whether the asset can be downloaded."
                 assetId:
                     $ref: '#/components/schemas/asset_id_regex'
-                    description: "Explicit asset identifier (2-255 characters). ASCII characters only, and cannot contain forward slashes. Auto-generated when omitted. The ASCII rule applies where a caller names a new asset; an identifier already stored stays valid on every other operation. An identifier equal to a folder name VAMS reserves for system use (pipeline, pipelines, preview, previews, temp-upload, temp-uploads, workspace, workspaces, vams.preparedDownloads) is refused with 400."
+                    description: "Explicit asset identifier (2-255 characters). ASCII characters only, and cannot contain forward slashes. Auto-generated when omitted. The ASCII rule, the rule that the last character is a letter, digit, underscore, comma, apostrophe or hyphen, and the rule that the identifier holds no two dots in a row (..), apply where a caller names a new asset; an identifier already stored stays valid on every other operation. An identifier equal to a folder name VAMS reserves for system use (pipeline, pipelines, preview, previews, temp-upload, temp-uploads, workspace, workspaces, vams.preparedDownloads) is refused with 400."
                 tags:
                     type: array
+                    maxItems: 50
                     items:
                         type: string
                     description: "Tags for categorization. Each name must resolve in the asset's database or GLOBAL, and every required tag type that has tags must be represented."
@@ -13592,7 +13546,7 @@ components:
                 bucketExistingKey:
                     type: string
                     maxLength: 1024
-                    description: "Existing key in the database default Amazon S3 bucket for the new asset. A key ending in `/` is a folder; any other key is one object, the asset's file, with its companion folder `{key}/` and its previews. A key with a VAMS system folder (`pipeline`, `pipelines`, `preview`, `previews`, `temp-upload`, `temp-uploads`, `workspace`, `workspaces` or `vams.preparedDownloads`) as any path segment under the bucket's base prefix is refused with 400."
+                    description: "Existing folder in the database default Amazon S3 bucket that holds the new asset's files. A key ending in `/` names that folder; a key without the trailing `/` names the folder `{key}/` when nothing is stored at the key itself and objects are stored under it. A key that names a file (an object is stored at the key) is refused with 400, even when objects are also stored under `{key}/`. A key with a VAMS system folder (`pipeline`, `pipelines`, `preview`, `previews`, `temp-upload`, `temp-uploads`, `workspace`, `workspaces` or `vams.preparedDownloads`) as any path segment under the bucket's base prefix is refused with 400. On a bucket registration with the `{databaseId}/{assetId}` layout, the key names a folder inside the database's own folder, `{baseAssetsPrefix}{databaseId}/`; any other key, and that folder itself, is refused with 400."
             required:
                 - databaseId
                 - assetName
@@ -13691,7 +13645,7 @@ components:
             type: object
             properties:
                 userId:
-                    $ref: "#/components/schemas/email_pattern_regex"
+                    $ref: "#/components/schemas/userid_regex"
                 databaseId:
                     $ref: "#/components/schemas/id_regex"
                 assetId:
@@ -13805,7 +13759,7 @@ components:
                         Type of object this constraint applies to. The core types are database,
                         asset, api, web, tag, tagType, role, userRole, pipeline, workflow,
                         metadataSchema, complianceSchema, complianceEvaluation, complianceCascade,
-                        complianceBinding and auditLog; a deployment can register more (permission object types in
+                        complianceBinding, auditLog and bucket; a deployment can register more (permission object types in
                         the fork or add-on constants files), so the set is not fixed. GET
                         /auth/constraints/permissionObjects lists the types the deployment accepts,
                         with the fields valid on each. Any other value is rejected with 400.
@@ -13881,7 +13835,7 @@ components:
                         Type of object this constraint applies to. The core types are database,
                         asset, api, web, tag, tagType, role, userRole, pipeline, workflow,
                         metadataSchema, complianceSchema, complianceEvaluation, complianceCascade,
-                        complianceBinding and auditLog; a deployment can register more (permission object types in
+                        complianceBinding, auditLog and bucket; a deployment can register more (permission object types in
                         the fork or add-on constants files), so the set is not fixed. GET
                         /auth/constraints/permissionObjects lists the types the deployment accepts,
                         with the fields valid on each. Any other value is rejected with 400.
@@ -14176,6 +14130,7 @@ components:
                 defaultBucketId:
                     #example: 550e8400-e29b-41d4-a716-446655440000
                     $ref: '#/components/schemas/uuid_regex'
+                    description: "The bucket configuration of the database, from GET /buckets. The caller needs GET on it through a `bucket` permission constraint. An unknown, retired or unreadable id gets the same 400 (Bucket ID not found or not available)."
                 restrictMetadataOutsideSchemas:
                     type: boolean
                     default: false
@@ -14188,6 +14143,12 @@ components:
                     type: integer
                     readOnly: true
                     description: "Number of active (non-archived) assets in the database. Not filtered by permissions, so it can exceed the assets the caller can list or open."
+                bucketStatus:
+                    type: string
+                    enum: [active, disconnected]
+                    nullable: true
+                    readOnly: true
+                    description: "Whether the bucket registration of the database's default bucket is connected; disconnected when it was removed from the deployment's configuration. Absent when the database has no bucket or the row could not be read."
                 complianceSchemaName:
                     type: string
                     nullable: true
@@ -14211,7 +14172,7 @@ components:
                     description: "Updated database description (optional)"
                 defaultBucketId:
                     $ref: '#/components/schemas/uuid_regex'
-                    description: "Updated default bucket ID (optional)"
+                    description: "Updated default bucket ID (optional). Moving the database to another bucket configuration needs GET on it through a `bucket` permission constraint; an unknown, retired or unreadable id gets the same 400 (Bucket ID not found or not available). A database whose id is a reserved folder name cannot move to a configuration whose assetLayout is {databaseId}/{assetId} (400)."
                 restrictMetadataOutsideSchemas:
                     type: boolean
                     description: "Whether user and API metadata writes may add only keys defined in schemas. Keys already stored on a record pass; pipeline write-backs are not restricted (optional)"
@@ -14888,6 +14849,9 @@ components:
                 edhState:
                     type: string
                     nullable: true
+                unplacedLaunch:
+                    type: boolean
+                    description: "True when EDH has not placed this new launch on an instance (state `pending` or `placing`, no instance, no accepted start): an administrative stop answers `409` and Deactivate is the way out."
                 owner:
                     type: string
                     nullable: true
@@ -16472,14 +16436,14 @@ components:
                         output content appears on the list; read it with the detail routes.
                 skippedLaunchCount:
                     type: integer
-                    description: "SKIPPED records only: how many fileUpload trigger launches the blocking execution refused. Absent on every other row."
+                    description: "SKIPPED records only: how many fileUpload trigger launches the record counts (refused by the blocking execution, or refused because the workflow's state machine could not be brought up to date). Absent on every other row."
                 skipScope:
                     type: string
-                    enum: [asset, assetFile, assetFileVersion]
-                    description: "SKIPPED records only: the lock scope (perAsset, perInputFile or perInputFileVersion restriction)."
+                    enum: [asset, assetFile, assetFileVersion, deployment]
+                    description: "SKIPPED records only: the lock scope (perAsset, perInputFile or perInputFileVersion restriction), or deployment for launches refused with 409 because the workflow's state machine could not be brought up to date."
                 skipReason:
                     type: string
-                    description: "SKIPPED records only: the fixed message the refused launch was answered with, naming only the scope."
+                    description: "SKIPPED records only: the message the refused launch was answered with. For a lock scope it is the fixed message naming only the scope; for deployment it is the 409 message, which carries the redeploy's reason."
         executionDetails:
             type: object
             description: >-
@@ -16604,13 +16568,14 @@ components:
                 filesTruncated is true when some are not listed here or were not recorded).
                 blockingExecutionId, the execution that held the lock, is present only when the caller
                 passes the details read check on that execution; it is omitted alike for an execution
-                the caller cannot read and one that no longer exists.
+                the caller cannot read and one that no longer exists, and is never present for scope
+                deployment, which has no blocking execution.
             properties:
                 reason:
                     type: string
                 scope:
                     type: string
-                    enum: [asset, assetFile, assetFileVersion]
+                    enum: [asset, assetFile, assetFileVersion, deployment]
                 count:
                     type: integer
                 firstSkippedDate:
@@ -16737,7 +16702,10 @@ components:
                     description: "Output rows only, when known."
                 s3VersionId:
                     type: string
-                    description: "Output rows only, when known."
+                    description: "Output rows only, when known: the version of the pipeline's staging copy of the file, not of the asset file."
+                assetFileVersionId:
+                    type: string
+                    description: "Output rows only: the S3 version of the asset file the output became. The write-back records it when the file lands; for a row that has none (recorded before 2.7.0, or when the write-back did not learn it) it is read from the file version history when a matching record exists. Absent otherwise."
                 ingestionStatus:
                     type: string
                     description: "Output rows only: 'SUCCEEDED' for a file over 1 GiB the large object copy engine copied into the asset. Absent on every other row."
@@ -16829,7 +16797,7 @@ components:
                     pattern: "^[-_a-zA-Z0-9]{3,63}$"
                 assetId:
                     type: string
-                    description: "Asset identifier, ASCII characters only. Every file relativeKey must begin with '{assetId}/'. When the asset already exists the identifier must match it exactly."
+                    description: "Asset identifier, ASCII characters only. Every file relativeKey must begin with '{assetId}/'; the rest is the file's path in the asset, stored in the asset's folder whatever the bucket registration's prefix and layout. When the asset already exists the identifier must match it exactly; a new asset's identifier must end with a letter, digit, underscore, comma, apostrophe or hyphen, and holds no two dots in a row (..)."
                     minLength: 2
                     maxLength: 255
                 assetName:
@@ -16848,6 +16816,7 @@ components:
                     default: true
                 tags:
                     type: array
+                    maxItems: 50
                     description: "Tags applied when the asset is created"
                     items:
                         type: string
@@ -16892,6 +16861,7 @@ components:
                     default: true
                 tags:
                     type: array
+                    maxItems: 50
                     items:
                         type: string
                 uploadId:
@@ -18210,6 +18180,11 @@ components:
                 dateModified:
                     type: string
                     description: "ISO-8601 last-modified timestamp."
+                warnings:
+                    type: array
+                    description: "Set and replace responses only, and only when present: one notice for each default template whose headless check was skipped because the default bucket could not be resolved, and one for each default template the stored trigger already named that no longer exists for its pipeline (a new or changed entry naming a missing template is refused with 400 instead). The trigger was saved."
+                    items:
+                        type: string
         setWorkflowTriggerRequest:
             type: object
             description: "Request body for setting or replacing a workflow trigger."
@@ -18388,8 +18363,11 @@ components:
             maxLength: 256
         subscribers:
             type: array
+            description: "Exactly one entry, the caller's own user ID."
+            minItems: 1
+            maxItems: 1
             items:
-                $ref: "#/components/schemas/email_pattern_regex"
+                $ref: "#/components/schemas/userid_regex"
         subscription:
             type: object
             properties:
@@ -18831,6 +18809,7 @@ components:
                     type: boolean
                 tags:
                     type: array
+                    maxItems: 50
                     items:
                         $ref: "#/components/schemas/object_name_pattern_regex"
         
@@ -18999,6 +18978,9 @@ components:
                     type: boolean
                     description: "Indicates if this file is being processed asynchronously due to large file size"
                     default: false
+                versionId:
+                    type: string
+                    description: "Set only by the internal workflow-output completion: the S3 version of the asset file this completion wrote. Absent when unknown (unversioned bucket, a file handed to a copy job)."
             required:
                 - key
                 - uploadIdS3
@@ -19122,7 +19104,7 @@ components:
                     description: "Path to the preview file for this file: the newest non-archived `.previewFile.` object, or, in a listing with includeArchived=true, the newest archived one when the file has no other. Empty string if no preview file exists."
                 changeSource:
                     type: string
-                    description: "How the current file version was created (direct, upload, workflowExecution, fileCopy, fileMove, fileRename, fileUnarchive, fileRevert, fileMetadataUpdate). Blank or absent for versions created before change provenance tracking was introduced."
+                    description: "How the current file version was created (direct, upload, workflowExecution, fileCopy, fileMove, fileRename, fileArchive, fileUnarchive, assetArchive, assetUnarchive, fileRevert, fileMetadataUpdate, fileRelocate). For a version the v2.6 to v2.7 upgrade step assetLocationFileToFolder relocated, the change source of the version it was copied from (see relocatedBy), read from the version's file version history record; for any other live file, read from the object metadata, and direct when the object carries none (a file written straight to Amazon S3, or by VAMS before v2.6.0, which stamped no change source). An archived file (includeArchived) shows its current delete marker's source: the marker's history record (for example fileArchive), else direct. Set for every file in full mode unless the version could not be read (a failed read of its object or its history record leaves it null, never direct); null for folders and in basic mode."
                 changeUserId:
                     type: string
                     description: "User (or SYSTEM_USER) that created the current file version. Blank or absent for legacy versions."
@@ -19133,6 +19115,10 @@ components:
                 changeWorkflowExecutionId:
                     type: string
                     description: "Workflow execution ID that created the current file version, when changeSource is workflowExecution; null for every other change source and in basic mode, which performs no per-object read."
+                    nullable: true
+                relocatedBy:
+                    type: string
+                    description: "fileRelocate when the v2.6 to v2.7 upgrade step assetLocationFileToFolder relocated the current file version (a move); changeSource and changeUserId then keep the provenance of the version it was copied from. null for every other file and in basic mode."
                     nullable: true
             required:
                 - fileName
@@ -19196,7 +19182,7 @@ components:
                     description: "Path to the preview file for this file: the newest non-archived `.previewFile.` object when several exist. Empty string if no preview file exists."
                 changeSource:
                     type: string
-                    description: "How the current file version was created (direct, upload, workflowExecution, fileCopy, fileMove, fileRename, fileUnarchive, fileRevert, fileMetadataUpdate). Blank or absent for versions created before change provenance tracking was introduced."
+                    description: "How the current file version was created (direct, upload, workflowExecution, fileCopy, fileMove, fileRename, fileArchive, fileUnarchive, assetArchive, assetUnarchive, fileRevert, fileMetadataUpdate, fileRelocate). Read from the current version's file version history record when it has one, so it matches that version's entry in versions, else from the object metadata, else direct (a version written straight to Amazon S3, or by VAMS before v2.6.0, which stamped no change source). For an archived file the current version is its delete marker: the marker's record (for example fileArchive), else direct. For a version the v2.6 to v2.7 upgrade step assetLocationFileToFolder relocated, the change source of the version it was copied from (see relocatedBy). Set for every file unless its version could not be read (a failed read of its object or its history record leaves it null, never direct); null for a folder."
                 changeUserId:
                     type: string
                     description: "User (or SYSTEM_USER) that created the current file version. Blank or absent for legacy versions."
@@ -19207,6 +19193,10 @@ components:
                 changeWorkflowExecutionId:
                     type: string
                     description: "Workflow execution ID that created the current file version, when changeSource is workflowExecution; null otherwise."
+                    nullable: true
+                relocatedBy:
+                    type: string
+                    description: "fileRelocate when the v2.6 to v2.7 upgrade step assetLocationFileToFolder relocated the current file version (a move); changeSource and changeUserId then keep the provenance of the version it was copied from. null otherwise."
                     nullable: true
                 versions:
                     type: array
@@ -19246,7 +19236,7 @@ components:
                                 nullable: true
                             changeSource:
                                 type: string
-                                description: "How this file version was created (direct, upload, workflowExecution, fileCopy, fileMove, fileRename, fileArchive, fileUnarchive, assetArchive, fileRevert, fileMetadataUpdate). Blank or absent for legacy versions."
+                                description: "How this file version or delete marker was created (direct, upload, workflowExecution, fileCopy, fileMove, fileRename, fileArchive, fileUnarchive, assetArchive, assetUnarchive, fileRevert, fileMetadataUpdate, fileRelocate). From the version's file version history record when it has one, else from the version's own object metadata, else direct (written straight to Amazon S3, or by VAMS before v2.6.0, which stamped no change source); a delete marker without a record is direct (deleted straight in Amazon S3). Set on every version and delete marker unless it could not be read (a failed read of its object or its history record leaves it null, never direct). For a version the v2.6 to v2.7 upgrade step assetLocationFileToFolder relocated, the change source of the version it was copied from (see relocatedBy)."
                             changeUserId:
                                 type: string
                                 description: "User (or SYSTEM_USER) that created this version. Blank or absent for legacy versions."
@@ -19268,6 +19258,10 @@ components:
                             changeAssetFileVersionFrom:
                                 type: string
                                 description: "Source S3 version ID this version was copied, moved, renamed, or reverted from, when applicable."
+                            relocatedBy:
+                                type: string
+                                description: "fileRelocate when the v2.6 to v2.7 upgrade step assetLocationFileToFolder relocated this version (a move); the change fields above then keep the provenance of the version it was copied from. null otherwise."
+                                nullable: true
             required:
                 - fileName
                 - key
@@ -19406,7 +19400,7 @@ components:
             properties:
                 relativeKey:
                     type: string
-                    description: "Path relative to the asset root"
+                    description: "Path relative to the asset root, without its leading slash (a path that starts with two slashes keeps them, since its first segment is empty)"
                 versionId:
                     type: string
                     description: "S3 version ID"
@@ -19645,6 +19639,7 @@ components:
                     default: true
                 files:
                     type: array
+                    maxItems: 10000
                     items:
                         $ref: "#/components/schemas/assetFileVersionItemModel"
                     description: "Specific files to include in this version"
@@ -19659,7 +19654,7 @@ components:
             properties:
                 relativeKey:
                     type: string
-                    description: "Path relative to the asset root"
+                    description: "Path relative to the asset root, with or without one leading slash (/a.txt and a.txt name one file). The version stores it without that slash; two entries that name the same file are refused as duplicates. A path starting with two slashes names the file whose key has an empty segment after the asset's folder (//x is {location}/x) and is stored with them"
                 versionId:
                     type: string
                     description: "S3 version ID"
@@ -19711,7 +19706,7 @@ components:
                 revertMetadata:
                     type: boolean
                     default: false
-                    description: "Whether to revert metadata and attributes to the target version state. When true, deletes all current metadata/attributes and restores from the target version."
+                    description: "Whether to revert metadata and attributes to the target version state. When true, replaces the asset-level metadata and the metadata/attributes of the files the revert restores with the target version's; other files keep theirs."
         
         bucket:
             type: object
@@ -19739,6 +19734,29 @@ components:
                 isAccelerated:
                     type: boolean
                     description: "Whether S3 Transfer Acceleration is on for the bucket, as the bucket's registration records it. Uploads and downloads for an accelerated bucket use its accelerate endpoint. False when the registration does not say."
+                    default: false
+                source:
+                    type: string
+                    enum: [static, runtime]
+                    description: "Where the configuration comes from: static (the deployment configuration). runtime is reserved for buckets registered at run time."
+                    default: static
+                status:
+                    type: string
+                    enum: [active, disconnected, pending, disabled]
+                    description: "The state of the configuration. The default listing holds active configurations only, so the value is active. With showDisconnected=true the configurations that left the deployment's configuration are listed too, with status disconnected (stored as retired). Buckets registered at run time that are pending or disabled are never listed."
+                    default: active
+                assetLayout:
+                    type: string
+                    enum: ["{assetId}", "{databaseId}/{assetId}"]
+                    description: "The folder layout of new assets under baseAssetsPrefix. A configuration registered before 2.7.0 is {assetId}."
+                    default: "{assetId}"
+                autoCreateAssets:
+                    type: boolean
+                    description: "Whether a file written directly to the bucket into a folder no asset owns creates an asset."
+                    default: true
+                autoCreateDatabases:
+                    type: boolean
+                    description: "Whether, with the {databaseId}/{assetId} layout, a direct write under a folder named after a database that does not exist creates that database. Always false on a registration whose layout is {assetId}."
                     default: false
             required:
                 - bucketId
@@ -20446,7 +20464,7 @@ components:
             properties:
                 filePath:
                     type: string
-                    description: "The file's path as the file list shows it (relativePath), or its full S3 key (key); both name the same records. The exception is a file whose listed path starts with the asset ID as a folder (/{assetId}/...) or with the asset's location (assetLocation.Key): that listed path is read as another file's path, so name such a file by its full key. Must not end with / (a folder)."
+                    description: "The file's path as the file list shows it (relativePath), or its full S3 key (key); both name the same records. A value with a leading / is always the file's path in the asset (/{assetId}/x.glb in an asset stored at {assetId}/ is the file in the subfolder {assetId}/); a value without one is the full key when it is one of the asset's keys, else a path in the asset. Must not end with / (a folder)."
                 type:
                     type: string
                     enum: [metadata, attribute]
@@ -20478,7 +20496,7 @@ components:
             properties:
                 filePath:
                     type: string
-                    description: "The file's path as the file list shows it (relativePath), or its full S3 key (key); both name the same records. The exception is a file whose listed path starts with the asset ID as a folder (/{assetId}/...) or with the asset's location (assetLocation.Key): that listed path is read as another file's path, so name such a file by its full key. Must not end with / (a folder)."
+                    description: "The file's path as the file list shows it (relativePath), or its full S3 key (key); both name the same records. A value with a leading / is always the file's path in the asset (/{assetId}/x.glb in an asset stored at {assetId}/ is the file in the subfolder {assetId}/); a value without one is the full key when it is one of the asset's keys, else a path in the asset. Must not end with / (a folder)."
                 type:
                     type: string
                     enum: [metadata, attribute]
@@ -20513,7 +20531,7 @@ components:
             properties:
                 filePath:
                     type: string
-                    description: "The file's path as the file list shows it (relativePath), or its full S3 key (key); both name the same records. The exception is a file whose listed path starts with the asset ID as a folder (/{assetId}/...) or with the asset's location (assetLocation.Key): that listed path is read as another file's path, so name such a file by its full key. Must not end with / (a folder)."
+                    description: "The file's path as the file list shows it (relativePath), or its full S3 key (key); both name the same records. A value with a leading / is always the file's path in the asset (/{assetId}/x.glb in an asset stored at {assetId}/ is the file in the subfolder {assetId}/); a value without one is the full key when it is one of the asset's keys, else a path in the asset. Must not end with / (a folder)."
                 type:
                     type: string
                     enum: [metadata, attribute]
@@ -20846,7 +20864,7 @@ components:
                 query:
                     type: string
                     maxLength: 5000
-                    description: "General keyword search across all fields"
+                    description: "Keyword search text, read as terms combined by OR. Each whitespace-separated word matches anywhere inside a value; a span in one pair of double quotes is a phrase that must appear in order. Letter case is ignored in every searched field. An unbalanced quote, empty quotes and a quote inside a word are literal; * and ? and the words AND, OR and NOT are literal. More than 40 distinct terms is a 400, and so is a request whose finished query (the keyword text together with metadata values, tags and field filters) would exceed the search engine's clause limit, with the fields sent named in the message."
                 entityTypes:
                     type: array
                     maxItems: 2
@@ -20922,7 +20940,7 @@ components:
                 query:
                     type: string
                     maxLength: 5000
-                    description: "General text search query"
+                    description: "Keyword search text, read as terms combined by OR. Each whitespace-separated word matches anywhere inside a value; a span in one pair of double quotes is a phrase that must appear in order. Letter case is ignored in every searched field. An unbalanced quote, empty quotes and a quote inside a word are literal; * and ? and the words AND, OR and NOT are literal. More than 40 distinct terms is a 400, and so is a request whose finished query (the keyword text together with metadata values, tags and field filters) would exceed the search engine's clause limit, with the fields sent named in the message."
                 tokens:
                     type: array
                     maxItems: 100
@@ -21434,6 +21452,7 @@ components:
                                     - "databases:none_accessible"
                                     - "opensearch:fields_ignored"
                                     - "opensearch:enrichment_failed"
+                                    - "location:unavailable"
                                     - "segments:window_full"
                             message:
                                 type: string
@@ -22260,7 +22279,7 @@ components:
                 includePaths:
                     type: array
                     maxItems: 25
-                    description: "`files` / `fileAttributes` only. When given, a file is in scope only if one of these Python regular expressions is found in its asset-relative path without the leading `/`. Validated like the file-structure path patterns."
+                    description: "`files` / `fileAttributes` only. When given, a file is in scope only if one of these Python regular expressions is found in its asset-relative path without the leading `/` (only one `/` is removed: `//x.glb` is matched as `/x.glb`). Validated like the file-structure path patterns."
                     items:
                         type: string
                         minLength: 1
@@ -22355,7 +22374,7 @@ components:
 
         complianceFileStructureRule:
             type: object
-            description: "Checks the paths and the number of the asset's current, non-archived files. Path patterns are Python regular expressions searched (`re.search`) in each file's asset-relative path without its leading `/`, so `^models/` anchors at the asset root and `\\.glb$` matches a GLB anywhere. Every pattern is checked when the schema is saved: it must compile, may not repeat a group that itself repeats or alternates or use a backreference, and must stay within the backtracking budget computed for keys of up to 1024 characters (at most two unbounded quantifiers in a pattern that begins with `^`, one in a pattern that does not)."
+            description: "Checks the paths and the number of the asset's current, non-archived files. Path patterns are Python regular expressions searched (`re.search`) in each file's asset-relative path without its leading `/`, so `^models/` anchors at the asset root and `\\.glb$` matches a GLB anywhere (only one `/` is removed: `//x.glb` is matched as `/x.glb`). Every pattern is checked when the schema is saved: it must compile, may not repeat a group that itself repeats or alternates or use a backreference, and must stay within the backtracking budget computed for keys of up to 1024 characters (at most two unbounded quantifiers in a pattern that begins with `^`, one in a pattern that does not)."
             properties:
                 ruleType:
                     type: string
@@ -23780,6 +23799,12 @@ components:
                 - entries
 
     responses:
+        BucketNotConnected:
+            description: "The storage bucket registration of the asset is not connected to this deployment: it was removed from the configuration (`bucketStatus: disconnected`), or it is a bucket registered at run time that is not active. Returned after authorization, so a caller who may not use the asset gets the usual 403 or 404 instead. Records-only actions (asset get and list, asset metadata, tags, links, comments, subscriptions) keep working. An administrator reconnects the bucket by adding it back to the configuration with the same bucket and prefix; see 'Disconnected bucket registrations' in the external bucket guide."
+            content:
+                application/json:
+                    schema:
+                        $ref: "#/components/schemas/error"
         RequestBlocked:
             description: "The deployment's AWS WAF web ACL blocked the request at the API Gateway stage before it reached VAMS. Any operation can return it while app.useWaf is enabled; signing in again does not change the result."
             content:

@@ -41,7 +41,7 @@
         "@opensearch-project/opensearch": "^3.9.0",
         "@types/aws-lambda": "^8.10.164",
         "@types/aws4": "^1.11.6",
-        "aws-cdk-lib": "^2.275.0",
+        "aws-cdk-lib": "^2.278.0",
         "aws4": "^1.13.2",
         "cdk-nag": "^2.38.2",
         "constructs": "^10.8.1",
@@ -51,6 +51,19 @@
     "overrides": {
         "@istanbuljs/load-nyc-config": {
             "js-yaml": "^4.2.0"
+        },
+        "minimatch@>=7.0.0 <11.0.1": "^11.0.9",
+        "test-exclude": {
+            "glob": "^14.0.6"
+        },
+        "@jest/reporters": {
+            "glob": "^14.0.6"
+        },
+        "jest-config": {
+            "glob": "^14.0.6"
+        },
+        "jest-runtime": {
+            "glob": "^14.0.6"
         }
     },
     "optionalDependencies": {

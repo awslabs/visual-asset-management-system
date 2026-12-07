@@ -23,6 +23,10 @@
  * `getConfig()`, and flipping the operator's front-end choice would be fighting them. They surface as
  * validation errors, alongside the user-initiated "Apply GovCloud-safe defaults" action in the UI,
  * which is `applyGovCloudSafeDefaults()` below.
+ *
+ * The asset layout default (`{databaseId}/{assetId}` for a new registration, #1979) is not an assignment:
+ * `getConfig()` leaves `assetLayout` unset and resolves it per registration (`assetLayoutOf`), because a
+ * layout written into the configuration counts as the operator's choice. So nothing is applied here.
  */
 
 import type { ConfigShape, DerivedChange } from "./types";

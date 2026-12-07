@@ -1,3 +1,8 @@
+---
+inclusion: fileMatch
+fileMatchPattern: ["web/**"]
+---
+
 # VAMS Web Frontend Steering (Kiro)
 
 This is the Kiro front-end steering document for the VAMS (Visual Asset Management System) web application (`web/`). It mirrors the canonical `web/CLAUDE.md` content for the Kiro coding agent, and its viewer plugin sections are also the Kiro counterpart for `web/src/visualizerPlugin/CLAUDE.md`. When front-end standards change, update both this file and the matching `CLAUDE.md`.
@@ -22,6 +27,9 @@ VAMS frontend is a **React 18.3 + TypeScript ^5.0.0** single-page application bu
 -   HashRouter (`#/` URLs) for all routing
 -   Plugin-based 3D viewer architecture (23 viewer plugin directories, 25 registered viewers)
 -   `lazyWithRetry` (React.lazy plus chunk-download retry) + Suspense for route-level code splitting
+-   Every `React.lazy` uses `lazyWithRetry` and an inline error boundary with a retry, so a failed chunk or editor download does not replace the page (#1115)
+-   `layout/HashLocationSync.tsx` (inside the `HashRouter`) re-reads the address bar hash after mount, so a route set during start-up renders (#1640)
+-   A control gated on the API's route decision names the route it reads (`useAllowedRoutes` + `routeDisabledReason`): asset Edit, file metadata, file version Revert To and Download, Execute Workflow, workflow edit
 
 ---
 
@@ -75,7 +83,7 @@ web/
                             #     and Drawer call it); rowActionsFor / rowActionsTrigger / controlNamed name
                             #     a row-menu dialog's target (see 6.4)
                             #   RowActionsButton.tsx — three-dot SVG trigger for a row's ContextMenu
-                            #   ToastProvider.tsx — notifications for the whole module
+                            #   ToastProvider.tsx — notifications for the whole module (see 6.5)
       pipelines/            # PipelinesPage.tsx, PipelineForm.tsx (wizard; execution-type fields
                             #   live under executionConfig.sqs / executionConfig.eventBridge),
                             #   TemplateEditor.tsx TemplateForm.tsx TagSchemaBuilder.tsx
@@ -121,7 +129,7 @@ web/
       MetadataSchemaService.ts  # Schema management
       ComplianceService.ts  # Compliance schemas, bindings, evaluations, quarantine, cascades, audit
       apiClient.ts          # Custom fetch-based client, injects auth headers
-      networkFailure.ts     # NETWORK_FAILURE_MESSAGE, isNetworkFailure, requestFailureMessage (re-exported by apiClient)
+      networkFailure.ts     # NETWORK_FAILURE_MESSAGE, isNetworkFailure, requestFailureMessage (re-exported by apiClient); WRITE_OUTCOME_UNKNOWN_MESSAGE, writeFailureMessage for a write that got no reply
       appCache.ts           # Replaces Amplify Cache for runtime config
       webRoutesCheck.ts     # Batched + cached web-route (Tier-1) checks
       addons/physnaAPIService.ts  # Add-on API calls (Physna viewer metadata)
@@ -228,6 +236,10 @@ web/
 
       # Compliance pages — permission-filtered via webRoutes() like every other page (no feature
       # flag); each deploys unconditionally and the nav/routes filter hides them without access.
+      # DatabaseCompliance.tsx (`#/databases/<db>/compliance`) reads nothing and shows the no-access
+      # panel when the API's route listing (useAllowedRoutes) lacks GET /compliance/state/{databaseId}, so a
+      # role with /databases web routes and no compliance API routes opens no refused calls; when the
+      # listing itself cannot be fetched the page loads and the API answers each call.
       ComplianceSchemas.tsx
       ComplianceQuarantine.tsx
       ComplianceCascades.tsx
@@ -309,7 +321,8 @@ web/
 
     hooks/                  # usePageTitle.ts, useThemeSettings.ts,
                             #   useAssetPageAccess.ts (may the caller open an assets/asset page),
-                            #   useWebRouteAllowed.ts (does the POST /auth/routes decision allow a path)
+                            #   useWebRouteAllowed.ts (does the POST /auth/routes decision allow a path),
+                            #   useToastFocusReturn.ts (focus back to the page as a focused toast leaves; see 6.5)
 
     layout/
       navigationRegistry.ts # The one navigation registry: core + add-on + custom, side/profile placement
@@ -324,6 +337,8 @@ web/
       queryRetry.ts         # createAppQueryClient, shouldRetryQuery: a final 4xx is never retried
       fileExtensionValidation.ts
       fileHandleCompat.ts
+      localPathCollision.ts # fileFolderCollision: a file whose local path is another file's folder (the
+                            #   Keep-paths folder download refuses it, as Download as Zip and the CLI do)
 
     styles/                 # Global styles
       theme.css             # CSS custom properties for dark/light theming
@@ -446,6 +461,66 @@ yarn install
 ```
 
 The viewer installs the `postinstall` chain runs under `web/customInstalls/*` do not inherit `web/.npmrc`, because npm reads a project `.npmrc` only from the directory of the `package.json` it installs. Each viewer package directory therefore carries its own `.npmrc` (a copy of `web/.npmrc`), and an install inside a cloned upstream repository (SuperSplat, Potree, Needle USD) passes `--min-release-age=7` on the command line. `src/visualizerPlugin/config/customInstallsNpmIntake.test.ts` fails when a new viewer directory or clone install is not covered (#334).
+
+### Rule 5: Keep the Platform-Specific Native Bindings in `optionalDependencies`
+
+`vite build` needs three compiled binaries for the machine running it: **rolldown's** binding (Vite's bundler), **esbuild** (imported directly by the `jsxInJs` plugin in `vite.config.ts`), and **lightningcss** (Vite's CSS minifier, used by `vite:css-post`). npm records only the binaries matching the platform that generated the lockfile ([npm/cli#4828](https://github.com/npm/cli/issues/4828)) — a lockfile written on Windows lists `@rolldown/binding-win32-x64-msvc` and nothing else, and a later `npm install` on Linux does **not** add the missing one. The build then dies with one of:
+
+```
+Error: Cannot find native binding.
+  cause: Cannot find module '@rolldown/binding-linux-x64-gnu'
+
+[plugin vite:css-post] [lightningcss minify] Cannot find module '../lightningcss.linux-x64-gnu.node'
+```
+
+`web/package.json` therefore declares the bindings for every platform VAMS is built on explicitly:
+
+```json
+"optionalDependencies": {
+    "@esbuild/darwin-arm64": "^0.28.2",
+    "@esbuild/darwin-x64": "^0.28.2",
+    "@esbuild/linux-x64": "^0.28.2",
+    "@rolldown/binding-darwin-arm64": "~1.2.18",
+    "@rolldown/binding-darwin-x64": "~1.2.18",
+    "@rolldown/binding-linux-x64-gnu": "~1.2.18",
+    "lightningcss-darwin-arm64": "^1.33.0",
+    "lightningcss-darwin-x64": "^1.33.0",
+    "lightningcss-linux-x64-gnu": "^1.33.0"
+}
+```
+
+Each package carries its own `os`/`cpu` constraints, so a developer only ever installs their own platform's binary — declaring them costs nothing on disk and keeps the Linux CI build working. The Windows bindings stay in the lockfile through the ordinary dependency graph.
+
+**These versions are coupled to `vite` and `esbuild` and no test catches drift.** When bumping `vite`, `rolldown`, `esbuild`, or `lightningcss`:
+
+1. Read the resolved versions: `npm ls rolldown esbuild lightningcss`.
+2. Re-pin every entry above to match, then `npm install`.
+3. Confirm all platforms are still recorded — a bump can silently prune them again:
+
+    ```bash
+    node -e "const l=require('./package-lock.json');Object.entries(l.packages).filter(([,v])=>v.os).forEach(([k,v])=>console.log(k,v.os))"
+    ```
+
+    Expect `darwin`, `linux`, **and** `win32` rows for `@rolldown/binding-*`, `@esbuild/*`, and `lightningcss-*`. If a platform is missing, `npm install --package-lock-only --save-optional <pkg>@<version>` adds it. Note `npm install --force` and `--os`/`--cpu` do **not** repair an already-pruned lockfile.
+
+A mismatch between the pinned binding version and the version `vite` resolves is the failure mode to watch for: npm installs the stale binding, the tool asks for the new one, and the build fails exactly as above.
+
+**Verify a Linux build without waiting for CI.** Guessing which binding breaks next costs a CI round trip each time; running the real thing does not:
+
+```bash
+# From web/. customInstalls is excluded by vite.config.ts, so the build does not need it.
+B=/tmp/linuxbuild && rm -rf $B && mkdir -p $B
+cp package.json package-lock.json index.html vite.config.ts tsconfig.json \
+   tailwind.config.js postcss.config.js babel.config.js vite-env.d.ts logo_*.png $B/
+cp -r src public $B/
+# Drop the postinstall viewer clones (git + private registry); they are not build inputs.
+node -e "const p=require('$B/package.json');delete p.scripts.postinstall;require('fs').writeFileSync('$B/package.json',JSON.stringify(p,null,4))"
+docker run --rm -v "$B:/app" -w /app node:22 bash -c "npm install --no-audit --no-fund && npm run build.lowmem"
+```
+
+`node:22` matches the GitHub runner (Node 22, glibc). Omitting `logo_*.png` produces an `UNRESOLVED_IMPORT` for `../../logo_white.png` — a gap in the copied fixture, not a real defect.
+
+`@napi-rs/canvas`, `@parcel/watcher`, and `@unrs/resolver-binding` are also Windows-only in the lockfile and are deliberately **not** pinned: the Linux build above succeeds without them (they back optional canvas rendering, Sass file watching, and the ESLint resolver, none of which the production build loads). `infra/` carries the same `@esbuild/*` entries for its own reason — see `infra/CLAUDE.md`.
 
 ### Rule 6: HashRouter URLs
 
@@ -587,7 +662,7 @@ Key patterns to follow:
 3. Return `[false, errorMessage]` on error and `[true, data]` on success
 4. Always log errors with `console.log` (NOT `console.error` -- match existing convention)
 5. A `403` the deployment's AWS WAF web ACL blocked is not a permission denial. `isRequestBlocked(error)` (in `apiClient.ts`, re-exported from `APIService.ts`, since components never import `apiClient`) recognizes its body (`blockedBy: "waf"`), and `parseErrorResponse` appends ` (request ID <id>)` to its message, so code that maps a `403` to a permission sentence checks `isRequestBlocked` first and shows the message (`fetchAssetWithStatus`, `fetchFileInfo`, `downloadAsset`, `deleteAssetLink`, `deleteComment`)
-6. A request whose response the browser never saw (a network failure, or a cross-origin preflight a web ACL blocked) is not an API answer: `fetch` rejects with a `TypeError` whose text ("Failed to fetch") means nothing to a user. `isNetworkFailure(error)` recognizes it, and the service returns or throws `NETWORK_FAILURE_MESSAGE` in its place, with no status, so the page can say the service could not be reached and offer Retry rather than a "not found" or permission message (`fetchAssetWithStatus`, `fetchFileInfo`, `fetchFileVersions`, `fetchMetadata`, `downloadAsset`; the asset and file pages, and the viewers and previews through `downloadFailureMessage` and `downloadRefusalReason`). Both live in `services/networkFailure.ts`, re-exported by `apiClient.ts`, so a service whose tests mock `apiClient` still gets the real check; a `catch` that returns the thrown message uses `requestFailureMessage(error, fallback)` from the same file. The orchestration and EDH `toTuple`, the EDH mutations, the zip download service, `ComplianceService` and the asset page's comments, relationships and versions reads all word a no-response failure this way. A create or launch that got no reply may have reached the API, so it says the outcome is unknown and where to look before retrying (`LAUNCH_OUTCOME_UNKNOWN_MESSAGE` for an orchestration run and an EDH workstation, `ZIP_CREATE_OUTCOME_UNKNOWN_MESSAGE` for a zip download)
+6. A request whose response the browser never saw (a network failure, or a cross-origin preflight a web ACL blocked) is not an API answer: `fetch` rejects with a `TypeError` whose text ("Failed to fetch") means nothing to a user. `isNetworkFailure(error)` recognizes it, and the service returns or throws `NETWORK_FAILURE_MESSAGE` in its place, with no status, so the page can say the service could not be reached and offer Retry rather than a "not found" or permission message (`fetchAssetWithStatus`, `fetchFileInfo`, `fetchFileVersions`, `fetchMetadata`, `downloadAsset`; the asset and file pages, and the viewers and previews through `downloadFailureMessage` and `downloadRefusalReason`). Both live in `services/networkFailure.ts`, re-exported by `apiClient.ts`, so a service whose tests mock `apiClient` still gets the real check; a `catch` that returns the thrown message uses `requestFailureMessage(error, fallback)` from the same file. The orchestration and EDH `toTuple`, the EDH mutations, the zip download service, `ComplianceService` and the asset page's comments, relationships and versions reads all word a no-response failure this way. A create or launch that got no reply may have reached the API, so it says the outcome is unknown and where to look before retrying (`LAUNCH_OUTCOME_UNKNOWN_MESSAGE` for an orchestration run and an EDH workstation, `ZIP_CREATE_OUTCOME_UNKNOWN_MESSAGE` for a zip download). Any other write (POST, PUT, PATCH or DELETE) that got no reply should say `WRITE_OUTCOME_UNKNOWN_MESSAGE` ("The request got no reply, so it may have been carried out. Refresh before you try again.") instead of `NETWORK_FAILURE_MESSAGE`, which stays the wording for reads: a `catch` in a write uses `writeFailureMessage(error, fallback)`, an orchestration write goes through `toWriteTuple` (or `toTupleWithWarnings(fn, siblings, true)`), the EDH mutations that keep a failure's status get it from `edhRequestError`, and the other EDH writes go through `toWriteTuple`. It covers `ingestAsset`, the file operations (move, copy, archive, permanent delete, unarchive, asset preview delete), the zip download cancel and delete, the compliance schema, evaluation, sweep, quarantine, exception, cascade and binding writes, the orchestration pipeline, template, workflow, trigger and execution writes and the EDH mutations (workstations and their renew, images, instances, admin settings, capacity reservations, AMI recipes and builds, container jobs). Many older writes (most of `APIService.ts`, and the asset version, upload and metadata services) still show the browser's own text; move a write to this rule when you change its error handling.
 7. A TanStack Query hook never retries a final answer. The app's query client (`createAppQueryClient` in `utils/queryRetry.ts`) retries a failed query once, except when the error carries a 4xx status other than 408 or 429: a 403 is the API's authorization decision and a 404 says the object is not there, so the page shows the error at once. `toTuple` / `toTupleWithWarnings` tag a failed tuple with the call's status (`failureStatus(result)`, non-enumerable, so the tuple still destructures and compares as `[false, message]`), and the hooks in `features/orchestration/api/queries.ts` throw through `callService`, which raises a `ServiceCallError` carrying it. A hook that throws on a tuple itself goes through `callService` too, or its 403 is re-sent (#1270). A service that rebuilds its tuple drops the status and keeps the old retry-once behaviour. The core services that are not TanStack hooks return the status as a visible third entry instead, `[false, message, status?]` (the zip download calls, `downloadAsset`, `fetchFileInfo`, `ComplianceService.getDatabaseBindings`), so a caller reads `result[2]`.
 
 ### 4.2 Consuming API Results
@@ -772,17 +847,27 @@ export const MyContext = createContext<MyContextType | undefined>(undefined);
 
 ### 6.3 Existing Contexts
 
-| Context                | File                              | Purpose                                                                                                                                                                                                                                                                                                                                                      |
-| ---------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `AssetContext`         | `context/AssetContext.ts`         | Asset list state                                                                                                                                                                                                                                                                                                                                             |
-| `AssetDetailContext`   | `context/AssetDetailContext.ts`   | Single asset detail with reducer                                                                                                                                                                                                                                                                                                                             |
-| `RuntimeConfigContext` | `context/RuntimeConfigContext.ts` | The live runtime config, provided by `FedAuth/Auth.tsx` around the logged-in app; `useFeaturesEnabled()` re-evaluates when the secure config lands, so a feature-gated surface (a feature-restricted navigation entry, an add-on page) appears on a first login without a reload. Outside the provider both hooks fall back to `appCache.getItem("config")`. |
+| Context                     | File                                   | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| --------------------------- | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AssetContext`              | `context/AssetContext.ts`              | Asset list state                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `AssetDetailContext`        | `context/AssetDetailContext.ts`        | Single asset detail with reducer                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `RuntimeConfigContext`      | `context/RuntimeConfigContext.ts`      | The live runtime config, provided by `FedAuth/Auth.tsx` around the logged-in app; `useFeaturesEnabled()` re-evaluates when the secure config lands, so a feature-gated surface (a feature-restricted navigation entry, an add-on page) appears on a first login without a reload. Outside the provider both hooks fall back to `appCache.getItem("config")`.                                                                                         |
+| `BucketDisconnectedContext` | `context/BucketDisconnectedContext.ts` | True while the asset page shows an asset whose bucket registration was removed from the configuration (`bucketStatus: "disconnected"` in the API answer). The page hides file, upload, download, archive, delete and workflow actions and shows the reason; the API still answers 409 for each. A data state the API returned, never a permission derived in the client. `DatabaseSelector` takes `disableDisconnected` for the create-asset picker. |
 
 The orchestration module (`features/orchestration/**`) holds its shared server state in TanStack Query (`features/orchestration/api/queries.ts`) rather than a React context, so a new pipeline/workflow/execution surface adds a query key there instead of a provider here.
 
 ### 6.4 Busy Controls and Focus (Orchestration Module)
 
 **Busy controls and focus.** A control whose own request is in flight is a `BusyButton` or `BusyInput` (`components/BusyControls.tsx`: `aria-disabled` and the busy look, not `disabled`, which drops keyboard focus to the page body), a dialog whose footer sent the request passes `busy`, a control the answer removes hands focus on (`LoadMoreButton`, `useFocusHandOff`), and a dialog returns focus to the control that opened it as it closes (`Dialog` and `Drawer` do this through `useReturnFocus`; a dialog opened from a row's menu passes `returnFocusTo`, naming the row's actions button or, once the action removed the row, a control the list keeps).
+
+### 6.5 Toast Notifications and Status Messages
+
+Mutations in `features/orchestration/**` report through `useToast()` (`features/orchestration/components/ToastProvider.tsx`, mounted once in `App.tsx`); the search page renders its own toasts through `components/search/SearchNotifications/ToastManager.tsx`. Both use the same Cloudscape `Flashbar` (subpath import), position and z-index 4000. The full rules are in `WEB_DEVELOPMENT_WORKFLOW.md` Rule 13. In short:
+
+-   **Provider lifecycle.** Timers are cleared on unmount; an identical repeat collapses, and `notify()` then returns the id of the toast on screen and starts no second timer, so a caller that dismisses by id still dismisses it; the stack is capped at four, with the dropped toasts' timers cleared.
+-   **Announcement.** Both renderers set `ariaRole` by type (`alert` for an error, `status` otherwise) and a `dismissLabel`.
+-   **Focus.** Cloudscape moves focus to an `alert` added while other toasts show, so both renderers call `hooks/useToastFocusReturn(ids)` with the ids they render. When the focused toast's id leaves `ids` (its timer, a caller's `dismiss`/`dismissAll`, the cap), focus returns to the control the user was on, also while other toasts stay and during Cloudscape's exit animation; focus the user moved off the stack is left alone. A close-button close is left to Cloudscape (focus to the next toast), and focus returns to the control when that next toast leaves. A new toast renderer does the same.
+-   **`StatusMessage`** (`components/common/StatusMessage.tsx`, the asset page's message, provider in `ViewAsset.tsx`) is a Cloudscape `Alert`, which is not a live region, so it wraps the message in a `LiveRegion` (assertive for an error) and names its close button; a message that asks the user to act is shown without `autoDismiss`.
 
 ---
 
@@ -947,7 +1032,7 @@ The route is automatically permission-filtered via `webRoutes()` API call. The b
 
 ### 7.5 Adding Pages in a Fork
 
-An add-on is optional, upstream-maintained code enabled by configuration: it either integrates VAMS with an external solution deployed and run separately (Garnet Framework, Physna), supplying the VAMS-side components, or is a stand-alone non-core component that VAMS deploys in full when enabled (the licensed VNTANA and VEERUM viewers). Custom is fork code, which upstream ships empty. Upstream functionality goes in the add-on lane when it integrates an external solution, depends on an AWS service outside the tier-1 set, or implements a use-case lens for an industry; viewers and pipelines (with the pipeline system that runs them) keep their own lanes, and a fork uses the custom lane. The tier-1 AWS services are Amazon S3, DynamoDB, API Gateway, Lambda, IAM, Cognito, CloudFront, Application Load Balancer, Route 53, Amazon VPC and its endpoints, CloudFormation, AWS KMS, Step Functions, EventBridge, SQS, SNS, Secrets Manager, Systems Manager Parameter Store, CloudWatch, CloudTrail, AWS WAF and Certificate Manager. Search (Amazon OpenSearch Service) and the maps (Amazon Location Service) are core today and move to the add-on lane later, and the AWS Deadline Cloud pipeline execution type (`app.pipelines.deadlineCloudExecutionTypeEnabled`) stays core as part of the optional pipeline system; no new feature that needs one of those services joins them in core. Every add-on has an on/off toggle in configuration and is off by default. Definition, exemptions and current add-ons: `documentation/docusaurus-site/docs/developer/addons-overview.md`.
+An add-on is optional, upstream-maintained code enabled by configuration: it either integrates VAMS with an external solution deployed and run separately (Garnet Framework, Physna), supplying the VAMS-side components, or is a stand-alone non-core component that VAMS deploys in full when enabled (the licensed VNTANA and VEERUM viewers). Custom is fork code, which upstream ships empty. Upstream functionality goes in the add-on lane when it integrates an external solution, depends on an AWS service outside the tier-1 set, or implements a use-case lens for an industry; viewers and pipelines (with the pipeline system that runs them) keep their own lanes, and a fork uses the custom lane. The tier-1 AWS services are Amazon S3, DynamoDB, API Gateway, Lambda, IAM, Cognito, CloudFront, Application Load Balancer, Route 53, Amazon VPC and its endpoints, CloudFormation, AWS KMS, Step Functions, EventBridge, SQS, SNS, Secrets Manager, Systems Manager Parameter Store, CloudWatch, CloudTrail, AWS WAF and Certificate Manager. Search (Amazon OpenSearch Service) and the maps (Amazon Location Service) are core today and move to the add-on lane later, vector search (query-time Amazon Bedrock embedding, `app.vectorSearch.enabled`) is a recorded core exception behind its switch, and the AWS Deadline Cloud pipeline execution type (`app.pipelines.deadlineCloudExecutionTypeEnabled`) stays core as part of the optional pipeline system; no new feature that needs one of those services joins them in core. Every add-on has an on/off toggle in configuration and is off by default. Definition, exemptions and current add-ons: `documentation/docusaurus-site/docs/developer/addons-overview.md`.
 
 A fork adds pages without editing `routes.tsx` or `layout/navigationRegistry.ts`: both splice in fork-owned files under `src/custom/`, which upstream ships empty and never edits. The add-on lane sits between core and custom: `src/addons/addonRoutes.tsx` (`addonRouteTable`) and `src/addons/addonNavigation.ts` (`addonNavMainSections` for the main menu, placed after "Orchestrate & Automate"; `addonNavAdminSections` for the admin area, placed after the core "Admin - ..." sections), upstream-owned, hold an add-on's pages, and `src/addons/addonFeatures.ts` (`addonFeaturesEnabled`) names the add-ons' feature switches. An add-on route carries its add-on's switches in `featuresEnabledRestriction`, as its navigation entries do (see 7.6): without them `routeTableFor()` (`routes.tsx`) leaves it out, so its URL reaches the not-found panel, the web-route check is not sent it, and the Create Constraint editor does not offer it (`src/addons/addonFeatureRoutes.test.tsx`). `AppRoutes` runs the web-route check again when the switches change (they can land after the first check) and on Retry, and uses only the latest check's answer: an earlier check that answers or fails after it is ignored, and a successful latest check clears the could-not-check panel. The merge order is core, add-on, custom for the route table and, within each placement, for the navigation (`src/addons/addonLanes.test.tsx`), with the fork's entries after every core and add-on entry, so a path that repeats a core path never replaces the core page. The page goes in `src/custom/pages/`, its route in `customRouteTable` (`src/custom/customRoutes.tsx`, same `RouteOption` shape and `lazyWithRetry` rule), its navigation entry in `customNavSections` (`src/custom/customNavigation.ts`; side navigation by default, or `placement: "profile"` for the top-bar profile menu, see 7.6), its API calls in `src/custom/services/`, and its feature-switch names in `src/custom/customFeatures.ts`. Custom routes and nav links pass through the same `checkWebRoutesAllowed` filter as core ones. Paths under `/custom/` are recommended, not enforced. Full walkthrough: `documentation/docusaurus-site/docs/developer/customizing-vams.md`.
 
@@ -1130,6 +1215,8 @@ export const VIEWER_COMPONENTS = {
 ### 8.3.1 Stacking Over the Scene
 
 `core/viewerLayers.ts` holds the one stacking scale for what a viewer draws over its scene, `VIEWER_LAYER`, lowest first: `info` (1000, the read-only box with the viewer name, controls hint and scene stats), `panel` (1010, the side panel with its tabs, buttons, scene tree and resize handle, and the Panel button that shows it again), `notice` (1020, dismissible notices across the top, such as files that failed to load) and `cover` (1030, the shared `LoadingSpinner` and a message that replaces the scene). A viewer with a side panel takes each such element's `zIndex` from it and writes no number of its own; at an equal z-index the element later in the document is drawn above. The scale mirrors `features/orchestration/components/zLayers.ts`.
+
+A fixed panel's `bottom` is `PANEL_BOTTOM` from the same file (never a literal `20px`): `calc(20px + var(--vams-viewer-footer-reserve, 0px))`. `styles/index.scss` makes `.visualizer-container` a size container and sets the variable to 48px on `.visualizer-container-canvases` under 480px, so the panel ends above the host's wide and fullscreen buttons (#1163). A box a viewer anchors in the bottom-right corner takes `bottom: aboveHostFooter(gap)` from the same file, never a literal pixel value: the buttons' top edge is `HOST_FOOTER_TOP_PX` (59px) up at every width and in every mode, and `core/hostFooterClearance.test.ts` checks the constant against `styles/index.scss` (#2344).
 
 -   **Local to the viewer.** `DynamicViewer` mounts every viewer inside `.visualizer-container-canvases`, whose `transform` (`web/src/styles/index.scss`) makes it a stacking context and the containing block of a panel's `position: fixed`. The values order one viewer's elements only: they cannot rise above the application header (1002), toasts (4000) or Cloudscape modals, and the host's wide and fullscreen controls (`.visualizer-footer`, painted after that container) stay above the whole viewer. Do not raise a viewer value to win against something outside the viewer.
 -   **Inside a panel.** The panel is a stacking context of its own, so a menu opened in it (the material dropdown in `ObjectMaterialAssignment.tsx` / `NeedleUSDObjectMaterialAssignment.tsx`) is ordered within the panel and keeps its own value.
@@ -1412,7 +1499,7 @@ The Search view's answers follow these rules (`ModernSearchContainer.tsx`):
 -   **Newest search wins.** Each search takes the next number (`latestSearchRef`, through `startSearch`), and only the newest applies its answer, its error and the end of the loading state, so a page change, refresh or auto-refresh still running never replaces a newer answer. **Clear all filters** takes a number too and clears `answeredMode`, so no count shows until the reloaded list answers. Pass the number to `runSearch`; do not call the search API from a view.
 -   **Clear all filters only for a change from the defaults.** `hasActiveFilters({ databaseLocked })` asks `hasUserSearchCriteria` (`hooks/useSearchState.tsx`): a query, a metadata filter row, or a filter that narrows or changes the search. The record type, the result explanation preference and a database route's locked database never count, and **Keyword Search Scope** and **Search inside files** count only once cleared. `clearSearch(["str_databaseid"])` keeps the locked database.
 -   **One result and one dispatch for every view.** The table and the Map view both get `displayedResult` and `handleListDispatch`, so in natural-language mode both page through the answer held in the browser and a page change runs no search; the map's paginator sizes itself from `getPagedResultCount`.
--   **The Map view scopes by request.** A keyword search on the map adds `HAS_LOCATION_FILTER` (`_exists_:geo_MD_location`, `hooks/searchRequestBuilders.ts`) through `executeSearch`'s `requireLocation` option. It never adds metadata filter rows or changes the metadata mode or operator, and entering or leaving the map runs the keyword search again from page 1; in natural-language mode a view switch runs no search. A natural-language asset hit's `MD_` holds only its asset's location keys (`hasLocationOnlyMetadata`, `utils/recordType.ts`), so neither the map popup nor the Metadata column lists them as metadata.
+-   **The Map view scopes by request.** A keyword search on the map adds `HAS_LOCATION_FILTER` (`_exists_:geo_MD_location`, `hooks/searchRequestBuilders.ts`) through `executeSearch`'s `requireLocation` option. It never adds metadata filter rows or changes the metadata mode or operator, and entering or leaving the map runs the keyword search again from page 1; in natural-language mode a view switch runs no search. A natural-language asset hit's `MD_` holds only its asset's location keys (`hasLocationOnlyMetadata`, `utils/recordType.ts`), so neither the map popup nor the Metadata column lists them as metadata. Without OpenSearch (`NOOPENSEARCH` with `VECTORSEARCH`) natural-language search still answers each hit with its location (`location:unavailable` warning when a read fails), so the Map view is offered there whenever `LOCATIONSERVICES` is on and a search can run (`searchAvailable`); the reduced sidebar still hides `GeoFilterPanel`, because `geoSearch` is OpenSearch-only.
 -   **A 503 is a failed search, not a feature-off state.** `POST /search/nlp` answers 503 when OpenSearch cannot apply a metadata, tag or location filter, when Amazon Bedrock or Amazon DynamoDB is throttled or times out, or while the vector index is built, and `POST /search` when OpenSearch is enabled but unreachable. The page reports each as a **Search failed** toast with the API's message and keeps its controls; `opensearch:enrichment_failed` (sent only for a request with no such filter) is a Search notice.
 -   **A failed search with no answer on screen says so in the page (#1763).** When the newest search fails (any refusal, an API Gateway 504 timeout, a network failure) and the page holds no answer for the mode on screen (the first search of a page load, or the first in a mode), `ModernSearchContainer` shows a **Search did not finish** error alert above the results (`SEARCH_FAILED_NOTICE_HEADER` / `SEARCH_FAILED_NOTICE`, `data-testid="search-failed-notice"`) besides the toast, which closes after 8 s, and `SearchPageListView` (`state.searchFailed`) shows "No results to show" instead of "Loading.." or "No matches". An answer already on screen stays, with the toast only; the next search clears the alert.
 -   **Controls only in the mode that uses them.** **Keyword Search Scope** (`includeMetadataInKeywordSearch`) and **Show result explanation** (`showResultExplanation`) are not rendered in natural-language mode, which never sends them.
@@ -1485,6 +1572,8 @@ Known feature flags:
 -   Three.js referenced files (textures, `.mtl`, USD layers) are fetched only through `ThreeJSViewerPlugin/utils/assetDependencyResolver.ts` (path rules, limits, URL modifier with placeholder) and, like the main file, read from presigned URLs of the download route through `core/presignedFetch.ts` rather than the redirecting streaming route (#1623); the Needle USD and ThatOpen IFC viewers read their files the same way, and the Cesium viewer reads every tileset file through a request hook (`CesiumViewerPlugin/presignedStreamReads.ts`) that turns a stream-route request into a presign call (#1630); Cesium needs no `null` in an external bucket's CORS rule only while that hook is active (without it the viewer falls back to the streaming route); the VEERUM add-on still reads the streaming route and needs `null` in an external bucket's CORS `AllowedOrigins`; see "Three.js Referenced Files" in `web/src/visualizerPlugin/CLAUDE.md`.
 -   `VECTORSEARCH` -- Natural-language (vector) search: enables the NLP mode of the search page's Search view and `POST /search/nlp`; with `NOOPENSEARCH` also present the view runs in its reduced (NLP-only) form. The Executions board offers its `System-Reindex` trigger filter only with it (only the vector reindexer starts such runs)
 -   Add-on flags (`addons/addonFeatures.ts`) are described in each add-on's own steering
+-   `ZIPDOWNLOADS` -- Download as Zip (`app.pipelines.useZipDownloads.enabled`). Read through `isZipDownloadsEnabled()` (`components/zipDownloads/zipDownloads.ts`). Without it the Export menus have no **Download as Zip**, the asset page has no **Download Queue** tab and the profile menu no **My Download Queue** link
+-   `AUDITLOGSEARCH` -- Audit Log Search (`app.auditLogging.search.enabled`, default on, off in the EU Sovereign template). Read through `isAuditLogSearchEnabled()` (`components/auditLogs/auditSearchEnabled.ts`); without it the nav entry and the Compliance cross-link are hidden and a direct URL shows a short 'not enabled' state. See the Audit Log Search section
 -   Additional flags may exist in deployed configurations
 
 ### 9.4 Synonyms (Display Name Customization)

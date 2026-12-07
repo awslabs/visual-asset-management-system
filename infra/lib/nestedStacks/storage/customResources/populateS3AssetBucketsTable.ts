@@ -16,6 +16,57 @@ import * as s3AssetBuckets from "../../../helper/s3AssetBuckets";
 import { suppressCdkNagLambda } from "../../../helper/security";
 
 /**
+ * The s3:ListBucketVersions statements of the populator's role (#1979): one per registered bucket ARN,
+ * each limited by `s3:prefix` to the key prefixes registered on that bucket (no leading `/`, one trailing
+ * `/`, as object keys spell them), and one statement without a condition for the buckets that have a
+ * registration at their root.
+ */
+export function listBucketVersionsStatements(
+    bucketRecords: s3AssetBuckets.S3AssetBucketRecord[]
+): iam.PolicyStatement[] {
+    const prefixesByArn = new Map<string, Set<string>>();
+    const rootArns = new Set<string>();
+    for (const record of bucketRecords) {
+        const arn = record.bucket.bucketArn;
+        const trimmed = (record.prefix || "").replace(/^\/+|\/+$/g, "");
+        if (!trimmed) {
+            rootArns.add(arn);
+            continue;
+        }
+        let prefixes = prefixesByArn.get(arn);
+        if (!prefixes) {
+            prefixes = new Set();
+            prefixesByArn.set(arn, prefixes);
+        }
+        prefixes.add(`${trimmed}/`);
+    }
+    const statements: iam.PolicyStatement[] = [];
+    if (rootArns.size > 0) {
+        statements.push(
+            new iam.PolicyStatement({
+                actions: ["s3:ListBucketVersions"],
+                resources: Array.from(rootArns),
+                effect: iam.Effect.ALLOW,
+            })
+        );
+    }
+    for (const [arn, prefixes] of prefixesByArn) {
+        if (rootArns.has(arn)) {
+            continue;
+        }
+        statements.push(
+            new iam.PolicyStatement({
+                actions: ["s3:ListBucketVersions"],
+                resources: [arn],
+                conditions: { StringEquals: { "s3:prefix": Array.from(prefixes).sort() } },
+                effect: iam.Effect.ALLOW,
+            })
+        );
+    }
+    return statements;
+}
+
+/**
  * Creates a custom resource that populates the S3AssetBucketsStorageTable with bucket information
  * @param scope The construct scope
  * @param id The construct ID
@@ -44,6 +95,7 @@ import boto3
 import uuid
 import logging
 from datetime import datetime, timezone
+from botocore.config import Config
 from botocore.exceptions import ClientError
 
 # Configure logging
@@ -64,6 +116,32 @@ RETIRED_AT_FIELD = 'retiredAt'
 # spelling changed. It names the row that answers lookups by name and prefix (the primary).
 DUPLICATE_OF_FIELD = 'duplicateOfBucketId'
 REPORT_FIELD_MAX_CHARS = 1000
+# The CloudFormation failure reason is the exception text, so a refusal that names many registrations
+# is capped; the log names every one.
+REFUSAL_MAX_CHARS = 3000
+# Where a row came from: 'static' for a row this function writes from the configuration, 'runtime'
+# for a registration added at run time. A runtime row is never matched, rewritten or retired here.
+SOURCE_FIELD = 'source'
+SOURCE_STATIC = 'static'
+SOURCE_RUNTIME = 'runtime'
+# The attributes a deployment owns on a row it writes from the configuration. Each is set from the
+# configuration, or removed when the configuration does not give it; any other attribute of the row
+# is left as it is.
+OWNED_FIELDS = (
+    'bucketName', 'baseAssetsPrefix', 'isVersioningEnabled', 'isDefault', 'bucketRegion',
+    'bucketAccountId', 'isAccelerated', 'tagSyncedObjects', 'syncCreatedQueueUrl', DUPLICATE_OF_FIELD,
+    SOURCE_FIELD, 'defaultSyncDatabaseId', 'bucketKmsKeyArn', RETIRED_FIELD, RETIRED_AT_FIELD,
+    'autoCreateAssets', 'autoCreateDatabases',
+)
+# The folder layout of a registration's new assets. Written only when absent (stored wins): a row this
+# function creates gets the configured layout (or the default), and a row that exists keeps its own; a
+# row without one is from an earlier version, whose layout is the asset id alone, and is stamped with
+# it. Only the operator tool for changing a layout rewrites it. LAYOUT_EXPLICIT_FIELD records, on a row
+# created here, whether the layout came from the configuration rather than the default.
+LAYOUT_FIELD = 'assetLayout'
+LAYOUT_EXPLICIT_FIELD = 'layoutExplicit'
+LAYOUT_ASSET_ID = '{assetId}'
+LAYOUT_DATABASE_ASSET_ID = '{databaseId}/{assetId}'
 
 def s3_client_for_region(region):
     """An S3 client for the bucket's Region. A bucket in another Region answers GetBucketVersioning
@@ -95,22 +173,171 @@ def registration_pair(item):
         prefix = prefix if prefix is not None else stored_prefix
     return bucket_name, canonical_prefix(prefix)
 
+def is_runtime(item):
+    """Whether a row is a registration added at run time rather than from the configuration."""
+    return item.get(SOURCE_FIELD) == SOURCE_RUNTIME
+
 def get_existing_entries(table_name):
-    """Every stored row, grouped by registration pair (bucket name, canonical prefix). The scan is
-    paged to the end, so a table larger than one page does not re-mint the ids of later rows."""
+    """The stored rows: the configuration's rows grouped by registration pair (bucket name, canonical
+    prefix), and the runtime rows, which are kept apart so they are never matched or retired. The
+    scan is paged to the end, so a table larger than one page does not re-mint the ids of later rows."""
     table = dynamodb.Table(table_name)
     groups = {}
+    runtime_rows = []
     scan_kwargs = {}
     while True:
         response = table.scan(**scan_kwargs)
         for item in response.get('Items') or []:
             if not item.get('bucketId'):
                 continue
+            if is_runtime(item):
+                runtime_rows.append(item)
+                continue
             groups.setdefault(registration_pair(item), []).append(item)
         if 'LastEvaluatedKey' not in response:
             break
         scan_kwargs['ExclusiveStartKey'] = response['LastEvaluatedKey']
-    return groups
+    return groups, runtime_rows
+
+def prefixes_overlap(first, second):
+    """Whether two canonical prefixes of one bucket can hold the same object: equal, one inside the
+    other, or either is the bucket root."""
+    if first == '/' or second == '/':
+        return True
+    return first == second or first.startswith(second) or second.startswith(first)
+
+def activated_pairs(configured_pairs, existing_groups):
+    """The configured pairs this deployment makes active: a pair with no stored row, or one whose
+    stored rows are all retired (a registration configured again)."""
+    return [pair for pair in configured_pairs
+            if pair not in existing_groups or all(row.get(RETIRED_FIELD) is True for row in existing_groups[pair])]
+
+# The stack statuses in which an Update of this resource is CloudFormation rolling a failed update
+# back: it then sends the previous properties to this function.
+ROLLBACK_IN_PROGRESS_STATUSES = ('UPDATE_ROLLBACK_IN_PROGRESS', 'ROLLBACK_IN_PROGRESS', 'IMPORT_ROLLBACK_IN_PROGRESS')
+# A status read that fails runs the forward overlap check, so it is retried more than the default: a
+# throttled DescribeStacks during a rollback would otherwise refuse a re-activation the rollback needs.
+CLOUDFORMATION_CLIENT_CONFIG = Config(retries={'mode': 'standard', 'max_attempts': 10})
+
+def described_stack(cloudformation, stack_id):
+    """The DescribeStacks entry of one stack, by its id."""
+    stacks = cloudformation.describe_stacks(StackName=stack_id).get('Stacks') or []
+    if not stacks:
+        raise Exception('DescribeStacks returned no stack for ' + str(stack_id))
+    return stacks[0]
+
+def is_rollback(event):
+    """Whether an Update is CloudFormation rolling a failed update back, read from the status of the
+    stack that holds this resource (the event's StackId) and, when that stack is nested, of its parent:
+    a nested stack is rolled back as part of its parent's rollback. When a status cannot be read the
+    answer is False, so the overlap check runs as on a forward deployment."""
+    if event.get('RequestType') != 'Update':
+        return False
+    stack_id = event.get('StackId')
+    if not stack_id:
+        logger.warning("The event names no stack, so a rollback cannot be recognised; the overlap check runs")
+        return False
+    try:
+        cloudformation = boto3.client('cloudformation', config=CLOUDFORMATION_CLIENT_CONFIG)
+        stack = described_stack(cloudformation, stack_id)
+        statuses = [(stack_id, stack.get('StackStatus'))]
+        parent_id = stack.get('ParentId')
+        if stack.get('StackStatus') not in ROLLBACK_IN_PROGRESS_STATUSES and parent_id:
+            statuses.append((parent_id, described_stack(cloudformation, parent_id).get('StackStatus')))
+    except Exception as e:
+        logger.warning("Could not read the stack status (" + str(e) + "); the overlap check runs as on a "
+                       "forward deployment")
+        return False
+    for checked_id, status in statuses:
+        logger.info("Stack " + str(checked_id) + " status: " + str(status))
+        if status in ROLLBACK_IN_PROGRESS_STATUSES:
+            return True
+    return False
+
+def stored_overlap_error(configured_pairs, existing_groups, runtime_rows):
+    """The failure message for the first registration this deployment makes active (activated_pairs: a
+    configured pair with no stored row, or with only retired rows) whose prefix equals or nests with the
+    prefix of a stored row of the same bucket that the configuration does not include (a retired row, a
+    row this deployment retires, or a runtime row), or None. Assets of that row keep its bucketId and
+    their locations under its prefix, so a second registration over the same objects would leave a file
+    with two owners.
+
+    A configured pair that already has an active row is not refused (stored_overlap_warnings reports it):
+    its overlap is already stored, for example by a release that kept a removed registration active, and
+    refusing it would fail that deployment's upgrade and every later deployment. It would also fail the
+    rollback: CloudFormation rolls a failed update back by sending the previous properties to this
+    (already updated) function, and those name the same stored pairs. A pair with only retired rows is
+    not exempt, because re-activating it creates the overlap now. The caller skips this check on a
+    rollback (is_rollback): a rollback can re-activate a pair the failed update retired, and refusing it
+    would leave the stack unable to roll back."""
+    unmatched = unconfigured_rows(configured_pairs, existing_groups, runtime_rows)
+    for bucket_name, prefix in sorted(activated_pairs(configured_pairs, existing_groups)):
+        for row in overlapping_rows(bucket_name, prefix, unmatched):
+            other_prefix = registration_pair(row)[1]
+            if is_runtime(row):
+                state, way_out = 'added at run time', ''
+            elif row.get(RETIRED_FIELD) is True:
+                state, way_out = 'retired', ', or configure ' + other_prefix + ' again in place of this entry'
+            else:
+                state, way_out = 'no longer configured', ', or keep ' + other_prefix + ' in the configuration in place of this entry'
+            return (
+                "Configuration Error: bucket " + str(bucket_name) + " cannot be registered under the prefix " +
+                prefix + ": it overlaps the prefix " + other_prefix + " of the stored registration " +
+                str(row.get('bucketId')) + " (" + state + "), and two registrations of one bucket cannot hold "
+                "the same objects. Choose a prefix that does not overlap " + other_prefix + way_out +
+                ". See 'Overlapping bucket registrations' in the external bucket setup guide."
+            )
+    return None
+
+def unconfigured_rows(configured_pairs, existing_groups, runtime_rows):
+    """The stored rows the configuration does not include: rows of pairs it does not name (retired, or
+    retired by this deployment) and every runtime row."""
+    unmatched = [row for pair, rows in existing_groups.items() if pair not in configured_pairs
+                 for row in rows]
+    return unmatched + list(runtime_rows)
+
+def overlapping_rows(bucket_name, prefix, rows):
+    """The rows of bucket_name whose canonical prefix equals or nests with prefix, by bucketId."""
+    return [row for row in sorted(rows, key=lambda r: str(r.get('bucketId')))
+            if registration_pair(row)[0] == bucket_name and prefixes_overlap(prefix, registration_pair(row)[1])]
+
+def stored_overlap_warnings(configured_pairs, existing_groups, runtime_rows, rollback=False):
+    """One line per configured pair that is not refused for an overlap (one with an active stored row,
+    or every pair on a rollback) and overlaps a stored row of the same bucket that the configuration
+    does not include. Such an overlap is reported, not refused (stored_overlap_error)."""
+    unmatched = unconfigured_rows(configured_pairs, existing_groups, runtime_rows)
+    checked = set() if rollback else set(activated_pairs(configured_pairs, existing_groups))
+    lines = []
+    for bucket_name, prefix in sorted(pair for pair in configured_pairs if pair not in checked):
+        for row in overlapping_rows(bucket_name, prefix, unmatched):
+            lines.append(str(bucket_name) + " prefix " + prefix + " overlaps stored registration " +
+                         str(row.get('bucketId')) + " (prefix " + registration_pair(row)[1] + ")")
+    return lines
+
+def write_owned_fields(table, key, item, write_if_absent=None):
+    """Write a configured row: SET every owned field the item carries and REMOVE every owned field it
+    does not, leaving any other attribute of a stored row in place (merge, not replace). Creates the
+    row when it does not exist. write_if_absent ({field: value}) SETs each field only where the row has
+    none (if_not_exists), so a stored value wins."""
+    names, values, sets, removes = {}, {}, [], []
+    for index, field in enumerate(OWNED_FIELDS):
+        name = '#f' + str(index)
+        names[name] = field
+        if field in item:
+            values[':v' + str(index)] = item[field]
+            sets.append(name + ' = :v' + str(index))
+        else:
+            removes.append(name)
+    for index, (field, value) in enumerate(sorted((write_if_absent or {}).items())):
+        name, placeholder = '#a' + str(index), ':a' + str(index)
+        names[name] = field
+        values[placeholder] = value
+        sets.append(name + ' = if_not_exists(' + name + ', ' + placeholder + ')')
+    expression = 'SET ' + ', '.join(sets)
+    if removes:
+        expression += ' REMOVE ' + ', '.join(removes)
+    table.update_item(Key=key, UpdateExpression=expression, ExpressionAttributeNames=names,
+                      ExpressionAttributeValues=values)
 
 def referenced_bucket_ids(bucket_ids, asset_table_name, asset_bucket_index):
     """The ids among bucket_ids that at least one asset row names: one Query of one item per id on
@@ -261,6 +488,91 @@ def verify_transfer_acceleration(bucket_name, bucket_region):
         raise Exception(message)
     logger.info(f"Bucket {bucket_name} Transfer Acceleration status: Enabled")
 
+def object_key_prefix(prefix):
+    """A registration prefix as object keys spell it: no leading '/', one trailing '/', and '' for the
+    bucket root."""
+    trimmed = (prefix or '').strip('/')
+    return trimmed + '/' if trimmed else ''
+
+def stored_layout(rows):
+    """The layout stored on a registration's rows (the row that answers lookups first), or the asset id
+    alone for rows from an earlier version, which carry none."""
+    for row in rows:
+        if row.get(LAYOUT_FIELD):
+            return row[LAYOUT_FIELD]
+    return LAYOUT_ASSET_ID
+
+def prefix_holds_objects(bucket_name, key_prefix, bucket_region, expected_owner):
+    """Whether any object version or delete marker is stored under key_prefix: one ListObjectVersions
+    call with MaxKeys 1 and ExpectedBucketOwner. A noncurrent version or a delete marker counts, so a
+    prefix that holds only archived files is not empty. A root registration lists without a Prefix."""
+    kwargs = {'Bucket': bucket_name, 'MaxKeys': 1}
+    if key_prefix:
+        kwargs['Prefix'] = key_prefix
+    if expected_owner:
+        kwargs['ExpectedBucketOwner'] = expected_owner
+    response = s3_client_for_region(bucket_region).list_object_versions(**kwargs)
+    return bool(response.get('Versions') or response.get('DeleteMarkers'))
+
+def non_empty_prefix_refusal(new_registrations, deployment_account_id):
+    """The failure message for the new registrations (no stored row for their bucket name and prefix)
+    that take the default layout although their prefix already holds objects, or that cannot be listed,
+    or None. Every one is checked before anything is written, so one message names them all and no row
+    is written in that run. A prefix that cannot be listed fails too: that it holds nothing cannot be
+    shown."""
+    refused, unreadable, seen = [], [], set()
+    for bucket in new_registrations:
+        bucket_name = bucket.get('bucketName')
+        prefix = canonical_prefix(bucket.get('prefix'))
+        if (bucket_name, prefix) in seen:
+            continue
+        seen.add((bucket_name, prefix))
+        created = bucket.get('createdBucket') is True
+        try:
+            if prefix_holds_objects(bucket_name, object_key_prefix(prefix), bucket.get('bucketRegion'),
+                                    bucket.get('bucketAccountId') or deployment_account_id):
+                refused.append((bucket_name, prefix, created))
+            else:
+                logger.info("Bucket " + str(bucket_name) + " prefix " + prefix + " holds no objects; the new "
+                            "registration takes the default layout " + LAYOUT_DATABASE_ASSET_ID)
+        except Exception as e:
+            code = e.response.get('Error', {}).get('Code', 'ClientError') if isinstance(e, ClientError) \\
+                else type(e).__name__
+            logger.error("Could not list bucket " + str(bucket_name) + " prefix " + prefix + ": " + str(e))
+            unreadable.append((bucket_name, prefix, code, created))
+    lines = []
+    for bucket_name, prefix, created in refused:
+        # Where the layout is set: app.assetBuckets for the bucket the deployment creates, the bucket's
+        # own entry in app.assetBuckets.externalAssetBuckets for an external one.
+        where = ("Set app.assetBuckets.assetLayout to \\"{assetId}\\" or \\"{databaseId}/{assetId}\\""
+                 if created else
+                 "Set assetLayout to \\"{assetId}\\" or \\"{databaseId}/{assetId}\\" on this bucket's entry in "
+                 "app.assetBuckets.externalAssetBuckets")
+        lines.append(
+            "Asset bucket registration " + str(bucket_name) + " prefix " + prefix + " already holds objects, "
+            "and no assetLayout is set for it. The default layout for a new registration is "
+            "{databaseId}/{assetId}. " + where + " and deploy again."
+        )
+    for bucket_name, prefix, code, created in unreadable:
+        where = ("Allow s3:ListBucketVersions on the bucket to this deployment's custom resource role, or "
+                 "set app.assetBuckets.assetLayout, and deploy again."
+                 if created else
+                 "Allow s3:ListBucketVersions on the bucket to this deployment's custom resource role (in the "
+                 "bucket policy too when it is scoped below s3:*, and with bucketAccountId set on the entry for "
+                 "a bucket in another account), or set assetLayout on this bucket's entry in "
+                 "app.assetBuckets.externalAssetBuckets, and deploy again.")
+        lines.append(
+            "Could not list asset bucket " + str(bucket_name) + " prefix " + prefix + " (" + str(code) + ") to "
+            "check that it holds no objects before registering it with the default layout. " + where
+        )
+    if not lines:
+        return None
+    message = ' '.join(lines)
+    if len(message) > REFUSAL_MAX_CHARS:
+        message = message[:REFUSAL_MAX_CHARS] + " ... (" + str(len(refused) + len(unreadable)) + \\
+            " registrations in all; the function's log names each one)"
+    return message
+
 def lambda_handler(event, context):
     """Main handler function for the Lambda"""
     logger.info(f"Event: {json.dumps(event)}")
@@ -272,19 +584,74 @@ def lambda_handler(event, context):
         table_name = resource_properties.get('tableName')
         asset_table_name = resource_properties.get('assetTableName')
         asset_bucket_index = resource_properties.get('assetTableBucketIdIndex')
+        deployment_account_id = resource_properties.get('deploymentAccountId')
         request_type = event.get('RequestType')
+
+        # A Delete (stack delete, or the cleanup after a failed Create) leaves the table as it is. It reads
+        # no bucket and writes no row, so a bucket whose versioning setting cannot be read (a revoked
+        # grant, a bucket that is gone) never blocks the deletion of the stack.
+        if request_type == 'Delete':
+            logger.info("Delete: the table is left as it is")
+            return {
+                'PhysicalResourceId': event.get('PhysicalResourceId') or 'S3AssetBucketsTablePopulator',
+                'Data': {
+                    'Message': 'Delete: nothing to do',
+                    'RetiredRegistrations': '',
+                    'DuplicateRegistrations': '',
+                    'StoredOverlaps': '',
+                    'LayoutWarnings': 'none',
+                }
+            }
 
         # A registration is matched on its bucket name and canonical prefix, read from the stored
         # rows, so a prefix whose spelling changed ('assets' to 'assets/') keeps its bucketId.
         logger.info(f"Scanning table {table_name} for existing entries...")
-        existing_groups = get_existing_entries(table_name)
+        existing_groups, runtime_rows = get_existing_entries(table_name)
         logger.info(f"Existing registrations: {sum(len(rows) for rows in existing_groups.values())} rows "
-                    f"for {len(existing_groups)} bucket name and prefix pairs")
+                    f"for {len(existing_groups)} bucket name and prefix pairs, and {len(runtime_rows)} "
+                    "rows added at run time")
+
+        # A registration the configuration makes active may not overlap a stored registration of the
+        # same bucket that the configuration does not include. Checked before any row is written, on
+        # Create and Update only, so a Delete (and the cleanup after a rollback) is never blocked, and
+        # not on a rollback, which restores the configuration of the last successful deployment.
+        rolling_back = is_rollback(event)
+        if rolling_back:
+            logger.info("Rolling back to the previous configuration; overlaps are reported, not refused")
+        if request_type in ('Create', 'Update') and not rolling_back:
+            overlap = stored_overlap_error(
+                {(b.get('bucketName'), canonical_prefix(b.get('prefix'))) for b in buckets},
+                existing_groups, runtime_rows)
+            if overlap:
+                logger.error(overlap)
+                raise Exception(overlap)
+        stored_overlaps = stored_overlap_warnings(
+            {(b.get('bucketName'), canonical_prefix(b.get('prefix'))) for b in buckets},
+            existing_groups, runtime_rows, rollback=rolling_back) if request_type in ('Create', 'Update') else []
+        for line in stored_overlaps:
+            logger.warning("Stored overlapping registrations: " + line + ". Review the assets of the stored "
+                           "registration; see 'Overlapping bucket registrations' in the external bucket setup guide.")
+
+        # A registration this deployment creates with the default layout ({databaseId}/{assetId}) may not
+        # land on a prefix that already holds objects, whose folders were written for another layout. A
+        # registration with a stored row (active, retired, a duplicate) keeps its stored layout and is not
+        # checked, nor is one whose entry sets assetLayout. Checked before any row is written, on Create
+        # and Update only, and not on a rollback, which restores the previous configuration.
+        if request_type in ('Create', 'Update') and not rolling_back:
+            refusal = non_empty_prefix_refusal(
+                [b for b in buckets
+                 if (b.get('bucketName'), canonical_prefix(b.get('prefix'))) not in existing_groups
+                 and not b.get('layoutExplicit')],
+                deployment_account_id)
+            if refusal:
+                logger.error(refusal)
+                raise Exception(refusal)
 
         # Process each bucket
         table = dynamodb.Table(table_name)
         configured_pairs = set()
         duplicate_reports = []
+        layout_warnings = []
         for bucket in buckets:
             bucket_name = bucket.get('bucketName')
             prefix = canonical_prefix(bucket.get('prefix'))
@@ -302,11 +669,13 @@ def lambda_handler(event, context):
             # part of the primary key, so a rewritten sort key would be a second item).
             group = existing_groups.get(pair, [])
             duplicate_of = None
+            primary_row = None
             if not group:
                 bucket_id = generate_guid()
                 rows_to_write = [{'bucketId': bucket_id, SORT_KEY: sort_key}]
                 logger.info(f"Generating new bucketId for {sort_key}: {bucket_id}")
             elif len(group) == 1:
+                primary_row = group[0]
                 bucket_id = group[0]['bucketId']
                 rows_to_write = [{'bucketId': bucket_id, SORT_KEY: group[0][SORT_KEY]}]
                 logger.info(f"Found existing entry for {sort_key} with bucketId: {bucket_id}")
@@ -315,6 +684,7 @@ def lambda_handler(event, context):
                 # deleted: the primary answers lookups by name and prefix and carries isDefault, the
                 # others name it, and every row keeps resolving for the assets that name it.
                 primary, unresolved = choose_primary(group, sort_key, asset_table_name, asset_bucket_index)
+                primary_row = primary
                 bucket_id = primary['bucketId']
                 duplicate_of = bucket_id
                 rows_to_write = [{'bucketId': row['bucketId'], SORT_KEY: row[SORT_KEY]}
@@ -334,6 +704,28 @@ def lambda_handler(event, context):
                     logger.warning("Duplicate registrations: " + report)
 
             logger.info(f"Processing bucket: {bucket_name} with prefix: {prefix}")
+
+            # The layout: a new row gets the configured one (the default when the entry sets none); a
+            # stored row keeps its own, and one from an earlier version is stamped with the asset id
+            # alone. A layout the entry sets that differs from the stored one is reported, and kept out.
+            configured_layout = bucket.get('assetLayout') or LAYOUT_DATABASE_ASSET_ID
+            layout_explicit = bool(bucket.get('layoutExplicit'))
+            if primary_row is None:
+                write_if_absent = {LAYOUT_FIELD: configured_layout, LAYOUT_EXPLICIT_FIELD: layout_explicit}
+                logger.info(f"New registration {sort_key} gets the layout {configured_layout}")
+            else:
+                write_if_absent = {LAYOUT_FIELD: LAYOUT_ASSET_ID}
+                current_layout = stored_layout([primary_row] + [r for r in group if r is not primary_row])
+                if current_layout != configured_layout:
+                    note = (str(bucket_name) + " prefix " + prefix + ": stored layout " + current_layout +
+                            " kept, configured " + configured_layout)
+                    if layout_explicit:
+                        layout_warnings.append(note)
+                        logger.warning("Layout differs from the configuration: " + note + ". A stored layout "
+                                       "changes only through the layout conversion tool; set assetLayout to " +
+                                       current_layout + " on this entry to document the stored value.")
+                    else:
+                        logger.info("Layout from the default differs from the stored one: " + note)
 
             # The bucket's Region and owning account, resolved at synth time per bucket record.
             # Handlers build their S3 clients and sign presigned URLs for bucketRegion.
@@ -355,8 +747,9 @@ def lambda_handler(event, context):
             if is_accelerated and event.get('RequestType') in ('Create', 'Update'):
                 verify_transfer_acceleration(bucket_name, bucket_region)
 
-            # Create or update the record in DynamoDB. put_item replaces the whole item, so a row
-            # that was retired and is configured again loses the retired flag here.
+            # Create or update the record in DynamoDB. Only the owned fields are written, so an
+            # attribute something else stored on the row stays; a row that was retired and is
+            # configured again loses the retired flag here, because the item does not carry it.
             for row_key in rows_to_write:
                 item = {
                     'bucketId': row_key['bucketId'],
@@ -382,7 +775,21 @@ def lambda_handler(event, context):
                 # request for the files already at a bucketExistingKey.
                 if bucket.get('syncCreatedQueueUrl'):
                     item['syncCreatedQueueUrl'] = bucket['syncCreatedQueueUrl']
-                table.put_item(Item=item)
+                item[SOURCE_FIELD] = SOURCE_STATIC
+                # The registration's fallback database for bucket sync, and the bucket's customer
+                # managed key when one is configured, so code that serves a registration reads them
+                # from the row.
+                if bucket.get('defaultSyncDatabaseId'):
+                    item['defaultSyncDatabaseId'] = bucket['defaultSyncDatabaseId']
+                if bucket.get('bucketKmsKeyArn'):
+                    item['bucketKmsKeyArn'] = bucket['bucketKmsKeyArn']
+                # Bucket sync's direct-write settings follow the configuration on every deployment (they
+                # move no data). Missing means true and false.
+                item['autoCreateAssets'] = bucket.get('autoCreateAssets') is not False
+                item['autoCreateDatabases'] = bucket.get('autoCreateDatabases') is True
+                write_owned_fields(table, {'bucketId': row_key['bucketId'], SORT_KEY: row_key[SORT_KEY]},
+                                   {k: v for k, v in item.items() if k not in ('bucketId', SORT_KEY)},
+                                   write_if_absent)
             logger.info(f"Successfully added/updated record for bucket: {bucket_name} (region: {bucket_region}, versioning: {is_versioning_enabled}, default: {is_default})")
 
         # Rows whose registration left the configuration are retired, never deleted. Only on Create
@@ -410,6 +817,9 @@ def lambda_handler(event, context):
                 'Message': f"Successfully processed {len(buckets)} buckets",
                 'RetiredRegistrations': ', '.join(sorted(retired))[:REPORT_FIELD_MAX_CHARS],
                 'DuplicateRegistrations': '; '.join(duplicate_reports)[:REPORT_FIELD_MAX_CHARS],
+                'StoredOverlaps': '; '.join(stored_overlaps)[:REPORT_FIELD_MAX_CHARS],
+                # Published as the AssetBucketLayoutWarnings stack output, which cdk deploy prints.
+                'LayoutWarnings': ('; '.join(layout_warnings) or 'none')[:REPORT_FIELD_MAX_CHARS],
             }
         }
     except Exception as e:
@@ -420,6 +830,21 @@ def lambda_handler(event, context):
 
     // Grant the Lambda function permissions to read/write to the DynamoDB table
     table.grantReadWriteData(populateS3AssetBucketsTableLambda);
+
+    // Whether an Update is a rollback is read from the status of the stack that holds the resource and,
+    // when it is nested, of its parent (is_rollback): DescribeStacks on exactly those two stacks.
+    const holdingStack = cdk.Stack.of(scope);
+    const statusStackIds = [holdingStack.stackId];
+    if (holdingStack.nestedStackParent) {
+        statusStackIds.push(holdingStack.nestedStackParent.stackId);
+    }
+    populateS3AssetBucketsTableLambda.addToRolePolicy(
+        new iam.PolicyStatement({
+            actions: ["cloudformation:DescribeStacks"],
+            resources: statusStackIds,
+            effect: iam.Effect.ALLOW,
+        })
+    );
 
     // Which of two rows for one registration assets reference: Query on the asset table's bucketId
     // index only (no table read, no scan), plus decrypt when the table uses the customer managed key.
@@ -449,6 +874,14 @@ def lambda_handler(event, context):
                 effect: iam.Effect.ALLOW,
             })
         );
+    }
+
+    // The non-empty prefix check of a new registration with the default layout (#1979) lists one object
+    // version under the registration's prefix. s3:ListBucketVersions on the registered bucket ARNs only,
+    // limited by s3:prefix to the prefixes registered on each bucket; a bucket with a registration at its
+    // root gets the statement without the condition, because that registration lists the whole bucket.
+    for (const statement of listBucketVersionsStatements(bucketRecords)) {
+        populateS3AssetBucketsTableLambda.addToRolePolicy(statement);
     }
 
     suppressCdkNagLambda(populateS3AssetBucketsTableLambda);
@@ -494,6 +927,18 @@ def lambda_handler(event, context):
             ...(record.syncCreatedQueueUrl
                 ? { syncCreatedQueueUrl: record.syncCreatedQueueUrl }
                 : {}),
+            defaultSyncDatabaseId: record.defaultSyncDatabaseId,
+            ...(record.kmsKeyArn || record.registrationKmsKeyArn
+                ? { bucketKmsKeyArn: record.kmsKeyArn || record.registrationKmsKeyArn }
+                : {}),
+            // The layout a new row gets and whether the entry set it (#1979); a stored row keeps its own.
+            assetLayout: record.assetLayout,
+            layoutExplicit: record.layoutExplicit,
+            autoCreateAssets: record.autoCreateAssets,
+            autoCreateDatabases: record.autoCreateDatabases,
+            // The created bucket's settings are app.assetBuckets'; an external entry's are its
+            // app.assetBuckets.externalAssetBuckets entry's. Present only on the created bucket.
+            ...(record.createdBucket ? { createdBucket: true } : {}),
         }));
 
     // Create the custom resource provider
@@ -507,6 +952,8 @@ def lambda_handler(event, context):
         properties: {
             buckets: cdk.Lazy.string({ produce: () => JSON.stringify(bucketData()) }),
             tableName: table.tableName,
+            // The ExpectedBucketOwner of a bucket registered without bucketAccountId.
+            deploymentAccountId: cdk.Stack.of(scope).account,
             ...(assetTable
                 ? {
                       assetTableName: assetTable.table.tableName,

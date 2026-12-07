@@ -19,9 +19,11 @@ When a Bedrock guardrail is configured (``BEDROCK_GUARDRAIL_IDENTIFIER`` and ``B
 both or neither), the composed text and every content chunk are screened with ``ApplyGuardrail`` before the
 embeddings model receives them — an embeddings ``InvokeModel`` carries no guardrail of its own — and the
 guardrail's masked output is what is embedded and stored as ``sourceText``, so the vector table never holds
-an entity the analysis prompt was masked for. A text a filter blocks is not embedded: the whole-file text is a
-caught ``BedrockGuardrailIntervened`` failure like a blocked analysis prompt, a blocked chunk is skipped and
-recorded the way a chunk embedding failure is, and the embedding summary records ``guardrailMasked`` with the
+an entity the analysis prompt was masked for. A text a filter blocks is not embedded and does not fail the run: like a
+blocked analysis prompt, a blocked whole-file text is reported skipped in ``embedding-skipped.json``
+(``BedrockGuardrailIntervened``, reason ``skipped: content filter``) and no ``execution.status.json`` is
+written; a blocked chunk is reported skipped the same way, naming the chunk, while the other chunks are still
+embedded. The embedding summary records ``guardrailMasked`` with the
 masked entity types (types only).
 
 The event carries the manifest's ``bucketId`` as given. A manifest built from an earlier workflow step's
@@ -422,8 +424,9 @@ def lambda_handler(event, context):
                 eventKeys=sorted(event))
     logger.info(f"Context: {context}")
 
-    if not event.get("vectorSearchEnabled") or event.get("analysisStatus") == common.STATUS_FAILED:
-        logger.info("Embedding skipped (vector search disabled or analysis FAILED)")
+    if not event.get("vectorSearchEnabled") or event.get("analysisStatus") in (common.STATUS_FAILED,
+                                                                              common.STATUS_SKIPPED):
+        logger.info("Embedding skipped (vector search disabled or analysis FAILED or SKIPPED)")
         event["embeddingStatus"] = common.STATUS_SKIPPED
         return event
 
@@ -442,10 +445,10 @@ def lambda_handler(event, context):
                                               event.get("assetId", ""), relative_path)
     asset_data = (view.get("VAMS") or {}).get("assetData") or {}
 
-    metadata_file_uri = event.get("metadataFileS3Location") or common.uri_join(
-        event["outputS3AssetMetadataPath"], relative_path.lstrip("/") + METADATA_FILE_SUFFIX)
-    attribute_file_uri = event.get("attributeFileS3Location") or common.uri_join(
-        event["outputS3AssetMetadataPath"], relative_path.lstrip("/") + ATTRIBUTE_FILE_SUFFIX)
+    metadata_file_uri = event.get("metadataFileS3Location") or common.file_document_uri(
+        event["outputS3AssetMetadataPath"], relative_path, METADATA_FILE_SUFFIX)
+    attribute_file_uri = event.get("attributeFileS3Location") or common.file_document_uri(
+        event["outputS3AssetMetadataPath"], relative_path, ATTRIBUTE_FILE_SUFFIX)
     # An attributes-only run (the GenAI layer off) wrote no genai_* rows and no provenance, so the source
     # text is the file's identity, attributes, existing metadata and text; nothing is read for them.
     genai_on = common.as_bool(event.get("genAiAnalysisEnabled"), True)
@@ -507,7 +510,16 @@ def lambda_handler(event, context):
     except ClientError as e:
         return record_failure(embedding_failure_code(e), str(e))
     if screened.blocked:
-        return record_failure(common.ERROR_BEDROCK_GUARDRAIL_INTERVENED, screened.cause)
+        # The content filter refused this file's text: nothing is embedded, and the file is reported skipped with
+        # the reason rather than failing the run (no execution.status.json).
+        logger.warning(f"Embedding {common.SKIPPED_CONTENT_FILTER_REASON} ({common.ERROR_BEDROCK_GUARDRAIL_INTERVENED}): "
+                       f"{screened.cause}")
+        common.write_skipped_record(s3_client, event["outputS3AssetResultsPath"],
+                                    common.ERROR_BEDROCK_GUARDRAIL_INTERVENED, screened.cause,
+                                    common.EMBEDDING_SKIPPED_RESULTS_FILENAME)
+        event["embeddingStatus"] = common.STATUS_SKIPPED
+        event["contentChunks"] = {"count": 0, "dropped": chunks_dropped, "skipped": chunks_skipped}
+        return event
     masked_types = set(screened.masked_types)
     guardrail_verdicts = [screened]
     try:
@@ -561,6 +573,7 @@ def lambda_handler(event, context):
 
     published_chunks = 0
     chunk_error = None
+    chunk_skip_recorded = False
     blocked_chunks = 0
     if chunks:
         phrase = fileClassifier.FILE_CLASS_PHRASES.get(file_class, fileClassifier.FILE_CLASS_PHRASES[fileClassifier.CLASS_OTHER])
@@ -584,14 +597,17 @@ def lambda_handler(event, context):
                     for index, verdict in zip(batch, verdicts):
                         segment_key, label, _text, chunk_modalities = composed[index]
                         if verdict.blocked:
-                            # The blocked chunk is not embedded; the run is recorded FAILED under the guardrail code
-                            # like a blocked analysis prompt, and the other chunks are still embedded.
+                            # The blocked chunk is not embedded and is reported skipped (content filter); the run is not
+                            # failed, and the other chunks are still embedded.
                             blocked_chunks += 1
-                            if chunk_error is None:
-                                chunk_error = f"chunk {segment_key}: {verdict.cause}"
-                                logger.error(f"Content chunk blocked ({common.ERROR_BEDROCK_GUARDRAIL_INTERVENED}): {chunk_error}")
-                                common.write_execution_status(s3_client, event["outputS3AssetResultsPath"],
-                                                              common.ERROR_BEDROCK_GUARDRAIL_INTERVENED, chunk_error)
+                            if not chunk_skip_recorded:
+                                chunk_skip_recorded = True
+                                skip_cause = f"chunk {segment_key}: {verdict.cause}"
+                                logger.warning(f"Content chunk {common.SKIPPED_CONTENT_FILTER_REASON} "
+                                               f"({common.ERROR_BEDROCK_GUARDRAIL_INTERVENED}): {skip_cause}")
+                                common.write_skipped_record(s3_client, event["outputS3AssetResultsPath"],
+                                                            common.ERROR_BEDROCK_GUARDRAIL_INTERVENED, skip_cause,
+                                                            common.EMBEDDING_SKIPPED_RESULTS_FILENAME)
                             continue
                         masked_types.update(verdict.masked_types)
                         guardrail_verdicts.append(verdict)

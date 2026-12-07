@@ -25,7 +25,7 @@ METADATA_TABLE = "test-file-metadata-table"
 LINKS_TABLE = "test-links-table"
 STREAM_ARN_PREFIX = "arn:aws:dynamodb:us-east-1:111122223333:table/"
 
-SECRET_VALUE = "s3cr3t-metadata-value-7f2a"
+SECRET_VALUE = "s3cr3t-metadata-value-7f2a"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 ORDINARY_VALUE = "ordinary-description-value-91c4"
 PRINCIPAL = "AWS:AIDAPRINCIPALVALUE5521"
 SOURCE_IP = "203.0.113.77"

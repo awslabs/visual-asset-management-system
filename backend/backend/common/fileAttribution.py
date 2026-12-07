@@ -19,7 +19,8 @@ same bucket. ``attribute_object`` answers it in this order:
    does not finish within its page limit) goes on to step 3, as before the index.
 3. Before the index is ready: the stamp metadata (``databaseid``/``assetid``) the caller read from the
    object, then the first folder under a registered prefix (``assetIdGSI``), each accepted only when
-   the asset row's registration is in the event's bucket and its stored location contains the key. A
+   the asset row's registration is in the event's bucket and its stored location contains the key. On a
+   ``{databaseId}/{assetId}`` registration the first two folders name the asset, which is read by its key. A
    stamped file outside its asset's location, or in another bucket, is not attributed to that asset.
 
 Two live assets on one location, or two databases with the asset id of the first folder, attribute
@@ -46,9 +47,11 @@ from common.assetLocations import (
     Resolution,
     derive_location,
     index_ready,
+    names_database,
     nested_locations_of,
     normalize_base_prefix,
     normalize_location,
+    parse_layout,
     relative_path_in,
     resolve_owner,
 )
@@ -310,10 +313,14 @@ def _from_first_folder(asset_table, buckets_table, bucket_name: str, object_key:
         prefix = normalize_base_prefix(registration.get('baseAssetsPrefix'))
         if prefix and not object_key.startswith(prefix):
             continue
+        group_ids = {str(r.get('bucketId') or '') for r in active if same_registration(r, registration)}
+        if names_database(registration):
+            # A {databaseId}/{assetId} registration names the asset by its key: two databases may each hold an
+            # asset with one id there, so the id alone is never looked up.
+            return _from_layout_key(asset_table, registration, group_ids, object_key, include_archived)
         first_folder, separator, _ = object_key[len(prefix):].partition('/')
         if not first_folder or not separator:
             continue
-        group_ids = {str(r.get('bucketId') or '') for r in active if same_registration(r, registration)}
         rows = _query_all(asset_table, IndexName='assetIdGSI', KeyConditionExpression=Key('assetId').eq(first_folder))
         live: List[FileAttribution] = []
         archived: List[FileAttribution] = []
@@ -338,6 +345,21 @@ def _from_first_folder(asset_table, buckets_table, bucket_name: str, object_key:
             return chosen[0]
         return NOT_ATTRIBUTED_RESULT
     return NOT_ATTRIBUTED_RESULT
+
+
+def _from_layout_key(asset_table, registration: Dict[str, Any], group_ids, object_key: str,
+                     include_archived: bool) -> FileAttribution:
+    """The asset the first two folders of a `{databaseId}/{assetId}` registration's key name, read by its key,
+    accepted only in this registration and when its stored location holds the key."""
+    parsed = parse_layout(registration, object_key)
+    if parsed is None:
+        return NOT_ATTRIBUTED_RESULT
+    row, archived = read_asset_row(asset_table, parsed.database_id, parsed.asset_id, include_archived)
+    if not row or str(row.get('bucketId') or '') not in group_ids:
+        return NOT_ATTRIBUTED_RESULT
+    attribution = _attribution_from_row(row, archived, registration, object_key, RESOLVED_BY_FIRST_FOLDER,
+                                        database_id=parsed.database_id, asset_id=parsed.asset_id)
+    return attribution if attribution is not None else NOT_ATTRIBUTED_RESULT
 
 
 def _held_by_archived_owner(resolution: Resolution) -> bool:

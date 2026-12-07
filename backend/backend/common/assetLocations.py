@@ -30,6 +30,11 @@ than with the prefix match alone. Code that decides whether two locations overla
 ``locations_share_key``: two locations can hold a common key that neither location key
 names (``a/x`` and ``a/x.previewFile`` both hold ``a/x.previewFile.previewFile.z``).
 
+A file path in a request names a key by ``object_key_for_request``: with a leading ``/`` it is the file's path
+in the asset, without one it is the file's full key when the location holds it and otherwise the path in the
+asset. A stored or listed path (a version record's ``relativeKey``, a file list's ``relativePath``) is only ever
+a path, read with ``object_key_for_path``.
+
 A file belongs to the deepest stored location that contains it. A location of another asset can lie
 inside an asset's location (releases before the create-time conflict check allowed it): the keys that
 deeper location holds are that asset's, so the containing asset's file operations leave them alone.
@@ -74,7 +79,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Dict, Iterable, Iterator, List, NamedTuple, Optional, Tuple
 
-from common.s3PathPatterns import PREVIEW_FILE_PATTERN
+from common.s3PathPatterns import PREVIEW_FILE_PATTERN, PREVIEW_PREFIX
 from customLogging.logger import safeLogger
 
 logger = safeLogger()
@@ -248,11 +253,41 @@ OWN_FILE_OUTPUT_REFUSAL = ("A workflow output cannot replace the file of a singl
 
 
 def names_own_object(location: Optional[str], relative_path: Optional[str]) -> bool:
-    """Whether an asset-relative path names a single-file location's object itself (``/{file name}`` or its key)."""
+    """Whether a request's file path names a single-file location's object itself (``/{file name}`` or its key).
+
+    The path is read as ``object_key_for_request`` reads it, so ``/{file key}`` is a companion entry, not the object."""
     loc = normalize_location(location)
     if not loc or loc.endswith("/"):
         return False
-    return object_key_for(loc, relative_path) == loc
+    return object_key_for_request(loc, relative_path) == loc
+
+
+def object_key_for_request(location: Optional[str], value: Optional[str]) -> Optional[str]:
+    """The S3 key a file path from a request names in a location, or None when it names no key there.
+
+    The one rule for a file path a caller sends to an upload, a file operation, the stream and download routes,
+    a file's metadata or a workflow input:
+
+    - a value with a leading ``/`` is the file's path in the asset (``object_key_for_path``), never a full key,
+      so ``/{location}x`` is the file ``{location}{location}x`` of a subfolder named like the location. Exactly
+      one leading ``/`` is the marker, so a value that starts with ``//`` names a key with an empty segment
+      right after the location (``//x`` in ``A1/`` is ``A1//x``, the path ``relative_path_in`` gives that
+      key, at which the file list shows it); uploads before 2.7.0 could write such keys, and each is reached
+      by that path and by its key (#1977);
+    - a value without one is the file's full S3 key when the location holds it (``contains``), the ``key`` the
+      file list returns; any other value is the file's path in the asset.
+
+    None for a value with a ``..`` segment, for ``/`` or no path in a single-file location (the asset as a whole,
+    not one key) and for an empty location. Every key returned is one the location holds, or the folder location
+    itself. Reads the location and the value only, with no AWS call.
+    """
+    loc = normalize_location(location)
+    raw = value or ""
+    if not loc or ".." in raw.split("/"):
+        return None
+    if not raw.startswith("/") and contains(loc, raw):
+        return raw
+    return object_key_for_path(loc, raw)
 
 
 def object_key_for(location: Optional[str], relative_path: Optional[str]) -> Optional[str]:
@@ -264,6 +299,8 @@ def object_key_for(location: Optional[str], relative_path: Optional[str]) -> Opt
     ...), with or without a preview suffix, names the key one level up its chain (the object,
     ``{file key}/{file name}``, ...); any other path names ``{file key}/{path}``.
     ``/`` names the single-file asset as a whole, not one key, and resolves to None.
+    A file path from a request is resolved with ``object_key_for_request`` instead, which never reads a path
+    with a leading ``/`` as a key.
     """
     loc = normalize_location(location)
     relative = (relative_path or "").lstrip("/")
@@ -281,11 +318,16 @@ def object_key_for_path(location: Optional[str], relative_path: Optional[str]) -
     its chain, and any other path names ``{file key}/{path}``. Unlike ``object_key_for``, a path that spells
     one of the location's own keys (``/{file key}/x``) is not taken as that key: it is the companion entry
     ``{file key}/{file key}/x``. ``/`` names a single-file asset as a whole and resolves to None.
+    Exactly one leading ``/`` is dropped, so ``//x`` is the path of the key with an empty segment right after
+    the location (``{folder}/x``, ``{file key}//x``), the path ``relative_path_in`` gives it. ``object_key_for``
+    drops every leading ``/`` before it calls this, as it always did.
     """
     loc = normalize_location(location)
     if not loc:
         return None
-    relative = (relative_path or "").lstrip("/")
+    relative = relative_path or ""
+    if relative.startswith("/"):
+        relative = relative[1:]
     if loc.endswith("/"):
         return loc + relative
     if not relative:
@@ -499,13 +541,29 @@ def viewer_data_scope(database_id: Optional[str], object_key: Optional[str]) -> 
     ``{file key}/preview/`` (a folder named like the file, in this asset or in an asset nested there), and its
     path below the prefix has a ``preview`` folder segment; every other key is this file's. The file keeps
     none of its own data.
+
+    A folder marker (a key ending in ``/``) has no viewer data of its own: its prefix is the viewer-data folder
+    of the file named like the folder, so no key under it is the marker's.
     """
     prefix = viewer_data_prefix(database_id, object_key)
     own = (object_key or "").strip("/")
+    folder_marker = (object_key or "").endswith("/")
 
     def keep(aux_key: str) -> bool:
-        return viewer_data_file_key(database_id, aux_key) == own
+        return not folder_marker and viewer_data_file_key(database_id, aux_key) == own
     return prefix, keep
+
+
+def folder_aux_keep(database_id: Optional[str], folder_key: Optional[str]) -> Callable[[str], bool]:
+    """Which auxiliary keys under a folder's base (``{databaseId}/{folder}/``) are its files' data: all but the
+    viewer data of the file named like the folder (``{databaseId}/{folder}/preview/...`` is the data of the file
+    ``{folder}`` without its trailing ``/``, which is not in the folder)."""
+    folder = folder_key or ""
+
+    def keep(aux_key: str) -> bool:
+        file_key = viewer_data_file_key(database_id, aux_key)
+        return file_key is None or file_key.startswith(folder)
+    return keep
 
 
 LOCATION_INDEX_NAME = "AssetLocationGSI"
@@ -555,12 +613,91 @@ def normalize_base_prefix(base_assets_prefix: Optional[str]) -> str:
     return f"{trimmed}/" if trimmed else ''
 
 
-def derive_location(registration: Dict[str, Any], database_id: str, asset_id: str) -> str:
-    """The location of a new asset that names none: its folder under the registration's prefix.
+#######################
+# Registration layouts
+#######################
 
-    Today the layout is `{baseAssetsPrefix}{assetId}/` for every registration; the database id
-    is not part of the key."""
-    return normalize_base_prefix((registration or {}).get('baseAssetsPrefix')) + asset_id + '/'
+# The folder layouts of new assets under a registration's `baseAssetsPrefix`, stored on the registration row
+# (`assetLayout`) by the deploy-time table populator. A row without one is a registration from an earlier
+# version, whose layout is the asset id alone, whatever the configuration's default. The layout only derives
+# the location of a new asset and attributes a key no stored location holds; the location index stays the
+# only authority on which asset owns a key, so changing a layout moves no file.
+ASSET_LAYOUT_FIELD = 'assetLayout'
+ASSET_LAYOUT_ASSET_ID = '{assetId}'
+ASSET_LAYOUT_DATABASE_ASSET_ID = '{databaseId}/{assetId}'
+ASSET_LAYOUTS = (ASSET_LAYOUT_ASSET_ID, ASSET_LAYOUT_DATABASE_ASSET_ID)
+
+
+def layout_of(registration: Optional[Dict[str, Any]]) -> str:
+    """A registration row's layout: its stored `assetLayout`, or `{assetId}` for a row that stores none or an
+    unknown value."""
+    stored = (registration or {}).get(ASSET_LAYOUT_FIELD)
+    return stored if stored in ASSET_LAYOUTS else ASSET_LAYOUT_ASSET_ID
+
+
+def names_database(registration: Optional[Dict[str, Any]]) -> bool:
+    """Whether the registration's layout puts the database id in an asset's folder (`{databaseId}/{assetId}`)."""
+    return layout_of(registration) == ASSET_LAYOUT_DATABASE_ASSET_ID
+
+
+def layout_fields(registration: Optional[Dict[str, Any]]) -> Dict[str, str]:
+    """`{'assetLayout': <layout>}` of a registration row, for the bucket details a handler builds from it, so
+    the composition helpers below see the layout."""
+    return {ASSET_LAYOUT_FIELD: layout_of(registration)}
+
+
+def _asset_folder(registration: Optional[Dict[str, Any]], database_id: Optional[str], asset_id: str) -> str:
+    """`{assetId}/` or `{databaseId}/{assetId}/` under no prefix, per the registration's layout. A
+    `{databaseId}/{assetId}` registration needs the database id: a key without it would read as another
+    asset's folder, so an empty one is refused."""
+    if names_database(registration):
+        if not database_id:
+            raise ValueError("A {databaseId}/{assetId} registration needs the database id to build an asset folder")
+        return f"{database_id}/{asset_id}/"
+    return f"{asset_id}/"
+
+
+def derive_location(registration: Dict[str, Any], database_id: str, asset_id: str) -> str:
+    """The location of a new asset that names none: its folder under the registration's prefix,
+    `{baseAssetsPrefix}{assetId}/` or `{baseAssetsPrefix}{databaseId}/{assetId}/` per the registration's
+    layout (`layout_of`). Also the location of an asset row from before stored locations, which exists only
+    on `{assetId}` registrations."""
+    return normalize_base_prefix((registration or {}).get('baseAssetsPrefix')) + _asset_folder(
+        registration, database_id, asset_id)
+
+
+def derive_asset_preview_prefix(registration: Dict[str, Any], database_id: str, asset_id: str) -> str:
+    """The folder of an asset's own preview images in its bucket: `{baseAssetsPrefix}previews/{assetId}/`, or
+    `{baseAssetsPrefix}previews/{databaseId}/{assetId}/` on a `{databaseId}/{assetId}` registration, where two
+    databases may each hold an asset with one id."""
+    return normalize_base_prefix((registration or {}).get('baseAssetsPrefix')) + PREVIEW_PREFIX + _asset_folder(
+        registration, database_id, asset_id)
+
+
+class ParsedKey(NamedTuple):
+    """A key under a registration's prefix read with its layout: the database id (None for `{assetId}`), the
+    asset id and the asset folder the layout derives for them."""
+    database_id: Optional[str]
+    asset_id: str
+    folder: str
+
+
+def parse_layout(registration: Optional[Dict[str, Any]], object_key: Optional[str]) -> Optional[ParsedKey]:
+    """The ids a key names by the registration's layout, or None when the key is not under the prefix or is
+    too short for the layout (a `{databaseId}/{assetId}` key needs both folders and something below them,
+    an `{assetId}` key a first folder and something below it). The ids are not validated here."""
+    prefix = normalize_base_prefix((registration or {}).get('baseAssetsPrefix'))
+    key = normalize_location(object_key)
+    if not key.startswith(prefix):
+        return None
+    segments = key[len(prefix):].split('/')
+    if names_database(registration):
+        if len(segments) < 3 or not segments[0] or not segments[1]:
+            return None
+        return ParsedKey(segments[0], segments[1], f"{prefix}{segments[0]}/{segments[1]}/")
+    if len(segments) < 2 or not segments[0]:
+        return None
+    return ParsedKey(None, segments[0], f"{prefix}{segments[0]}/")
 
 
 def legacy_location_in_key(object_key: Optional[str], asset_id: str) -> str:

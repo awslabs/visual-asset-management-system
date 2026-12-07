@@ -23,7 +23,7 @@ vamscli database list [OPTIONS]
 
 | Option             | Type    | Required | Description                                                                |
 | ------------------ | ------- | -------- | -------------------------------------------------------------------------- |
-| `--show-deleted`   | Flag    | No       | Include deleted databases                                                  |
+| `--show-deleted`   | Flag    | No       | List only deleted databases (active ones are not listed)                   |
 | `--page-size`      | INTEGER | No       | Number of items per page                                                   |
 | `--max-items`      | INTEGER | No       | Maximum total items to fetch (only with `--auto-paginate`, default: 10000) |
 | `--starting-token` | TEXT    | No       | Token for manual pagination                                                |
@@ -54,6 +54,8 @@ vamscli database get [OPTIONS]
 | `-d`, `--database-id` | TEXT | Yes      | Database ID to retrieve             |
 | `--show-deleted`      | Flag | No       | Include deleted databases in search |
 | `--json-output`       | Flag | No       | Output raw JSON response            |
+
+The output (and the entries of `database list`) prints a `Bucket Status` line when the database's bucket registration is not `active`; `--json-output` carries `bucketStatus`.
 
 Output includes database ID, description, creation date, asset count, default bucket ID, bucket name and base assets prefix, metadata restriction status, and file upload extension restrictions.
 
@@ -191,15 +193,20 @@ List available Amazon S3 bucket configurations for use with databases.
 vamscli database list-buckets [OPTIONS]
 ```
 
-| Option             | Type    | Required | Description                                                                |
-| ------------------ | ------- | -------- | -------------------------------------------------------------------------- |
-| `--page-size`      | INTEGER | No       | Number of items per page                                                   |
-| `--max-items`      | INTEGER | No       | Maximum total items to fetch (only with `--auto-paginate`, default: 10000) |
-| `--starting-token` | TEXT    | No       | Token for manual pagination                                                |
-| `--auto-paginate`  | Flag    | No       | Automatically fetch all items                                              |
-| `--json-output`    | Flag    | No       | Output raw JSON response                                                   |
+| Option                | Type    | Required | Description                                                                            |
+| --------------------- | ------- | -------- | -------------------------------------------------------------------------------------- |
+| `--page-size`         | INTEGER | No       | Number of items per page                                                               |
+| `--max-items`         | INTEGER | No       | Maximum total items to fetch (only with `--auto-paginate`, default: 10000)             |
+| `--starting-token`    | TEXT    | No       | Token for manual pagination                                                            |
+| `--auto-paginate`     | Flag    | No       | Automatically fetch all items                                                          |
+| `--show-disconnected` | Flag    | No       | Also list registrations that left the deployment configuration (status `disconnected`) |
+| `--json-output`       | Flag    | No       | Output raw JSON response                                                               |
 
-Output includes bucket ID, bucket name, base assets prefix, Region, account (for another account's bucket), whether S3 Transfer Acceleration is on (`Accelerated: Yes` or `No`; `--json-output` carries it as `isAccelerated`, and a response without the field reads as `No`), and whether the bucket is the VAMS default. Use a returned bucket ID with `database create --default-bucket-id` or `database update --default-bucket-id`.
+By default only active registrations are listed. A registration that left the configuration is `disconnected`: its databases and assets answer `409` to file and workflow actions until the bucket is registered again. `--show-disconnected` lists those registrations too, each under the same per-bucket permission check, and the `Status` line (`status` in `--json-output`) shows `disconnected`. The web app does not list them.
+
+`database get` and `assets get` print a `Bucket Status` line when the bucket of the database or asset is not `active`; `--json-output` always carries `bucketStatus` when the API returns it.
+
+Output includes bucket ID, bucket name, base assets prefix, Region, account (for another account's bucket), whether S3 Transfer Acceleration is on (`Accelerated: Yes` or `No`; `--json-output` carries it as `isAccelerated`, and a response without the field reads as `No`), whether the bucket is the VAMS default, its source (`static` for a bucket from the deployment configuration), its status (`active`), its asset layout (`{assetId}` or `{databaseId}/{assetId}`; `assetLayout` in `--json-output`) and whether direct writes to the bucket create assets and databases (`autoCreateAssets`, `autoCreateDatabases`). A response that omits these settings reads as `{assetId}`, creating assets and not databases. Only the buckets your role may read through a `bucket` permission constraint are listed; a role without one gets `No bucket configurations found.` Use a returned bucket ID with `database create --default-bucket-id` or `database update --default-bucket-id`.
 
 :::note[The VAMS default bucket]
 Exactly one bucket in a deployment is the VAMS default (`isDefault: true`). It houses all VAMS-managed pipeline data — configuration template offload and execution-time run I/O under the `pipelines/` prefix — independently of which bucket a database stores its assets in.
@@ -212,6 +219,11 @@ Base Assets Prefix: /
 Region: us-west-2
 Accelerated: Yes
 VAMS Default Bucket: Yes
+Source: static
+Status: active
+Asset Layout: {assetId}
+Create Assets For Direct Writes: Yes
+Create Databases For Direct Writes: No
 ```
 
 ```bash

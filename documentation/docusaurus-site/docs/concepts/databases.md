@@ -69,7 +69,7 @@ Key points about bucket mapping:
 
 -   **Multiple databases can share the same Amazon S3 bucket** if they use different prefixes. This is configured during CDK deployment through the `externalAssetBuckets` configuration.
 -   **Each database has a base assets prefix** (e.g., `assets/`) under which all asset data for that database is stored.
--   **Assets are stored at** `{baseAssetsPrefix}{assetId}/` within the bucket.
+-   **Assets are stored at** `{baseAssetsPrefix}{assetId}/` or `{baseAssetsPrefix}{databaseId}/{assetId}/` within the bucket, per the registration's `assetLayout` ([Asset layouts](../deployment/configuration-reference.md#asset-layouts)).
 -   **The bucket must exist** in the Amazon S3 asset buckets configuration table before a database can reference it.
 
 ## Database-level settings

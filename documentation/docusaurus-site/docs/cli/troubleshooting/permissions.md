@@ -173,6 +173,8 @@ vamscli role constraint template import -j ./database-admin.json
 
 See the example templates in `documentation/permissionsTemplates/` for the expected structure.
 
+An import is also refused, with a message that names the role, when `ROLE_NAME` is not an existing role. Nothing is written. Create the role first (`vamscli role create`), then import the template again.
+
 ### Pagination Conflicts
 
 **Symptoms:**

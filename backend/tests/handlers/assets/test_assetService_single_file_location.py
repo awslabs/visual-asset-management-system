@@ -63,6 +63,7 @@ def _load():
     files_stub.delete_files_metadata = MagicMock()
     files_stub.delete_auxiliary_files_of_keys = MagicMock()
     files_stub.delete_file_version_records = MagicMock()
+    files_stub.record_invocation_context = MagicMock()
     files_stub.aux_bucket_asset_file_base = lambda db, key: f"{(db or '').strip('/')}/{(key or '').strip('/')}/"
     sys.modules["handlers.assets.assetFiles"] = files_stub
     authz_stub = types.ModuleType("handlers.authz")
@@ -180,7 +181,8 @@ class TestAssetArchive:
         assert not _live(svc.test_client, "proj/a/x.txt")
         for key in SIBLING_FOLDER_KEYS:
             assert _live(svc.test_client, key), key
-        assert [i["filePath"] for i in _history_items(svc.asset_file_version_history_table)] == ["/x.txt"]
+        # The location's own folder marker is recorded as '/' (#1775)
+        assert sorted(i["filePath"] for i in _history_items(svc.asset_file_version_history_table)) == ["/", "/x.txt"]
 
 
 @pytest.mark.unit

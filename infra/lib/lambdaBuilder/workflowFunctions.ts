@@ -217,10 +217,10 @@ export const EXECUTION_ROUTE_SET_DYNAMO_CALLS: Record<
     [EXECUTION_SERVICE_ROUTE_SET_SERVICE]: {
         ...EXECUTION_AUTHORIZATION_READS,
         workflowExecutionsStorageTableV2: ["Query", "UpdateItem"],
-        "workflowExecutionsStorageTableV2/index/WorkflowExecutionsByWorkflowGSI": ["Query"],
-        "workflowExecutionsStorageTableV2/index/WorkflowExecutionsByGroupGSI": ["Query"],
-        "workflowExecutionsStorageTableV2/index/WorkflowExecutionsByDateGSI": ["Query"],
-        "workflowExecutionInputsStorageTable/index/WorkflowExecInputsByAssetGSI": ["Query"],
+        "workflowExecutionsStorageTableV2/index/WorkflowExecutionsByWorkflowGSI": ["Query"], // pragma: allowlist secret - constant, a table and index name, not a secret
+        "workflowExecutionsStorageTableV2/index/WorkflowExecutionsByGroupGSI": ["Query"], // pragma: allowlist secret - constant, a table and index name, not a secret
+        "workflowExecutionsStorageTableV2/index/WorkflowExecutionsByDateGSI": ["Query"], // pragma: allowlist secret - constant, a table and index name, not a secret
+        "workflowExecutionInputsStorageTable/index/WorkflowExecInputsByAssetGSI": ["Query"], // pragma: allowlist secret - constant, a table and index name, not a secret
         // pragma: allowlist nextline secret
         "workflowExecutionConfigurationStorageTable/index/WorkflowExecConfigByOutputAssetGSI": [
             "Query",
@@ -2022,6 +2022,8 @@ export function buildWorkflowServiceV2Function(
     // DeleteItem per row and nothing else. Trigger rows are written by the trigger service only.
     storageResources.dynamo.workflowTriggersStorageTable.grant(fun, "dynamodb:DeleteItem");
     storageResources.dynamo.pipelineStorageTableV2.grantReadData(fun);
+    // A save checks each step's defaultTemplateId against the pipeline's templates (one GetItem each).
+    storageResources.dynamo.pipelineTemplatesStorageTable.grantReadData(fun);
     storageResources.dynamo.workflowExecutionsStorageTableV2.grantReadData(fun);
     fun.addToRolePolicy(
         new iam.PolicyStatement({
@@ -2040,11 +2042,16 @@ export function buildWorkflowServiceV2Function(
             ],
         })
     );
+    // Create/UpdateStateMachine pass LAMBDA_ROLE_ARN (the workflow role) and nothing else, so the grant
+    // names that one role and only for Step Functions.
     fun.addToRolePolicy(
         new iam.PolicyStatement({
             effect: iam.Effect.ALLOW,
             actions: ["iam:PassRole"],
-            resources: [IAMArn("*" + config.name + "*").role],
+            resources: [workflowRole.roleArn],
+            conditions: {
+                StringEquals: { "iam:PassedToService": Service("STATES").PrincipalString },
+            },
         })
     );
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);

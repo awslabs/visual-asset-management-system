@@ -125,6 +125,10 @@ archived pipeline. Remove the pipeline from every workflow that uses it first.
 
 ### Updating a pipeline
 
+![Edit Pipeline on the Basic step for an editable pipeline, with its name, category, description and Enabled fields](/img/pipeline_form_20261204_v2.7.png)
+
+A system pipeline's fields are shown dimmed and locked; only **Enabled** can change. **Create Pipeline** always opens on the first step with empty defaults, also after you edited another pipeline. Each field's hint and validation message are tied to the field, so a screen reader announces them with it.
+
 Editing a pipeline updates the pipeline itself. When the edit changes a setting compiled into workflow state
 machines — the execution type, the target function, queue, event bus or farm, the callback mode, the timeouts,
 or the AWS Deadline Cloud job settings — VAMS redeploys every non-archived workflow that references the
@@ -196,13 +200,17 @@ for the tag schema fields and the quoting rule in detail.
 
 ## Viewing available workflows
 
+A workflow opens read-only, titled **View Workflow**, when your role may not update it (the same view a system workflow has). Pipelines your role cannot read are not requested, and a pipeline reference that does not resolve is shown as a note instead of an error that blocks saving.
+
+![View Workflow for a role that may read but not update the workflow, with its fields locked](/img/workflow_view_readonly_20261204_v2.7.png)
+
 1. Navigate to **Workflows** from the left navigation menu.
 2. Select a database or view all workflows across databases.
 3. The workflow list displays each workflow's name and id, its database, category, and how many pipelines, executions and triggers it has — with the number of enabled triggers called out when some are switched off. The list can be filtered by status, by whether the workflow has an enabled trigger, and by database.
 
 ![Workflows page showing two built-in workflows](/img/workflows_page_20261109_v2.7.png)
 
-Each entry's **⋮** actions menu holds **Edit**, **Execute**, **View Executions**, and **Archive**, limited to the actions your permissions allow. A system workflow, marked **System**, offers **View** in place of **Edit**, where only **Enabled** can change when your role may update workflows (otherwise **Enabled** and **Save** are disabled with the reason), and lists **Archive** disabled with the reason shown on hover or focus; in its trigger list **Add** and **Delete** are disabled the same way, and **Edit** switches a trigger on or off.
+Each entry's **⋮** actions menu holds **Edit**, **Execute**, **View Executions**, and **Archive**, limited to the actions your permissions allow. A workflow your role may read but not update offers **View** in place of **Edit** and opens as **View Workflow**. A system workflow, marked **System**, offers **View** in place of **Edit**, where only **Enabled** can change when your role may update workflows (otherwise **Enabled** and **Save** are disabled with the reason), and lists **Archive** disabled with the reason shown on hover or focus; in its trigger list **Add** and **Delete** are disabled the same way, and **Edit** switches a trigger on or off.
 
 ## Creating a workflow
 
@@ -251,6 +259,7 @@ A **file upload trigger** runs the workflow automatically when a matching file i
 -   **Allow filters** name the file patterns that fire the trigger. Leaving the list empty means any uploaded file fires it.
 -   **Exclude filters** are applied after the allow list and remove matches from it. Because exclude runs last, a pattern that matches everything is rejected — it would suppress every upload.
 -   **Default template IDs (per pipeline)** pick the template each pipeline step uses on an automatic run, since no one is present to choose one. `None (choose at run time)` leaves it to the pipeline's own default.
+-   A default template the pipeline no longer has stays selected as **Missing template `<id>`** instead of `None`, so you can see it and pick another. Saving it unchanged still succeeds, and the save notice says the template no longer exists.
 
 A workflow can carry **more than one trigger of the same kind**, so the same workflow can react differently to different uploads — for example converting `.e57` uploads with one template and `.las` uploads with another. Each trigger has its own filters and its own default templates, and an upload runs the workflow once for every trigger whose filters match it.
 
@@ -318,6 +327,8 @@ A **Validation** panel reports what it found before and after saving, split by c
 Workflows can be executed in two ways:
 
 ### Manual execution
+
+**Execute Workflow** is disabled, with the reason, for a role that may not run workflows. In the execute dialog the review step names a whole-asset selection ("whole asset (all files)") and a folder selection instead of counting each as one file, and the workflow list shows "Loading workflows", or "Workflows could not be loaded" with **Retry**.
 
 Start an execution from **Execute workflow** on the Executions board, from an asset's **Automation**
 menu (in the file manager toolbar, beside **Export**), or from the **Execute** action on a workflow.
@@ -531,6 +542,8 @@ Workflow execution is asynchronous. Results (output files, previews, metadata) a
 :::
 
 ### Execution details
+
+A broken or unauthorized execution link shows "This execution does not exist or the link is not valid." or "Your role does not allow viewing this execution.", with a **Back to executions** link. The code editors on the pipeline template form retry a failed download and show "The editor could not be loaded" with **Retry** inside the form.
 
 Selecting an execution opens its detail view. The header states the run's identity and outcome — status,
 workflow, trigger, start and stop times and duration — together with where it wrote: the **Output Type**

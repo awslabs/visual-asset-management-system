@@ -1,7 +1,7 @@
 {
     "metadata": {
         "name": "Database User",
-        "description": "Standard user access for a specific database. Can view all data, create/update assets, archive (soft delete) assets, add, edit and remove the database's metadata, and execute workflows (execute, list, details, paged detail metadata, abort, re-run). Can create and execute workflows in the scoped database \u2014 the workflow POST action covers both. Cannot view, unarchive or permanently delete archived assets, permanently delete assets, view detailed execution logs, permanently delete executions, create/update/delete pipelines, delete workflows or schemas, create the database, edit its details, delete (archive) it, list the registered asset buckets, or use asset ingestion. Can view and execute global pipelines and workflows. Read-only compliance for the database: its and GLOBAL schemas, compliance state, evaluation history, quarantine list, cascades and audit; no binding, evaluation or quarantine actions.",
+        "description": "Standard user access for a specific database. Can view all data, create/update assets, archive (soft delete) assets, add, edit and remove the database's metadata, and execute workflows (execute, list, details, paged detail metadata, abort, re-run). Cannot view, unarchive or permanently delete archived assets, permanently delete assets, view detailed execution logs, permanently delete executions, create/update/delete pipelines, create or delete workflows, delete schemas, create the database, edit its details, delete (archive) it, list the registered asset buckets, or use asset ingestion. Can view and execute global pipelines and workflows. Read-only compliance for the database: its and GLOBAL schemas, compliance state, evaluation history, quarantine list, cascades and audit; no binding, evaluation or quarantine actions.",
         "version": "1.0"
     },
     "variables": [
@@ -755,6 +755,14 @@
                     "type": "allow"
                 }
             ]
+        },
+        {
+            "name": "{{ROLE_NAME}}-buckets",
+            "description": "Allow read of every asset bucket registration. Listing buckets also needs the /buckets route; putting a database on a bucket needs read on that bucket",
+            "objectType": "bucket",
+            "criteriaAnd": [{ "field": "bucketId", "operator": "contains", "value": ".*" }],
+            "criteriaOr": [],
+            "groupPermissions": [{ "action": "GET", "type": "allow" }]
         }
     ]
 }

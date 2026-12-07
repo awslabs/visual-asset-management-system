@@ -92,31 +92,31 @@ def _signed_keys(m):
 class TestDownloadKeyContainment:
     """FIX-008 -- the escape itself."""
 
-    def test_single_path_rejects_sibling_prefix_escape(self):
-        """FIX-008: single-key download of a prefix-sharing sibling must be refused.
-
-        Asserting the refusal alone is not enough -- generate_presigned_url must
-        never have been reached, otherwise a URL was already minted (and audit
-        logged) before the error surfaced.
-        """
+    def test_single_path_reads_a_sibling_prefix_key_inside_the_asset(self):
+        """FIX-008, with #1943: a key that shares the base key's characters is read as a path inside this
+        asset, so the URL signed is for a key the asset holds, never the sibling object."""
         m = _wire(_load(), UNSLASHED_BASE)
         request = _parse({'downloadType': 'assetFile', 'key': ESCAPE_KEY})
+
+        m.download_asset_file('db1', 'asset1', request)
+
+        assert _signed_keys(m) == [f"{UNSLASHED_BASE}/{ESCAPE_KEY}"]
+        assert ESCAPE_KEY not in _signed_keys(m)
+
+    def test_single_path_refuses_a_parent_segment_before_signing(self):
+        """A key with a '..' segment names no key of the asset; no URL is minted."""
+        m = _wire(_load(), UNSLASHED_BASE)
+        request = _parse({'downloadType': 'assetFile', 'key': '/x/y'})
+        request.key = '/../pfxOTHER/secret.txt'
 
         with pytest.raises(m.VAMSGeneralErrorResponse):
             m.download_asset_file('db1', 'asset1', request)
 
-        assert m.s3.generate_presigned_url.call_count == 0, (
-            f"a presigned URL was generated for keys {_signed_keys(m)}"
-        )
+        assert m.s3.generate_presigned_url.call_count == 0
 
-    def test_bulk_path_rejects_sibling_prefix_escape(self):
-        """FIX-008: the bulk path must refuse the escape per-entry, not per-request.
-
-        A rejected bulk key is a soft failure (success=False on that entry), so the
-        assertion is on the entry. The legitimate key in the same request is the
-        control: it must still be signed, which proves the rejection is targeted
-        rather than the whole request failing.
-        """
+    def test_bulk_path_reads_a_sibling_prefix_key_inside_the_asset(self):
+        """FIX-008, with #1943: per entry, a prefix-sharing key is signed inside this asset, never as the
+        sibling object; the legitimate key in the same request is signed as before."""
         m = _wire(_load(), UNSLASHED_BASE)
         request = _parse({'downloadType': 'assetFile', 'keys': ['/pfx', ESCAPE_KEY]})
 
@@ -124,11 +124,10 @@ class TestDownloadKeyContainment:
 
         by_key = {f.key: f for f in response.files}
         assert by_key['/pfx'].success is True
-        assert by_key[ESCAPE_KEY].success is False
-        assert by_key[ESCAPE_KEY].downloadUrl is None
         assert ESCAPE_KEY not in _signed_keys(m), (
-            f"the escaping key was signed; signed keys were {_signed_keys(m)}"
+            f"the sibling object was signed; signed keys were {_signed_keys(m)}"
         )
+        assert set(_signed_keys(m)) <= {UNSLASHED_BASE, f"{UNSLASHED_BASE}/{ESCAPE_KEY}"}
 
 
 @pytest.mark.unit
@@ -145,8 +144,6 @@ class TestPermittedKeyShapesUnchanged:
     @pytest.mark.parametrize("raw_key,expected_key", [
         ('/dir/f.glb', 'assets/pfx/dir/f.glb'),            # CLI / vamscli relative shape
         ('assets/pfx/dir/f.glb', 'assets/pfx/dir/f.glb'),  # web DynamicViewer files[0].key
-        (None, SLASHED_BASE),                              # key omitted -> asset root
-        ('/', 'assets/pfx/'),                              # recursive prefix download
     ])
     def test_permitted_shape_resolves_to_same_key(self, raw_key, expected_key):
         m = _wire(_load(), SLASHED_BASE)
@@ -159,6 +156,18 @@ class TestPermittedKeyShapesUnchanged:
 
         assert _signed_keys(m) == [expected_key]
         assert response.downloadUrl == f"https://signed.example/{expected_key}"
+
+    @pytest.mark.parametrize("raw_key", [None, '/', '/dir/'], ids=["omitted", "root", "subfolder"])
+    def test_a_folder_of_a_folder_asset_is_refused_and_nothing_is_signed(self, raw_key):
+        """#1186: the asset root (key omitted or '/') and a subfolder name a folder: one 400, no URL."""
+        m = _wire(_load(), SLASHED_BASE)
+        body = {'downloadType': 'assetFile'}
+        if raw_key is not None:
+            body['key'] = raw_key
+        with pytest.raises(m.VAMSGeneralErrorResponse) as e:
+            m.download_asset_file('db1', 'asset1', _parse(body))
+        assert "A folder cannot be downloaded" in str(e.value)
+        assert _signed_keys(m) == []
 
     @pytest.mark.parametrize("raw_key", [
         '/pfx',          # CLI / vamscli relative shape: the file name
@@ -191,14 +200,14 @@ class TestPermittedKeyShapesUnchanged:
 
     @pytest.mark.parametrize("raw_key", ['assets/pfx.bak', ESCAPE_KEY])
     def test_a_single_file_asset_signs_no_key_that_only_shares_its_characters(self, raw_key):
+        """#1943: such a key is a path in the asset's companion folder, so only a key the asset holds is signed."""
         m = _wire(_load(), UNSLASHED_BASE)
 
-        with pytest.raises(m.VAMSGeneralErrorResponse):
-            m.download_asset_file('db1', 'asset1', _parse({'downloadType': 'assetFile', 'key': raw_key}))
+        m.download_asset_file('db1', 'asset1', _parse({'downloadType': 'assetFile', 'key': raw_key}))
 
-        assert m.s3.generate_presigned_url.call_count == 0
+        assert _signed_keys(m) == [f"{UNSLASHED_BASE}/{raw_key}"]
 
-    @pytest.mark.parametrize("raw_key,relative", [('/pfx', 'pfx'), ('/dir/f.glb', 'dir/f.glb')])
+    @pytest.mark.parametrize("raw_key,relative", [('/pfx', '/pfx'), ('/dir/f.glb', '/dir/f.glb')])
     def test_a_single_file_asset_version_pin_uses_the_asset_relative_key(self, raw_key, relative):
         m = _wire(_load(), UNSLASHED_BASE)
         m.resolve_file_version_from_asset_version = MagicMock(return_value='v-pinned')
@@ -229,8 +238,9 @@ class TestVersionPinInvariance:
 
         m.download_asset_file('db1', 'asset1', request)
 
+        # The file's path in the asset; the snapshot lookup drops one leading '/' (#1977)
         m.resolve_file_version_from_asset_version.assert_called_once_with(
-            'db1', 'asset1', '2', 'dir/f.glb')
+            'db1', 'asset1', '2', '/dir/f.glb')
         params = m.s3.generate_presigned_url.call_args.kwargs['Params']
         assert params['Key'] == 'assets/pfx/dir/f.glb'
         assert params['VersionId'] == 'v-pinned'
@@ -246,7 +256,7 @@ class TestVersionPinInvariance:
         m.download_asset_file('db1', 'asset1', request)
 
         m.resolve_file_version_from_asset_version.assert_called_once_with(
-            'db1', 'asset1', '7', 'dir/f.glb')
+            'db1', 'asset1', '7', '/dir/f.glb')
         assert m.s3.generate_presigned_url.call_args.kwargs['Params']['VersionId'] == 'v-alias'
 
 
@@ -447,14 +457,14 @@ class TestPrefixContentTypeValidationFanOut:
 
         assert m.s3.generate_presigned_url.call_count == 0
 
-    def test_whole_asset_download_signs_prefix_when_every_object_is_allowed(self):
-        """Positive control: the permitted whole-asset download still succeeds."""
+    def test_whole_asset_download_is_refused_before_any_object_is_headed(self):
+        """#1186: a whole-asset key is a folder key; it is refused with no listing, head or URL."""
         m = _wire(_load(), SLASHED_BASE)
         _wire_prefix(m)
         request = _parse({'downloadType': 'assetFile', 'key': '/'})
 
-        response = m.download_asset_file('db1', 'asset1', request)
+        with pytest.raises(m.VAMSGeneralErrorResponse):
+            m.download_asset_file('db1', 'asset1', request)
 
-        assert _signed_keys(m) == [SLASHED_BASE]
-        assert response.downloadUrl == f"https://signed.example/{SLASHED_BASE}"
-        assert len(_headed_keys(m)) == PREFIX_OBJECT_COUNT
+        assert _signed_keys(m) == []
+        assert _headed_keys(m) == []

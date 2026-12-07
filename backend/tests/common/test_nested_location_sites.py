@@ -27,6 +27,10 @@ REVIEWED = {
         "the reindex walk attributes each listed key to its deepest owner, live or archived, through the location "
         "index once it is ready (BucketLocations.owner) and keeps it only when that owner is live; by its first "
         "folder before, as before",
+    "common/assetLocationConversion.py":
+        "deletes at a moved asset's former file key and its previews (outside the location) only the versions the "
+        "asset's own relocated copies name; a version another asset or a user wrote there is named by no copy and "
+        "stays, so no location decides what is deleted",
     "common/s3PathPatterns.py": "pure path joining; callers decide ownership",
     "handlers/addon/garnetFramework/garnetDataIndexFile.py":
         "attributes each file event with fileAttribution.attribute_object (the deepest owner)",
@@ -37,18 +41,21 @@ REVIEWED = {
         "the asset's files come from its file metadata rows (keyed by asset id), not from a listing",
     "handlers/addon/physna/physnaFileSync.py":
         "attributes each file event with fileAttribution.attribute_object (the deepest owner)",
-    "handlers/assets/assetExportService.py":
-        "exports asset rows, links and metadata rows keyed by asset id; lists no S3 keys",
     "handlers/assets/createAsset.py":
         "the create-time ownership check refuses a location that shares a key with another asset",
-    "handlers/compliance/complianceEvaluationStore.py":
-        "attributes each file event with fileAttribution.attribute_object (the deepest owner)",
     "handlers/indexing/crReindexer.py":
         "attributes each listed key to its deepest owner through the location index once it is ready",
     "handlers/osSemanticSearch/osFileIndexer.py":
         "attributes each file event with fileAttribution.attribute_object (the deepest owner)",
+    "handlers/osVectorSearch/vectorReindexer.py":
+        "lists no keys itself: the enqueue walk is enumerate_latest_live_files (reviewed above), which attributes "
+        "each key to its deepest owner; the module only reads the location index state (index_ready) to report "
+        "and refresh it",
     "handlers/osVectorSearch/vectorIndexer.py":
         "attributes each file event with fileAttribution.attribute_object (the deepest owner)",
+    "handlers/workflows/executionService.py":
+        "a re-run maps each stored input key back to its path in the asset (relative_path_in); the "
+        "re-run's execute request checks the nested locations again",
     "handlers/workflows/sfn/processWorkflowExecutionOutput.py":
         "outputs are written through the upload completion, which refuses a nested path; the refusal is "
         "user-correctable (USER_CORRECTABLE_WRITE_BACK_REFUSALS)",

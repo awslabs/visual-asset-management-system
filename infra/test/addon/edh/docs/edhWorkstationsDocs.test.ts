@@ -4,7 +4,7 @@
  */
 
 /**
- * The EDH Workstations add-on is described on its seven pages in `docs/developer/edh-workstations/`,
+ * The EDH Workstations add-on is described on its seven pages (plus the MCP tools page) in `docs/developer/edh-workstations/`,
  * in its rule-mandated places (the add-on API reference, the OpenAPI document, the configuration
  * reference) and in hand-maintained steering, and nothing else ties those to the code: the feature
  * switches, object types and constraint fields, the add-on routes in both API sources, the web routes,
@@ -69,6 +69,8 @@ const PAGE_NAMES = [
     "cli-commands",
     "cli-troubleshooting",
 ];
+/** The MCP tools page: listed last in the sidebar, outside the seven-page structure checks. */
+const MCP_PAGE = "mcp-tools";
 const OVERVIEW = `${PAGE_DIR}/overview.md`;
 const ENABLE = `${PAGE_DIR}/enable.md`;
 const USER_GUIDE = `${PAGE_DIR}/user-guide.md`;
@@ -616,21 +618,22 @@ describe("EDH Workstations documentation matches the code it describes", () => {
             expect(sidebarCategoryItems("Inner", source)).toEqual(["a/b/two"]);
         });
 
-        test("the add-on folder holds exactly the seven pages", () => {
+        test("the add-on folder holds exactly the seven pages and the MCP tools page", () => {
             expect(
                 docsPages(PAGE_DIR)
                     .map((p) => path.posix.basename(p, ".md"))
                     .sort()
-            ).toEqual([...PAGE_NAMES].sort());
+            ).toEqual([...PAGE_NAMES, MCP_PAGE].sort());
         });
 
-        test("the EDH Workstations category lists the seven pages in order, after the Physna page in Add-ons", () => {
+        test("the EDH Workstations category lists the seven pages in order, then the MCP tools page, after the Physna page in Add-ons", () => {
             const ids = PAGE_NAMES.map((n) => `${PAGE_DIR}/${n}`);
-            expect(sidebarCategoryItems("EDH Workstations")).toEqual(ids);
+            const mcpId = `${PAGE_DIR}/${MCP_PAGE}`;
+            expect(sidebarCategoryItems("EDH Workstations")).toEqual([...ids, mcpId]);
             const addons = sidebarCategoryItems("Add-ons");
             const physna = addons.indexOf("developer/physna-integration");
             expect(physna).toBeGreaterThan(-1);
-            expect(addons.slice(physna + 1, physna + 1 + ids.length)).toEqual(ids);
+            expect(addons.slice(physna + 1, physna + 1 + ids.length + 1)).toEqual([...ids, mcpId]);
             expect(read(SIDEBARS).split(`"${ids[0]}"`)).toHaveLength(2);
         });
     });
@@ -702,6 +705,15 @@ describe("EDH Workstations documentation matches the code it describes", () => {
                     .map((to) => `${from} -> ${to}`)
             );
             expect(missing).toEqual([]);
+        });
+
+        test("every link to the MCP tools page, and every link from it, resolves", () => {
+            const rel = `${PAGE_DIR}/${MCP_PAGE}.md`;
+            const links = docLinks();
+            const inbound = links.filter((l) => l.to === rel && l.from !== rel);
+            expect(inbound.length).toBeGreaterThan(0);
+            const outbound = links.filter((l) => l.from === rel);
+            expect(unresolvedLinks([...inbound, ...outbound])).toEqual([]);
         });
 
         test.each(PAGE_NAMES)(

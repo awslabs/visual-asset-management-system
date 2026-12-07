@@ -5,24 +5,45 @@
 
 A generated script never runs in the agent's own interpreter. It is written to a per-attempt directory
 and run as a subprocess in its own session with an isolated interpreter (``-I``), an allow-listed
-environment that carries no credential variable, task token or API key, resource limits on address
-space, process count and file size, and a wall-clock timeout after which the whole process group is
+environment that carries no credential variable, task token or API key, ``/dev/null`` for its standard
+input (no descriptor of the agent's), resource limits on address
+space, process count and file size, a seccomp filter that leaves it no network
+(``network_filter_program``), and a wall-clock timeout after which the whole process group is
 killed, along with every same-uid process that descends from the script or shares its session but
 left the group (``os.setsid()`` / ``os.setpgid()`` in a child). Its output is kept as a fixed-size
 tail, and collecting it after the kill is bounded too: a child that escaped the walk and still holds
 the output pipe cannot keep the agent waiting.
 
-What the sandbox is not: the script runs under the SAME uid, in the same network namespace and in the
-same container as the agent, so it is not a uid, network or credential boundary on its own. The agent
+The network filter is installed between fork and exec, after ``no_new_privs`` (which is what lets an
+unprivileged process install one), so it binds the script and everything it starts and never the
+agent, which keeps its own network for the model and the AWS calls. ``socket()`` fails with EPERM
+for every address family: IPv4, IPv6, packet, netlink and vsock, and ``AF_UNIX`` too, because the
+container's network namespace can hold local sockets of the host (a runtime's own agents among them)
+that a connection would reach. Only a Unix-domain stream ``socketpair`` stays, for the in-process
+channels the standard library builds on it (``asyncio``, ``multiprocessing.Pipe``): an unnamed pair
+connected to itself, which cannot take a name (``bind`` fails with EPERM) and reaches no other process.
+A datagram or sequenced-packet pair is refused, because a datagram socket can send to any named one.
+``io_uring``, which can open sockets without either call, fails with EPERM too, and so do ``ptrace``,
+``process_vm_readv``, ``process_vm_writev`` and ``pidfd_getfd``, through which the script could
+otherwise use a socket that another process of the same uid holds. A system call through the
+machine's 32-bit ABI kills the script and one through x32 fails with EPERM, so the checks cannot be
+stepped around.
+
+What the sandbox is not: the script runs under the SAME uid and in the same container as the agent, so
+it is not a uid or credential boundary on its own. The agent
 process withholds its environment from same-uid readers by making itself non-dumpable
 (``harden_agent_process``): ``/proc/<agent pid>/{environ,maps,mem,fd}`` then answer EACCES to any
 process without CAP_SYS_PTRACE, which is what keeps the container credential pointer and the task
 token out of a script that reads its parent's ``/proc`` entry. The container's init (``init``, PID 1,
 the agent's parent) holds the same environment and hardens itself the same way before the agent
-exists, so the walk up the process tree finds no readable ancestor.
+exists, so the walk up the process tree finds no readable ancestor. Both fail closed: the init does
+not start the agent, and an agent entrypoint (``batch_main``, ``agentcore_app``) runs no script, when
+the hardening fails. ``run_script`` itself does not check it, because the offline evaluation harness
+and the unit tests call it from ordinary processes.
 """
 
 import ctypes
+import errno
 import os
 import resource
 import signal
@@ -63,8 +84,47 @@ SCRIPT_MAX_PROCESSES = 256
 # The largest single file a script may write; a generated STEP file is kilobytes to megabytes.
 SCRIPT_MAX_FILE_BYTES = 512 * 1024 ** 2
 
-# prctl(2) option that clears the process's dumpable flag.
+# prctl(2) options: clear the dumpable flag; set no_new_privs; install a seccomp filter.
 PR_SET_DUMPABLE = 4
+PR_SET_SECCOMP = 22
+PR_SET_NO_NEW_PRIVS = 38
+SECCOMP_MODE_FILTER = 2
+# The reason an agent entrypoint gives when ``harden_agent_process`` failed: it then runs no script.
+NOT_HARDENED_MESSAGE = ("The agent could not make its process non-dumpable, so it runs no generated "
+                        "script")
+
+# The script's network filter, a classic BPF program over seccomp_data (nr at offset 0, arch at 4,
+# args[0] at 16 and args[1] at 24; their low 32 bits are the int socket domain and type on these
+# little-endian machines).
+_BPF_LD_W_ABS = 0x20
+_BPF_JEQ_K = 0x15
+_BPF_JGE_K = 0x35
+_BPF_AND_K = 0x54
+_BPF_RET_K = 0x06
+_SECCOMP_DATA_NR = 0
+_SECCOMP_DATA_ARCH = 4
+_SECCOMP_DATA_ARG0 = 16
+_SECCOMP_DATA_ARG1 = 24
+_SECCOMP_RET_KILL_PROCESS = 0x80000000
+_SECCOMP_RET_ERRNO = 0x00050000
+_SECCOMP_RET_ALLOW = 0x7FFF0000
+_AF_UNIX = 1
+_SOCK_STREAM = 1
+# The socket type's own bits; SOCK_CLOEXEC and SOCK_NONBLOCK sit above them.
+_SOCK_TYPE_MASK = 0xF
+# Per machine: the audit arch value, socket(2), socketpair(2), and the lowest x32 system call number
+# (x86_64 only; an x32 call carries the x86_64 arch value, so it is told apart by its number).
+_NETWORK_FILTER_ARCH = {
+    "x86_64": (0xC000003E, 41, 53, 0x40000000),
+    "aarch64": (0xC00000B7, 198, 199, None),
+}
+# Per machine, the other calls that fail with EPERM: bind, ptrace, process_vm_readv, process_vm_writev.
+_DENIED_CALLS = {
+    "x86_64": (49, 101, 310, 311),
+    "aarch64": (200, 117, 270, 271),
+}
+# One number on every architecture: io_uring_setup, io_uring_enter, io_uring_register, pidfd_getfd.
+_DENIED_CALLS_EVERYWHERE = (425, 426, 427, 438)
 
 # The script processes running right now, so a stop request can end them from another thread.
 _active_lock = threading.Lock()
@@ -164,17 +224,102 @@ def script_rlimits():
     return tuple(limits)
 
 
-def _rlimit_preexec(limits):
-    """A preexec function that applies ``limits`` in the child between fork and exec.
+def network_filter_program(machine):
+    """The script's seccomp program for ``machine`` (``os.uname().machine``), as ``(code, jt, jf, k)``
+    instructions.
 
-    Only setrlimit calls: no imports, no logging, nothing that takes a lock another thread of the
-    agent may hold at fork time.
+    ``socket()`` fails with EPERM whatever the address family; ``socketpair()`` is allowed for an
+    ``AF_UNIX`` stream pair only (``SOCK_CLOEXEC`` and ``SOCK_NONBLOCK`` may be set) and fails with
+    EPERM for every other family or type; ``bind``, ``ptrace``, ``process_vm_readv``,
+    ``process_vm_writev``, ``pidfd_getfd`` and the ``io_uring`` calls fail with EPERM; a call through
+    another ABI of the machine (the 32-bit one) kills the process, and an x32 call fails with EPERM.
+    Everything else is allowed. Raises ValueError for a machine the filter has no system call numbers
+    for.
+    """
+    if machine not in _NETWORK_FILTER_ARCH:
+        raise ValueError(f"no network filter for machine {machine!r}")
+    arch, socket_nr, socketpair_nr, x32_first = _NETWORK_FILTER_ARCH[machine]
+    # Each entry is (code, k, jump-if-true label, jump-if-false label); None falls through.
+    body = [(None, _BPF_LD_W_ABS, _SECCOMP_DATA_ARCH, None, None),
+            (None, _BPF_JEQ_K, arch, None, "kill"),
+            (None, _BPF_LD_W_ABS, _SECCOMP_DATA_NR, None, None)]
+    if x32_first is not None:
+        body.append((None, _BPF_JGE_K, x32_first, "deny", None))
+    body += [(None, _BPF_JEQ_K, socket_nr, "deny", None),
+             (None, _BPF_JEQ_K, socketpair_nr, "domain", None)]
+    body += [(None, _BPF_JEQ_K, nr, "deny", None)
+             for nr in _DENIED_CALLS[machine] + _DENIED_CALLS_EVERYWHERE]
+    body += [(None, _BPF_RET_K, _SECCOMP_RET_ALLOW, None, None),
+             ("domain", _BPF_LD_W_ABS, _SECCOMP_DATA_ARG0, None, None),
+             (None, _BPF_JEQ_K, _AF_UNIX, None, "deny"),
+             (None, _BPF_LD_W_ABS, _SECCOMP_DATA_ARG1, None, None),
+             (None, _BPF_AND_K, _SOCK_TYPE_MASK, None, None),
+             (None, _BPF_JEQ_K, _SOCK_STREAM, None, "deny"),
+             (None, _BPF_RET_K, _SECCOMP_RET_ALLOW, None, None),
+             ("deny", _BPF_RET_K, _SECCOMP_RET_ERRNO | errno.EPERM, None, None),
+             ("kill", _BPF_RET_K, _SECCOMP_RET_KILL_PROCESS, None, None)]
+    where = {entry[0]: index for index, entry in enumerate(body) if entry[0]}
+
+    def offset(index, label):
+        # Classic BPF jumps forward only, by at most 255 instructions.
+        jump = 0 if label is None else where[label] - index - 1
+        if not 0 <= jump <= 255:
+            raise ValueError(f"network filter jump to {label} out of range")
+        return jump
+
+    return [(code, offset(i, jt), offset(i, jf), k) for i, (_, code, k, jt, jf) in enumerate(body)]
+
+
+class _SockFilter(ctypes.Structure):
+    _fields_ = [("code", ctypes.c_ushort), ("jt", ctypes.c_ubyte), ("jf", ctypes.c_ubyte), ("k", ctypes.c_uint32)]
+
+
+class _SockFprog(ctypes.Structure):
+    _fields_ = [("len", ctypes.c_ushort), ("filter", ctypes.POINTER(_SockFilter))]
+
+
+def script_network_filter():
+    """The two prctl calls that install the network filter, built in the parent so the child only
+    calls them: ``(prctl, no_new_privs arguments, filter arguments, program)``, the program held so it
+    outlives the fork. None off Linux (a developer's machine running the unit tests). On Linux a machine
+    without a filter raises ValueError and a libc without prctl raises OSError, so a script never
+    runs unfiltered in the container.
+    """
+    if not sys.platform.startswith("linux"):
+        return None
+    instructions = network_filter_program(os.uname().machine)
+    filters = (_SockFilter * len(instructions))(*[_SockFilter(*ins) for ins in instructions])
+    program = _SockFprog(len(instructions), filters)
+    try:
+        prctl = ctypes.CDLL(None, use_errno=True).prctl
+    except AttributeError as exc:
+        raise OSError("libc has no prctl; the script's network filter cannot be installed") from exc
+    zero = ctypes.c_ulong(0)
+    no_new_privs = (PR_SET_NO_NEW_PRIVS, ctypes.c_ulong(1), zero, zero, zero)
+    install = (PR_SET_SECCOMP, ctypes.c_ulong(SECCOMP_MODE_FILTER), ctypes.byref(program), zero, zero)
+    return prctl, no_new_privs, install, (program, filters)
+
+
+def _script_preexec(limits, network_filter):
+    """A preexec function that applies ``limits`` and then ``network_filter`` in the child between
+    fork and exec.
+
+    Only setrlimit and prctl calls on objects built in the parent: no imports, no logging, nothing
+    that takes a lock another thread of the agent may hold at fork time. A filter that cannot be
+    installed raises, so the script is not started.
     """
     def _apply():
         for which, limit in limits:
             _, hard = resource.getrlimit(which)
             bound = limit if hard == resource.RLIM_INFINITY else min(limit, hard)
             resource.setrlimit(which, (bound, bound))
+        if network_filter is None:
+            return
+        prctl, no_new_privs, install, _ = network_filter
+        if prctl(*no_new_privs) != 0:
+            raise OSError(ctypes.get_errno(), "no_new_privs could not be set for the script")
+        if prctl(*install) != 0:
+            raise OSError(ctypes.get_errno(), "the script's network filter could not be installed")
     return _apply
 
 
@@ -395,6 +540,7 @@ def run_script(code, work_dir, input_step=None, output_name="output.step",
     env = scrubbed_environment(extra=extra)
 
     argv = [python_executable or sys.executable, "-I", script_path]
+    network_filter = script_network_filter()
     timed_out = False
     lines: List[str] = []
     returncode = None
@@ -405,10 +551,11 @@ def run_script(code, work_dir, input_step=None, output_name="output.step",
         argv,
         cwd=work_dir,
         env=env,
+        stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         start_new_session=True,
-        preexec_fn=_rlimit_preexec(script_rlimits()),
+        preexec_fn=_script_preexec(script_rlimits(), network_filter),
     )
     _track(proc)
     try:

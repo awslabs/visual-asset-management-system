@@ -110,6 +110,37 @@ def token_wait_timeout_error(job_name, now_ms=None):
     return HEARTBEAT_LOST_ERROR
 
 
+# The Zip Archive container reports a refusal (a blocked file type, a member it cannot read) with
+# this prefix on the cause, followed by a user-safe reason that names the asset-relative path
+# (container runner.py REASON_PREFIX; docs/pipelines/zip-archive.md, "Checks Before Writing"). The
+# backend's zip finalizer shows that reason for a zip download; a run started as a workflow ends
+# here, so it is passed on for the workflow execution to show (#2059). Every other cause is an
+# internal error text and stays in the pipeline's log.
+CONTAINER_CAUSE_PREFIX = "ZIPDOWNLOAD: "
+GENERIC_CAUSE = "See AWS cloudwatch logs for error cause."
+# The container's catch-all for an unexpected error (runner.py, run()). Its text is no more useful
+# than the pointer to the logs, which an operator needs for that one case.
+CONTAINER_CATCH_ALL_REASON = "The archive job failed"
+
+
+def failure_cause(event):
+    """The cause to report for a failed run: the container's user-safe reason when it gave one.
+
+    Only a cause that carries the container's marker is passed on, so an internal error text
+    (a stack trace, an endpoint) never reaches the execution. The marker itself is the container's
+    signal to VAMS and is left out, as the zip download path does (container_reason() in
+    backend/backend/common/zipDownloads.py), so a run reads the same reason a Download as Zip shows.
+    """
+    error = event.get("error") or {}
+    cause = error.get("Cause") if isinstance(error, dict) else None
+    if not (isinstance(cause, str) and cause.startswith(CONTAINER_CAUSE_PREFIX)):
+        return GENERIC_CAUSE
+    reason = cause[len(CONTAINER_CAUSE_PREFIX):].strip()[:256]
+    if not reason or reason == CONTAINER_CATCH_ALL_REASON:
+        return GENERIC_CAUSE
+    return reason
+
+
 def lambda_handler(event, context):
     """
     PipelineEnd - zipArchive
@@ -141,7 +172,7 @@ def lambda_handler(event, context):
                 sfn.send_task_failure(
                     taskToken=externalSfnTaskToken,
                     error='Pipeline Failure: ' + error_name,
-                    cause='See AWS cloudwatch logs for error cause.'
+                    cause=failure_cause(event)
                 )
                 logger.info("Sent external task token: error")
             except Exception as e:

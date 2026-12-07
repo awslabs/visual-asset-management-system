@@ -14,9 +14,10 @@ from common.timestamps import utc_now
 from boto3.dynamodb.conditions import Key
 from common.validators import validate, normalize_userid
 from common.assetLocations import (
-    NESTED_PATH_REFUSAL, OWN_FILE_OUTPUT_REFUSAL, SHARED_LOCATION_WRITE_REFUSAL, is_folder_location,
-    normalize_base_prefix, object_key_for,
+    NESTED_PATH_REFUSAL, OWN_FILE_OUTPUT_REFUSAL, SHARED_LOCATION_WRITE_REFUSAL, derive_asset_preview_prefix,
+    derive_location, layout_fields, normalize_base_prefix, normalize_location, object_key_for_request,
 )
+from common.fileAttribution import live_database_id
 from common.resourceNames import get_resource_name, get_table_name, ResourceKeys, ResourceNameUnavailableError
 from common.ssmParameters import read_parameter_value
 from common.s3MetadataKeys import (
@@ -31,7 +32,6 @@ from common.s3PathPatterns import (
     ALLOWED_PREVIEW_FILE_EXTENSIONS,
     EXECUTION_STATUS_RESULTS_FILENAME,
     PREVIEW_FILE_PATTERN,
-    PREVIEW_PREFIX,
 )
 from common.apiRoutes import (
     API_ASSET_METADATA,
@@ -43,7 +43,8 @@ from handlers.auth import request_to_claims
 from customLogging.logger import safeLogger
 from common.eventLogSummary import event_log_summary
 from customLogging.auditLogging import audited_handler, log_action
-from models.common import success, validation_error, VAMSGeneralErrorResponse
+from models.common import success, validation_error, VAMSGeneralErrorResponse, BucketNotConnectedError
+from common.bucketRegistrations import require_connected
 from common.s3 import validateUnallowedFileExtensionAndContentType, list_all_objects, region_routing_s3_client, region_routing_s3_resource, bucket_region_fields
 from models.assetsV3 import AssetUploadTableModel, MAX_FILES_PER_UPLOAD_REQUEST
 from common.workflows import executionRecords as er
@@ -312,10 +313,21 @@ def _raise_if_refused_at_start(response, answer, callee):
         f"Store was throttled")
 
 
+class CrossCallThrottled(ResourceNameUnavailableError):
+    """A synchronous cross-call was still throttled by Lambda after its in-invocation attempts. The
+    callee never ran, so nothing moved: like a refused start, the step releases its ledger claims and
+    ends the attempt with this error, and the workflow retries it with the throttle retrier
+    (workflowAslBuilder THROTTLE_RETRIER, listed by its class name). It subclasses
+    ResourceNameUnavailableError only so that every 'callee did not start' arm of this module handles
+    it; Step Functions matches the error type by this class's own name."""
+
+
 def _invoke_request_response(function_name, payload):
     """Invoke a function synchronously, once. Lambda refuses a throttled invoke before the function
-    runs (TooManyRequestsException), so that one is retried with a short backoff; any other error,
-    including a read timeout, is raised and never repeated, since the call may have done its work."""
+    runs (TooManyRequestsException), so that one is retried with a short backoff and, when still
+    throttled after the last attempt, raised as CrossCallThrottled for the workflow to retry; any
+    other error, including a read timeout, is raised and never repeated, since the call may have done
+    its work."""
     body = json.dumps(payload).encode('utf-8')
     for attempt in range(CROSS_CALL_THROTTLE_ATTEMPTS):
         try:
@@ -323,8 +335,11 @@ def _invoke_request_response(function_name, payload):
                 FunctionName=function_name, InvocationType='RequestResponse', Payload=body)
         except ClientError as e:
             throttled = e.response.get('Error', {}).get('Code') == 'TooManyRequestsException'
-            if not throttled or attempt == CROSS_CALL_THROTTLE_ATTEMPTS - 1:
+            if not throttled:
                 raise
+            if attempt == CROSS_CALL_THROTTLE_ATTEMPTS - 1:
+                raise CrossCallThrottled(
+                    f"Invoke of {function_name} was throttled on every attempt; nothing ran") from e
             logger.warning(f"Invoke of {function_name} throttled; retrying (attempt {attempt + 2})")
             time.sleep(CROSS_CALL_THROTTLE_BACKOFF_SECONDS * (2 ** attempt))
 
@@ -362,6 +377,8 @@ def get_default_bucket_details(bucketId):
         )
         # Use the first item from the query results
         bucket = bucket_response.get("Items", [{}])[0] if bucket_response.get("Items") else {}
+        # A run that started before its asset's registration was disconnected fails here with the clear message
+        require_connected(bucket)
         bucket_id = bucket.get('bucketId')
         bucket_name = bucket.get('bucketName')
         base_assets_prefix = bucket.get('baseAssetsPrefix')
@@ -376,8 +393,11 @@ def get_default_bucket_details(bucketId):
             'bucketId': bucket_id,
             'bucketName': bucket_name,
             'baseAssetsPrefix': base_assets_prefix,
+            **layout_fields(bucket),
             **bucket_region_fields(bucket)
         }
+    except BucketNotConnectedError:
+        raise
     except Exception as e:
         logger.exception(f"Error getting bucket details: {e}")
         raise Exception(f"Error getting bucket details.")
@@ -552,9 +572,21 @@ def _ingestion_outcome(result):
     file_results = result.get('fileResults')
     if not isinstance(file_results, list):
         return all_succeeded, None
-    ingested = {entry.get('relativeKey', '') for entry in file_results
+    ingested = {_result_relative_key(entry) for entry in file_results
                 if isinstance(entry, dict) and entry.get('success')}
     return all_succeeded, ingested
+
+
+def _landed_asset_versions(result):
+    """{relativeKey: VersionId} of the asset files a file-ingestion response wrote (#1929). A file
+    whose version the completion did not know (unversioned bucket, a copy job) is not listed."""
+    file_results = (result or {}).get('fileResults')
+    if not isinstance(file_results, list):
+        return {}
+    return {_result_relative_key(entry): entry['versionId']
+            for entry in file_results
+            if isinstance(entry, dict) and entry.get('success') and entry.get('versionId')
+            and not entry.get('ingestionJobId')}
 
 
 def _pending_ingestion_jobs(result):
@@ -562,23 +594,56 @@ def _pending_ingestion_jobs(result):
     file_results = (result or {}).get('fileResults')
     if not isinstance(file_results, list):
         return {}
-    return {entry.get('relativeKey', ''): entry.get('ingestionJobId')
+    return {_result_relative_key(entry): entry.get('ingestionJobId')
             for entry in file_results
             if isinstance(entry, dict) and entry.get('success') and entry.get('ingestionJobId')}
 
 
-def _completion_relative_key(file_key, upload_type, baseFileKeyPrefix, extension="/"):
-    """The asset-relative key the external completion lands a staged output file under.
+def _result_relative_key(entry):
+    """A file-ingestion result's relativeKey in the form this step keys its outputs by
+    (er.output_file_record_path: no leading '/', except a path with an empty segment right after the
+    asset's location, '//x.glb', kept whole).
 
-    An asset file keeps its path below the output folder, with the output base-execution path
-    extension inserted before its own filename (common.workflows.outputPathExtension); a preview
-    lands under its basename."""
+    The completion echoes each file's relativeKey as it was sent, and an asset file is sent with a
+    leading '/' (_completion_request_key)."""
+    return er.output_file_record_path(entry.get('relativeKey') or '')
+
+
+def _completion_request_key(relative_key, upload_type):
+    """The relativeKey the external completion is sent for an output: an asset file's path in the asset
+    with a leading '/', so the upload handler reads it as a path and never as one of the asset's keys
+    (common.assetLocations.object_key_for_request; an output written into a subfolder named like the
+    location lands in that subfolder, and '//x.glb' names the key with an empty segment right after the
+    location, #2126); a preview's basename as it is."""
+    if upload_type != "assetFile":
+        return relative_key
+    return er.normalize_file_key(relative_key)
+
+
+def _output_file_path(relative, extension="/"):
+    """The relativeFilePath (er.output_file_record_path) of an asset file output staged at `relative`
+    below the output files folder, with the output base-execution path extension inserted before its
+    own filename (common.workflows.outputPathExtension).
+
+    The key below the folder is the output's path in the asset without its leading '/', as
+    relative_path_in reads an asset key: 'files/x.glb' is written to '/x.glb' and 'files//x.glb' to
+    '//x.glb', the file whose key has an empty segment right after the asset's location (#2126). The
+    extension helper drops every leading '/', so the ones the key starts with are put back."""
+    leading = relative[:len(relative) - len(relative.lstrip("/"))]
+    return er.output_file_record_path(
+        "/" + leading + ope.apply_output_path_extension(relative, extension))
+
+
+def _completion_relative_key(file_key, upload_type, baseFileKeyPrefix, extension="/"):
+    """The asset-relative key the external completion lands a staged output file under, in the form this
+    step keys its outputs by (_output_file_path; _completion_request_key adds the leading '/' on the wire).
+
+    An asset file keeps its path below the output folder, an empty segment included, with the output
+    base-execution path extension inserted before its own filename; a preview lands under its basename."""
     if upload_type != "assetFile":
         return os.path.basename(file_key)
     file_name = file_key[len(baseFileKeyPrefix):] if file_key.startswith(baseFileKeyPrefix) else file_key
-    if file_name.startswith('/'):
-        file_name = file_name[1:]
-    return ope.apply_output_path_extension(file_name, extension)
+    return _output_file_path(file_name, extension)
 
 
 def _completion_chunks(objects, max_files=MAX_FILES_PER_COMPLETION_CALL):
@@ -611,7 +676,7 @@ def _refused_write_back_reasons(result):
     file_results = (result or {}).get('fileResults')
     if not isinstance(file_results, list):
         return {}
-    return {entry.get('relativeKey', ''): entry.get('error')
+    return {_result_relative_key(entry): entry.get('error')
             for entry in file_results
             if isinstance(entry, dict) and not entry.get('success')
             and entry.get('error') in USER_CORRECTABLE_WRITE_BACK_REFUSALS}
@@ -711,19 +776,20 @@ def _drop_ingest_ledger_rows(workflow_execution_id, descriptors, holder=None):
         logger.warning(f"Could not update the run's ingest ledger (non-critical): {e}")
 
 
-def _destination_key(descriptor, asset, base_assets_prefix):
+def _destination_key(descriptor, asset, registration):
     """Where the upload handler writes an output in the asset (mirrors uploadFile.complete_external_upload):
-    a file under the asset's location at its relative path, a preview under the previews prefix by
-    basename."""
+    a file under the asset's location at its path in the asset (the completion is sent the path with a
+    leading '/', _completion_request_key), a preview under the asset's previews folder by basename. The
+    registration (the bucket details) gives the prefix and the layout those folders follow."""
     asset_id = asset.get('assetId', '')
-    relative = (descriptor.get("relativeFilePath") or "").lstrip("/")
+    database_id = live_database_id(asset.get('databaseId'))
+    relative = descriptor.get("relativeFilePath") or ""
     if descriptor.get("fileType") == "preview":
-        return f"{base_assets_prefix}{PREVIEW_PREFIX}{asset_id}/{os.path.basename(relative)}"
-    base = (asset.get('assetLocation') or {}).get('Key') or f"{base_assets_prefix}{asset_id}/"
-    if not is_folder_location(base):
-        # A single-file asset (common.assetLocations), resolved as the upload handler resolves it
-        return object_key_for(base, relative) or base
-    return relative if relative.startswith(base) else base + relative
+        return derive_asset_preview_prefix(registration, database_id, asset_id) + os.path.basename(relative)
+    base = (asset.get('assetLocation') or {}).get('Key') or derive_location(registration, database_id, asset_id)
+    # Resolved as the upload handler resolves the path (common.assetLocations); a single-file asset's
+    # own file path names its object, and '//x.glb' its key with an empty segment (#2126)
+    return object_key_for_request(base, er.normalize_file_key(relative)) or normalize_location(base)
 
 
 def _written_by_execution(bucket, key, workflow_execution_id):
@@ -742,7 +808,7 @@ def _written_by_execution(bucket, key, workflow_execution_id):
         == workflow_execution_id
 
 
-def _landed_takeovers(claimed, prior_ledger, holder, asset, bucket_name, base_assets_prefix,
+def _landed_takeovers(claimed, prior_ledger, holder, asset, bucket_name, registration,
                       workflow_execution_id):
     """Split claimed outputs into (already landed, still to ingest).
 
@@ -757,7 +823,7 @@ def _landed_takeovers(claimed, prior_ledger, holder, asset, bucket_name, base_as
         taken_over = (row.get("ingestState") == eo.INGEST_STATE_MOVING
                       and row.get("ingestHolder") != holder)
         if taken_over and _written_by_execution(
-                bucket_name, _destination_key(d, asset, base_assets_prefix), workflow_execution_id):
+                bucket_name, _destination_key(d, asset, registration), workflow_execution_id):
             # The holder listed the version it stamped; delete that one too once it is not current.
             return {**d, "_priorStagedVersionId": row.get("s3VersionId") or ""}
         return None
@@ -1063,7 +1129,8 @@ def process_external_upload(upload_id, asset_id, database_id, upload_type, files
     extension = file_base_execution_path_extension
     try:
         # Prepare the request payload
-        file_list = [{"relativeKey": _completion_relative_key(file_key, upload_type, baseFileKeyPrefix, extension),
+        file_list = [{"relativeKey": _completion_request_key(
+                          _completion_relative_key(file_key, upload_type, baseFileKeyPrefix, extension), upload_type),
                       "tempKey": file_key}
                      for file_key in files]
 
@@ -1188,6 +1255,10 @@ def extract_file_path_from_metadata_filename(s3_key, metadata_path_key,
 
     The output base-execution path extension is applied to the result, so the derived path is where
     the file output actually landed in the asset. Defaults to '/' (no extra segment).
+
+    The path is read as a file output's is (_output_file_path): 'prefix//boopy.glb.metadata.json' names
+    '//boopy.glb', the file whose key has an empty segment right after the asset's location, not
+    '/boopy.glb' (#2126).
     """
     try:
         # Remove the metadata_path_key prefix
@@ -1195,19 +1266,14 @@ def extract_file_path_from_metadata_filename(s3_key, metadata_path_key,
             relative_path = s3_key[len(metadata_path_key):]
         else:
             relative_path = s3_key
-        
-        # Remove leading slash if present
-        if relative_path.startswith('/'):
-            relative_path = relative_path[1:]
-        
+
         # Remove '.metadata.json' or '.attribute.json' suffix
         if relative_path.endswith('.metadata.json'):
             relative_path = relative_path[:-len('.metadata.json')]
         elif relative_path.endswith('.attribute.json'):
             relative_path = relative_path[:-len('.attribute.json')]
 
-        return ope.apply_output_path_extension(
-            relative_path, file_base_execution_path_extension)
+        return _output_file_path(relative_path, file_base_execution_path_extension)
     except Exception as e:
         logger.exception(f"Error parsing file path from metadata filename: {e}")
         return None
@@ -1340,9 +1406,11 @@ def process_metadata_file(bucket_name, s3_key, metadata_path_key, database_id, a
                 'updateType': update_type
             }
             
-            # Add filePath and type for file metadata/attributes
+            # Add filePath and type for file metadata/attributes. The path is the file's path in the
+            # asset, sent with a leading '/' so the metadata service reads it as a path and never as one
+            # of the asset's keys (a file in a subfolder named like the location keeps its own records)
             if file_path:
-                request_body['filePath'] = file_path
+                request_body['filePath'] = er.normalize_file_key(file_path)
                 request_body['type'] = metadata_type
             
             # Build Lambda event for metadata service PUT endpoint. The synthetic route is built
@@ -1436,8 +1504,12 @@ def _collect_output_descriptors(objects_found, file_type, prefix, bucket_name,
         if key.endswith('/'):
             continue
         relative = key[len(prefix):] if key.startswith(prefix) else key
-        relative = ope.apply_output_path_extension(
-            relative, file_base_execution_path_extension)
+        if file_type == "file":
+            # Recorded at the path the file is written to, an empty segment included (#2126)
+            relative = _output_file_path(relative, file_base_execution_path_extension)
+        else:
+            relative = ope.apply_output_path_extension(
+                relative, file_base_execution_path_extension)
         content_type = obj.get('ContentType', '') or ''
         version_id = obj.get('VersionId', '') or ''
         if 'VersionId' not in obj:
@@ -1797,6 +1869,7 @@ def _write_execution_outputs(dynamo, workflow_execution_id, end_state_pipeline_e
                     file_size=f.get("fileSize", 0), content_type=f.get("contentType", ""),
                     s3_version_id=f.get("s3VersionId", ""),
                     ingestion_status=f.get("ingestionStatus", ""),
+                    asset_file_version_id=f.get("assetFileVersionId", ""),
                 ))
 
     # Output metadata
@@ -2014,6 +2087,12 @@ def _process_results_only(event, context=None):
 
 
 def _normalized_relative(path):
+    # shortcut: matches copy-job outcomes and pending copies by the path with every leading '/' dropped,
+    # the form uploadFile.start_output_copy_job keys a job by. When one run stages both '//x' and '/x' and
+    # at least one of them is over the copy threshold, the other file follows that copy: its file-level
+    # metadata waits for the copy, and when the copy fails its row and metadata are dropped and the
+    # failure is named 'x' (#2126). Key jobs and this match by er.output_file_record_path (uploadFile
+    # then keeps the '/') when that case has to work.
     return (path or "").lstrip("/")
 
 
@@ -2211,6 +2290,12 @@ def _earlier_attempt_started_copies(event):
                                          workflowExecutionId=execution_id).get("jobs"))
 
 
+def _job_asset_version(row):
+    """{"assetFileVersionId": ...} for a copy job that landed its object (destVersionId), else {} (#1929)."""
+    version_id = row.get("destVersionId")
+    return {"assetFileVersionId": version_id} if isinstance(version_id, str) and version_id else {}
+
+
 def _descriptor_from_job(row):
     """An output file descriptor for a copied file no attempt's listing described (its staged
     source was deleted before the attempt that recorded the batch listed the outputs)."""
@@ -2333,7 +2418,8 @@ def _finalize_ingestion(event, audit_event=None):
     output_files = []
     for rel in sorted(set(succeeded) - described):
         output_files.append({**_descriptor_from_job(succeeded[rel]),
-                             "ingestionStatus": loc.STATUS_SUCCEEDED})
+                             "ingestionStatus": loc.STATUS_SUCCEEDED,
+                             **_job_asset_version(succeeded[rel])})
     for descriptor in state.get("collectedOutputFiles") or []:
         rel = _normalized_relative(descriptor.get("relativeFilePath"))
         if descriptor.get("fileType") == "file" and rel in failed:
@@ -2341,7 +2427,8 @@ def _finalize_ingestion(event, audit_event=None):
         if descriptor.get("fileType") == "file" and rel in succeeded:
             # The asset file version it created is joined from version history on read, as for
             # every other output file.
-            descriptor = {**descriptor, "ingestionStatus": loc.STATUS_SUCCEEDED}
+            descriptor = {**descriptor, "ingestionStatus": loc.STATUS_SUCCEEDED,
+                          **_job_asset_version(succeeded[rel])}
         output_files.append(descriptor)
 
     output_failures = list(state.get("outputFailures") or [])
@@ -2366,7 +2453,7 @@ def _finalize_ingestion(event, audit_event=None):
                 output_failures.append(_metadata_write_back_failure(applied))
             else:
                 _record_applied_metadata(
-                    output_metadata, "/" + deferred["filePath"].lstrip("/"), deferred["key"], applied,
+                    output_metadata, er.normalize_file_key(deferred["filePath"]), deferred["key"], applied,
                     er.OUTPUT_METADATA_TYPE_ATTRIBUTE if metadata_type == 'attribute'
                     else er.OUTPUT_METADATA_TYPE_METADATA)
         except ResourceNameUnavailableError:
@@ -2669,7 +2756,7 @@ def lambda_handler(event, context):
                                     raise _NothingClaimed()
                                 landed_before, claimed = _landed_takeovers(
                                     claimed, ingest_ledger, attempt_holder, asset, bucket_name,
-                                    bucketDetails.get('baseAssetsPrefix', ''), ledger_execution_id)
+                                    bucketDetails, ledger_execution_id)
                                 if landed_before:
                                     collected_output_files.extend(_finish_landed_takeovers(
                                         landed_before, ledger_execution_id, attempt_holder, source_bucket))
@@ -2827,7 +2914,7 @@ def lambda_handler(event, context):
                                 # re-ingested.
                                 landed_before, claimed = _landed_takeovers(
                                     claimed, ingest_ledger, attempt_holder, asset, bucket_name,
-                                    bucketDetails.get('baseAssetsPrefix', ''), ledger_execution_id)
+                                    bucketDetails, ledger_execution_id)
                                 if landed_before:
                                     collected_output_files.extend(_finish_landed_takeovers(
                                         landed_before, ledger_execution_id, attempt_holder, source_bucket))
@@ -2928,6 +3015,12 @@ def lambda_handler(event, context):
                                                      list(handed.values()), attempt_holder)
                             moved = [descriptor_by_key[k] for k in chunk_keys
                                      if k in landed and k not in handed]
+                            # The asset version each moved file landed as, recorded on its output
+                            # row and ledger row (the staged s3VersionId stays the staging copy's).
+                            asset_versions = _landed_asset_versions(result)
+                            for k, rel in chunk_keys.items():
+                                if rel in asset_versions and k in landed and k not in handed:
+                                    descriptor_by_key[k]["assetFileVersionId"] = asset_versions[rel]
                             # Staged versions go first, while the rows are still this attempt's
                             # `moving`: a waiting attempt never lists a prefix mid-delete (D2). The
                             # engine rows are no longer `moving`, so the drop leaves them alone.
@@ -3069,7 +3162,7 @@ def lambda_handler(event, context):
                                     output_failures.append(_metadata_write_back_failure(applied))
                                 else:
                                     _record_applied_metadata(
-                                        collected_output_metadata, "/" + file_path.lstrip("/"),
+                                        collected_output_metadata, er.normalize_file_key(file_path),
                                         file_obj['Key'], applied, er.OUTPUT_METADATA_TYPE_METADATA)
                             else:
                                 logger.error(f"Could not extract file path from: {file_obj['Key']}")
@@ -3110,7 +3203,7 @@ def lambda_handler(event, context):
                                     output_failures.append(_metadata_write_back_failure(applied))
                                 else:
                                     _record_applied_metadata(
-                                        collected_output_metadata, "/" + file_path.lstrip("/"),
+                                        collected_output_metadata, er.normalize_file_key(file_path),
                                         file_obj['Key'], applied, er.OUTPUT_METADATA_TYPE_ATTRIBUTE)
                             else:
                                 logger.error(f"Could not extract file path from: {file_obj['Key']}")

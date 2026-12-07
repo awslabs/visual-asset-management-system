@@ -182,6 +182,20 @@ def _strip_leading_asset_id(relative_path: str, asset_id: str) -> str:
     return relative_path
 
 
+def viewer_path_in_asset(relative_path: str, asset_id: str, location: Optional[str]) -> str:
+    """The file's path in its asset (leading ``/``) from the viewer's ``relativePath`` (#2166), as the Physna
+    file sync registers it.
+
+    For an asset with a stored location the value is the path in the asset, used as it is: the web viewer reads
+    the key against the location (``web/src/common/assetPaths.ts``) and sends only that path, so a path that
+    repeats the asset's own folders (``/db1/a1/x.glb`` in the asset at ``db1/a1/``) names that file. Only an
+    asset record with no stored location keeps the earlier form, the file's key ``/{assetId}/{path}``, whose
+    leading ``/{assetId}`` is removed."""
+    if location:
+        return relative_path
+    return _strip_leading_asset_id(relative_path, asset_id)
+
+
 # ---------------------------------------------------------------------------
 # Authz + Physna lookup
 # ---------------------------------------------------------------------------
@@ -242,6 +256,10 @@ def _authorize_and_lookup(
             None,
         )
 
+    # The path in the asset, once the caller may see the asset (#2166)
+    relative_path = viewer_path_in_asset(
+        relative_path, asset_id, (asset.get("assetLocation") or {}).get("Key")
+    )
     full_path = build_physna_path(database_id, asset_id, relative_path)
     client = PhysnaClient()
     try:
@@ -315,17 +333,13 @@ def _handle_get(event: Dict[str, Any]) -> APIGatewayProxyResponseV2:
             "invalid_request", validation_error_message(v), http_status=400
         )
 
-    # Web-UI ``relativePath`` starts with the assetId (derived from S3 key).
-    # build_physna_path prepends databaseId/assetId itself, so strip the
-    # duplicate here.
-    relative_path = _strip_leading_asset_id(
-        request.relativePath, request.assetId
-    )
-
+    # _authorize_and_lookup takes the file's path in the asset from
+    # relativePath (viewer_path_in_asset); build_physna_path prepends
+    # databaseId/assetId itself.
     physna_uuid, err, client = _authorize_and_lookup(
         request.databaseId,
         request.assetId,
-        relative_path,
+        request.relativePath,
     )
     if err is not None:
         return err

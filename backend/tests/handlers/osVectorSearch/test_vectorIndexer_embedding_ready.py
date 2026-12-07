@@ -234,6 +234,101 @@ class TestNotLatestAndArchived:
 
 
 @pytest.mark.unit
+class TestEmptySegmentPath:
+    """A key with an empty segment right after the asset's location (`A1//x`, path `//x`) is a different
+    file from `A1/x` (path `/x`); the rest of the backend keeps the two apart (`executionRecords.
+    normalize_file_key`, #1977). The indexer builds its item's key path from the event's `filePath`, and
+    used to drop every leading slash, so the `//x` item landed on `/x`'s key: one overwrote the other's
+    embedding and a search hit for either pointed at the other (#2022)."""
+
+    def test_an_item_for_an_empty_segment_path_keeps_its_own_key(self, indexer):
+        indexer.handle_embedding_ready({**DETAIL, "filePath": "//models/part.glb"})
+        item = indexer.vector_store.items[0]
+        assert item.filePath == "//models/part.glb"
+        # The store keys the item by this sort key, which differs from /models/part.glb's.
+        assert (item.pk, item.fileVersionKey) == ("db1:a1", "//models/part.glb#v2")
+
+    def test_two_files_that_differ_by_an_empty_segment_keep_both_items(self, indexer):
+        # The reported failure: the //x item used to replace the /x item at the /x key. Two events, so the
+        # document is served afresh to each.
+        _serve_document(indexer, DOCUMENT)
+        indexer.handle_embedding_ready(dict(DETAIL))
+        indexer.handle_embedding_ready({**DETAIL, "filePath": "//models/part.glb"})
+        stored = sorted(row["fileVersionKey"] for row in indexer.vector_store.seeded)
+        assert stored == ["//models/part.glb#v2", "/models/part.glb#v2"]
+
+    def test_a_redelivered_event_is_matched_against_its_own_key(self, indexer):
+        # The /x item exists. The document of a redelivered //x event is gone, so whether ITS item was
+        # written is decided by the key the //x item is stored under, not by /x's.
+        indexer.vector_store = FakeVectorStore(seed=[seeded_item("db1:a1", "/models/part.glb#v2", "v2")])
+        assert indexer._document_already_consumed({**DETAIL, "filePath": "//models/part.glb"}) is False
+        assert indexer.vector_store.calls == [("item_exists", "db1:a1", "//models/part.glb#v2")]
+
+    def test_a_redelivered_event_for_a_written_empty_segment_path_is_consumed(self, indexer):
+        indexer.vector_store = FakeVectorStore(seed=[seeded_item("db1:a1", "//models/part.glb#v2", "v2")])
+        assert indexer._document_already_consumed({**DETAIL, "filePath": "//models/part.glb"}) is True
+
+    def test_an_ordinary_path_is_unchanged(self, indexer):
+        assert indexer._document_already_consumed(dict(DETAIL)) is False
+        assert indexer.vector_store.calls == [("item_exists", "db1:a1", "/models/part.glb#v2")]
+
+
+@pytest.mark.unit
+class TestEmptySegmentPathReadsItsOwnFile:
+    """The indexer reads S3 to decide whether an event's version is the file's latest. The item path is now
+    `//models/part.glb`, but the key it read was still built with `object_key_for`, which drops every
+    leading slash, so it read the `/models/part.glb` file instead: the `//x` item was never the latest (and
+    vector search filters on isLatest), and an event for the only file in the folder was dropped. The path
+    the event carries is the one `relative_path_in` gives a key, so the key is resolved with that function's
+    inverse, `object_key_for_path`, which drops exactly one leading slash."""
+
+    _PLAIN = "prefix-a/a1/models/part.glb"
+    _EMPTY_SEGMENT = "prefix-a/a1//models/part.glb"
+
+    @staticmethod
+    def _s3_with(indexer, versions):
+        """Answer head_object per key from `{key: versionId}` and record every key asked for; a key not in
+        the mapping answers 404 with nothing left."""
+        asked = []
+
+        def head_object(Bucket, Key):
+            asked.append(Key)
+            if Key not in versions:
+                raise _not_found()
+            return {"VersionId": versions[Key], "Metadata": {}}
+        indexer.s3_client.head_object.side_effect = head_object
+        indexer.s3_client.list_object_versions.return_value = {"Versions": [], "DeleteMarkers": []}
+        return asked
+
+    def test_the_item_is_the_latest_of_its_own_file_not_the_other_one(self, indexer):
+        # A1//x is at v2 (the event's version); A1/x is at another version. Reading /x would compare the
+        # event's v2 with /x's v9 and mark the //x item not latest.
+        asked = self._s3_with(indexer, {self._PLAIN: "v9", self._EMPTY_SEGMENT: "v2"})
+        outcome = indexer.handle_embedding_ready({**DETAIL, "filePath": "//models/part.glb"})
+        assert outcome.ok and outcome.action == "put"
+        item = indexer.vector_store.items[0]
+        assert (item.filePath, item.versionId, item.isLatest) == ("//models/part.glb", "v2", True)
+        # The key is read twice (its version state, then its metadata); no other file's key is read.
+        assert set(asked) == {self._EMPTY_SEGMENT}
+
+    def test_an_event_for_the_only_file_in_the_folder_is_written_not_dropped(self, indexer):
+        # With only A1//x in the bucket, reading the /x key finds nothing and the event was dropped.
+        asked = self._s3_with(indexer, {self._EMPTY_SEGMENT: "v2"})
+        outcome = indexer.handle_embedding_ready({**DETAIL, "filePath": "//models/part.glb"})
+        assert outcome.ok and outcome.action == "put"
+        item = indexer.vector_store.items[0]
+        assert (item.filePath, item.isLatest) == ("//models/part.glb", True)
+        assert set(asked) == {self._EMPTY_SEGMENT}
+
+    def test_an_ordinary_path_still_reads_its_own_key(self, indexer):
+        asked = self._s3_with(indexer, {self._PLAIN: "v2"})
+        outcome = indexer.handle_embedding_ready(dict(DETAIL))
+        assert outcome.ok and outcome.action == "put"
+        assert indexer.vector_store.items[0].isLatest is True
+        assert set(asked) == {self._PLAIN}
+
+
+@pytest.mark.unit
 class TestSegmentDocuments:
     def test_a_whole_file_document_writes_the_defaults_and_sweeps_other_runs_segments(self, indexer):
         # Seeded: two v2 chunk items an earlier run (pe0) left, the current run's (pe-1) chunk already in

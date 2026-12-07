@@ -115,6 +115,9 @@ VAMS_CHANGE_SOURCE_ASSET_ARCHIVE = "assetArchive"
 VAMS_CHANGE_SOURCE_ASSET_UNARCHIVE = "assetUnarchive"
 VAMS_CHANGE_SOURCE_FILE_REVERT = "fileRevert"
 VAMS_CHANGE_SOURCE_FILE_METADATA_UPDATE = "fileMetadataUpdate"
+# Written only by the v2.6 to v2.7 upgrade step assetLocationFileToFolder (its `move`): see
+# VAMS_CHANGE_SOURCE_RELOCATION_VALUES.
+VAMS_CHANGE_SOURCE_FILE_RELOCATE = "fileRelocate"
 
 VAMS_CHANGE_SOURCE_VALUES: FrozenSet[str] = frozenset(
     {
@@ -130,6 +133,7 @@ VAMS_CHANGE_SOURCE_VALUES: FrozenSet[str] = frozenset(
         VAMS_CHANGE_SOURCE_ASSET_UNARCHIVE,
         VAMS_CHANGE_SOURCE_FILE_REVERT,
         VAMS_CHANGE_SOURCE_FILE_METADATA_UPDATE,
+        VAMS_CHANGE_SOURCE_FILE_RELOCATE,
     }
 )
 
@@ -146,6 +150,24 @@ VAMS_CHANGE_SOURCE_RESTORE_VALUES: FrozenSet[str] = frozenset(
     }
 )
 
+# Change sources whose new S3 version RELOCATES a version the file already held: the same bytes, metadata
+# and tags under a new key, at the same asset path. The upgrade step assetLocationFileToFolder writes them
+# when it moves a single-file asset's file into its own folder (`K` to `K/{name}`, every version, oldest
+# first, each copy naming its source in VAMS_CHANGE_ASSET_FILE_VERSION_FROM_METADATA_KEY), and it moves the
+# file's version records, its file version history rows and its vector items to the copies itself, and
+# re-indexes the path for search. Consumers derive nothing new from such a version: no workflow trigger
+# fires (workflows already ran on that content), the vector indexer leaves the file's items as the writer
+# left them and queues no embedding, bucket sync writes no change-history row (the writer moved the row of
+# the source version, with its provenance and a `relocatedBy` mark, to the copy, or wrote one naming the
+# relocation when the source had none), compliance does not re-evaluate, the Physna add-on
+# keeps its copy, and the Garnet Framework add-on sends no entity for it (both are keyed by the asset path,
+# which does not change; the writer's search re-index of the path sends Garnet the entity once).
+VAMS_CHANGE_SOURCE_RELOCATION_VALUES: FrozenSet[str] = frozenset(
+    {
+        VAMS_CHANGE_SOURCE_FILE_RELOCATE,
+    }
+)
+
 # All change-provenance keys. Used to exclude from search and reset on new versions.
 CHANGE_PROVENANCE_METADATA_KEYS: FrozenSet[str] = frozenset(
     {
@@ -159,6 +181,41 @@ CHANGE_PROVENANCE_METADATA_KEYS: FrozenSet[str] = frozenset(
         VAMS_CHANGE_ASSET_FILE_VERSION_FROM_METADATA_KEY,
     }
 )
+
+
+# The change-history column each provenance key fills, beside `changeSource` (the column of
+# VAMS_CHANGE_SOURCE_METADATA_KEY).
+CHANGE_PROVENANCE_COLUMNS = (
+    (VAMS_CHANGE_USER_ID_METADATA_KEY, "changeUserId"),
+    (VAMS_CHANGE_WORKFLOW_ID_METADATA_KEY, "changeWorkflowId"),
+    (VAMS_CHANGE_WORKFLOW_EXECUTION_ID_METADATA_KEY, "changeWorkflowExecutionId"),
+    (VAMS_CHANGE_ASSET_ID_FROM_METADATA_KEY, "changeAssetIdFrom"),
+    (VAMS_CHANGE_DATABASE_ID_FROM_METADATA_KEY, "changeDatabaseIdFrom"),
+    (VAMS_CHANGE_ASSET_FILE_PATH_FROM_METADATA_KEY, "changeAssetFilePathFrom"),
+    (VAMS_CHANGE_ASSET_FILE_VERSION_FROM_METADATA_KEY, "changeAssetFileVersionFrom"),
+)
+
+
+def change_fields_from_metadata(metadata) -> dict:
+    """The change fields one object version's own user metadata names: ``changeSource`` and the
+    provenance columns it carries (blank values left out). A version without a ``vams-changesource``
+    was written outside VAMS (straight to Amazon S3) or by VAMS before v2.6.0, which stamped no change
+    source; its data does not say which, so its source is ``direct`` and it has no provenance. A
+    relocated version (VAMS_CHANGE_SOURCE_RELOCATION_VALUES) also gets ``relocatedBy``, its change
+    source, as the row assetLocationFileToFolder and fileVersionHistoryBackfill write for it. Bucket
+    sync builds a version's change-history row from this, and the file routes use it for a version
+    that has no row (#2151)."""
+    metadata = metadata or {}
+    change_source = metadata.get(VAMS_CHANGE_SOURCE_METADATA_KEY) or VAMS_CHANGE_SOURCE_DIRECT
+    fields = {"changeSource": change_source}
+    if change_source != VAMS_CHANGE_SOURCE_DIRECT:
+        for meta_key, column in CHANGE_PROVENANCE_COLUMNS:
+            value = metadata.get(meta_key)
+            if value:
+                fields[column] = value
+    if change_source in VAMS_CHANGE_SOURCE_RELOCATION_VALUES:
+        fields["relocatedBy"] = change_source
+    return fields
 
 
 def folder_marker_metadata(database_id: str, asset_id: str) -> dict:
@@ -178,8 +235,13 @@ def folder_marker_metadata(database_id: str, asset_id: str) -> dict:
 
 
 def normalize_history_file_path(file_path: str) -> str:
-    """Return the asset-relative file path with exactly one leading slash."""
-    return "/" + (file_path or "").lstrip("/")
+    """Return the asset-relative file path with a leading slash, adding one only when it has none.
+
+    One leading ``/`` marks a path in the asset, so ``//x`` is the listed path of the key with an empty segment
+    after the asset's location (``A1//x``), another file than ``/x``; its history rows are keyed apart (#1977).
+    Rows written before 2.7.0 for such a key are under ``/x`` and stay there."""
+    file_path = file_path or ""
+    return file_path if file_path.startswith("/") else "/" + file_path
 
 
 # ---------------------------------------------------------------------------

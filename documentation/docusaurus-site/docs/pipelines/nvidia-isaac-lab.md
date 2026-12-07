@@ -305,11 +305,11 @@ The **Template tag** column names the execute-form field that supplies each para
 
 Evaluation outputs use the same per-execution folders as training:
 
-| Output                               | Format | Description                                                               |
-| ------------------------------------ | ------ | ------------------------------------------------------------------------- |
-| `<executionId>/metrics.csv`          | CSV    | Evaluation metrics from TensorBoard                                       |
-| `videos/<executionId>/*.mp4`         | MP4    | Evaluation episode recordings, uploaded when `recordVideo` is `true`      |
-| `<executionId>/evaluate-config.json` | JSON   | The run's settings, Isaac Lab version and GPU driver, saved for reference |
+| Output                               | Format | Description                                                                                                                                                                                                                                                                                                                |
+| ------------------------------------ | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `<executionId>/metrics.csv`          | CSV    | Evaluation metrics: the TensorBoard export when the run wrote events, otherwise a `metric,value` summary of the run (task, library, physics, environments, and `steps_requested`, the number of steps the playback was asked for). Isaac Lab's built-in play scripts report no episode returns and no measured step count. |
+| `videos/<executionId>/*.mp4`         | MP4    | Evaluation episode recordings, uploaded when `recordVideo` is `true`                                                                                                                                                                                                                                                       |
+| `<executionId>/evaluate-config.json` | JSON   | The run's settings, Isaac Lab version and GPU driver, saved for reference                                                                                                                                                                                                                                                  |
 
 ## Custom environments
 
@@ -364,7 +364,7 @@ The container downloads 16 files at a time from the asset's Amazon S3 bucket and
 
 ## Heartbeat mechanism
 
-Long-running training jobs send periodic heartbeats (every 5 minutes) to both the internal and external AWS Step Functions state machines to prevent timeout. The heartbeat thread runs in the background during the entire training or evaluation process. The internal state machine has a 30-minute heartbeat timeout, so any interruption lasting longer than 30 minutes will cause the job to be marked as failed.
+Long-running training jobs send periodic heartbeats (every 5 minutes) to both the internal and external AWS Step Functions state machines to prevent timeout. The heartbeat thread runs in the background during the entire training or evaluation process. The internal state machine has a 45-minute heartbeat timeout, counted from the job's submission, so a job that sends no heartbeat for 45 minutes is marked as failed. That covers a job that waited for GPU capacity and never started as well as a container that crashed or hung; the failure message names both.
 
 :::tip[Monitoring training progress]
 Training progress can be monitored through Amazon CloudWatch Logs for the AWS Batch job. Container Insights is enabled on the ECS cluster for detailed resource utilization metrics.

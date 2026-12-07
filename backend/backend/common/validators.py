@@ -28,6 +28,16 @@ email_pattern = r'^[\w\-\.\+]+@([\w-]+\.)+[\w-]{2,4}$'
 
 file_type_pattern = '^[\\.]([a-zA-Z0-9]){1,7}$'
 filename_pattern = r'^(?!.*[<>:"\/\\|?*])(?!.*[.\s]$)[\w\s.,\'-]{1,254}[^.\s]$'
+# A NEW asset id must use the same character set in every position: its last
+# character is not the broader [^.\s] the shared pattern keeps. It also holds no
+# two dots in a row, so the asset's location never carries a '..' sequence that
+# the location-key checks and the file-path validators refuse. The shared
+# pattern is still used by ASSET_ID on every read path, so an id an earlier
+# release stored (for example one ending in '#', or '..x') stays addressable;
+# this pattern is used only where a caller or bucket sync names a new asset.
+# The two-dot lookahead uses [\s\S], not '.', so a line break before the dots
+# does not hide them.
+new_asset_id_pattern = r'^(?![\s\S]*\.\.)(?!.*[<>:"\/\\|?*])(?!.*[.\s]$)[\w\s.,\'-]{1,254}[\w.,\'-]$'
 
 relative_file_path_pattern = r'^\/.*$'
 bucket_existing_key_pattern = r'^[a-zA-Z0-9._\-/]{1,1024}$'
@@ -121,6 +131,7 @@ email_regex = re.compile(email_pattern)
 file_type_regex = re.compile(file_type_pattern)
 filename_regex = re.compile(filename_pattern)
 asset_id_regex = re.compile(filename_pattern)
+new_asset_id_regex = re.compile(new_asset_id_pattern)
 
 relative_file_path_regex = re.compile(relative_file_path_pattern)
 asset_path_regex = re.compile(asset_path_pattern)
@@ -187,8 +198,8 @@ def validate_relative_file_path(name, value):
         return (False, name + " is invalid. Must follow the regexp "+relative_file_path_pattern)
     elif value.count('..') > 0:
         return (False, name + " is invalid. Cannot contain more than one '.' in sequence.")
-    elif len(value) < 3:
-        return (False, name + " is invalid. Must be at least 3 characters long.")
+    elif len(value) < 2:
+        return (False, name + " is invalid. Must be at least 2 characters long.")
     elif exceeds_s3_object_key_limit(value):
         return (False, _s3_object_key_limit_message(name))
     return (True, '')
@@ -208,7 +219,8 @@ def validate_download_key_array(name, values):
     Accepts both asset-relative keys (leading '/', e.g. '/dir/file.txt') and
     full asset-prefixed keys (e.g. 'assetId/dir/file.txt'), matching the forms
     the single-file download key accepts. Rejects empty keys, non-strings,
-    '..' path traversal, and a key over the S3 object key byte limit.
+    any '..' (two dots in a row anywhere, not only a '..' path segment), and a
+    key over the S3 object key byte limit.
     """
     if not isinstance(values, list):
         return (False, name + " must be an array of file keys")
@@ -216,7 +228,7 @@ def validate_download_key_array(name, values):
         if not isinstance(value, str) or not value.strip():
             return (False, name + " entries must be non-empty strings")
         if '..' in value:
-            return (False, name + " is invalid. Cannot contain '..' path segments.")
+            return (False, name + " is invalid. Cannot contain '..'.")
         if exceeds_s3_object_key_limit(value):
             return (False, _s3_object_key_limit_message(name))
     return (True, '')
@@ -238,12 +250,24 @@ def validate_asset_path(name, value, isFolder):
         return (False, _s3_object_key_limit_message(name))
     return (True, '')
 
+def _auxiliarypreview_empty_segments_allowed(value):
+    """Whether the '//' in an auxiliary preview path, if any, is the one shape a file path may have: a single
+    empty segment, at the start of a path in the asset ('//x/preview/...', the path of the key '{location}/x')
+    or inside a full key ('A1//x/preview/...'). The stream handler checks that a full key's empty segment sits
+    right after the asset's location; '///' and a second '//' are refused here."""
+    if '//' not in value:
+        return True
+    if '///' in value or value.count('//') > 1:
+        return False
+    # A path in the asset has its empty segment only right after the leading '/'
+    return not value.startswith('/') or value.startswith('//')
+
 def validate_asset_auxiliarypreview_path(name, value):
     if not asset_auxiliarypreview_path_regex.fullmatch(value):
         return (False, name + " is invalid. Must follow the regexp "+asset_auxiliarypreview_path_pattern)
     elif value.count('..') > 0:
         return (False, name + " is invalid. Cannot contain more than one '.' in sequence.")
-    elif '//' in value:
+    elif not _auxiliarypreview_empty_segments_allowed(value):
         return (False, name + " is invalid. Cannot contain consecutive forward slashes (//).")
     elif exceeds_s3_object_key_limit(value):
         return (False, _s3_object_key_limit_message(name))

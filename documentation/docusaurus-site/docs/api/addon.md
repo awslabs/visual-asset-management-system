@@ -24,11 +24,11 @@ The token is returned to the browser so the iframe can load Physna's hosted view
 
 #### Query parameters
 
-| Parameter      | Type   | Required | Description                                                     |
-| -------------- | ------ | -------- | --------------------------------------------------------------- |
-| `databaseId`   | string | Yes      | VAMS database ID the asset belongs to.                          |
-| `assetId`      | string | Yes      | VAMS asset ID.                                                  |
-| `relativePath` | string | Yes      | Relative path of the file within the asset, beginning with `/`. |
+| Parameter      | Type   | Required | Description                                                                                                                                                       |
+| -------------- | ------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `databaseId`   | string | Yes      | VAMS database ID the asset belongs to.                                                                                                                            |
+| `assetId`      | string | Yes      | VAMS asset ID.                                                                                                                                                    |
+| `relativePath` | string | Yes      | Relative path of the file within the asset, beginning with `/`. For an asset record with no stored location, the file's key `/{assetId}/{path}` is also accepted. |
 
 #### Responses
 
@@ -668,12 +668,12 @@ Stops any session, regardless of owner; the stop is sent to EDH as the session's
 
 #### Responses
 
-| HTTP  | Body                                                                                                                                                                          |
-| ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `200` | The instance item with `state: STOPPED`; the VAMS record's `connectionAvailable` is cleared.                                                                                  |
-| `400` | `{ "message": "sessionId is invalid" }`                                                                                                                                       |
-| `404` | `{ "message": "Session not found" }` — neither EDH nor VAMS knows the id; answered only to a caller allowed on a session of every OS family; any other caller receives `403`. |
-| `409` | `{ "message": "Session is not running in EDH" }` — EDH no longer lists the session; deactivate it instead.                                                                    |
+| HTTP  | Body                                                                                                                                                                                                                                                                                   |
+| ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `200` | The instance item with `state: STOPPED`; the VAMS record's `connectionAvailable` is cleared.                                                                                                                                                                                           |
+| `400` | `{ "message": "sessionId is invalid" }`                                                                                                                                                                                                                                                |
+| `404` | `{ "message": "Session not found" }` — neither EDH nor VAMS knows the id; answered only to a caller allowed on a session of every OS family; any other caller receives `403`.                                                                                                          |
+| `409` | `{ "message": "Session is not running in EDH" }` — EDH no longer lists the session; deactivate it instead. Also `{ "message": "This workstation has not been placed yet. Deactivate it instead." }` for a new launch EDH has not placed on an instance (state `pending` or `placing`). |
 
 #### Authorization
 

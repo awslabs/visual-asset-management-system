@@ -6,6 +6,7 @@
 # one JSON object per scenario. boto3 and botocore are replaced by small fakes so the harness needs
 # only the Python standard library.
 import json
+import re
 import sys
 import types
 
@@ -36,6 +37,20 @@ class FakeTable:
     def put_item(self, Item):
         self.items.append(Item)
 
+    def update_item(self, Key, UpdateExpression, ExpressionAttributeNames, ExpressionAttributeValues,
+                    ConditionExpression=None):
+        # The populator's merge write: the item it would store is the key plus every SET field. The table
+        # starts empty, so a write-if-absent field (`#a = if_not_exists(#a, :a)`) takes its value too.
+        item = dict(Key)
+        set_part = UpdateExpression.partition(" REMOVE ")[0]
+        # Split on the commas between assignments, not the one inside if_not_exists(...).
+        for assignment in re.split(r", (?![^()]*\))", set_part[len("SET "):]):
+            name, value = assignment.split(" = ")
+            if value.startswith("if_not_exists("):
+                value = value[len("if_not_exists("):-1].split(" ")[-1]
+            item[ExpressionAttributeNames[name]] = ExpressionAttributeValues[value]
+        self.items.append(item)
+
 
 class FakeS3:
     def __init__(self, region, accelerate_response, calls):
@@ -45,6 +60,10 @@ class FakeS3:
 
     def get_bucket_versioning(self, Bucket):
         return {"Status": "Enabled"}
+
+    def list_object_versions(self, **kwargs):
+        # The layout check of a new registration (#1979): every prefix in these cases is empty.
+        return {}
 
     def get_bucket_accelerate_configuration(self, Bucket):
         self.calls.append({"region": self.region, "bucket": Bucket})
@@ -68,9 +87,14 @@ def run_case(source, accelerate_response, request_type, buckets):
     fake_exceptions = types.ModuleType("botocore.exceptions")
     fake_exceptions.ClientError = ClientError
     fake_botocore.exceptions = fake_exceptions
+    # botocore.config.Config: the populator builds its CloudFormation client with a retry config.
+    fake_config = types.ModuleType("botocore.config")
+    fake_config.Config = lambda **kwargs: kwargs
+    fake_botocore.config = fake_config
     sys.modules["boto3"] = fake_boto3
     sys.modules["botocore"] = fake_botocore
     sys.modules["botocore.exceptions"] = fake_exceptions
+    sys.modules["botocore.config"] = fake_config
 
     namespace = {}
     exec(compile(source, "populator_inline.py", "exec"), namespace)

@@ -93,6 +93,9 @@ def _invoke(monkeypatch, items, event=None, sns_error=None, dynamo_error=None):
     dynamo = RecordingDynamo(items, error=dynamo_error)
     monkeypatch.setattr(sendEmail, "sns_client", sns)
     monkeypatch.setattr(sendEmail, "dynamodb_client", dynamo)
+    # One subscriber who may view the asset; the check itself is covered by
+    # test_sendEmail_send_time_check.py.
+    monkeypatch.setattr(sendEmail, "clear_recipients", lambda *args: 1)
     response = sendEmail.lambda_handler(event if event is not None else _event(), None)
     return response, sns, dynamo
 

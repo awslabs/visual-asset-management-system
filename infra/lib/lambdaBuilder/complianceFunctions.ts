@@ -41,21 +41,44 @@ import {
 export const WORKFLOW_EXECUTION_COMPLETED_DETAIL_TYPE = "workflow.execution.completed";
 
 /**
- * Grants publish on the per-asset subscription topics the compliance notifications helper
- * publishes to. The topics are named AssetTopic<assetId> and created at runtime, so the exact
- * ARN is not known at synthesis; the account and Region are, and the wildcard is over the asset
- * id only.
+ * Grants what the compliance notifications helper needs on the per-asset subscription topics.
+ * Before each publish it checks every subscriber against the asset (common/notificationRecipients.py)
+ * and removes the topic subscriptions of one who may no longer view it, so it lists and removes
+ * subscriptions as well as publishing, and reads the subscription row and the user record. The
+ * topics are named AssetTopic<databaseId>-<assetId>-<hash> and created at runtime, so the exact ARN is
+ * not known at synthesis; the account and Region are, and the wildcard is over the rest of the name.
  */
-function grantPublishToAssetTopics(fun: lambda.Function, config: Config.Config): void {
+function grantAssetTopicNotifications(
+    fun: lambda.Function,
+    storageResources: storageResources,
+    config: Config.Config
+): void {
     const assetTopicWildcardArn = cdk.Fn.sub(
         `arn:${Service.Partition()}:sns:${config.env.region}:${config.env.account}:AssetTopic*`
     );
-    fun.addToRolePolicy(
-        new iam.PolicyStatement({
-            actions: ["sns:Publish"],
-            resources: [assetTopicWildcardArn],
-        })
-    );
+    // An inline policy of its own rather than the role's default policy: the default policies of
+    // these roles are already split by CDK into overflow policies, and these statements would push
+    // the largest of them into a third. CDK sizes the default policy without this one, and IAM counts
+    // both against the role's inline limit; this one adds about 600 bytes. Attached through the role,
+    // so a pre-created role (app.iamRoleConfig.useCustomVamsStackRoles) gets the statements in the IAM
+    // policy report instead of a policy naming it.
+    const policy = new iam.Policy(fun, "AssetTopicNotificationsPolicy", {
+        statements: [
+            new iam.PolicyStatement({
+                actions: ["sns:Publish", "sns:ListSubscriptionsByTopic", "sns:Unsubscribe"],
+                resources: [assetTopicWildcardArn],
+            }),
+            // One GetItem of the asset's subscription row and one of each subscriber's user record.
+            new iam.PolicyStatement({
+                actions: ["dynamodb:GetItem"],
+                resources: [
+                    storageResources.dynamo.subscriptionsStorageTable.tableArn,
+                    storageResources.dynamo.userStorageTable.tableArn,
+                ],
+            }),
+        ],
+    });
+    fun.role!.attachInlinePolicy(policy);
 }
 
 /**
@@ -334,7 +357,7 @@ export function buildComplianceEvaluateServiceFunction(
     // to a caller allowed to read the execution.
     grantExecutionReadDecisionReads(fun, storageResources);
     executeWorkflowFunction.grantInvoke(fun);
-    grantPublishToAssetTopics(fun, config);
+    grantAssetTopicNotifications(fun, storageResources, config);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
@@ -386,7 +409,7 @@ export function buildComplianceQuarantineServiceFunction(
     // read those executions.
     grantExecutionReadDecisionReads(fun, storageResources);
     // Revoking an exception can re-quarantine the asset, which notifies its subscribers.
-    grantPublishToAssetTopics(fun, config);
+    grantAssetTopicNotifications(fun, storageResources, config);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
@@ -459,7 +482,7 @@ export function buildComplianceCascadeExecutorFunction(
     storageResources.dynamo.complianceAuditStorageTable.grantReadWriteData(fun);
     storageResources.dynamo.complianceSchemaStorageTable.grantReadData(fun);
     grantEvaluationEngineReads(fun, storageResources);
-    grantPublishToAssetTopics(fun, config);
+    grantAssetTopicNotifications(fun, storageResources, config);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
@@ -752,7 +775,7 @@ export function buildComplianceTriggerFunction(
     // (common/assetProvenance.record_indexed_change): one conditional UpdateItem, no other write.
     storageResources.dynamo.assetStorageTable.grant(fun, "dynamodb:UpdateItem");
     executeWorkflowFunction.grantInvoke(fun);
-    grantPublishToAssetTopics(fun, config);
+    grantAssetTopicNotifications(fun, storageResources, config);
     // Reads the changed object's metadata (head_object across asset buckets) to skip files a
     // workflow execution wrote, so a pipeline rule's own output does not re-trigger the evaluation.
     grantReadPermissionsToAllAssetBuckets(fun);
@@ -1048,7 +1071,7 @@ export function buildComplianceWorkflowCallbackFunction(
     storageResources.dynamo.workflowExecutionInputsStorageTable.grantReadData(fun);
     executeWorkflowFunction.grantInvoke(fun);
     grantReadPermissionsToAllAssetBuckets(fun);
-    grantPublishToAssetTopics(fun, config);
+    grantAssetTopicNotifications(fun, storageResources, config);
 
     const completionRule = new events.Rule(scope, "ComplianceWorkflowCompletionRule", {
         eventBus: storageResources.eventBridge.orchestrationBus,

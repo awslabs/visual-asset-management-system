@@ -36,6 +36,8 @@ The **Settings** menu next to it holds the theme choice, which is stored in your
 
 ## Database Listing Page
 
+Map thumbnails are read only for the databases on screen, a few at a time, as you scroll. The page for a database your role cannot read shows "This database does not exist or your role cannot read it." instead of an empty search result.
+
 The **Databases** page displays all databases you have access to in a searchable, sortable table.
 
 ![Database listing page showing all databases in a searchable table](/img/database_page_20261109_v2.7.png)
@@ -53,6 +55,8 @@ The **Databases** page displays all databases you have access to in a searchable
 | **Pagination**      | Navigate through large database lists using pagination controls.                                                                                                |
 
 **Create Database** is disabled, with the reason shown on hover or focus, unless the user's role may call `POST /database`. **Edit** and **Delete Selected** appear only to users whose role may call `PUT /database/{databaseId}` and `DELETE /database/{databaseId}`. A role that may only list databases, such as one built from the Compliance Admin template, sees the list with its **Compliance** links. The editor reads the bucket list (`GET /buckets`, an administrator route) only when it opens. A database name opens the database's assets page when the role may call the route that page lists from (`POST /search`, or `GET /database/{databaseId}/assets` in a deployment without OpenSearch); otherwise it opens the database's compliance page, or is not a link when that page is not allowed either. The **Metadata** link appears only when the role may call `GET /database/{databaseId}/metadata`. On the compliance pages the same rule applies: the database name in the database compliance page's breadcrumb opens the database's assets page only when the role may call the route that page lists from, and an asset name on the database compliance, Quarantine and Audit Log pages opens the asset's page only when the role may call `GET /database/{databaseId}/assets/{assetId}`; otherwise each is plain text.
+
+The **Default Bucket and Prefix** field lists the buckets the API returns for the user's role (a `bucket` permission). With none, the field says no bucket is available to the role. On **Edit**, a database whose bucket the role does not list shows that bucket's name and prefix as the current bucket; saving keeps it.
 
 ### Database Properties
 

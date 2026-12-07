@@ -12,7 +12,7 @@
  * the File Viewer modal (the File Manager's "Visualize File" eye) and
  * checks, at a phone, a tablet and a laptop width and in fullscreen, that the map's canvas is exactly its
  * column, the column and the map controls lie inside the frame, the layer list's slider stays in the
- * list, and none of the backdrop's stripe colours is visible.
+ * list, and the backdrop's stripe colours do not show (below a small share of the frame).
  *
  * The subject is derived, never named (Rule 1): a .tif found through the API, or the file named by
  * E2E_COG_MAP_FILE (`<databaseId>/<assetId>/<file key>`). The spec skips, with the reason, when the
@@ -29,7 +29,7 @@ import {
     openFileManager,
     selectTreePath,
 } from "./support/fixtures";
-import { stripePixels } from "./support/rasterViewerFixtures";
+import { STRIPE_SHARE_LIMIT, stripeShare } from "./support/rasterViewerFixtures";
 
 /** Below this viewer width the layer list wraps under the map (CogMapViewerComponent.STACKED_BELOW_PX). */
 const STACKED_BELOW_PX = 792;
@@ -137,7 +137,8 @@ async function expectViewerFillsFrame(page: Page, where: string): Promise<void> 
     expect(slider!.ok, `${where}: the opacity slider is clipped`).toBe(true);
     expect(slider!.bg, `${where}: the layer list has no background`).not.toBe("rgba(0, 0, 0, 0)");
 
-    // None of the frame's stripe colours shows anywhere in the frame.
+    // The frame's stripe colours do not show: a share below the limit, since a real photograph can
+    // hold a stray pixel of either colour.
     const png = await page.screenshot({
         clip: {
             x: frame!.x,
@@ -146,7 +147,9 @@ async function expectViewerFillsFrame(page: Page, where: string): Promise<void> 
             height: Math.min(frame!.h, 1400),
         },
     });
-    expect(await stripePixels(page, png), `${where}: the frame's stripes show`).toBe(0);
+    expect(await stripeShare(page, png), `${where}: the frame's stripes show`).toBeLessThan(
+        STRIPE_SHARE_LIMIT
+    );
 }
 
 /** The raster to open: E2E_COG_MAP_FILE, else the first .tif the API lists. Skips when there is none. */

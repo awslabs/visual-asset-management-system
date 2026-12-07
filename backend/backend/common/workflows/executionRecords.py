@@ -134,10 +134,28 @@ def iso_seconds_since(iso_timestamp: str) -> float:
 
 
 def normalize_file_key(file_key: str) -> str:
-    """Return an asset-relative key with exactly one leading slash."""
+    """Return an asset-relative key with a leading slash, adding one only when it has none.
+
+    One leading ``/`` marks a path in the asset (``common.assetLocations.object_key_for_request``), so
+    ``//x`` is the path of the key with an empty segment right after the asset's location (``A1//x``) and
+    ``/x`` the path of ``A1/x``. Repeated slashes are kept, so the two files keep their own input rows,
+    manifest entries and metadata records (#1977). Mirrored by the web wizard's
+    ``laterStepSelectionEntries`` (``assetFilePath``) and by the pipelines' vendored
+    ``manifestHelper._normalize_file_key``."""
     if not file_key:
         return "/"
-    return "/" + file_key.lstrip("/")
+    return file_key if file_key.startswith("/") else "/" + file_key
+
+
+def output_file_record_path(file_path: str) -> str:
+    """The relativeFilePath a workflow output is recorded and keyed under, for its path in the asset.
+
+    The path without its leading ``/`` (``/a/x.glb`` is ``a/x.glb``), the form output rows have always
+    used, except a path with an empty segment right after the asset's location (``//x.glb``), which is
+    kept whole: without its first ``/`` it would read as ``/x.glb``, another file. ``normalize_file_key``
+    gives back the path in the asset for every value this returns (#2126)."""
+    path = normalize_file_key(file_path)
+    return path if path.startswith("//") else path[1:]
 
 
 def workflow_composite_key(workflow_database_id: str, workflow_id: str) -> str:
@@ -371,6 +389,8 @@ def build_manifest_entry(relative_path: str, bucket: str, key: str, version_id: 
     `assetRootBucket`, the asset's own bucket. That is `bucket` for a file read from its asset
     (the default when `asset_root_bucket` is not given) and the asset bucket, not the run bucket,
     for an entry an earlier step's output shadows; both are empty for an entry no asset owns.
+    The prefix is the asset's location without a stored leading '/', the form its keys take, so
+    a location stored as '/scans/' is 'scans/' and a path joined to it names the file's key.
     `auxPreviewPrefix` is this file's unique auxiliary-bucket preview prefix. Downstream
     consumers reconstruct s3:// as needed from `bucket` + the relevant relative key.
     `bucketId` is the asset bucket's registration id (the asset-buckets table key), carried
@@ -383,12 +403,14 @@ def build_manifest_entry(relative_path: str, bucket: str, key: str, version_id: 
     the input asset's location under a folder input: the keys they hold are those assets' files, so a
     pipeline that lists the folder leaves them out. Every step's entry carries it (the interim step
     recomputes it for steps 2+, `fileAttribution.folder_input_exclude_locations`)."""
+    from common.assetLocations import normalize_location
+    asset_root = normalize_location(asset_root_s3_key)
     entry = {
         "relativePath": normalize_file_key(relative_path),
         "databaseId": database_id or "",
         "assetId": asset_id or "",
-        "assetRootS3Key": asset_root_s3_key or "",
-        "assetRootBucket": (asset_root_bucket or bucket or "") if asset_root_s3_key else "",
+        "assetRootS3Key": asset_root,
+        "assetRootBucket": (asset_root_bucket or bucket or "") if asset_root else "",
         "auxPreviewPrefix": aux_preview_prefix or "",
         "bucket": bucket,
         "bucketId": bucket_id or "",
@@ -403,21 +425,28 @@ def build_manifest_entry(relative_path: str, bucket: str, key: str, version_id: 
 
 
 def build_manifest_output_target(location_type="asset", asset_id="", database_id="",
-                                 file_base_execution_path_extension="/"):
+                                 file_base_execution_path_extension="/", asset_root_s3_key=""):
     """outputTarget block for the manifest envelope: where the execution's outputs are written.
     location_type is 'asset' today (outputs go onto an asset); asset_id/database_id identify
     that asset. The end-state process-output lambda uses this rather than assuming the output
     target equals the input asset.
+
+    assetRootS3Key is the output asset's location within its own bucket, in the form an input
+    entry's `assetRootS3Key` takes (build_manifest_entry): no stored leading '/', so a location
+    stored as '/scans/' is 'scans/'. It is empty for a results-only run, which has no output asset.
+    The {{outputTargetAssetRootS3Key}} template tag renders it.
 
     fileBaseExecutionPathExtension is inserted into each output file's relative path immediately
     before its final filename (see common.workflows.outputPathExtension), so the pipeline's own
     folder structure is kept and the extension names the file's parent folder: with '/exec-2026/',
     a pipeline output 'checkpoints/model_99.pt' lands at 'checkpoints/exec-2026/model_99.pt' on the
     asset. It defaults to '/' (no extra path segment)."""
+    from common.assetLocations import normalize_location
     return {
         "locationType": location_type or "asset",
         "assetId": asset_id or "",
         "databaseId": database_id or "",
+        "assetRootS3Key": normalize_location(asset_root_s3_key),
         "fileBaseExecutionPathExtension": file_base_execution_path_extension or "/",
     }
 
@@ -991,6 +1020,10 @@ def execution_row_is_system(main_item) -> bool:
 # rows. SKIPPED is terminal from the moment it is written: the record has no state machine, no pipeline
 # rows and no locks, so no abort, reconcile, log capture or terminal writer ever acts on it.
 EXECUTION_STATUS_SKIPPED = "SKIPPED"
+# The statuses a main or pipeline execution row ends in, the one set every handler reads (abort,
+# reconcile, error handler, slot reclaim, system workflow launcher). A status added here reaches all of
+# them; a handler keeps no copy of its own.
+TERMINAL_EXECUTION_STATUSES = ("SUCCEEDED", "FAILED", "ABORTED", "TIMED_OUT", EXECUTION_STATUS_SKIPPED)
 MAX_SKIP_RECORD_INPUT_ROWS = 100
 # How many of the skipped files the details view's `skip` block names; the rest are read through the
 # details files route (collection=input), which pages the same input rows.
@@ -1474,13 +1507,17 @@ def build_input_configuration_record(
 
 def build_output_file_record(
     pipeline_execution_id, file_type, relative_file_path, s3_bucket, s3_key,
-    file_size, content_type, s3_version_id, ingestion_status="",
+    file_size, content_type, s3_version_id, ingestion_status="", asset_file_version_id="",
 ):
     """PipelineExecutionOutputFilesStorageTable row (file_type in {file, preview}).
 
     ingestion_status is set only for a file a large object copy job ingested (its outcome; s3Key and
     s3VersionId stay the staged object's locator, as for every other row). Rows without it read as
-    before."""
+    before.
+
+    asset_file_version_id is the S3 VersionId of the asset file the output became (#1929), set only when the
+    write-back knew it; s3Key/s3Bucket/s3VersionId always name the staging object. A row without it
+    (every row written before it existed) has an unknown asset version."""
     row = {
         "pipelineExecutionId": pipeline_execution_id,  # PK
         "fileType:relativeFilePath": f"{file_type}:{relative_file_path}",  # SK
@@ -1494,6 +1531,8 @@ def build_output_file_record(
     }
     if ingestion_status:
         row["ingestionStatus"] = ingestion_status
+    if asset_file_version_id:
+        row["assetFileVersionId"] = asset_file_version_id
     return row
 
 

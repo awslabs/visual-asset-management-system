@@ -147,9 +147,9 @@ def _to_uint8_colours(values) -> np.ndarray:
 def finite_points(points, colors=None):
     """``points`` and ``colors`` without the points that have a NaN or infinite coordinate.
 
-    An organized cloud (a PCD from a depth camera, say) keeps its grid by storing NaN for the pixels
-    that saw nothing, and a single non-finite point turns the camera's framing into NaN, so the
-    preview came out empty. Raises ValueError when no point is left."""
+    An organized cloud (a PCD from a depth camera, say) stores NaN for the pixels that saw nothing.
+    ``colors`` is filtered in step with ``points`` when it has one entry per point. Returns the inputs
+    unchanged when every point is finite. Raises ValueError when no point is left."""
     points = np.asarray(points)
     finite = np.isfinite(points).all(axis=1) if points.ndim == 2 and len(points) else None
     if finite is None or finite.all():
@@ -202,7 +202,7 @@ def _load_las(file_path: str, max_points: int = MAX_POINTS_FOR_RENDER):
     with laspy.open(file_path) as reader:
         total = int(reader.header.point_count)
         if total <= 0:
-            raise ValueError(f"LAS/LAZ file contains no points: {file_path}")
+            raise ValueError(f"LAS/LAZ file contains no points: {os.path.basename(str(file_path))}")
 
         # Ceiling division, so the kept count never exceeds max_points.
         stride = 1 if total <= max_points else (total + max_points - 1) // max_points
@@ -350,7 +350,7 @@ def _load_xyz(file_path: str, max_points: int = MAX_POINTS_FOR_RENDER):
             if stripped and not stripped.startswith(b"#"):
                 total += 1
     if total == 0:
-        raise ValueError(f"No points found in XYZ file: {file_path}")
+        raise ValueError(f"No points found in XYZ file: {os.path.basename(str(file_path))}")
 
     stride = 1 if total <= max_points else (total + max_points - 1) // max_points
     coordinates = []
@@ -373,7 +373,7 @@ def _load_xyz(file_path: str, max_points: int = MAX_POINTS_FOR_RENDER):
             seen += 1
 
     if not coordinates:
-        raise ValueError(f"No valid points found in XYZ file: {file_path}")
+        raise ValueError(f"No valid points found in XYZ file: {os.path.basename(str(file_path))}")
     points = np.array(coordinates, dtype=np.float64).reshape(-1, 3)
 
     colors = None

@@ -21,15 +21,18 @@ import {
     globalLambdaEnvironmentsAndPermissions,
     suppressCdkNagLambda,
     setupSecurityAndLoggingEnvironmentAndPermissions,
+    isCognitoMfaCheckEnabled,
 } from "../helper/security";
 import * as Service from "../../lib/helper/service-helper";
 import * as Config from "../../config/config";
 import { storageResources } from "../nestedStacks/storage/storageBuilder-nestedStack";
+import { authResources } from "../nestedStacks/auth/authBuilder-nestedStack";
 
 export function buildSubscriptionService(
     scope: Construct,
     lambdaCommonBaseLayer: LayerVersion,
     storageResources: storageResources,
+    authResources: authResources,
     config: Config.Config,
     vpc: ec2.IVpc,
     subnets: ec2.ISubnet[],
@@ -74,6 +77,21 @@ export function buildSubscriptionService(
             resources: [assetTopicWildcardArn],
         })
     );
+
+    // A subscriber who has signed in to neither the web app nor VamsCLI has no user profile, so the function
+    // reads that user's email from the Amazon Cognito user pool (AdminGetUser on this pool only). Only where
+    // Cognito is the identity provider and the function runs outside the VPC: VAMS creates no Cognito
+    // interface endpoint, so in the VPC the call could only time out (the placement rule of the
+    // authorizer's MFA check). There, a user is subscribed after their first sign-in.
+    if (isCognitoMfaCheckEnabled(config) && authResources?.cognito?.userPool) {
+        fun.addEnvironment("USER_POOL_ID", authResources.cognito.userPoolId);
+        fun.addToRolePolicy(
+            new iam.PolicyStatement({
+                actions: ["cognito-idp:AdminGetUser"],
+                resources: [authResources.cognito.userPool.userPoolArn],
+            })
+        );
+    }
 
     storageResources.dynamo.subscriptionsStorageTable.grantReadWriteData(fun);
     storageResources.dynamo.assetStorageTable.grantReadWriteData(fun);
@@ -171,6 +189,8 @@ export function buildUnSubscribeFunction(
     storageResources.dynamo.subscriptionsStorageTable.grantReadWriteData(fun);
     storageResources.dynamo.assetStorageTable.grantReadWriteData(fun);
     storageResources.dynamo.authEntitiesStorageTable.grantReadWriteData(fun);
+    // The unsubscribe lookup resolves a user ID through the user table (get_userProfile_Email).
+    storageResources.dynamo.userStorageTable.grantReadData(fun);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);

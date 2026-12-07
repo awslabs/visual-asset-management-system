@@ -38,7 +38,6 @@ const ExecutionsPage = lazyWithRetry(() => import("./pages/ExecutionsPage"));
 const ExecutionDetail = lazyWithRetry(() => import("./pages/ExecutionDetail"));
 const Constraints = lazyWithRetry(() => import("./pages/auth/Constraints"));
 const Tags = lazyWithRetry(() => import("./pages/Tag/Tags"));
-const Subscriptions = lazyWithRetry(() => import("./pages/Subscription/Subscriptions"));
 const Roles = lazyWithRetry(() => import("./pages/auth/Roles"));
 const UserRoles = lazyWithRetry(() => import("./pages/auth/UserRoles"));
 const CognitoUsers = lazyWithRetry(() => import("./pages/auth/CognitoUsers"));
@@ -193,11 +192,6 @@ const coreRouteTable: RouteOption[] = [
         path: "/auth/tags/:databaseId",
         Page: Tags,
         active: "#/auth/tags/",
-    },
-    {
-        path: "/auth/subscriptions",
-        Page: Subscriptions,
-        active: "#/auth/subscriptions/",
     },
     {
         path: "/auth/roles",

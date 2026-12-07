@@ -44,10 +44,19 @@ import ErrorBoundary from "../common/ErrorBoundary";
 import Synonyms from "../../synonyms";
 import { readCachedTagTypes } from "../../common/utils/tagOptions";
 import { useAllowedRoutes } from "../../features/orchestration/permissions/useAllowedRoutes";
+import { routeDisabledReason } from "../../features/orchestration/permissions/routeDisabledReason";
 import type { GridProps } from "@cloudscape-design/components/grid";
 
 // The API route the badge reads; the badge is fetched only when the caller may call it.
 const COMPLIANCE_STATE_API_ROUTE = "/compliance/state/{databaseId}/{assetId}";
+
+// The routes the subscribe toggle calls, and why it is unavailable when it is.
+const SUBSCRIPTIONS_API_ROUTE = "/subscriptions";
+const UNSUBSCRIBE_API_ROUTE = "/unsubscribe";
+export const SUBSCRIBE_DENIED_REASON = "Your role cannot subscribe to notifications.";
+export const UNSUBSCRIBE_DENIED_REASON = "Your role cannot unsubscribe from notifications.";
+export const SUBSCRIPTION_NO_USER_REASON =
+    "Your user ID could not be read, so subscriptions are unavailable. Reload the page to try again.";
 
 // Header columns (id + description | type + tags | version). Cloudscape's Grid breakpoints follow
 // the grid's container width: one column per row below xxs, two then a full-width third up to xs,
@@ -65,6 +74,8 @@ interface AssetDetailsPaneProps {
     assetId: string;
     onOpenUpdateAsset: () => void;
     onOpenDeleteModal: () => void;
+    /** Why Edit is unavailable to the signed-in role; Edit is enabled when undefined. */
+    updateDisabledReason?: string;
     /** Why Delete is unavailable to the signed-in role; Delete is enabled when undefined. */
     deleteDisabledReason?: string;
     /** The asset is archived: shown read-only, offering Unarchive and Delete permanently. */
@@ -101,6 +112,7 @@ export const AssetDetailsPane: React.FC<AssetDetailsPaneProps> = ({
     assetId,
     onOpenUpdateAsset,
     onOpenDeleteModal,
+    updateDisabledReason,
     deleteDisabledReason,
     isArchived = false,
     onOpenUnarchiveModal,
@@ -114,10 +126,16 @@ export const AssetDetailsPane: React.FC<AssetDetailsPaneProps> = ({
     const { showMessage } = useStatusMessage();
     const [subscribed, setSubscribed] = useState<boolean>(false);
     const [isSubscribing, setIsSubscribing] = useState<boolean>(false);
-    const [userName, setUserName] = useState<string>("");
 
+    // The route listing also carries the signed-in user ID the API read it for. Each subscription
+    // route acts for that user only, so the toggle names it and nothing the browser stored.
+    const {
+        loading: routesLoading,
+        failed: routesFailed,
+        can: canCallRoute,
+        userId,
+    } = useAllowedRoutes();
     // Compliance badge state
-    const { can: canCallRoute } = useAllowedRoutes();
     const canReadCompliance = canCallRoute("GET", COMPLIANCE_STATE_API_ROUTE);
     // The badge is read for the asset the route names (`databaseId`, `assetId`), not for the loaded
     // `asset`, which still holds the previous asset until the new one is fetched. It is kept with
@@ -199,7 +217,6 @@ export const AssetDetailsPane: React.FC<AssetDetailsPaneProps> = ({
                 const response = await downloadAsset({
                     databaseId,
                     assetId: asset.assetId,
-                    key: previewKey,
                     versionId: "",
                     downloadType: "assetPreview",
                 });
@@ -222,16 +239,28 @@ export const AssetDetailsPane: React.FC<AssetDetailsPaneProps> = ({
         };
     }, [asset?.assetId, databaseId, previewKey, hasPreview]);
 
-    // Get username and check subscription status on mount or when asset changes
+    // Check the signed-in user's subscription once the route listing has named the user, on mount
+    // and when the asset changes
     useEffect(() => {
-        const user = JSON.parse(localStorage.getItem("user") || '{"username": ""}');
-        setUserName(user.username);
-
         // An archived asset offers no subscription, so its status is not asked for
-        if (asset?.assetId && user.username && !isArchived) {
-            checkSubscriptionStatus(user.username);
+        if (asset?.assetId && userId && !isArchived) {
+            checkSubscriptionStatus(userId);
         }
-    }, [asset?.assetId, databaseId, isArchived]);
+    }, [asset?.assetId, databaseId, isArchived, userId]);
+
+    // The toggle calls DELETE /unsubscribe when subscribed and POST /subscriptions otherwise; it is
+    // offered only when the API listed that route for the role and named the signed-in user.
+    const subscriptionDisabledReason =
+        !routesLoading && !routesFailed && !userId
+            ? SUBSCRIPTION_NO_USER_REASON
+            : routeDisabledReason(
+                  routesLoading,
+                  routesFailed,
+                  subscribed
+                      ? canCallRoute("DELETE", UNSUBSCRIBE_API_ROUTE)
+                      : canCallRoute("POST", SUBSCRIPTIONS_API_ROUTE),
+                  subscribed ? UNSUBSCRIBE_DENIED_REASON : SUBSCRIBE_DENIED_REASON
+              );
 
     // Check if user is subscribed to this asset
     const checkSubscriptionStatus = async (username: string): Promise<void> => {
@@ -257,14 +286,14 @@ export const AssetDetailsPane: React.FC<AssetDetailsPaneProps> = ({
 
     // Subscription handling
     const handleSubscriptionToggle = async () => {
-        if (!asset?.assetId) return;
+        if (!asset?.assetId || !userId) return;
 
         setIsSubscribing(true);
 
         const subscriptionBody = {
             eventName: "Asset Version Change",
             entityName: "Asset",
-            subscribers: [userName],
+            subscribers: [userId],
             entityId: asset.assetId,
             databaseId,
         };
@@ -289,6 +318,16 @@ export const AssetDetailsPane: React.FC<AssetDetailsPaneProps> = ({
                         autoDismiss: true,
                         dismissible: true,
                     });
+                } else {
+                    // A refused or failed unsubscribe keeps the subscription, and says so
+                    showMessage({
+                        type: "error",
+                        message: `Failed to unsubscribe: ${
+                            (result && typeof result[1] === "string" && result[1]) ||
+                            "Unknown error"
+                        }`,
+                        dismissible: true,
+                    });
                 }
             } else {
                 // Subscribe
@@ -305,7 +344,7 @@ export const AssetDetailsPane: React.FC<AssetDetailsPaneProps> = ({
                                 Please check your inbox and confirm the subscription.
                             </span>
                         ),
-                        autoDismiss: true,
+                        // The message asks the user to act, so it stays until they dismiss it.
                         dismissible: true,
                     });
                 }
@@ -358,7 +397,13 @@ export const AssetDetailsPane: React.FC<AssetDetailsPaneProps> = ({
                                     >
                                         Delete
                                     </Button>
-                                    <Button onClick={onOpenUpdateAsset}>Edit</Button>
+                                    <Button
+                                        onClick={onOpenUpdateAsset}
+                                        disabled={!!updateDisabledReason}
+                                        disabledReason={updateDisabledReason}
+                                    >
+                                        Edit
+                                    </Button>
                                     {asset && (
                                         <Button
                                             iconAlign="right"
@@ -366,6 +411,8 @@ export const AssetDetailsPane: React.FC<AssetDetailsPaneProps> = ({
                                             variant={subscribed ? "normal" : "primary"}
                                             onClick={handleSubscriptionToggle}
                                             loading={isSubscribing}
+                                            disabled={!!subscriptionDisabledReason}
+                                            disabledReason={subscriptionDisabledReason}
                                         >
                                             {subscribed ? "Subscribed" : "Subscribe"}
                                         </Button>

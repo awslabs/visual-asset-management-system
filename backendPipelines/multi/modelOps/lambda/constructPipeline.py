@@ -96,19 +96,21 @@ def input_object_prefix(input_s3_asset_file_key):
 
 
 def input_relative_subdir(event, input_s3_asset_file_key):
-    """The input file's subdirectory within the asset ('parts/housing', or ''): the folder of its
-    manifest relativePath when the event carries one, which holds for an asset created on an existing
-    bucket folder and for a chained step's input alike; else located by the threaded assetId
-    (``relative_subdir_from_asset_id``)."""
-    relative = (event.get("inputRelativePath") or "").strip("/")
+    """The input file's folder within the asset as a key prefix ('parts/housing/', or ''): the folder of
+    its manifest relativePath when the event carries one, which holds for an asset created on an
+    existing bucket folder and for a chained step's input alike; else located by the threaded assetId
+    (``relative_subdir_from_asset_id``). Only the path's first '/' is removed and empty segments are
+    kept: '//model.glb' is its own file in the empty-named folder ('/'), not '/model.glb'."""
+    relative = event.get("inputRelativePath") or ""
+    relative = (relative[1:] if relative.startswith("/") else relative).rstrip("/")
     if relative:
-        return relative.rsplit("/", 1)[0] if "/" in relative else ""
+        return relative.rsplit("/", 1)[0] + "/" if "/" in relative else ""
     return relative_subdir_from_asset_id(input_s3_asset_file_key, event.get('assetId', ''))
 
 
 def relative_subdir_from_asset_id(input_s3_asset_file_key, asset_id):
-    """The input file's subdirectory within the asset, located by the threaded assetId within the
-    file's full S3 key ('base/xidM/parts/housing/model.obj' + 'xidM' -> 'parts/housing'). Yields ''
+    """The input file's folder within the asset as a key prefix, located by the threaded assetId within
+    the file's full S3 key ('base/xidM/parts/housing/model.obj' + 'xidM' -> 'parts/housing/'). Yields ''
     when the assetId names no segment of the key, so an asset whose base location key does not
     contain it writes at the output root rather than at a guessed depth.
 
@@ -122,7 +124,7 @@ def relative_subdir_from_asset_id(input_s3_asset_file_key, asset_id):
     segments = (input_s3_asset_file_key or "").split("/")
     if asset_id not in segments:
         return ""
-    return "/".join(segments[segments.index(asset_id) + 1:-1])
+    return "".join(segment + "/" for segment in segments[segments.index(asset_id) + 1:-1])
 
 
 # The folder a converted file is written under when the conversion does not change the file
@@ -147,8 +149,13 @@ def output_relative_subdir(relative_subdir, input_extension, output_extension):
     A format-changing conversion still lands directly beside its source, and the folder is constant
     per format, so it separates the output from the input rather than separating runs from each other
     (the workflow's own output path extension does that).
+
+    Both the input's and the returned subdirectory are key prefixes ('' at the root, else ending in
+    '/'); a leading or doubled '/' is an empty-named folder and is kept.
     """
-    subdir = (relative_subdir or "").strip("/")
+    subdir = relative_subdir or ""
+    if subdir and not subdir.endswith("/"):
+        subdir += "/"
     # Compared without the leading dot and case-folded, because the two extensions arrive from
     # different places and in different shapes: the input's is derived from the S3 key, while the
     # output's is whatever `outputType` carries - the shipped templates write ".glb", a caller may
@@ -158,19 +165,22 @@ def output_relative_subdir(relative_subdir, input_extension, output_extension):
     # function exists to prevent.
     if (input_extension or "").lstrip(".").lower() != (output_extension or "").lstrip(".").lower():
         return subdir
-    return f"{subdir}/{SAME_FORMAT_OUTPUT_SUBDIR}" if subdir else SAME_FORMAT_OUTPUT_SUBDIR
+    return f"{subdir}{SAME_FORMAT_OUTPUT_SUBDIR}/"
 
 
 def output_object_prefix(output_s3_asset_files_key, relative_subdir):
     """The output destination prefix: the workflow's output-files prefix followed by the output
     file's own subdirectory within the asset, so a converted file lands beside its source instead of
-    at the asset root. Exactly one separator joins the two parts, so a prefix that already ends in
-    '/' and a file at the asset root both compose without an empty segment."""
+    at the asset root. The subdirectory is a key prefix ('' at the root, else ending in '/') appended
+    as it is, so a prefix that already ends in '/' and a file at the asset root compose without an
+    extra separator, while an empty-named folder ('/' for '//model.glb') is kept."""
     prefix = output_s3_asset_files_key or ""
     if prefix and not prefix.endswith("/"):
         prefix += "/"
-    subdir = (relative_subdir or "").strip("/")
-    return f"{prefix}{subdir}/" if subdir else prefix
+    subdir = relative_subdir or ""
+    if subdir and not subdir.endswith("/"):
+        subdir += "/"
+    return f"{prefix}{subdir}"
 
 
 # The error codes Amazon S3 answers with for a version that no longer exists: NoSuchVersion on a GET
@@ -329,7 +339,9 @@ def construct_modelops_definition(event):
         output = config.setdefault("output", {})
         output["name"] = input_s3_asset_file_filename
         output["bucket"] = output_bucket
-        output["prefix"] = output_object_prefix(output_key, relative_subdir).rstrip("/")
+        # The handler joins prefix, '/' and the file name, so exactly one trailing '/' is removed: an
+        # empty-named folder keeps its own ('files/' for '//model.glb' gives 'files//model.usdz').
+        output["prefix"] = output_object_prefix(output_key, relative_subdir).removesuffix("/")
         output["extension"] = output_s3_asset_extension.replace(".", "")
 
         command_string = json.dumps(config)

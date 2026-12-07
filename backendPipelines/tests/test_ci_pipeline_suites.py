@@ -186,6 +186,16 @@ def test_a_rendering_suite_runs_under_xvfb_run_and_others_run_bare():
     assert "xvfb" in runner.DISPLAY_SYSTEM_PACKAGES
 
 
+def test_every_suite_is_told_which_uv_built_its_environment(monkeypatch):
+    suite = runner.suites()[0]
+    monkeypatch.setattr(runner.shutil, "which", lambda name: "/opt/uv/bin/uv" if name == "uv" else None)
+    assert runner.pytest_env(suite)[runner.UV_ENV] == "/opt/uv/bin/uv"
+    lock_test = os.path.join(
+        _REPO_ROOT, "backendPipelines", "genAi", "imageTo3d", "container", "tests", "test_lock_exports_resolve.py"
+    )
+    assert f'os.environ.get("{runner.UV_ENV}")' in open(lock_test, encoding="utf-8").read()
+
+
 def test_only_a_group_with_a_rendering_suite_installs_system_packages():
     runnable, _ = runner.runnable_suites()
     for bucket in runner.groups(runnable):

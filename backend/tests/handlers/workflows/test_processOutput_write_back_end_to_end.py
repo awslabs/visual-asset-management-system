@@ -42,7 +42,7 @@ po = base.po
 GIB = 1024 ** 3
 # A real execution id: the ingestion model validates workflowExecutionId as a GUID, and the
 # ingestion batch must equal it.
-EXEC = "0123456789abcdef0123456789abcdef"
+EXEC = "0123456789abcdef0123456789abcdef"  # pragma: allowlist secret - test fixture, a hash or id, not a secret
 # The output asset's database (the ingestion model requires at least 4 characters).
 DB = "dbase-1"
 FILES_PREFIX = f"pipelines/p1/JOB/output/{EXEC}/files/"
@@ -148,8 +148,9 @@ class TestWriteBackEndToEnd:
         assert ingestion[0]["statusCode"] == 200, ingestion[0].get("body")
         body = json.loads(ingestion[0]["body"])
         assert body["overallSuccess"] is True
+        # Each output is sent, and answered, as its path in the asset with a leading '/'
         assert {r["relativeKey"] for r in body["fileResults"] if r["success"]} == {
-            o["Key"][len(FILES_PREFIX):] for o in LISTINGS[listing]}
+            "/" + o["Key"][len(FILES_PREFIX):] for o in LISTINGS[listing]}
 
     def test_the_run_ends_as_the_outputs_require(self, workflow_database_id, listing):
         resp, _ingestion, m = _run(workflow_database_id, LISTINGS[listing])

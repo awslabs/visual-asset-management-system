@@ -1,7 +1,7 @@
 {
     "metadata": {
         "name": "Database Read-Only",
-        "description": "Read-only access scoped to a specific database. Users can view all data types within the database but cannot modify, create, or delete anything.",
+        "description": "Read-only access scoped to a specific database. Users can view all data types within the database and cannot modify, create, or delete anything, except that they can unsubscribe themselves from asset notifications.",
         "version": "1.0"
     },
     "variables": [
@@ -126,6 +126,16 @@
             "groupPermissions": [{ "action": "POST", "type": "allow" }]
         },
         {
+            "name": "{{ROLE_NAME}}-api-routes-unsubscribe",
+            "description": "Allow users to unsubscribe themselves from asset notifications (DELETE /unsubscribe removes only the caller's own entry and also requires asset GET permission). The role holds no POST /subscriptions, so it cannot subscribe",
+            "objectType": "api",
+            "criteriaAnd": [
+                { "field": "route__path", "operator": "equals", "value": "/unsubscribe" }
+            ],
+            "criteriaOr": [],
+            "groupPermissions": [{ "action": "DELETE", "type": "allow" }]
+        },
+        {
             "name": "{{ROLE_NAME}}-api-routes-download",
             "description": "Allow requesting a file download (file viewers, download action); a POST because its body names the file and version. The pattern matches that one route only, whatever its path parameters are",
             "objectType": "api",
@@ -241,6 +251,14 @@
             "criteriaAnd": [
                 { "field": "route__path", "operator": "starts_with", "value": "/download/zip" }
             ],
+            "criteriaOr": [],
+            "groupPermissions": [{ "action": "GET", "type": "allow" }]
+        },
+        {
+            "name": "{{ROLE_NAME}}-buckets",
+            "description": "Allow read of every asset bucket registration. Listing buckets also needs the /buckets route; putting a database on a bucket needs read on that bucket",
+            "objectType": "bucket",
+            "criteriaAnd": [{ "field": "bucketId", "operator": "contains", "value": ".*" }],
             "criteriaOr": [],
             "groupPermissions": [{ "action": "GET", "type": "allow" }]
         }

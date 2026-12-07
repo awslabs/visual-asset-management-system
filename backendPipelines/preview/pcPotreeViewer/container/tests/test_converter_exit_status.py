@@ -120,6 +120,30 @@ class TestPotreeStage:
         harness.delete.assert_not_called()
         harness.upload.assert_not_called()
 
+    def test_exit_code_123_says_the_point_cloud_has_no_extent(self, tmp_path):
+        """PotreeConverter exits with code 123 when the largest extent of the points is 0 (no points,
+        or all of them at one position). The failure says so instead of only naming the exit code
+        (#2230), and the destination is left as it was."""
+        harness = StageHarness(self._module(), tmp_path)
+        result = harness.run(make_stage("POTREE", "xidM/scan.laz"), fake_popen(123))
+
+        assert result.status == PipelineStatus.FAILED
+        assert "has no extent" in result.errorMessage
+        assert "no points" in result.errorMessage
+        assert "at one position" in result.errorMessage
+        assert "code 123" in result.errorMessage
+        harness.delete.assert_not_called()
+        harness.upload.assert_not_called()
+
+    @pytest.mark.parametrize("returncode", [1, 2, 122, 124, -9])
+    def test_another_exit_code_keeps_the_exit_code_message(self, tmp_path, returncode):
+        harness = StageHarness(self._module(), tmp_path)
+        result = harness.run(make_stage("POTREE", "xidM/scan.laz"), fake_popen(returncode))
+
+        assert result.status == PipelineStatus.FAILED
+        assert f"exited with code {returncode}" in result.errorMessage
+        assert "extent" not in result.errorMessage
+
     def test_converter_success_with_no_output_fails(self, tmp_path):
         """Exit 0 but nothing written: still a failure, and still no delete. Unfixed, this is the
         exact silent-no-output path -- it clears the destination and reports COMPLETE."""
