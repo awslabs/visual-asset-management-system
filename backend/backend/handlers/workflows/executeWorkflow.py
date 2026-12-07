@@ -42,8 +42,8 @@ from aws_lambda_powertools.utilities.parser import parse, ValidationError
 
 from common.validators import validate
 from common.assetLocations import (
-    folder_listing_prefix, in_folder, is_folder_location, normalize_base_prefix, normalize_location,
-    object_key_for_request, relative_path_in,
+    derive_location, folder_listing_prefix, in_folder, is_folder_location, layout_fields,
+    normalize_base_prefix, normalize_location, object_key_for_request, relative_path_in,
 )
 from common.fileAttribution import folder_input_exclude_locations, nested_locations_of_asset
 from common.resourceNames import get_table_name, get_bucket_name, ResourceKeys
@@ -364,7 +364,8 @@ def _asset_bucket_details(bucket_id):
     if not bucket_name:
         raise VAMSGeneralErrorResponse("Asset bucket details could not be resolved.")
     base_prefix = normalize_base_prefix(base_prefix)
-    details = {"bucketName": bucket_name, "baseAssetsPrefix": base_prefix, **bucket_region_fields(bucket)}
+    details = {"bucketName": bucket_name, "baseAssetsPrefix": base_prefix, **bucket_region_fields(bucket),
+               **layout_fields(bucket)}
     _bucket_details_cache[bucket_id] = details
     return details
 
@@ -1838,9 +1839,22 @@ def _ignored_template_tag_warnings(pipeline_records, pipeline_exec_params, resol
 #######################
 
 def _asset_root_key(asset):
-    """The asset's base location key within its bucket (asset-bucket relative, no scheme)."""
+    """The asset's base location key within its bucket (asset-bucket relative, no scheme).
+
+    A row without a stored location resolves to the folder its registration derives for it, the
+    same fallback the output write-back uses (`processWorkflowExecutionOutput._destination_key`), so a
+    run reads its inputs and writes its outputs under one root. "" only when no root can be derived."""
     location = asset.get("assetLocation") or {}
-    return location.get("Key", "") if isinstance(location, dict) else ""
+    key = location.get("Key", "") if isinstance(location, dict) else ""
+    if key or not asset.get("assetId"):
+        return key
+    try:
+        return derive_location(_asset_bucket_details(asset.get("bucketId")),
+                               asset.get("databaseId"), asset.get("assetId"))
+    except BucketNotConnectedError:
+        raise
+    except (VAMSGeneralErrorResponse, ValueError):
+        return ""
 
 
 def _resolve_full_key(asset_root_key, relative_file_key):
@@ -2654,7 +2668,7 @@ def _holder_has_execution_record(workflow_database_id, workflow_id):
 
 
 # Main-row statuses a run has ended in; a slot holder in one of them runs no further.
-_HOLDER_ENDED_STATUSES = frozenset({"SUCCEEDED", "FAILED", "ABORTED", "TIMED_OUT", er.EXECUTION_STATUS_SKIPPED})
+_HOLDER_ENDED_STATUSES = frozenset(er.TERMINAL_EXECUTION_STATUSES)
 
 
 def _holder_still_running(workflow_database_id, workflow_id):

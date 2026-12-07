@@ -40,6 +40,7 @@ from customLogging.logger import safeLogger
 from customLogging.auditLogging import audited_handler, log_action, log_file_download_bulk
 from models.common import BucketNotConnectedError, bucket_not_connected_error
 from common.bucketRegistrations import require_connected
+from common.fileAttribution import nested_locations_of_asset
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, commonHeaders, validation_error_message
 from models.common import VAMSAuthorizationDeniedResponse, VAMSAssetNotFoundResponse
 from models.assetExport import (
@@ -877,7 +878,7 @@ def get_asset_file_versions(databaseId: str, assetId: str, assetVersionId: str) 
 
 def list_s3_files(bucket: str, prefix: str, max_objects: Optional[int] = None,
                   start_after_key: Optional[str] = None,
-                  exclude_folders: bool = False) -> List[Dict]:
+                  exclude_folders: bool = False, nested=None) -> List[Dict]:
     """List the current version of every object under an asset prefix
 
     A single paginated list_object_versions walk carries VersionId inline for each key, so the
@@ -898,6 +899,10 @@ def list_s3_files(bucket: str, prefix: str, max_objects: Optional[int] = None,
             caller's budget and returned nothing for it. Every asset prefix carries at least its own
             root marker, which is why the export was returning exactly one fewer file than requested
             at every page size.
+
+        nested: The asset's ``NestedLocations``. A key another asset's location holds is that asset's
+            file, not this asset's: it is left out before it is built or counted against
+            `max_objects`, as every file route leaves it out.
 
     Returns:
         List of file dictionaries in S3 key order.
@@ -936,6 +941,9 @@ def list_s3_files(bucket: str, prefix: str, max_objects: Optional[int] = None,
                     continue
 
                 if single_file and not contains(location, key):
+                    continue
+
+                if nested is not None and not nested.keep(key):
                     continue
 
                 is_folder = key.endswith('/')
@@ -1367,9 +1375,13 @@ def process_asset_batch(
         asset_info, asset = authorized_assets[position]
         bucket_details = get_default_bucket_details(asset['bucketId'])
         asset_location_key = asset.get('assetLocation', {}).get('Key', '')
+        # Files a nested asset's location holds are that asset's: they are neither listed nor signed here
+        nested = nested_locations_of_asset(asset_table, buckets_table, asset, bucket_details['bucketName'],
+                                           asset_location_key, asset_table_name=asset_storage_table_name)
         files = list_s3_files(
             bucket_details['bucketName'],
             asset_location_key,
+            nested=nested,
             max_objects=file_budget,
             start_after_key=start_after_key if position == 0 else None,
             # Folders the request is going to discard must not be counted against the budget the
