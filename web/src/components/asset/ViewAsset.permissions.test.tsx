@@ -5,8 +5,9 @@
 
 /**
  * The asset page offers Delete and the metadata editor only to a role whose API route permissions
- * allow them. Edit is offered to every role: the database-user template grants PUT on the asset route
- * for its own database only, which the listing cannot report, so the API decides the save (#2451).
+ * allow them. Edit is offered to every role by the owner's choice for #2451 (the database-user template
+ * grants PUT on the asset route for its own database only, which the unscoped listing cannot report),
+ * and the API decides the save.
  * Roles come from the shipped database-readonly and database-user templates (their allowed-routes
  * listings are in templateRoleRoutes.testdata.ts) and the administrator. The details pane, the
  * metadata editor and the Edit dialog are stubbed to record what the page hands them; one case

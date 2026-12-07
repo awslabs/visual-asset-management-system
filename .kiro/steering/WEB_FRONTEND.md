@@ -29,7 +29,7 @@ VAMS frontend is a **React 18.3 + TypeScript ^5.0.0** single-page application bu
 -   `lazyWithRetry` (React.lazy plus chunk-download retry) + Suspense for route-level code splitting
 -   Every `React.lazy` uses `lazyWithRetry` and an inline error boundary with a retry, so a failed chunk or editor download does not replace the page (#1115)
 -   `layout/HashLocationSync.tsx` (inside the `HashRouter`) re-reads the address bar hash after mount, so a route set during start-up renders (#1640)
--   A control gated on the API's route decision names the route it reads (`useAllowedRoutes` + `routeDisabledReason`): file metadata, file version Revert To and Download, Execute Workflow, workflow edit. Asset Edit is offered to every role and the API decides the save, because the listing cannot report a `PUT` granted for one database (#2451)
+-   A control gated on the API's route decision names the route it reads (`useAllowedRoutes` + `routeDisabledReason`): file metadata, file version Revert To and Download, Execute Workflow, workflow edit. Asset Edit stays ungated by the owner's choice for #2451 and the API decides the save; the unscoped listing cannot report a `PUT` granted for one database
 
 ---
 
