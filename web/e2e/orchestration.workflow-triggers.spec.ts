@@ -20,12 +20,29 @@ import type { Scratch } from "./support/scratchData";
 
 const TRIGGER_ROUTE = "/database/{databaseId}/workflows/{workflowId}/triggers/{triggerType}";
 
-async function createWorkflow(scratch: Scratch): Promise<string> {
+interface WorkflowSetup {
+    workflowId: string;
+    /** "<pipelineDatabaseId>:<pipelineId>", the key the trigger form and API use per pipeline. */
+    pipelineKey: string;
+    /** A template of that pipeline: a triggered run cannot choose one, so each trigger names it. */
+    templateId: string;
+}
+
+async function createWorkflow(scratch: Scratch): Promise<WorkflowSetup> {
     const pipelines = itemsOf((await scratch.api.get("/pipelines")).body).filter(
         (p: any) => p?.pipelineId && !p.archived
     );
     test.skip(pipelines.length === 0, "This deployment lists no pipeline to build a workflow on");
     const pipeline = pipelines[0];
+    const pipelineDatabaseId = pipeline.databaseId ?? pipeline.pipelineDatabaseId;
+    const templates = itemsOf(
+        (
+            await scratch.api.get(
+                `/database/${pipelineDatabaseId}/pipelines/${pipeline.pipelineId}/templates`
+            )
+        ).body
+    );
+    const templateId = templates[0]?.templateId ?? "";
     const res = await scratch.api.post(`/database/${scratch.databaseId}/workflows`, {
         databaseId: scratch.databaseId,
         workflowName: `e2e-workflow-${uniqueSuffix()}`,
@@ -33,7 +50,7 @@ async function createWorkflow(scratch: Scratch): Promise<string> {
         specifiedPipelines: [
             {
                 pipelineId: pipeline.pipelineId,
-                pipelineDatabaseId: pipeline.databaseId ?? pipeline.pipelineDatabaseId,
+                pipelineDatabaseId,
             },
         ],
     });
@@ -44,7 +61,11 @@ async function createWorkflow(scratch: Scratch): Promise<string> {
     scratch.onCleanup("workflow", () =>
         scratch.api.del(`/database/${scratch.databaseId}/workflows/${workflowId}`)
     );
-    return workflowId;
+    return {
+        workflowId,
+        pipelineKey: `${pipelineDatabaseId}:${pipeline.pipelineId}`,
+        templateId,
+    };
 }
 
 async function listTriggers(scratch: Scratch, workflowId: string): Promise<any[]> {
@@ -72,7 +93,7 @@ test.describe("Workflow triggers", () => {
         const routes = await allowedApiRoutes(page);
         test.skip(!routes, "The role's allowed routes could not be read");
         const mayWrite = routeAllowed(routes!, "PUT", TRIGGER_ROUTE);
-        const workflowId = await createWorkflow(scratch);
+        const { workflowId, pipelineKey, templateId } = await createWorkflow(scratch);
         await openTriggers(page, scratch, workflowId);
         await expect(page.getByText("No triggers configured")).toBeVisible({ timeout: 30_000 });
 
@@ -95,6 +116,7 @@ test.describe("Workflow triggers", () => {
         await page.getByLabel("Trigger name").fill("nightly-e2e");
         await page.getByLabel("Add trigger allow filter").fill("*.glb");
         await page.keyboard.press("Enter");
+        if (templateId) await page.locator("select").first().selectOption(templateId);
         await page.getByRole("button", { name: "Save", exact: true }).click();
         const row = page.getByRole("row", { name: /nightly-e2e/ });
         await expect(row).toBeVisible({ timeout: 30_000 });
@@ -104,7 +126,10 @@ test.describe("Workflow triggers", () => {
         );
         expect(stored, "the trigger in the API listing").toBeTruthy();
         expect(stored.enabled).not.toBe(false);
-        expect(stored.inputFileFilters?.allow).toEqual(["*.glb"]);
+        expect(stored.triggerConfig?.inputFileFilters?.allow).toEqual(["*.glb"]);
+        expect(stored.triggerConfig?.defaultTemplateIds).toEqual(
+            templateId ? { [pipelineKey]: templateId } : {}
+        );
 
         // Edit: disable it.
         await page.getByRole("button", { name: "Edit trigger fileUpload#nightly-e2e" }).click();
@@ -149,10 +174,14 @@ test.describe("Workflow triggers", () => {
             !routes || !routeAllowed(routes, "PUT", TRIGGER_ROUTE),
             "Role may not write triggers"
         );
-        const workflowId = await createWorkflow(scratch);
+        const { workflowId, pipelineKey, templateId } = await createWorkflow(scratch);
         const first = await scratch.api.put(
             `/database/${scratch.databaseId}/workflows/${workflowId}/triggers/fileUpload%23taken-one`,
-            { enabled: true, inputFileFilters: { allow: ["*.glb"] } }
+            {
+                enabled: true,
+                inputFileFilters: { allow: ["*.glb"] },
+                defaultTemplateIds: templateId ? { [pipelineKey]: templateId } : {},
+            }
         );
         expectOk("seed trigger", first);
         await openTriggers(page, scratch, workflowId);

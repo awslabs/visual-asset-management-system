@@ -17,7 +17,7 @@
  * Each case works in its own scratch database (`support/scratchData.ts`) and removes it afterwards.
  */
 
-import { collectPageErrors } from "./support/fixtures";
+import { collectPageErrors, gotoFresh } from "./support/fixtures";
 import { expect, itemsOf, test, uniqueSuffix } from "./support/scratchData";
 
 /** Walks the Create Asset wizard to the upload and submits it. */
@@ -27,7 +27,7 @@ async function createThroughWizard(
     assetName: string,
     file: { name: string; content: string }
 ): Promise<void> {
-    await page.goto(`/#/upload/${databaseId}`, { waitUntil: "domcontentloaded" });
+    await gotoFresh(page, `/#/upload/${databaseId}`);
     await expect(page.getByRole("heading", { level: 1, name: /Create and Upload/ })).toBeVisible({
         timeout: 60_000,
     });
@@ -37,11 +37,21 @@ async function createThroughWizard(
         .locator("textarea")
         .fill("Playwright asset");
     const next = page.getByRole("button", { name: "Next", exact: true });
-    // Details -> Metadata -> Relationships -> Select Files
-    for (let i = 0; i < 3; i++) {
-        await expect(next).toBeEnabled({ timeout: 30_000 });
-        await next.click();
+    // Details -> Metadata -> Relationships -> Select Files. Each step is waited for by something only
+    // it shows: the next step's validity settles just after it renders.
+    for (const marker of [
+        page.getByRole("button", { name: "Add Row" }),
+        page.getByText("Related Assets", { exact: true }),
+    ]) {
+        // The form settles its checks (the database choice, the name) after it renders, so a click
+        // that lands too early does not advance; click again until the next step shows.
+        await expect(async () => {
+            if (!(await marker.isVisible())) await next.click();
+            await expect(marker).toBeVisible({ timeout: 5_000 });
+        }).toPass({ timeout: 45_000 });
     }
+    await expect(next).toBeEnabled({ timeout: 30_000 });
+    await next.click();
     await page.getByTestId("upload-files-input").setInputFiles({
         name: file.name,
         mimeType: "text/plain",
@@ -58,6 +68,16 @@ async function listedKeys(api: any, databaseId: string, assetId: string): Promis
     return itemsOf(res.body).map((f: any) => f.relativePath);
 }
 
+/** Follows View Asset after a finished upload and returns the id the API gave the new asset. */
+async function viewCreatedAsset(page: any, databaseId: string): Promise<string> {
+    await expect(page.getByText("Upload Complete")).toBeVisible({ timeout: 90_000 });
+    await page.getByRole("button", { name: "View Asset" }).click();
+    await expect(page).toHaveURL(new RegExp(`/databases/${databaseId}/assets/[^/]+$`), {
+        timeout: 30_000,
+    });
+    return decodeURIComponent(new URL(page.url().replace("/#", "")).pathname.split("/").pop()!);
+}
+
 test.describe("Create and upload an asset", () => {
     test("creates the asset and stores the uploaded file", async ({ page, scratch }) => {
         const errors = collectPageErrors(page);
@@ -71,30 +91,38 @@ test.describe("Create and upload an asset", () => {
         });
         await expect(page.getByText("Completed").first()).toBeVisible({ timeout: 90_000 });
 
-        const asset = await scratch.api.get(`/database/${scratch.databaseId}/assets/${name}`);
+        const assetId = await viewCreatedAsset(page, scratch.databaseId);
+        const asset = await scratch.api.get(`/database/${scratch.databaseId}/assets/${assetId}`);
         expect(asset.status).toBe(200);
-        const keys = await listedKeys(scratch.api, scratch.databaseId, name);
+        expect(JSON.stringify(asset.body)).toContain(name);
+        const keys = await listedKeys(scratch.api, scratch.databaseId, assetId);
         expect(keys.some((k) => k.endsWith("hello.txt"))).toBe(true);
+        // The asset page opens on the new asset and lists the file.
+        await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible();
         expect(errors, errors.join(" | ")).toHaveLength(0);
     });
 
-    test("a name that is already taken is refused and the existing asset is unchanged", async ({
+    test("a second asset with the same name is a separate asset and the first is unchanged", async ({
         page,
         scratch,
     }) => {
-        const name = await scratch.createAsset(`e2e-up-${uniqueSuffix()}`, {
-            files: [{ key: "keep.txt", content: "original" }],
-        });
+        const name = `e2e-up-${uniqueSuffix()}`;
         await createThroughWizard(page, scratch.databaseId, name, {
-            name: "other.txt",
-            content: "must not land",
+            name: "first.txt",
+            content: "first",
         });
-        await expect(page.getByText(/already exists|exists/i).first()).toBeVisible({
-            timeout: 60_000,
+        const firstId = await viewCreatedAsset(page, scratch.databaseId);
+        await createThroughWizard(page, scratch.databaseId, name, {
+            name: "second.txt",
+            content: "second",
         });
-        const keys = await listedKeys(scratch.api, scratch.databaseId, name);
-        expect(keys.some((k) => k.endsWith("keep.txt"))).toBe(true);
-        expect(keys.some((k) => k.endsWith("other.txt"))).toBe(false);
+        const secondId = await viewCreatedAsset(page, scratch.databaseId);
+        expect(secondId).not.toBe(firstId);
+        const first = await listedKeys(scratch.api, scratch.databaseId, firstId);
+        const second = await listedKeys(scratch.api, scratch.databaseId, secondId);
+        expect(first.some((k) => k.endsWith("first.txt"))).toBe(true);
+        expect(first.some((k) => k.endsWith("second.txt"))).toBe(false);
+        expect(second.some((k) => k.endsWith("second.txt"))).toBe(true);
     });
 });
 

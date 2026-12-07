@@ -116,10 +116,7 @@ test.describe("Database list on a disconnected bucket", () => {
             timeout: 60_000,
         });
         // Narrow the list to the scratch database so its row is on the page.
-        await page
-            .getByPlaceholder(/find|filter|search/i)
-            .first()
-            .fill(scratch.databaseId);
+        await page.getByRole("searchbox", { name: "Filter databases" }).fill(scratch.databaseId);
         const row = page.getByRole("row", { name: new RegExp(scratch.databaseId) });
         await expect(row).toBeVisible({ timeout: 30_000 });
         await expect(row.getByText("Disconnected")).toBeVisible();

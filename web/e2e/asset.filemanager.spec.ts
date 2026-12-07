@@ -136,14 +136,10 @@ test.describe("File Manager actions", () => {
             .getByText("target", { exact: true })
             .click();
         await page.getByRole("button", { name: "Copy 1 File" }).click();
-        await expect(page.getByText(/Successfully copied 1 file/i)).toBeVisible({
-            timeout: 60_000,
-        });
-        await page
-            .getByRole("button", { name: "Cancel" })
-            .or(page.getByRole("button", { name: "Close" }))
-            .first()
-            .click();
+        await expect
+            .poll(async () => liveKeys(scratch.api, scratch.databaseId, id), { timeout: 60_000 })
+            .toContain("target/copy-me.txt");
+        await page.keyboard.press("Escape");
 
         const keys = await liveKeys(scratch.api, scratch.databaseId, id);
         expect(keys).toContain("copy-me.txt");
@@ -168,12 +164,10 @@ test.describe("File Manager actions", () => {
         await expect(dialog).toBeVisible();
         await dialog.getByText("dest", { exact: true }).click();
         await dialog.getByRole("button", { name: "Move 1 File" }).click();
-        await expect(page.getByText(/Successfully moved 1 file/i)).toBeVisible({ timeout: 60_000 });
-        await page
-            .getByRole("button", { name: "Cancel" })
-            .or(page.getByRole("button", { name: "Close" }))
-            .first()
-            .click();
+        await expect
+            .poll(async () => liveKeys(scratch.api, scratch.databaseId, id), { timeout: 60_000 })
+            .toContain("dest/move-me.txt");
+        await page.keyboard.press("Escape");
 
         const keys = await liveKeys(scratch.api, scratch.databaseId, id);
         expect(keys).toContain("dest/move-me.txt");
@@ -245,7 +239,7 @@ test.describe("File Manager actions", () => {
         const response = await asked;
         expect(response.status()).toBe(200);
         const body = await response.json();
-        const link = typeof body?.message === "string" ? body.message : body?.message?.url;
+        const link = body?.downloadUrl ?? body?.message?.downloadUrl;
         expect(String(link)).toMatch(/^https:\/\//);
         const served = await page.request.get(String(link));
         expect(served.status()).toBe(200);
@@ -259,7 +253,7 @@ test.describe("File Manager actions", () => {
         await scratch.uploadFile(id, { key: "versioned.txt", content: "version two" });
         await openFileManager(page, scratch.databaseId, id);
         await selectTreePath(page, "versioned.txt");
-        await page.getByRole("link", { name: "(versions)" }).click();
+        await page.getByText("(versions)").click();
         const dialog = page.getByRole("dialog", { name: "File Versions - versioned.txt" });
         await expect(dialog).toBeVisible();
         await expect
