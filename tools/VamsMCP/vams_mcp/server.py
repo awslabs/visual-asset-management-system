@@ -948,8 +948,7 @@ def list_databases(
 @tool_result
 def get_database(database_id: str, include_deleted: bool = False) -> results.Database:
     """Use to read one database: databaseId, description, assetCount, defaultBucketId, bucketName,
-    bucketStatus ("disconnected": its files answer 409), restrictMetadataOutsideSchemas (keys outside a
-    schema refused), restrictFileUploadsToExtensions, complianceSchemaName, complianceAutoEval."""
+    restrictMetadataOutsideSchemas (keys outside a schema refused), restrictFileUploadsToExtensions."""
     return CLIENT.api.get_database(database_id, include_deleted)
 
 
@@ -961,8 +960,7 @@ def list_buckets(
     show_disconnected: bool = False,
 ) -> Dict[str, Any]:
     """Use before create_database to pick a default_bucket_id; lists only readable buckets.
-    Disconnected buckets are HIDDEN by default; show_disconnected=True adds them (`status`
-    "disconnected"; never pick one).
+    Disconnected ones are hidden unless show_disconnected=True (`status` "disconnected").
     Rows: id, name, `bucketRegion`, `isAccelerated`, `source`, `status`, `assetLayout`, `autoCreateAssets`, `autoCreateDatabases`, cross-account `bucketAccountId`.
     BOUNDED: `truncated`: pass `NextToken` as `starting_token`."""
 
@@ -1007,8 +1005,7 @@ def list_assets(
 @tool_result
 def get_asset(database_id: str, asset_id: str, include_archived: bool = False) -> results.Asset:
     """Use to read one asset by database_id + asset_id: assetName, description, isDistributable (false:
-    no downloads), tags, status ("active" or "archived"), bucketId, bucketName, bucketStatus ("disconnected":
-    files answer 409), currentVersion. include_archived also finds
+    no downloads), tags, status ("active" or "archived"), currentVersion. include_archived also finds
     an archived asset. Next: list_asset_files, get_asset_metadata or list_asset_versions."""
     return CLIENT.api.get_asset(database_id, asset_id, show_archived=include_archived)
 
@@ -1534,8 +1531,7 @@ def search_nlp(
     asset's best file). size: 1..100; no offset paging, so narrow the filters instead.
     file_classes: image, video, audio, document, text, data, tiles3d, raster, mesh, usd, cad, pointcloud,
     splat, ifc, other. metadata_query, geo_search and tags need OpenSearch (else ignored with a
-    warning). include_segments=False matches whole-file vectors only. enrich=False skips the OpenSearch
-    enrichment: hits then lack the OpenSearch fields.
+    warning). include_segments=False matches whole-file vectors only. enrich=False: no OpenSearch fields.
 
     Every `total` that is not zero is a LOWER BOUND (`relation` "gte"; report `total_display`):
     approximate nearest-neighbour search can miss weak matches; so is zero when nlp.truncated.
@@ -1993,18 +1989,14 @@ def get_execution_details(execution_id: str, include_sub_executions: bool = Fals
     inputs, outputs, config and `availableLogs` (a `logId` for get_execution_logs).
 
     It can be PARTIAL: `truncatedCollections` names each cut collection. Check it before reporting a
-    count or an absence; read the rest with page_execution_detail_metadata(),
-    page_execution_detail_files() or get_execution_results().
+    count or an absence; read the rest with page_execution_detail_metadata/_files or get_execution_results.
 
-    `inputMetadata` (asset/file rows) and `inputDatabaseMetadata` (database rows) carry `metadata` and
-    `attributes`; `expanded` true marks context, not an input file. `metadataSourceDatabases` lists
-    every database read. `renderedConfig` is the PRE-system-tag copy (`renderedConfigTruncated`);
-    `renderedConfigLocation` (NOT only on truncation) holds the FULLY substituted body; its `bucketId`
-    names the run bucket's registration.
+    `inputMetadata` (asset/file rows), `inputDatabaseMetadata` (database rows) carry `metadata`, `attributes`; `expanded` true: context, not an input file. `metadataSourceDatabases`: databases read. `renderedConfig` is the PRE-system-tag copy (`renderedConfigTruncated`);
+    `renderedConfigLocation` (NOT only on truncation): the FULLY substituted body; `bucketId`: run bucket.
 
     A SKIPPED execution never ran (`skip` says why). include_sub_executions=True adds each step's
-    `subExecutions` (state machines, Batch and Deadline Cloud jobs: status, error, `stages`; `caught`
-    is a handled failure). Partial reads: `stagesTruncated`, `historyTruncated`,
+    `subExecutions` (state machines, Batch, Deadline Cloud jobs: status, error, `stages`; `caught`:
+    handled failure). Partial reads: `stagesTruncated`, `historyTruncated`,
     `subExecutionsTruncated`, `subExecutionWarnings`, "pipelines.subExecutions"."""
     params = {"includeSubExecutions": "true"} if include_sub_executions else None
     return CLIENT.unwrap_message(CLIENT.api.get_execution_details(execution_id, params=params))
@@ -2175,20 +2167,20 @@ def get_execution_logs(
     stage_name: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Use to read a run's logs after get_execution_details. Administrative route: a role without it
-    gets a 403, not empty output.
+    gets 403, not empty output.
 
-    mode="full" (default) reads live CloudWatch; "truncated" the stored copy (often empty).
+    mode="full" (default): live CloudWatch; "truncated": the stored copy (often empty).
     pipeline_execution_id scopes to one step; log_id (an `availableLogs` logId) reads ONE source and
     stage_name one stage, both in full mode with pipeline_execution_id only (an unknown log_id: 404).
 
-    Full mode returns at most `limit` events (default 100, cap 1000) and a `nextToken` when more
+    Full mode returns at most `limit` events (default 100, cap 1000) and a `nextToken` if more
     remain: pass it back with the SAME mode, pipeline_execution_id, limit and filter_pattern; it
-    continues only the `events` list. "The
-    logs show no error" from a page that returned a token is a wrong conclusion. `filter_pattern` is a
+    continues only the `events` list. "No
+    error in the logs" from a page that returned a token is wrong. `filter_pattern` is a
     literal substring; `start_time` / `end_time` are epoch MILLISECONDS.
 
     Without a step the first call also returns `sfnHistoryEvents`; with one, `logSources` gives each
-    source's `status` ("error": cause in `warnings`; "unscoped" and empty: unresolved, not silent)."""
+    source's `status` ("error": cause in `warnings`; "unscoped", empty: unresolved)."""
     params: Dict[str, Any] = {"mode": mode}
     if pipeline_execution_id:
         params["pipelineExecutionId"] = pipeline_execution_id

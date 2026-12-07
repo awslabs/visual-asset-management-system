@@ -45,7 +45,7 @@ def test_list_buckets_hides_disconnected_by_default(real_paginate_client):
     server.list_buckets()
     assert "showDisconnected" not in _params_sent(real_paginate_client)
     doc = " ".join((server.list_buckets.__doc__ or "").split())
-    assert "HIDDEN by default" in doc and "show_disconnected" in doc and "disconnected" in doc
+    assert "hidden unless show_disconnected" in doc and "show_disconnected" in doc and "disconnected" in doc
 
 
 def test_list_buckets_show_disconnected_sends_the_query_flag_and_keeps_status(real_paginate_client):
@@ -79,9 +79,9 @@ def test_asset_result_carries_every_field_of_the_backend_model():
     assert {"bucketId", "bucketName", "bucketStatus"} <= backend
 
 
-def test_get_database_and_get_asset_descriptions_name_the_bucket_fields():
-    db = " ".join((server.get_database.__doc__ or "").split())
-    asset = " ".join((server.get_asset.__doc__ or "").split())
-    assert "bucketStatus" in db and "complianceSchemaName" in db
-    for name in ("bucketId", "bucketName", "bucketStatus"):
-        assert name in asset
+async def test_get_database_and_get_asset_output_schemas_name_the_bucket_fields():
+    tools = {t.name: t for t in await server.mcp.list_tools()}
+    db = tools["get_database"].output_schema["properties"]
+    asset = tools["get_asset"].output_schema["properties"]
+    assert {"bucketStatus", "complianceSchemaName", "complianceAutoEval"} <= set(db)
+    assert {"bucketId", "bucketName", "bucketStatus"} <= set(asset)
