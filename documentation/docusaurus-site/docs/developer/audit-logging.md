@@ -72,7 +72,7 @@ A data-level check made outside an audit context (a worker thread) keeps the ear
 
 #### Permission Probe Records
 
-The web interface asks which routes the user may use through two probe endpoints, `POST /auth/routes` (web routes) and `GET /auth/routes/api/allowed` (API routes). Each route the user may not use is recorded as one denial, marked with a fixed `[probe: <endpoint>]` segment straight after the record prefix. The server sets the marker; no header, query string or body field can set or clear it. Only these two endpoints write it: decisions made inside other handlers, including the gateway authorizer and the API-level check, are unmarked.
+The web interface asks which routes the user may use through two probe endpoints, `POST /auth/routes` (web routes) and `GET /auth/routes/api/allowed` (API routes). Each route the user may not use is recorded as one denial, marked with a fixed `[probe: <endpoint>]` segment straight after the record prefix. A listing scoped with `databaseId` (and `assetId`) also records each object check it refuses, with the same marker. The server sets the marker; no header, query string or body field can set or clear it. Only these two endpoints write it: decisions made inside other handlers, including the gateway authorizer and the API-level check, are unmarked.
 
 ```text
 [AUTHORIZATION][authorized: False] [probe: GET /auth/routes/api/allowed] [user: jane.smith] [roles: ["viewer"]] [mfaEnabled: True] {"action": "DELETE", "obj": {"object__type": "api", "route__path": "/database/vams:any"}} --- [event: {"requestContext": {"authorizer": {"jwt": {"claims": {"sub": "jane.smith"}}}}}]
