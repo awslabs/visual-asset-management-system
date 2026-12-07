@@ -109,7 +109,7 @@ VAMS maintains a complete version history for every asset. Versions capture the 
     - **Comment** -- An optional description of what changed in this version.
     - **Archive status** -- Whether the version is archived.
 
-![Asset versions tab showing version history](/img/view_asset_versions_tab_20260323_v2.5.png)
+![Asset versions tab showing version history](/img/view_asset_versions_tab_20261207_v2.7.png)
 
 ### Selecting a Version
 
@@ -196,7 +196,7 @@ The left panel displays a hierarchical directory tree:
 -   Select any file or folder to view its details in the right panel.
 -   The root node shows the asset name and represents the top-level directory.
 
-![File Manager tab showing directory tree and file operations](/img/file_manager_operations_20260323_v2.5.png)
+![File Manager tab showing the tab strip, directory tree and File Operations menu](/img/file_manager_operations_20261207_v2.7.png)
 
 ### File Details Panel
 
@@ -249,7 +249,7 @@ To add files to an existing asset:
 You can also navigate to the dedicated upload page for the asset from the asset detail page to use the full upload wizard with metadata and relationship options.
 :::
 
-![Move files modal for relocating files within the asset](/img/move_files_modal_20260323_v2.5.png)
+![Move files modal for relocating files within the asset](/img/move_files_modal_20261207_v2.7.png)
 
 ### Moving and Renaming Files
 
@@ -391,7 +391,7 @@ When the deployment enables Download as Zip, the **Export** menu in the file det
 
 The **Relationships** tab allows you to view and manage links between assets. Relationships help model real-world hierarchies and associations between visual assets.
 
-![Asset relationships tab showing parent, child, and related links](/img/view_asset_relationships_tab_20260323_v2.5.png)
+![Asset relationships tab showing parent, child, and related links](/img/view_asset_relationships_tab_20261207_v2.7.png)
 
 ### Relationship Types
 
@@ -410,7 +410,7 @@ The **Relationships** tab allows you to view and manage links between assets. Re
 
 ### Adding Relationships
 
-![Creating a child asset link with cross-database search](/img/create_child_assetlink_20260323_v2.5.png)
+![Creating a child asset link with cross-database search](/img/create_child_assetlink_20261207_v2.7.png)
 
 1. In the Relationships tab, select the **Add** action for the desired relationship type.
 2. Use the asset selector to search for and select the target asset. You can search across databases.
@@ -485,7 +485,7 @@ The deletion also removes every user's zip downloads of the asset and stops one 
 
 The **Comments** tab provides a collaborative discussion space for each asset. Team members can leave notes, observations, or review feedback directly on the asset without needing external communication tools.
 
-![Asset comments tab with rich text editor](/img/view_asset_comments_tab_20260323_v2.5.png)
+![Asset comments tab with rich text editor](/img/view_asset_comments_tab_20261207_v2.7.png)
 
 ### Adding a Comment
 

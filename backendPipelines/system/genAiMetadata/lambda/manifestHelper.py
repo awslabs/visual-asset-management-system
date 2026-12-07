@@ -436,6 +436,7 @@ def resolve_inputs(data, manifest=None):
 
     resolved["manifestUsed"] = True
     resolved["inputFiles"] = manifest.get("inputFiles") or []
+    register_bucket_owners(resolved["inputFiles"])
 
     # The input path and the asset/database identity both come from the manifest's first
     # resolved input file, and only when that entry yields a usable s3://bucket/key. Keeping
@@ -529,6 +530,56 @@ _s3_client_config = Config(retries={'max_attempts': 5, 'mode': 'adaptive'},
                            s3={'us_east_1_regional_endpoint': 'regional'})
 _s3_clients_by_region = {}
 
+# The account that owns each asset bucket the manifest names (``bucketAccountId`` on an input file,
+# set for a registration with a known owner). A request this module's clients send for such a bucket
+# carries ``ExpectedBucketOwner`` (``ExpectedSourceBucketOwner`` for a copy source), so S3 refuses it
+# if the bucket name was ever re-registered by another account. A bucket with no owner in the manifest
+# (the default bucket, a same-account bucket, a manifest written before the field existed) is called
+# exactly as before. Presigned URLs never carry it.
+_bucket_owners = {}
+
+
+def input_file_owner(entry):
+    """The 12-digit account that owns one manifest input file's bucket, or ``""`` when unknown."""
+    value = (entry or {}).get("bucketAccountId")
+    value = value.strip() if isinstance(value, str) else ""
+    return value if len(value) == 12 and value.isdigit() else ""
+
+
+def register_bucket_owners(input_files):
+    """Record the owner of each input file's bucket from the manifest's ``inputFiles``. An entry
+    without a usable account leaves the bucket's earlier value alone."""
+    for entry in input_files or []:
+        bucket = (entry or {}).get("bucket")
+        owner = input_file_owner(entry)
+        if bucket and owner:
+            _bucket_owners[bucket] = owner
+
+
+def _copy_source_bucket(copy_source):
+    if isinstance(copy_source, dict):
+        return copy_source.get("Bucket")
+    if isinstance(copy_source, str):
+        return copy_source.lstrip("/").partition("/")[0]
+    return None
+
+
+def _add_expected_bucket_owner(params, model, context=None, **_kwargs):
+    """botocore ``before-parameter-build.s3`` hook: add ExpectedBucketOwner and
+    ExpectedSourceBucketOwner for registered buckets on operations that accept them, unless the caller
+    set one or the request is being presigned."""
+    if (context or {}).get("is_presign_request"):
+        return
+    members = getattr(getattr(model, "input_shape", None), "members", None) or {}
+    if "ExpectedBucketOwner" in members and "ExpectedBucketOwner" not in params:
+        owner = _bucket_owners.get(params.get("Bucket"))
+        if owner:
+            params["ExpectedBucketOwner"] = owner
+    if "ExpectedSourceBucketOwner" in members and "ExpectedSourceBucketOwner" not in params:
+        owner = _bucket_owners.get(_copy_source_bucket(params.get("CopySource")))
+        if owner:
+            params["ExpectedSourceBucketOwner"] = owner
+
 
 def s3_client_for_region(region=""):
     """An S3 client for ``region`` (the deployment Region when empty), built once per Region with the
@@ -540,6 +591,7 @@ def s3_client_for_region(region=""):
     client = _s3_clients_by_region.get(region)
     if client is None:
         client = boto3.client("s3", region_name=region or None, config=_s3_client_config)
+        client.meta.events.register("before-parameter-build.s3", _add_expected_bucket_owner)
         _s3_clients_by_region[region] = client
     return client
 

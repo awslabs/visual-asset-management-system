@@ -31,7 +31,8 @@ auto-evaluation says, so when evaluation is enabled later the row already record
 The stamp carries the change's own instant (the stream record's `ApproximateCreationDateTime`,
 `indexed_change_time`) and is conditional, so a late event never moves it backwards. A record that
 only stamps evaluates nothing itself: the stamp's asset-table MODIFY is the one input the coverage
-decision reads. A row a workflow execution's metadata write-back wrote (or deleted) carries the
+decision reads. The stream relay flags that MODIFY (`vamsProvenanceOnly`) so the search and Garnet
+asset indexers skip it; this trigger still receives and acts on it. A row a workflow execution's metadata write-back wrote (or deleted) carries the
 execution's id (`METADATA_ROW_WORKFLOW_EXECUTION_ATTRIBUTE`, `METADATA_ROW_DELETED_BY_WORKFLOW_ATTRIBUTE`)
 and is stamped `workflowExecution`, which starts no evaluation. In an unbound database a stamp costs
 one conditional UpdateItem (a link's metadata one GetItem more, for the link's two ends).

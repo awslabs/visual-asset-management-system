@@ -134,7 +134,7 @@ The authorization engine evaluates all constraints for a user. If any constraint
 
 ![Access control constraints page showing constraint definitions](/img/access_constraints_page_20261109_v2.7.png)
 
-![Constraint editor showing object type, criteria, and group permissions](/img/access_constraints_20260323_v2.5.png)
+![Constraint editor with the Object Type list, including Bucket and Audit Log](/img/access_constraints_20261207_v2.7.png)
 
 :::warning[Limit who can manage constraints]
 The ability to create and edit constraints lets a role define the authorization policy itself, so it can grant access to any resource. Only assign constraint management (the Access Control Constraints page and its `api` route `/auth/constraints`) to fully trusted administrators. By default, only the **Admin** role can manage constraints. Avoid adding this access to roles meant for general users. See [Permissions Model](../concepts/permissions-model.md#constraints) for details.

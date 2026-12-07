@@ -161,8 +161,11 @@ describe("compliance trigger without OpenSearch", () => {
         ]) {
             expect(viewType(prefix)).toBe("NEW_AND_OLD_IMAGES");
         }
+        // The asset table streams both images too, so the stream relay can tell a provenance-only
+        // MODIFY from an edit and flag it (the asset indexers skip a flagged record).
+        expect(viewType("AssetStorageTable")).toBe("NEW_AND_OLD_IMAGES");
         // The control: a table the change does not touch keeps its new-image stream.
-        expect(viewType("AssetStorageTable")).toBe("NEW_IMAGE");
+        expect(viewType("DatabaseStorageTable")).toBe("NEW_IMAGE");
     });
 
     test("the stream relays that feed both topics are built", () => {
