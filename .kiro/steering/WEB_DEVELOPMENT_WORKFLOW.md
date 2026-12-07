@@ -1086,14 +1086,15 @@ deployment took by matching the served main-bundle hash to the local one
     `E2E_SECOND_USERNAME` / `E2E_SECOND_PASSWORD` (signed in with `signInAs`, never hardcoded) and skips
     without them. A spec lists its other opt-in variables in its header comment.
 -   The third: a tracked spec may create what it tests in a database of its own and remove it again, through the `scratch`
-    fixture of `e2e/support/scratchData.ts` (unique `e2e-<token>` database, `createAsset`, `uploadFile`,
+    fixture of `e2e/support/scratchData.ts` (unique `e2e-scr-<token>` database with a fixed scratch description, `createAsset`, `uploadFile`,
     `onCleanup`; the test skips with the reason when the signed-in admin may not create databases). It never writes to a
     `GLOBAL` scope or a record it did not create, and it expects a control exactly when the API's allowed-route
     list holds the route behind it. Specs of this kind: `metadataschema`, `asset.comments`, `asset.subscription`,
     `asset.upload`, `asset.filemanager`, `asset.bucket-disconnected`, `orchestration.workflow-triggers`.
     The data is created as the admin (`E2E_USERNAME`); role-gating cases sign in a second user from
     `E2E_READONLY_USERNAME` / `E2E_READONLY_PASSWORD` and skip without it. A scratch leftover fails the test;
-    `scratch.sweep.spec.ts` (`E2E_SWEEP_SCRATCH=1`) removes what a killed run left.
+    `scratch.sweep.spec.ts` (`E2E_SWEEP_SCRATCH=1`) removes what a killed run left, selecting only the
+    `e2e-scr-` name and scratch description together, never another database.
 
 ### **Rule E3: Use the shared harness, don't re-derive selectors**
 

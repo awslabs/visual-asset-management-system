@@ -68,32 +68,58 @@ async function typeIntoEditor(page: Page, editor: Locator, text: string): Promis
 }
 
 /**
- * Submits the comment box and waits for the POST. The tab stores the editor's text on blur, which a
- * slow render can apply after the click; the click then finds an empty box and sends nothing. So the
- * blur and the click are repeated, only while no POST has been sent, until one is.
+ * Submits the comment box and returns the POST's status.
+ *
+ * The tab sends only what its own state holds, and it stores the editor's text when the editor fires
+ * its blur. The editor can be re-created by a render of the tab after the text was typed, and the new
+ * instance has not seen a blur yet, so a Submit then finds an empty state: the tab sends nothing and
+ * logs "empty textbox, not adding comment". Each attempt therefore types the text into the editor that
+ * is on the page now, moves focus to Submit (a real focus change, which fires the editor's blur), and
+ * then clicks it, and it waits for the page's own answer: the POST, or that log line. Only an attempt
+ * that ended in the log line is repeated, so no comment is sent twice.
  */
-async function submitComment(page: Page, editor: Locator): Promise<number> {
+async function submitComment(page: Page, text: string): Promise<number> {
     let sent = 0;
+    let refused = 0;
     const onRequest = (r: any) => {
         if (r.method() === "POST" && /\/comments\//.test(r.url())) sent += 1;
     };
+    const onConsole = (m: any) => {
+        if (/empty textbox, not adding comment/.test(m.text())) refused += 1;
+    };
     page.on("request", onRequest);
+    page.on("console", onConsole);
     try {
         const posted = page.waitForResponse(
             (r) => r.request().method() === "POST" && /\/comments\//.test(r.url()),
-            { timeout: 45_000 }
+            { timeout: 60_000 }
         );
-        await expect(async () => {
-            if (sent === 0) {
-                await editor.evaluate((el) => (el as HTMLElement).blur());
-                await page.getByTestId("submitButton").click();
+        const submit = page.getByTestId("submitButton");
+        for (let attempt = 0; sent === 0; attempt++) {
+            expect(attempt, "attempts before the tab sent the comment").toBeLessThan(5);
+            const editor = page.locator(".jodit-wysiwyg:visible").first();
+            if (attempt > 0 || (await editor.innerText()).trim() !== text) {
+                await typeIntoEditor(page, editor, text);
             }
-            await expect.poll(() => sent, { timeout: 4_000 }).toBeGreaterThan(0);
-        }).toPass({ timeout: 40_000 });
+            await submit.focus();
+            await expect(editor).not.toBeFocused();
+            const before = refused;
+            await submit.click();
+            await expect.poll(() => sent > 0 || refused > before, { timeout: 15_000 }).toBe(true);
+        }
+        if (refused > 0) {
+            // Evidence of the race this helper absorbs: the tab refused a submit before sending.
+            test.info().annotations.push({
+                type: "comment-submit-refused",
+                description: String(refused),
+            });
+            console.log(`COMMENT_SUBMIT_REFUSED ${refused}`);
+        }
         expect(sent, "one POST per submit").toBe(1);
         return (await posted).status();
     } finally {
         page.off("request", onRequest);
+        page.off("console", onConsole);
     }
 }
 
@@ -114,7 +140,7 @@ test.describe("Asset comments", () => {
         // Add.
         const editor = page.locator(".jodit-wysiwyg:visible").first();
         await typeIntoEditor(page, editor, first);
-        expect(await submitComment(page, editor), "POST comment").toBeLessThan(300);
+        expect(await submitComment(page, first), "POST comment").toBeLessThan(300);
         await expect(page.locator(".populateCommentsDiv").getByText(first)).toBeVisible({
             timeout: 30_000,
         });

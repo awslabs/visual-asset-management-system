@@ -5,7 +5,7 @@
 
 /**
  * Scratch data for specs that must create what they test. Each test that asks for the `scratch` fixture
- * gets its own database with a unique name (`e2e-<token>`, the token starts with the creation time),
+ * gets its own database with a unique name (`e2e-scr-<token>`, the token starts with the creation time),
  * creates assets, files, schemas and workflows inside it through the API, and the fixture removes all
  * of it afterwards, so no test depends on, or leaves behind, anything in the environment.
  *
@@ -19,7 +19,8 @@
  * Every call carries the user's own token, so the API makes every allow-or-deny decision. Cleanup
  * reads the database back after deleting it, and anything still there fails the test (a step that
  * fails is recorded and the next still runs). A run that is killed cannot clean up: its databases are
- * found by their `e2e-` name and removed by `scratch.sweep.spec.ts` (`E2E_SWEEP_SCRATCH=1`).
+ * found by their `e2e-scr-` name and scratch description together and removed by `scratch.sweep.spec.ts`
+ * (`E2E_SWEEP_SCRATCH=1`); no other database is ever selected.
  *
  * No hostname, account id or credential is read or written here.
  */
@@ -191,20 +192,56 @@ export async function removeScratchDatabase(api: Api, databaseId: string): Promi
     return left;
 }
 
+/** The name prefix and description only the `scratch` fixture writes; the sweep needs both. */
+export const SCRATCH_DB_PREFIX = "e2e-scr-";
+export const SCRATCH_DB_DESCRIPTION = "Playwright scratch database, removed after the test";
+/** Scratch database names hold their creation time; none can predate this (2025-01-01T00:00:00Z). */
+const SCRATCH_EPOCH_MS = Date.UTC(2025, 0, 1);
+
+/** A new scratch database id: the prefix, the creation time in base 36 (8 chars), 4 random chars. */
+export function scratchDatabaseId(now = Date.now()): string {
+    const random = Math.random().toString(36).slice(2, 6).padEnd(4, "0");
+    return `${SCRATCH_DB_PREFIX}${now.toString(36)}${random}`;
+}
+
 /**
- * Removes scratch databases an interrupted run left behind: names `e2e-<token>` whose time token is
- * older than `olderThanMs`. Opt-in through `scratch.sweep.spec.ts` (`E2E_SWEEP_SCRATCH=1`).
+ * Whether the sweep may remove `db`: only a database the `scratch` fixture made (its exact name shape
+ * AND its exact description), whose name says it was created more than `olderThanMs` before `now` and
+ * not before 2025 or in the future. Any other database, however its name starts, is never selected.
  */
-export async function sweepScratchDatabases(api: Api, olderThanMs: number): Promise<string[]> {
+export function isSweepableScratchDatabase(
+    db: { databaseId?: unknown; description?: unknown },
+    now: number,
+    olderThanMs: number
+): boolean {
+    const m = /^e2e-scr-([0-9a-z]{8})[0-9a-z]{4}$/.exec(String(db?.databaseId ?? ""));
+    if (!m || db?.description !== SCRATCH_DB_DESCRIPTION) return false;
+    const created = parseInt(m[1], 36);
+    return (
+        Number.isFinite(created) &&
+        created >= SCRATCH_EPOCH_MS &&
+        created <= now &&
+        now - created > olderThanMs
+    );
+}
+
+/**
+ * Removes scratch databases an interrupted run left behind (see `isSweepableScratchDatabase`) and
+ * returns what could not be removed. With `dryRun` it removes nothing and returns the ids it would
+ * remove. Opt-in through `scratch.sweep.spec.ts` (`E2E_SWEEP_SCRATCH=1`).
+ */
+export async function sweepScratchDatabases(
+    api: Api,
+    olderThanMs: number,
+    options: { dryRun?: boolean } = {}
+): Promise<string[]> {
+    const now = Date.now();
+    const selected = itemsOf((await api.get("/database")).body).filter((db) =>
+        isSweepableScratchDatabase(db, now, olderThanMs)
+    );
+    if (options.dryRun) return selected.map((db) => String(db.databaseId));
     const left: string[] = [];
-    for (const db of itemsOf((await api.get("/database")).body)) {
-        const m = /^e2e-([0-9a-z]{8})[0-9a-z]{0,4}$/.exec(String(db?.databaseId ?? ""));
-        if (!m) continue;
-        const created = parseInt(m[1], 36);
-        if (Number.isFinite(created) && Date.now() - created > olderThanMs) {
-            left.push(...(await removeScratchDatabase(api, db.databaseId)));
-        }
-    }
+    for (const db of selected) left.push(...(await removeScratchDatabase(api, db.databaseId)));
     return left;
 }
 
@@ -270,10 +307,10 @@ export const test = base.extend<{ scratch: Scratch; limited: LimitedRole | null 
         );
         test.skip(!bucket, "No connected bucket to create a scratch database on");
 
-        const databaseId = `e2e-${uniqueSuffix()}`;
+        const databaseId = scratchDatabaseId();
         const created = await api!.post("/database", {
             databaseId,
-            description: "Playwright scratch database, removed after the test",
+            description: SCRATCH_DB_DESCRIPTION,
             defaultBucketId: bucket.bucketId,
         });
         test.skip(
