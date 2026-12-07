@@ -25,7 +25,7 @@ VAMS frontend is a **React 18.3 + TypeScript ^5.0.0** single-page application bu
 -   React Context API + useReducer for shared state
 -   Custom apiClient (fetch-based) for API calls, AWS Amplify v6 for authentication
 -   HashRouter (`#/` URLs) for all routing
--   Plugin-based 3D viewer architecture (23 viewer plugin directories, 25 registered viewers)
+-   Plugin-based 3D viewer architecture (24 viewer plugin directories, 26 registered viewers)
 -   `lazyWithRetry` (React.lazy plus chunk-download retry) + Suspense for route-level code splitting
 -   Every `React.lazy` uses `lazyWithRetry` and an inline error boundary with a retry, so a failed chunk or editor download does not replace the page (#1115)
 -   `layout/HashLocationSync.tsx` (inside the `HashRouter`) re-reads the address bar hash after mount, so a route set during start-up renders (#1640)
@@ -280,17 +280,21 @@ web/
         AudioViewerPlugin/
         BabylonJSGaussianSplatViewerPlugin/
         CesiumViewerPlugin/
+        CogMapViewerPlugin/
         ColumnarViewerPlugin/
         HTMLViewerPlugin/
         ImageViewerPlugin/
+        MirisStreamViewerPlugin/     # Miris Spatial Streaming add-on viewer (USD)
         NeedleUSDViewerPlugin/
         Online3dViewerPlugin/
         PDFViewerPlugin/
         PhysnaViewerPlugin/
         PlayCanvasGaussianSplatViewerPlugin/
         PotreeViewerPlugin/
+        RasterImageViewerPlugin/
         RoboticsDataViewerPlugin/    # MCAP / ROS bag / PX4 ULog viewer (framed Lichtblick app)
         SuperSplatViewerPlugin/
+        TextDiffViewerPlugin/
         TextViewerPlugin/
         ThatOpenWebIfcViewerPlugin/  # IFC/BIM viewer (That Open Engine, web-ifc)
         ThreeJSViewerPlugin/
