@@ -627,6 +627,11 @@ conclude that something does not exist. `find_and_summarize` issues one extra
 paginated request per hit, so its `size` is clamped to 25; use
 `search_assets(from_offset=...)` to page a larger result set.
 
+`list_buckets` hides disconnected buckets (registrations that left the configuration) unless
+`show_disconnected` is `true`; a listed row's `status` then reads `disconnected`. `get_database` and
+`get_asset` return `bucketStatus` (`disconnected`: files and workflows answer 409), and `get_asset`
+also `bucketId` and `bucketName`.
+
 `search_nlp` is the natural-language search: the query is embedded with the
 deployment's Amazon Bedrock model and ranked against the vector index, with or
 without OpenSearch (it needs the `VECTORSEARCH` feature switch instead). The tool
@@ -639,7 +644,8 @@ whose CLI profile recorded no feature list, and a remote server whose read of th
 deployment's feature list fails, send the request and let the API answer. It takes
 `database_ids`, `entity_type`, `size` (1–100), `include_archived`, `file_classes`
 (validated against the indexed class ids, which the docstring lists),
-`file_extensions`, `metadata_query`, `geo_search`, `tags` and `include_segments`,
+`file_extensions`, `metadata_query`, `geo_search`, `tags`, `include_segments` and
+`enrich` (`false` skips the OpenSearch enrichment, so hits lack the OpenSearch fields),
 and returns `relation`, `nlp` and `warnings` beside the hits — a `gte` relation
 means the total is a lower bound, and every total that is not zero is one,
 because the vector index uses approximate nearest-neighbour search, as is a zero
