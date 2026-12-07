@@ -23,33 +23,67 @@ export interface ApiCaller {
     get: (path: string) => Promise<ApiResult>;
     post: (path: string, data?: any) => Promise<ApiResult>;
     put: (path: string, data?: any) => Promise<ApiResult>;
-    del: (path: string) => Promise<ApiResult>;
+    del: (path: string, data?: any) => Promise<ApiResult>;
     /** A raw PUT to a presigned URL (no Authorization header). */
-    putRaw: (url: string, data: Buffer) => Promise<number>;
+    putRaw: (url: string, data: Buffer) => Promise<{ status: number; etag: string }>;
 }
 
 /** Authenticated API calls for the page's signed-in user (Bearer ID token, as the app sends). */
 export async function apiCaller(page: Page): Promise<ApiCaller | null> {
-    const ctx = await apiContext(page);
-    if (!ctx) return null;
-    const headers = { Authorization: `Bearer ${ctx.token}` };
+    if (!(await apiContext(page))) return null;
+    // The token and base are read again on every call: the app refreshes the ID token in place and
+    // a long case outlives the first one.
+    const current = async () => {
+        const ctx = await apiContext(page);
+        if (!ctx) throw new Error("API context lost");
+        return { base: ctx.base, headers: { Authorization: `Bearer ${ctx.token}` } };
+    };
     const wrap = async (r: any): Promise<ApiResult> => ({
         status: r.status(),
         body: await r.json().catch(() => null),
     });
     return {
-        get: async (path) => wrap(await page.request.get(`${ctx.base}${path}`, { headers })),
-        post: async (path, data) =>
-            wrap(await page.request.post(`${ctx.base}${path}`, { headers, data: data ?? {} })),
-        put: async (path, data) =>
-            wrap(await page.request.put(`${ctx.base}${path}`, { headers, data: data ?? {} })),
-        del: async (path) => wrap(await page.request.delete(`${ctx.base}${path}`, { headers })),
-        putRaw: async (url, data) => (await page.request.put(url, { data })).status(),
+        get: async (path) => {
+            const c = await current();
+            return wrap(await page.request.get(`${c.base}${path}`, { headers: c.headers }));
+        },
+        post: async (path, data) => {
+            const c = await current();
+            return wrap(
+                await page.request.post(`${c.base}${path}`, {
+                    headers: c.headers,
+                    data: data ?? {},
+                })
+            );
+        },
+        put: async (path, data) => {
+            const c = await current();
+            return wrap(
+                await page.request.put(`${c.base}${path}`, {
+                    headers: c.headers,
+                    data: data ?? {},
+                })
+            );
+        },
+        del: async (path, data) => {
+            const c = await current();
+            return wrap(
+                await page.request.delete(`${c.base}${path}`, {
+                    headers: c.headers,
+                    ...(data === undefined ? {} : { data }),
+                })
+            );
+        },
+        putRaw: async (url, data) => {
+            const res = await page.request.put(url, { data });
+            return { status: res.status(), etag: res.headers()["etag"] ?? "" };
+        },
     };
 }
 
 /** The `message` envelope some routes wrap their answer in. */
-export const unwrap = (body: any): any => body?.message ?? body;
+export const unwrap = (body: any): any =>
+    body?.message && typeof body.message === "object" ? body.message : body;
 
 /** The list a paged answer holds (`Items`, `items` or the bare array). */
 export const itemsOf = (body: any): any[] => {
@@ -116,7 +150,7 @@ export function quarantineByNameBody(): Record<string, any> {
 }
 
 /**
- * Creates a scratch database on the first bucket the caller can see and one zero-byte-file asset
+ * Creates a scratch database on the first bucket the caller can see and one one-byte-file asset
  * in it, through the API. Returns null with the reason when the role cannot (no bucket, no create
  * permission), so the spec can skip rather than fail.
  */
@@ -138,86 +172,116 @@ export async function createScratch(
 
     const assetId = names.asset;
     const assetName = `e2e compliance ${names.asset.slice(-8)}`;
-    const relativeKey = `${assetId}/e2e.txt`;
-    const init = await api.post("/ingest-asset", {
+    const made: Scratch = {
         databaseId: names.database,
         assetId,
         assetName,
-        description: "Compliance e2e scratch asset",
-        isDistributable: true,
-        files: [{ relativeKey, file_size: 0, num_parts: 0 }],
-    });
-    if (init.status !== 200) {
-        await api.del(`/database/${names.database}`);
-        if (init.status === 403) return { skip: "The role may not create assets" };
-        throw new Error(`ingest initialize: ${init.status} ${JSON.stringify(init.body)}`);
-    }
-    const initBody = unwrap(init.body);
-    const done = await api.post("/ingest-asset", {
-        databaseId: names.database,
-        assetId,
-        assetName,
-        description: "Compliance e2e scratch asset",
-        isDistributable: true,
-        uploadId: initBody.uploadId,
-        files: (initBody.files ?? []).map((f: any) => ({
-            key: f.relativeKey,
-            uploadIdS3: f.uploadIdS3,
-            parts: [],
-        })),
-    });
-    expect(done.status, JSON.stringify(done.body)).toBe(200);
-
-    // The completion can run in the background; wait for the asset record.
-    await expect
-        .poll(async () => (await api.get(`/database/${names.database}/assets/${assetId}`)).status, {
-            timeout: 120_000,
-            intervals: [1000, 2000, 5000],
-        })
-        .toBe(200);
-    return {
-        scratch: {
+        schemaName: names.schema,
+    };
+    try {
+        const relativeKey = `${assetId}/e2e.txt`;
+        const init = await api.post("/ingest-asset", {
             databaseId: names.database,
             assetId,
             assetName,
-            schemaName: names.schema,
-        },
-    };
+            description: "Compliance e2e scratch asset",
+            isDistributable: true,
+            files: [{ relativeKey, file_size: 1, num_parts: 1 }],
+        });
+        if (init.status === 403) {
+            await removeScratch(api, made);
+            return { skip: "The role may not create assets" };
+        }
+        expect(init.status, JSON.stringify(init.body)).toBe(200);
+        const initBody = unwrap(init.body);
+        // One byte, one part: the ingest completion refuses a file with no part.
+        const completed: any[] = [];
+        for (const f of initBody.files ?? []) {
+            const part = (f.partUploadUrls ?? [])[0];
+            expect(part?.UploadUrl, "a presigned part URL").toBeTruthy();
+            const put = await api.putRaw(part.UploadUrl, Buffer.from("e"));
+            expect(put.status).toBe(200);
+            completed.push({
+                relativeKey: f.relativeKey,
+                uploadIdS3: f.uploadIdS3,
+                parts: [{ PartNumber: part.PartNumber, ETag: put.etag }],
+            });
+        }
+        const done = await api.post("/ingest-asset", {
+            databaseId: names.database,
+            assetId,
+            assetName,
+            description: "Compliance e2e scratch asset",
+            isDistributable: true,
+            uploadId: initBody.uploadId,
+            files: completed,
+        });
+        expect(done.status, JSON.stringify(done.body)).toBe(200);
+
+        // The completion can run in the background; wait for the asset record.
+        await expect
+            .poll(
+                async () => (await api.get(`/database/${names.database}/assets/${assetId}`)).status,
+                {
+                    timeout: 120_000,
+                    intervals: [1000, 2000, 5000],
+                }
+            )
+            .toBe(200);
+    } catch (error) {
+        // Nothing is left behind when the scratch data could not be completed.
+        await removeScratch(api, made);
+        throw error;
+    }
+    return { scratch: made };
 }
 
 /** Removes what `createScratch` and the lifecycle case made, tolerating what is already gone. */
 export async function removeScratch(api: ApiCaller, scratch: Scratch): Promise<string[]> {
     const problems: string[] = [];
-    const attempt = async (what: string, call: () => Promise<ApiResult>, ok: number[]) => {
-        const res = await call();
-        if (!ok.includes(res.status)) {
-            problems.push(`${what}: ${res.status} ${JSON.stringify(res.body).slice(0, 200)}`);
+    // Each delete is retried while the API answers 409 or 400 (a binding change is still applied in
+    // the background), then the record is read back: what is left is reported, never hidden.
+    const until = async (what: string, call: () => Promise<ApiResult>, done: number[]) => {
+        let last: ApiResult = { status: 0, body: null };
+        for (let i = 0; i < 20; i++) {
+            last = await call();
+            if (done.includes(last.status)) return;
+            if (![400, 409, 429].includes(last.status)) break;
+            await new Promise((r) => setTimeout(r, 3000));
         }
+        problems.push(`${what}: ${last.status} ${JSON.stringify(last.body).slice(0, 200)}`);
     };
-    await attempt(
-        "unbind",
-        () => api.del(`/compliance/bind/${scratch.databaseId}`),
-        [200, 204, 400, 404]
-    );
-    await attempt(
+    // Unbinding a database that has no binding answers 404 or 400; both mean nothing is bound.
+    const unbind = await api.del(`/compliance/bind/${scratch.databaseId}`);
+    if (![200, 202, 204, 400, 404].includes(unbind.status)) {
+        problems.push(`unbind: ${unbind.status} ${JSON.stringify(unbind.body).slice(0, 200)}`);
+    }
+    await until(
         "delete asset",
         () =>
-            api.post(`/database/${scratch.databaseId}/assets/${scratch.assetId}/deleteAsset`, {
+            api.del(`/database/${scratch.databaseId}/assets/${scratch.assetId}/deleteAsset`, {
                 confirmPermanentDelete: true,
                 reason: "compliance e2e cleanup",
             }),
-        [200, 400, 404]
+        [200, 404]
     );
-    await attempt(
+    await until(
         "delete database",
         () => api.del(`/database/${scratch.databaseId}`),
-        [200, 204, 400, 404]
+        [200, 204, 404]
     );
-    await attempt(
+    await until(
         "delete schema",
         () => api.del(`/compliance/schemas/${scratch.schemaName}`),
-        [200, 204, 400, 404]
+        [200, 204, 404]
     );
+    for (const [what, path] of [
+        ["database", `/database/${scratch.databaseId}`],
+        ["schema", `/compliance/schemas/${scratch.schemaName}`],
+    ]) {
+        const left = await api.get(path);
+        if (left.status === 200) problems.push(`${what} still readable after cleanup`);
+    }
     return problems;
 }
 

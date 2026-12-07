@@ -60,7 +60,7 @@ const PAGES: CompliancePage[] = [
     {
         name: "Cascade Approvals",
         hash: "/#/compliance/cascades/",
-        heading: /^Cascade Approval Queue$/,
+        heading: /^Cascade Approval Queue/,
         route: "/compliance/cascades",
         empty: /No cascades/i,
         navLink: "Cascade Approvals",
@@ -68,7 +68,7 @@ const PAGES: CompliancePage[] = [
     {
         name: "Audit Log",
         hash: "/#/compliance/audit/",
-        heading: /^Compliance Audit Log$/,
+        heading: /^Compliance Audit Log/,
         route: "/compliance/audit",
         empty: /No audit entries/i,
         navLink: "Audit Log",

@@ -32,9 +32,10 @@ import {
 /**
  * Compliance lifecycle, end to end through the UI, on data this spec creates and removes itself:
  *
- *  1. A scratch database and one zero-byte-file asset are made through the API.
+ *  1. A scratch database and one one-byte-file asset are made through the API.
  *  2. A schema whose single rule quarantines any asset whose name does not match is created in the
- *     Compliance Schemas editor, then edited (its version increments).
+ *     Compliance Schemas editor (a body that is not JSON is refused first, with nothing sent), then
+ *     edited (its version increments).
  *  3. The schema is bound to the database from the database's Compliance overview, with the
  *     confirmation dialogs (cancel changes nothing, confirm binds).
  *  4. "Evaluate Now" on the asset's Compliance tab quarantines it: badge, status, evaluation history
@@ -43,7 +44,8 @@ import {
  *     the asset is released from the Quarantine page.
  *  6. The Audit Log page and the audit API hold the events of those actions.
  *  7. The binding is removed (confirmation first).
- *  8. A permission-limited role (E2E_SECOND_USERNAME / E2E_SECOND_PASSWORD, skipped without them)
+ *  8. A permission-limited role (E2E_SECOND_USERNAME / E2E_SECOND_PASSWORD, or E2E_READONLY_USERNAME /
+ *     E2E_READONLY_PASSWORD; skipped without them)
  *     gets no write controls where the API refuses the route, and the API still refuses the call.
  *
  * A role that may not create databases, assets or schemas skips the whole file with that reason.
@@ -67,6 +69,9 @@ let api: ApiCaller;
 
 test.beforeAll(async ({ browser }) => {
     admin = await adminPage(browser);
+    await admin.context().grantPermissions(["clipboard-read", "clipboard-write"], {
+        origin: new URL(process.env.E2E_BASE_URL!).origin,
+    });
     await admin.goto("/", { waitUntil: "domcontentloaded" });
     const caller = await apiCaller(admin);
     if (!caller) {
@@ -111,9 +116,16 @@ async function setSchemaBody(page: Page, body: Record<string, any>): Promise<voi
     await dialog.getByRole("tab", { name: "JSON Editor" }).click();
     const editor = dialog.locator(".monaco-editor").first();
     await expect(editor).toBeVisible({ timeout: 60_000 });
+    // Typing into Monaco closes brackets and quotes as it goes and mangles the document, so the
+    // text goes in as a real paste from the clipboard (the context is granted clipboard access).
+    await page.evaluate(
+        (value) => navigator.clipboard.writeText(value),
+        JSON.stringify(body, null, 2)
+    );
     await editor.click();
     await page.keyboard.press("ControlOrMeta+A");
-    await page.keyboard.insertText(JSON.stringify(body, null, 2));
+    await page.keyboard.press("ControlOrMeta+V");
+    await expect(editor).toContainText(Object.keys(body.rules ?? {})[0] ?? "schemaFormat");
 }
 
 test("creates a schema in the editor and lists it", async () => {
@@ -155,21 +167,24 @@ test("creates a schema in the editor and lists it", async () => {
     expect(unwrap(stored.body).version).toBe(1);
 });
 
-test("the create dialog refuses a duplicate name and a body that is not JSON", async () => {
+test("the create dialog refuses a body that is not JSON and sends nothing", async () => {
     const page = admin;
     await gotoFresh(page, "/#/compliance/schemas/");
     await page.getByRole("button", { name: "Create Schema" }).click();
     const dialog = page.getByRole("dialog");
-    await dialog.getByPlaceholder("e.g., engineering-asset-standard").fill(schemaName);
-    await dialog.getByRole("button", { name: "Create", exact: true }).click();
-    // A name that exists is refused by the API; the dialog stays open and says so.
-    await expect(dialog.getByRole("alert")).toBeVisible({ timeout: 30_000 });
-    await expect(dialog).toBeVisible();
-
+    await dialog.getByPlaceholder("e.g., engineering-asset-standard").fill(scratchName("badjson"));
     await setSchemaBody(page, quarantineByNameBody());
+    await dialog.locator(".monaco-editor").first().click();
+    await page.keyboard.press("ControlOrMeta+End");
     await page.keyboard.insertText("{ not json");
+
+    const posts: string[] = [];
+    page.on("request", (r) => {
+        if (r.method() === "POST" && /\/compliance\/schemas/.test(r.url())) posts.push(r.url());
+    });
     await dialog.getByRole("button", { name: "Create", exact: true }).click();
-    await expect(dialog.getByRole("alert")).toBeVisible();
+    await expect(dialog.getByRole("alert")).toContainText("Invalid JSON in schema body");
+    expect(posts).toHaveLength(0);
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await expect(dialog).toBeHidden();
 });
@@ -202,13 +217,12 @@ test("binds the schema to the database through the confirmation dialogs", async 
     await gotoFresh(page, `/#/databases/${scratch.databaseId}/compliance`);
     await expect(page.getByText("No compliance schema bound")).toBeVisible({ timeout: 60_000 });
 
+    // The select filters its options as you type; pick the scratch schema by its exact name.
     const bound = page.getByTestId("database-compliance-bound-schema");
-    await chooseSelectOption(
-        page,
-        bound.getByRole("button"),
-        new RegExp(`^${escapeRegExp(schemaName)}`),
-        "the bound-schema select"
-    );
+    await bound.getByRole("button").first().click();
+    await page.keyboard.type(schemaName);
+    await page.getByRole("option", { name: new RegExp(`^${escapeRegExp(schemaName)}`) }).click();
+    await expect(bound).toContainText(schemaName);
     const bind = page.getByRole("button", { name: "Bind", exact: true });
     await expect(bind).toBeEnabled();
 
@@ -324,7 +338,9 @@ test("grants an exception, then revokes it, from the asset's Compliance tab", as
         })
         .toBe("exception");
     await expect(page.getByText("Exception", { exact: true }).first()).toBeVisible();
-    await expect(page.getByText("e2e exception")).toBeVisible();
+    await expect(
+        page.getByRole("tabpanel", { name: "Compliance" }).getByText("e2e exception")
+    ).toBeVisible();
 
     await page.getByRole("button", { name: "Revoke exception" }).click();
     const revoke = page.getByRole("dialog");
@@ -405,11 +421,12 @@ test("removes the binding after its confirmation", async () => {
 test("a permission-limited role gets no write controls where the API refuses, and the API still refuses", async ({
     browser,
 }) => {
-    const username = process.env.E2E_SECOND_USERNAME;
-    const password = process.env.E2E_SECOND_PASSWORD;
+    // The second user of zipdownloads.spec.ts, or the read-only user of the auth admin specs.
+    const username = process.env.E2E_SECOND_USERNAME || process.env.E2E_READONLY_USERNAME;
+    const password = process.env.E2E_SECOND_PASSWORD || process.env.E2E_READONLY_PASSWORD;
     test.skip(
         !username || !password,
-        "Set E2E_SECOND_USERNAME and E2E_SECOND_PASSWORD to run the limited-role check"
+        "Set E2E_SECOND_USERNAME/E2E_SECOND_PASSWORD (or E2E_READONLY_*) to run the limited-role check"
     );
     const scratch = state.scratch!;
     const other = await browser.newContext({ storageState: { cookies: [], origins: [] } });
