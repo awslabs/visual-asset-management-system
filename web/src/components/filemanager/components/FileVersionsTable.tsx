@@ -58,9 +58,8 @@ const DOWNLOAD_API_ROUTE = "/database/{databaseId}/assets/{assetId}/download";
 const REVERT_API_ROUTE = "/database/{databaseId}/assets/{assetId}/revertFileVersion/{versionId}";
 
 // A version id is 32 characters with no spaces. It and its badges may break between any two
-// characters rather than widen the Version column past a 1280 px table's area, which left the
-// Actions column its narrowest width and stacked the icons (WEB_FRONTEND.md, "Table width";
-// components/zipDownloads/ZipDownloadsTable.tsx).
+// characters, so the Version column leaves the Actions column room for its icons
+// (WEB_FRONTEND.md, "Table width"; components/zipDownloads/ZipDownloadsTable.tsx).
 const BREAK_ANYWHERE: React.CSSProperties = { overflowWrap: "anywhere" };
 
 interface FileVersionsTableProps {
