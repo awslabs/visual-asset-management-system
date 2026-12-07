@@ -55,30 +55,30 @@ class TestSkipIndexedPayload:
     def test_the_default_run_skips_files_already_indexed(self):
         step, payload = _run_step()
         assert step.rc == 0
-        assert payload == {'operation': 'enqueue', 'dryRun': False, 'skipIndexed': True}
+        assert payload == {'operation': 'enqueue', 'dryRun': False, 'refreshLocationIndex': True, 'skipIndexed': True}
 
     def test_a_dry_run_sends_the_flag_too_so_the_second_dry_run_counts_zero(self):
         _step, payload = _run_step(dry_run=True)
-        assert payload == {'operation': 'enqueue', 'dryRun': True, 'skipIndexed': True}
+        assert payload == {'operation': 'enqueue', 'dryRun': True, 'refreshLocationIndex': True, 'skipIndexed': True}
 
     def test_reanalyze_all_sends_no_flag(self):
         _step, payload = _run_step(reanalyze_all=True)
-        assert payload == {'operation': 'enqueue', 'dryRun': False}
+        assert payload == {'operation': 'enqueue', 'dryRun': False, 'refreshLocationIndex': True}
 
     def test_clear_vectors_sends_no_flag_and_clears(self):
         _step, payload = _run_step(clear_vectors=True)
-        assert payload == {'operation': 'both', 'dryRun': False}
+        assert payload == {'operation': 'both', 'dryRun': False, 'refreshLocationIndex': True}
 
     def test_the_builder_never_combines_the_flag_with_a_clear(self):
         assert M.build_vector_reindexer_payload(True, False, None, skip_indexed=True) == {
-            'operation': 'both', 'dryRun': False}
+            'operation': 'both', 'dryRun': False, 'refreshLocationIndex': True}
         assert M.build_vector_reindexer_payload(False, False, 5, skip_indexed=True) == {
-            'operation': 'enqueue', 'dryRun': False, 'limit': 5, 'skipIndexed': True}
+            'operation': 'enqueue', 'dryRun': False, 'limit': 5, 'refreshLocationIndex': True, 'skipIndexed': True}
 
     def test_the_other_caller_of_the_builder_is_unchanged(self):
-        # metadataBackfill (vector search off) builds its payload without the flag: the reindexer
+        # metadataBackfill (vector search off) builds its payload without skipIndexed: the reindexer
         # refuses skipIndexed while vector search is off.
-        assert M.build_vector_reindexer_payload(False, True) == {'operation': 'enqueue', 'dryRun': True}
+        assert M.build_vector_reindexer_payload(False, True) == {'operation': 'enqueue', 'dryRun': True, 'refreshLocationIndex': True}
 
 
 @pytest.mark.unit

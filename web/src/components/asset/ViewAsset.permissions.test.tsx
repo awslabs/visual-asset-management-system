@@ -5,13 +5,16 @@
 
 /**
  * The asset page offers Delete and the metadata editor only to a role whose API route permissions
- * allow them. Roles come from the shipped database-readonly and database-user templates (their
- * allowed-routes listings are in templateRoleRoutes.testdata.ts) and the administrator. The details
- * pane and the metadata editor are stubbed to record what the page hands them.
+ * allow them. Edit is offered to every role: the database-user template grants PUT on the asset route
+ * for its own database only, which the listing cannot report, so the API decides the save (#2451).
+ * Roles come from the shipped database-readonly and database-user templates (their allowed-routes
+ * listings are in templateRoleRoutes.testdata.ts) and the administrator. The details pane, the
+ * metadata editor and the Edit dialog are stubbed to record what the page hands them; one case
+ * renders the real details pane, so an Edit gate passed from the page would show on the button.
  */
 
 import React from "react";
-import { render, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import * as APIService from "../../services/APIService";
 import * as AssetVersionService from "../../services/AssetVersionService";
@@ -34,6 +37,11 @@ jest.mock("../../services/APIService", () => ({
     fetchAssetLinks: jest.fn(() => Promise.resolve({})),
     fetchtagTypes: jest.fn(() => Promise.resolve([])),
     fetchAllowedApiRoutes: jest.fn(),
+    // Called by the real details pane in the case that renders it
+    checkSubscription: jest.fn(() => Promise.resolve([true, false])),
+    downloadAsset: jest.fn(() => Promise.resolve(false)),
+    createSubscription: jest.fn(),
+    unsubscribeFromAsset: jest.fn(),
 }));
 jest.mock("../../services/AssetVersionService", () => ({
     fetchAllAssetVersions: jest.fn(() => Promise.resolve([true, { versions: [] }])),
@@ -41,13 +49,18 @@ jest.mock("../../services/AssetVersionService", () => ({
 jest.mock("../../pages/AssetUpload/AssetUpload", () => ({ AssetDetail: {} }));
 
 const mockPaneProps: any[] = [];
-jest.mock("./AssetDetailsPane", () => ({
-    __esModule: true,
-    default: (props: any) => {
-        mockPaneProps.push(props);
-        return null;
-    },
-}));
+let mockRenderRealPane = false;
+jest.mock("./AssetDetailsPane", () => {
+    const { createElement } = jest.requireActual("react");
+    const actual = jest.requireActual("./AssetDetailsPane");
+    return {
+        __esModule: true,
+        default: (props: any) => {
+            mockPaneProps.push(props);
+            return mockRenderRealPane ? createElement(actual.default, props) : null;
+        },
+    };
+});
 const mockMetadataProps: any[] = [];
 jest.mock("../metadataV2", () => ({
     MetadataContainer: (props: any) => {
@@ -65,7 +78,13 @@ jest.mock("../modals/AssetDeleteModal", () => ({
     },
 }));
 jest.mock("../modals/AssetUnarchiveModal", () => ({ __esModule: true, default: () => null }));
-jest.mock("../createupdate/UpdateAsset", () => ({ UpdateAsset: () => null }));
+const mockUpdateAssetProps: any[] = [];
+jest.mock("../createupdate/UpdateAsset", () => ({
+    UpdateAsset: (props: any) => {
+        mockUpdateAssetProps.push(props);
+        return null;
+    },
+}));
 
 const mockFetchAsset = APIService.fetchAssetWithStatus as jest.Mock;
 const mockFetchAllAssetVersions = AssetVersionService.fetchAllAssetVersions as jest.Mock;
@@ -100,6 +119,8 @@ describe("asset page actions by role", () => {
         mockPaneProps.length = 0;
         mockMetadataProps.length = 0;
         mockDeleteModalProps.length = 0;
+        mockUpdateAssetProps.length = 0;
+        mockRenderRealPane = false;
         mockFetchAsset.mockResolvedValue([
             true,
             { assetId: "a1", assetName: "Bracket", databaseId: "db1" },
@@ -131,15 +152,32 @@ describe("asset page actions by role", () => {
         expect(mockMetadataProps[mockMetadataProps.length - 1].readOnly).toBe(true);
     });
 
-    it("passes the Edit reason: refused for a role without the update route, none for the administrator", async () => {
-        const readonly = await renderAs(DATABASE_READONLY_ROUTES);
-        expect(readonly.pane.updateDisabledReason).toBe(
-            `Your role does not allow editing this ${Synonyms.asset}.`
+    it.each([
+        ["database-user", DATABASE_USER_ROUTES],
+        ["database-readonly", DATABASE_READONLY_ROUTES],
+        ["administrator", ADMIN_ROUTES],
+    ])(
+        "opens the Edit dialog for a %s role, whose save the API decides (#2451)",
+        async (_, routes) => {
+            const { pane } = await renderAs(routes);
+            expect(mockUpdateAssetProps[mockUpdateAssetProps.length - 1].isOpen).toBe(false);
+            act(() => pane.onOpenUpdateAsset());
+            expect(mockUpdateAssetProps[mockUpdateAssetProps.length - 1].isOpen).toBe(true);
+        }
+    );
+
+    it("leaves Edit enabled in the rendered details pane for a database-readonly role (#2451)", async () => {
+        mockRenderRealPane = true;
+        await renderAs(DATABASE_READONLY_ROUTES);
+        const edit = await screen.findByRole("button", { name: "Edit" });
+        expect(edit).not.toHaveAttribute("aria-disabled", "true");
+        expect(edit).toBeEnabled();
+        // Control: the same render greys Delete, which this role may not call
+        expect(screen.getByRole("button", { name: "Delete" })).toHaveAttribute(
+            "aria-disabled",
+            "true"
         );
-        mockPaneProps.length = 0;
-        __resetCache();
-        const admin = await renderAs(ADMIN_ROUTES);
-        expect(admin.pane.updateDisabledReason).toBeUndefined();
+        await screen.findByRole("button", { name: /subscribe/i });
     });
 
     it("a database-user role keeps Delete and the metadata editor", async () => {
@@ -194,7 +232,6 @@ describe("asset page actions by role", () => {
         // The pane mounts once the asset has loaded, while the permission check is still pending
         await waitFor(() => expect(mockPaneProps.length).toBeGreaterThan(0));
         expect(mockPaneProps[0].deleteDisabledReason).toBe(PERMISSIONS_LOADING_REASON);
-        expect(mockPaneProps[0].updateDisabledReason).toBe(PERMISSIONS_LOADING_REASON);
         expect(mockMetadataProps[0].readOnly).toBe(true);
     });
 

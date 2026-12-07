@@ -99,11 +99,16 @@ const update = async (
             updateData: updateAssetData,
         });
         if (!Array.isArray(result) || result[0] !== true) {
+            const reason =
+                (Array.isArray(result) && result[1]) ||
+                "An error occurred during the update process";
+            // A 403 is the API refusing the role; lead with what that means, then the API's text.
             setError({
                 isError: true,
                 message:
-                    (Array.isArray(result) && result[1]) ||
-                    "An error occurred during the update process",
+                    Array.isArray(result) && result[2] === 403
+                        ? `Your role does not allow editing this ${Synonyms.asset}. ${reason}`
+                        : reason,
             });
             return false;
         }

@@ -18,6 +18,7 @@ import omni.kit.app
 import omni.ui as ui
 
 from .connector import IsaacVAMSConnector, MalformedXmlError, _free_prim_path, _prim_name
+from .asset_paths import stored_key_path_in_asset
 from .content_connection import (
     ContentConnectionError,
     VamsContentConnection,
@@ -29,6 +30,7 @@ from .vams_cli_service import (
     PipelineTemplate,
     VamsAccessDeniedError,
     VamsCliError,
+    VamsCliVersionError,
     VamsNotInstalledError,
     VamsProfileNotSetupError,
 )
@@ -144,13 +146,18 @@ def _workflow_button(wf):
     return f"  {_bounded(text)}", tooltip
 
 
-def _asset_relative_key(file_key, asset_id):
-    """An execution's input file key as a path within its asset. The service records a file of the
-    asset as ``/<assetId>/<path>``; a key that does not start with the asset is returned as it is."""
-    prefix = f"/{asset_id}"
-    if asset_id and (file_key == prefix or file_key.startswith(f"{prefix}/")):
-        return file_key[len(prefix):] or "/"
-    return file_key
+def _execution_file_label(stored_key, location_key):
+    """What an execution row shows for its input file: ``(text, tooltip)``. The stored key is read against the
+    asset's stored location, never assumed to start with the asset id. When the location is unknown or does
+    not hold the key, the key is shown as stored and the tooltip says so. An empty key, or the asset's own
+    folder, shows a dash (the whole asset)."""
+    key = stored_key or ""
+    path = stored_key_path_in_asset(key, location_key)
+    if path is not None:
+        return ("-" if path == "/" else path), f"Stored key: {key}"
+    if key.strip("/") == "":
+        return "-", ""
+    return key, f"Stored key (path in the asset unavailable): {key}"
 
 
 def _choose_template_status(step):
@@ -233,6 +240,17 @@ class VamsConnectorExtension(omni.ext.IExt):
                 "Or set the path in extension settings:\n"
                 f"  {SETTING_VAMSCLI_PATH}",
             )
+            return
+
+        try:
+            self._connector._cli.check_cli_version()
+        except VamsCliVersionError as e:
+            logger.error("VAMS CLI too old: %s", e)
+            self._show_error_window("VAMS CLI Too Old", str(e))
+            return
+        except VamsNotInstalledError as e:
+            logger.error("VAMS CLI not installed: %s", e)
+            self._show_error_window("VAMS CLI Not Found", str(e))
             return
 
         self._init_state()
@@ -811,6 +829,14 @@ class VamsConnectorExtension(omni.ext.IExt):
             self._workflow_executions = []
             execution_error = str(e)
 
+        # The asset's stored location, read once: an execution's stored input key is read against it.
+        location_key = None
+        if self._workflow_executions:
+            try:
+                location_key = (self._connector.get_asset(db_id, asset_id).get("assetLocation") or {}).get("Key")
+            except (VamsCliError, AttributeError):
+                location_key = None
+
         self._selected_workflow = None
         self._wf_stack.clear()
         with self._wf_stack:
@@ -865,9 +891,7 @@ class VamsConnectorExtension(omni.ext.IExt):
                     ui.Label("Started", style={"font_size": 10, "color": 0xFF666666})
                 for ex in self._workflow_executions:
                     s = ex.execution_status or "Unknown"
-                    key = ex.input_file_key or ""
-                    shown = _asset_relative_key(key, asset_id)
-                    fk = shown if shown and shown != "/" else "-"
+                    fk, key_tooltip = _execution_file_label(ex.input_file_key, location_key)
                     # Elided, so a long workflow ID, key or date cannot widen the window.
                     with ui.HStack(height=18):
                         ui.Label(f"  {s}", width=85,
@@ -875,7 +899,7 @@ class VamsConnectorExtension(omni.ext.IExt):
                         ui.Label(ex.workflow_id or "", width=110, elided_text=True,
                                  tooltip=ex.workflow_id or "",
                                  style={"font_size": 11, "color": 0xFFAAAAAA})
-                        ui.Label(fk, width=90, elided_text=True, tooltip=key,
+                        ui.Label(fk, width=90, elided_text=True, tooltip=key_tooltip,
                                  style={"font_size": 11, "color": 0xFFAAAAAA})
                         ui.Label(ex.start_date or "", elided_text=True,
                                  style={"font_size": 10, "color": 0xFF777777})

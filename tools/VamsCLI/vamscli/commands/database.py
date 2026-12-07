@@ -4,7 +4,7 @@ import json
 import click
 from typing import Dict, Any, Optional, List
 
-from ..constants import API_DATABASE, API_DATABASE_BY_ID, API_BUCKETS
+from ..constants import API_DATABASE, API_DATABASE_BY_ID, API_BUCKETS, BUCKET_STATUS_ACTIVE, BUCKET_QUERY_SHOW_DISCONNECTED
 from ..utils.decorators import requires_setup_and_auth, get_profile_manager_from_context
 from ..utils.api_client import APIClient
 from ..utils.json_output import output_status, output_result, output_error
@@ -39,6 +39,17 @@ def parse_json_input(json_input: str) -> Dict[str, Any]:
             )
 
 
+def _append_bucket_status(lines: List[str], data: Dict[str, Any], indent: str) -> None:
+    """Add a 'Bucket Status' line when the bucket registration is not active.
+
+    A registration that left the configuration is 'disconnected': file and workflow actions on
+    its databases and assets answer 409. An absent status (older API, unreadable row) prints nothing.
+    """
+    status = data.get('bucketStatus')
+    if status and status != BUCKET_STATUS_ACTIVE:
+        lines.append(f"{indent}Bucket Status: {status} (file and workflow actions are refused until the bucket is registered again)")
+
+
 def format_database_output(database_data: Dict[str, Any], json_output: bool = False) -> str:
     """Format database data for CLI output."""
     if json_output:
@@ -57,6 +68,7 @@ def format_database_output(database_data: Dict[str, Any], json_output: bool = Fa
     bucket_name = database_data.get('bucketName')
     if bucket_name:
         output_lines.append(f"  Bucket Name: {bucket_name}")
+        _append_bucket_status(output_lines, database_data, "  ")
         base_prefix = database_data.get('baseAssetsPrefix')
         if base_prefix:
             output_lines.append(f"  Base Assets Prefix: {base_prefix}")
@@ -294,6 +306,7 @@ def list(ctx: click.Context, show_deleted: bool, page_size: Optional[int], max_i
             bucket_name = database.get('bucketName')
             if bucket_name:
                 lines.append(f"Bucket Name: {bucket_name}")
+                _append_bucket_status(lines, database, "")
             
             # New configuration fields
             restrict_metadata = database.get('restrictMetadataOutsideSchemas', False)
@@ -719,11 +732,14 @@ def delete(ctx: click.Context, database_id: str, confirm: bool, json_output: boo
 @click.option('--max-items', type=int, help='Maximum total items to fetch (only with --auto-paginate, default: 10000)')
 @click.option('--starting-token', help='Token for pagination (manual pagination)')
 @click.option('--auto-paginate', is_flag=True, help='Automatically fetch all items')
+@click.option('--show-disconnected', is_flag=True,
+              help='Also list registrations that left the configuration (status "disconnected")')
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
 @requires_setup_and_auth
 def list_buckets(ctx: click.Context, page_size: Optional[int], max_items: Optional[int],
-                starting_token: Optional[str], auto_paginate: bool, json_output: bool):
+                starting_token: Optional[str], auto_paginate: bool, show_disconnected: bool,
+                json_output: bool):
     """
     List available S3 bucket configurations.
     
@@ -745,6 +761,9 @@ def list_buckets(ctx: click.Context, page_size: Optional[int], max_items: Option
         vamscli database list-buckets --page-size 200
         vamscli database list-buckets --starting-token "token123" --page-size 200
         
+        # Include registrations that left the configuration (status "disconnected")
+        vamscli database list-buckets --show-disconnected
+
         # JSON output
         vamscli database list-buckets --json-output
     """
@@ -780,6 +799,8 @@ def list_buckets(ctx: click.Context, page_size: Optional[int], max_items: Option
             
             # Prepare query parameters for this page
             params = {}
+            if show_disconnected:
+                params[BUCKET_QUERY_SHOW_DISCONNECTED] = 'true'
             if page_size:
                 params['pageSize'] = page_size  # Pass pageSize to API
             if next_token:
@@ -826,6 +847,8 @@ def list_buckets(ctx: click.Context, page_size: Optional[int], max_items: Option
         
         # Build pagination parameters
         params = {}
+        if show_disconnected:
+            params[BUCKET_QUERY_SHOW_DISCONNECTED] = 'true'
         if page_size:
             params['pageSize'] = page_size  # Pass pageSize to API
         if starting_token:

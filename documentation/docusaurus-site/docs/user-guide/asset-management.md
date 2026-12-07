@@ -39,7 +39,7 @@ The details pane is the top section and displays the asset's core properties alo
 
 ### Action Buttons
 
-The buttons follow what your role may do. **Edit**, **Delete** and **Subscribe** are shown disabled, with the reason on hover or focus, when your role does not include the action. The API checks every request, so a button that is enabled can still be refused for one asset. If the permission check could not run, the buttons say so and are checked again when you select one or return to the page. A server error while loading the asset says to try again in a moment.
+The buttons follow what your role may do. **Delete** and **Subscribe** are shown disabled, with the reason on hover or focus, when your role does not include the action. On a live asset, **Edit** is always offered, because a role may be allowed to update the assets of one database only; when the API refuses the save, the update asset modal stays open and shows the reason. The API checks every request, so a button that is enabled can still be refused for one asset. If the permission check could not run, the buttons say so and are checked again when you select one or return to the page. A server error while loading the asset says to try again in a moment.
 
 The details pane header includes three action buttons:
 
@@ -109,7 +109,7 @@ VAMS maintains a complete version history for every asset. Versions capture the 
     - **Comment** -- An optional description of what changed in this version.
     - **Archive status** -- Whether the version is archived.
 
-![Asset versions tab showing version history](/img/view_asset_versions_tab_20260323_v2.5.png)
+![Asset versions tab showing version history](/img/view_asset_versions_tab_20261207_v2.7.png)
 
 ### Selecting a Version
 
@@ -196,7 +196,7 @@ The left panel displays a hierarchical directory tree:
 -   Select any file or folder to view its details in the right panel.
 -   The root node shows the asset name and represents the top-level directory.
 
-![File Manager tab showing directory tree and file operations](/img/file_manager_operations_20260323_v2.5.png)
+![File Manager tab showing the tab strip, directory tree and File Operations menu](/img/file_manager_operations_20261207_v2.7.png)
 
 ### File Details Panel
 
@@ -249,7 +249,7 @@ To add files to an existing asset:
 You can also navigate to the dedicated upload page for the asset from the asset detail page to use the full upload wizard with metadata and relationship options.
 :::
 
-![Move files modal for relocating files within the asset](/img/move_files_modal_20260323_v2.5.png)
+![Move files modal for relocating files within the asset](/img/move_files_modal_20261207_v2.7.png)
 
 ### Moving and Renaming Files
 
@@ -376,7 +376,7 @@ Large uploads and downloads can be faster when your administrator has turned on 
 **Export** > **Download Folder** on a folder or the asset root opens the download page, which writes each file into a folder you pick on your computer (Chrome or Edge). The toggle chooses how:
 
 -   **Flatten Asset Paths on Download** (the default) writes every file directly into the picked folder. Files with the same name in different folders are refused with **Duplicate File Names Detected**; switch to Keep mode or rename them.
--   **Keep Asset Paths on Download** recreates the asset's folders. A file and a folder of the same name, such as the file `/a.txt` and the file `/a.txt/b.txt`, cannot both be written, because no folder holds a file and a folder of one name. The page then shows **File and Folder With the Same Name**, naming the file and one path in the folder, and does not start: download the file and the folder separately, or use Flatten mode. An asset converted from a single file by the v2.6 to v2.7 upgrade can hold such a pair (`/model.glb` and `/model.glb/...`).
+-   **Keep Asset Paths on Download** recreates the asset's folders. A file and a folder of the same name, such as the file `/a.txt` and the file `/a.txt/b.txt`, cannot both be written, because no folder holds a file and a folder of one name. The page then shows **File and Folder With the Same Name**, naming the file and one path in the folder, and does not start: download the file and the folder separately, or use Flatten mode. An asset converted from a single file by the upgrade can hold such a pair (`/model.glb` and `/model.glb/...`).
     A file whose path has an empty segment, such as `//x` beside `/x` (a key written straight to Amazon S3 with `//` after the asset's folder), would be saved at the same local path `x`. Only `/x` is written, and `//x` shows **Failed** with **another file of this download is saved at the same local path (/x)**; download it on its own.
 
 A file that cannot be written or downloaded shows **Failed** with its reason in the **Status** column, the table's first, and the summary above the table shows a warning (or an error when no file arrived) instead of the success icon. A file shows **Completed** only once it is written to the picked folder; while it downloads and is written it shows **In Progress**, below 100%. A file the picked folder already holds as a folder, or whose folder it holds as a file, and a file whose type the download refuses, fail without retries.
@@ -391,7 +391,7 @@ When the deployment enables Download as Zip, the **Export** menu in the file det
 
 The **Relationships** tab allows you to view and manage links between assets. Relationships help model real-world hierarchies and associations between visual assets.
 
-![Asset relationships tab showing parent, child, and related links](/img/view_asset_relationships_tab_20260323_v2.5.png)
+![Asset relationships tab showing parent, child, and related links](/img/view_asset_relationships_tab_20261207_v2.7.png)
 
 ### Relationship Types
 
@@ -410,7 +410,7 @@ The **Relationships** tab allows you to view and manage links between assets. Re
 
 ### Adding Relationships
 
-![Creating a child asset link with cross-database search](/img/create_child_assetlink_20260323_v2.5.png)
+![Creating a child asset link with cross-database search](/img/create_child_assetlink_20261207_v2.7.png)
 
 1. In the Relationships tab, select the **Add** action for the desired relationship type.
 2. Use the asset selector to search for and select the target asset. You can search across databases.
@@ -485,7 +485,7 @@ The deletion also removes every user's zip downloads of the asset and stops one 
 
 The **Comments** tab provides a collaborative discussion space for each asset. Team members can leave notes, observations, or review feedback directly on the asset without needing external communication tools.
 
-![Asset comments tab with rich text editor](/img/view_asset_comments_tab_20260323_v2.5.png)
+![Asset comments tab with rich text editor](/img/view_asset_comments_tab_20261207_v2.7.png)
 
 ### Adding a Comment
 

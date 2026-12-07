@@ -1,6 +1,6 @@
 # Pipelines and Workflows
 
-![Pipeline Creation](/img/pipeline_creation.jpeg)
+![Pipeline and workflow creation: records, state machine deployment and launch](/img/pipelinesWorkflows_creation.png)
 
 Pipelines, workflows, and executions are the processing engine of VAMS. A **pipeline** defines a single processing step -- such as converting a 3D model, generating a thumbnail, or running an AI labeling job. A **workflow** chains one or more pipelines into an ordered sequence powered by AWS Step Functions. An **execution** is a single run of a workflow over a selected set of input files.
 

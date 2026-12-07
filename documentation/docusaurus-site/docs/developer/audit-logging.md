@@ -435,6 +435,8 @@ The writer builds its group constants from the registry (`_AUDIT_LOG_GROUP_KEYS`
 
 `backend/backend/common/auditSearch/` is the library the audit search is built on. It is pure: it calls no AWS service, reads no configuration and registers no route.
 
+The search capability has a deployment switch, `app.auditLogging.search.enabled` (default on; off in the EU Sovereign Cloud template, where Amazon CloudWatch Logs Insights is not available). With it off, the `/audit` routes, the search function and the query table are not deployed, and the web interface, CLI and MCP server report that audit log search is not enabled. Recording audit events, the `auditLog` permission object type and the seeded administrator constraint do not depend on the switch. See the [configuration reference](../deployment/configuration-reference.md#audit-logging-appauditlogging).
+
 | Module                              | Role                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `queryBuilder.py`                   | Validates a request into enumerated filters and builds the Logs Insights query from them. No query text is accepted, and a value reaches the query only as an escaped literal from a small safe set.                                                                                                                                                                                                                                                                                                   |
@@ -466,6 +468,8 @@ Adding a group takes a descriptor and the CDK log group. Nothing in the search c
 ## Searching Audit Records
 
 The [Audit Log Search API](../api/audit.md) searches the log groups with Logs Insights. The service (`backend/backend/handlers/audit/auditLogService.py`) takes only enumerated filters, builds the query with `common/auditSearch/queryBuilder.py`, and parses, redacts and checks every row again (`parsers`, `redaction`, `recordMatcher`). The groups it can search come from the audit group registry (`common/auditLogGroups.py`), so a group added there appears without a change to the service. The service records its own use as the actions `auditLogGroupsList`, `auditQueryStart`, `auditQueryStatus`, `auditQueryResults`, `auditQueryStop` and `auditQueryExport`.
+
+![Audit log search: audit log groups, the search function, its query handles and Logs Insights](/img/auditLogSearch_flow.png)
 
 ## How Audit Logging Works
 

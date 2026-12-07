@@ -20,6 +20,8 @@ import tempfile
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
+from .storage_adapter.cli_version import MIN_CLI_VERSION, parse_version, version_problem
+
 logger = logging.getLogger(__name__)
 
 # An allow list made up only of these places no restriction, so it is treated exactly like an
@@ -207,6 +209,11 @@ class VamsAccessDeniedError(VamsCliError):
 
 class VamsNotInstalledError(VamsCliError):
     """Raised when the vamscli executable is not found."""
+    pass
+
+
+class VamsCliVersionError(VamsCliError):
+    """Raised when the installed vamscli is older than the connector needs."""
     pass
 
 
@@ -487,7 +494,44 @@ class VamsCliService:
         self._cached_auth_type: Optional[str] = None
         self._web_deployed_url: Optional[str] = None
 
+        self._cli_version: Optional[tuple] = None
+        self._cli_version_read = False
+
         self._verify_cli_installed()
+
+    def get_cli_version(self) -> Optional[tuple]:
+        """The installed vamscli version as (major, minor, patch), read once with ``vamscli --version``.
+
+        None when the output carries no version (the check then never blocks). The probe sets no ``--profile``:
+        ``--version`` needs no configured profile.
+        """
+        if self._cli_version_read:
+            return self._cli_version
+        try:
+            # nosemgrep: dangerous-subprocess-use-audit
+            result = subprocess.run(  # nosemgrep: dangerous-subprocess-use-audit
+                [self._vamscli, "--version"], capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=30, env=_ca_environment(os.environ.copy()),
+            )
+        except FileNotFoundError:
+            raise VamsNotInstalledError(
+                f"VAMS CLI not found: '{self._vamscli}'. "
+                "Install it from the VAMS repository with: pip install -e <path-to-VAMS>/tools/VamsCLI "
+                "(VamsCLI is not published on PyPI)"
+            )
+        except (subprocess.SubprocessError, OSError) as error:
+            logger.warning("Could not read the VAMS CLI version: %s", type(error).__name__)
+            return None
+        self._cli_version = parse_version(result.stdout) if result.returncode == 0 else None
+        self._cli_version_read = True
+        return self._cli_version
+
+    def check_cli_version(self, minimum: tuple = MIN_CLI_VERSION) -> None:
+        """Raise VamsCliVersionError, with a message that names both versions, when the installed vamscli is
+        older than ``minimum``. An unreadable version passes."""
+        problem = version_problem(self.get_cli_version(), minimum, "The VAMS Connector")
+        if problem:
+            raise VamsCliVersionError(problem, error_type="CliVersion")
 
     def _verify_cli_installed(self) -> None:
         """Verify that the vamscli executable is available."""

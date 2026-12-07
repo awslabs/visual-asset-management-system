@@ -8,7 +8,7 @@ import { appCache } from "../../../services/appCache";
 import { VeerumDependencyManager } from "./dependencies";
 import { VeerumViewerProps } from "./types/viewer.types";
 import LoadingSpinner from "../../components/LoadingSpinner";
-import { VIEWER_LAYER } from "../../core/viewerLayers";
+import { VIEWER_LAYER, aboveHostFooter } from "../../core/viewerLayers";
 import { useInfoBoxClearOfPanel } from "../../core/useOverlap";
 import { auxiliaryPreviewStreamUrl, POTREE_VIEWER_METADATA } from "../../core/viewerData";
 import { getDualAuthorizationHeader } from "../../../utils/authTokenUtils";
@@ -689,7 +689,7 @@ const VeerumViewerComponent: React.FC<VeerumViewerProps> = ({
                     style={{
                         position: "absolute",
                         top: initError || fileErrors.length > 0 ? "auto" : "10px",
-                        bottom: initError || fileErrors.length > 0 ? "10px" : "auto",
+                        bottom: initError || fileErrors.length > 0 ? aboveHostFooter(10) : "auto",
                         right: "10px",
                         color: "white",
                         fontSize: "12px",

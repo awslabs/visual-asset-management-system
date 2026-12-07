@@ -72,7 +72,15 @@ export class CustomCognitoConfigConstruct extends Construct {
                 new iam.PolicyStatement({
                     effect: iam.Effect.ALLOW,
                     actions: ["cognito-idp:UpdateUserPoolClient"],
-                    resources: ["*"],
+                    // Partition-aware ARN of the pool this construct updates (not "*")
+                    resources: [
+                        cdk.Stack.of(this).formatArn({
+                            service: "cognito-idp",
+                            resource: "userpool",
+                            resourceName: props.userPoolId,
+                            arnFormat: cdk.ArnFormat.SLASH_RESOURCE_NAME,
+                        }),
+                    ],
                 }),
             ],
             installLatestAwsSdk: false,
