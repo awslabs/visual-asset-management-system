@@ -30,6 +30,7 @@ const SEEDING_FILES = [
     "lib/nestedStacks/auth/constructs/dynamodb-authdefaults-ro-construct.ts",
     "lib/nestedStacks/apiLambda/constructs/dynamodb-complianceschema-defaults-construct.ts",
     "lib/nestedStacks/apiLambda/constructs/dynamodb-metadataschema-defaults-construct.ts",
+    "lib/nestedStacks/addon/miris/constructs/dynamodb-metadataschema-miris-construct.ts",
 ];
 
 describe("reserved system identity", () => {
