@@ -75,6 +75,36 @@ ASYNC_STAMPED_SOURCES = (ASSET_CHANGE_SOURCE_METADATA_EDIT, ASSET_CHANGE_SOURCE_
 METADATA_ROW_WORKFLOW_EXECUTION_ATTRIBUTE = "lastChangeWorkflowExecutionId"
 METADATA_ROW_DELETED_BY_WORKFLOW_ATTRIBUTE = "deletedByWorkflowExecutionId"
 
+# The attributes `record_indexed_change` writes or removes on the asset row. A stream MODIFY of the
+# asset table whose changed attributes are all in this set, on a row stamped with one of
+# `ASYNC_STAMPED_SOURCES`, is a provenance stamp only: it changes nothing an indexer stores, so the
+# stream relay flags it (`PROVENANCE_ONLY_FLAG`) and the search and Garnet indexers skip it. The
+# compliance trigger still reads it, because the stamp's MODIFY is what starts an evaluation.
+PROVENANCE_STAMP_ATTRIBUTES = frozenset({
+    "lastChangeSource", "lastChangeAt", "lastChangeRecordedAt", "lastChangeWorkflowExecutionId",
+})
+
+# Top-level key the stream relay adds to a published asset-table record that is a provenance-only
+# MODIFY. Consumers that do not know the key ignore it.
+PROVENANCE_ONLY_FLAG = "vamsProvenanceOnly"
+
+
+def is_provenance_only_change(old_image, new_image):
+    """True only when a stream MODIFY of the asset table changed nothing but the provenance stamp:
+    both images are present, the new image's `lastChangeSource` is in `ASYNC_STAMPED_SOURCES`, and
+    every attribute whose typed value differs between the two images is in
+    `PROVENANCE_STAMP_ATTRIBUTES`. Any doubtful input (a missing or malformed image, another source,
+    an unchanged row) returns False, which costs one extra reindex and never loses one."""
+    if not isinstance(old_image, dict) or not isinstance(new_image, dict) or not old_image \
+            or not new_image:
+        return False
+    source = new_image.get("lastChangeSource")
+    if not isinstance(source, dict) or source.get("S") not in ASYNC_STAMPED_SOURCES:
+        return False
+    changed = {name for name in set(old_image) | set(new_image)
+               if old_image.get(name) != new_image.get(name)}
+    return bool(changed) and changed <= PROVENANCE_STAMP_ATTRIBUTES
+
 
 def record_indexed_change(table, database_id, asset_id, source, change_at,
                           workflow_execution_id=None):

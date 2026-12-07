@@ -439,7 +439,9 @@ backend/
 │   │   │                                           #   deadlineCloudJobCallback
 │   │   ├── addon/edh/                              # EDH Workstations add-on Lambdas; shared modules in common/ (see handlers/addon/edh/CLAUDE.md)
 │   │   ├── indexing/                               # CORE indexing: sqsBucketSync (S3 bucket sync), snsQueuing
-│   │   │                                           #   (SNS→SQS shims), crReindexer (row-rewriting reindexer that
+│   │   │                                           #   (SNS→SQS shims; flags an asset-table MODIFY that changed only the
+│   │   │                                           #   compliance provenance stamp as `vamsProvenanceOnly`, which the
+│   │   │                                           #   OpenSearch and Garnet asset indexers skip), crReindexer (row-rewriting reindexer that
 │   │   │                                           #   feeds every indexer family). Imports no search family.
 │   │   ├── osSemanticSearch/                       # OpenSearch family: search (GET/POST /search), osFileIndexer +
 │   │   │                                           #   osAssetIndexer (stream consumers writing the OpenSearch indexes)

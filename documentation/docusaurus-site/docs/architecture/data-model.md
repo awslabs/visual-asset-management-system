@@ -15,7 +15,7 @@ Stores the primary record for each asset within a database.
 | `databaseId` | String | Partition Key |
 | `assetId`    | String | Sort Key      |
 
-**DynamoDB Streams:** NEW_IMAGE
+**DynamoDB Streams:** NEW_AND_OLD_IMAGES (the stream relay flags a MODIFY that changed only the change-provenance attributes, so the search and Garnet asset indexers skip it)
 
 **Global Secondary Indexes:**
 
