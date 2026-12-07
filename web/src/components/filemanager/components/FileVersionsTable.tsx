@@ -57,6 +57,12 @@ interface FileVersion {
 const DOWNLOAD_API_ROUTE = "/database/{databaseId}/assets/{assetId}/download";
 const REVERT_API_ROUTE = "/database/{databaseId}/assets/{assetId}/revertFileVersion/{versionId}";
 
+// A version id is 32 characters with no spaces. It and its badges may break between any two
+// characters rather than widen the Version column past a 1280 px table's area, which left the
+// Actions column its narrowest width and stacked the icons (WEB_FRONTEND.md, "Table width";
+// components/zipDownloads/ZipDownloadsTable.tsx).
+const BREAK_ANYWHERE: React.CSSProperties = { overflowWrap: "anywhere" };
+
 interface FileVersionsTableProps {
     databaseId: string;
     assetId: string;
@@ -357,7 +363,7 @@ export const FileVersionsTable: React.FC<FileVersionsTableProps> = ({
             id: "version",
             header: "Version",
             cell: (item: FileVersion) => (
-                <div className="version-cell">
+                <div className="version-cell" style={BREAK_ANYWHERE}>
                     <span className="version-id">{item.versionId}</span>
                     {item.isLatest && (
                         <span style={{ marginLeft: "12px" }}>
@@ -621,6 +627,7 @@ export const FileVersionsTable: React.FC<FileVersionsTableProps> = ({
                             items={currentVersions}
                             loadingText="Loading versions"
                             sortingDisabled
+                            wrapLines
                             empty={
                                 <Box textAlign="center" color="inherit">
                                     <div>No versions found</div>

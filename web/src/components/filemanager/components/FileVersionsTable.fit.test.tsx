@@ -35,6 +35,8 @@ import { FileVersionsTable } from "./FileVersionsTable";
 const mockButtonProps: any[] = [];
 // The row that holds a row's buttons: its size is the gap between them.
 const mockRowProps: any[] = [];
+// The props the table itself is given, to read whether its cells may wrap.
+const mockTableProps: any[] = [];
 jest.mock("@cloudscape-design/components", () => ({
     ...jest.requireActual("@cloudscape-design/components"),
     Button: (props: any) => {
@@ -58,6 +60,23 @@ jest.mock("@cloudscape-design/components", () => ({
             mockRowProps.push({ size, children });
         }
         return <div>{children}</div>;
+    },
+    // A plain table, so what a cell is given can be read. The columns are called for each item.
+    Table: (props: any) => {
+        mockTableProps.push(props);
+        return (
+            <table>
+                <tbody>
+                    {props.items.map((item: unknown, index: number) => (
+                        <tr key={index}>
+                            {props.columnDefinitions.map((column: any) => (
+                                <td key={column.id}>{column.cell(item)}</td>
+                            ))}
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+        );
     },
 }));
 
@@ -124,6 +143,7 @@ beforeEach(() => {
     jest.clearAllMocks();
     mockButtonProps.length = 0;
     mockRowProps.length = 0;
+    mockTableProps.length = 0;
 });
 
 describe("the file versions table's Actions column fits a laptop width", () => {
@@ -183,6 +203,30 @@ describe("the file versions table's Actions column fits a laptop width", () => {
         expect(buttonProps("Download version v1").iconName).toBe("download");
         expect(buttonProps("View version v1").iconName).toBe("external");
         expect(buttonProps("Revert to version v1").iconName).toBe("undo");
+    });
+
+    // A version id is 32 characters with no spaces. Kept on one line, with its badges, a row's Version
+    // cell is wider than a 1280 px table's area with the navigation open, which pushes the Actions
+    // column to its narrowest width and stacks the icons. So the id and its badges may break between
+    // any two characters, and the table lets its cells wrap, as the zip downloads table does
+    // (WEB_FRONTEND.md, "Table width"; components/zipDownloads/ZipDownloadsTable.tsx). jsdom does no
+    // layout, so both are pinned as the props that cause it; the widths were measured in a browser.
+    it("lets the version id and its badges break anywhere, so a row's Version cell stays narrow", async () => {
+        await renderTable();
+
+        const versionCells = document.querySelectorAll(".version-cell");
+        expect(versionCells).toHaveLength(versions.length);
+        for (const cell of versionCells) {
+            expect(cell).toHaveStyle({ overflowWrap: "anywhere" });
+        }
+    });
+
+    it("lets the table's cells wrap, as the zip downloads table does", async () => {
+        await renderTable();
+
+        // The table is rendered once its rows are in the document.
+        expect(mockTableProps).toHaveLength(1);
+        expect(mockTableProps[0].wrapLines).toBe(true);
     });
 
     it("names the row's version in each button, so two rows' buttons are told apart", async () => {
