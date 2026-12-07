@@ -371,8 +371,14 @@ class TestSandbox:
         assert result.succeeded, result.output_tail
         assert result.output_tail.splitlines()[0] == "STDIN devnull b''", result.output_tail
 
-    def test_a_network_filter_that_cannot_be_installed_stops_the_script(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(sandbox, "script_network_filter", lambda: (lambda *args: -1, (), (), None))
+    @pytest.mark.parametrize("failing_call", ["no_new_privs", "install"])
+    def test_a_network_filter_that_cannot_be_installed_stops_the_script(self, tmp_path, monkeypatch, failing_call):
+        # The fake prctl runs in the child. "install": no_new_privs is set (0) and the filter install
+        # then fails (-1), the case where ignoring the second return would run the script unfiltered.
+        def prctl(call):
+            return -1 if call == failing_call else 0
+        monkeypatch.setattr(sandbox, "script_network_filter",
+                            lambda: (prctl, ("no_new_privs",), ("install",), None))
         marker = tmp_path / "ran"
         with pytest.raises(subprocess.SubprocessError):
             sandbox.run_script(f"open({json.dumps(str(marker))}, 'w').write('x')\n", str(tmp_path / "n3"),
@@ -2498,8 +2504,9 @@ class TestGuardrail:
 # agentcore_app
 # ---------------------------------------------------------------------------------------------------
 @pytest.fixture
-def agentcore_app(monkeypatch):
-    """The AgentCore entrypoint module with the runtime SDK replaced by pass-through decorators."""
+def agentcore_app(monkeypatch, request):
+    """The AgentCore entrypoint module with the runtime SDK replaced by pass-through decorators.
+    Imported with hardening that succeeds, or with the value an indirect parameter names."""
     fake_sdk = types.ModuleType("bedrock_agentcore")
     fake_runtime = types.ModuleType("bedrock_agentcore.runtime")
 
@@ -2519,7 +2526,8 @@ def agentcore_app(monkeypatch):
     fake_sdk.runtime = fake_runtime
     monkeypatch.setitem(sys.modules, "bedrock_agentcore", fake_sdk)
     monkeypatch.setitem(sys.modules, "bedrock_agentcore.runtime", fake_runtime)
-    monkeypatch.setattr(sandbox, "harden_agent_process", lambda: True)
+    hardened = getattr(request, "param", True)
+    monkeypatch.setattr(sandbox, "harden_agent_process", lambda: hardened)
     sys.modules.pop("cad_step_agent.agentcore_app", None)
     import importlib
     module = importlib.import_module("cad_step_agent.agentcore_app")
@@ -2669,6 +2677,31 @@ class TestAgentCoreApp:
         assert agentcore_app.active_job() is None
         assert agentcore_app.test_sweeps == []
 
+    @pytest.mark.parametrize("agentcore_app", [False], indirect=True)
+    def test_a_server_that_could_not_be_hardened_refuses_every_run(self, agentcore_app, caplog):
+        import asyncio
+        run_job = MagicMock()
+
+        async def scenario():
+            with patch.object(agentcore_app.run, "run_job", run_job):
+                first = await agentcore_app.invoke(self._payload("job-1"))
+                second = await agentcore_app.invoke(self._payload("job-2"))
+                await asyncio.sleep(0.05)
+            return first, second
+
+        with caplog.at_level(logging.INFO, logger="cad_step_agent.agentcore"):
+            replies = asyncio.run(scenario())
+        refusal = {"accepted": False,
+                   "error": "The agent could not make its process non-dumpable, so it runs no generated script"}
+        assert replies == (refusal, refusal)
+        # Not a "busy" reply: the run state retries only that one, and this refusal does not pass.
+        assert not refusal["error"].startswith("busy")
+        run_job.assert_not_called()
+        assert agentcore_app.active_job() is None
+        assert agentcore_app.test_sweeps == []
+        errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+        assert errors == ["rejected invocation: " + refusal["error"]] * 2
+
     @pytest.mark.parametrize("outcome", ["done", "failed", "fault"])
     def test_leftover_processes_are_ended_before_a_run_starts_and_before_its_slot_frees(self, agentcore_app, outcome):
         import asyncio
@@ -2755,6 +2788,45 @@ class TestBatchMain:
             rc = batch_main.main({"CAD_AGENT_DEFINITION": '{"mode": "modify"}', "TASK_TOKEN": "inner"})
         assert rc == 0
         assert calls == ["harden", "signals", ("run", '{"mode": "modify"}', "inner")]
+
+    @pytest.mark.parametrize("environ", [
+        {"CAD_AGENT_DEFINITION": '{"mode": "modify"}', "TASK_TOKEN": "inner"},
+        {"CAD_AGENT_DEFINITION": '{"mode": "modify"}'},
+        {"TASK_TOKEN": "inner"},
+    ])
+    def test_a_process_that_could_not_be_hardened_runs_nothing_and_fails_its_token(self, environ, caplog):
+        from cad_step_agent import batch_main
+        sfn = MagicMock()
+        reason = "The agent could not make its process non-dumpable, so it runs no generated script"
+        with patch.object(batch_main.sandbox, "harden_agent_process", lambda: False), \
+                patch.object(batch_main.cancellation, "install_signal_handlers", lambda: None), \
+                patch.object(batch_main.run, "_clients", lambda: (None, sfn)), \
+                patch.object(batch_main.run, "run_job", MagicMock()) as run_job, \
+                caplog.at_level(logging.INFO, logger="cad_step_agent.batch"):
+            rc = batch_main.main(environ)
+        run_job.assert_not_called()
+        # The code the init ends with when it cannot harden itself.
+        assert rc == 3
+        if "TASK_TOKEN" in environ:
+            sfn.send_task_failure.assert_called_once_with(taskToken="inner", error=run.FAILURE_ERROR_CODE,
+                                                          cause=reason)
+        else:
+            sfn.send_task_failure.assert_not_called()
+        errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+        assert errors == [reason + "; the job ends without a run"]
+
+    def test_a_token_failure_that_cannot_be_sent_does_not_mask_the_refusal(self, caplog):
+        from cad_step_agent import batch_main
+        sfn = MagicMock()
+        sfn.send_task_failure.side_effect = RuntimeError("endpoint unreachable")
+        with patch.object(batch_main.sandbox, "harden_agent_process", lambda: False), \
+                patch.object(batch_main.cancellation, "install_signal_handlers", lambda: None), \
+                patch.object(batch_main.run, "_clients", lambda: (None, sfn)), \
+                patch.object(batch_main.run, "run_job", MagicMock()) as run_job, caplog.at_level(logging.INFO):
+            rc = batch_main.main({"CAD_AGENT_DEFINITION": "{}", "TASK_TOKEN": "inner"})
+        run_job.assert_not_called()
+        assert rc == 3
+        assert any("send_task_failure failed: endpoint unreachable" in r.getMessage() for r in caplog.records)
 
     def test_a_missing_definition_is_a_usage_error_without_a_run(self):
         from cad_step_agent import batch_main

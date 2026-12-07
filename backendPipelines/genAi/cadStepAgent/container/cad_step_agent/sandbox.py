@@ -36,7 +36,10 @@ process withholds its environment from same-uid readers by making itself non-dum
 process without CAP_SYS_PTRACE, which is what keeps the container credential pointer and the task
 token out of a script that reads its parent's ``/proc`` entry. The container's init (``init``, PID 1,
 the agent's parent) holds the same environment and hardens itself the same way before the agent
-exists, so the walk up the process tree finds no readable ancestor.
+exists, so the walk up the process tree finds no readable ancestor. Both fail closed: the init does
+not start the agent, and an agent entrypoint (``batch_main``, ``agentcore_app``) runs no script, when
+the hardening fails. ``run_script`` itself does not check it, because the offline evaluation harness
+and the unit tests call it from ordinary processes.
 """
 
 import ctypes
@@ -86,6 +89,9 @@ PR_SET_DUMPABLE = 4
 PR_SET_SECCOMP = 22
 PR_SET_NO_NEW_PRIVS = 38
 SECCOMP_MODE_FILTER = 2
+# The reason an agent entrypoint gives when ``harden_agent_process`` failed: it then runs no script.
+NOT_HARDENED_MESSAGE = ("The agent could not make its process non-dumpable, so it runs no generated "
+                        "script")
 
 # The script's network filter, a classic BPF program over seccomp_data (nr at offset 0, arch at 4,
 # args[0] at 16 and args[1] at 24; their low 32 bits are the int socket domain and type on these

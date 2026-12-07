@@ -18,7 +18,7 @@ cumm-cu126==0.7.11
 diffusers==0.36.0
 einops==0.8.2
 fast_simplification==0.2.0
-filelock==4.2.4
+filelock==4.3.0
 fire==0.7.1
 flatbuffers==25.12.19
 fsspec==2026.9.0

@@ -49,7 +49,7 @@ from common.s3MetadataKeys import (
 )
 from common.s3 import S3_VERSIONS_PAGE_SIZE, is_object_version_archived, list_all_object_versions, region_routing_s3_client, bucket_region_fields
 from common.s3PathPatterns import RESERVED_S3_PREFIX_FOLDERS, EXCLUDED_FILE_PATH_PATTERNS
-from common.assetLocations import normalize_base_prefix, object_key_for_path
+from common.assetLocations import layout_fields, normalize_base_prefix, object_key_for_path
 from common.fileAttribution import AMBIGUOUS, attribute_object, binding_of, stored_location
 from common.bucketRegistrations import REGISTRATION_DUPLICATE_OF_FIELD
 from common.indexerEvents import carry_bucket_id_stamp, stamped_bucket_id
@@ -226,6 +226,7 @@ def get_bucket_details(bucket_id: str) -> Optional[Dict[str, Any]]:
             'bucketId': bucket_id,
             'bucketName': bucket_name,
             'baseAssetsPrefix': base_assets_prefix,
+            **layout_fields(bucket),
             **bucket_region_fields(bucket)
         }
         # The registration this row duplicates, so the attribution check treats both as one.
