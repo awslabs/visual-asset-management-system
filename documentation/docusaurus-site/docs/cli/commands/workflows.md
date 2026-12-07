@@ -307,6 +307,8 @@ vamscli workflow list-executions -d my-db -a my-asset
 vamscli workflow list-executions -d my-db -a my-asset -w my-workflow --auto-paginate
 ```
 
+The `Input File` line shows the file's path in the asset, read against the asset's stored location. When the asset cannot be read, it shows `(stored key: <key>)`. `--json-output` returns the API response unchanged.
+
 | Option                                     | Description                                                                                          |
 | ------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
 | `-d, --database-id`                        | Database containing the asset (required)                                                             |

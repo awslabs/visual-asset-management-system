@@ -22,6 +22,7 @@ import click
 from ..constants import EXECUTION_LIST_INCLUDE_SYSTEM_PARAM, MAX_WORKFLOW_EXECUTION_PAGE_SIZE
 from ..utils.decorators import requires_setup_and_auth, get_profile_manager_from_context
 from ..utils.api_client import APIClient
+from ..utils.asset_paths import AssetPathResolver
 from ..utils.json_output import output_status, output_result, output_error, output_warning
 from ..utils.system_records import system_runs_hidden_hint
 from ..utils.exceptions import (
@@ -977,6 +978,7 @@ def list_executions(ctx: click.Context, database_id: str, asset_id: str, workflo
         vamscli workflow list-executions -d my-db -a my-asset --exclude-status SKIPPED
     """
     api_client = _api(ctx)
+    paths = AssetPathResolver(api_client.get_asset)
     if auto_paginate and starting_token:
         raise click.ClickException("Cannot use --auto-paginate with --starting-token.")
     if max_items and not auto_paginate:
@@ -1061,7 +1063,8 @@ def list_executions(ctx: click.Context, database_id: str, asset_id: str, workflo
                 if ex.get('skipReason'):
                     out.append(f"  Skip reason: {ex['skipReason']}")
             if ex.get('inputAssetFileKey'):
-                out.append(f"  Input File: {ex['inputAssetFileKey']}")
+                shown = paths.describe(database_id, asset_id, ex['inputAssetFileKey'])
+                out.append(f"  Input File: {shown.strip()}")
             out.append("-" * 80)
         if not data.get('autoPaginated') and data.get('NextToken'):
             out.append(f"\nNext token: {data['NextToken']}")

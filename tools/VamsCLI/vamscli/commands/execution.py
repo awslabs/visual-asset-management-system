@@ -26,6 +26,7 @@ from ..constants import (
 )
 from ..utils.decorators import requires_setup_and_auth, get_profile_manager_from_context
 from ..utils.api_client import APIClient
+from ..utils.asset_paths import AssetPathResolver
 from ..utils.json_output import output_status, output_result, output_error, output_warning
 from ..utils.system_records import system_runs_hidden_hint
 from ..utils.exceptions import (
@@ -440,6 +441,7 @@ def details(ctx: click.Context, include_sub_executions: bool, json_output: bool)
     if not execution_id:
         raise click.UsageError("Missing argument 'EXECUTION_ID'.")
     api_client = _api(ctx)
+    paths = AssetPathResolver(api_client.get_asset)
     output_status(f"Retrieving details for execution '{execution_id}'...", json_output)
     try:
         params = {'includeSubExecutions': 'true'} if include_sub_executions else None
@@ -506,7 +508,7 @@ def details(ctx: click.Context, include_sub_executions: bool, json_output: bool)
                     for f in skip_files:
                         version = f.get('versionId', '')
                         out.append(f"    {f.get('databaseId', '?')}:{f.get('assetId', '?')}"
-                                   f"{f.get('inputAssetFileKey', '')}"
+                                   f"{paths.describe(f.get('databaseId'), f.get('assetId'), f.get('inputAssetFileKey'))}"
                                    + (f"  (v {version})" if version else ""))
             pipelines = message.get('pipelines', [])
             if pipelines:
@@ -565,7 +567,8 @@ def details(ctx: click.Context, include_sub_executions: bool, json_output: bool)
                     version = f.get('versionId', '')
                     version_suffix = f"  (v {version})" if version else ""
                     out.append(f"  {f.get('databaseId', '?')}:{f.get('assetId', '?')}"
-                               f"{f.get('inputAssetFileKey', '')}{version_suffix}")
+                               f"{paths.describe(f.get('databaseId'), f.get('assetId'), f.get('inputAssetFileKey'))}"
+                               f"{version_suffix}")
             # Metadata sources: the entities the run read stored metadata from. The named database is
             # the caller's own selection, which only a run with no input files has; the databases list
             # is every database actually captured, derived from the input files' assets otherwise.
@@ -801,6 +804,7 @@ def details_files(ctx: click.Context, execution_id: str, collection: str,
         vamscli execution details files my-execution-id --collection output --pipeline-id my-pipeline
     """
     api_client = _api(ctx)
+    paths = AssetPathResolver(api_client.get_asset)
 
     if auto_paginate and starting_token:
         raise click.ClickException("Cannot use --auto-paginate with --starting-token.")
@@ -836,7 +840,8 @@ def details_files(ctx: click.Context, execution_id: str, collection: str,
         version = row.get('versionId', '')
         version_suffix = f"  (v {version})" if version else ""
         return (f"  {row.get('databaseId', '?')}:{row.get('assetId', '?')}"
-                f"{row.get('inputAssetFileKey', '')}{version_suffix}")
+                f"{paths.describe(row.get('databaseId'), row.get('assetId'), row.get('inputAssetFileKey'))}"
+                f"{version_suffix}")
 
     def _fmt(data: Dict[str, Any]) -> str:
         items = data.get('Items', [])
