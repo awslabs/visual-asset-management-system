@@ -46,6 +46,7 @@ from models.common import BucketNotConnectedError, bucket_not_connected_error
 from common.bucketRegistrations import require_connected
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, validation_error_message, AssetLocationInUseError
 from models.assetsV3 import CreateAssetRequestModel, CreateAssetResponseModel, validate_ascii_asset_id
+from common.constants import SYSTEM_USER_ID
 
 # Configure AWS clients
 retry_config = Config(
@@ -851,7 +852,7 @@ def create_prefix_folder(bucket, prefix, database_id, asset_id):
         logger.exception(f"Error creating prefix folder: {e}")
         raise VAMSGeneralErrorResponse("Error creating the asset S3 location")
 
-def create_initial_version_record(database_id, asset_id, version_id, description, created_by='SYSTEM_USER'):
+def create_initial_version_record(database_id, asset_id, version_id, description, created_by=SYSTEM_USER_ID):
     """Create initial version record in the asset versions table
 
     Args:
@@ -1117,7 +1118,7 @@ def create_asset(request_model: CreateAssetRequestModel, claims_and_roles, s3Ext
             marker_written = True
     
     # Get username for version creation
-    username = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
+    username = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
 
     # From here to the save, a failure leaves the folder marker written above (and the version record) behind,
     # and the version-aware occupancy check then refuses the same asset ID for good (#1385). The marker and the

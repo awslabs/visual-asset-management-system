@@ -88,6 +88,7 @@ from models.metadata import (
     DEFAULT_METADATA_MAX_ITEMS,
     DEFAULT_METADATA_PAGE_SIZE,
 )
+from common.constants import SYSTEM_USER_ID
 
 # Configure AWS clients with retry configuration
 retry_config = Config(
@@ -1170,8 +1171,8 @@ def create_asset_link_metadata(asset_link_id: str, request_model: CreateAssetLin
             raise VAMSGeneralErrorResponse(RECORD_LIMIT_CHECK_FAILED_MESSAGE, status_code=503)
         
         # Check if user is SYSTEM_USER - bypass schema validation
-        username = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
-        skip_schema_validation = (username == "SYSTEM_USER")
+        username = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
+        skip_schema_validation = (username == SYSTEM_USER_ID)
         
         # Schema validation for non-SYSTEM_USER users
         if not skip_schema_validation:
@@ -1361,8 +1362,8 @@ def update_asset_link_metadata(asset_link_id: str, request_model: UpdateAssetLin
                              "Not authorized to update metadata for this asset link")
         
         # Check if user is SYSTEM_USER - bypass schema validation
-        username = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
-        skip_schema_validation = (username == "SYSTEM_USER")
+        username = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
+        skip_schema_validation = (username == SYSTEM_USER_ID)
         
         # Schema validation for non-SYSTEM_USER users
         if not skip_schema_validation:
@@ -2347,8 +2348,8 @@ def create_asset_metadata(database_id: str, asset_id: str, request_model: Create
             raise VAMSGeneralErrorResponse(RECORD_LIMIT_CHECK_FAILED_MESSAGE, status_code=503)
         
         # Check if user is SYSTEM_USER - bypass schema validation
-        username = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
-        skip_schema_validation = (username == "SYSTEM_USER")
+        username = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
+        skip_schema_validation = (username == SYSTEM_USER_ID)
         
         # Schema validation for non-SYSTEM_USER users
         if not skip_schema_validation:
@@ -2537,8 +2538,8 @@ def update_asset_metadata(database_id: str, asset_id: str, request_model: Update
                             "Not authorized to update metadata for this asset")
         
         # Check if user is SYSTEM_USER - bypass schema validation
-        username = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
-        skip_schema_validation = (username == "SYSTEM_USER")
+        username = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
+        skip_schema_validation = (username == SYSTEM_USER_ID)
         
         # Schema validation for non-SYSTEM_USER users
         composite_key = f"{database_id}:{asset_id}:/"
@@ -3507,8 +3508,8 @@ def create_file_metadata(database_id: str, asset_id: str, request_model: CreateF
             raise VAMSGeneralErrorResponse(RECORD_LIMIT_CHECK_FAILED_MESSAGE, status_code=503)
         
         # Check if user is SYSTEM_USER - bypass schema validation
-        username = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
-        skip_schema_validation = (username == "SYSTEM_USER")
+        username = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
+        skip_schema_validation = (username == SYSTEM_USER_ID)
         
         # Schema validation for non-SYSTEM_USER users
         if not skip_schema_validation:
@@ -3698,8 +3699,8 @@ def update_file_metadata(database_id: str, asset_id: str, request_model: UpdateF
         validate_file_exists(database_id, asset_id, request_model.filePath)
         
         # Check if user is SYSTEM_USER - bypass schema validation
-        username = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
-        skip_schema_validation = (username == "SYSTEM_USER")
+        username = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
+        skip_schema_validation = (username == SYSTEM_USER_ID)
         
         # Schema validation for non-SYSTEM_USER users
         composite_key = f"{database_id}:{asset_id}:{request_model.filePath}"
@@ -4551,8 +4552,8 @@ def create_database_metadata(database_id: str, request_model: CreateDatabaseMeta
             raise VAMSGeneralErrorResponse(RECORD_LIMIT_CHECK_FAILED_MESSAGE, status_code=503)
         
         # Check if user is SYSTEM_USER - bypass schema validation
-        username = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
-        skip_schema_validation = (username == "SYSTEM_USER")
+        username = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
+        skip_schema_validation = (username == SYSTEM_USER_ID)
         
         # Schema validation for non-SYSTEM_USER users
         if not skip_schema_validation:
@@ -4711,8 +4712,8 @@ def update_database_metadata(database_id: str, request_model: UpdateDatabaseMeta
                                "Not authorized to update metadata for this database")
         
         # Check if user is SYSTEM_USER - bypass schema validation
-        username = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
-        skip_schema_validation = (username == "SYSTEM_USER")
+        username = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
+        skip_schema_validation = (username == SYSTEM_USER_ID)
         
         # Schema validation for non-SYSTEM_USER users
         if not skip_schema_validation:

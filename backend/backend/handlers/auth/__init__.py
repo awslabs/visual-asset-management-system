@@ -3,8 +3,9 @@
 import json
 from customConfigCommon.customAuthClaimsCheck import customAuthClaimsCheckOverride
 from common.auth.apiEvent import normalize_event
-from common.validators import normalize_userid, normalize_userid_array
+from common.validators import normalize_userid, normalize_userid_array, is_reserved_system_identity
 from customLogging.logger import safeLogger
+from common.constants import SYSTEM_USER_ID
 
 logger = safeLogger()
 
@@ -30,7 +31,7 @@ def request_to_claims(request):
         cross_call = request["lambdaCrossCall"]
         mfa_value = cross_call.get("mfaEnabled", True)
         return {
-            "tokens": [normalize_userid(cross_call.get("userName", "SYSTEM_USER"))],
+            "tokens": [normalize_userid(cross_call.get("userName", SYSTEM_USER_ID))],
             "roles": [],
             "externalAttributes": [],
             "mfaEnabled": bool(mfa_value),
@@ -123,6 +124,16 @@ def request_to_claims(request):
         claims_and_roles = customAuthClaimsCheckOverride(claims_and_roles, request)
     except Exception as e:
         logger.exception(f"customAuthClaimsCheckOverride failed; denying the request: {e}")
+        claims_and_roles["roles"] = []
+        claims_and_roles[CLAIMS_CHECK_FAILED] = True
+
+    #The reserved system identity is only ever the identity of an internal Lambda cross-call (handled
+    #above, which returns before this point). A request that arrives through the API with it, or a
+    #spelling that reads as it, is refused here as well as in the authorizer: the claims are marked
+    #like a failed claims check, so every authorization check denies and the denial is recorded
+    #against the caller's tokens.
+    if any(is_reserved_system_identity(token) for token in tokens):
+        logger.warning("Refusing a request that names the reserved system identity outside an internal cross-call")
         claims_and_roles["roles"] = []
         claims_and_roles[CLAIMS_CHECK_FAILED] = True
 

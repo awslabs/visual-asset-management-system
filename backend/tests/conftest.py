@@ -114,6 +114,10 @@ def _mock_get_asset_object_from_id(database_id=None, asset_id=None, include_arch
 
 sys.modules['common.dynamodb'].get_asset_object_from_id = _mock_get_asset_object_from_id
 sys.modules['common.constants'] = MagicMock()
+# The reserved system identity is compared and written by value, and common.validators reads it when
+# it loads below; a mock attribute would never equal a user id. Pinned to the real constant's value
+# (tests/handlers/auth/test_systemIdentity_reserved.py asserts they match).
+sys.modules['common.constants'].SYSTEM_USER_ID = "SYSTEM_USER"
 sys.modules['common.constants'].STANDARD_JSON_RESPONSE = {
     "statusCode": 200,
     "headers": {

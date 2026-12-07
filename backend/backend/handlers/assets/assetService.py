@@ -63,6 +63,7 @@ from models.assetsV3 import (
     AssetResponseModel, AssetOperationResponseModel, CurrentVersionModel, 
     AssetLocationModel, AssetPreviewLocationModel
 )
+from common.constants import SYSTEM_USER_ID
 
 # Configure AWS clients with retry configuration
 region = os.environ.get('AWS_REGION', 'us-east-1')
@@ -304,7 +305,7 @@ def _current_version_from_row(version_item):
         DateModified=version_item.get('dateCreated', ''),
         Comment=version_item.get('comment', ''),
         description=version_item.get('description', ''),
-        createdBy=version_item.get('createdBy', 'SYSTEM_USER'),
+        createdBy=version_item.get('createdBy', SYSTEM_USER_ID),
         # A version without an alias is stored with '' and reported as null
         versionAlias=version_item.get('versionAlias') or None
     )
@@ -587,7 +588,7 @@ def build_asset_archive_history_record(database_id, asset_id, relative_file_path
         "assetId": asset_id,
         "filePath": relative_file_path,
         "changeSource": VAMS_CHANGE_SOURCE_ASSET_ARCHIVE,
-        "changeUserId": user_id or "SYSTEM_USER",
+        "changeUserId": user_id or SYSTEM_USER_ID,
         "recordCreated": utc_now().isoformat() + "Z",
         "s3LastModified": "",
     }
@@ -1532,7 +1533,7 @@ def update_asset(databaseId, assetId, update_data, claims_and_roles, event=None)
         # Record edit in asset history (best-effort)
         write_asset_history_record(
             databaseId, assetId, CHANGE_SOURCE_EDIT,
-            claims_and_roles.get("tokens", ["SYSTEM_USER"])[0],
+            claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0],
             build_asset_snapshot(asset)
         )
         if event is not None:
@@ -1610,7 +1611,7 @@ def archive_asset(databaseId, assetId, request_model, claims_and_roles):
     try:
         # Update asset record with archived status
         now = utc_now().isoformat()
-        username = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
+        username = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
 
         # Archive asset files in S3, recording assetArchive provenance per file
         # so unarchive can selectively restore exactly these files
@@ -1755,7 +1756,7 @@ def unarchive_asset(databaseId, assetId, request_model, claims_and_roles):
 
     try:
         now = utc_now().isoformat()
-        username = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
+        username = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
         files_restored = 0
 
         # Optionally restore the files this asset's archive operation archived
@@ -2026,7 +2027,7 @@ def delete_asset_permanent(databaseId, assetId, request_model, claims_and_roles)
 
     # Capture the last-known asset state for the history record before deletion
     pre_delete_snapshot = build_asset_snapshot(asset)
-    delete_user_id = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
+    delete_user_id = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
 
     # Begin deletion process
     logger.info(f"Permanently deleting asset {assetId} from database {databaseId}")

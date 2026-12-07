@@ -85,6 +85,7 @@ from common.assetLocations import (
     resolve_owner,
     unarchive_conflicts,
 )
+from common.constants import SYSTEM_USER_ID
 
 # The prepared-downloads folder name is a valid asset id, so a key under it would otherwise auto-create
 # an asset over system data; it is skipped with the reserved folders (read at call time, so a test that
@@ -1499,7 +1500,7 @@ def restore_archived_asset(bucket_id: str, asset_id: str, archived_asset: Dict, 
         fill_location_attributes(restored, bucket_name)
         restored['databaseId'] = live_db_id
         restored['unarchivedAt'] = utc_now().isoformat()
-        restored['unarchivedBy'] = 'SYSTEM_USER'
+        restored['unarchivedBy'] = SYSTEM_USER_ID
         restored['unarchivedReason'] = 'Auto-restored by bucket sync: new file uploaded directly to S3 under archived asset prefix'
 
         try:
@@ -1530,7 +1531,7 @@ def restore_archived_asset(bucket_id: str, asset_id: str, archived_asset: Dict, 
 
         # Record the auto-restore in asset history (best-effort)
         write_asset_history_record(
-            live_db_id, asset_id, CHANGE_SOURCE_UNARCHIVE_DIRECT, 'SYSTEM_USER',
+            live_db_id, asset_id, CHANGE_SOURCE_UNARCHIVE_DIRECT, SYSTEM_USER_ID,
             build_asset_snapshot(restored, unarchived_reason=restored.get('unarchivedReason'))
         )
 
@@ -1628,7 +1629,7 @@ def create_new_asset(bucket_id: str, database_id: str, asset_id: str,
         # Create the asset
         # Note: We're passing an empty dict for claims_and_roles since this is a system operation.
         # AssetLocationInUseError (another asset's location holds the folder) reaches the caller.
-        response = create_asset(request_model, {"tokens": ["SYSTEM_USER"]}, True)
+        response = create_asset(request_model, {"tokens": [SYSTEM_USER_ID]}, True)
         
         # Add the new asset to the cache instead of clearing it
         cache_key = f"{bucket_id}:{asset_id}"

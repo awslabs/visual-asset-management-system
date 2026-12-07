@@ -29,6 +29,7 @@ import {
     addonReadOnlyWebRouteCriteria,
 } from "../../addon/addonDefaultRoutes";
 import { addonReadOnlyDefaultConstraints } from "../../addon/addonDefaultConstraints";
+import { SYSTEM_USER_ID } from "../../../../common/systemIdentity";
 
 export interface DynamoDbAuthDefaultsROConstructStackProps extends cdk.StackProps {
     customResourceRole: iam.Role;
@@ -98,10 +99,10 @@ function convertConstraintToNewFormat(constraint: any): any[] {
             S: AUTH_DEFAULTS_SEED_TIMESTAMP,
         },
         createdBy: {
-            S: "SYSTEM_USER",
+            S: SYSTEM_USER_ID,
         },
         modifiedBy: {
-            S: "SYSTEM_USER",
+            S: SYSTEM_USER_ID,
         },
     };
 

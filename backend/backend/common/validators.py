@@ -7,6 +7,7 @@ import json
 import unicodedata
 from datetime import datetime
 
+from common.constants import SYSTEM_USER_ID
 from common.s3PathPatterns import PIPELINES_PREFIX, PIPELINE_OUTPUT_PREFIX
 
 #Define patterns as global constants
@@ -415,6 +416,33 @@ def validate_email(name, value):
     if not email_regex.fullmatch(value):
         return (False, name + " is invalid. Must follow the regexp "+email_pattern)
     return (True, '')
+
+def is_reserved_system_identity(value):
+    """True when value is the reserved system identity (SYSTEM_USER) or a spelling that reads as it.
+
+    The id is reduced the way a stored id is (NFKC), stripped of whitespace, control and format
+    characters (zero-width joiners and the like), folded for the Cyrillic and Greek lookalikes
+    (confusable_skeleton) and compared without regard to letter case. A non-string is not the
+    identity (the caller's own type check reports it)."""
+    if not isinstance(value, str):
+        return False
+    reduced = ''.join(
+        ch for ch in confusable_skeleton(value)
+        if not ch.isspace() and unicodedata.category(ch) not in ('Cc', 'Cf')
+    )
+    return reduced.casefold() == SYSTEM_USER_ID.casefold()
+
+
+def validate_identity_userid(name, value):
+    """A user id for a person, a role assignment or an API key: the USERID rule, and never the
+    reserved system identity. The cross-call paths (change provenance, executing user) keep USERID."""
+    (valid, message) = validate_userid(name, value)
+    if not valid:
+        return (valid, message)
+    if is_reserved_system_identity(value):
+        return (False, name + " is reserved for system use. Choose a different user ID.")
+    return (True, '')
+
 
 def validate_userid(name, value):
     if not userid_regex.fullmatch(value):
@@ -867,6 +895,7 @@ _VALIDATOR_DISPATCH = {
     'OBJECT_NAME_ARRAY': lambda k, v: validate_objectName_array(k, v['value']),
     'EMAIL': lambda k, v: validate_email(k, v['value']),
     'USERID': lambda k, v: validate_userid(k, v['value']),
+    'IDENTITY_USERID': lambda k, v: validate_identity_userid(k, v['value']),
     'REGEX': lambda k, v: validate_regex(k, v['value'], _spec_subject_length(v, k),
                                          _spec_bool_flag(v, 'searched', k)),
     'NUMBER': lambda k, v: validate_number(k, v['value']),
