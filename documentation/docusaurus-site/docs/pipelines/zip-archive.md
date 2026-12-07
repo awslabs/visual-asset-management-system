@@ -20,6 +20,8 @@ The finished archive must fit in one Amazon S3 object (5 TiB). The headers, padd
 
 ## Architecture
 
+![Download as Zip flow: zip download service, job table, Zip Archive workflow and prepared downloads](/img/zipDownloads_flow.png)
+
 ```mermaid
 flowchart LR
     subgraph Workflow["AWS Step Functions Workflow"]

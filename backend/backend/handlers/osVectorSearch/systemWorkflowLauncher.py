@@ -59,7 +59,7 @@ from common.workflows import executeWorkflowInvoke as ewi
 from common.workflows import executionLocks as el
 from common.workflows import systemPipelines as sp
 from common.workflows import triggerMatching as tm
-from common.workflows.executionRecords import workflow_composite_key
+from common.workflows.executionRecords import TERMINAL_EXECUTION_STATUSES, workflow_composite_key
 from customLogging.auditLogging import audited_handler
 from customLogging.logger import safeLogger
 from models.common import APIGatewayProxyResponseV2, internal_error, success
@@ -115,7 +115,7 @@ MAX_SLOT_WAITS = 2000
 RECLAIM_MIN_AGE_SECONDS = 900 + el.LOCK_TAKEOVER_MARGIN_SECONDS
 # Held slots whose holder's record is read per wait, oldest first.
 RECLAIM_CHECKS = 3
-_ENDED_STATUSES = frozenset({"SUCCEEDED", "FAILED", "ABORTED", "TIMED_OUT", "SKIPPED"})
+_ENDED_STATUSES = frozenset(TERMINAL_EXECUTION_STATUSES)
 _BATCH_GET_KEYS = 100
 # The expiry an unread slot row is given: held.
 _HELD_FOREVER = 2 ** 62

@@ -749,7 +749,7 @@ else:
 # append it and the file name to the output folder as they are: f"{output_dir}{relative_subdir}{name}"
 ```
 
-The fallback must allow for a key that does not contain the asset ID (`list.index` raises `ValueError`). A chained step's key follows `pipelines/{pipelineId}/{jobName}/output/{executionId}/files/{relative}/{filename}` and carries no `assetId`; a fallback may take the subdirectory from the segments between `output/{executionId}/files/` and the filename, and refuses a key that is neither shape rather than guessing (Image to 3D's `export.compute_relative_subdir`, CAD STEP's `cad_step_naming.relative_subdir_of`). `backendPipelines/tests/test_pipeline_input_asset_location.py` calls each hop of every pipeline listed there with stub events (every `boto3.client` it creates is a stub) and checks the Cosmos containers' subfolder; add a pipeline that keeps the input's subfolder to its `MANIFEST_PATH_PIPELINES`, and the suite that pins its container's use of the values to `PER_PIPELINE_SUITES`.
+The fallback must allow for a key that does not contain the asset ID (`list.index` raises `ValueError`). A chained step's key follows `pipelines/{pipelineId}/{jobName}/output/{executionId}/files/{relative}/{filename}` and carries no `assetId`; a fallback may take the subdirectory from the segments between `output/{executionId}/files/` and the filename, and refuses a key that is neither shape rather than guessing (Image to 3D's `export.compute_relative_subdir`, CAD STEP's `cad_step_naming.relative_subdir_of`). `backendPipelines/tests/test_pipeline_input_asset_location.py` calls each hop of every pipeline listed there with stub events (every `boto3.client` it creates is a stub) and checks the Cosmos containers' subfolder; add a pipeline that keeps the input's subfolder to its `MANIFEST_PATH_PIPELINES`, and the suite that pins its container's use of the values to `PER_PIPELINE_SUITES`. Every `vamsExecute*.py` handler is found on disk and must be in `MANIFEST_PATH_PIPELINES` or in `NO_SUBFOLDER_PIPELINES` with a reason (the file's path as key), so a new pipeline fails `test_every_vams_execute_handler_is_covered_or_opted_out` until it takes a side. Read the manifest once, in `vamsExecute`, where a failure reaches the task token, and thread `inputRelativePath`; a state without a catch (`constructPipeline`) never re-reads it, and never swallows a failed read to fall back to a guess (RapidPipeline ECS did, #2359).
 
 **`assetId` still travels** for asset identity (metadata lookups, output naming, the arity-`none` fallback):
 
@@ -1692,7 +1692,7 @@ so no suite there runs `--strict-markers` and an unregistered marker only warns.
 `unit` through a `pytest_configure` hook in their `conftest.py`; none registers `temporary`.
 
 **A rule that must hold for EVERY pipeline goes in `backendPipelines/tests/`.**
-`test_open_pipeline_extension_gates.py` is the worked example: it loads all eight `openPipeline.py`
+`test_open_pipeline_extension_gates.py` is the worked example: it loads all nine `openPipeline.py`
 handlers by path under per-pipeline module names and asserts each tests EXACT membership of its parsed
 `ALLOWED_INPUT_FILEEXTENSIONS` list. `in` against the joined env string is substring containment, which
 admits any prefix of a listed extension (`.us` passes for `.usd,.usda`), and the loose form spread by
@@ -1929,6 +1929,21 @@ What an upstream tool writes is a second thing to read from its source rather th
     A pipeline that embeds also vendors `vectorsearch/embeddings.py`; its canonical copy is
     `backend/backend/common/vectorsearch/embeddings.py` and the same edit-then-`cp` rule applies, pinned by
     `backendPipelines/system/genAiMetadata/lambda/tests/test_sysgenai_vendored_copies.py`.
+
+    The manifest also names the owning account of a cross-account input bucket (`inputFiles[].bucketAccountId`,
+    empty for the default bucket, an external bucket whose entry leaves it unset and a registration written before
+    the field existed). `resolve_inputs` registers it (`register_bucket_owners`), and every request the helper's
+    `s3_client_for_region()` clients send for that bucket carries `ExpectedBucketOwner` (and
+    `ExpectedSourceBucketOwner` for a copy source) through a botocore `before-parameter-build.s3` hook, so a
+    bucket name re-registered by another account answers `AccessDenied`. A bucket without an owner is called
+    exactly as before and presigned URLs never carry it. **Coverage is narrow today**: only the five call sites
+    that use `manifestHelper.s3_client_for_region()` (`common/compliance_output.py`, Video SOP/BOM input reads,
+    3D thumbnail `computeTier.py`, Isaac Lab `openPipeline.py`, SYSTEM GenAI metadata `constructPipeline.py`) pass
+    the owner. Most pipeline Lambdas keep their own `boto3.client('s3')` and send none, no container passes it,
+    and the manifest carries no owner for the output bucket. Extending it is a follow-up (a `bucketOwners` map
+    in each definition beside `bucketRegions`, plus each container's S3 helper). Edit the canonical copy and
+    `cp` it to all 21 copies (see above); test:
+    `backendPipelines/tests/test_manifest_helper_expected_bucket_owner.py`.
 
     An asset bucket may be in another Region than the deployment. The manifest names it on every input
     file (`inputFiles[].bucketRegion`, plus `bucketAccountId` for a cross-account bucket) and on the

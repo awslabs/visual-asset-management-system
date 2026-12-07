@@ -1654,7 +1654,8 @@ export const revertFileVersion = async ({ databaseId, assetId, filePath, version
  * @param {string} params.databaseId - Database ID
  * @param {string} params.assetId - Asset ID
  * @param {Object} params.updateData - Data to update (assetName, description, isDistributable, tags)
- * @returns {Promise<boolean|{message}|any>}
+ * @returns `[true, message]`, or `[false, message, status?]` with the HTTP status of a refusal (none for
+ * a request the AWS WAF web ACL blocked)
  */
 export const updateAsset = async ({ databaseId, assetId, updateData }: any) => {
     try {
@@ -1682,7 +1683,11 @@ export const updateAsset = async ({ databaseId, assetId, updateData }: any) => {
         }
     } catch (error: any) {
         console.log("Error updating asset:", error);
-        return [false, error?.message || "Failed to update asset"];
+        return [
+            false,
+            error?.message || "Failed to update asset",
+            isRequestBlocked(error) ? undefined : error?.status,
+        ];
     }
 };
 
