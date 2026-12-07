@@ -68,9 +68,10 @@ class TestPayloadContract:
         assert reindexer.vector_store.calls == []
         reindexer.lambda_client.invoke.assert_not_called()
 
-    def test_the_public_keys_are_exactly_the_five_of_the_spec_plus_the_continuation(self, reindexer):
+    def test_the_public_keys_are_exactly_the_spec_keys_plus_the_continuation(self, reindexer):
         assert reindexer.ALLOWED_KEYS == frozenset(
-            {"operation", "dryRun", "limit", "databaseId", "startAfter", "continuation", "skipIndexed"})
+            {"operation", "dryRun", "limit", "databaseId", "startAfter", "continuation", "skipIndexed",
+             "refreshLocationIndex"})
 
 
 @pytest.mark.unit

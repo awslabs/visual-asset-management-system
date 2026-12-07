@@ -2181,6 +2181,42 @@ global_settings:
           line_end: 721
           value_sha1_prefix: "a3c98af4"
           reason: documentation example, a placeholder, example ARN or name prefix
+        - rule_id: SECRET-SECRET-KEYWORD
+          path: documentation/docusaurus-site/docs/pipelines/image-to-3d.md
+          line_start: 245
+          line_end: 245
+          value_sha1_prefix: "f9ecb5d2"
+          reason: documentation example, a Secrets Manager ARN with the example account
+        - rule_id: SECRET-SECRET-KEYWORD
+          path: documentation/docusaurus-site/docs/pipelines/nvidia-cosmos-3.md
+          line_start: 194
+          line_end: 194
+          value_sha1_prefix: "f9ecb5d2"
+          reason: documentation example, a Secrets Manager ARN with the example account
+        - rule_id: SECRET-SECRET-KEYWORD
+          path: documentation/docusaurus-site/docs/pipelines/nvidia-cosmos-predict.md
+          line_start: 153
+          line_end: 153
+          value_sha1_prefix: "f9ecb5d2"
+          reason: documentation example, a Secrets Manager ARN with the example account
+        - rule_id: SECRET-SECRET-KEYWORD
+          path: documentation/docusaurus-site/docs/pipelines/nvidia-cosmos-reason.md
+          line_start: 150
+          line_end: 150
+          value_sha1_prefix: "f9ecb5d2"
+          reason: documentation example, a Secrets Manager ARN with the example account
+        - rule_id: SECRET-SECRET-KEYWORD
+          path: documentation/docusaurus-site/docs/pipelines/nvidia-cosmos-transfer.md
+          line_start: 163
+          line_end: 163
+          value_sha1_prefix: "f9ecb5d2"
+          reason: documentation example, a Secrets Manager ARN with the example account
+        - rule_id: SECRET-SECRET-KEYWORD
+          path: documentation/docusaurus-site/docs/pipelines/nvidia-gr00t-finetune.md
+          line_start: 319
+          line_end: 319
+          value_sha1_prefix: "f9ecb5d2"
+          reason: documentation example, a Secrets Manager ARN with the example account
 
         # Upgrade migration config template. The values are DynamoDB table-name placeholders
         # (YOUR-STACK-...-XXXXX) that the operator replaces.
