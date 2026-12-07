@@ -797,6 +797,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Fewer calls from a throttled Parameter Store read** — A single-parameter read that stays throttled makes at most five calls inside its 4-second budget, instead of about 11, so it takes less of the account's Parameter Store capacity from the reads that can succeed. (issue #1900)
 -   **MultiPoint locations on the Search map** — The Search page's Map view draws a MultiPoint location as one marker per point instead of a filled shape with a line through its points, and a LineString location as a line without a fill. A point outside the longitude and latitude range gets no marker, and one page draws at most 1,000 point markers. (issue #2324)
 -   **Viewer information boxes and the wide/fullscreen buttons** — The Cesium viewer's bottom-right boxes (the controls hint, the tileset count and the measurement hint) and the Needle USD and VEERUM viewers' information box shown with file errors sit above the viewer's wide and fullscreen buttons, which covered them. (issue #2344)
+-   **Splat Toolbox run with both steps off** — A Gaussian Splat Toolbox run with "Run camera reconstruction" and "Run splat training" both off while the blur filter is on and neither pose prior is on fails at once with the reason, instead of running without end until the job is stopped. (issue #2235)
 
 **Documentation:**
 
