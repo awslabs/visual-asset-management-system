@@ -351,7 +351,8 @@ class TestMockParity:
     copy decisions as the shipped module."""
 
     SURFACE = ["deployment_region", "lambdas_in_vpc", "s3_client_for_region", "s3_resource_for_region",
-               "bucket_region", "bucket_region_fields", "register_bucket_region", "bucket_region_for_name",
+               "bucket_region", "bucket_region_fields", "register_bucket_region",
+               "register_bucket_owner", "expected_bucket_owner", "bucket_region_for_name",
                "s3_client_for_bucket", "s3_resource_for_bucket", "s3_client_for_bucket_name",
                "s3_resource_for_bucket_name", "copy_s3_object", "RegionRoutingS3Client",
                "RegionRoutingS3Resource", "region_routing_s3_client", "region_routing_s3_resource",

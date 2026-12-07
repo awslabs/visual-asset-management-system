@@ -1436,6 +1436,8 @@ they derive their subject from whatever exists and skip when a precondition is a
 specs stay untracked. Shared selector knowledge lives in `e2e/support/fixtures.ts`; `e2e/auth.setup.ts`
 performs the one-time Cognito login and saves `storageState` for the rest of the suite.
 
+The Admin - Auth pages (API keys, roles, access control constraints, Cognito users) have core specs `e2e/auth.apikeys.spec.ts`, `auth.roles.spec.ts`, `auth.constraints.spec.ts` and `auth.cognitousers.spec.ts`; their limited-role cases need `E2E_READONLY_USERNAME` / `E2E_READONLY_PASSWORD`.
+
 See `web/e2e/CLAUDE.md` for the full rules, the tracked-vs-ad-hoc boundary, and the selector reference.
 
 ---
