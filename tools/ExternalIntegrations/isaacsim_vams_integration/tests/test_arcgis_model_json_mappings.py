@@ -222,3 +222,12 @@ class TestCliVersionCheckParity:
         body = source[source.index("private async Task EnsureAuthenticatedAsync"):]
         assert body.index("await EnsureCliVersionAsync();") < body.index("CheckAuthenticationAsync()")
         assert "await EnsureCliVersionAsync();" in source[source.index("public async Task<string> LoginAsync"):]
+
+    def test_the_version_pattern_is_anchored_on_the_word_version(self, source):
+        assert r'@"\bversion\s+(\d+)\.(\d+)\.(\d+)"' in source
+
+    def test_a_failed_probe_does_not_block_but_a_missing_cli_does(self, source):
+        body = source[source.index("private async Task EnsureCliVersionAsync"):]
+        body = body[:body.index("_cliVersionChecked = true;")]
+        assert body.index("catch (VamsCliNotFoundException)") < body.index("catch (InvalidOperationException ex)")
+        assert "return;" in body[body.index("catch (InvalidOperationException ex)"):]

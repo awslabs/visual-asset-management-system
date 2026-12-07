@@ -675,7 +675,11 @@ class TestExecutionHistoryRows:
         panel._refresh_wf_panel()
         assert "/a1/x.stl" in dict(panel.recorder.label_args)
 
-    @pytest.mark.parametrize("key", ["", "/", "/a1", "/a1/"])
+    def test_the_folder_name_without_its_slash_is_shown_as_stored(self, panel):
+        """The backend does not hold it in the location, so the raw key shows (not a dash)."""
+        assert "/a1" in self._row(panel, "/a1")
+
+    @pytest.mark.parametrize("key", ["", "/", "/a1/"])
     def test_a_whole_asset_execution_shows_a_dash(self, panel, key):
         assert "-" in self._row(panel, key)
 

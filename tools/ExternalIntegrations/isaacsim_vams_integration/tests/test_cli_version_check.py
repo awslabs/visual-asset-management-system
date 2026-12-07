@@ -17,6 +17,10 @@ from vams.connector.isaacsim.storage_adapter import cli_version as cv
     ("VamsCLI version 2.10.3-rc1", (2, 10, 3)),
     ("2.6.7", (2, 6, 7)),
     ("", None), (None, None), ("no version here", None),
+    # a wrapper that prints another dotted number first is not an old CLI
+    ("urllib3 1.26.5\nVamsCLI version 2.7.0\n", (2, 7, 0)),
+    ("urllib3 1.26.5\n", None),
+    ("warning: python 3.9.1 is old\n", None),
 ])
 def test_parse_version(text, expected):
     assert cv.parse_version(text) == expected
@@ -118,3 +122,33 @@ def test_the_adapter_process_exits_with_the_message_on_an_old_cli(monkeypatch, c
     monkeypatch.setitem(sys.modules, "vamscli.version", fake)
     assert server.main(["--profile", "p"]) == 2
     assert "needs VAMS CLI 2.7.0 or later" in capsys.readouterr().err
+
+
+def _start(monkeypatch, version_text):
+    """Run the extension's on_startup with Kit stubs and a fake `vamscli --version`; returns what it opened."""
+    from vams.connector.isaacsim import extension as ex
+
+    monkeypatch.setattr(module.shutil, "which", lambda _: "/bin/vamscli")
+    monkeypatch.setattr(module.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(
+        cmd, 0, stdout=version_text, stderr=""))
+    settings = types.SimpleNamespace(get=lambda key: None)
+    monkeypatch.setattr(ex.carb, "settings", types.SimpleNamespace(get_settings=lambda: settings))
+    monkeypatch.setattr(ex, "_defer", lambda fn: None)
+    extension = ex.VamsConnectorExtension()
+    shown = []
+    extension._show_error_window = lambda title, message: shown.append((title, message))
+    extension._init_state = lambda: shown.append(("INIT_STATE", ""))
+    extension._build_window = lambda: shown.append(("BUILD_WINDOW", ""))
+    extension.on_startup("test-ext")
+    return shown
+
+
+def test_startup_with_an_old_cli_opens_the_too_old_window_and_no_panel(monkeypatch):
+    shown = _start(monkeypatch, "VamsCLI version 2.6.6\n")
+    assert [title for title, _ in shown] == ["VAMS CLI Too Old"]
+    assert "2.6.7" in shown[0][1] and "2.6.6" in shown[0][1]
+
+
+@pytest.mark.parametrize("text", ["VamsCLI version 2.6.7\n", "VamsCLI version 2.7.0\n", "garbled"])
+def test_startup_with_a_supported_or_unreadable_cli_builds_the_panel(monkeypatch, text):
+    assert [title for title, _ in _start(monkeypatch, text)] == ["INIT_STATE", "BUILD_WINDOW"]

@@ -88,7 +88,7 @@ namespace VamsDatabaseExplorer.Services
         /// </summary>
         public static readonly Version MinimumCliVersion = new Version(2, 6, 7);
 
-        private static readonly Regex CliVersionPattern = new Regex(@"(\d+)\.(\d+)\.(\d+)", RegexOptions.Compiled);
+        private static readonly Regex CliVersionPattern = new Regex(@"\bversion\s+(\d+)\.(\d+)\.(\d+)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
         // Set once the installed CLI has passed the check; a failed check is repeated, so an
         // upgrade is picked up without restarting ArcGIS Pro.
@@ -405,7 +405,7 @@ namespace VamsDatabaseExplorer.Services
         /// <summary>
         /// Reads the installed CLI version once (vamscli --version, which needs no profile) and throws
         /// <see cref="VamsCliVersionException"/> when it is older than <see cref="MinimumCliVersion"/>.
-        /// An output with no version never blocks.
+        /// An output with no version, or a probe that fails, never blocks.
         /// </summary>
         private async Task EnsureCliVersionAsync()
         {
@@ -413,7 +413,22 @@ namespace VamsDatabaseExplorer.Services
             {
                 return;
             }
-            var output = await ExecuteCommandAsync("vamscli", new List<string> { "--version" }, useProfile: false);
+            string output;
+            try
+            {
+                output = await ExecuteCommandAsync("vamscli", new List<string> { "--version" }, useProfile: false);
+            }
+            catch (VamsCliNotFoundException)
+            {
+                throw;
+            }
+            catch (InvalidOperationException ex)
+            {
+                // A probe that fails (for example a broken Python environment) never blocks: the first real
+                // command reports the failure. It is tried again at the next call.
+                System.Diagnostics.Debug.WriteLine($"VamsCliService: CLI version probe failed: {ex.Message}");
+                return;
+            }
             var installed = ParseCliVersion(output);
             var problem = DescribeCliVersionProblem(installed, MinimumCliVersion);
             if (problem != null)

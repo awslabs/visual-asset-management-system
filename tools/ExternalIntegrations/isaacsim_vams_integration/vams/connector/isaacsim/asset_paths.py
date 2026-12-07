@@ -59,7 +59,9 @@ def stored_key_path_in_asset(stored_key, location_key):
         return None
     body = (stored_key or "").lstrip("/")
     if location.endswith("/"):
-        if body in (location, location[:-1]):
+        # As the backend: the folder marker (the key with its trailing slash) is the asset's folder; the same
+        # name without the slash is not held by the location.
+        if body == location:
             return "/"
         return "/" + body[len(location):] if body.startswith(location) else None
     if not _held_by_single_file(body, location):

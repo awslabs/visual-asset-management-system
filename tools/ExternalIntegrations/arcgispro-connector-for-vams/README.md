@@ -70,7 +70,7 @@ Verify the installation:
 vamscli --version    # VamsCLI version 2.6.7 or later
 ```
 
-The connector reads this version before its first sign-in or listing and, when the CLI is older than 2.6.7, shows a message that names the installed and the needed version. Install the CLI from the same VAMS release as the connector.
+The connector reads this version before its first sign-in or listing and, when the CLI is older than 2.6.7, shows a message that names the installed and the needed version. A version it cannot read, or a `--version` call that fails, does not block: the first real command reports the failure. Install the CLI from the same VAMS release as the connector.
 
 #### 2. Configure a VAMS CLI profile
 

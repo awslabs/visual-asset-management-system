@@ -10,7 +10,9 @@ from vams.connector.isaacsim.asset_paths import stored_key_path_in_asset as path
     ("/team1/a1/x.stl", "team1/a1/", "/x.stl"),
     ("/db/a1/x.stl", "db/a1/", "/x.stl"),
     ("/a1/", "a1/", "/"),
-    ("/a1", "a1/", "/"),
+    # As the backend's relative_path_in: the folder name without its trailing slash is not held by the location
+    ("/a1", "a1/", None),
+    ("team1/a1", "team1/a1/", None),
     ("/other/x.stl", "a1/", None),
     ("/a10/x.stl", "a1/", None),
     ("/a1/x.stl", "", None),
