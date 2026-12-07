@@ -1434,6 +1434,11 @@ they derive their subject from whatever exists and skip when a precondition is a
 specs stay untracked. Shared selector knowledge lives in `e2e/support/fixtures.ts`; `e2e/auth.setup.ts`
 performs the one-time Cognito login and saves `storageState` for the rest of the suite.
 
+Compliance UI: `e2e/compliance.spec.ts` (the four admin pages and a database's overview; mutates nothing)
+and `e2e/compliance.lifecycle.spec.ts` (create and edit a schema, bind, evaluate, quarantine, exception,
+release, audit, unbind, and a limited role, on scratch data it removes itself), with helpers in
+`e2e/support/complianceFixtures.ts`.
+
 See `web/e2e/CLAUDE.md` for the full rules, the tracked-vs-ad-hoc boundary, and the selector reference.
 
 ---
