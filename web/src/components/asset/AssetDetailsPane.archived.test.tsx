@@ -163,23 +163,16 @@ describe("AssetDetailsPane for an archived asset", () => {
         await waitFor(() => expect(mockDownloadAsset).toHaveBeenCalled());
     });
 
-    it("disables Edit with its reason when the role may not update the asset, and enables it otherwise", async () => {
-        renderPane({
+    it("offers Edit on a live asset although the role's route listing names no route (#2451)", async () => {
+        // The listing mock above allows nothing; Edit is not gated on it, and the API decides the save.
+        const { onOpenUpdateAsset } = renderPane({
             isArchived: false,
             asset: { ...archivedAsset, status: undefined },
-            updateDisabledReason: "Your role does not allow editing this asset.",
         });
         const edit = screen.getByRole("button", { name: "Edit" });
-        expect(edit).toHaveAttribute("aria-disabled", "true");
-        await screen.findByRole("button", { name: /subscribe/i });
-    });
-
-    it("leaves Edit enabled when no reason is passed", async () => {
-        renderPane({ isArchived: false, asset: { ...archivedAsset, status: undefined } });
-        expect(screen.getByRole("button", { name: "Edit" })).not.toHaveAttribute(
-            "aria-disabled",
-            "true"
-        );
+        expect(edit).not.toHaveAttribute("aria-disabled", "true");
+        fireEvent.click(edit);
+        expect(onOpenUpdateAsset).toHaveBeenCalledTimes(1);
         await screen.findByRole("button", { name: /subscribe/i });
     });
 });
