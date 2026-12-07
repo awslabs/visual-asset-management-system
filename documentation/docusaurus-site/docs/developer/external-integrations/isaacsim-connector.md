@@ -185,6 +185,8 @@ echo "$IDP_JWT" | vamscli auth login --user-id user@example.com --token-override
 
 ### Extension UI
 
+![The VAMS Connector window in Isaac Sim: the File Browser lists an asset's USD files and textures, pallet.usd is selected, and its Actions offer Open Stage, Add USD Reference and Download Only, with the warehouse scene in the viewport beside it](/img/isaacsim_connector_add_usd_reference_20261112_v2.7.webp)
+
 Once enabled, the extension opens a **VAMS Connector** window with:
 
 1.  **Authentication** -- Enter credentials and click the appropriate login button
