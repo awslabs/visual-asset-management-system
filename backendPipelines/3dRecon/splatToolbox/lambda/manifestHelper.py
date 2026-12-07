@@ -14,7 +14,8 @@ everything static a pipeline needs:
     {
       "schemaVersion": 1,
       "inputFiles": [ { "relativePath", "databaseId", "assetId",
-                        "assetRootS3Key", "auxPreviewPrefix", "bucket", "bucketRegion",
+                        "assetRootS3Key", "assetRootBucket", "bucketId",
+                        "auxPreviewPrefix", "bucket", "bucketRegion",
                         "bucketAccountId", "key", "versionId" } ],
       "inputMetadataS3Location": "s3://.../metadata.json",
       "outputs": { "bucket", "bucketRegion", "files", "previews", "metadata", "results" },  # bucket + relative keys

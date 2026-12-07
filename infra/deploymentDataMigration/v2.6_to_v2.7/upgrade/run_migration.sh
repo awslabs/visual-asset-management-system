@@ -2,8 +2,8 @@
 # Script to run the VAMS v2.6 to v2.7 migration (asset location folder keys, asset location file to folder,
 # orphaned trigger cleanup, vector index backfill, system-pipeline retirement report, asset location index
 # backfill)
-# Usage: ./run_migration.sh [config_file] [--execute] [--resume] [--clear-vectors] [--async]
-#                           [--generate-metadata-for-existing-files]
+# Usage: ./run_migration.sh [config_file] [--execute] [--resume] [--clear-vectors] [--reanalyze-all] [--async]
+#                           [--generate-metadata-for-existing-files] [--report-orphan-folders]
 #                           [--steps STEP] [--limit N] [--profile NAME] [--region NAME]
 #                           [--log-level LEVEL] [--confirm-account ID]
 #
@@ -35,7 +35,7 @@ while [ $# -gt 0 ]; do
             EXTRA_ARGS+=("$1")
             shift
             ;;
-        --resume|--clear-vectors|--async|--generate-metadata-for-existing-files|--report-orphan-folders)
+        --resume|--clear-vectors|--reanalyze-all|--async|--generate-metadata-for-existing-files|--report-orphan-folders)
             EXTRA_ARGS+=("$1")
             shift
             ;;
@@ -44,7 +44,7 @@ while [ $# -gt 0 ]; do
             shift
             ;;
         --*)
-            echo "Error: unknown flag '$1'. Supported: --execute --resume --clear-vectors --async"
+            echo "Error: unknown flag '$1'. Supported: --execute --resume --clear-vectors --reanalyze-all --async"
             echo "       --generate-metadata-for-existing-files --report-orphan-folders"
             echo "       --steps --limit --profile --region --log-level --confirm-account"
             exit 1

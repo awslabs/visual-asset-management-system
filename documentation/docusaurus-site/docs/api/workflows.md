@@ -1073,7 +1073,7 @@ Executing requires access to this route plus `GET` permission on the workflow, `
 The execution starts in every case.
 
 :::note[An execution always runs its pipelines' current settings]
-A workflow's AWS Step Functions definition encodes each referenced pipeline's execution type, target, callback mode, timeouts, and AWS Deadline Cloud job settings. Before starting, the launch checks that the workflow's deployed definition was built from those pipelines' current settings, and redeploys the workflow first when it was not — a pipeline changed and its background redeploy has not reached this workflow yet, or the workflow was deployed by an earlier release. The execution then starts on the published state machine version built from those settings. When the workflow cannot be brought up to date, nothing is started and the request returns `409`.
+A workflow's AWS Step Functions definition encodes each referenced pipeline's execution type, target, callback mode, timeouts, and AWS Deadline Cloud job settings. Before starting, the launch checks that the workflow's deployed definition was built from those pipelines' current settings, and redeploys the workflow first when it was not — a pipeline changed and its background redeploy has not reached this workflow yet, or the workflow was deployed by an older VAMS deployment. The execution then starts on the published state machine version built from those settings. When the workflow cannot be brought up to date, nothing is started and the request returns `409`.
 :::
 
 ### Error responses

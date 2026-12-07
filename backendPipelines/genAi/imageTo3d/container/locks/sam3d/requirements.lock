@@ -315,9 +315,9 @@ fastjsonschema==2.22.3 ; platform_machine == 'x86_64' and sys_platform == 'linux
 ffmpy==1.0.0 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
     --hash=sha256:5640e5f0fd03fb6236d0e119b16ccf6522db1c826fdf35dcb87087b60fd7504f \
     --hash=sha256:b12932e95435c8820f1cd041024402765f821971e4bae753b327fc02a6e12f8b
-filelock==4.2.12 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
-    --hash=sha256:21decfec02f116ed4c954433cdb31f28c3b346b784543177b6d7059da2702ee9 \
-    --hash=sha256:7e7da24d3ac39268b0f156e56870001de44886318f092f9d851e692f7114d6dd
+filelock==4.3.0 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
+    --hash=sha256:143407310acf479e82d88068e3b9a6486f45fb410c0ed8729fe7359eaabeb6f1 \
+    --hash=sha256:f933f39f7e01249a4a49b9abab30edc6d4b874624c3de5dd0b0d137aa8adb979
 findpydeps==0.2.8 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
     --hash=sha256:025dac77d71519f702266bb1fb68bde8cd420a5b338092e052843d16e771052c
 fire==0.7.1 ; platform_machine == 'x86_64' and sys_platform == 'linux' \

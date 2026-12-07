@@ -9,13 +9,13 @@ Download as Zip is available when your administrator enables it for the deployme
 -   Any mix of files and folders from one asset, or the whole asset.
 -   The current files, or the file versions recorded in an asset version.
 -   Only assets that are distributable and not archived.
--   Only assets whose location is a folder. Download the files of an asset created on a single Amazon S3 object before v2.7, which the v2.6 to v2.7 upgrade step `assetLocationFileToFolder` has not converted to a folder, directly instead.
+-   Only assets whose location is a folder. Download the files of an asset created on a single Amazon S3 object, which the upgrade step `assetLocationFileToFolder` has not converted to a folder, directly instead.
 
 The archive holds the files the **File Manager** lists. The generated preview images of files (`{file}.previewFile.{ext}`, such as `model.glb.previewFile.png`), which the file list does not show, are left out of every zip download, under a folder, in the whole asset and in an asset version alike. A selection that holds nothing but such preview files is refused with **The selection has no files**.
 
 VAMS refuses the whole archive, rather than leaving files out, when a selected file is archived, a deleted version, in an archive storage class (Amazon S3 Glacier Flexible Retrieval or Glacier Deep Archive), or has a blocked executable file type, and when the selection exceeds the deployment's limits on file count or total size. The reason names the file, so you can adjust the selection and try again.
 
-VAMS also refuses an archive that holds a file and a folder of the same name, such as the file `/a.txt` and the file `/a.txt/b.txt`, because no folder can hold both when the archive is extracted. The reason names the file and one path in the folder (`'/a.txt' is a file and '/a.txt/b.txt' is in a folder of the same name`). Download the file and the folder separately: select the file alone in one zip download and the folder alone in another. An asset converted from a single file by the v2.6 to v2.7 upgrade step `assetLocationFileToFolder` holds such a pair when its file had a companion folder, for example `/model.glb` and `/model.glb/notes.txt`, so its whole asset is refused the same way.
+VAMS also refuses an archive that holds a file and a folder of the same name, such as the file `/a.txt` and the file `/a.txt/b.txt`, because no folder can hold both when the archive is extracted. The reason names the file and one path in the folder (`'/a.txt' is a file and '/a.txt/b.txt' is in a folder of the same name`). Download the file and the folder separately: select the file alone in one zip download and the folder alone in another. An asset converted from a single file by the upgrade step `assetLocationFileToFolder` holds such a pair when its file had a companion folder, for example `/model.glb` and `/model.glb/notes.txt`, so its whole asset is refused the same way.
 
 ## Creating a zip download
 
@@ -44,7 +44,7 @@ The asset's **Download Queue** tab opens on **My jobs**. When your role allows i
 -   You can download another user's finished archive when your role lets you download files from that asset. Its files are checked again when you choose **Download**, as for your own jobs.
 -   Only the user who requested a job can cancel or delete it, so another user's job shows no **Cancel** or **Delete**.
 -   Another user's job shows its selection summary (counts of files and folders), not the list of selected paths.
--   Jobs created before this view was added appear only to their requester until they expire.
+-   A job whose record has no asset key (a record that predates the asset index) appears only to its requester until it expires.
 -   Each download of another user's archive is recorded in the audit log with both user IDs.
 
 The search box above each list finds jobs by asset ID, asset name, request ID, archive name, or (with **Show all users**) the requester, and the refresh button beside it reloads the list. The search covers the jobs already loaded; when more jobs exist than one load holds, choose **Load more** to add older jobs, which the search then includes.
