@@ -194,6 +194,7 @@ This software includes third party software subject to the following copyrights:
 | boto3                 | 1.43.126   | Apache-2.0 |
 | botocore              | 1.43.126   | Apache-2.0 |
 | urllib3               | >=2.6.0,<3 | MIT        |
+| requests              | 2.34.2     | Apache-2.0 |
 
 ---
 

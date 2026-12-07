@@ -374,10 +374,12 @@ describe("Miris add-on with the upload pipeline", () => {
                     f.properties.Role?.["Fn::GetAtt"]?.[0] === role.logicalId
             )
         ).toHaveLength(1);
-        const statements = roleStatements(synth, role.stack, role.logicalId);
-        expect(statements).toHaveLength(1);
-        expect(statements[0].Action).toBe("dynamodb:PutItem");
-        expect(SynthResult.flatten(statements[0].Resource)).toMatch(/MetadataSchemaStorageTableV2/);
+        const allows = roleStatements(synth, role.stack, role.logicalId).filter(
+            (s) => s.Effect === "Allow"
+        );
+        expect(allows).toHaveLength(1);
+        expect(allows[0].Action).toBe("dynamodb:PutItem");
+        expect(SynthResult.flatten(allows[0].Resource)).toMatch(/MetadataSchemaStorageTableV2/);
     });
 });
 

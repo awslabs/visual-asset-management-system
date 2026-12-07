@@ -20,6 +20,7 @@ import * as s3AssetBuckets from "../../../../../helper/s3AssetBuckets";
 import * as Config from "../../../../../../config/config";
 import { storageResources } from "../../../../storage/storageBuilder-nestedStack";
 import * as ServiceHelper from "../../../../../helper/service-helper";
+import { stateMachineLogs } from "../../../../../helper/stateMachineLogging";
 import { Service } from "../../../../../helper/service-helper";
 import { BatchFargatePipelineConstruct } from "../../../../pipelines/constructs/batch-fargate-pipeline";
 import { VamsSchemaRegistration } from "../../../../pipelines/constructs/vamsSchemaRegistration-construct";
@@ -391,11 +392,7 @@ export class MirisUploadConstruct extends Construct {
         const stateMachine = new sfn.StateMachine(this, "MirisUploadInnerStateMachine", {
             definitionBody: sfn.DefinitionBody.fromChainable(definition),
             timeout: cdk.Duration.seconds(executionTimeoutSeconds),
-            logs: {
-                destination: stateMachineLogGroup,
-                includeExecutionData: true,
-                level: sfn.LogLevel.ALL,
-            },
+            logs: stateMachineLogs(stateMachineLogGroup),
             tracingEnabled: true,
         });
 

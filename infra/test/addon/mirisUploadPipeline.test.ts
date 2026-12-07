@@ -228,11 +228,11 @@ describe("Miris upload state machine and failure routes", () => {
         });
     });
 
-    test("the state machine logs ALL with execution data to a vended group, traced", () => {
+    test("the state machine logs ALL without execution data to a vended group, traced", () => {
         const sm = singleStateMachine(template);
         expect(sm.TracingConfiguration).toEqual({ Enabled: true });
         expect(sm.LoggingConfiguration.Level).toBe("ALL");
-        expect(sm.LoggingConfiguration.IncludeExecutionData).toBe(true);
+        expect(sm.LoggingConfiguration.IncludeExecutionData).toBe(false);
         const groupId =
             sm.LoggingConfiguration.Destinations[0].CloudWatchLogsLogGroup.LogGroupArn[
                 "Fn::GetAtt"
