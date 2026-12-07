@@ -39,7 +39,7 @@ The details pane is the top section and displays the asset's core properties alo
 
 ### Action Buttons
 
-The buttons follow what your role may do. **Edit**, **Delete** and **Subscribe** are shown disabled, with the reason on hover or focus, when your role does not include the action. The API checks every request, so a button that is enabled can still be refused for one asset. If the permission check could not run, the buttons say so and are checked again when you select one or return to the page. A server error while loading the asset says to try again in a moment.
+The buttons follow what your role may do. **Delete** and **Subscribe** are shown disabled, with the reason on hover or focus, when your role does not include the action. On a live asset, **Edit** is always offered, because a role may be allowed to update the assets of one database only; when the API refuses the save, the update asset modal stays open and shows the reason. The API checks every request, so a button that is enabled can still be refused for one asset. If the permission check could not run, the buttons say so and are checked again when you select one or return to the page. A server error while loading the asset says to try again in a moment.
 
 The details pane header includes three action buttons:
 

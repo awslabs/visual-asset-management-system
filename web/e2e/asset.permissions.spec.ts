@@ -4,15 +4,15 @@
  */
 
 /**
- * Core spec for the controls the asset page offers by route decision (#1642, #1886, #2146, #1162,
- * #1037, #2207).
+ * Core spec for the controls the asset page offers by route decision (#1886, #2146, #1162, #1037,
+ * #2207), and for Edit, which it offers to every role (#2451).
  *
  * Every allow or deny the page shows comes from `GET /auth/routes/api/allowed` through
- * `useAllowedRoutes`; the API still authorizes each call. Each case reads the real decision first and
- * expects the control to follow it, then withdraws one route from the answer (`denyApiRoutes`) and
- * expects the control disabled with its reason. Run the suite as the administrator, a
- * `database-readonly` role and a `database-user` role: the first half then follows each role's own
- * decision, with no second sign-in needed for the second half.
+ * `useAllowedRoutes`; the API still authorizes each call. A gated case withdraws one route from the
+ * answer (`denyApiRoutes`) and expects the control disabled with its reason. Edit is not gated: a
+ * role may hold PUT on the asset route for one database only, which the listing cannot report, so the
+ * Edit case expects the button enabled for every role, also with the route withdrawn. Run the suite as
+ * the administrator, a `database-readonly` role and a `database-user` role.
  *
  * Data (Rule 1): the asset comes from `findAssetsWithFiles`; a case skips with the reason when the
  * environment holds none. Nothing is created or changed (Rule 2): dialogs are opened and dismissed.
@@ -21,11 +21,9 @@
 import { test, expect, type Page } from "@playwright/test";
 import {
     actionDisabledReason,
-    allowedApiRoutes,
     apiContext,
     findAssetsWithFiles,
     openFileManager,
-    routeAllowed,
     type AssetFileRef,
 } from "./support/fixtures";
 import { denyApiRoutes } from "./support/routeDecision";
@@ -52,26 +50,17 @@ async function openAssetPage(page: Page, asset: AssetFileRef): Promise<void> {
     await expect(page.getByRole("heading", { level: 2 }).first()).toBeVisible({ timeout: 60_000 });
 }
 
-test.describe("Asset page: Edit follows the update route (#1642)", () => {
-    test("Edit is enabled exactly when the role's decision allows PUT on the asset route", async ({
-        page,
-    }) => {
+test.describe("Asset page: Edit is offered to every role (#2451)", () => {
+    test("Edit is enabled for the signed-in role", async ({ page }) => {
         const asset = await someAsset(page);
-        // The asset page reads the listing for its database and asset.
-        const routes = await allowedApiRoutes(page, {
-            databaseId: asset.databaseId,
-            assetId: asset.assetId,
-        });
-        test.skip(!routes, "No API context to read the route decision with");
         await openAssetPage(page, asset);
         const edit = page.getByRole("button", { name: "Edit", exact: true });
         await expect(edit).toBeVisible({ timeout: 30_000 });
-        const reason = await actionDisabledReason(edit);
-        if (routeAllowed(routes!, "PUT", ASSET_ROUTE)) expect(reason).toBe("");
-        else expect(reason).toMatch(/does not allow editing/i);
+        await expect(edit).toBeEnabled();
+        expect(await actionDisabledReason(edit)).toBe("");
     });
 
-    test("Edit is disabled, with its reason, when the decision withdraws the route", async ({
+    test("Edit stays enabled, and opens its dialog, when the decision withdraws the update route", async ({
         page,
     }) => {
         const asset = await someAsset(page);
@@ -79,7 +68,11 @@ test.describe("Asset page: Edit follows the update route (#1642)", () => {
         await openAssetPage(page, asset);
         const edit = page.getByRole("button", { name: "Edit", exact: true });
         await expect(edit).toBeVisible({ timeout: 30_000 });
-        expect(await actionDisabledReason(edit)).toMatch(/does not allow editing/i);
+        await expect(edit).toBeEnabled();
+        expect(await actionDisabledReason(edit)).toBe("");
+        await edit.click();
+        await expect(page.getByRole("dialog")).toBeVisible();
+        await page.keyboard.press("Escape");
     });
 });
 
