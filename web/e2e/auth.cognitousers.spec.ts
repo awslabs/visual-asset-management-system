@@ -55,6 +55,12 @@ test.describe("Cognito users page", () => {
         await expect(page.getByRole("button", { name: "Edit", exact: true })).toBeDisabled();
         await expect(page.getByRole("button", { name: "Delete Selected" })).toBeDisabled();
         await expect(page.getByRole("button", { name: "Reset Password" })).toBeDisabled();
+        // The create control opens the form.
+        await page.getByTestId("create-new-element-button").click();
+        const form = page.getByRole("dialog", { name: "Create Cognito User" });
+        await expect(form).toBeVisible();
+        await form.getByRole("button", { name: "Cancel" }).click();
+        await expect(form).toBeHidden();
         expect(errors, `console errors: ${errors.join(" | ")}`).toHaveLength(0);
         expect(failures, `failed API calls: ${failures.join(" | ")}`).toHaveLength(0);
     });
@@ -64,7 +70,15 @@ test.describe("Cognito users page", () => {
     }) => {
         const open = await openAuthPage(page, ROUTE, HEADING);
         test.skip(!open, "This role may not open the Cognito user page");
-        const before = await (await apiCaller(page))!.get("/user/cognito");
+        const api = (await apiCaller(page))!;
+        const idsOf = async () => {
+            const listed = await api.get("/user/cognito");
+            expect(listed.status).toBe(200);
+            const items = itemsOf(listed.body);
+            expect(items.length, "the user list is read from the answer").toBeGreaterThan(0);
+            return items.map((u) => u.userId).sort();
+        };
+        const before = await idsOf();
 
         await page.getByTestId("create-new-element-button").click();
         const dialog = page.getByRole("dialog", { name: "Create Cognito User" });
@@ -75,7 +89,9 @@ test.describe("Cognito users page", () => {
 
         await field(dialog, "userId").fill("ab");
         await expect(
-            dialog.getByText(/3-256 characters|valid User ID|Required/i).first()
+            dialog.getByText(
+                "User ID should be at least 3 characters alphanumeric with support for special characters: . + - @"
+            )
         ).toBeVisible();
         await field(dialog, "userId").fill(`e2e-user-${uniqueSuffix()}`);
         await field(dialog, "email").fill("not-an-email");
@@ -89,8 +105,7 @@ test.describe("Cognito users page", () => {
 
         await dialog.getByRole("button", { name: "Cancel" }).click();
         await expect(dialog).toBeHidden();
-        const after = await (await apiCaller(page))!.get("/user/cognito");
-        expect(itemsOf(after.body).length).toBe(itemsOf(before.body).length);
+        expect(await idsOf()).toEqual(before);
     });
 
     test("choosing a row turns on Edit, Delete and Reset Password; each opens its dialog", async ({

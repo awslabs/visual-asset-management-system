@@ -121,9 +121,13 @@ await deleteButton.click();
 await expect.poll(() => confirmText).toMatch(/cannot be undone/i);
 ```
 
-An ad-hoc spec may create and clean up its own throwaway data. A core spec may not, with one exception:
+An ad-hoc spec may create and clean up its own throwaway data. A core spec may not, with two exceptions:
 `zipdownloads.spec.ts` creates one zip job and deletes it again, only behind `E2E_ZIP_CREATE=1`, and
-skips that case with the reason without it (see "Running the suite").
+skips that case with the reason without it (see "Running the suite"). The Admin - Auth specs
+(`auth.apikeys`, `auth.roles`, `auth.constraints`, `auth.cognitousers`) create their own records with
+unique `e2e-` names, edit and delete them through the page, and remove them through the API in `finally`;
+they never edit or delete a record they did not create. Creating a Cognito user sends an invitation
+e-mail, so that case stays behind `E2E_COGNITO_CREATE_EMAIL`.
 
 ---
 
@@ -468,7 +472,7 @@ challenge manually.
 
 1. **Hardcoding seed ids** (`wseed-pipe-006`) in a core spec — see Rule 1.
 2. **Waiting on data to prove page load** — wait on the heading; data may legitimately be absent.
-3. **Mutating shared state** in a core spec (launching an execution, archiving, deleting) — Rule 2.
+3. **Mutating shared state** in a core spec (launching an execution, archiving, deleting) — Rule 2. The exceptions are data a spec creates itself with a unique name and removes again (the Admin - Auth specs, `zipdownloads` behind `E2E_ZIP_CREATE=1`), never a record it did not create.
 4. **Re-deriving selectors inline** instead of importing from `support/fixtures.ts` — Rule 3.
 5. **Committing an ad-hoc or `_probe` spec** — these are per-change and stay untracked.
 6. **Hardcoding credentials or the base URL** — use `E2E_USERNAME` / `E2E_PASSWORD` / `E2E_BASE_URL`.

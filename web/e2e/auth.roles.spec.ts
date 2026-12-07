@@ -53,6 +53,12 @@ test.describe("Roles page", () => {
                 .nth(1)
                 .or(page.getByText(/No (roles|items)/i).first())
         ).toBeVisible();
+        // The create control opens the form.
+        await page.getByTestId("create-new-element-button").click();
+        const form = page.getByRole("dialog", { name: "Create Role" });
+        await expect(form).toBeVisible();
+        await form.getByRole("button", { name: "Cancel" }).click();
+        await expect(form).toBeHidden();
         expect(errors, `console errors: ${errors.join(" | ")}`).toHaveLength(0);
     });
 
@@ -166,10 +172,19 @@ test.describe("Roles page", () => {
             const dialog = page.getByRole("dialog", { name: "Create Role" });
             await field(dialog, "role").fill(name);
             await field(dialog, "description").fill("e2e duplicate again");
+            const refused = page.waitForResponse(
+                (r) => r.request().method() === "POST" && /\/roles$/.test(r.url())
+            );
             await dialog.getByTestId("Create-authcriteria-button").click();
             // The dialog stays open with the refusal on the name field.
             await expect(dialog).toBeVisible();
-            await expect(dialog.locator("[class*=error]").first()).toBeVisible({ timeout: 30_000 });
+            const refusal = await refused;
+            expect(refusal.status()).toBe(400);
+            const refusalMessage = String((await refusal.json())?.message ?? "");
+            expect(refusalMessage).not.toBe("");
+            await expect(dialog.getByText(refusalMessage, { exact: false }).first()).toBeVisible({
+                timeout: 30_000,
+            });
             const listed = itemsOf((await api!.get("/roles")).body).filter(
                 (r) => r.roleName === name
             );
@@ -186,7 +201,13 @@ test.describe("Roles page", () => {
         const open = await openAuthPage(page, ROUTE, HEADING);
         test.skip(!open, "This role may not open the Roles page");
         await page.getByLabel("Filter Roles").fill("admin");
+        // Wait for the filtered list to settle (the row or the empty state) before deciding to skip.
         const row = page.getByRole("row").filter({ has: page.getByText("admin", { exact: true }) });
+        await expect(
+            row.first().or(page.getByText(/No (roles|items|matches)/i).first())
+        ).toBeVisible({
+            timeout: 45_000,
+        });
         test.skip((await row.count()) === 0, "This deployment has no seeded admin role");
         await selectRow(page, "admin");
         await page.getByRole("button", { name: "Edit", exact: true }).click();
@@ -221,6 +242,15 @@ test.describe("Roles page: limited role", () => {
                 source: "INTERNAL_SYSTEM",
             });
             expect([401, 403], "POST /roles for the limited role").toContain(denied.status);
+            // Update and delete, called only when the role's listing refuses them.
+            if (!routeAllowed(routes!, "PUT", "/roles")) {
+                const put = await api!.put("/roles", { roleName: name, description: "e2e denied" });
+                expect([401, 403], "PUT /roles for the limited role").toContain(put.status);
+            }
+            if (!routeAllowed(routes!, "DELETE", "/roles/{roleName}")) {
+                const del = await api!.del(`/roles/${name}`);
+                expect([401, 403], "DELETE /roles for the limited role").toContain(del.status);
+            }
 
             const open = await openAuthPage(page, ROUTE, HEADING);
             if (!open) {

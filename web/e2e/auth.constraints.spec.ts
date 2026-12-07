@@ -92,6 +92,12 @@ test.describe("Constraints page", () => {
         await expect(page.getByRole("columnheader", { name: /Name/ })).toBeVisible();
         await expect(page.getByRole("columnheader", { name: /Description/ })).toBeVisible();
         await expect(page.getByLabel("Filter constraints")).toBeVisible();
+        // The create control opens the editor.
+        await page.getByTestId("create-new-element-button").click();
+        const form = page.getByRole("dialog", { name: "Create Access Control Constraint" });
+        await expect(form).toBeVisible();
+        await form.getByRole("button", { name: "Cancel" }).click();
+        await expect(form).toBeHidden();
         expect(errors, `console errors: ${errors.join(" | ")}`).toHaveLength(0);
     });
 
@@ -326,6 +332,10 @@ test.describe("Constraints page: limited role", () => {
                 ...constraintBody(name, "e2e-denied-role", "e2e denied"),
             });
             expect([401, 403], "POST constraint for the limited role").toContain(denied.status);
+            if (!routeAllowed(routes!, "DELETE", "/auth/constraints/{constraintId}")) {
+                const del = await api!.del(`/auth/constraints/${name}`);
+                expect([401, 403], "DELETE constraint for the limited role").toContain(del.status);
+            }
             const open = await openAuthPage(page, ROUTE, HEADING);
             if (!open) {
                 await expect(page.getByText("You do not have access to this page")).toBeVisible();

@@ -52,10 +52,10 @@ export async function apiCaller(page: Page): Promise<ApiCaller | null> {
     };
 }
 
-/** The items of a list answer, whichever envelope the route uses (`message.Items`, `Items`, a bare array). */
+/** The items of a list answer, whichever envelope the route uses (`message.Items`, `Items`, `users`, a bare array). */
 export function itemsOf(body: any): any[] {
     const b = body?.message ?? body ?? {};
-    const items = b?.Items ?? b?.items ?? b;
+    const items = b?.Items ?? b?.items ?? b?.users ?? b;
     return Array.isArray(items) ? items : [];
 }
 
