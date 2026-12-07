@@ -314,3 +314,68 @@ describe("archived asset page (#870)", () => {
         expect(metadata.readOnly).toBe(true);
     });
 });
+
+// A custom role whose policies name one database, or one asset: the unscoped listing leaves the
+// asset's database-scoped routes out, and the listing for the page's database and asset holds them.
+describe("asset page actions for a role scoped to the asset's database or the asset", () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        __resetCache();
+        mockPaneProps.length = 0;
+        mockMetadataProps.length = 0;
+        mockDeleteModalProps.length = 0;
+        mockFetchAsset.mockResolvedValue([
+            true,
+            { assetId: "a1", assetName: "Bracket", databaseId: "db1" },
+        ]);
+    });
+
+    const renderScoped = async (scopedRoutes: any[]) => {
+        mockFetchAllowedApiRoutes.mockImplementation(
+            async (scope?: { databaseId?: string; assetId?: string }) =>
+                allowedRoutesResponse(
+                    scope?.databaseId === "db1" && scope?.assetId === "a1"
+                        ? scopedRoutes
+                        : DATABASE_READONLY_ROUTES
+                )
+        );
+        render(
+            <MemoryRouter initialEntries={["/databases/db1/assets/a1"]}>
+                <Routes>
+                    <Route path="/databases/:databaseId/assets/:assetId" element={<ViewAsset />} />
+                </Routes>
+            </MemoryRouter>
+        );
+        await waitFor(() => {
+            const last = mockPaneProps[mockPaneProps.length - 1];
+            expect(last).toBeDefined();
+            expect(last.deleteDisabledReason).not.toBe(PERMISSIONS_LOADING_REASON);
+        });
+        return {
+            pane: mockPaneProps[mockPaneProps.length - 1],
+            metadata: mockMetadataProps[mockMetadataProps.length - 1],
+        };
+    };
+
+    it("reads the listing for the page's database and asset", async () => {
+        await renderScoped(DATABASE_USER_ROUTES);
+        expect(mockFetchAllowedApiRoutes).toHaveBeenCalledWith({
+            databaseId: "db1",
+            assetId: "a1",
+        });
+    });
+
+    it("offers Delete and the metadata editor the scoped listing allows", async () => {
+        const { pane, metadata } = await renderScoped(DATABASE_USER_ROUTES);
+        expect(pane.deleteDisabledReason).toBeUndefined();
+        expect(metadata.readOnly).toBe(false);
+    });
+
+    it("keeps Delete disabled when the scoped listing refuses it", async () => {
+        const { pane, metadata } = await renderScoped(DATABASE_READONLY_ROUTES);
+        expect(pane.deleteDisabledReason).toBe(
+            `Your role does not allow archiving or deleting this ${Synonyms.asset}.`
+        );
+        expect(metadata.readOnly).toBe(true);
+    });
+});

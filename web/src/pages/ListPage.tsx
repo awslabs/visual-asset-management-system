@@ -47,6 +47,9 @@ function ListPageBody(props: any) {
         onCreateCallback,
         editEnabled,
         hideDeleteButton = false,
+        deleteEnabled,
+        // Receives the loaded rows, so a page can decide its row actions for each row.
+        onItemsChange,
         customFilterControls,
         customHeaderActions,
         onSelectionChange,
@@ -69,6 +72,11 @@ function ListPageBody(props: any) {
     const [error, setError] = useState<string | null>(null);
 
     const [openNewElement, setOpenNewElement] = useState(false);
+
+    useEffect(() => {
+        if (onItemsChange) onItemsChange(allItems);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [allItems]);
 
     useEffect(() => {
         const getData = async () => {
@@ -187,6 +195,7 @@ function ListPageBody(props: any) {
                         setReload={setReload}
                         UpdateSelectedElement={CreateNewElement}
                         hideDeleteButton={hideDeleteButton}
+                        deleteEnabled={deleteEnabled}
                         customFilterControls={customFilterControls}
                         customHeaderActions={customHeaderActions}
                         onSelectionChange={onSelectionChange}
@@ -232,8 +241,10 @@ ListPage.propTypes = {
     fetchElements: PropTypes.func.isRequired,
     fetchAllElements: PropTypes.func,
     onCreateCallback: PropTypes.func,
-    editEnabled: PropTypes.bool,
+    editEnabled: PropTypes.oneOfType([PropTypes.bool, PropTypes.func]),
     hideDeleteButton: PropTypes.bool,
+    deleteEnabled: PropTypes.func,
+    onItemsChange: PropTypes.func,
     customFilterControls: PropTypes.element,
     customHeaderActions: PropTypes.node,
     onSelectionChange: PropTypes.func,

@@ -134,7 +134,7 @@ export const AssetDetailsPane: React.FC<AssetDetailsPaneProps> = ({
         failed: routesFailed,
         can: canCallRoute,
         userId,
-    } = useAllowedRoutes();
+    } = useAllowedRoutes({ databaseId, assetId });
     // Compliance badge state
     const canReadCompliance = canCallRoute("GET", COMPLIANCE_STATE_API_ROUTE);
     // The badge is read for the asset the route names (`databaseId`, `assetId`), not for the loaded

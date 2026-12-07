@@ -207,7 +207,7 @@ const MirisStreamViewerComponent: React.FC<ViewerPluginProps> = ({
     // Bumped by every load, so an upload request that resolves after the viewed file changed is dropped.
     const loadGenerationRef = useRef(0);
 
-    const { can } = useAllowedRoutes();
+    const { can } = useAllowedRoutes({ databaseId, assetId });
     const canExecuteWorkflow = can("POST", EXECUTE_WORKFLOW_API_ROUTE);
     const canViewExecution = can("GET", EXECUTION_DETAILS_API_ROUTE);
     const canListExecutions = can("GET", ASSET_EXECUTIONS_API_ROUTE);

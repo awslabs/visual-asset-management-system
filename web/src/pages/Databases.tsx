@@ -18,9 +18,8 @@ import { featuresEnabled } from "../common/constants/featuresEnabled";
 import DatabaseMapThumbnail from "../components/search/SearchResults/DatabaseMapThumbnail";
 import { clearDatabaseMetadataCache } from "../components/search/SearchResults/databaseMetadataRequests";
 import { usePageTitle } from "../hooks/usePageTitle";
-import { useAllowedRoutes } from "../features/orchestration/permissions/useAllowedRoutes";
+import { useAllowedRoutesByDatabase } from "../features/orchestration/permissions/useAllowedRoutes";
 import { routeDisabledReason } from "../features/orchestration/permissions/routeDisabledReason";
-import { useAssetPageAccess } from "../hooks/useAssetPageAccess";
 
 // The API route the database compliance page reads; the column linking to it is shown only
 // when the caller may call it.
@@ -33,8 +32,10 @@ const DATABASE_BY_ID_API_ROUTE = "/database/{databaseId}";
 // The route the database metadata modal reads; the Metadata column opening it is shown only when
 // the caller may call it.
 const DATABASE_METADATA_API_ROUTE = "/database/{databaseId}/metadata";
-// The database name links to the database's assets page when the caller may open it
-// (useAssetPageAccess); otherwise to the compliance page, or it is not a link.
+// The routes the database's assets page lists from: search, or the database's asset listing when
+// the deployment runs without OpenSearch (as useAssetPageAccess).
+const SEARCH_API_ROUTE = "/search";
+const DATABASE_ASSETS_API_ROUTE = "/database/{databaseId}/assets";
 
 export default function Databases() {
     usePageTitle(Synonyms.Databases);
@@ -47,7 +48,16 @@ export default function Databases() {
     }, []);
     // Create is disabled, and Edit and Delete Selected are hidden, for a role whose API route
     // permissions do not allow them.
-    const { loading: permissionsLoading, failed: permissionsFailed, can } = useAllowedRoutes();
+    // Each row's Edit, Delete, Compliance and Metadata links, and its name link, are decided for the
+    // row's own database (one scoped listing per distinct database, useAllowedRoutesByDatabase);
+    // Create is decided on the unscoped listing.
+    const [databaseRows, setDatabaseRows] = useState<any[]>([]);
+    const {
+        loading: permissionsLoading,
+        failed: permissionsFailed,
+        can,
+        canFor,
+    } = useAllowedRoutesByDatabase(databaseRows.map((row: any) => row?.databaseId));
     const createDisabledReason = routeDisabledReason(
         permissionsLoading,
         permissionsFailed,
@@ -58,16 +68,37 @@ export default function Databases() {
     const config = appCache.getItem("config");
     const useMapView = config?.featuresEnabled?.includes(featuresEnabled.LOCATIONSERVICES);
     const mapStyleUrl = config?.locationServiceApiUrl;
-    const showCompliance = can("GET", COMPLIANCE_STATE_DATABASE_API_ROUTE);
-    const canEdit = can("PUT", DATABASE_BY_ID_API_ROUTE);
-    const canDelete = can("DELETE", DATABASE_BY_ID_API_ROUTE);
-    const showMetadata = can("GET", DATABASE_METADATA_API_ROUTE);
-    const { canOpenDatabaseAssets } = useAssetPageAccess();
-    const nameLinkTarget = canOpenDatabaseAssets
-        ? "assets"
-        : showCompliance
-        ? "compliance"
-        : "none";
+    const noOpenSearch = config?.featuresEnabled?.includes(featuresEnabled.NOOPENSEARCH);
+    const showComplianceFor = (row: any) =>
+        canFor(row?.databaseId, "GET", COMPLIANCE_STATE_DATABASE_API_ROUTE);
+    const canEditRow = (row: any) => canFor(row?.databaseId, "PUT", DATABASE_BY_ID_API_ROUTE);
+    const canDeleteRow = (row: any) => canFor(row?.databaseId, "DELETE", DATABASE_BY_ID_API_ROUTE);
+    const showMetadataFor = (row: any) =>
+        canFor(row?.databaseId, "GET", DATABASE_METADATA_API_ROUTE);
+    // The name links to the database's assets page when the caller may open it (search, or the
+    // database's asset listing without OpenSearch), else to its compliance page, else nothing.
+    const nameLinkTargetFor = (row: any) =>
+        (
+            noOpenSearch
+                ? canFor(row?.databaseId, "GET", DATABASE_ASSETS_API_ROUTE)
+                : canFor(row?.databaseId, "POST", SEARCH_API_ROUTE)
+        )
+            ? "assets"
+            : showComplianceFor(row)
+            ? "compliance"
+            : "none";
+    // The row decisions as one value, so the column definitions are rebuilt when any of them changes.
+    const rowDecisions = databaseRows
+        .map(
+            (row: any) =>
+                `${row?.databaseId}:${showComplianceFor(row)}:${showMetadataFor(
+                    row
+                )}:${nameLinkTargetFor(row)}`
+        )
+        .join("|");
+    // Edit and Delete Selected are shown when the unscoped listing allows them, or any row's does.
+    const canEditAny = can("PUT", DATABASE_BY_ID_API_ROUTE) || databaseRows.some(canEditRow);
+    const canDeleteAny = can("DELETE", DATABASE_BY_ID_API_ROUTE) || databaseRows.some(canDeleteRow);
 
     const listDefinition = useMemo(
         () =>
@@ -76,11 +107,13 @@ export default function Databases() {
                 showMapThumbnails: showMapThumbnails && useMapView,
                 MapThumbnailComponent: DatabaseMapThumbnail,
                 mapStyleUrl,
-                showCompliance,
-                showMetadata,
-                nameLinkTarget,
+                showCompliance: showComplianceFor,
+                showMetadata: showMetadataFor,
+                nameLinkTarget: nameLinkTargetFor,
+                items: databaseRows,
             }),
-        [showMapThumbnails, useMapView, mapStyleUrl, showCompliance, showMetadata, nameLinkTarget]
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [showMapThumbnails, useMapView, mapStyleUrl, rowDecisions]
     );
 
     const mapThumbnailToggle =
@@ -105,8 +138,10 @@ export default function Databases() {
                 createDisabledReason={createDisabledReason}
                 fetchAllElements={fetchAllDatabases}
                 fetchElements={fetchAllDatabases}
-                editEnabled={canEdit}
-                hideDeleteButton={!canDelete}
+                editEnabled={canEditAny ? canEditRow : false}
+                hideDeleteButton={!canDeleteAny}
+                deleteEnabled={canDeleteRow}
+                onItemsChange={setDatabaseRows}
                 customFilterControls={mapThumbnailToggle}
             />
             <Modal

@@ -57,7 +57,11 @@ test.describe("Asset page: Edit follows the update route (#1642)", () => {
         page,
     }) => {
         const asset = await someAsset(page);
-        const routes = await allowedApiRoutes(page);
+        // The asset page reads the listing for its database and asset.
+        const routes = await allowedApiRoutes(page, {
+            databaseId: asset.databaseId,
+            assetId: asset.assetId,
+        });
         test.skip(!routes, "No API context to read the route decision with");
         await openAssetPage(page, asset);
         const edit = page.getByRole("button", { name: "Edit", exact: true });

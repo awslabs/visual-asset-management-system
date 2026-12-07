@@ -232,7 +232,7 @@ export default function CreateDatabase({
         failed: permissionsFailed,
         retry: retryPermissions,
         can: canCallRoute,
-    } = useAllowedRoutes();
+    } = useAllowedRoutes({ databaseId: initState?.databaseId });
     // Compliance schema binding. Editing a database reads its current binding first, so the field
     // also needs the binding's GET there; a new database has no binding to read.
     const canBindComplianceSchema =
