@@ -196,17 +196,24 @@ export function buildMintMirisViewerKeyFunction(
     viewerKeyTable.grant(fun, "dynamodb:PutItem");
 
     // The file check before a key is minted: the asset's bucket from the buckets table, and one
-    // HeadObject of the file (s3:GetObject), on the asset buckets the status function lists.
+    // HeadObject of the file (s3:GetObject), on the asset buckets the status function lists. Without
+    // s3:ListBucket, S3 answers a HeadObject of a missing key or a delete marker with 403 instead of
+    // 404, so the function holds the status function's listing grant on the same buckets.
     storageResources.dynamo.s3AssetBucketsStorageTable.grantReadData(fun);
-    const assetObjectArns = s3AssetBuckets
-        .getS3AssetBucketRecords()
-        .map((record) => `${record.bucket.bucketArn}/*`);
-    if (assetObjectArns.length > 0) {
+    const assetBuckets = s3AssetBuckets.getS3AssetBucketRecords().map((record) => record.bucket);
+    if (assetBuckets.length > 0) {
+        fun.addToRolePolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: ["s3:ListBucket"],
+                resources: assetBuckets.map((bucket) => bucket.bucketArn),
+            })
+        );
         fun.addToRolePolicy(
             new iam.PolicyStatement({
                 effect: iam.Effect.ALLOW,
                 actions: ["s3:GetObject"],
-                resources: assetObjectArns,
+                resources: assetBuckets.map((bucket) => `${bucket.bucketArn}/*`),
             })
         );
     }

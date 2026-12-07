@@ -316,18 +316,24 @@ describe("Miris add-on with the upload pipeline", () => {
         const s3Statements = functionStatements(synth, MINT_HANDLER).filter((s) =>
             actionsOf(s).some((a) => a.startsWith("s3:"))
         );
-        // One HeadObject of the file before a key is minted: s3:GetObject and nothing else.
-        expect(s3Statements).toHaveLength(1);
-        expect(actionsOf(s3Statements[0])).toEqual(["s3:GetObject"]);
-        const objects = [s3Statements[0].Resource]
-            .flat()
-            .map((r: unknown) => SynthResult.flatten(r));
-        // The same buckets the status Lambda lists, each as its own object ARN.
+        const resourcesOf = (action: string) => {
+            const matching = s3Statements.filter((s) => actionsOf(s).includes(action));
+            expect(matching).toHaveLength(1);
+            expect(actionsOf(matching[0])).toEqual([action]);
+            return [matching[0].Resource].flat().map((r: unknown) => SynthResult.flatten(r));
+        };
+        // One HeadObject of the file before a key is minted (s3:GetObject), with the listing grant
+        // that makes S3 answer a missing key or a delete marker with 404 rather than 403.
+        expect(s3Statements).toHaveLength(2);
+        const objects = resourcesOf("s3:GetObject");
+        const buckets = resourcesOf("s3:ListBucket");
+        // The same buckets the status Lambda lists, each with its own object ARN.
         const [listing] = functionStatements(synth, STATUS_HANDLER).filter((s) =>
             actionsOf(s).includes("s3:ListBucket")
         );
         const listed = [listing.Resource].flat().map((r: unknown) => SynthResult.flatten(r));
         expect(listed.length).toBeGreaterThan(0);
+        expect(buckets).toEqual(listed);
         expect(objects).toEqual(listed.map((bucket) => `${bucket}/*`));
         const reads = JSON.stringify(
             functionStatements(synth, MINT_HANDLER).filter((s) =>
@@ -355,12 +361,13 @@ describe("Miris add-on with the upload pipeline", () => {
         expect(nestedObject(UPLOAD_GATE_HANDLER, "s3:GetObject")).toEqual([written]);
     });
 
-    test("the viewer key Lambda's only S3 action is reading an object", () => {
-        // No listing, write or delete: the file check before a key is minted is one HeadObject.
+    test("the viewer key Lambda's only S3 actions read an object and list its bucket", () => {
+        // No write or delete: the file check before a key is minted is one HeadObject.
         const actions = functionStatements(synth, MINT_HANDLER)
             .flatMap(actionsOf)
-            .filter((a) => a.startsWith("s3:"));
-        expect(actions).toEqual(["s3:GetObject"]);
+            .filter((a) => a.startsWith("s3:"))
+            .sort();
+        expect(actions).toEqual(["s3:GetObject", "s3:ListBucket"]);
     });
 
     test("the add-on creates no secret of its own", () => {
