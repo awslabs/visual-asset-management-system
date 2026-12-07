@@ -391,7 +391,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Web** A multi-select delete or archive attempts every selected item and names each refused one. ([#1902](https://github.com/awslabs/visual-asset-management-system/issues/1902))
 -   **Web** The VEERUM viewer streams each file of a multi-file selection from its own asset and database. ([#1944](https://github.com/awslabs/visual-asset-management-system/issues/1944))
 -   **Web** The file tree's "Show archived files" toggle wraps on narrow panels instead of clipping. ([#2117](https://github.com/awslabs/visual-asset-management-system/issues/2117))
--   **Web** A refused asset edit says that the role does not allow editing the asset, followed by the API's reason, and the update asset modal stays open. ([#2451](https://github.com/awslabs/visual-asset-management-system/issues/2451))
+-   **Web** An asset edit the API refuses for the role leads with "Your role does not allow editing this asset.", followed by the API's reason. ([#2451](https://github.com/awslabs/visual-asset-management-system/issues/2451))
 -   **Web** File Metadata is read-only for a role that may not write file metadata. ([#1886](https://github.com/awslabs/visual-asset-management-system/issues/1886))
 -   **Web** File versions' Revert To and Download are disabled, with the reason, for a role whose routes do not allow them; Download is also disabled for an asset that is not distributable (issue #1162). ([#2146](https://github.com/awslabs/visual-asset-management-system/issues/2146))
 -   **Web** The file manager's Execute Workflow action is disabled, with the reason, for a role that may not run workflows. ([#1037](https://github.com/awslabs/visual-asset-management-system/issues/1037))
