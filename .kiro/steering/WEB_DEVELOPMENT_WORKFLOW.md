@@ -1079,6 +1079,12 @@ deployment took by matching the served main-bundle hash to the local one
     and skips that case with the reason without it. A core spec that needs a second user reads it from
     `E2E_SECOND_USERNAME` / `E2E_SECOND_PASSWORD` (signed in with `signInAs`, never hardcoded) and skips
     without them. A spec lists its other opt-in variables in its header comment.
+-   A tracked spec may create what it tests in a database of its own and remove it again, through the `scratch`
+    fixture of `e2e/support/scratchData.ts` (unique `e2e-<token>` database, `createAsset`, `uploadFile`,
+    `onCleanup`; the test skips with the reason when the role may not create databases). It never writes to a
+    `GLOBAL` scope or a record it did not create, and it expects a control exactly when the API's allowed-route
+    list holds the route behind it. Specs of this kind: `metadataschema`, `asset.comments`, `asset.subscription`,
+    `asset.upload`, `asset.filemanager`, `asset.bucket-disconnected`, `orchestration.workflow-triggers`.
 
 ### **Rule E3: Use the shared harness, don't re-derive selectors**
 

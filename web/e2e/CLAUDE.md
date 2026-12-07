@@ -125,6 +125,12 @@ An ad-hoc spec may create and clean up its own throwaway data. A core spec may n
 `zipdownloads.spec.ts` creates one zip job and deletes it again, only behind `E2E_ZIP_CREATE=1`, and
 skips that case with the reason without it (see "Running the suite").
 
+### Scratch-data specs: tracked specs that create and remove their own data
+
+A tracked spec may create what it tests when it does so in a database of its own and removes it again. It asks for the `scratch` fixture from `support/scratchData.ts`, which creates a database with a unique name (`e2e-<token>`) on the first connected bucket, offers `createAsset`, `uploadFile` (a few bytes through the real upload API) and `onCleanup`, and on teardown deletes the assets, the registered extras and the database. The data is the spec's own, so it needs no seed and no environment fact (Rule 1 holds), and it touches nothing shared (Rule 2 holds). The fixture skips the test with the reason when the role may not list buckets or create databases, and it records anything it could not remove as a `cleanup-incomplete` annotation. Rules for such a spec: never write to a `GLOBAL` scope or to a record it did not create; call the API only with the signed-in user's token (the API makes every allow-or-deny decision, the spec reads the role's allowed routes with `allowedApiRoutes` and expects a control exactly when the API lists its route); a state the deployment cannot reach cheaply (a file over 1 GiB, a disconnected bucket, a confirmation e-mail) is produced by changing one API answer with `page.route` over a real record, and the spec header says what that proves and what it does not.
+
+Specs of this kind: `metadataschema.spec.ts`, `asset.comments.spec.ts`, `asset.subscription.spec.ts` (`E2E_SUBSCRIBE=1` subscribes for real; without it the toggle is driven against answered calls), `asset.upload.spec.ts`, `asset.filemanager.spec.ts`, `asset.bucket-disconnected.spec.ts`, `orchestration.workflow-triggers.spec.ts`.
+
 ---
 
 ## Rule 3: Use the shared harness, don't re-derive selectors
