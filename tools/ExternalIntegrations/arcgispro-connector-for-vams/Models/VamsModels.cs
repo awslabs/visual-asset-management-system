@@ -44,6 +44,8 @@ namespace VamsDatabaseExplorer.Models
         [JsonPropertyName("assetCount")]
         public int AssetCount { get; set; }
 
+        // The bucket fields below are informational. Nothing in the connector reads them, and none may be
+        // used to build an S3 path: files are read and written only through vamscli, by asset-relative path.
         [JsonPropertyName("defaultBucketId")]
         public string DefaultBucketId { get; set; } = string.Empty;
 
@@ -52,6 +54,17 @@ namespace VamsDatabaseExplorer.Models
 
         [JsonPropertyName("baseAssetsPrefix")]
         public string BaseAssetsPrefix { get; set; } = string.Empty;
+
+        /// <summary>
+        /// "active", or "disconnected" when the registration of the database's bucket left the VAMS
+        /// configuration (its file and workflow actions then answer 409). Returned by <c>database list</c>;
+        /// empty when the database has no bucket or the API did not report it.
+        /// </summary>
+        [JsonPropertyName("bucketStatus")]
+        public string BucketStatus { get; set; } = string.Empty;
+
+        [JsonIgnore]
+        public bool IsBucketDisconnected => string.Equals(BucketStatus, "disconnected", StringComparison.OrdinalIgnoreCase);
 
         // Compatibility properties for UI
         public string DatabaseName => DatabaseId; // Fallback to ID
@@ -106,8 +119,20 @@ namespace VamsDatabaseExplorer.Models
         [JsonPropertyName("assetLocation")]
         public AssetLocation AssetLocation { get; set; } = new AssetLocation();
 
+        // Informational, as on Database: nothing reads the bucket name, and no S3 path may be built from it.
         [JsonPropertyName("bucketName")]
         public string BucketName { get; set; } = string.Empty;
+
+        /// <summary>
+        /// "active", or "disconnected" when the registration of the asset's bucket left the VAMS
+        /// configuration (its file and workflow actions then answer 409). Returned by <c>assets list</c>;
+        /// empty when the API did not report it.
+        /// </summary>
+        [JsonPropertyName("bucketStatus")]
+        public string BucketStatus { get; set; } = string.Empty;
+
+        [JsonIgnore]
+        public bool IsBucketDisconnected => string.Equals(BucketStatus, "disconnected", StringComparison.OrdinalIgnoreCase);
 
         [JsonPropertyName("assetType")]
         public string AssetType { get; set; } = string.Empty;
@@ -147,9 +172,7 @@ namespace VamsDatabaseExplorer.Models
 
     public class AssetLocation
     {
-        [JsonPropertyName("Bucket")]
-        public string Bucket { get; set; } = string.Empty;
-
+        // The API's assetLocation holds only the key (no bucket); the bucket is never part of a path here.
         [JsonPropertyName("Key")]
         public string Key { get; set; } = string.Empty;
     }
