@@ -84,6 +84,8 @@ If the asset had to stay available despite the missing part number, a reviewer c
 
 ## How it works
 
+![Compliance evaluation flow: bindings, the trigger, evaluation, pipeline rules, quarantine and cascades](/img/compliance_evaluationFlow.png)
+
 ### The parts
 
 | Part                  | What it is                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
