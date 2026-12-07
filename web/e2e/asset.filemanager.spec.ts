@@ -11,6 +11,12 @@
  * needs no seed data and removes everything afterwards. A role that may not create databases skips with
  * the reason. Menu items follow the role: the cases read the role's allowed routes from the API (the list
  * the app itself reads) and expect an item enabled exactly when the API lists the route behind it.
+ *
+ * Users: the scratch data is created and removed as the suite's signed-in user (`E2E_USERNAME` /
+ * `E2E_PASSWORD`, an admin). The limited-role case signs in a second user from
+ * `E2E_READONLY_USERNAME` / `E2E_READONLY_PASSWORD` (for example one with the shipped `basicReadOnly`
+ * role) in its own browser context, checks the page as that user and that the API refuses its writes,
+ * and skips with the reason without the variables. A scratch leftover fails the test.
  */
 
 import {
@@ -21,7 +27,7 @@ import {
     selectTreePath,
     treeNode,
 } from "./support/fixtures";
-import { expect, itemsOf, test, uniqueSuffix } from "./support/scratchData";
+import { expect, itemsOf, LIMITED_ROLE_SKIP, test, uniqueSuffix } from "./support/scratchData";
 
 async function liveKeys(api: any, databaseId: string, assetId: string): Promise<string[]> {
     const res = await api.get(`/database/${databaseId}/assets/${assetId}/listFiles?basic=true`);
@@ -261,5 +267,65 @@ test.describe("File Manager actions", () => {
             .toBeGreaterThanOrEqual(3); // header + two versions
         await dialog.getByRole("button", { name: "Close" }).click();
         await expect(dialog).toBeHidden();
+    });
+});
+
+test.describe("File Manager actions — limited role", () => {
+    test("a limited role may download but not rename, move or delete, and the API refuses", async ({
+        scratch,
+        limited,
+    }) => {
+        test.skip(!limited, LIMITED_ROLE_SKIP);
+        const r = limited!.routes;
+        const base = "/database/{databaseId}/assets/{assetId}";
+        test.skip(
+            routeAllowed(r, "POST", `${base}/moveFile`) ||
+                routeAllowed(r, "DELETE", `${base}/archiveFile`),
+            "The limited role may move or delete files, so there is no denial to check"
+        );
+        const content = `limited ${uniqueSuffix()}`;
+        const id = await scratch.createAsset(`e2e-fm-${uniqueSuffix()}`, {
+            files: [{ key: "kept.txt", content }],
+        });
+        const page = limited!.page;
+        await openFileManager(page, scratch.databaseId, id);
+        await selectTreePath(page, "kept.txt");
+
+        // Each write item is offered greyed, with the reason, never enabled.
+        await page.getByRole("button", { name: "File Operations" }).click();
+        for (const item of ["Rename File", "Move/Copy File", "Delete File"]) {
+            await expect(page.getByRole("menuitem", { name: item })).toHaveAttribute(
+                "aria-disabled",
+                "true"
+            );
+        }
+        await page.keyboard.press("Escape");
+
+        // Download is a read: when the role may call it, the link serves the bytes.
+        if (routeAllowed(r, "POST", `${base}/download`)) {
+            await page.getByRole("button", { name: "Export" }).click();
+            const asked = page.waitForResponse(
+                (res: any) =>
+                    res.request().method() === "POST" &&
+                    new RegExp(`/assets/${id}/download$`).test(new URL(res.url()).pathname)
+            );
+            await page.getByRole("menuitem", { name: "Download File" }).click();
+            const body = await (await asked).json();
+            const link = body?.downloadUrl ?? body?.message?.downloadUrl;
+            expect(await (await page.request.get(String(link))).text()).toBe(content);
+        }
+
+        // The API refuses the writes, and the file is where it was.
+        const move = await limited!.api.post(
+            `/database/${scratch.databaseId}/assets/${id}/moveFile`,
+            { sourcePath: "/kept.txt", destinationPath: "/moved.txt" }
+        );
+        expect(move.status).toBe(403);
+        const archive = await limited!.api.del(
+            `/database/${scratch.databaseId}/assets/${id}/archiveFile`,
+            { filePath: "/kept.txt" }
+        );
+        expect(archive.status).toBe(403);
+        expect(await liveKeys(scratch.api, scratch.databaseId, id)).toEqual(["kept.txt"]);
     });
 });

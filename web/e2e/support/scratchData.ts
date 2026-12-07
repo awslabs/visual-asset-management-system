@@ -4,21 +4,28 @@
  */
 
 /**
- * Scratch data for specs that must create what they test (Rule 2 allows an ad-hoc or opt-in spec to
- * mutate, never a core spec that touches shared data). Each test that asks for the `scratch` fixture
- * gets its own database with a unique name, creates assets, files, schemas and workflows inside it
- * through the API, and the fixture removes all of it afterwards, so no test depends on, or leaves
- * behind, anything in the environment.
+ * Scratch data for specs that must create what they test. Each test that asks for the `scratch` fixture
+ * gets its own database with a unique name (`e2e-<token>`, the token starts with the creation time),
+ * creates assets, files, schemas and workflows inside it through the API, and the fixture removes all
+ * of it afterwards, so no test depends on, or leaves behind, anything in the environment.
  *
- * Every call goes through the signed-in user's own token (`apiContext`), so the API makes every
- * allow-or-deny decision. A role that may not create a database makes `scratch` skip the test with
- * that reason; a spec never grants itself access.
+ * Two users. The data is always created and removed through the default signed-in user
+ * (`E2E_USERNAME` / `E2E_PASSWORD`, the suite's saved admin login): that user must be allowed to list
+ * buckets and create databases, and the fixture skips with that reason when it is not. A limited role
+ * is a second user, `E2E_READONLY_USERNAME` / `E2E_READONLY_PASSWORD` (the `limited` fixture, its own
+ * browser context): it only opens pages and makes the calls the role-gating cases expect the API to
+ * refuse. Without those variables the role-gating cases skip with `LIMITED_ROLE_SKIP`.
+ *
+ * Every call carries the user's own token, so the API makes every allow-or-deny decision. Cleanup
+ * reads the database back after deleting it, and anything still there fails the test (a step that
+ * fails is recorded and the next still runs). A run that is killed cannot clean up: its databases are
+ * found by their `e2e-` name and removed by `scratch.sweep.spec.ts` (`E2E_SWEEP_SCRATCH=1`).
  *
  * No hostname, account id or credential is read or written here.
  */
 
 import { test as base, expect, type Page } from "@playwright/test";
-import { apiContext } from "./fixtures";
+import { allowedApiRoutes, apiContext, signInAs, type AllowedApiRoute } from "./fixtures";
 
 export interface ApiResult {
     status: number;
@@ -135,30 +142,128 @@ async function uploadSmallFile(
     expectOk("complete upload", done);
 }
 
-async function removeScratchDatabase(api: Api, databaseId: string): Promise<string[]> {
+/**
+ * Removes a scratch database and everything in it, then reads it back: whatever is still there is
+ * returned, never hidden. A step that throws or is refused is recorded and the next step still runs.
+ * Deleting is retried for a while because the API answers 400 or 409 until the assets' deletion has
+ * been applied.
+ */
+export async function removeScratchDatabase(api: Api, databaseId: string): Promise<string[]> {
     const left: string[] = [];
-    const assets = itemsOf((await api.get(`/database/${databaseId}/assets`)).body);
-    for (const asset of assets) {
-        const res = await api.del(`/database/${databaseId}/assets/${asset.assetId}/deleteAsset`, {
-            confirmPermanentDelete: true,
-            reason: "e2e cleanup",
-        });
-        if (res.status >= 400) left.push(`asset ${asset.assetId}: ${res.status}`);
+    const record = (what: string, e: unknown) => left.push(`${what}: ${String(e).slice(0, 200)}`);
+    try {
+        for (const asset of itemsOf((await api.get(`/database/${databaseId}/assets`)).body)) {
+            try {
+                const res = await api.del(
+                    `/database/${databaseId}/assets/${asset.assetId}/deleteAsset`,
+                    { confirmPermanentDelete: true, reason: "e2e cleanup" }
+                );
+                if (res.status >= 400 && res.status !== 404) {
+                    record(`asset ${asset.assetId}`, res.status);
+                }
+            } catch (e) {
+                record(`asset ${asset.assetId}`, e);
+            }
+        }
+    } catch (e) {
+        record("list assets", e);
     }
-    const res = await api.del(`/database/${databaseId}`);
-    if (res.status >= 400) left.push(`database ${databaseId}: ${res.status}`);
+    let last = 0;
+    for (let i = 0; i < 15; i++) {
+        try {
+            last = (await api.del(`/database/${databaseId}`)).status;
+        } catch (e) {
+            record("delete database", e);
+            break;
+        }
+        if (last < 400 || last === 404) break;
+        if (![400, 409, 429].includes(last)) break;
+        await new Promise((r) => setTimeout(r, 2000));
+    }
+    try {
+        const after = await api.get(`/database/${databaseId}`);
+        if (after.status < 400) {
+            record(`database ${databaseId} still exists`, `delete answered ${last}`);
+        }
+    } catch (e) {
+        record("read back database", e);
+    }
     return left;
 }
 
+/**
+ * Removes scratch databases an interrupted run left behind: names `e2e-<token>` whose time token is
+ * older than `olderThanMs`. Opt-in through `scratch.sweep.spec.ts` (`E2E_SWEEP_SCRATCH=1`).
+ */
+export async function sweepScratchDatabases(api: Api, olderThanMs: number): Promise<string[]> {
+    const left: string[] = [];
+    for (const db of itemsOf((await api.get("/database")).body)) {
+        const m = /^e2e-([0-9a-z]{8})[0-9a-z]{0,4}$/.exec(String(db?.databaseId ?? ""));
+        if (!m) continue;
+        const created = parseInt(m[1], 36);
+        if (Number.isFinite(created) && Date.now() - created > olderThanMs) {
+            left.push(...(await removeScratchDatabase(api, db.databaseId)));
+        }
+    }
+    return left;
+}
+
+/** The second user of the role-gating cases: a page and API signed in as the limited role. */
+export interface LimitedRole {
+    page: Page;
+    api: Api;
+    /** The API routes the role may call, from `GET /auth/routes/api/allowed` (what the app reads). */
+    routes: AllowedApiRoute[];
+}
+
+/** The limited role's credentials from `E2E_READONLY_USERNAME` / `E2E_READONLY_PASSWORD`, or null. */
+export function readonlyCredentials(): { username: string; password: string } | null {
+    const username = process.env.E2E_READONLY_USERNAME;
+    const password = process.env.E2E_READONLY_PASSWORD;
+    return username && password ? { username, password } : null;
+}
+
+/** Why a role-gating case skips without the limited role's variables. */
+export const LIMITED_ROLE_SKIP =
+    "Set E2E_READONLY_USERNAME and E2E_READONLY_PASSWORD (a user of a limited role) to run the role-gating cases";
+
 /** A test with the `scratch` fixture: a private database that exists only for the test. */
-export const test = base.extend<{ scratch: Scratch }>({
+export const test = base.extend<{ scratch: Scratch; limited: LimitedRole | null }>({
+    /**
+     * The limited role's own browser context, signed in from the environment, or null without it.
+     * Scratch data is always created through the admin context (`page`, `scratch`); this context only
+     * opens pages and makes the calls the role may or may not be allowed to make.
+     */
+    limited: async ({ browser, baseURL }, use) => {
+        const creds = readonlyCredentials();
+        if (!creds) {
+            await use(null);
+            return;
+        }
+        const context = await browser.newContext({
+            baseURL,
+            storageState: { cookies: [], origins: [] },
+        });
+        try {
+            const page = await context.newPage();
+            await signInAs(page, creds.username, creds.password);
+            const api = await apiOf(page);
+            const routes = await allowedApiRoutes(page);
+            if (!api || !routes)
+                throw new Error("the limited role's API context could not be read");
+            await use({ page, api, routes });
+        } finally {
+            await context.close();
+        }
+    },
+
     scratch: async ({ page }, use, testInfo) => {
         const api = await apiOf(page);
         test.skip(!api, "No API context for the signed-in user");
         const buckets = await api!.get("/buckets");
         test.skip(
             buckets.status >= 400,
-            "This role may not list buckets, so it cannot create data"
+            `The signed-in user may not list buckets, so it cannot create scratch data: set E2E_USERNAME to an admin; a limited role goes in E2E_READONLY_USERNAME`
         );
         const bucket = itemsOf(buckets.body).find(
             (b) => b?.bucketId && b?.bucketStatus !== "disconnected"
@@ -173,7 +278,7 @@ export const test = base.extend<{ scratch: Scratch }>({
         });
         test.skip(
             created.status === 403,
-            "This role may not create databases, so it cannot create scratch data"
+            `The signed-in user may not create databases: set E2E_USERNAME to an admin; a limited role goes in E2E_READONLY_USERNAME`
         );
         expectOk("create scratch database", created);
 
@@ -217,7 +322,10 @@ export const test = base.extend<{ scratch: Scratch }>({
                     type: "cleanup-incomplete",
                     description: left.join("; "),
                 });
-                console.warn(`scratch cleanup left: ${left.join("; ")}`);
+                // A leftover fails the run: the data sits on a shared deployment and the next run
+                // would not know it. `scratch.sweep.spec.ts` removes strays of an interrupted run.
+                // eslint-disable-next-line no-unsafe-finally
+                throw new Error(`scratch cleanup left data (${databaseId}): ${left.join("; ")}`);
             }
         }
     },

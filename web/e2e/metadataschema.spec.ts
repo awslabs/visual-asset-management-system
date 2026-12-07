@@ -11,13 +11,28 @@
  * never touches a GLOBAL schema, and removes what it made. A role that may not create databases skips the
  * cases with that reason. Permission cases read the role's allowed routes from the API (the list the app
  * itself reads) and check that a route the role may not call is refused by the API when called directly.
+ *
+ * Users: the scratch data is created and removed as the suite's signed-in user (`E2E_USERNAME` /
+ * `E2E_PASSWORD`, an admin). The limited-role case signs in a second user from
+ * `E2E_READONLY_USERNAME` / `E2E_READONLY_PASSWORD` (for example one with the shipped `basicReadOnly`
+ * role) in its own browser context, checks the page as that user and that the API refuses its writes,
+ * and skips with the reason without the variables. A scratch leftover fails the test.
  */
 
-import { allowedApiRoutes, collectPageErrors, routeAllowed } from "./support/fixtures";
+import type { Page } from "@playwright/test";
+import {
+    collectPageErrors,
+    gotoFresh,
+    NO_ACCESS_HEADING,
+    pageAllowed,
+    routeAllowed,
+} from "./support/fixtures";
 import {
     apiBaseOf,
     expect,
+    expectOk,
     itemsOf,
+    LIMITED_ROLE_SKIP,
     test,
     uniqueSuffix,
     watchFailedApiCalls,
@@ -25,7 +40,7 @@ import {
 
 const REQUIRED_FIELD = "e2e_required_field";
 
-async function openSchemas(page: any, databaseId: string): Promise<void> {
+async function openSchemas(page: Page, databaseId: string): Promise<void> {
     await page.goto(`/#/metadataschema/${databaseId}`, { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("heading", { name: "Metadata Schemas", level: 1 })).toBeVisible({
         timeout: 60_000,
@@ -163,26 +178,47 @@ test.describe("Metadata schemas page", () => {
         expect(await listSchemas(scratch.api, scratch.databaseId)).toHaveLength(0);
     });
 
-    test("the page's actions follow the role, and the API refuses what the role may not call", async ({
-        page,
+    test("a limited role sees the schemas, and the API refuses its create", async ({
         scratch,
+        limited,
     }) => {
-        const routes = await allowedApiRoutes(page);
-        test.skip(!routes, "The role's allowed routes could not be read");
-        const mayCreate = routeAllowed(routes!, "POST", "/metadataschema");
-        await openSchemas(page, scratch.databaseId);
-        if (mayCreate) {
-            await expect(page.getByRole("button", { name: "Create Schema" }).first()).toBeEnabled();
-            return;
+        test.skip(!limited, LIMITED_ROLE_SKIP);
+        test.skip(
+            routeAllowed(limited!.routes, "POST", "/metadataschema"),
+            "The limited role may create schemas, so there is no denial to check"
+        );
+        const name = `E2E seen ${uniqueSuffix()}`;
+        const seeded = await scratch.api.post("/metadataschema", {
+            databaseId: scratch.databaseId,
+            metadataSchemaEntityType: "assetMetadata",
+            schemaName: name,
+            fields: { fields: [{ metadataFieldKeyName: "k", metadataFieldValueType: "string" }] },
+        });
+        expectOk("seed schema", seeded);
+
+        // The page follows the role's page access: it lists the schemas when the role may open it,
+        // and otherwise shows the app's no-access panel instead of the page.
+        const page = limited!.page;
+        await gotoFresh(page, `/#/metadataschema/${scratch.databaseId}`);
+        if (await pageAllowed(page, "Metadata Schemas")) {
+            await expect(page.getByRole("row", { name: new RegExp(name) })).toBeVisible({
+                timeout: 30_000,
+            });
+        } else {
+            await expect(page.getByText(NO_ACCESS_HEADING, { exact: true })).toBeVisible();
+            await expect(page.getByRole("button", { name: "Create Schema" })).toHaveCount(0);
         }
-        // The role may not create: whatever the page offers, the API refuses the call.
-        const res = await scratch.api.post("/metadataschema", {
+
+        // The API refuses the create, and nothing is stored.
+        const res = await limited!.api.post("/metadataschema", {
             databaseId: scratch.databaseId,
             metadataSchemaEntityType: "assetMetadata",
             schemaName: `E2E denied ${uniqueSuffix()}`,
             fields: { fields: [{ metadataFieldKeyName: "k", metadataFieldValueType: "string" }] },
         });
         expect(res.status).toBe(403);
+        const names = (await listSchemas(scratch.api, scratch.databaseId)).map((s) => s.schemaName);
+        expect(names).toEqual([name]);
     });
 });
 

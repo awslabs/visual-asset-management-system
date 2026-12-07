@@ -12,10 +12,23 @@
  * may not create databases or workflows, or the deployment lists no pipeline. Which controls the page
  * offers follows the role: the cases read the role's allowed routes from the API and expect the Add
  * button exactly when the trigger route is allowed.
+ *
+ * Users: the scratch data is created and removed as the suite's signed-in user (`E2E_USERNAME` /
+ * `E2E_PASSWORD`, an admin). The limited-role case signs in a second user from
+ * `E2E_READONLY_USERNAME` / `E2E_READONLY_PASSWORD` (for example one with the shipped `basicReadOnly`
+ * role) in its own browser context, checks the page as that user and that the API refuses its writes,
+ * and skips with the reason without the variables. A scratch leftover fails the test.
  */
 
 import { allowedApiRoutes, collectPageErrors, routeAllowed } from "./support/fixtures";
-import { expect, expectOk, itemsOf, test, uniqueSuffix } from "./support/scratchData";
+import {
+    expect,
+    expectOk,
+    itemsOf,
+    LIMITED_ROLE_SKIP,
+    test,
+    uniqueSuffix,
+} from "./support/scratchData";
 import type { Scratch } from "./support/scratchData";
 
 const TRIGGER_ROUTE = "/database/{databaseId}/workflows/{workflowId}/triggers/{triggerType}";
@@ -97,16 +110,10 @@ test.describe("Workflow triggers", () => {
         await openTriggers(page, scratch, workflowId);
         await expect(page.getByText("No triggers configured")).toBeVisible({ timeout: 30_000 });
 
-        if (!mayWrite) {
-            // The role may not write triggers: no Add control, and the API refuses a direct call.
-            await expect(addButton(page)).toHaveCount(0);
-            const res = await scratch.api.put(
-                `/database/${scratch.databaseId}/workflows/${workflowId}/triggers/fileUpload`,
-                { enabled: true, inputFileFilters: { allow: ["*.glb"] } }
-            );
-            expect(res.status).toBe(403);
-            return;
-        }
+        test.skip(
+            !mayWrite,
+            "The signed-in user may not write triggers; set E2E_USERNAME to an admin"
+        );
 
         // Add.
         await addButton(page).click();
@@ -203,5 +210,40 @@ test.describe("Workflow triggers", () => {
         expect(writes, "PUT trigger for an invalid name").toHaveLength(0);
         await page.getByRole("button", { name: "Cancel" }).click();
         await expect(page.getByRole("row", { name: /taken-one/ })).toBeVisible();
+    });
+});
+
+test.describe("Workflow triggers — limited role", () => {
+    test("a limited role sees the trigger but no add, edit or delete, and the API refuses", async ({
+        scratch,
+        limited,
+    }) => {
+        test.skip(!limited, LIMITED_ROLE_SKIP);
+        test.skip(
+            routeAllowed(limited!.routes, "PUT", TRIGGER_ROUTE) ||
+                routeAllowed(limited!.routes, "DELETE", TRIGGER_ROUTE),
+            "The limited role may write triggers, so there is no denial to check"
+        );
+        const { workflowId, pipelineKey, templateId } = await createWorkflow(scratch);
+        const path = `/database/${scratch.databaseId}/workflows/${workflowId}/triggers/fileUpload%23seen-one`;
+        const body = {
+            enabled: true,
+            inputFileFilters: { allow: ["*.glb"] },
+            defaultTemplateIds: templateId ? { [pipelineKey]: templateId } : {},
+        };
+        expectOk("seed trigger", await scratch.api.put(path, body));
+
+        const page = limited!.page;
+        await openTriggers(page, scratch, workflowId);
+        await expect(page.getByRole("row", { name: /seen-one/ })).toBeVisible({ timeout: 30_000 });
+        await expect(addButton(page)).toHaveCount(0);
+        await expect(page.getByRole("button", { name: /^(Edit|Delete) trigger / })).toHaveCount(0);
+
+        expect((await limited!.api.put(path, { ...body, enabled: false })).status).toBe(403);
+        expect((await limited!.api.del(path)).status).toBe(403);
+        const stored = await listTriggers(scratch, workflowId);
+        expect(stored.map((t) => [t.triggerType, t.enabled])).toEqual([
+            ["fileUpload#seen-one", true],
+        ]);
     });
 });

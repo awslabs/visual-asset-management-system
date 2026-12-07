@@ -129,8 +129,7 @@ test.describe("Create and upload an asset", () => {
 /** Makes the completion answer report an asynchronous large file, and answers the status polls. */
 async function mockAsyncOutcome(
     page: any,
-    statuses: Array<{ status: number; body?: any }>,
-    fileName: string
+    statuses: Array<{ status: number; body?: any }>
 ): Promise<{ polls: string[] }> {
     const state = { polls: [] as string[] };
     await page.route(/\/uploads\/[^/?]+\/complete(\?.*)?$/, async (route: any) => {
@@ -160,7 +159,6 @@ async function mockAsyncOutcome(
                       },
         });
     });
-    void fileName;
     return state;
 }
 
@@ -168,26 +166,22 @@ test.describe("Upload page — files processed asynchronously", () => {
     test("shows the file as processing, then in the asset", async ({ page, scratch }) => {
         const name = `e2e-up-${uniqueSuffix()}`;
         const file = "big.bin";
-        const state = await mockAsyncOutcome(
-            page,
-            [
-                {
-                    status: 200,
-                    body: {
-                        status: "processing_async",
-                        asyncFiles: [{ relativeKey: file, status: "PENDING" }],
-                    },
+        const state = await mockAsyncOutcome(page, [
+            {
+                status: 200,
+                body: {
+                    status: "processing_async",
+                    asyncFiles: [{ relativeKey: file, status: "PENDING" }],
                 },
-                {
-                    status: 200,
-                    body: {
-                        status: "completed",
-                        asyncFiles: [{ relativeKey: file, status: "SUCCEEDED" }],
-                    },
+            },
+            {
+                status: 200,
+                body: {
+                    status: "completed",
+                    asyncFiles: [{ relativeKey: file, status: "SUCCEEDED" }],
                 },
-            ],
-            file
-        );
+            },
+        ]);
         await createThroughWizard(page, scratch.databaseId, name, { name: file, content: "tiny" });
         const panel = page.getByTestId("async-upload-outcome");
         await expect(panel).toBeVisible({ timeout: 90_000 });
@@ -205,21 +199,17 @@ test.describe("Upload page — files processed asynchronously", () => {
     }) => {
         const name = `e2e-up-${uniqueSuffix()}`;
         const file = "big.bin";
-        await mockAsyncOutcome(
-            page,
-            [
-                {
-                    status: 200,
-                    body: {
-                        status: "completed_with_errors",
-                        asyncFiles: [
-                            { relativeKey: file, status: "FAILED", error: "e2e: copy failed" },
-                        ],
-                    },
+        await mockAsyncOutcome(page, [
+            {
+                status: 200,
+                body: {
+                    status: "completed_with_errors",
+                    asyncFiles: [
+                        { relativeKey: file, status: "FAILED", error: "e2e: copy failed" },
+                    ],
                 },
-            ],
-            file
-        );
+            },
+        ]);
         await createThroughWizard(page, scratch.databaseId, name, { name: file, content: "tiny" });
         const panel = page.getByTestId("async-upload-outcome");
         await expect(panel.getByText("Large files that did not reach the asset")).toBeVisible({
@@ -234,7 +224,7 @@ test.describe("Upload page — files processed asynchronously", () => {
         scratch,
     }) => {
         const name = `e2e-up-${uniqueSuffix()}`;
-        const state = await mockAsyncOutcome(page, [{ status: 404 }], "big.bin");
+        const state = await mockAsyncOutcome(page, [{ status: 404 }]);
         await createThroughWizard(page, scratch.databaseId, name, {
             name: "big.bin",
             content: "tiny",

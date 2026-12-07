@@ -1434,7 +1434,7 @@ they derive their subject from whatever exists and skip when a precondition is a
 specs stay untracked. Shared selector knowledge lives in `e2e/support/fixtures.ts`; `e2e/auth.setup.ts`
 performs the one-time Cognito login and saves `storageState` for the rest of the suite.
 
-A tracked spec may also create its own data when it asks for the `scratch` fixture (`e2e/support/scratchData.ts`): a uniquely named database that holds the spec's assets, files, schemas and workflows and is removed after the test (metadata schemas, asset comments, subscription toggle, create and upload, file manager actions, workflow triggers, disconnected-bucket states).
+A tracked spec may also create its own data when it asks for the `scratch` fixture (`e2e/support/scratchData.ts`): a uniquely named database that holds the spec's assets, files, schemas and workflows and is removed after the test (metadata schemas, asset comments, subscription toggle, create and upload, file manager actions, workflow triggers, disconnected-bucket states). The data is created as the admin; role-gating cases sign in a second user from `E2E_READONLY_USERNAME` / `E2E_READONLY_PASSWORD`, and a leftover fails the test.
 
 See `web/e2e/CLAUDE.md` for the full rules, the tracked-vs-ad-hoc boundary, and the selector reference.
 

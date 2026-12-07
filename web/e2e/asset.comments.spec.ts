@@ -10,12 +10,26 @@
  *
  * The comment editor is a Jodit rich-text field (a `contenteditable` area, not an `<input>`); a case
  * types into it as a user does and the text reaches the API on submit.
+ *
+ * Users: the scratch data is created and removed as the suite's signed-in user (`E2E_USERNAME` /
+ * `E2E_PASSWORD`, an admin). The limited-role case signs in a second user from
+ * `E2E_READONLY_USERNAME` / `E2E_READONLY_PASSWORD` (for example one with the shipped `basicReadOnly`
+ * role) in its own browser context, checks the page as that user and that the API refuses its writes,
+ * and skips with the reason without the variables. A scratch leftover fails the test.
  */
 
+import type { Locator, Page } from "@playwright/test";
 import { collectPageErrors } from "./support/fixtures";
-import { expect, itemsOf, test, uniqueSuffix } from "./support/scratchData";
+import {
+    expect,
+    expectOk,
+    itemsOf,
+    LIMITED_ROLE_SKIP,
+    test,
+    uniqueSuffix,
+} from "./support/scratchData";
 
-async function openCommentsTab(page: any, databaseId: string, assetId: string): Promise<void> {
+async function openCommentsTab(page: Page, databaseId: string, assetId: string): Promise<void> {
     await page.goto(`/#/databases/${databaseId}/assets/${assetId}`, {
         waitUntil: "domcontentloaded",
     });
@@ -33,12 +47,54 @@ async function listComments(api: any, databaseId: string, assetId: string): Prom
     return itemsOf(res.body);
 }
 
-/** Types into the editor that is visible (the tab's own, or the edit modal's) and leaves it, so Jodit commits the text. */
-async function typeIntoEditor(page: any, editor: any, text: string): Promise<void> {
-    await editor.click();
-    await page.keyboard.press("Control+A");
-    await page.keyboard.type(text);
+/**
+ * Types into the editor that is visible (the tab's own, or the edit modal's) and leaves it, so Jodit
+ * commits the text. The editor can still be mounting when it first shows: a click then does not focus
+ * it, Ctrl+A selects the page and the typing goes nowhere. So the click and the typing are retried
+ * until the editor holds the text.
+ */
+async function typeIntoEditor(page: Page, editor: Locator, text: string): Promise<void> {
+    await expect(async () => {
+        await editor.click();
+        await expect(editor).toBeFocused({ timeout: 2_000 });
+        await page.keyboard.press("Control+A");
+        await page.keyboard.type(text);
+        await expect(editor).toHaveText(text, { timeout: 2_000 });
+    }).toPass({ timeout: 30_000 });
+    // The tab keeps the text only once the editor loses focus (its onBlur stores it), so leave the
+    // editor explicitly as well as by Tab.
     await page.keyboard.press("Tab");
+    await editor.evaluate((el) => (el as HTMLElement).blur());
+}
+
+/**
+ * Submits the comment box and waits for the POST. The tab stores the editor's text on blur, which a
+ * slow render can apply after the click; the click then finds an empty box and sends nothing. So the
+ * blur and the click are repeated, only while no POST has been sent, until one is.
+ */
+async function submitComment(page: Page, editor: Locator): Promise<number> {
+    let sent = 0;
+    const onRequest = (r: any) => {
+        if (r.method() === "POST" && /\/comments\//.test(r.url())) sent += 1;
+    };
+    page.on("request", onRequest);
+    try {
+        const posted = page.waitForResponse(
+            (r) => r.request().method() === "POST" && /\/comments\//.test(r.url()),
+            { timeout: 45_000 }
+        );
+        await expect(async () => {
+            if (sent === 0) {
+                await editor.evaluate((el) => (el as HTMLElement).blur());
+                await page.getByTestId("submitButton").click();
+            }
+            await expect.poll(() => sent, { timeout: 4_000 }).toBeGreaterThan(0);
+        }).toPass({ timeout: 40_000 });
+        expect(sent, "one POST per submit").toBe(1);
+        return (await posted).status();
+    } finally {
+        page.off("request", onRequest);
+    }
 }
 
 test.describe("Asset comments", () => {
@@ -58,12 +114,7 @@ test.describe("Asset comments", () => {
         // Add.
         const editor = page.locator(".jodit-wysiwyg:visible").first();
         await typeIntoEditor(page, editor, first);
-        const posted = page.waitForResponse(
-            (r) => r.request().method() === "POST" && /\/comments\//.test(r.url()),
-            { timeout: 30_000 }
-        );
-        await page.getByTestId("submitButton").click();
-        expect((await posted).status(), "POST comment").toBeLessThan(300);
+        expect(await submitComment(page, editor), "POST comment").toBeLessThan(300);
         await expect(page.locator(".populateCommentsDiv").getByText(first)).toBeVisible({
             timeout: 30_000,
         });
@@ -164,5 +215,40 @@ test.describe("Asset comments", () => {
             { assetVersionId: "1", commentBody: "must not be stored" }
         );
         expect(refused.status).toBeGreaterThanOrEqual(400);
+    });
+});
+
+test.describe("Asset comments — limited role", () => {
+    test("a limited role reads another user's comment without edit or delete, and the API refuses", async ({
+        scratch,
+        limited,
+    }) => {
+        test.skip(!limited, LIMITED_ROLE_SKIP);
+        const assetId = await scratch.createAsset(`e2e-comments-${uniqueSuffix()}`);
+        const body = `admin comment ${uniqueSuffix()}`;
+        const path = `/comments/database/${scratch.databaseId}/assets/${assetId}`;
+        expectOk(
+            "seed comment",
+            await scratch.api.post(path, { assetVersionId: "1", commentBody: body })
+        );
+        const [comment] = await listComments(scratch.api, scratch.databaseId, assetId);
+
+        const page = limited!.page;
+        await openCommentsTab(page, scratch.databaseId, assetId);
+        await expect(page.locator(".populateCommentsDiv").getByText(body)).toBeVisible({
+            timeout: 30_000,
+        });
+        // Edit and Delete belong to the comment's writer.
+        await expect(page.locator(".commentActions")).toHaveCount(0);
+
+        const added = await limited!.api.post(path, {
+            assetVersionId: "1",
+            commentBody: "must not be stored",
+        });
+        expect(added.status).toBe(403);
+        const removed = await limited!.api.del(`${path}/${comment.commentId}`);
+        expect(removed.status).toBe(403);
+        const after = await listComments(scratch.api, scratch.databaseId, assetId);
+        expect(after.map((c) => c.commentId)).toEqual([comment.commentId]);
     });
 });

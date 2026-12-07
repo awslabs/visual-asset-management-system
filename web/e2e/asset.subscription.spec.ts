@@ -15,10 +15,16 @@
  *
  * What the toggle offers follows the role: it is disabled, with a reason, when the API's allowed-route list
  * does not hold the route behind it. The cases read that list from the API and expect the toggle to match.
+ *
+ * Users: the scratch data is created and removed as the suite's signed-in user (`E2E_USERNAME` /
+ * `E2E_PASSWORD`, an admin). The limited-role case signs in a second user from
+ * `E2E_READONLY_USERNAME` / `E2E_READONLY_PASSWORD` (for example one with the shipped `basicReadOnly`
+ * role) in its own browser context, checks the page as that user and that the API refuses its writes,
+ * and skips with the reason without the variables. A scratch leftover fails the test.
  */
 
 import { allowedApiRoutes, routeAllowed } from "./support/fixtures";
-import { expect, test, uniqueSuffix } from "./support/scratchData";
+import { expect, LIMITED_ROLE_SKIP, test, uniqueSuffix } from "./support/scratchData";
 
 interface Mock {
     posts: any[];
@@ -196,5 +202,42 @@ test.describe("Asset subscription toggle", () => {
             databaseId: scratch.databaseId,
         });
         expect(after.body?.message).not.toBe("success");
+    });
+});
+
+test.describe("Asset subscription toggle — limited role", () => {
+    test("a limited role gets a disabled toggle with the reason, and the API refuses", async ({
+        scratch,
+        limited,
+    }) => {
+        test.skip(!limited, LIMITED_ROLE_SKIP);
+        test.skip(
+            routeAllowed(limited!.routes, "POST", "/subscriptions"),
+            "The limited role may subscribe, so there is no denial to check"
+        );
+        const assetId = await scratch.createAsset(`e2e-sub-${uniqueSuffix()}`);
+        const page = limited!.page;
+        const posts: string[] = [];
+        page.on("request", (r) => {
+            if (r.method() === "POST" && /\/subscriptions$/.test(r.url())) posts.push(r.url());
+        });
+        await openAsset(page, scratch.databaseId, assetId);
+        // The disabled button carries its reason in its accessible text.
+        const button = page.getByRole("button", { name: /^Subscribe/ });
+        await expect(button).toContainText("Your role cannot subscribe to notifications.", {
+            timeout: 30_000,
+        });
+        await expect(button).toHaveAttribute("aria-disabled", "true");
+        await button.click({ force: true });
+        expect(posts).toHaveLength(0);
+
+        const res = await limited!.api.post("/subscriptions", {
+            eventName: "Asset Version Change",
+            entityName: "Asset",
+            entityId: assetId,
+            databaseId: scratch.databaseId,
+            subscribers: [process.env.E2E_READONLY_USERNAME],
+        });
+        expect(res.status).toBe(403);
     });
 });

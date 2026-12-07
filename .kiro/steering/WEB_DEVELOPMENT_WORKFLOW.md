@@ -1085,6 +1085,9 @@ deployment took by matching the served main-bundle hash to the local one
     `GLOBAL` scope or a record it did not create, and it expects a control exactly when the API's allowed-route
     list holds the route behind it. Specs of this kind: `metadataschema`, `asset.comments`, `asset.subscription`,
     `asset.upload`, `asset.filemanager`, `asset.bucket-disconnected`, `orchestration.workflow-triggers`.
+    The data is created as the admin (`E2E_USERNAME`); role-gating cases sign in a second user from
+    `E2E_READONLY_USERNAME` / `E2E_READONLY_PASSWORD` and skip without it. A scratch leftover fails the test;
+    `scratch.sweep.spec.ts` (`E2E_SWEEP_SCRATCH=1`) removes what a killed run left.
 
 ### **Rule E3: Use the shared harness, don't re-derive selectors**
 
