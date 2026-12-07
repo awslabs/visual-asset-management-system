@@ -16,6 +16,7 @@ unless the caller says otherwise), and refuses when a row's auxiliary base overl
 (``assetLocations.aux_bases_overlap``). The refusal names no other asset; the holder goes to the log.
 """
 
+import re
 from typing import Any, List, Optional
 
 from common.assetLocations import (
@@ -69,6 +70,8 @@ def assert_no_cross_bucket_aux_overlap(asset_table: Any, buckets_table: Any, ass
     """
     if not bucket_name or not location or not index_ready(asset_table_name):
         return
+    # A requested location with repeated slashes is looked up in its collapsed form, the one its auxiliary base has
+    location = re.sub(r"/{2,}", "/", location)
     try:
         for other in other_bucket_names(buckets_table, bucket_name):
             for entry in find_conflicts(asset_table, other, location):
