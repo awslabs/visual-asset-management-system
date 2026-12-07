@@ -8,7 +8,6 @@ import importlib.util
 import json
 import pathlib
 import random
-import re
 import sys
 from datetime import datetime, timezone
 from unittest.mock import MagicMock
@@ -57,8 +56,9 @@ class TestAuxBasesOverlap:
         ("", "a/", True),                             # the bucket root holds everything
         ("/a/b/", "a/b", True),                       # a leading slash is the same location
         ("//a/", "a/", True),
-        ("a//b/", "a/b/c/", True),                    # repeated slashes collapse, as the aux key builders do
-        ("a//b/", "a/bc/", False),
+        ("a//b/", "a//b/", True),                     # literal keys: the equal pair overlaps
+        ("a//b/", "a/b/c/", False),                   # repeated slashes are not collapsed, the aux keys differ
+        ("a//b/", "a/b/", False),
     ])
     def test_truth_table(self, first, second, expected):
         assert backend.aux_bases_overlap(first, second) is expected
@@ -91,8 +91,8 @@ def test_the_migration_report_copy_of_the_predicate_equals_the_backend():
                  != backend.aux_bases_overlap(a, b)]
     assert not differing, differing[:5]
     assert [REPORT.aux_base(v) for v in values] == [
-        (re.sub(r"/{2,}", "/", backend.normalize_location(v)).strip("/") + "/")
-        if re.sub(r"/{2,}", "/", backend.normalize_location(v)).strip("/") else "" for v in values]
+        (backend.normalize_location(v).strip("/") + "/") if backend.normalize_location(v).strip("/") else ""
+        for v in values]
 
 
 def _entry(database_id="db1", location="shared/x/", asset_id="holder-1"):
@@ -132,11 +132,11 @@ class TestSharedCheck:
             wire.check()
         wire.check(include_archived=False)
 
-    def test_a_requested_location_with_repeated_slashes_is_looked_up_collapsed(self, monkeypatch):
-        wire = _Wire(monkeypatch, by_bucket={"bucket-two": [_entry(location="shared/x/")]})
+    def test_a_requested_location_with_repeated_slashes_is_looked_up_literally(self, monkeypatch):
+        wire = _Wire(monkeypatch, by_bucket={"bucket-two": [_entry(location="shared//x/")]})
         with pytest.raises(aux.AssetLocationInUseError):
             wire.check(location="shared//x/")
-        assert wire.find.call_args.args[2] == "shared/x/"
+        assert wire.find.call_args.args[2] == "shared//x/"
 
     def test_a_pair_that_shares_a_key_but_has_apart_bases_passes(self, monkeypatch):
         wire = _Wire(monkeypatch, by_bucket={"bucket-two": [_entry(location="a/x.previewFile")]})
@@ -246,8 +246,11 @@ class TestAuxBaseCollisionsReport:
         # no database spans a bucket pair with overlap; the second asset scan still ran only because db1 spans two
         assert sum(1 for t, p, _ in dynamo.scans if t == "A" and "assetLocation" in p) >= 1
 
-    def test_a_stored_location_with_repeated_slashes_is_compared_collapsed(self, tmp_path):
-        assets = [_asset("db1", "a1", "id-a", "shared/x/"), _asset("db1", "a2", "id-b", "shared//x//inner/")]
+    def test_a_stored_location_with_repeated_slashes_is_compared_literally(self, tmp_path):
+        assets = [_asset("db1", "a1", "id-a", "a//b/"), _asset("db1", "a2", "id-b", "a/b/c/")]
+        result, lines, _ = _run(tmp_path, assets)
+        assert result["counts"]["auxBaseCollision"] == 0
+        assets = [_asset("db1", "a1", "id-a", "a//b/"), _asset("db1", "a2", "id-b", "a//b/")]
         result, lines, _ = _run(tmp_path, assets)
         assert result["counts"]["auxBaseCollision"] == 1
 

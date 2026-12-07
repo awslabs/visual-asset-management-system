@@ -30,7 +30,6 @@ Standard library and botocore only; it imports no backend code.
 
 import json
 import os
-import re
 from datetime import datetime, timezone
 from typing import Callable, Dict, Iterator, List, Optional, Set, Tuple
 
@@ -68,7 +67,7 @@ def normalize_location(key: Optional[str]) -> str:
 def aux_base(location: Optional[str]) -> str:
     """The auxiliary base of a location within its database: ``normalize(location).strip('/') + '/'``, empty
     for the bucket root."""
-    key = re.sub(r"/{2,}", "/", normalize_location(location)).strip("/")
+    key = normalize_location(location).strip("/")
     return f"{key}/" if key else ""
 
 

@@ -74,7 +74,6 @@ The index functions build no AWS client. Index reads take the caller's asset tab
 
 import json
 import os
-import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -466,8 +465,7 @@ def aux_bases_overlap(first: Optional[str], second: Optional[str]) -> bool:
     ``x/`` and ``x.bak/`` do not overlap. An empty location (the bucket root) overlaps everything.
     """
     def base(location: Optional[str]) -> str:
-        # Repeated slashes collapse, as the auxiliary key builders do (`strip('/')` on a path of one prefix)
-        key = re.sub(r"/{2,}", "/", normalize_location(location)).strip("/")
+        key = normalize_location(location).strip("/")
         return f"{key}/" if key else ""
     a, b = base(first), base(second)
     return a.startswith(b) or b.startswith(a)
