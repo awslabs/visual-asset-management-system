@@ -707,6 +707,10 @@ Replace `<BASE_ASSETS_PREFIX>` with the bucket entry's `baseAssetsPrefix`, or wi
 Applying a lifecycle configuration replaces the bucket's whole lifecycle configuration. Read the bucket's current lifecycle configuration first, and add these rules to it.
 :::
 
+## Bucket owner check
+
+When an entry sets `bucketAccountId`, VAMS sends that account as the expected bucket owner (`ExpectedBucketOwner`) on its S3 requests for the bucket, in the API and in the pipelines' Lambda functions. If the bucket name is ever re-registered by a different account, the requests fail with Access Denied instead of reading or writing the other account's bucket. Entries without `bucketAccountId` (the default bucket and same-account buckets) behave as before. Presigned URLs handed to the browser and the CLI do not carry the check, and pipeline containers do not yet pass it. Set `bucketAccountId` to the account that really owns the bucket: a wrong value makes every request for that bucket fail.
+
 ## What deployment configures automatically
 
 For a bucket VAMS owns, the deployment applies the full set of bucket policies and encryption settings directly. For an **external** bucket — which VAMS imports by ARN and does not own — the responsibilities split between what VAMS configures from Account A and what the bucket owner must configure in Account B.

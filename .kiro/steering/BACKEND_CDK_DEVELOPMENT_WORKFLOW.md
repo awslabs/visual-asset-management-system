@@ -461,6 +461,18 @@ no central partition helper in the backend — these four rules are the contract
     mock parity: `backend/tests/common/test_s3_region_routing.py`; the repeat-safe
     copy: `backend/tests/common/test_s3_repeat_safe_copy.py`.
 
+    **`ExpectedBucketOwner` is added in `common.s3`, never in a handler.** A bucket
+    row with a 12-digit `bucketAccountId` (cross-account external registration)
+    makes every request the asset clients send for it carry `ExpectedBucketOwner`
+    (`ExpectedSourceBucketOwner` for a copy source), so a re-registered bucket name
+    owned by another account answers `AccessDenied`. `register_bucket_owner()` is
+    filled by `bucket_region_fields(row)`, `s3_client_for_bucket` and the
+    `bucketNameGSI` lookup; a botocore `before-parameter-build.s3` hook on every
+    `common.s3` client adds the parameter. It fails open (no known owner: called as
+    before), keeps a caller-set value, and never touches presigned URLs. An S3 client
+    built outside `common.s3` is not covered. Test:
+    `backend/tests/common/test_s3_expected_bucket_owner.py`.
+
     **S3 Transfer Acceleration is decided in `common.s3`, never in a handler.** A
     bucket row with `isAccelerated: true` (BOOL, missing is false) makes the router
     sign `get_object`, `upload_part` and `put_object` presigned URLs for

@@ -149,6 +149,24 @@ def register_bucket_region(bucket_name, region):
         _bucket_regions_by_name[bucket_name] = region
 
 
+_bucket_owners_by_name = {}
+
+
+def register_bucket_owner(bucket_name, account_id):
+    # The mock clients send no ExpectedBucketOwner (moto does not enforce it); the registry keeps the
+    # shipped module's surface so a handler that reads it works under test.
+    if not bucket_name:
+        return
+    if isinstance(account_id, str) and account_id.strip().isdigit() and len(account_id.strip()) == 12:
+        _bucket_owners_by_name[bucket_name] = account_id.strip()
+    else:
+        _bucket_owners_by_name.pop(bucket_name, None)
+
+
+def expected_bucket_owner(bucket_name):
+    return _bucket_owners_by_name.get(bucket_name) if isinstance(bucket_name, str) else None
+
+
 def bucket_region_fields(bucket_row):
     fields = {'bucketRegion': bucket_region(bucket_row)}
     account_id = (bucket_row or {}).get('bucketAccountId')

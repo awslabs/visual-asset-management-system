@@ -66,7 +66,69 @@ S3_ASSET_ACCELERATED_CLIENT_CONFIG = Config(
     max_pool_connections=S3_CLIENT_MAX_POOL_CONNECTIONS
 )
 
-s3c = boto3.client('s3', config=retry_config)
+
+
+# ---------------------------------------------------------------------------------------------
+# ExpectedBucketOwner. An asset bucket registration may carry ``bucketAccountId``, the account that
+# owns the bucket. Every request this module's asset clients send for a bucket whose owner is known
+# carries ``ExpectedBucketOwner`` (and ``ExpectedSourceBucketOwner`` for the source of a copy), so S3
+# answers 403 AccessDenied if the bucket name was ever re-registered by another account. A bucket
+# without a known owner (the default bucket, a same-account external bucket, a row written before the
+# field existed, a name no handler has resolved yet) is called exactly as before. Presigned URLs are
+# never given the parameter: it would be signed as a header the browser or CLI does not send.
+# ---------------------------------------------------------------------------------------------
+
+_bucket_owners_by_name = {}
+
+
+def register_bucket_owner(bucket_name: str, account_id) -> None:
+    """Record the owning account of a bucket name from its registration row. A row without a
+    12-digit ``bucketAccountId`` clears any earlier value, so the bucket is called without one."""
+    if not bucket_name:
+        return
+    if isinstance(account_id, str) and account_id.strip().isdigit() and len(account_id.strip()) == 12:
+        _bucket_owners_by_name[bucket_name] = account_id.strip()
+    else:
+        _bucket_owners_by_name.pop(bucket_name, None)
+
+
+def expected_bucket_owner(bucket_name: str):
+    """The registered owning account of ``bucket_name``, or None when it is not known."""
+    return _bucket_owners_by_name.get(bucket_name) if isinstance(bucket_name, str) else None
+
+
+def _copy_source_bucket(copy_source):
+    if isinstance(copy_source, dict):
+        return copy_source.get('Bucket')
+    if isinstance(copy_source, str):
+        return copy_source.lstrip('/').partition('/')[0]
+    return None
+
+
+def _add_expected_bucket_owner(params, model, context=None, **_kwargs):
+    """botocore ``before-parameter-build.s3`` hook: add ExpectedBucketOwner (and
+    ExpectedSourceBucketOwner) from the registry for operations that accept them, unless the caller set
+    one or the request is being presigned."""
+    if (context or {}).get('is_presign_request'):
+        return
+    members = getattr(getattr(model, 'input_shape', None), 'members', None) or {}
+    if 'ExpectedBucketOwner' in members and 'ExpectedBucketOwner' not in params:
+        owner = expected_bucket_owner(params.get('Bucket'))
+        if owner:
+            params['ExpectedBucketOwner'] = owner
+    if 'ExpectedSourceBucketOwner' in members and 'ExpectedSourceBucketOwner' not in params:
+        owner = expected_bucket_owner(_copy_source_bucket(params.get('CopySource')))
+        if owner:
+            params['ExpectedSourceBucketOwner'] = owner
+
+
+def _with_expected_owner(client):
+    """Attach the ExpectedBucketOwner hook to an S3 client (the clients of a resource included)."""
+    client.meta.events.register('before-parameter-build.s3', _add_expected_bucket_owner)
+    return client
+
+
+s3c = _with_expected_owner(boto3.client('s3', config=retry_config))
 
 # Per-call S3 list page sizes. These are pagination batch sizes (round-trip
 # tuning), not result caps — the helpers below page to exhaustion.
@@ -281,7 +343,7 @@ def s3_client_for_region(region: str = None):
     region = region or deployment_region()
     client = _s3_clients_by_region.get(region)
     if client is None:
-        client = boto3.client('s3', region_name=region, config=S3_ASSET_CLIENT_CONFIG)
+        client = _with_expected_owner(boto3.client('s3', region_name=region, config=S3_ASSET_CLIENT_CONFIG))
         _s3_clients_by_region[region] = client
     return client
 
@@ -292,6 +354,7 @@ def s3_resource_for_region(region: str = None):
     resource = _s3_resources_by_region.get(region)
     if resource is None:
         resource = boto3.resource('s3', region_name=region, config=S3_ASSET_CLIENT_CONFIG)
+        _with_expected_owner(resource.meta.client)
         _s3_resources_by_region[region] = resource
     return resource
 
@@ -306,7 +369,8 @@ def s3_single_attempt_client_for_region(region: str = None):
     region = region or deployment_region()
     client = _s3_single_attempt_clients_by_region.get(region)
     if client is None:
-        client = boto3.client('s3', region_name=region, config=S3_ASSET_SINGLE_ATTEMPT_CLIENT_CONFIG)
+        client = _with_expected_owner(
+            boto3.client('s3', region_name=region, config=S3_ASSET_SINGLE_ATTEMPT_CLIENT_CONFIG))
         _s3_single_attempt_clients_by_region[region] = client
     return client
 
@@ -376,6 +440,8 @@ def bucket_region_fields(bucket_row) -> dict:
         fields['bucketAccountId'] = account_id
     bucket_name = (bucket_row or {}).get('bucketName')
     register_bucket_region(bucket_name, fields['bucketRegion'])
+    if bucket_row is not None and bucket_name and 'bucketName' in bucket_row:
+        register_bucket_owner(bucket_name, account_id)
     if (bucket_row or {}).get('isAccelerated') is True:
         # Carried only when set, so details of a bucket without acceleration keep today's shape.
         fields['isAccelerated'] = True
@@ -390,6 +456,8 @@ def s3_client_for_bucket(bucket_details):
     bucket_name = (bucket_details or {}).get('bucketName')
     if bucket_name:
         register_bucket_region(bucket_name, region)
+        if (bucket_details or {}).get('bucketAccountId'):
+            register_bucket_owner(bucket_name, bucket_details['bucketAccountId'])
     return s3_client_for_region(region)
 
 
@@ -399,6 +467,8 @@ def s3_resource_for_bucket(bucket_details):
     bucket_name = (bucket_details or {}).get('bucketName')
     if bucket_name:
         register_bucket_region(bucket_name, region)
+        if (bucket_details or {}).get('bucketAccountId'):
+            register_bucket_owner(bucket_name, bucket_details['bucketAccountId'])
     return s3_resource_for_region(region)
 
 
@@ -462,6 +532,7 @@ def _lookup_bucket_region(bucket_name: str) -> str:
     if items:
         region = items[0].get('bucketRegion') or deployment_region()
         _bucket_regions_by_name[bucket_name] = region
+        register_bucket_owner(bucket_name, items[0].get('bucketAccountId'))
         register_bucket_accelerated(bucket_name, items[0].get('isAccelerated') is True)
         return region
     _bucket_regions_misses[bucket_name] = now
@@ -993,8 +1064,8 @@ class RegionRoutingS3Client:
         # The deployment-Region client is bound at construction rather than on first use, so a
         # handler module that builds its router at import binds it there, the way a plain
         # module-level client would.
-        self._default_client = boto3.client('s3', region_name=deployment_region(),
-                                            config=S3_ASSET_CLIENT_CONFIG)
+        self._default_client = _with_expected_owner(
+            boto3.client('s3', region_name=deployment_region(), config=S3_ASSET_CLIENT_CONFIG))
 
     def _client_for(self, bucket):
         if not bucket:
@@ -1091,6 +1162,7 @@ class RegionRoutingS3Resource:
     def __init__(self):
         self._default_resource = boto3.resource('s3', region_name=deployment_region(),
                                                 config=S3_ASSET_CLIENT_CONFIG)
+        _with_expected_owner(self._default_resource.meta.client)
         self.meta = _RegionRoutingResourceMeta(RegionRoutingS3Client())
 
     def _resource_for(self, bucket_name):
