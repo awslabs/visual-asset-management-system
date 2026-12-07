@@ -195,7 +195,6 @@ def list_executions(ctx: click.Context, workflow_id: Optional[str], workflow_dat
     """
     # Setup/auth already validated by decorator
     api_client = _api(ctx)
-    paths = AssetPathResolver(api_client.get_asset)
 
     if auto_paginate and starting_token:
         raise click.ClickException(
@@ -646,7 +645,6 @@ def details_metadata(ctx: click.Context, execution_id: str, collection: str,
     """
     # Setup/auth already validated by decorator
     api_client = _api(ctx)
-    paths = AssetPathResolver(api_client.get_asset)
 
     if auto_paginate and starting_token:
         raise click.ClickException("Cannot use --auto-paginate with --starting-token.")
@@ -969,7 +967,6 @@ def details_results(ctx: click.Context, execution_id: str, output_file: Optional
         vamscli execution details results my-execution-id --starting-token <token>
     """
     api_client = _api(ctx)
-    paths = AssetPathResolver(api_client.get_asset)
     if auto_paginate is None:
         auto_paginate = bool(output_file) and not starting_token
 
@@ -1141,7 +1138,6 @@ def logs(ctx: click.Context, execution_id: str, mode: str, pipeline_execution_id
         vamscli execution logs my-execution-id --mode full --pipeline-execution-id my-pipeline-exec --log-id 3f9a0c1d2e4b5a67
     """
     api_client = _api(ctx)
-    paths = AssetPathResolver(api_client.get_asset)
     params: Dict[str, Any] = {'mode': mode}
     if pipeline_execution_id:
         params['pipelineExecutionId'] = pipeline_execution_id
@@ -1277,7 +1273,6 @@ def abort(ctx: click.Context, execution_id: Optional[str], group_id: Optional[st
         vamscli execution abort my-execution-id --group-id grp-123 --yes
     """
     api_client = _api(ctx)
-    paths = AssetPathResolver(api_client.get_asset)
     if not execution_id and not group_id:
         raise click.ClickException("Provide an EXECUTION_ID or --group-id to abort.")
     # The abort-by-group route is still keyed on an executionId path param; require one.
@@ -1345,7 +1340,6 @@ def rerun(ctx: click.Context, execution_id: str, execution_group_id: Optional[st
         vamscli execution rerun my-execution-id --execution-group-id grp-123
     """
     api_client = _api(ctx)
-    paths = AssetPathResolver(api_client.get_asset)
     output_status(f"Re-running execution '{execution_id}'...", json_output)
     try:
         result = api_client.rerun_execution(execution_id, execution_group_id=execution_group_id)
@@ -1394,7 +1388,6 @@ def permanent_delete(ctx: click.Context, execution_id: str, yes: bool, json_outp
         vamscli execution permanent-delete my-execution-id --yes
     """
     api_client = _api(ctx)
-    paths = AssetPathResolver(api_client.get_asset)
     if not yes:
         if json_output:
             output_result({"error": "Confirmation required",

@@ -32,7 +32,8 @@ def test_path_in_asset_unknown(location, key):
 def test_resolver_looks_each_asset_up_once_and_survives_failures():
     calls = []
 
-    def fetch(db, asset):
+    def fetch(db, asset, show_archived):
+        assert show_archived is True
         calls.append((db, asset))
         if asset == "gone":
             raise RuntimeError("denied")
@@ -98,3 +99,17 @@ class TestListsText:
             result = cli_runner.invoke(cli, ['workflow', 'list-executions', '-d', 'db1', '-a', 'a1'])
             assert result.exit_code == 0, result.output
             assert 'Input File: /x.glb' in result.output
+
+
+def test_details_resolve_an_archived_asset(cli_runner, generic_command_mocks):
+    def get_asset(database_id, asset_id, show_archived=False):
+        if not show_archived:
+            raise RuntimeError('Asset not found')
+        return {'assetLocation': {'Key': 'team1/a1/'}}
+
+    with generic_command_mocks('execution') as mocks:
+        mocks['api_client'].get_execution_details.return_value = {'message': DETAILS}
+        mocks['api_client'].get_asset.side_effect = get_asset
+        result = cli_runner.invoke(cli, ['execution', 'details', 'e1'])
+        assert result.exit_code == 0, result.output
+        assert 'db1:a1/m/x.glb  (v v1)' in result.output

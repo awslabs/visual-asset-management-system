@@ -79,7 +79,7 @@ def path_in_asset(stored_key: Optional[str], asset_location_key: Optional[str]) 
 class AssetPathResolver:
     """Resolves stored keys to paths in their asset, with one asset lookup per asset per command."""
 
-    def __init__(self, fetch_asset: Callable[[str, str], Dict[str, Any]]):
+    def __init__(self, fetch_asset: Callable[[str, str, bool], Dict[str, Any]]):
         self._fetch_asset = fetch_asset
         self._locations: Dict[Tuple[str, str], Optional[str]] = {}
 
@@ -89,7 +89,7 @@ class AssetPathResolver:
         ref = (database_id, asset_id)
         if ref not in self._locations:
             try:
-                asset = self._fetch_asset(database_id, asset_id) or {}
+                asset = self._fetch_asset(database_id, asset_id, True) or {}
                 asset = asset.get("message", asset) if isinstance(asset.get("message"), dict) else asset
                 location = asset.get("assetLocation") or {}
                 self._locations[ref] = location.get("Key") if isinstance(location, dict) else None
