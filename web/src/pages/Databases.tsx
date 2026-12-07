@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, useCallback } from "react";
 import { appCache } from "../services/appCache";
 import { fetchAllDatabases } from "../services/APIService";
 import CreateDatabase from "../components/createupdate/CreateDatabase";
@@ -49,9 +49,18 @@ export default function Databases() {
     // Create is disabled, and Edit and Delete Selected are hidden, for a role whose API route
     // permissions do not allow them.
     // Each row's Edit, Delete, Compliance and Metadata links, and its name link, are decided for the
-    // row's own database (one scoped listing per distinct database, useAllowedRoutesByDatabase);
-    // Create is decided on the unscoped listing.
+    // row's own database (one scoped listing per distinct database on the shown page,
+    // useAllowedRoutesByDatabase); Create is decided on the unscoped listing.
     const [databaseRows, setDatabaseRows] = useState<any[]>([]);
+    // The rows the table shows; a new array holding the same databases keeps the current state.
+    const showRows = useCallback((rows: any[]) => {
+        setDatabaseRows((previous) =>
+            previous.length === rows.length &&
+            previous.every((row, i) => row?.databaseId === rows[i]?.databaseId)
+                ? previous
+                : rows
+        );
+    }, []);
     const {
         loading: permissionsLoading,
         failed: permissionsFailed,
@@ -141,7 +150,7 @@ export default function Databases() {
                 editEnabled={canEditAny ? canEditRow : false}
                 hideDeleteButton={!canDeleteAny}
                 deleteEnabled={canDeleteRow}
-                onItemsChange={setDatabaseRows}
+                onItemsChange={showRows}
                 customFilterControls={mapThumbnailToggle}
             />
             <Modal

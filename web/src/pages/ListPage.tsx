@@ -48,7 +48,8 @@ function ListPageBody(props: any) {
         editEnabled,
         hideDeleteButton = false,
         deleteEnabled,
-        // Receives the loaded rows, so a page can decide its row actions for each row.
+        // Receives the rows the table shows (the current page), so a page can decide its row
+        // actions for each row.
         onItemsChange,
         customFilterControls,
         customHeaderActions,
@@ -72,11 +73,6 @@ function ListPageBody(props: any) {
     const [error, setError] = useState<string | null>(null);
 
     const [openNewElement, setOpenNewElement] = useState(false);
-
-    useEffect(() => {
-        if (onItemsChange) onItemsChange(allItems);
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [allItems]);
 
     useEffect(() => {
         const getData = async () => {
@@ -196,6 +192,7 @@ function ListPageBody(props: any) {
                         UpdateSelectedElement={CreateNewElement}
                         hideDeleteButton={hideDeleteButton}
                         deleteEnabled={deleteEnabled}
+                        onItemsChange={onItemsChange}
                         customFilterControls={customFilterControls}
                         customHeaderActions={customHeaderActions}
                         onSelectionChange={onSelectionChange}

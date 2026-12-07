@@ -181,4 +181,27 @@ describe("Databases page row actions for a role scoped to one database", () => {
         const scopes = mockFetchAllowedApiRoutes.mock.calls.map(([scope]) => scope);
         expect(scopes.filter(Boolean)).toEqual([{ databaseId: "db1" }, { databaseId: "db2" }]);
     });
+
+    it("reads the scoped listings of the databases on the shown page only", async () => {
+        const ids = Array.from({ length: 20 }, (_, i) => `db${String(i).padStart(2, "0")}`);
+        mockFetchAllDatabases.mockResolvedValue(
+            ids.map((databaseId) => ({ databaseId, description: databaseId }))
+        );
+        render(
+            <MemoryRouter>
+                <Databases />
+            </MemoryRouter>
+        );
+        await waitFor(() => expect(screen.getAllByText("db00").length).toBeGreaterThan(0));
+        await waitFor(() =>
+            expect(mockFetchAllowedApiRoutes).toHaveBeenCalledWith({ databaseId: "db00" })
+        );
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        const scoped = mockFetchAllowedApiRoutes.mock.calls
+            .map(([scope]) => scope?.databaseId)
+            .filter(Boolean);
+        const shown = ids.filter((id) => screen.queryAllByText(id).length > 0);
+        expect(shown.length).toBeLessThan(ids.length);
+        expect(new Set(scoped)).toEqual(new Set(shown));
+    });
 });
