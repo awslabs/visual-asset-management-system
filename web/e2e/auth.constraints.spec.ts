@@ -91,7 +91,7 @@ test.describe("Constraints page", () => {
         await expect(page.getByTestId("create-new-element-button")).toBeVisible();
         await expect(page.getByRole("columnheader", { name: /Name/ })).toBeVisible();
         await expect(page.getByRole("columnheader", { name: /Description/ })).toBeVisible();
-        await expect(page.getByLabel("Filter access control constraints")).toBeVisible();
+        await expect(page.getByLabel("Filter constraints")).toBeVisible();
         expect(errors, `console errors: ${errors.join(" | ")}`).toHaveLength(0);
     });
 
@@ -125,7 +125,7 @@ test.describe("Constraints page", () => {
         // Criteria rows are added from the Criteria (AND) section.
         await dialog.getByText("Criteria (AND)", { exact: true }).first().click();
         await dialog.getByRole("button", { name: "Add Criteria" }).first().click();
-        await expect(dialog.getByText(/Field is required/)).toBeVisible();
+        await expect(dialog.getByText(/Field is required/).first()).toBeVisible();
         await expect(save).toBeDisabled();
 
         await dialog.getByRole("button", { name: "Cancel" }).click();
@@ -153,7 +153,7 @@ test.describe("Constraints page", () => {
             test.skip(!seeded, "Could not create the constraint and its role through the API");
 
             await page.getByRole("button", { name: "Refresh data" }).click();
-            await page.getByLabel("Filter access control constraints").fill(name);
+            await page.getByLabel("Filter constraints").fill(name);
             await expect(rowWith(page, name)).toBeVisible({ timeout: 45_000 });
 
             await selectRow(page, name);
@@ -176,7 +176,7 @@ test.describe("Constraints page", () => {
 
             await selectRow(page, name);
             await page.getByRole("button", { name: "Delete Selected" }).click();
-            const confirm = page.getByRole("dialog", { name: "Delete Access Control Constraint" });
+            const confirm = page.getByRole("dialog", { name: /^Delete / });
             await expect(confirm).toBeVisible();
             await expect(confirm.getByText(name, { exact: true })).toBeVisible();
             await confirm.getByRole("button", { name: "Yes" }).click();
@@ -269,7 +269,7 @@ test.describe("Constraints page", () => {
             expect(created).toHaveLength(1);
 
             await page.getByRole("button", { name: "Refresh data" }).click();
-            await page.getByLabel("Filter access control constraints").fill(`${role}-tpl`);
+            await page.getByLabel("Filter constraints").fill(`${role}-tpl`);
             await expect(rowWith(page, `${role}-tpl`)).toBeVisible({ timeout: 45_000 });
             // The refused template wrote nothing.
             const all = itemsOf((await api!.get("/auth/constraints?pageSize=3000")).body);
@@ -287,12 +287,14 @@ test.describe("Constraints page", () => {
     }) => {
         const open = await openAuthPage(page, ROUTE, HEADING);
         test.skip(!open, "This role may not open the Constraints page");
-        await page.getByLabel("Filter access control constraints").fill("initial_admin_");
-        const rows = page.getByRole("row").filter({ hasText: "initial_admin_" });
-        test.skip(
-            (await rows.count()) === 0,
-            "This deployment's constraints are not named like the seeded ones"
+        const api = await apiCaller(page);
+        const seeded = itemsOf((await api!.get("/auth/constraints?pageSize=3000")).body).find((c) =>
+            /^initial_(admin|basicro)_/.test(String(c.constraintId))
         );
+        test.skip(!seeded, "This deployment's constraints are not named like the seeded ones");
+        await page.getByLabel("Filter constraints").fill(String(seeded!.name));
+        const rows = page.getByRole("row").filter({ hasText: String(seeded!.name) });
+        await expect(rows.first()).toBeVisible({ timeout: 45_000 });
         await rows.first().getByRole("checkbox").check();
         await page.getByRole("button", { name: "Edit", exact: true }).click();
         const edit = page.getByRole("dialog", { name: "Update Access Control Constraint" });

@@ -43,7 +43,7 @@ test.describe("Roles page", () => {
         await expect(page.getByTestId("create-new-element-button")).toBeVisible();
         for (const column of ["Name", "Source", "Created On", "Description", "MFA Required"]) {
             await expect(
-                page.getByRole("columnheader", { name: new RegExp(column) })
+                page.getByRole("columnheader", { name: column, exact: true })
             ).toBeVisible();
         }
         // Rows or the empty state, never a blank table.
@@ -201,7 +201,7 @@ test.describe("Roles page", () => {
 test.describe("Roles page: limited role", () => {
     const creds = readonlyCredentials();
 
-    test("a role not allowed to create roles is refused by the API, and the form shows it", async ({
+    test("a role not allowed to create roles is refused by the API, and sees no page or the refusal in the form", async ({
         browser,
         baseURL,
     }) => {

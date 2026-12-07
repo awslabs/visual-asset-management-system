@@ -85,7 +85,7 @@ test.describe("API keys: admin mode", () => {
             test.skip(!owner, "No signed-in user name to attach the key to");
 
             // The form gates Create on a name, a user id and a description.
-            await page.getByTestId("create-api-key-button").click();
+            await page.locator("#root").getByTestId("create-api-key-button").click();
             const dialog = page.getByRole("dialog", { name: "Create API Key" });
             await expect(dialog).toBeVisible();
             const submit = dialog.getByRole("button", { name: "Create API Key" });
@@ -225,7 +225,7 @@ test.describe("API keys: user mode", () => {
             await expect(listHeading(page, true)).toBeVisible();
             await expect(page).toHaveURL(/mode=user/);
 
-            await page.getByTestId("create-api-key-button").click();
+            await page.locator("#root").getByTestId("create-api-key-button").click();
             const dialog = page.getByRole("dialog", { name: "Create API Key" });
             await expect(dialog).toBeVisible();
             // A user's own key has no User ID field; the expiry date is required.

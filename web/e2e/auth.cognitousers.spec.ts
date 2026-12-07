@@ -49,7 +49,7 @@ test.describe("Cognito users page", () => {
         await expect(page.getByTestId("create-new-element-button")).toBeVisible();
         for (const column of ["User ID", "Email", "Status", "MFA Enabled"]) {
             await expect(
-                page.getByRole("columnheader", { name: new RegExp(column) })
+                page.getByRole("columnheader", { name: column, exact: true })
             ).toBeVisible();
         }
         await expect(page.getByRole("button", { name: "Edit", exact: true })).toBeDisabled();
@@ -98,16 +98,21 @@ test.describe("Cognito users page", () => {
     }) => {
         const open = await openAuthPage(page, ROUTE, HEADING);
         test.skip(!open, "This role may not open the Cognito user page");
-        const rows = page.getByRole("row").filter({ has: page.getByRole("checkbox") });
-        await expect(rows.first().or(page.getByText(/No (users|items)/i).first())).toBeVisible({
-            timeout: 45_000,
-        });
-        test.skip((await rows.count()) < 2, "This deployment has no Cognito users to choose");
+        // A user's row is chosen with a checkbox labelled "Select <user id>" ("Select all" is the header's).
+        const choices = page.getByRole("checkbox", { name: /^Select (?!all$)/ });
+        await expect
+            .poll(
+                async () =>
+                    (await choices.count()) > 0 ||
+                    (await page.getByText(/No (users|items)/i).count()) > 0,
+                { timeout: 45_000 }
+            )
+            .toBe(true);
+        test.skip((await choices.count()) === 0, "This deployment has no Cognito users to choose");
 
-        // Row 0 is the select-all row of the header; choose the first user.
-        const userRow = rows.nth(1);
-        const userId = (await userRow.getByRole("gridcell").nth(1).innerText()).trim();
-        await userRow.getByRole("checkbox").check();
+        const label = (await choices.first().getAttribute("aria-label")) ?? "";
+        const userId = label.replace(/^Select /, "");
+        await choices.first().check();
         await expect(page.getByRole("button", { name: "Edit", exact: true })).toBeEnabled();
         await expect(page.getByRole("button", { name: "Reset Password" })).toBeEnabled();
         await expect(page.getByRole("button", { name: "Delete Selected" })).toBeEnabled();
