@@ -9991,7 +9991,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: '#/components/schemas/mirisViewerKeyResponse'
                 "400":
-                    description: "Invalid request body, the asset does not exist, the asset is not distributable (`Asset not distributable`) or is quarantined (`Asset is quarantined and cannot be downloaded`), or `miris_asset_uuid` is not a UUID (`state: invalidUuid`)."
+                    description: "Invalid request body, the asset does not exist, the asset's storage bucket is not registered (`Asset location not found`), the asset is not distributable (`Asset not distributable`) or is quarantined (`Asset is quarantined and cannot be downloaded`), or `miris_asset_uuid` is not a UUID (`state: invalidUuid`)."
                     content:
                         application/json:
                             schema:
@@ -10008,8 +10008,14 @@ Several triggers of one type are supported: address each with its own key ('<typ
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/mirisStreamError'
+                "409":
+                    description: "The asset's storage bucket registration is not connected to this deployment, as the core stream route answers it."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
                 "500":
-                    description: "A minted key could not be recorded (VAMS attempts to delete it from Miris), or the key lifetime is invalid."
+                    description: "The file check could not be completed (an Amazon S3 error other than not found; the file is never read as live), a minted key could not be recorded (VAMS attempts to delete it from Miris), or the key lifetime is invalid."
                     content:
                         application/json:
                             schema:

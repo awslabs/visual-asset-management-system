@@ -906,6 +906,68 @@ describe("MirisStreamViewerComponent", () => {
             expect(mockGetMirisStreamStatus).toHaveBeenCalledTimes(1);
             expect(mockMintMirisViewerKey).toHaveBeenCalledTimes(1);
         });
+
+        it("keeps the stream and mints once when a failed listing is retried", async () => {
+            // The hook retries a failed listing on focus and visibility: loading goes true, then
+            // false again. The decision was taken from the first settled listing.
+            mockRoutesState.failed = true;
+            allowOnly();
+            const { rerender } = renderViewer();
+            const scene = await waitForScene();
+            mockRoutesState.loading = true;
+            rerender(<MirisStreamViewerComponent {...baseProps} />);
+            mockRoutesState.loading = false;
+            mockRoutesState.failed = false;
+            allowRoutes();
+            rerender(<MirisStreamViewerComponent {...baseProps} />);
+            await act(async () => undefined);
+            expect(sceneElement()).toBe(scene);
+            expect(mockGetMirisStreamStatus).toHaveBeenCalledTimes(1);
+            expect(mockMintMirisViewerKey).toHaveBeenCalledTimes(1);
+        });
+
+        it("takes a new decision for another file", async () => {
+            const { rerender } = renderViewer();
+            await waitForScene();
+            allowOnly(VIEWER_KEY_ROUTE);
+            rerender(<MirisStreamViewerComponent {...baseProps} assetKey="asset-1/other.usd" />);
+            await waitForText(PERMISSION_TEXT);
+            expect(mockGetMirisStreamStatus).toHaveBeenCalledTimes(1);
+        });
+    });
+
+    describe("archived or removed file", () => {
+        const FILE_GONE = [false, "File not found", 404, "fileNotFound"];
+        const FILE_GONE_TEXT =
+            /archived or no longer exists, so it is not available for streaming/i;
+
+        beforeEach(() => {
+            // A user who could start an upload, on a deployment with the upload pipeline: only the
+            // file's state keeps the button away.
+            withUploadPipeline();
+            allowRoutes(EXECUTE_ROUTE, EXECUTION_DETAILS_ROUTE);
+        });
+
+        it("says the file is not available, with no upload offer and no retry", async () => {
+            // The status route still reports the stream the archived file's metadata records.
+            mockMintMirisViewerKey.mockResolvedValue(FILE_GONE);
+            renderViewer();
+            await waitForText(FILE_GONE_TEXT);
+            expect(screen.queryByText(NOT_STREAMED_TEXT)).not.toBeInTheDocument();
+            expect(streamButton()).not.toBeInTheDocument();
+            expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+            expect(mockMintMirisViewerKey).toHaveBeenCalledTimes(1);
+            expect(mockLoadMirisStream).not.toHaveBeenCalled();
+            expect(sceneElement()).toBeNull();
+        });
+
+        it("[control] a file with no stream still offers Stream with Miris", async () => {
+            mockMintMirisViewerKey.mockResolvedValue([false, "", 404, "notStreamed"]);
+            renderViewer();
+            await waitForGuidance();
+            expect(streamButton()).toBeInTheDocument();
+            expect(screen.queryByText(FILE_GONE_TEXT)).not.toBeInTheDocument();
+        });
     });
 
     describe("errors", () => {

@@ -222,6 +222,8 @@ const ACCEPTED_FIELDS: [string, unknown[]][] = [
     ["upload.taskTimeoutSeconds", [1, 5_000_000_000]],
     ["upload.maxAssetSizeBytes", [1, 5_000_000_000]],
     ["upload.triggerExtensions", [".usd", ".usdz,.usd"]],
+    // Just outside the refused ranges: 100.64.0.0/10 and fe80::/10.
+    ["mirisApiBaseUrl", ["https://100.63.255.254", "https://100.128.0.1", "https://[fec0::1]"]],
 ];
 
 const ACCEPTED: [string, Mutate, string, TemplateName?][] = [
@@ -268,7 +270,23 @@ const REJECTED_FIELDS: [string, string, unknown[], string][] = [
     ["miris-baseurl-whitespace", "mirisApiBaseUrl", [" https://app.miris.com"], "whitespace"],
     ["miris-baseurl-url", "mirisApiBaseUrl", ["app.miris.com"], "must be a valid URL"],
     ["miris-baseurl-https", "mirisApiBaseUrl", ["http://app.miris.com"], "must use https"],
-    ["miris-baseurl-private-host", "mirisApiBaseUrl", ["https://169.254.169.254"], "private"],
+    [
+        "miris-baseurl-private-host",
+        "mirisApiBaseUrl",
+        [
+            "https://169.254.169.254",
+            "https://0.0.0.0",
+            "https://0/",
+            "https://[::]",
+            "https://[::ffff:127.0.0.1]",
+            "https://[::ffff:203.0.113.10]",
+            "https://[fe80::1]",
+            "https://[febf::1]",
+            "https://100.64.0.1",
+            "https://100.127.255.254",
+        ],
+        "private",
+    ],
     ["miris-upload-task-timeout", "upload.taskTimeoutSeconds", [0, 1.5, "1800", true], "whole"],
     ["miris-upload-max-asset-size", "upload.maxAssetSizeBytes", [-1, 1.5], "positive whole"],
     [

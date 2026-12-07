@@ -469,6 +469,33 @@ class TestFileMustBeLive:
         assert file_s3.head_calls == []
         assert miris_api.calls == []
 
+    @pytest.mark.parametrize("registration", [
+        {"retired": True},
+        {"source": "runtime", "status": "pending"},
+        {"source": "runtime", "status": "disabled"},
+    ])
+    def test_a_disconnected_bucket_is_409_as_the_core_stream_route_answers(
+            self, miris_api, registration):
+        from common.bucketRegistrations import BUCKET_NOT_CONNECTED_MESSAGE
+        buckets_table = _buckets_table()
+        buckets_table.query.return_value["Items"][0].update(registration)
+        file_s3, metadata_table, key_table = FakeFileS3(), _streamed(), MagicMock()
+        response, body = _invoke(_event(), miris_api, file_s3=file_s3, buckets_table=buckets_table,
+                                 metadata_table=metadata_table, key_table=key_table)
+        assert (response["statusCode"], body) == (409, {"message": BUCKET_NOT_CONNECTED_MESSAGE})
+        assert file_s3.head_calls == []
+        metadata_table.get_item.assert_not_called()
+        assert miris_api.calls == []
+        key_table.put_item.assert_not_called()
+
+    def test_a_runtime_registration_that_is_active_still_gets_a_key(self, miris_api):
+        # Control: the 409 is about the registration's state, not its source.
+        miris_api.responses.extend([BOUND, CREATED])
+        buckets_table = _buckets_table()
+        buckets_table.query.return_value["Items"][0].update({"source": "runtime", "status": "active"})
+        response, _ = _invoke(_event(), miris_api, buckets_table=buckets_table)
+        assert response["statusCode"] == 200
+
     def test_a_denied_caller_gets_the_denial_before_the_file_is_checked(self, miris_api):
         file_s3 = FakeFileS3()
         response, _ = _invoke(_event(), miris_api, file_s3=file_s3, enforcer=_enforcer(entity=False))

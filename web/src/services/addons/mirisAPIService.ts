@@ -47,6 +47,12 @@ export interface MirisViewerKey {
 /** `state` reported for a request the deployment's AWS WAF web ACL blocked. */
 export const MIRIS_REQUEST_BLOCKED = "requestBlocked";
 
+/**
+ * `state` of the viewer key route's 404 for a file that is archived or no longer exists. Its other
+ * 404, for a file that records no stream, carries `notStreamed`.
+ */
+export const MIRIS_FILE_NOT_FOUND = "fileNotFound";
+
 /** The GLOBAL workflow the Miris Upload pipeline registers, which uploads one USD file to Miris. */
 export const MIRIS_UPLOAD_WORKFLOW_DATABASE_ID = "GLOBAL";
 export const MIRIS_UPLOAD_WORKFLOW_ID = "miris-upload";
@@ -153,11 +159,13 @@ export const getMirisStreamStatus = async ({
  * where `status` is the HTTP status when the request reached the API (400 for an asset that is not
  * distributable, or is quarantined while the deployment's quarantine block is on, with the API's
  * reason as the message; 403 for a permission denial or an unbound Miris asset, 404 when the file
- * records no stream, 502 when Miris could not be
+ * is archived or no longer exists or records no stream, 409 when the asset's storage bucket is not
+ * connected, 502 when Miris could not be
  * read or did not issue a key, 503 when the add-on is not configured, 504 when Miris did not
  * answer in time) and undefined otherwise, and `state` is the error body's `state` (`notBound`
- * when the Miris asset lacks the `vams-asset-{assetId}` or `vams-database-{databaseId}` tag), when
- * it reports one. A request the AWS WAF web ACL blocked is not a permission denial: it reports an
+ * when the Miris asset lacks the `vams-asset-{assetId}` or `vams-database-{databaseId}` tag,
+ * `fileNotFound` (`MIRIS_FILE_NOT_FOUND`) for an archived or missing file, `notStreamed` for a
+ * file with no stream), when it reports one. A request the AWS WAF web ACL blocked is not a permission denial: it reports an
  * undefined status and the state `requestBlocked`.
  */
 export const mintMirisViewerKey = async ({

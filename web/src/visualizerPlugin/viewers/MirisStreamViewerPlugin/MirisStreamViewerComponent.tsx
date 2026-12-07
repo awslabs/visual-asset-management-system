@@ -20,6 +20,7 @@ import {
     getMirisUploadRun,
     mirisUploadRunOf,
     MIRIS_ASSET_STATUS_API_ROUTE,
+    MIRIS_FILE_NOT_FOUND,
     MIRIS_REQUEST_BLOCKED,
     MIRIS_VIEWER_KEY_API_ROUTE,
     mintMirisViewerKey,
@@ -66,7 +67,15 @@ type ViewerError =
     | { kind: "LOAD_FAILED" }
     | { kind: "STREAM_TIMEOUT"; uuid: string }
     | { kind: "DEVICE_UNSUPPORTED" }
-    | { kind: "MIRIS_PROCESSING_ERROR" };
+    | { kind: "MIRIS_PROCESSING_ERROR" }
+    | { kind: "FILE_NOT_AVAILABLE" };
+
+// Errors a retry cannot clear in this open, shown without the Retry button.
+const FINAL_ERRORS: ReadonlySet<ViewerError["kind"]> = new Set(["FILE_NOT_AVAILABLE"]);
+
+// The route decision for one opened file: taken from the first settled route listing, so a later
+// listing retry does not re-run the load.
+type RouteDecision = { openKey: string; canReadStatus: boolean; canMintKey: boolean };
 
 type ProcessingState = { state: string };
 
@@ -164,6 +173,8 @@ function errorMessage(err: ViewerError): string {
             );
         case "MIRIS_PROCESSING_ERROR":
             return "Miris processing failed. Check this asset in app.miris.com.";
+        case "FILE_NOT_AVAILABLE":
+            return "This file is archived or no longer exists, so it is not available for streaming.";
     }
 }
 
@@ -212,10 +223,20 @@ const MirisStreamViewerComponent: React.FC<ViewerPluginProps> = ({
     const { can, loading: routesLoading, failed: routesFailed } = useAllowedRoutes();
     // The stream status and the viewer key are each called only when the API's route listing allows
     // that route. Until the listing loads the viewer waits; when the listing could not be read the
-    // routes are called and the API decides, as it does for every call.
-    const routesKnown = !routesLoading && !routesFailed;
-    const canReadStatus = !routesKnown || can("GET", MIRIS_ASSET_STATUS_API_ROUTE);
-    const canMintKey = !routesKnown || can("POST", MIRIS_VIEWER_KEY_API_ROUTE);
+    // routes are called and the API decides, as it does for every call. The decision is taken once
+    // per opened file, from the first settled listing: the hook retries a failed listing (on focus
+    // and visibility), and re-deciding on each retry would tear the stream down and mint a new key.
+    const openKey = JSON.stringify([databaseId, assetId, assetKey ?? ""]);
+    const [routeDecision, setRouteDecision] = useState<RouteDecision | null>(null);
+    const decision = routeDecision?.openKey === openKey ? routeDecision : null;
+    useEffect(() => {
+        if (routesLoading || decision) return;
+        setRouteDecision({
+            openKey,
+            canReadStatus: routesFailed || can("GET", MIRIS_ASSET_STATUS_API_ROUTE),
+            canMintKey: routesFailed || can("POST", MIRIS_VIEWER_KEY_API_ROUTE),
+        });
+    }, [routesLoading, routesFailed, can, openKey, decision]);
     const canExecuteWorkflow = can("POST", EXECUTE_WORKFLOW_API_ROUTE);
     const canViewExecution = can("GET", EXECUTION_DETAILS_API_ROUTE);
     const canListExecutions = can("GET", ASSET_EXECUTIONS_API_ROUTE);
@@ -252,10 +273,10 @@ const MirisStreamViewerComponent: React.FC<ViewerPluginProps> = ({
                 setNotStreamed(null);
                 setUploadRequest(null);
                 setScene(null);
-                if (routesLoading) return;
+                if (!decision) return;
 
                 // 1. Stream status of the viewed file
-                if (!canReadStatus) {
+                if (!decision.canReadStatus) {
                     setError({ kind: "FORBIDDEN" });
                     return;
                 }
@@ -351,7 +372,7 @@ const MirisStreamViewerComponent: React.FC<ViewerPluginProps> = ({
 
                 // 4. Viewer key minted for this file's Miris asset. Held in memory for this open
                 // only.
-                if (!canMintKey) {
+                if (!decision.canMintKey) {
                     setError({ kind: "FORBIDDEN" });
                     return;
                 }
@@ -364,6 +385,11 @@ const MirisStreamViewerComponent: React.FC<ViewerPluginProps> = ({
                     const refusal = apiRefusalMessage(keyStatus, message);
                     if (keyState === MIRIS_REQUEST_BLOCKED) {
                         setError({ kind: "REQUEST_BLOCKED", message });
+                    } else if (keyStatus === 404 && keyState === MIRIS_FILE_NOT_FOUND) {
+                        // An archived or removed file keeps its stream metadata, so the status
+                        // route can still report a stream; the file itself is gone.
+                        setStreamInfo(null);
+                        setError({ kind: "FILE_NOT_AVAILABLE" });
                     } else if (keyStatus === 404) {
                         setStreamInfo(null);
                         setNotStreamed({ filePath: status.filePath });
@@ -422,7 +448,7 @@ const MirisStreamViewerComponent: React.FC<ViewerPluginProps> = ({
                 pollIntervalRef.current = null;
             }
         };
-    }, [assetId, databaseId, assetKey, reloadCount, routesLoading, canReadStatus, canMintKey]);
+    }, [assetId, databaseId, assetKey, reloadCount, decision]);
 
     // Before the button is offered, the asset's executions are checked for an unfinished upload run,
     // which would otherwise be started a second time. A failed or skipped lookup offers the button.
@@ -736,17 +762,19 @@ const MirisStreamViewerComponent: React.FC<ViewerPluginProps> = ({
             {error && (
                 <div className={styles.errorOverlay}>
                     <div>{errorMessage(error)}</div>
-                    <div className={styles.overlayAction}>
-                        <Button
-                            onClick={() => {
-                                setScene(null);
-                                setError(null);
-                                setReloadCount((c) => c + 1);
-                            }}
-                        >
-                            Retry
-                        </Button>
-                    </div>
+                    {!FINAL_ERRORS.has(error.kind) && (
+                        <div className={styles.overlayAction}>
+                            <Button
+                                onClick={() => {
+                                    setScene(null);
+                                    setError(null);
+                                    setReloadCount((c) => c + 1);
+                                }}
+                            >
+                                Retry
+                            </Button>
+                        </div>
+                    )}
                 </div>
             )}
             {processingState && !error && (

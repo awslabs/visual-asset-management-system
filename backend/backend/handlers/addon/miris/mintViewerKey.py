@@ -7,9 +7,10 @@ asset UUID is read server side from the file's metadata (`miris_asset_uuid`), ex
 status endpoint reads it; the request carries no UUID. `filePath` accepts the same forms as the
 status endpoint.
 
-Before the file's metadata or Miris is read, the file's current object must exist and not be
-archived (one HeadObject of its latest version, the core stream route's rule): an archived or
-removed file keeps its `miris_*` metadata, and gets no key.
+Before the file's metadata or Miris is read, the asset's bucket registration must be connected
+(409 otherwise) and the file's current object must exist and not be archived (one HeadObject of its
+latest version), as the core stream route checks them: an archived or removed file keeps its
+`miris_*` metadata, and gets no key (404 `fileNotFound`).
 
 Before any key is returned, the Miris asset is read with the Miris Integration Key and must carry
 both tags `vams-asset-{assetId}` and `vams-database-{databaseId}` that bind it to this VAMS asset.
@@ -72,8 +73,10 @@ from handlers.auth import request_to_claims
 from handlers.authz import CasbinEnforcer
 from models.common import (
     APIGatewayProxyResponseV2,
+    BucketNotConnectedError,
     VAMSGeneralErrorResponse,
     authorization_error,
+    bucket_not_connected_error,
     general_error,
     internal_error,
     success,
@@ -297,11 +300,16 @@ def _distribution_refusal(asset, database_id, asset_id, event):
 
 
 def _file_check_refusal(asset, file_path, event):
-    """The core stream route's rule for a file's latest version: its current object exists and is
-    not archived. A file archived or removed keeps its `miris_*` metadata, so without this check its
-    Miris copy would still stream. Returns None for a live file, else the refusal. A failed S3 call
-    raises, so the request fails rather than reading the file as live."""
-    bucket_name = asset_bucket_name(buckets_table, asset)
+    """The core stream route's checks of the asset's bucket and of a file's latest version: the
+    bucket registration is connected (409 otherwise, as `require_connected` answers it), and the
+    file's current object exists and is not archived. A file archived or removed keeps its
+    `miris_*` metadata, so without this check its Miris copy would still stream. Returns None for a
+    live file, else the refusal. A failed S3 call raises, so the request fails rather than reading
+    the file as live."""
+    try:
+        bucket_name = asset_bucket_name(buckets_table, asset)
+    except BucketNotConnectedError as refusal:
+        return bucket_not_connected_error(refusal, event)
     if not bucket_name:
         return general_error(body={"message": "Asset location not found"}, event=event)
     if not current_file_is_live(s3, bucket_name, asset, file_path):
