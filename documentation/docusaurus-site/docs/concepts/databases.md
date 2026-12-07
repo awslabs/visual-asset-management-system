@@ -132,6 +132,8 @@ After creation, the following fields can be updated:
 
 :::note[Changing the bucket]
 Changing a database's `defaultBucketId` affects where **new** assets are stored. Existing assets remain in their original bucket location.
+
+After a database moves to another bucket, a new asset cannot take a location that overlaps an asset the database still holds in its old bucket: the same folder, a folder above or inside it, or a file next to a folder of its own name. VAMS keeps the previews and viewer data of all of a database's assets in one place keyed by the file's path, so two such assets would read and delete each other's previews. The create answers `400` (and so does unarchiving an asset whose location overlaps a live asset in another bucket). Pick another folder, or archive the asset in the old bucket first. `auxBaseCollisionsReport`, a read-only step of the [v2.6 to v2.7 migration](../deployment/update-the-solution.md), lists the pairs created before this rule existed.
 :::
 
 ## Database deletion

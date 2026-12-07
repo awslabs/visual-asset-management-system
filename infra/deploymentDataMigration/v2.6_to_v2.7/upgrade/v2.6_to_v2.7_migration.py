@@ -96,6 +96,10 @@ The v2.7 release introduces:
      changes nothing: disconnected bucket registrations, pipeline Lambda functions, assets bucket sync created
      for files at a registration's root, asset ids with control characters and, on request, orphan folders.
 
+  10. The ``auxBaseCollisionsReport`` step (module ``aux_base_collisions_report.py``, #2355) reports, and changes
+     nothing: pairs of assets of one database in different buckets whose locations overlap, so they share
+     preview and viewer data in the auxiliary bucket.
+
 Order under ``--steps all`` (each step needs the ones before it): the location steps, ``fileVersionHistoryBackfill``
 and ``assetLocationIndex`` come first, because every step that enumerates files (``searchValueCopies``,
 ``vectorBackfill``, ``metadataBackfill``) reads the location index and a real run refuses them until its completion
@@ -165,6 +169,7 @@ sys.path.insert(0, _HERE)
 import asset_location_file_to_folder as file_to_folder  # noqa: E402
 import bucket_registration_layouts  # noqa: E402
 import buckets_asset_lifecycle_report  # noqa: E402
+import aux_base_collisions_report  # noqa: E402
 import bucket_read_constraints  # noqa: E402
 import file_version_history_backfill as history_backfill  # noqa: E402
 import search_value_copies  # noqa: E402
@@ -1466,6 +1471,53 @@ def run_buckets_asset_lifecycle_report_step(config: dict, args, base_param_prefi
         logger.info(f"  {line}")
     logger.info("=" * 80)
     return buckets_asset_lifecycle_report.exit_status(result)
+
+
+#######################
+# STEP: auxBaseCollisionsReport
+#######################
+
+def run_aux_base_collisions_report_step(config: dict, args, base_param_prefix, profile, region, dry_run) -> int:
+    """List the pairs of assets of one database in different buckets whose locations produce overlapping
+    auxiliary bases (shared preview and viewer data, #2355). Report only: it writes no row and no object, in a
+    dry run and in a real run alike. Returns 0 unless a read failed or the report was cut short."""
+    step = aux_base_collisions_report.STEP
+    try:
+        resolve = make_resolver(config, base_param_prefix, profile, region)
+        tables = {
+            'buckets': resolve('s3_asset_buckets_storage_table_name',
+                               ResourceParamKeys.S3_ASSET_BUCKETS_STORAGE_TABLE),
+            'assets': resolve('asset_storage_table_name', ResourceParamKeys.ASSET_STORAGE_TABLE),
+        }
+    except Exception as e:
+        logger.error(f"Failed resolving table names for the {step} step: {e}")
+        return 1
+    output_dir = config.get('aux_base_collisions_report_output_dir') or os.getcwd()
+    max_pairs = int(config.get('aux_base_collisions_report_max_pairs') or aux_base_collisions_report.DEFAULT_MAX_PAIRS)
+    session = _session(profile, region)
+    dynamodb_client = session.client('dynamodb', config=_DYNAMODB_CLIENT_CONFIG)
+
+    logger.info("=" * 80)
+    logger.info("VAMS v2.6 -> v2.7 AUXILIARY BASE COLLISIONS REPORT (reads only)")
+    for name, table in tables.items():
+        logger.info(f"{name} table: {table}")
+    logger.info(f"Output dir:             {output_dir}")
+    logger.info(f"Max pairs reported:     {max_pairs}")
+    logger.info("=" * 80)
+
+    start = datetime.now(timezone.utc)
+    try:
+        result = aux_base_collisions_report.run_report(
+            dynamodb_client, tables, output_dir, max_pairs=max_pairs, log=logger.info, now=start)
+    except Exception as e:
+        logger.error(f"{step} step failed: {e}. It changes nothing; run it again.")
+        return 1
+    logger.info("=" * 80)
+    logger.info("AUXILIARY BASE COLLISIONS REPORT SUMMARY")
+    for line in aux_base_collisions_report.summary_lines(result):
+        logger.info(f"  {line}")
+    logger.info("=" * 80)
+    return aux_base_collisions_report.exit_status(result)
 
 
 #######################
@@ -3816,7 +3868,7 @@ def run_comment_subscription_keys_step(config: dict, args, base_param_prefix, pr
 STEP_CHOICES = ('commentSubscriptionKeys', 'assetLocationFolderKeys', 'assetLocationFileToFolder',
                 'fileVersionHistoryBackfill', 'assetLocationIndex', 'orphanedTriggers', 'bucketRegistrationLayouts',
                 'bucketReadConstraints', 'searchValueCopies', 'vectorBackfill', 'metadataBackfill',
-                'systemPipelineRetirement', 'workflowStateMachineLogging', 'bucketsAndAssetLifecycleReport', 'all')
+                'systemPipelineRetirement', 'workflowStateMachineLogging', 'bucketsAndAssetLifecycleReport', 'auxBaseCollisionsReport', 'all')
 
 
 def _gated_summary(deletes_triggers: bool, backfills_vectors: bool, clears_vectors: bool,
@@ -4064,6 +4116,11 @@ Notes:
     files placed directly under a base prefix, asset IDs with control characters and, with
     --report-orphan-folders, empty folders left by failed asset creates. It runs last of the bucket and workflow steps, after workflowStateMachineLogging, under
     --steps all and does not wait for the location steps.
+  - auxBaseCollisionsReport only reads (the S3 asset buckets and asset tables) and writes one report,
+    auxBaseCollisionsReport-report-<UTC time>.jsonl in aux_base_collisions_report_output_dir, so it needs no
+    --execute and no confirmation, and a repeat gives the same report. It lists the pairs of assets of one
+    database in different buckets whose locations overlap (shared preview and viewer data, #2355). It runs
+    after bucketsAndAssetLifecycleReport under --steps all and does not wait for the location steps.
   - bucketReadConstraints reads the api and bucket constraints (two Query calls on the constraints table's
     ObjectTypeIndex) and the database ids (one Scan of the database table) and, for each role whose own
     constraints allow GET /buckets, POST /database or PUT /database/<id> for a database it holds, and that
@@ -4163,6 +4220,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     run_workflow_logging = args.steps in ('workflowStateMachineLogging', 'all')
     # Report only: reads, writes nothing, so it is neither gated nor held by the location steps
     run_lifecycle_report = args.steps in ('bucketsAndAssetLifecycleReport', 'all')
+    run_aux_collisions_report = args.steps in ('auxBaseCollisionsReport', 'all')
 
     # Dry run unless --execute was given (args.dry_run is False only then) AND the config does not
     # pin dry_run: true. Either source can force a dry run; neither can force a real one alone.
@@ -4224,6 +4282,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         step_plan.append('workflowStateMachineLogging')
     if run_lifecycle_report:
         step_plan.append('bucketsAndAssetLifecycleReport')
+    if run_aux_collisions_report:
+        step_plan.append('auxBaseCollisionsReport')
     if run_search_value_copies:
         if value_copies_plan.action == 'skip':
             step_plan.append(f"searchValueCopies ({search_value_copies.SKIPPED_NO_OPENSEARCH})")
@@ -4431,6 +4491,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         logger.info("##### STEP: Buckets and asset lifecycle report #####")
         rc = run_buckets_asset_lifecycle_report_step(config, args, base_param_prefix, profile, region, dry_run)
         _record('bucketsAndAssetLifecycleReport', rc)
+        if rc != 0:
+            exit_code = rc
+
+    # Reads only (the S3 asset buckets and asset tables), so it needs no confirmation and nothing holds it back.
+    if run_aux_collisions_report:
+        logger.info("")
+        logger.info("##### STEP: Auxiliary base collisions report #####")
+        rc = run_aux_base_collisions_report_step(config, args, base_param_prefix, profile, region, dry_run)
+        _record('auxBaseCollisionsReport', rc)
         if rc != 0:
             exit_code = rc
 
