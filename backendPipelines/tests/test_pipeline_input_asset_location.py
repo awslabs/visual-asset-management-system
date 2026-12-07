@@ -137,6 +137,8 @@ NO_SUBFOLDER_PIPELINES = {
         "describes a whole asset or folder and writes metadata, no output file beside an input",
     "utility/zipArchive/lambda/vamsExecuteZipArchivePipeline.py":
         "writes one archive at the run's output paths from a selection of files, not beside an input",
+    "addon/conversion/mirisUpload/lambda/vamsExecuteMirisUpload.py":
+        "uploads the asset to Miris and records the Miris asset as metadata on the input file, no output file beside it",
 }
 
 FIELDS = ("inputRelativePath", "inputAssetRootS3Key", "inputAssetRootBucket")

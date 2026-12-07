@@ -21,7 +21,7 @@ import pytest
 _CONTAINER_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _MODELS_DIR = os.path.join(_CONTAINER_DIR, "models")
 
-COMMIT = "f91db411c50efee93d8db7aeb323885650f6f722"
+COMMIT = "f91db411c50efee93d8db7aeb323885650f6f722"  # pragma: allowlist secret - public upstream git commit id, not a secret
 
 
 def _read(path):
