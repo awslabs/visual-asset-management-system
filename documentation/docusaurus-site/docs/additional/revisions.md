@@ -325,7 +325,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Multi-select delete names each refusal** — A multi-select delete or archive attempts every selected item and names each refused one. (issue #1902)
 -   **VEERUM multi-file selection streams each file from its asset** — The VEERUM viewer streams each file of a multi-file selection from its own asset and database. (issue #1944)
 -   **Archived toggle wraps on narrow panels** — The file tree's "Show archived files" toggle wraps on narrow panels instead of clipping. (issue #2117)
--   **Asset Edit button follows the update route** — The asset page's Edit button is disabled, with the reason, for a role that may not update the asset. (issue #1642)
+-   **Refused asset edit names the role** — An asset edit the API refuses for the role leads with "Your role does not allow editing this asset.", followed by the API's reason. (issue #2451)
 -   **File Metadata read-only without write routes** — File Metadata is read-only for a role that may not write file metadata. (issue #1886)
 -   **File version Revert To and Download follow the role's routes** — File versions' Revert To and Download are disabled, with the reason, for a role whose routes do not allow them; Download is also disabled for an asset that is not distributable (issue #1162). (issue #2146)
 -   **Execute Workflow follows the execute route** — The file manager's Execute Workflow action is disabled, with the reason, for a role that may not run workflows. (issue #1037)

@@ -74,8 +74,6 @@ interface AssetDetailsPaneProps {
     assetId: string;
     onOpenUpdateAsset: () => void;
     onOpenDeleteModal: () => void;
-    /** Why Edit is unavailable to the signed-in role; Edit is enabled when undefined. */
-    updateDisabledReason?: string;
     /** Why Delete is unavailable to the signed-in role; Delete is enabled when undefined. */
     deleteDisabledReason?: string;
     /** The asset is archived: shown read-only, offering Unarchive and Delete permanently. */
@@ -112,7 +110,6 @@ export const AssetDetailsPane: React.FC<AssetDetailsPaneProps> = ({
     assetId,
     onOpenUpdateAsset,
     onOpenDeleteModal,
-    updateDisabledReason,
     deleteDisabledReason,
     isArchived = false,
     onOpenUnarchiveModal,
@@ -397,13 +394,10 @@ export const AssetDetailsPane: React.FC<AssetDetailsPaneProps> = ({
                                     >
                                         Delete
                                     </Button>
-                                    <Button
-                                        onClick={onOpenUpdateAsset}
-                                        disabled={!!updateDisabledReason}
-                                        disabledReason={updateDisabledReason}
-                                    >
-                                        Edit
-                                    </Button>
+                                    {/* Not gated on the route listing, which cannot report a PUT
+                                        grant for one database; a refused save shows the API's
+                                        reason in the Edit dialog. */}
+                                    <Button onClick={onOpenUpdateAsset}>Edit</Button>
                                     {asset && (
                                         <Button
                                             iconAlign="right"
