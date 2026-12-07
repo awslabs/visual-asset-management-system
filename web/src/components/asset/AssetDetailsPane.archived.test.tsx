@@ -163,8 +163,8 @@ describe("AssetDetailsPane for an archived asset", () => {
         await waitFor(() => expect(mockDownloadAsset).toHaveBeenCalled());
     });
 
-    it("offers Edit on a live asset although the role's route listing names no route (#2451)", async () => {
-        // The listing mock above allows nothing; Edit is not gated on it, and the API decides the save.
+    it("renders Edit enabled on a live asset, with no gate prop (#2451)", async () => {
+        // The pane takes no Edit gate; ViewAsset.permissions.test.tsx holds the per-role proof.
         const { onOpenUpdateAsset } = renderPane({
             isArchived: false,
             asset: { ...archivedAsset, status: undefined },

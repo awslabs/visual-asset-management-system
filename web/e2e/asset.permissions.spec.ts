@@ -56,6 +56,7 @@ test.describe("Asset page: Edit is offered to every role (#2451)", () => {
         await openAssetPage(page, asset);
         const edit = page.getByRole("button", { name: "Edit", exact: true });
         await expect(edit).toBeVisible({ timeout: 30_000 });
+        await expect(edit).toBeEnabled();
         expect(await actionDisabledReason(edit)).toBe("");
     });
 
@@ -67,6 +68,7 @@ test.describe("Asset page: Edit is offered to every role (#2451)", () => {
         await openAssetPage(page, asset);
         const edit = page.getByRole("button", { name: "Edit", exact: true });
         await expect(edit).toBeVisible({ timeout: 30_000 });
+        await expect(edit).toBeEnabled();
         expect(await actionDisabledReason(edit)).toBe("");
         await edit.click();
         await expect(page.getByRole("dialog")).toBeVisible();

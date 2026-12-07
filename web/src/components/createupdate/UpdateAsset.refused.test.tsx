@@ -5,8 +5,9 @@
 
 /**
  * Edit is offered to every role that can open the asset (#2451), so a refused save must show the
- * API's reason in the Edit dialog and keep it open. The real `updateAsset` wrapper and the real
- * `ApiError` run over a stubbed `apiClient.put`.
+ * API's reason in the Edit dialog and keep it open. A 403 leads with what it means for the role; a
+ * request the AWS WAF web ACL blocked (also a 403) and other refusals show the API's text alone. The
+ * real `updateAsset` wrapper and the real `ApiError` run over a stubbed `apiClient.put`.
  */
 
 import React from "react";
@@ -72,7 +73,7 @@ describe("Edit dialog: a save the API refuses", () => {
 
     afterEach(() => jest.restoreAllMocks());
 
-    it("shows the API's reason and keeps the dialog open when the save is refused", async () => {
+    it("leads a 403 with the role sentence, then the API's reason, and keeps the dialog open", async () => {
         mockPut.mockRejectedValue(
             new ApiError("Not Authorized", 403, { message: "Not Authorized" })
         );
@@ -80,7 +81,11 @@ describe("Edit dialog: a save the API refuses", () => {
 
         editDescriptionAndSave("a revised model");
 
-        expect(await screen.findByText("Not Authorized")).toBeInTheDocument();
+        expect(
+            await screen.findByText(
+                `Your role does not allow editing this ${Synonyms.asset}. Not Authorized`
+            )
+        ).toBeInTheDocument();
         expect(mockPut).toHaveBeenCalledWith(
             "database/db1/assets/asset1",
             expect.objectContaining({
@@ -90,6 +95,32 @@ describe("Edit dialog: a save the API refuses", () => {
         expect(screen.queryByText("Update complete")).not.toBeInTheDocument();
         expect(onComplete).not.toHaveBeenCalled();
         expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it("shows a WAF block's message alone, without the role sentence", async () => {
+        const blocked = "Request blocked by the deployment's AWS WAF web ACL (request ID r-1)";
+        mockPut.mockRejectedValue(
+            new ApiError(blocked, 403, { message: blocked, blockedBy: "waf", requestId: "r-1" })
+        );
+        const { onComplete } = mount();
+
+        editDescriptionAndSave("a revised model");
+
+        expect(await screen.findByText(blocked)).toBeInTheDocument();
+        expect(screen.queryByText(/does not allow editing/)).not.toBeInTheDocument();
+        expect(onComplete).not.toHaveBeenCalled();
+    });
+
+    it("shows another refusal's message alone", async () => {
+        const invalid = "Asset name contains invalid characters";
+        mockPut.mockRejectedValue(new ApiError(invalid, 400, { message: invalid }));
+        const { onComplete } = mount();
+
+        editDescriptionAndSave("a revised model");
+
+        expect(await screen.findByText(invalid)).toBeInTheDocument();
+        expect(screen.queryByText(/does not allow editing/)).not.toBeInTheDocument();
+        expect(onComplete).not.toHaveBeenCalled();
     });
 
     it("[control] completes when the save is accepted", async () => {

@@ -148,7 +148,6 @@ describe("asset page actions by role", () => {
         "opens the Edit dialog for a %s role, whose save the API decides (#2451)",
         async (_, routes) => {
             const { pane } = await renderAs(routes);
-            expect(pane.updateDisabledReason).toBeUndefined();
             expect(mockUpdateAssetProps[mockUpdateAssetProps.length - 1].isOpen).toBe(false);
             act(() => pane.onOpenUpdateAsset());
             expect(mockUpdateAssetProps[mockUpdateAssetProps.length - 1].isOpen).toBe(true);
