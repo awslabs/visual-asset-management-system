@@ -469,6 +469,8 @@ Adding a group takes a descriptor and the CDK log group. Nothing in the search c
 
 The [Audit Log Search API](../api/audit.md) searches the log groups with Logs Insights. The service (`backend/backend/handlers/audit/auditLogService.py`) takes only enumerated filters, builds the query with `common/auditSearch/queryBuilder.py`, and parses, redacts and checks every row again (`parsers`, `redaction`, `recordMatcher`). The groups it can search come from the audit group registry (`common/auditLogGroups.py`), so a group added there appears without a change to the service. The service records its own use as the actions `auditLogGroupsList`, `auditQueryStart`, `auditQueryStatus`, `auditQueryResults`, `auditQueryStop` and `auditQueryExport`.
 
+![Audit log search: audit log groups, the search function, its query handles and Logs Insights](/img/auditLogSearch_flow.png)
+
 ## How Audit Logging Works
 
 ### Silent Failure Pattern
