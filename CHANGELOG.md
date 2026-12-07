@@ -980,6 +980,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Web** The Cesium viewer's bottom-right boxes (the controls hint, the tileset count and the measurement hint) and the Needle USD and VEERUM viewers' information box shown with file errors sit above the viewer's wide and fullscreen buttons, which covered them. ([#2344](https://github.com/awslabs/visual-asset-management-system/issues/2344))
 -   **Pipelines** A Gaussian Splat Toolbox run with "Run camera reconstruction" and "Run splat training" both off while the blur filter (`FILTER_BLURRY_IMAGES`) is on and neither pose prior is on fails at once with a message that names the settings to change. It repeated `Running component: VideoToImages` and kept its GPU instance until the job was stopped or reached its 72-hour timeout, whatever its input held. ([#2235](https://github.com/awslabs/visual-asset-management-system/issues/2235))
     -   Note: a run with both steps off and `FILTER_BLURRY_IMAGES` set to `False`, or with a pose prior on, starts as before.
+-   **Backend** The Garnet Framework add-on's asset, database and file indexers pass the bucket registration's folder layout (`assetLayout`) with the bucket details, as the Physna add-on does, so an asset row with no stored location on a `{databaseId}/{assetId}` registration resolves to `{baseAssetsPrefix}{databaseId}/{assetId}/` instead of `{baseAssetsPrefix}{assetId}/` ([#2397](https://github.com/awslabs/visual-asset-management-system/issues/2397))
 
 ### Chores
 
