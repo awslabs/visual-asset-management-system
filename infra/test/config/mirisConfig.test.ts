@@ -28,7 +28,7 @@ jest.mock("fs", () => {
     return { ...actual, readFileSync: jest.fn(actual.readFileSync) };
 });
 
-const SECRET_ARN = "arn:aws:secretsmanager:us-east-1:123456789012:secret:test-miris-api-key-AbCdEf";
+const SECRET_ARN = "arn:aws:secretsmanager:us-east-1:123456789012:secret:test-miris-api-key-AbCdEf"; // pragma: allowlist secret - test placeholder ARN in the example account
 
 const TEMPLATES = {
     commercial: { template: commercialTemplate, region: "us-east-1" },
@@ -195,7 +195,7 @@ describe("defaults", () => {
             c.app.addons.useMirisStreaming = {
                 enabled: false,
                 viewerKeyTtlMinutes: 0,
-                apiKeySecretArn: "not-an-arn",
+                apiKeySecretArn: "not-an-arn", // pragma: allowlist secret - an invalid value the test rejects
                 mirisApiBaseUrl: "http://169.254.169.254",
                 upload: {
                     enabled: false,
@@ -371,4 +371,17 @@ test.each([
         expect.stringContaining(fragment)
     );
     expect(builderRules(mutate, rule.split("-")[0] + "-")).toEqual([rule]);
+});
+
+test("an armed upload trigger with autoRegisterWithVAMS omitted takes its default and warns nowhere", () => {
+    const mutate = set(
+        setField("upload.autoRegisterAutoTriggerOnFileUpload", true),
+        "upload.autoRegisterWithVAMS",
+        undefined
+    );
+    expect(resolve(mutate)().app.addons.useMirisStreaming.upload.autoRegisterWithVAMS).toBe(true);
+    expect(warn.mock.calls.map((args) => String(args[0]))).not.toContainEqual(
+        expect.stringContaining("autoRegisterWithVAMS is not")
+    );
+    expect(builderRules(mutate, "miris-upload-armed-")).toEqual([]);
 });

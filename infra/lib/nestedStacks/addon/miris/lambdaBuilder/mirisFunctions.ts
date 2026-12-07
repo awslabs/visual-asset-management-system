@@ -195,6 +195,22 @@ export function buildMintMirisViewerKeyFunction(
     // Put-only: one row per minted key. The table has no index.
     viewerKeyTable.grant(fun, "dynamodb:PutItem");
 
+    // The file check before a key is minted: the asset's bucket from the buckets table, and one
+    // HeadObject of the file (s3:GetObject), on the asset buckets the status function lists.
+    storageResources.dynamo.s3AssetBucketsStorageTable.grantReadData(fun);
+    const assetObjectArns = s3AssetBuckets
+        .getS3AssetBucketRecords()
+        .map((record) => `${record.bucket.bucketArn}/*`);
+    if (assetObjectArns.length > 0) {
+        fun.addToRolePolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: ["s3:GetObject"],
+                resources: assetObjectArns,
+            })
+        );
+    }
+
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);

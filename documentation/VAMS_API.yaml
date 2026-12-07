@@ -10003,7 +10003,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: '#/components/schemas/mirisStreamError'
                 "404":
-                    description: "The file records no Miris stream (`state: notStreamed`)."
+                    description: "The file is archived or no longer exists (`state: fileNotFound`), or it records no Miris stream (`state: notStreamed`)."
                     content:
                         application/json:
                             schema:
@@ -16242,6 +16242,7 @@ components:
                         - notStreamed
                         - invalidUuid
                         - notBound
+                        - fileNotFound
             required:
                 - message
         mirisViewerKeyRequest:

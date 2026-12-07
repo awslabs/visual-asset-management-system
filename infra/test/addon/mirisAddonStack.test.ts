@@ -312,6 +312,31 @@ describe("Miris add-on with the upload pipeline", () => {
         expect(reads).toMatch(/S3AssetBucketsStorageTable/i);
     });
 
+    test("the viewer key Lambda heads only the asset buckets' objects and reads the buckets table", () => {
+        const s3Statements = functionStatements(synth, MINT_HANDLER).filter((s) =>
+            actionsOf(s).some((a) => a.startsWith("s3:"))
+        );
+        // One HeadObject of the file before a key is minted: s3:GetObject and nothing else.
+        expect(s3Statements).toHaveLength(1);
+        expect(actionsOf(s3Statements[0])).toEqual(["s3:GetObject"]);
+        const objects = [s3Statements[0].Resource]
+            .flat()
+            .map((r: unknown) => SynthResult.flatten(r));
+        // The same buckets the status Lambda lists, each as its own object ARN.
+        const [listing] = functionStatements(synth, STATUS_HANDLER).filter((s) =>
+            actionsOf(s).includes("s3:ListBucket")
+        );
+        const listed = [listing.Resource].flat().map((r: unknown) => SynthResult.flatten(r));
+        expect(listed.length).toBeGreaterThan(0);
+        expect(objects).toEqual(listed.map((bucket) => `${bucket}/*`));
+        const reads = JSON.stringify(
+            functionStatements(synth, MINT_HANDLER).filter((s) =>
+                actionsOf(s).includes("dynamodb:Query")
+            )
+        );
+        expect(reads).toMatch(/S3AssetBucketsStorageTable/i);
+    });
+
     test("the execute function writes, and the gate reads, only the run's nested-locations object", () => {
         const nestedObject = (handler: string, action: string) =>
             functionStatements(synth, handler)
@@ -330,11 +355,12 @@ describe("Miris add-on with the upload pipeline", () => {
         expect(nestedObject(UPLOAD_GATE_HANDLER, "s3:GetObject")).toEqual([written]);
     });
 
-    test("the viewer key Lambda touches no S3 bucket", () => {
+    test("the viewer key Lambda's only S3 action is reading an object", () => {
+        // No listing, write or delete: the file check before a key is minted is one HeadObject.
         const actions = functionStatements(synth, MINT_HANDLER)
             .flatMap(actionsOf)
             .filter((a) => a.startsWith("s3:"));
-        expect(actions).toEqual([]);
+        expect(actions).toEqual(["s3:GetObject"]);
     });
 
     test("the add-on creates no secret of its own", () => {

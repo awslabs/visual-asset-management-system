@@ -88,6 +88,21 @@ def test_the_same_content_triggered_twice_uploads_once(gate):
     assert output["status"] == "skipped"
 
 
+def test_a_failed_skip_report_propagates_so_the_caller_fails_the_task(gate):
+    # Swallowed, nothing would report the token and the workflow task would wait out its timeout;
+    # raised, vamsExecute reads the FunctionError and reports SendTaskFailure itself.
+    s3 = _asset_bucket()
+    _run(gate, s3, token="tok-1")
+    with patch.object(gate, "s3_client", s3), patch.object(gate, "sfn_client") as sfn:
+        sfn.send_task_success.side_effect = ClientError(
+            {"Error": {"Code": "ThrottlingException", "Message": "x"}}, "SendTaskSuccess")
+        with pytest.raises(ClientError):
+            gate.lambda_handler(
+                _event(sfnExternalTaskToken="tok-2",
+                       inputOutputS3AssetAuxiliaryFilesPath=_aux_path("exec-2222")), None)
+    sfn.send_task_success.assert_called_once()
+
+
 @pytest.mark.parametrize("path, etag, uploads", [
     ("a1/geo.usd", "e-geo-2", True),
     ("a1/mat.usdc", "e-mat", True),

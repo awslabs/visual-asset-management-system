@@ -38,7 +38,7 @@ function synthesizeUnderNag() {
     config.app.webUi.allowUnsafeEvalFeatures = true;
     Object.assign(config.app.addons.useMirisStreaming, {
         enabled: true,
-        apiKeySecretArn: "arn:aws:secretsmanager:us-east-1:123456789012:secret:miris-AbCdEf",
+        apiKeySecretArn: "arn:aws:secretsmanager:us-east-1:123456789012:secret:miris-AbCdEf", // pragma: allowlist secret - test placeholder ARN in the example account
     });
     Service.SetConfig(config);
 

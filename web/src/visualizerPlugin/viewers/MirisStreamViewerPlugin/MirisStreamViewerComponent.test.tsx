@@ -53,14 +53,24 @@ jest.mock("../../../services/addons/mirisAPIService", () => ({
 const EXECUTE_ROUTE = "/workflows/{workflowDatabaseId}/{workflowId}/execute";
 const EXECUTION_DETAILS_ROUTE = "/workflows/executions/{executionId}/details";
 const ASSET_EXECUTIONS_ROUTE = "/database/{databaseId}/assets/{assetId}/workflows/executions";
+const STATUS_ROUTE = "/addon/miris/asset-status";
+const VIEWER_KEY_ROUTE = "/addon/miris/viewer-key";
+const STREAM_ROUTES = [STATUS_ROUTE, VIEWER_KEY_ROUTE];
 const mockCan = jest.fn();
+const mockRoutesState = { loading: false, failed: false };
 jest.mock("../../../features/orchestration/permissions/useAllowedRoutes", () => ({
     useAllowedRoutes: () => ({
-        loading: false,
+        ...mockRoutesState,
         can: (...args: unknown[]) => mockCan(...args),
     }),
 }));
+// Every role in these tests may read the stream status and mint a viewer key unless a test says
+// otherwise; `allowRoutes` adds the routes a test needs on top of those two.
 const allowRoutes = (...allowed: string[]) =>
+    mockCan.mockImplementation((_method: string, path: string) =>
+        [...STREAM_ROUTES, ...allowed].includes(path)
+    );
+const allowOnly = (...allowed: string[]) =>
     mockCan.mockImplementation((_method: string, path: string) => allowed.includes(path));
 
 const mockAppCacheGet = jest.fn();
@@ -111,7 +121,9 @@ beforeEach(() => {
     mockAppCacheGet.mockReturnValue({ featuresEnabled: [] });
     mockGetMirisStreamStatus.mockResolvedValue(status());
     mockMintMirisViewerKey.mockResolvedValue(mintedKey());
-    mockCan.mockReturnValue(false);
+    mockRoutesState.loading = false;
+    mockRoutesState.failed = false;
+    allowRoutes();
     mockFindRunningMirisUpload.mockResolvedValue([true, null]);
     mockGetMirisUploadRun.mockResolvedValue([true, { finished: false }]);
     mockFetchFileInfo.mockResolvedValue([
@@ -840,6 +852,59 @@ describe("MirisStreamViewerComponent", () => {
             expect(mockGetMirisStreamStatus).toHaveBeenCalledTimes(2);
             expect(mockLoadMirisStream).toHaveBeenCalledTimes(1);
             expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+        });
+    });
+
+    describe("route permissions", () => {
+        it("checks each stream route before calling it", async () => {
+            renderViewer();
+            await waitForScene();
+            expect(mockCan).toHaveBeenCalledWith("GET", STATUS_ROUTE);
+            expect(mockCan).toHaveBeenCalledWith("POST", VIEWER_KEY_ROUTE);
+        });
+
+        it("makes no request for a role that may not read the stream status", async () => {
+            allowOnly(VIEWER_KEY_ROUTE);
+            renderViewer();
+            await waitForText(PERMISSION_TEXT);
+            expect(mockGetMirisStreamStatus).not.toHaveBeenCalled();
+            expect(mockMintMirisViewerKey).not.toHaveBeenCalled();
+            expect(mockLoadMirisStream).not.toHaveBeenCalled();
+            expect(sceneElement()).toBeNull();
+        });
+
+        it("mints no viewer key for a role that may not call the viewer-key route", async () => {
+            allowOnly(STATUS_ROUTE);
+            renderViewer();
+            await waitForText(PERMISSION_TEXT);
+            expect(mockGetMirisStreamStatus).toHaveBeenCalledTimes(1);
+            expect(mockMintMirisViewerKey).not.toHaveBeenCalled();
+            expect(mockLoadMirisStream).not.toHaveBeenCalled();
+            expect(sceneElement()).toBeNull();
+        });
+
+        it("waits for the route listing before calling either route", async () => {
+            mockRoutesState.loading = true;
+            const { rerender } = renderViewer();
+            await act(async () => undefined);
+            expect(mockGetMirisStreamStatus).not.toHaveBeenCalled();
+            expect(mockMintMirisViewerKey).not.toHaveBeenCalled();
+            expect(screen.queryByText(PERMISSION_TEXT)).not.toBeInTheDocument();
+
+            mockRoutesState.loading = false;
+            rerender(<MirisStreamViewerComponent {...baseProps} />);
+            await waitForScene();
+            expect(mockGetMirisStreamStatus).toHaveBeenCalledTimes(1);
+            expect(mockMintMirisViewerKey).toHaveBeenCalledTimes(1);
+        });
+
+        it("calls the routes and lets the API decide when the route listing could not be read", async () => {
+            mockRoutesState.failed = true;
+            allowOnly();
+            renderViewer();
+            await waitForScene();
+            expect(mockGetMirisStreamStatus).toHaveBeenCalledTimes(1);
+            expect(mockMintMirisViewerKey).toHaveBeenCalledTimes(1);
         });
     });
 

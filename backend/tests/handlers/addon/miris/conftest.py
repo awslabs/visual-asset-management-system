@@ -36,7 +36,7 @@ from backend.backend.handlers.addon.miris import (  # noqa: E402
 )
 
 INTEGRATION_KEY = "test-integration-key-do-not-log-7f3a9c"
-SECRET_ARN = "arn:aws:secretsmanager:us-east-1:123456789012:secret:test-miris-api-key-AbCdEf"
+SECRET_ARN = "arn:aws:secretsmanager:us-east-1:123456789012:secret:test-miris-api-key-AbCdEf"  # pragma: allowlist secret - test placeholder ARN in the example account
 BASE_URL = "https://miris.example.test"
 DATABASE_ID = "db-1"
 ASSET_ID = "asset-1"

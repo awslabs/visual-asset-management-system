@@ -19,7 +19,9 @@ import {
     getMirisStreamStatus,
     getMirisUploadRun,
     mirisUploadRunOf,
+    MIRIS_ASSET_STATUS_API_ROUTE,
     MIRIS_REQUEST_BLOCKED,
+    MIRIS_VIEWER_KEY_API_ROUTE,
     mintMirisViewerKey,
     startMirisUpload,
 } from "../../../services/addons/mirisAPIService";
@@ -132,9 +134,9 @@ function errorMessage(err: ViewerError): string {
         case "STATUS_FETCH":
             return "Could not load the Miris stream status for this file. Try again.";
         case "FORBIDDEN":
-            return "You do not have permission to stream this asset.";
+            return `You do not have permission to stream this ${Synonyms.asset}.`;
         case "MINT_FAILED":
-            return "Could not get access to stream this asset from Miris. Try again.";
+            return `Could not get access to stream this ${Synonyms.asset} from Miris. Try again.`;
         case "REQUEST_BLOCKED":
         case "REFUSED":
             return err.message;
@@ -142,7 +144,7 @@ function errorMessage(err: ViewerError): string {
             return "This file's miris_asset_uuid metadata is not a valid UUID. Correct it in the file's metadata, or run the Miris Spatial Streaming Upload workflow on it again.";
         case "NOT_BOUND":
             return (
-                "The Miris asset recorded for this file is not linked to this VAMS asset: it must " +
+                `The Miris asset recorded for this file is not linked to this VAMS ${Synonyms.asset}: it must ` +
                 `exist in the Miris workspace and carry the vams-asset-${err.assetId} and ` +
                 `vams-database-${err.databaseId} tags. Run the Miris Spatial Streaming Upload workflow on this file again, ` +
                 "or add those tags to the Miris asset."
@@ -207,7 +209,13 @@ const MirisStreamViewerComponent: React.FC<ViewerPluginProps> = ({
     // Bumped by every load, so an upload request that resolves after the viewed file changed is dropped.
     const loadGenerationRef = useRef(0);
 
-    const { can } = useAllowedRoutes();
+    const { can, loading: routesLoading, failed: routesFailed } = useAllowedRoutes();
+    // The stream status and the viewer key are each called only when the API's route listing allows
+    // that route. Until the listing loads the viewer waits; when the listing could not be read the
+    // routes are called and the API decides, as it does for every call.
+    const routesKnown = !routesLoading && !routesFailed;
+    const canReadStatus = !routesKnown || can("GET", MIRIS_ASSET_STATUS_API_ROUTE);
+    const canMintKey = !routesKnown || can("POST", MIRIS_VIEWER_KEY_API_ROUTE);
     const canExecuteWorkflow = can("POST", EXECUTE_WORKFLOW_API_ROUTE);
     const canViewExecution = can("GET", EXECUTION_DETAILS_API_ROUTE);
     const canListExecutions = can("GET", ASSET_EXECUTIONS_API_ROUTE);
@@ -244,8 +252,13 @@ const MirisStreamViewerComponent: React.FC<ViewerPluginProps> = ({
                 setNotStreamed(null);
                 setUploadRequest(null);
                 setScene(null);
+                if (routesLoading) return;
 
                 // 1. Stream status of the viewed file
+                if (!canReadStatus) {
+                    setError({ kind: "FORBIDDEN" });
+                    return;
+                }
                 const filePath = toStatusFilePath(assetKey);
                 const statusResult = await getMirisStreamStatus({ databaseId, assetId, filePath });
                 if (cancelled) return;
@@ -338,6 +351,10 @@ const MirisStreamViewerComponent: React.FC<ViewerPluginProps> = ({
 
                 // 4. Viewer key minted for this file's Miris asset. Held in memory for this open
                 // only.
+                if (!canMintKey) {
+                    setError({ kind: "FORBIDDEN" });
+                    return;
+                }
                 const keyResult = await mintMirisViewerKey({ databaseId, assetId, filePath });
                 if (cancelled) return;
                 if (keyResult[0] !== true) {
@@ -405,7 +422,7 @@ const MirisStreamViewerComponent: React.FC<ViewerPluginProps> = ({
                 pollIntervalRef.current = null;
             }
         };
-    }, [assetId, databaseId, assetKey, reloadCount]);
+    }, [assetId, databaseId, assetKey, reloadCount, routesLoading, canReadStatus, canMintKey]);
 
     // Before the button is offered, the asset's executions are checked for an unfinished upload run,
     // which would otherwise be started a second time. A failed or skipped lookup offers the button.
@@ -754,9 +771,9 @@ const MirisStreamViewerComponent: React.FC<ViewerPluginProps> = ({
                     )}
                     {staleStream && (
                         <Alert type="warning" statusIconAriaLabel="Warning">
-                            This asset has changed since it was streamed: this file, or a sublayer
-                            or texture it uses, differs from the one in the stream. Run the Miris
-                            Spatial Streaming Upload workflow again to update it.
+                            This {Synonyms.asset} has changed since it was streamed: this file, or a
+                            sublayer or texture it uses, differs from the one in the stream. Run the
+                            Miris Spatial Streaming Upload workflow again to update it.
                         </Alert>
                     )}
                 </div>

@@ -178,7 +178,7 @@ export const MIRIS_FIELDS: FieldMeta[] = [
         input: "boolean",
         section: "addons",
         advanced: true,
-        help: "Runs the pipeline whenever a file with a trigger extension is uploaded to any database, sending it to Miris. Off (default): run it from the file manager only.",
+        help: "Runs the pipeline whenever a file with a trigger extension is uploaded to any database, sending it to Miris. Off (default): run it on demand, from the Miris viewer's Stream with Miris button or the file manager's Automation action.",
         visibleWhen: mirisUpload,
     },
     {
@@ -198,7 +198,7 @@ export const MIRIS_FIELDS: FieldMeta[] = [
         section: "addons",
         advanced: true,
         min: 1,
-        help: "How long the upload task may run. A positive whole number.",
+        help: "Seconds the container waits after the upload for Miris to report the asset as preview or streamable. A positive whole number. The AWS Batch job attempt is this value plus 1,200 seconds, the inner state machine a further 1,800 seconds, and the workflow task 900 seconds after that.",
         visibleWhen: mirisUpload,
     },
     {
@@ -466,7 +466,8 @@ export const MIRIS_RULES: Rule[] = [
         appliesWhen: (c) =>
             !!g(c, "app.addons.useMirisStreaming.upload.enabled") &&
             !!g(c, "app.addons.useMirisStreaming.upload.autoRegisterAutoTriggerOnFileUpload") &&
-            g(c, "app.addons.useMirisStreaming.upload.autoRegisterWithVAMS") !== true,
+            // getConfig() fills an absent autoRegisterWithVAMS with true, so only false warns.
+            g(c, "app.addons.useMirisStreaming.upload.autoRegisterWithVAMS") === false,
         message:
             "addons.useMirisStreaming.upload.autoRegisterAutoTriggerOnFileUpload is true but autoRegisterWithVAMS is not, so no registration and no upload trigger are created. Set autoRegisterWithVAMS to true to arm the trigger.",
     },
