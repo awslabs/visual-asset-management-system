@@ -77,9 +77,15 @@ class TestRegistry:
     def test_client_for_bucket_registers_the_owner(self, shipped):
         shipped.s3_client_for_bucket({"bucketName": "b2", "bucketRegion": "us-east-1", "bucketAccountId": OWNER})
         assert shipped.expected_bucket_owner("b2") == OWNER
-        # details with no field leave a known value alone
+        # a registration that no longer carries the field clears the owner (as bucket_region_fields does)
         shipped.s3_client_for_bucket({"bucketName": "b2", "bucketRegion": "us-east-1"})
-        assert shipped.expected_bucket_owner("b2") == OWNER
+        assert shipped.expected_bucket_owner("b2") is None
+
+    def test_resource_for_bucket_registers_and_clears_the_owner(self, shipped):
+        shipped.s3_resource_for_bucket({"bucketName": "b3", "bucketRegion": "us-east-1", "bucketAccountId": OWNER})
+        assert shipped.expected_bucket_owner("b3") == OWNER
+        shipped.s3_resource_for_bucket({"bucketName": "b3", "bucketRegion": "us-east-1"})
+        assert shipped.expected_bucket_owner("b3") is None
 
 
 @pytest.mark.unit
@@ -172,3 +178,44 @@ class TestNameOnlyLookup:
         monkeypatch.setattr(shipped, "_buckets_table_resource", lambda: table)
         shipped.bucket_region_for_name("no-owner")
         assert shipped.expected_bucket_owner("no-owner") is None
+
+
+@pytest.mark.unit
+class TestDenialIsExplained:
+    def _client_answering_403(self, shipped):
+        client = boto3.client("s3", region_name="us-east-1")
+        shipped._with_expected_owner(client)
+
+        def deny(**_kw):
+            from botocore.awsrequest import AWSResponse
+            body = b"<Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>"
+
+            class _Raw:
+                def stream(self, *a, **k):
+                    yield body
+                def read(self, *a, **k):
+                    return body
+            return AWSResponse("https://x", 403, {}, _Raw())
+
+        client.meta.events.register("before-send.s3", lambda **kw: deny())
+        return client
+
+    def test_access_denied_on_a_request_with_an_owner_logs_a_warning(self, shipped, monkeypatch):
+        from unittest.mock import MagicMock
+        warn = MagicMock()
+        monkeypatch.setattr(shipped.logger, "warning", warn)
+        shipped.register_bucket_owner("owned-bucket", OWNER)
+        client = self._client_answering_403(shipped)
+        with pytest.raises(Exception):
+            client.get_object(Bucket="owned-bucket", Key="k")
+        message = warn.call_args[0][0]
+        assert "owned-bucket" in message and "bucketAccountId" in message and OWNER not in message
+
+    def test_access_denied_without_an_owner_logs_nothing(self, shipped, monkeypatch):
+        from unittest.mock import MagicMock
+        warn = MagicMock()
+        monkeypatch.setattr(shipped.logger, "warning", warn)
+        client = self._client_answering_403(shipped)
+        with pytest.raises(Exception):
+            client.get_object(Bucket="plain-bucket", Key="k")
+        warn.assert_not_called()

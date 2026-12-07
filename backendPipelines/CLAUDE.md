@@ -1931,14 +1931,18 @@ What an upstream tool writes is a second thing to read from its source rather th
     `backendPipelines/system/genAiMetadata/lambda/tests/test_sysgenai_vendored_copies.py`.
 
     The manifest also names the owning account of a cross-account input bucket (`inputFiles[].bucketAccountId`,
-    empty for the default bucket, a same-account bucket and a registration written before the field existed).
-    `resolve_inputs` registers it (`register_bucket_owners`), and every request the helper's
+    empty for the default bucket, an external bucket whose entry leaves it unset and a registration written before
+    the field existed). `resolve_inputs` registers it (`register_bucket_owners`), and every request the helper's
     `s3_client_for_region()` clients send for that bucket carries `ExpectedBucketOwner` (and
     `ExpectedSourceBucketOwner` for a copy source) through a botocore `before-parameter-build.s3` hook, so a
     bucket name re-registered by another account answers `AccessDenied`. A bucket without an owner is called
-    exactly as before and presigned URLs never carry it. The Lambda side is covered through the helper; a
-    container builds its own clients and does not pass the owner yet (the manifest carries no owner for the
-    output bucket either). Edit the canonical copy and `cp` it (see above); test:
+    exactly as before and presigned URLs never carry it. **Coverage is narrow today**: only the five call sites
+    that use `manifestHelper.s3_client_for_region()` (`common/compliance_output.py`, Video SOP/BOM input reads,
+    3D thumbnail `computeTier.py`, Isaac Lab `openPipeline.py`, SYSTEM GenAI metadata `constructPipeline.py`) pass
+    the owner. Most pipeline Lambdas keep their own `boto3.client('s3')` and send none, no container passes it,
+    and the manifest carries no owner for the output bucket. Extending it is a follow-up (a `bucketOwners` map
+    in each definition beside `bucketRegions`, plus each container's S3 helper). Edit the canonical copy and
+    `cp` it to all 21 copies (see above); test:
     `backendPipelines/tests/test_manifest_helper_expected_bucket_owner.py`.
 
     An asset bucket may be in another Region than the deployment. The manifest names it on every input

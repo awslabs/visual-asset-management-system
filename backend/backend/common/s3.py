@@ -116,15 +116,35 @@ def _add_expected_bucket_owner(params, model, context=None, **_kwargs):
         owner = expected_bucket_owner(params.get('Bucket'))
         if owner:
             params['ExpectedBucketOwner'] = owner
+            if context is not None:
+                context['vams_owner_check_bucket'] = params.get('Bucket')
     if 'ExpectedSourceBucketOwner' in members and 'ExpectedSourceBucketOwner' not in params:
         owner = expected_bucket_owner(_copy_source_bucket(params.get('CopySource')))
         if owner:
             params['ExpectedSourceBucketOwner'] = owner
+            if context is not None:
+                context.setdefault('vams_owner_check_bucket', _copy_source_bucket(params.get('CopySource')))
+
+
+def _log_owner_check_denial(http_response=None, parsed=None, context=None, **_kwargs):
+    """botocore ``after-call.s3`` hook: when S3 answers AccessDenied to a request that carried
+    an expected owner, say so, because the error text alone ("Access Denied") does not point at the
+    registered ``bucketAccountId``. The account id is not logged."""
+    bucket = (context or {}).get('vams_owner_check_bucket')
+    if not bucket:
+        return
+    code = str(((parsed or {}).get('Error') or {}).get('Code', ''))
+    if code in ('AccessDenied', '403') or getattr(http_response, 'status_code', 0) == 403:
+        logger.warning(
+            f"S3 answered AccessDenied for bucket {bucket} on a request that carried the expected "
+            f"bucket owner. If the bucket's IAM, KMS and policy grants are correct, check that the "
+            f"registration's bucketAccountId is the account that owns the bucket.")
 
 
 def _with_expected_owner(client):
     """Attach the ExpectedBucketOwner hook to an S3 client (the clients of a resource included)."""
     client.meta.events.register('before-parameter-build.s3', _add_expected_bucket_owner)
+    client.meta.events.register('after-call.s3', _log_owner_check_denial)
     return client
 
 
@@ -456,8 +476,7 @@ def s3_client_for_bucket(bucket_details):
     bucket_name = (bucket_details or {}).get('bucketName')
     if bucket_name:
         register_bucket_region(bucket_name, region)
-        if (bucket_details or {}).get('bucketAccountId'):
-            register_bucket_owner(bucket_name, bucket_details['bucketAccountId'])
+        register_bucket_owner(bucket_name, (bucket_details or {}).get('bucketAccountId'))
     return s3_client_for_region(region)
 
 
@@ -467,8 +486,7 @@ def s3_resource_for_bucket(bucket_details):
     bucket_name = (bucket_details or {}).get('bucketName')
     if bucket_name:
         register_bucket_region(bucket_name, region)
-        if (bucket_details or {}).get('bucketAccountId'):
-            register_bucket_owner(bucket_name, bucket_details['bucketAccountId'])
+        register_bucket_owner(bucket_name, (bucket_details or {}).get('bucketAccountId'))
     return s3_resource_for_region(region)
 
 

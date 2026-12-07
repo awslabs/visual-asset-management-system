@@ -467,8 +467,12 @@ no central partition helper in the backend — these four rules are the contract
     (`ExpectedSourceBucketOwner` for a copy source), so a re-registered bucket name
     owned by another account answers `AccessDenied`. `register_bucket_owner()` is
     filled by `bucket_region_fields(row)`, `s3_client_for_bucket` and the
-    `bucketNameGSI` lookup; a botocore `before-parameter-build.s3` hook on every
-    `common.s3` client adds the parameter. It fails open (no known owner: called as
+    `bucketNameGSI` lookup (a registration without the field clears it); a botocore
+    `before-parameter-build.s3` hook on every `common.s3` client adds the parameter,
+    and an `after-call.s3` hook logs a warning (bucket name only) when S3 answers
+    AccessDenied to a request that carried it. Pipeline coverage is narrow: only
+    the five `manifestHelper.s3_client_for_region()` call sites; most pipeline
+    Lambdas and all containers do not pass the owner. It fails open (no known owner: called as
     before), keeps a caller-set value, and never touches presigned URLs. An S3 client
     built outside `common.s3` is not covered. Test:
     `backend/tests/common/test_s3_expected_bucket_owner.py`.
