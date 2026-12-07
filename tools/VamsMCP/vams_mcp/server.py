@@ -69,6 +69,7 @@ from .custom_tools import register_custom_tools  # noqa: E402
 
 # The CLI's own audit filter building, so a tool and `vamscli audit search` send the same body.
 from vamscli.constants import AUDIT_SEARCH_DISABLED_MESSAGE, FEATURE_AUDITLOGSEARCH  # noqa: E402
+from vamscli.constants import BUCKET_QUERY_SHOW_DISCONNECTED  # noqa: E402
 from vamscli.constants import FEATURE_VECTORSEARCH, VECTOR_SEARCH_DISABLED_MESSAGE  # noqa: E402
 from vamscli.utils import audit_search  # noqa: E402
 from vamscli.utils.exceptions import VamsCLIError, error_type_name  # noqa: E402
@@ -947,21 +948,31 @@ def list_databases(
 @tool_result
 def get_database(database_id: str, include_deleted: bool = False) -> results.Database:
     """Use to read one database: databaseId, description, assetCount, defaultBucketId, bucketName,
-    restrictMetadataOutsideSchemas (keys outside a schema refused), restrictFileUploadsToExtensions."""
+    bucketStatus ("disconnected": its files answer 409), restrictMetadataOutsideSchemas (keys outside a
+    schema refused), restrictFileUploadsToExtensions, complianceSchemaName, complianceAutoEval."""
     return CLIENT.api.get_database(database_id, include_deleted)
 
 
 @mcp.tool(title="List asset buckets", annotations=READ)
 @tool_result
 def list_buckets(
-    max_items: Optional[int] = None, starting_token: Optional[str] = None
+    max_items: Optional[int] = None,
+    starting_token: Optional[str] = None,
+    show_disconnected: bool = False,
 ) -> Dict[str, Any]:
     """Use before create_database to pick a default_bucket_id; lists only readable buckets.
-    Rows: id, name, `bucketRegion`, `isAccelerated`, `source`, `status`, `assetLayout`,
-    `autoCreateAssets`, `autoCreateDatabases`, cross-account `bucketAccountId`.
+    Disconnected buckets are HIDDEN by default; show_disconnected=True adds them (`status`
+    "disconnected"; never pick one).
+    Rows: id, name, `bucketRegion`, `isAccelerated`, `source`, `status`, `assetLayout`, `autoCreateAssets`, `autoCreateDatabases`, cross-account `bucketAccountId`.
     BOUNDED: `truncated`: pass `NextToken` as `starting_token`."""
+
+    def fetch(params: Dict[str, Any]) -> Dict[str, Any]:
+        if show_disconnected:
+            params = {**params, BUCKET_QUERY_SHOW_DISCONNECTED: "true"}
+        return CLIENT.api.list_buckets(params=params)
+
     return CLIENT.paginate(
-        lambda params: CLIENT.api.list_buckets(params=params),
+        fetch,
         max_items=max_items,
         starting_token=starting_token,
     )
@@ -996,7 +1007,8 @@ def list_assets(
 @tool_result
 def get_asset(database_id: str, asset_id: str, include_archived: bool = False) -> results.Asset:
     """Use to read one asset by database_id + asset_id: assetName, description, isDistributable (false:
-    no downloads), tags, status ("active" or "archived"), currentVersion. include_archived also finds
+    no downloads), tags, status ("active" or "archived"), bucketId, bucketName, bucketStatus ("disconnected":
+    files answer 409), currentVersion. include_archived also finds
     an archived asset. Next: list_asset_files, get_asset_metadata or list_asset_versions."""
     return CLIENT.api.get_asset(database_id, asset_id, show_archived=include_archived)
 
@@ -1445,6 +1457,7 @@ def _build_nlp_search_request(
     file_extensions: Optional[List[str]] = None,
     geo_search: Optional[Dict[str, Any]] = None,
     tags: Optional[List[str]] = None,
+    enrich: bool = True,
 ) -> Dict[str, Any]:
     if entity_type not in _NLP_ENTITY_TYPES:
         raise ValueError(f"entity_type must be one of {_NLP_ENTITY_TYPES}, got {entity_type!r}")
@@ -1478,6 +1491,8 @@ def _build_nlp_search_request(
     # The server default is to search segments; only the opt-out travels on the wire.
     if not include_segments:
         request["includeSegments"] = False
+    if not enrich:
+        request["enrich"] = False
     return request
 
 
@@ -1510,6 +1525,7 @@ def search_nlp(
     geo_search: Optional[Dict[str, Any]] = None,
     tags: Optional[List[str]] = None,
     include_segments: bool = True,
+    enrich: bool = True,
 ) -> results.NlpSearchResult:
     """Use to find files or assets by meaning (vector index; needs the VECTORSEARCH switch, not
     OpenSearch). Each call embeds `query` with Amazon Bedrock and is billed.
@@ -1518,7 +1534,8 @@ def search_nlp(
     asset's best file). size: 1..100; no offset paging, so narrow the filters instead.
     file_classes: image, video, audio, document, text, data, tiles3d, raster, mesh, usd, cad, pointcloud,
     splat, ifc, other. metadata_query, geo_search and tags need OpenSearch (else ignored with a
-    warning). include_segments=False matches whole-file vectors only.
+    warning). include_segments=False matches whole-file vectors only. enrich=False skips the OpenSearch
+    enrichment: hits then lack the OpenSearch fields.
 
     Every `total` that is not zero is a LOWER BOUND (`relation` "gte"; report `total_display`):
     approximate nearest-neighbour search can miss weak matches; so is zero when nlp.truncated.
@@ -1529,6 +1546,7 @@ def search_nlp(
     request = _build_nlp_search_request(
         query, database_ids, entity_type, size, include_archived, file_classes, metadata_query,
         include_segments, file_extensions=file_extensions, geo_search=geo_search, tags=tags,
+        enrich=enrich,
     )
     raw = CLIENT.api.search_nlp(request)
     trimmed = CLIENT.trim_search_results(raw, max_hits=request["size"])

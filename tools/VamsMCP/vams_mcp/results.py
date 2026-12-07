@@ -78,12 +78,18 @@ class Database(ToolResult):
     defaultBucketId: Optional[str] = None
     bucketName: Optional[str] = None
     baseAssetsPrefix: Optional[str] = None
+    bucketStatus: Optional[str] = Field(
+        None, description="'active', or 'disconnected': the bucket's registration left the configuration "
+        "and files and workflows answer 409. Absent: no bucket, or the row could not be read."
+    )
     restrictMetadataOutsideSchemas: Optional[Any] = Field(
         None, description="True: metadata keys outside a schema are refused."
     )
     restrictFileUploadsToExtensions: Optional[Any] = Field(
         None, description="Comma-separated allowed extensions; empty allows every file."
     )
+    complianceSchemaName: Optional[str] = Field(None, description="The bound compliance schema; absent without a binding.")
+    complianceAutoEval: Optional[bool] = Field(None, description="Evaluates automatically; absent without a binding.")
 
 
 class AssetPage(Page):
@@ -103,6 +109,12 @@ class Asset(ToolResult):
     tags: Optional[Any] = None
     assetType: Optional[Any] = None
     status: Optional[str] = Field(None, description="'active' or 'archived'.")
+    bucketId: Optional[str] = None
+    bucketName: Optional[str] = None
+    bucketStatus: Optional[str] = Field(
+        None, description="'active', or 'disconnected': the asset's bucket registration left the "
+        "configuration and its files and workflows answer 409."
+    )
     currentVersion: Optional[Any] = Field(None, description="The current asset version: Version, Comment, DateModified.")
     assetLocation: Optional[Any] = None
     previewLocation: Optional[Any] = None
