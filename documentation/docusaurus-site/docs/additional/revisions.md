@@ -799,6 +799,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Viewer information boxes and the wide/fullscreen buttons** — The Cesium viewer's bottom-right boxes (the controls hint, the tileset count and the measurement hint) and the Needle USD and VEERUM viewers' information box shown with file errors sit above the viewer's wide and fullscreen buttons, which covered them. (issue #2344)
 -   **Splat Toolbox run with both steps off** — A Gaussian Splat Toolbox run with "Run camera reconstruction" and "Run splat training" both off while the blur filter is on and neither pose prior is on fails at once with the reason, instead of running without end until the job is stopped. (issue #2235)
 -   **Garnet bucket details carry the registration layout** — The Garnet Framework add-on's asset, database and file indexers pass `assetLayout` with the bucket details, so an asset row with no stored location on a `{databaseId}/{assetId}` registration resolves to its database folder. (issue #2397)
+-   **SAM 3D run stats name the upstream commit** — An Image to 3D SAM 3D Objects run reads its upstream commit from the file the image build writes, so `upstreamCommit` in its run stats is the pinned commit instead of git's "dubious ownership" error. (issue #2420)
 
 **Documentation:**
 
