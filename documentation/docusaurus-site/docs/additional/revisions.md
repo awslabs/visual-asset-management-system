@@ -292,6 +292,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
     -   Note: a secret under a customer managed key other than the deployment's must allow the pipeline's container execution role in its key policy. The secret must be in the deployment Region (replicate it there to use a token held in another Region).
 -   **CDK/Docs** `npm run check.quotas` also reads the free addresses of the imported isolated subnets when `app.useGlobalVpc.useForAllLambdas` is on and reports a subnet with fewer than 100 before the deployment, instead of the deployment failing about 25 minutes in with `subnet ... is out of IP addresses`. For a stack that already exists it warns. (issue #2109)
 -   **Sync result folder name** — `vamscli sync file push` and `pull` results carry the folder inside the asset as `assetPath`, beside `assetLocation` (which asset output uses for a key counted from the bucket root); both names stay. (issue #2399)
+-   **Route listing for one database or asset** — `GET /auth/routes/api/allowed` takes optional `databaseId` and `assetId` query parameters and then decides each route with a `{databaseId}` segment for that database (and asset), with the object checks its handler runs there; without them the response is unchanged. `vamscli auth routes allowed -d/-a` and the MCP `list_allowed_api_routes` tool (`database_id`, `asset_id`) pass them. (issue #2454)
 
 **Changed:**
 
@@ -805,6 +806,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Splat Toolbox run with both steps off** — A Gaussian Splat Toolbox run with "Run camera reconstruction" and "Run splat training" both off while the blur filter is on and neither pose prior is on fails at once with the reason, instead of running without end until the job is stopped. (issue #2235)
 -   **Garnet bucket details carry the registration layout** — The Garnet Framework add-on's asset, database and file indexers pass `assetLayout` with the bucket details, so an asset row with no stored location on a `{databaseId}/{assetId}` registration resolves to its database folder. (issue #2397)
 -   **SAM 3D run stats name the upstream commit** — An Image to 3D SAM 3D Objects run reads its upstream commit from the file the image build writes, so `upstreamCommit` in its run stats is the pinned commit instead of git's "dubious ownership" error. (issue #2420)
+-   **Web actions for roles scoped to one database or asset** — The asset page and its tabs, a database's assets list, the database compliance page, and the pipeline, template, workflow and trigger pages read the route listing for the database or asset they act on, and the Databases, Pipelines, Workflows and Quarantine lists one per row database (up to 25), so a role whose permissions name one database or asset is offered the actions the API allows there. A database-user role no longer sees Create Template, or Create Pipeline and Create Workflow on a list opened for one database, which the API refused. (issue #2454)
 
 **Documentation:**
 

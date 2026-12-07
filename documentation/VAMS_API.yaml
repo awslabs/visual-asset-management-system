@@ -1063,7 +1063,20 @@ paths:
     /auth/routes/api/allowed:
         get:
             summary: "List the API routes the current user is authorized to call."
-            description: "Retrieve the API routes (and the HTTP methods on each) that the requesting user is authorized to call based on their authorization constraints. Routes with no allowed methods are omitted, and the routes of an add-on the deployment has not enabled, or of a core feature it has turned off (audit log search, natural-language search), are not evaluated. Each {param} path segment is evaluated with the placeholder value 'vams:any', so a route__path criterion that names a concrete value in a parameter position (for example starts_with '/database/projA/') never matches a templated route on this check: under an allow with a positive operator, or a deny with does_not_contain or is_not_one_of, the route is left out although calls on the matching concrete paths are allowed; under a deny with a positive operator, or an allow with does_not_contain or is_not_one_of, the route is listed although those calls are refused with 403. Constraints whose values name only literal segments (for example starts_with '/database/') are reflected exactly."
+            description: "Retrieve the API routes (and the HTTP methods on each) that the requesting user is authorized to call based on their authorization constraints. Routes with no allowed methods are omitted, and the routes of an add-on the deployment has not enabled, or of a core feature it has turned off (audit log search, natural-language search), are not evaluated. Each {param} path segment is evaluated with the placeholder value 'vams:any', so a route__path criterion that names a concrete value in a parameter position (for example starts_with '/database/projA/') never matches a templated route on this check: under an allow with a positive operator, or a deny with does_not_contain or is_not_one_of, the route is left out although calls on the matching concrete paths are allowed; under a deny with a positive operator, or an allow with does_not_contain or is_not_one_of, the route is listed although those calls are refused with 403. Constraints whose values name only literal segments (for example starts_with '/database/') are reflected exactly. With databaseId (and optionally assetId), every route with a {databaseId} segment is decided for those ids instead: the route's path with {databaseId} (and {assetId}) filled in, and the authorization checks the route's handler runs on that database or asset, evaluated from the ids alone (no record is read). A check that depends on more than the database id (a rule on an asset's name, type or tags, or on a record the request does not name) leaves that route with its unscoped answer. {workflowDatabaseId} and {pipelineDatabaseId} are not filled in: they name a workflow's or pipeline's own database. Without a parameter the response is unchanged."
+            parameters:
+                - name: databaseId
+                  in: query
+                  description: "Decide each route with a {databaseId} segment for this database. GLOBAL is accepted when assetId is not given."
+                  required: false
+                  schema:
+                      $ref: "#/components/schemas/id_regex"
+                - name: assetId
+                  in: query
+                  description: "Also decide {assetId} segments for this asset of the database. Requires databaseId."
+                  required: false
+                  schema:
+                      $ref: "#/components/schemas/asset_id_regex"
             responses:
                 "200":
                     description: Allowed API routes retrieved successfully.
@@ -1071,6 +1084,12 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/allowedApiRoutesResponse'
+                "400":
+                    description: Invalid databaseId or assetId, or assetId without databaseId.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
                 "403":
                     description: Not authorized to list allowed API routes.
                     content:
@@ -13641,6 +13660,14 @@ components:
                         userId:
                             type: string
                             description: "The user the allowed routes were evaluated for"
+                        scope:
+                            type: object
+                            description: "Present only when the request named databaseId: the database, and the asset when assetId was given, the routes were decided for"
+                            properties:
+                                databaseId:
+                                    type: string
+                                assetId:
+                                    type: string
         checkSubscription:
             type: object
             properties:
