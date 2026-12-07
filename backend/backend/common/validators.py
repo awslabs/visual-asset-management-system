@@ -440,7 +440,7 @@ def validate_identity_userid(name, value):
     if not valid:
         return (valid, message)
     if is_reserved_system_identity(value):
-        return (False, name + " is reserved for system use. Choose a different user ID.")
+        return (False, "The system identity cannot be used or removed as a " + name + ".")
     return (True, '')
 
 

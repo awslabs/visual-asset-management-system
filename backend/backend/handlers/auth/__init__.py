@@ -132,8 +132,11 @@ def request_to_claims(request):
     #spelling that reads as it, is refused here as well as in the authorizer: the claims are marked
     #like a failed claims check, so every authorization check denies and the denial is recorded
     #against the caller's tokens.
-    if any(is_reserved_system_identity(token) for token in tokens):
-        logger.warning("Refusing a request that names the reserved system identity outside an internal cross-call")
+    #The final token list is checked, after the customer hook above: a hook may rewrite the tokens.
+    if any(is_reserved_system_identity(token) for token in claims_and_roles.get("tokens") or []):
+        request_id = (request.get("requestContext") or {}).get("requestId", "unknown")
+        logger.warning("Refusing a request that names the reserved system identity outside an internal "
+                       f"cross-call (requestId={request_id}, reason=normalized match of a token to the reserved identity)")
         claims_and_roles["roles"] = []
         claims_and_roles[CLAIMS_CHECK_FAILED] = True
 

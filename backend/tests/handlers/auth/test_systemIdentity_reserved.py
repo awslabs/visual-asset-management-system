@@ -161,6 +161,30 @@ class TestRequestToClaims:
             claims = request_to_claims({"requestContext": {"authorizer": {claim: RESERVED, "vams:roles": '["admin"]'}}})
             assert claims.get(CLAIMS_CHECK_FAILED) is True, claim
 
+    def test_a_hook_that_rewrites_the_tokens_cannot_reintroduce_the_identity(self):
+        # The final token list, after customAuthClaimsCheckOverride, is what is checked.
+        import backend.backend.handlers.auth as auth_module
+
+        def rewriting_hook(claims_and_roles, request):
+            claims_and_roles["tokens"] = [RESERVED]
+            return claims_and_roles
+
+        event = {"requestContext": {"requestId": "req-1", "authorizer": {"vams:tokens": '["alice"]',
+                                                                       "vams:roles": '["admin"]'}}}
+        with patch.object(auth_module, "customAuthClaimsCheckOverride", rewriting_hook):
+            claims = request_to_claims(event)
+        assert claims[CLAIMS_CHECK_FAILED] is True
+        assert claims["roles"] == []
+
+    def test_the_refusal_is_logged_with_the_request_id_and_no_token(self):
+        import backend.backend.handlers.auth as auth_module
+        event = {"requestContext": {"requestId": "req-42", "authorizer": {"vams:tokens": '["System_User"]'}}}
+        with patch.object(auth_module, "logger") as log:
+            request_to_claims(event)
+        message = log.warning.call_args.args[0]
+        assert "req-42" in message and "normalized match" in message
+        assert "System_User" not in message
+
     def test_control_an_ordinary_api_request_is_untouched(self):
         claims = request_to_claims({"requestContext": {"authorizer": {"vams:tokens": '["alice"]',
                                                                      "vams:roles": '["admin"]'}}})
@@ -182,22 +206,22 @@ class TestIdentityCannotBeCreated:
     @pytest.mark.parametrize("name", [v for v in VARIANTS if "\n" not in v])
     def test_cognito_user_create_refuses_it(self, name):
         user_model, _, _ = self._models()
-        with pytest.raises(ValueError, match="reserved for system use|is invalid"):
+        with pytest.raises(ValueError, match="cannot be used or removed|is invalid"):
             user_model(userId=name, email="a@example.com")
 
     @pytest.mark.parametrize("name", [v for v in VARIANTS if "\n" not in v])
     def test_api_key_create_refuses_it(self, name):
         _, key_model, _ = self._models()
-        with pytest.raises(ValueError, match="reserved for system use|is invalid"):
+        with pytest.raises(ValueError, match="cannot be used or removed|is invalid"):
             key_model(apiKeyName="k", userId=name, description="d")
 
     @pytest.mark.parametrize("name", [v for v in VARIANTS if "\n" not in v])
     def test_role_assignment_refuses_it(self, name):
         _, _, role_models = self._models()
         for model in role_models[:2]:
-            with pytest.raises(ValueError, match="reserved for system use|is invalid"):
+            with pytest.raises(ValueError, match="cannot be used or removed|is invalid"):
                 model(userId=name, roleName=["admin"])
-        with pytest.raises(ValueError, match="reserved for system use|is invalid"):
+        with pytest.raises(ValueError, match="cannot be used or removed|is invalid"):
             role_models[2](userId=name)
 
     def test_controls_ordinary_ids_are_accepted(self):
