@@ -1,6 +1,7 @@
 """Bulk metadata delete commands exit non-zero when any item fails (issue #2106).
 
-The --json-output body is the API response, unchanged; only the exit code and the success banner differ.
+The --json-output body is the API response, unchanged. In text mode the success banner is left out and a
+closing line counts the items that could not be deleted.
 """
 
 import json

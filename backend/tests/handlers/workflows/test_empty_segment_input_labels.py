@@ -141,5 +141,5 @@ class TestALaterStep:
         assert by_path == {"/cloud.las": "out/files/cloud.las", "//cloud.las": EMPTY_SEGMENT_FILE}
 
     def test_an_output_is_labelled_by_the_path_it_is_written_back_at(self):
-        # Write-back drops every leading '/' of an output's path, so 'out/files//x.glb' lands at A1/x.glb.
-        assert eo._output_file_entry("out/files//x.glb", "out/files/", "", 1)["relativePath"] == "/x.glb"
+        # Write-back keeps the empty segment of an output's path, so 'out/files//x.glb' lands at A1//x.glb (#2126).
+        assert eo._output_file_entry("out/files//x.glb", "out/files/", "", 1)["relativePath"] == "//x.glb"

@@ -371,6 +371,48 @@ function anyImageTo3dModelEnabled(cfg: ConfigShape): boolean {
     );
 }
 
+/** Complete Secrets Manager secret ARN (config.ts: HUGGING_FACE_TOKEN_SECRET_ARN_PATTERN). */
+const HF_SECRET_ARN =
+    /^arn:aws(?:-[a-z]+)*:secretsmanager:[a-z0-9-]+:\d{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$/;
+
+/**
+ * The warning getConfig() prints for an enabled pipeline whose token is the literal value
+ * (config.ts: "huggingFaceToken holds the HuggingFace token value"). Both set is refused by the
+ * `-hf-token-source-both` rule instead, as getConfig() throws before it warns.
+ */
+function hfTokenLiteralWarnRule(prefix: string, pipelineKey: string): Rule {
+    const base = `app.pipelines.${pipelineKey}`;
+    return {
+        id: `${prefix}-hf-token-literal-warn`,
+        severity: "warning",
+        fieldPaths: [`${base}.huggingFaceToken`, `${base}.huggingFaceTokenSecretArn`],
+        appliesWhen: (c) =>
+            !!g(c, `${base}.enabled`) &&
+            !isBlank(g(c, `${base}.huggingFaceToken`)) &&
+            isBlank(g(c, `${base}.huggingFaceTokenSecretArn`)),
+        message:
+            `${pipelineKey}.huggingFaceToken holds the HuggingFace token value. Deployment packages the value ` +
+            "into a Lambda function's code to store it in Secrets Manager, so anyone allowed lambda:GetFunction " +
+            "on that function can read it, and it stays in the CDK assets bucket after you rotate it. Create a " +
+            `Secrets Manager secret that holds the token and set ${pipelineKey}.huggingFaceTokenSecretArn to its ` +
+            "ARN instead (leave huggingFaceToken empty). The token value is still accepted, for example for a " +
+            "test deployment.",
+    };
+}
+
+/** True when an enabled Image to 3D model other than the Blender agent needs the token (config.ts). */
+function imageTo3dNeedsToken(cfg: ConfigShape): boolean {
+    const p = "app.pipelines.useImageTo3d.models";
+    return (
+        !!g(cfg, `${p}.sam3d.enabled`) ||
+        !!g(cfg, `${p}.stable3dgen.enabled`) ||
+        !!g(cfg, `${p}.trellis2.enabled`) ||
+        !!g(cfg, `${p}.triposr.enabled`) ||
+        !!g(cfg, `${p}.step1x3d.enabled`) ||
+        !!g(cfg, `${p}.hunyuan3d.enabled`)
+    );
+}
+
 /** A Cosmos/Gr00t model with `enabled` true but an empty instanceTypes array. */
 function modelInstanceTypesEmpty(cfg: ConfigShape, modelPath: string): boolean {
     if (!g(cfg, `${modelPath}.enabled`)) return false;
@@ -609,6 +651,31 @@ function externalBuckets(cfg: ConfigShape): any[] {
     return Array.isArray(value) ? value.filter((entry) => !!entry) : [];
 }
 
+/** Mirror of config.ts `ASSET_LAYOUT_DATABASE_ASSET_ID` and `ASSET_LAYOUTS` (#1979). Change both together. */
+export const ASSET_LAYOUT_DATABASE_ASSET_ID = "{databaseId}/{assetId}";
+export const ASSET_LAYOUTS: readonly string[] = ["{assetId}", ASSET_LAYOUT_DATABASE_ASSET_ID];
+
+/** The entries that carry layout settings: app.assetBuckets (the created bucket) and each external entry. */
+function assetLayoutEntries(cfg: ConfigShape): any[] {
+    return [g(cfg, "app.assetBuckets") || {}, ...externalBuckets(cfg)];
+}
+
+/**
+ * The layout entries with the path config.ts `validateAssetLayouts` names them by: `app.assetBuckets`, and
+ * `app.assetBuckets.externalAssetBuckets[i]` with `i` the entry's index in the configured array.
+ */
+function assetLayoutEntryPaths(cfg: ConfigShape): Array<{ path: string; entry: any }> {
+    const value = g(cfg, "app.assetBuckets.externalAssetBuckets");
+    const external = (Array.isArray(value) ? value : [])
+        .map((entry, index) => ({ path: `app.assetBuckets.externalAssetBuckets[${index}]`, entry }))
+        .filter(({ entry }) => !!entry);
+    return [{ path: "app.assetBuckets", entry: g(cfg, "app.assetBuckets") || {} }, ...external];
+}
+
+/** An entry that turns autoCreateDatabases on without the {databaseId}/{assetId} layout (config.ts #1979). */
+const autoCreatesDatabasesWithoutLayout = (entry: any): boolean =>
+    entry.autoCreateDatabases === true && entry.assetLayout !== ASSET_LAYOUT_DATABASE_ASSET_ID;
+
 /** True when S3 Transfer Acceleration is requested on the created bucket or any external entry. */
 function s3taRequested(cfg: ConfigShape): boolean {
     return (
@@ -671,6 +738,21 @@ function crossRegionExternalBuckets(cfg: ConfigShape): any[] {
     if (isUnset(region)) return [];
     return externalBuckets(cfg).filter(
         (b) => !isUnset(b.bucketRegion) && String(b.bucketRegion) !== String(region)
+    );
+}
+
+/**
+ * Mirrors `searchLambdasInVpc` in infra/lib/helper/searchPlacement.ts: the search, indexer and
+ * vector Lambdas run in the VPC for a provisioned OpenSearch domain, for every Lambda under
+ * `useForAllLambdas`, and for a private OpenSearch Serverless collection.
+ */
+function searchLambdasInVpc(cfg: ConfigShape): boolean {
+    return (
+        g(cfg, "app.openSearch.useProvisioned.enabled") === true ||
+        (!!g(cfg, "app.useGlobalVpc.enabled") &&
+            g(cfg, "app.useGlobalVpc.useForAllLambdas") === true) ||
+        (g(cfg, "app.openSearch.useServerless.enabled") === true &&
+            g(cfg, "app.openSearch.useServerless.allowPublic") !== true)
     );
 }
 
@@ -1401,12 +1483,47 @@ const CORE_RULES: Rule[] = [
     {
         id: "cosmos-hf-token",
         severity: "error",
-        fieldPaths: ["app.pipelines.useNvidiaCosmos.huggingFaceToken"],
+        fieldPaths: [
+            "app.pipelines.useNvidiaCosmos.huggingFaceToken",
+            "app.pipelines.useNvidiaCosmos.huggingFaceTokenSecretArn",
+        ],
         appliesWhen: (c) =>
             g(c, "app.pipelines.useNvidiaCosmos.enabled") &&
-            isBlank(g(c, "app.pipelines.useNvidiaCosmos.huggingFaceToken")),
-        message: "useNvidiaCosmos requires a huggingFaceToken for model downloads.",
+            isBlank(g(c, "app.pipelines.useNvidiaCosmos.huggingFaceToken")) &&
+            isBlank(g(c, "app.pipelines.useNvidiaCosmos.huggingFaceTokenSecretArn")),
+        message:
+            "useNvidiaCosmos requires a HuggingFace token for model downloads. Set huggingFaceToken (the token value itself) or huggingFaceTokenSecretArn (the ARN of an existing Secrets Manager secret that holds it), not both.",
     },
+    {
+        id: "cosmos-hf-token-source-both",
+        severity: "error",
+        fieldPaths: [
+            "app.pipelines.useNvidiaCosmos.huggingFaceToken",
+            "app.pipelines.useNvidiaCosmos.huggingFaceTokenSecretArn",
+        ],
+        appliesWhen: (c) =>
+            g(c, "app.pipelines.useNvidiaCosmos.enabled") &&
+            !isBlank(g(c, "app.pipelines.useNvidiaCosmos.huggingFaceToken")) &&
+            !isBlank(g(c, "app.pipelines.useNvidiaCosmos.huggingFaceTokenSecretArn")),
+        message:
+            "useNvidiaCosmos sets both huggingFaceToken and huggingFaceTokenSecretArn. Set exactly one: the token value itself, or the ARN of an existing Secrets Manager secret that holds it.",
+    },
+    {
+        id: "cosmos-hf-token-secret-arn-shape",
+        severity: "error",
+        fieldPaths: ["app.pipelines.useNvidiaCosmos.huggingFaceTokenSecretArn"],
+        appliesWhen: (c) => {
+            const arn = g(c, "app.pipelines.useNvidiaCosmos.huggingFaceTokenSecretArn");
+            return (
+                !!g(c, "app.pipelines.useNvidiaCosmos.enabled") &&
+                !isBlank(arn) &&
+                !(typeof arn === "string" && HF_SECRET_ARN.test(arn.trim()))
+            );
+        },
+        message:
+            "useNvidiaCosmos.huggingFaceTokenSecretArn must be the complete ARN of a Secrets Manager secret (arn:<partition>:secretsmanager:<region>:<account>:secret:<name>-<6 characters>).",
+    },
+    hfTokenLiteralWarnRule("cosmos", "useNvidiaCosmos"),
     {
         id: "cosmos-text2world2b-instancetypes",
         severity: "error",
@@ -1502,12 +1619,47 @@ const CORE_RULES: Rule[] = [
     {
         id: "gr00t-hf-token",
         severity: "error",
-        fieldPaths: ["app.pipelines.useNvidiaGr00t.huggingFaceToken"],
+        fieldPaths: [
+            "app.pipelines.useNvidiaGr00t.huggingFaceToken",
+            "app.pipelines.useNvidiaGr00t.huggingFaceTokenSecretArn",
+        ],
         appliesWhen: (c) =>
             g(c, "app.pipelines.useNvidiaGr00t.enabled") &&
-            isBlank(g(c, "app.pipelines.useNvidiaGr00t.huggingFaceToken")),
-        message: "useNvidiaGr00t requires a huggingFaceToken for model downloads from HuggingFace.",
+            isBlank(g(c, "app.pipelines.useNvidiaGr00t.huggingFaceToken")) &&
+            isBlank(g(c, "app.pipelines.useNvidiaGr00t.huggingFaceTokenSecretArn")),
+        message:
+            "useNvidiaGr00t requires a HuggingFace token for model downloads. Set huggingFaceToken (the token value itself) or huggingFaceTokenSecretArn (the ARN of an existing Secrets Manager secret that holds it), not both.",
     },
+    {
+        id: "gr00t-hf-token-source-both",
+        severity: "error",
+        fieldPaths: [
+            "app.pipelines.useNvidiaGr00t.huggingFaceToken",
+            "app.pipelines.useNvidiaGr00t.huggingFaceTokenSecretArn",
+        ],
+        appliesWhen: (c) =>
+            g(c, "app.pipelines.useNvidiaGr00t.enabled") &&
+            !isBlank(g(c, "app.pipelines.useNvidiaGr00t.huggingFaceToken")) &&
+            !isBlank(g(c, "app.pipelines.useNvidiaGr00t.huggingFaceTokenSecretArn")),
+        message:
+            "useNvidiaGr00t sets both huggingFaceToken and huggingFaceTokenSecretArn. Set exactly one: the token value itself, or the ARN of an existing Secrets Manager secret that holds it.",
+    },
+    {
+        id: "gr00t-hf-token-secret-arn-shape",
+        severity: "error",
+        fieldPaths: ["app.pipelines.useNvidiaGr00t.huggingFaceTokenSecretArn"],
+        appliesWhen: (c) => {
+            const arn = g(c, "app.pipelines.useNvidiaGr00t.huggingFaceTokenSecretArn");
+            return (
+                !!g(c, "app.pipelines.useNvidiaGr00t.enabled") &&
+                !isBlank(arn) &&
+                !(typeof arn === "string" && HF_SECRET_ARN.test(arn.trim()))
+            );
+        },
+        message:
+            "useNvidiaGr00t.huggingFaceTokenSecretArn must be the complete ARN of a Secrets Manager secret (arn:<partition>:secretsmanager:<region>:<account>:secret:<name>-<6 characters>).",
+    },
+    hfTokenLiteralWarnRule("gr00t", "useNvidiaGr00t"),
     {
         id: "gr00t-instancetypes",
         severity: "error",
@@ -1710,12 +1862,47 @@ const CORE_RULES: Rule[] = [
     {
         id: "cosmos3-hf-token",
         severity: "error",
-        fieldPaths: ["app.pipelines.useNvidiaCosmos3.huggingFaceToken"],
+        fieldPaths: [
+            "app.pipelines.useNvidiaCosmos3.huggingFaceToken",
+            "app.pipelines.useNvidiaCosmos3.huggingFaceTokenSecretArn",
+        ],
         appliesWhen: (c) =>
             g(c, "app.pipelines.useNvidiaCosmos3.enabled") &&
-            isBlank(g(c, "app.pipelines.useNvidiaCosmos3.huggingFaceToken")),
-        message: "useNvidiaCosmos3 requires a huggingFaceToken for model downloads.",
+            isBlank(g(c, "app.pipelines.useNvidiaCosmos3.huggingFaceToken")) &&
+            isBlank(g(c, "app.pipelines.useNvidiaCosmos3.huggingFaceTokenSecretArn")),
+        message:
+            "useNvidiaCosmos3 requires a HuggingFace token for model downloads. Set huggingFaceToken (the token value itself) or huggingFaceTokenSecretArn (the ARN of an existing Secrets Manager secret that holds it), not both.",
     },
+    {
+        id: "cosmos3-hf-token-source-both",
+        severity: "error",
+        fieldPaths: [
+            "app.pipelines.useNvidiaCosmos3.huggingFaceToken",
+            "app.pipelines.useNvidiaCosmos3.huggingFaceTokenSecretArn",
+        ],
+        appliesWhen: (c) =>
+            g(c, "app.pipelines.useNvidiaCosmos3.enabled") &&
+            !isBlank(g(c, "app.pipelines.useNvidiaCosmos3.huggingFaceToken")) &&
+            !isBlank(g(c, "app.pipelines.useNvidiaCosmos3.huggingFaceTokenSecretArn")),
+        message:
+            "useNvidiaCosmos3 sets both huggingFaceToken and huggingFaceTokenSecretArn. Set exactly one: the token value itself, or the ARN of an existing Secrets Manager secret that holds it.",
+    },
+    {
+        id: "cosmos3-hf-token-secret-arn-shape",
+        severity: "error",
+        fieldPaths: ["app.pipelines.useNvidiaCosmos3.huggingFaceTokenSecretArn"],
+        appliesWhen: (c) => {
+            const arn = g(c, "app.pipelines.useNvidiaCosmos3.huggingFaceTokenSecretArn");
+            return (
+                !!g(c, "app.pipelines.useNvidiaCosmos3.enabled") &&
+                !isBlank(arn) &&
+                !(typeof arn === "string" && HF_SECRET_ARN.test(arn.trim()))
+            );
+        },
+        message:
+            "useNvidiaCosmos3.huggingFaceTokenSecretArn must be the complete ARN of a Secrets Manager secret (arn:<partition>:secretsmanager:<region>:<account>:secret:<name>-<6 characters>).",
+    },
+    hfTokenLiteralWarnRule("cosmos3", "useNvidiaCosmos3"),
     {
         id: "cosmos3-nano16b-instancetypes",
         severity: "error",
@@ -1774,12 +1961,48 @@ const CORE_RULES: Rule[] = [
     {
         id: "imageto3d-hf-token",
         severity: "error",
-        fieldPaths: ["app.pipelines.useImageTo3d.huggingFaceToken"],
+        fieldPaths: [
+            "app.pipelines.useImageTo3d.huggingFaceToken",
+            "app.pipelines.useImageTo3d.huggingFaceTokenSecretArn",
+        ],
         appliesWhen: (c) =>
             g(c, "app.pipelines.useImageTo3d.enabled") &&
-            isBlank(g(c, "app.pipelines.useImageTo3d.huggingFaceToken")),
-        message: "useImageTo3d requires huggingFaceToken for model downloads from HuggingFace.",
+            imageTo3dNeedsToken(c) &&
+            isBlank(g(c, "app.pipelines.useImageTo3d.huggingFaceToken")) &&
+            isBlank(g(c, "app.pipelines.useImageTo3d.huggingFaceTokenSecretArn")),
+        message:
+            "useImageTo3d requires a HuggingFace token for model downloads. Set huggingFaceToken (the token value itself) or huggingFaceTokenSecretArn (the ARN of an existing Secrets Manager secret that holds it), not both.",
     },
+    {
+        id: "imageto3d-hf-token-source-both",
+        severity: "error",
+        fieldPaths: [
+            "app.pipelines.useImageTo3d.huggingFaceToken",
+            "app.pipelines.useImageTo3d.huggingFaceTokenSecretArn",
+        ],
+        appliesWhen: (c) =>
+            g(c, "app.pipelines.useImageTo3d.enabled") &&
+            !isBlank(g(c, "app.pipelines.useImageTo3d.huggingFaceToken")) &&
+            !isBlank(g(c, "app.pipelines.useImageTo3d.huggingFaceTokenSecretArn")),
+        message:
+            "useImageTo3d sets both huggingFaceToken and huggingFaceTokenSecretArn. Set exactly one: the token value itself, or the ARN of an existing Secrets Manager secret that holds it.",
+    },
+    {
+        id: "imageto3d-hf-token-secret-arn-shape",
+        severity: "error",
+        fieldPaths: ["app.pipelines.useImageTo3d.huggingFaceTokenSecretArn"],
+        appliesWhen: (c) => {
+            const arn = g(c, "app.pipelines.useImageTo3d.huggingFaceTokenSecretArn");
+            return (
+                !!g(c, "app.pipelines.useImageTo3d.enabled") &&
+                !isBlank(arn) &&
+                !(typeof arn === "string" && HF_SECRET_ARN.test(arn.trim()))
+            );
+        },
+        message:
+            "useImageTo3d.huggingFaceTokenSecretArn must be the complete ARN of a Secrets Manager secret (arn:<partition>:secretsmanager:<region>:<account>:secret:<name>-<6 characters>).",
+    },
+    hfTokenLiteralWarnRule("imageto3d", "useImageTo3d"),
     {
         id: "imageto3d-instancetypes",
         severity: "error",
@@ -2087,23 +2310,28 @@ const CORE_RULES: Rule[] = [
         message:
             "app.useGlobalVpc.addCrossRegionS3Endpoints is true, but cross-Region AWS PrivateLink to Amazon S3 is available in the commercial partition only, and an external asset bucket is configured outside the deployment Region. Set app.useGlobalVpc.addCrossRegionS3Endpoints to false and provide your own network path from the VPC to Amazon S3 in the bucket's Region.",
     },
-    // config.ts: "app.useGlobalVpc.useForAllLambdas is true and app.useGlobalVpc.addCrossRegionS3Endpoints
-    // is false, but external asset buckets are configured in ..." (console.warn).
+    // config.ts: "... app.useGlobalVpc.addCrossRegionS3Endpoints is false, but external asset
+    // buckets are configured in ..." (console.warn). Fires for useForAllLambdas and for the search
+    // and indexer Lambdas that searchPlacement.ts places in the VPC (provisioned OpenSearch, or a
+    // private Serverless collection).
     {
         id: "cross-region-bucket-isolated-lambdas-no-endpoint",
         severity: "warning",
         fieldPaths: [
             "app.useGlobalVpc.useForAllLambdas",
             "app.useGlobalVpc.addCrossRegionS3Endpoints",
+            "app.openSearch.useProvisioned.enabled",
+            "app.openSearch.useServerless.enabled",
+            "app.openSearch.useServerless.allowPublic",
             "app.assetBuckets.externalAssetBuckets",
         ],
         appliesWhen: (c) =>
             !!g(c, "app.useGlobalVpc.enabled") &&
-            !!g(c, "app.useGlobalVpc.useForAllLambdas") &&
+            searchLambdasInVpc(c) &&
             g(c, "app.useGlobalVpc.addCrossRegionS3Endpoints") === false &&
             crossRegionExternalBuckets(c).length > 0,
         message:
-            "app.useGlobalVpc.useForAllLambdas is true and app.useGlobalVpc.addCrossRegionS3Endpoints is false, but an external asset bucket is configured outside the deployment Region. Lambdas in the VPC's isolated subnets have no route to Amazon S3 in another Region, so uploads, downloads and indexing of that bucket fail unless the VPC provides its own path (interface endpoint, NAT gateway or proxy) to Amazon S3 in that Region.",
+            "Lambdas that read asset buckets run in the VPC and app.useGlobalVpc.addCrossRegionS3Endpoints is false, but an external asset bucket is configured outside the deployment Region. Lambdas in the VPC's isolated subnets have no route to Amazon S3 in another Region, so indexing and search of that bucket fail (and with app.useGlobalVpc.useForAllLambdas, its uploads and downloads too) unless the VPC provides its own path (interface endpoint, NAT gateway or proxy) to Amazon S3 in that Region. To fix it, give the VPC its own path to Amazon S3 in that Region; in the commercial partition, app.useGlobalVpc.addCrossRegionS3Endpoints can instead be turned on, which creates that path. If records from that bucket have already failed, redrive the file indexer and vector indexer dead-letter queues to their source queues after the path exists; records that used all their retries do not recover on their own.",
     },
     {
         id: "externalbucket-account-id-format",
@@ -2129,6 +2357,62 @@ const CORE_RULES: Rule[] = [
             }),
         message:
             "app.assetBuckets.externalAssetBuckets baseAssetsPrefix must end in a slash, or be '/' for the bucket root.",
+    },
+    {
+        // config.ts validateAssetLayouts (#1979): "assetLayout must be "{assetId}" or "{databaseId}/{assetId}"".
+        id: "assetbucket-layout-value",
+        severity: "error",
+        fieldPaths: ["app.assetBuckets.assetLayout", "app.assetBuckets.externalAssetBuckets"],
+        appliesWhen: (c) =>
+            assetLayoutEntries(c).some(
+                (entry) => !isUnset(entry.assetLayout) && !ASSET_LAYOUTS.includes(entry.assetLayout)
+            ),
+        message:
+            'An asset bucket assetLayout (app.assetBuckets or an externalAssetBuckets entry) must be "{assetId}" or "{databaseId}/{assetId}". Fixed leading folders belong in baseAssetsPrefix.',
+    },
+    {
+        // config.ts validateAssetLayouts (#1979): "autoCreateAssets / autoCreateDatabases must be a boolean (true or
+        // false, not a string)". The form writes booleans; an imported configuration can carry a string.
+        id: "assetbucket-auto-create-boolean",
+        severity: "error",
+        fieldPaths: [
+            "app.assetBuckets.autoCreateAssets",
+            "app.assetBuckets.autoCreateDatabases",
+            "app.assetBuckets.externalAssetBuckets",
+        ],
+        appliesWhen: (c) =>
+            assetLayoutEntries(c).some((entry) =>
+                ["autoCreateAssets", "autoCreateDatabases"].some(
+                    (flag) => entry[flag] !== undefined && typeof entry[flag] !== "boolean"
+                )
+            ),
+        message:
+            "autoCreateAssets and autoCreateDatabases on an asset bucket (app.assetBuckets or an externalAssetBuckets entry) must be a boolean (true or false, not a string).",
+    },
+    {
+        // config.ts validateAssetLayouts (#1979): "autoCreateDatabases is true, which needs ... assetLayout set to
+        // "{databaseId}/{assetId}"".
+        id: "assetbucket-auto-create-databases-layout",
+        severity: "error",
+        fieldPaths: [
+            "app.assetBuckets.autoCreateDatabases",
+            "app.assetBuckets.assetLayout",
+            "app.assetBuckets.externalAssetBuckets",
+        ],
+        appliesWhen: (c) => assetLayoutEntries(c).some(autoCreatesDatabasesWithoutLayout),
+        message:
+            'autoCreateDatabases is true on an asset bucket (app.assetBuckets or an externalAssetBuckets entry) whose assetLayout is not set to "{databaseId}/{assetId}". A registration with the "{assetId}" layout never names a database in its folders.',
+        // Names each entry as getConfig() names the first one it refuses (D9).
+        describe: (c) =>
+            [
+                ...assetLayoutEntryPaths(c)
+                    .filter(({ entry }) => autoCreatesDatabasesWithoutLayout(entry))
+                    .map(
+                        ({ path }) =>
+                            `${path}.autoCreateDatabases is true, which needs ${path}.assetLayout set to "${ASSET_LAYOUT_DATABASE_ASSET_ID}".`
+                    ),
+                'A registration with the "{assetId}" layout never names a database in its folders.',
+            ].join(" "),
     },
     {
         id: "externalbucket-sync-database-required",
@@ -2645,6 +2929,28 @@ const CORE_RULES: Rule[] = [
         },
         message:
             "app.useAlb.domainHost names the ALB web app bucket and its '-webappaccesslogs' access-logs bucket, so it must be 3 to 46 characters of lowercase letters, digits, dots and hyphens, beginning and ending with a letter or digit.",
+    },
+
+    {
+        id: "alb-certificate-arn",
+        severity: "error",
+        fieldPaths: ["app.useAlb.certificateArn"],
+        appliesWhen: (c) => {
+            const arn = g(c, "app.useAlb.certificateArn");
+            if (!g(c, "app.useAlb.enabled") || isUnset(arn)) return false;
+            const match = /^arn:(aws[a-z-]*):acm:([a-z0-9-]+):\d{12}:certificate\/[a-f0-9-]+$/.exec(
+                String(arn)
+            );
+            if (!match) return true;
+            const partition = g(c, "env.partition");
+            const region = g(c, "env.region");
+            return (
+                (!isUnset(partition) && match[1] !== partition) ||
+                (!isUnset(region) && match[2] !== region)
+            );
+        },
+        message:
+            "app.useAlb.certificateArn must be the ARN of an ACM certificate in the deployment's partition and Region. Replace any <...> placeholder from the configuration template with real values.",
     },
 
     // ----- Stack name (config.ts: "app.baseStackName is required") -----
@@ -4698,6 +5004,14 @@ export function evaluateRules(config: ConfigShape): Rule[] {
         } catch {
             // A predicate that throws on an unexpected shape should not crash the UI.
             return false;
+        }
+    }).map((rule) => {
+        if (!rule.describe) return rule;
+        try {
+            return { ...rule, message: rule.describe(config) };
+        } catch {
+            // The static message still says what is wrong.
+            return rule;
         }
     });
 }

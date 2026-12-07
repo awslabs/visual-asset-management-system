@@ -1,6 +1,6 @@
 # Pipelines and Workflows
 
-![Pipeline Creation](/img/pipeline_creation.jpeg)
+![Pipeline and workflow creation: records, state machine deployment and launch](/img/pipelinesWorkflows_creation.png)
 
 Pipelines, workflows, and executions are the processing engine of VAMS. A **pipeline** defines a single processing step -- such as converting a 3D model, generating a thumbnail, or running an AI labeling job. A **workflow** chains one or more pipelines into an ordered sequence powered by AWS Step Functions. An **execution** is a single run of a workflow over a selected set of input files.
 
@@ -348,6 +348,17 @@ version it produced. Anything a pipeline writes to the **auxiliary** location is
 not appear in the execution's outputs — including special preview-file locations. Those are working and
 viewer-support files rather than tracked asset outputs, so they exist in the auxiliary bucket without a
 corresponding output record.
+:::
+
+:::note[A file whose key has an empty segment]
+An asset can hold a file whose key has an empty segment right after the asset's folder, listed at
+`//x.glb` and separate from `/x.glb`. A pipeline that writes its output below the output folder at
+`/x.glb` writes it to `//x.glb`, and its metadata and attribute files follow the same rule (see
+[Preserving relative paths in output](../pipelines/custom-pipelines.md#preserving-relative-paths-in-output)).
+The built-in pipelines keep that empty segment, so their outputs, metadata and previews for a `//x.glb`
+input are written beside `//x.glb` (`//x.obj`, for example), never to `/x.glb`. A pipeline that writes
+its result at the input's own name, such as the CAD STEP agent in modify mode, adds a version to
+`//x.glb`.
 :::
 
 ## Related topics

@@ -43,10 +43,17 @@ Use the repository's pinned uv (`required-version` in each `pyproject.toml`) and
 
 5. Move `exclude-newer` in `pyproject.toml` (an absolute date, not "7 days") to the day of the build you froze in
    step 2, never earlier: an earlier date or a relative window rejects versions that build installed, and
-   `uv lock --check` then fails. Then `uv lock`, then the three exports above.
+   `uv lock --check` then fails. Keep the `# nosemgrep: ...uv-missing-dependency-cooldown...` line directly above
+   `exclude-newer`, with nothing between the two: the suppression covers only the line that follows it. Then
+   `uv lock`, then the three exports above.
 6. Build the image. The build runs both checks. Compare `pip freeze --all` of the new image with
    `frozen-set.txt`: the diff must be empty, or every difference must be one you meant.
-7. Run `python .github/scripts/python_dependency_audit.py` from the repository root. An advisory in a version that
+7. Run `python ../tools/check_resolvable.py .`: the exports must resolve together with the packages' own
+   requirements, as the image's `pip check` reads them (an `override-dependencies` pin can hold a version a
+   locked package forbids; `uv lock` accepts it and the image build then fails). The check is a hash-checked
+   dry-run install, so it also fails when a source distribution it builds, or a build backend from
+   `requirements-build.lock`, does not match the lock's hash.
+8. Run `python .github/scripts/python_dependency_audit.py` from the repository root. An advisory in a version that
    stays is added to `.github/python-audit-allowlist.json` with a reason and a review date.
 
 ## Two cases the steps above do not cover
@@ -81,5 +88,10 @@ new, the PR that moves it needs a live SAM 3D run.
 -   **kaolin** is NVIDIA's wheel, which PyPI does not carry, so pip-audit cannot read it and it is not in the lock: the
     Dockerfile's `KAOLIN_WHEEL_URL` and `KAOLIN_WHEEL_SHA256` and the `wheelSha256` of its `out-of-lock.json` entry move
     together, and its `Requires-Dist` lines are in `pyproject.toml`.
--   **nvidia-pyindex** is left out through `override-dependencies`: its only effect is to add NVIDIA's index to pip's
-    configuration when it installs. The build's `pip check` allows the one line that reports it missing.
+-   **nvidia-pyindex** and **smplx** are left out through `override-dependencies`: nvidia-pyindex's only effect is to
+    add NVIDIA's index to pip's configuration when it installs, and no SAM 3D code imports smplx, whose licence permits
+    non-commercial research use only. The build's `pip check` allows the one line that reports each missing.
+
+The Blender agent leaves **litellm-enterprise** out the same way: `litellm[proxy]` names it under BerriAI's
+proprietary licence, and the bridge runs without it (its Dockerfile imports the proxy server with the package absent).
+`imageTo3dLocks.test.ts` fails when a re-lock brings either package back.

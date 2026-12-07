@@ -10,9 +10,10 @@
  */
 
 import React from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, fireEvent } from "@testing-library/react";
 import createWrapper from "@cloudscape-design/components/test-utils/dom";
 import CreateDatabase from "./CreateDatabase";
+import Synonyms from "../../synonyms";
 
 jest.mock("../../services/APIService", () => ({
     createDatabase: jest.fn(),
@@ -220,6 +221,11 @@ describe("CreateDatabase with no bucket available to the role", () => {
         });
         render(form(true));
         await waitFor(() => expect(fetchBuckets).toHaveBeenCalledTimes(1));
+        // The required message waits for an edit (#2115); "no bucket" never stands in for it.
+        expect(screen.queryByText("A default bucket is required")).not.toBeInTheDocument();
+        fireEvent.change(screen.getByPlaceholderText(`${Synonyms.Database} Name`), {
+            target: { value: "d" },
+        });
         await waitFor(() =>
             expect(screen.getByText("A default bucket is required")).toBeInTheDocument()
         );

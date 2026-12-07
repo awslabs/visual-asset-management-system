@@ -6,6 +6,7 @@
 # one JSON object per scenario. boto3 and botocore are replaced by small fakes so the harness needs
 # only the Python standard library.
 import json
+import re
 import sys
 import types
 
@@ -38,11 +39,15 @@ class FakeTable:
 
     def update_item(self, Key, UpdateExpression, ExpressionAttributeNames, ExpressionAttributeValues,
                     ConditionExpression=None):
-        # The populator's merge write: the item it would store is the key plus every SET field.
+        # The populator's merge write: the item it would store is the key plus every SET field. The table
+        # starts empty, so a write-if-absent field (`#a = if_not_exists(#a, :a)`) takes its value too.
         item = dict(Key)
         set_part = UpdateExpression.partition(" REMOVE ")[0]
-        for assignment in set_part[len("SET "):].split(", "):
+        # Split on the commas between assignments, not the one inside if_not_exists(...).
+        for assignment in re.split(r", (?![^()]*\))", set_part[len("SET "):]):
             name, value = assignment.split(" = ")
+            if value.startswith("if_not_exists("):
+                value = value[len("if_not_exists("):-1].split(" ")[-1]
             item[ExpressionAttributeNames[name]] = ExpressionAttributeValues[value]
         self.items.append(item)
 
@@ -55,6 +60,10 @@ class FakeS3:
 
     def get_bucket_versioning(self, Bucket):
         return {"Status": "Enabled"}
+
+    def list_object_versions(self, **kwargs):
+        # The layout check of a new registration (#1979): every prefix in these cases is empty.
+        return {}
 
     def get_bucket_accelerate_configuration(self, Bucket):
         self.calls.append({"region": self.region, "bucket": Bucket})

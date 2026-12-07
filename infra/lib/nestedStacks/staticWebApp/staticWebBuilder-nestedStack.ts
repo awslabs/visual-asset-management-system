@@ -138,8 +138,11 @@ export class StaticWebBuilderNestedStack extends NestedStack {
                     noncurrentVersionExpiration: cdk.Duration.days(30),
                 },
             ],
-            autoDeleteObjects: true,
-            removalPolicy: cdk.RemovalPolicy.DESTROY,
+            // Kept on uninstall, with its logs. Emptying it on delete failed with "bucket not
+            // empty" whenever a writer (the load balancer, CloudFront standard logs or the web
+            // bucket's server access logs) delivered after the emptying. With the ALB the bucket has
+            // a fixed name, so a redeploy with the same domainHost needs it deleted first.
+            removalPolicy: cdk.RemovalPolicy.RETAIN,
         });
         requireTLSAndAdditionalPolicyAddToResourcePolicy(webAppAccessLogsBucket, props.config);
 
@@ -184,6 +187,30 @@ export class StaticWebBuilderNestedStack extends NestedStack {
             serverAccessLogsPrefix: "web-app-access-log-S3bucket-logs/",
         });
         requireTLSAndAdditionalPolicyAddToResourcePolicy(webAppBucket, props.config);
+
+        // The access-logs bucket no longer empties itself on delete (#2121), so a stack that held the
+        // earlier auto-delete resource for it removes that resource during the update's cleanup. The
+        // resource's delete reads the bucket's tags before it empties anything, and the update has
+        // already removed its bucket policy statement, so the read was denied and the delete failed
+        // and waited about nine minutes. Allow that one read for the provider's role. It finds no
+        // auto-delete tag, which this same update removed, and returns without touching an object.
+        // The provider exists because WebAppBucket above still uses autoDeleteObjects.
+        // TODO: remove this statement one release after #2121 ships (no deployment holds the
+        // earlier resource by then).
+        const autoDeleteProvider = cdk.Stack.of(this).node.tryFindChild(
+            "Custom::S3AutoDeleteObjectsCustomResourceProvider"
+        ) as cdk.CustomResourceProvider | undefined;
+        if (autoDeleteProvider) {
+            webAppAccessLogsBucket.addToResourcePolicy(
+                new iam.PolicyStatement({
+                    sid: "AllowAutoDeleteProviderReadTags",
+                    effect: iam.Effect.ALLOW,
+                    principals: [new iam.ArnPrincipal(autoDeleteProvider.roleArn)],
+                    actions: ["s3:GetBucketTagging"],
+                    resources: [webAppAccessLogsBucket.bucketArn],
+                })
+            );
+        }
 
         //Set public variable to bucket
         this.webAppBucket = webAppBucket;

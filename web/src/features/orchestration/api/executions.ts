@@ -5,7 +5,7 @@
 
 import { apiClient } from "../../../services/apiClient";
 import { NETWORK_FAILURE_MESSAGE } from "../../../services/networkFailure";
-import { toTuple, toTupleWithWarnings } from "./client";
+import { toTuple, toTupleWithWarnings, toWriteTuple } from "./client";
 import type { ResultWithWarnings } from "./client";
 import type { ExecuteRequest, Execution, ExecutionDetail, ExecuteResponse } from "../types";
 
@@ -172,24 +172,28 @@ export async function abortExecution(
     executionId: string,
     groupId?: string
 ): Promise<[boolean, ResultWithWarnings | string]> {
-    return toTupleWithWarnings(() => {
-        const opts = groupId ? { queryStringParameters: { groupId } } : {};
-        return apiClient.del(`workflows/executions/${executionId}`, opts);
-    }, ["notAbortable"]);
+    return toTupleWithWarnings(
+        () => {
+            const opts = groupId ? { queryStringParameters: { groupId } } : {};
+            return apiClient.del(`workflows/executions/${executionId}`, opts);
+        },
+        ["notAbortable"],
+        true
+    );
 }
 
 export async function rerunExecution(
     executionId: string,
     executionGroupId?: string
 ): Promise<[boolean, any]> {
-    return toTuple(() => {
+    return toWriteTuple(() => {
         const body = executionGroupId ? { executionGroupId } : {};
         return apiClient.post(`workflows/executions/${executionId}/rerun`, { body });
     });
 }
 
 export async function permanentDeleteExecution(executionId: string): Promise<[boolean, any]> {
-    return toTuple(() =>
+    return toWriteTuple(() =>
         apiClient.del(`workflows/executions/${executionId}/permanent`, {
             body: { confirmDelete: true },
         })

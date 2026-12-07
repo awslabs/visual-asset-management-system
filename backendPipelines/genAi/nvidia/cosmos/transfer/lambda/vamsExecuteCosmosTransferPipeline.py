@@ -26,7 +26,7 @@ retry_config = Config(retries={'max_attempts': 5, 'mode': 'adaptive'})
 logger = safeLogger(service="VamsExecuteCosmosTransferPipeline")
 lambda_client = boto3.client('lambda', config=retry_config)
 s3_client = boto3.client('s3', config=retry_config)
-sfn_client = boto3.client('stepfunctions', region_name=os.environ.get('AWS_REGION', 'us-east-1'), config=retry_config)
+sfn_client = boto3.client('stepfunctions', region_name=os.environ['AWS_REGION'], config=retry_config)
 OPEN_PIPELINE_FUNCTION_NAME = os.environ["OPEN_PIPELINE_FUNCTION_NAME"]
 
 # The control input is a file of the run's asset, named relative to the asset root.

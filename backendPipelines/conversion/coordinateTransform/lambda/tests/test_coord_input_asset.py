@@ -40,7 +40,7 @@ import legacy_parse as legacy  # noqa: E402
 
 # The image's utils/pipeline/objects.py at development 100d3ce68 (`git rev-parse <commit>:<path>`).
 PRE382_OBJECTS = os.path.join(_FIXTURES, "pre382", "coord_transform_objects.py")
-PRE382_BLOB = "d00504c4a6e807d5dde8e139476993e7ec188e40"
+PRE382_BLOB = "d00504c4a6e807d5dde8e139476993e7ec188e40"  # pragma: allowlist secret - test fixture, a hash or id, not a secret
 
 ASSET = {"relativePath": "/scans/scan.e57", "assetRootS3Key": "projects/site-a/", "assetRootBucket": "in-bkt"}
 EVENT_FIELDS = {"inputRelativePath": "/scans/scan.e57", "inputAssetRootS3Key": "projects/site-a/",

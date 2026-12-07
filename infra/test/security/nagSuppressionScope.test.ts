@@ -28,6 +28,7 @@
 
 import * as fs from "fs";
 import * as path from "path";
+import { CORE_PIPELINES_DIR, PIPELINE_SOURCE_DIRS } from "../support/addonPipelines";
 
 const read = (relative: string) =>
     fs.readFileSync(path.resolve(__dirname, "..", relative), "utf-8");
@@ -394,15 +395,14 @@ describe("every appliesTo regex is wrapped in slashes", () => {
  * by path, so the ban is scoped to the pipelines tree.
  */
 describe("no pipeline stack suppresses findings at stack level", () => {
-    const PIPELINES_DIR = path.join(LIB_DIR, "nestedStacks", "pipelines");
-
-    const pipelineFiles = sourceFiles(PIPELINES_DIR);
+    // The core pipelines tree and each add-on pipeline's directory.
+    const pipelineFiles = PIPELINE_SOURCE_DIRS.flatMap((dir) => sourceFiles(dir));
 
     test("[control] the pipelines tree was walked", () => {
         expect(pipelineFiles.length).toBeGreaterThan(20);
     });
 
-    test("no file under lib/nestedStacks/pipelines calls addStackSuppressions", () => {
+    test("no pipeline file (lib/nestedStacks/pipelines, add-on pipelines) calls addStackSuppressions", () => {
         const offenders = pipelineFiles
             .filter((file) => {
                 // Comment lines stripped: the EKS stack explains the removal in prose that names the
@@ -423,7 +423,7 @@ describe("no pipeline stack suppresses findings at stack level", () => {
         // ban above while breaking synthesis for any deployment that enables the EKS pipeline.
         const eksStack = fs.readFileSync(
             path.join(
-                PIPELINES_DIR,
+                CORE_PIPELINES_DIR,
                 "multi",
                 "rapidPipelineEKS",
                 "rapidPipelineEKS-nestedStack.ts"
@@ -508,5 +508,88 @@ describe("AwsSolutions-SQS3 suppressions sit on dead-letter queues", () => {
         for (const source of [apiBuilder, garnet]) {
             expect(source).not.toMatch(sqs3On("this"));
         }
+    });
+});
+
+/**
+ * A role's default policy is suppressed through `addRoleDefaultPolicySuppressionsByPath`, never by a raw
+ * cdk-nag path call (#2170).
+ *
+ * With pre-created VAMS stack roles (`app.iamRoleConfig.useCustomVamsStackRoles`), AWS CDK creates no
+ * role `DefaultPolicy`, so `NagSuppressions.addResourceSuppressionsByPath` on
+ * `.../DefaultPolicy/Resource` matches nothing and stops the synth, in both `generateReportOnly` modes.
+ * The helper (`lib/helper/security.ts`) skips that case. Read from source for the reason given at the
+ * top of this file, and because the failure shows only in a synth with customized roles and that
+ * pipeline on, which no default template has for most of these pipelines.
+ */
+describe("role default policies are suppressed through addRoleDefaultPolicySuppressionsByPath", () => {
+    const HELPER = "addRoleDefaultPolicySuppressionsByPath";
+    const CALL =
+        /\b(addRoleDefaultPolicySuppressionsByPath|addResourceSuppressionsByPath|addResourceSuppressions|addStackSuppressions)\s*\(/g;
+
+    /** A source file with its comment lines removed. */
+    const code = (file: string): string =>
+        fs
+            .readFileSync(file, "utf-8")
+            .split("\n")
+            .filter((line) => !/^\s*(?:\/\/|\/\*|\*)/.test(line))
+            .join("\n");
+
+    /** Every `.../DefaultPolicy/Resource` path in code, with the suppression call it is an argument of. */
+    function defaultPolicyPaths(source: string): Array<{ call: string | undefined; line: number }> {
+        const found: Array<{ call: string | undefined; line: number }> = [];
+        for (const match of source.matchAll(/DefaultPolicy\/Resource/g)) {
+            const before = source.slice(0, match.index);
+            const calls = [...before.matchAll(CALL)];
+            found.push({
+                call: calls.length ? calls[calls.length - 1][1] : undefined,
+                line: before.split("\n").length,
+            });
+        }
+        return found;
+    }
+
+    const security = path.join(LIB_DIR, "helper", "security.ts");
+    const uses = sourceFiles()
+        .filter((file) => file !== security)
+        .flatMap((file) =>
+            defaultPolicyPaths(code(file)).map((use) => ({
+                ...use,
+                file: path.relative(LIB_DIR, file).split(path.sep).join("/"),
+            }))
+        );
+
+    test("[control] the walk finds the pipeline default policy suppressions", () => {
+        // 25 on 2026-12-01, in 19 files. Fewer means the walk or the comment filter lost them.
+        expect(uses.length).toBeGreaterThanOrEqual(25);
+        expect(new Set(uses.map((use) => use.file)).size).toBeGreaterThanOrEqual(19);
+    });
+
+    test("every DefaultPolicy/Resource path is an argument of the helper", () => {
+        const offenders = uses
+            .filter((use) => use.call !== HELPER)
+            .map((use) => `${use.file}:${use.line} (${use.call ?? "no suppression call"})`);
+        expect(offenders).toEqual([]);
+    });
+
+    test("the detector reports a raw cdk-nag call and accepts the helper", () => {
+        const raw = [
+            "NagSuppressions.addResourceSuppressionsByPath(",
+            "    Stack.of(this),",
+            "    `/${this.toString()}/X-StateMachine/Role/DefaultPolicy/Resource`,",
+            "    [],",
+            ");",
+        ].join("\n");
+        expect(defaultPolicyPaths(raw)).toEqual([
+            { call: "addResourceSuppressionsByPath", line: 3 },
+        ]);
+        const wrapped = raw.replace("NagSuppressions.addResourceSuppressionsByPath", HELPER);
+        expect(defaultPolicyPaths(wrapped)).toEqual([{ call: HELPER, line: 3 }]);
+        // The EKS stack's array form.
+        expect(
+            defaultPolicyPaths(
+                "NagSuppressions.addResourceSuppressionsByPath(this, [`${p}/Role/DefaultPolicy/Resource`], []);"
+            )
+        ).toEqual([{ call: "addResourceSuppressionsByPath", line: 1 }]);
     });
 });

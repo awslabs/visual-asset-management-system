@@ -17,6 +17,7 @@ import {
     signInAs,
     treeNode,
 } from "./support/fixtures";
+import { isArchivedTopLevelFile, isLiveTopLevelFile } from "./support/treePaths";
 
 /**
  * Download as Zip: the global "My Download Queue" page, the asset's "Download Queue" tab, and the file manager's
@@ -101,13 +102,7 @@ async function findNonDistributableAsset(
                     )
                 ).body
             );
-            const file = files.find(
-                (f) =>
-                    f?.relativePath &&
-                    !f.isFolder &&
-                    !f.isArchived &&
-                    f.relativePath.replace(/^\/+/, "").split("/").length === 1
-            );
+            const file = files.find(isLiveTopLevelFile);
             if (file) {
                 const key = file.relativePath.startsWith("/")
                     ? file.relativePath
@@ -148,13 +143,7 @@ async function findAssetWithArchivedFile(page: Page): Promise<{
                     )
                 ).body
             );
-            const archived = files.find(
-                (f) =>
-                    f?.relativePath &&
-                    !f.isFolder &&
-                    f.isArchived === true &&
-                    f.relativePath.replace(/^\/+/, "").split("/").length === 1
-            );
+            const archived = files.find(isArchivedTopLevelFile);
             if (archived) {
                 const archivedKey = archived.relativePath.startsWith("/")
                     ? archived.relativePath

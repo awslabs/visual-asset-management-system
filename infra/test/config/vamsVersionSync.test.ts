@@ -64,4 +64,14 @@ describe("VAMS version roll", () => {
             )
         ).toBe(VAMS_VERSION);
     });
+
+    it("the OpenAPI document carries VAMS_VERSION as info.version", () => {
+        expect(
+            capture(
+                read("documentation/VAMS_API.yaml"),
+                /^info:[\s\S]*?^ {4}version: "([^"]+)"/m,
+                "VAMS_API.yaml"
+            )
+        ).toBe(VAMS_VERSION);
+    });
 });

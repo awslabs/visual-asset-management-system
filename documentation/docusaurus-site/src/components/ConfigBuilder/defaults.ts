@@ -29,6 +29,7 @@ import { ADDON_DEFAULTS } from "./addon";
 const COSMOS_DEFAULT = {
     enabled: false,
     huggingFaceToken: "",
+    huggingFaceTokenSecretArn: "",
     useCodeBuild: false,
     useWarmInstances: false,
     warmInstanceCount: 1,
@@ -90,6 +91,7 @@ const COSMOS_DEFAULT = {
 const GR00T_DEFAULT = {
     enabled: false,
     huggingFaceToken: "",
+    huggingFaceTokenSecretArn: "",
     useCodeBuild: false,
     useWarmInstances: false,
     warmInstanceCount: 1,
@@ -106,6 +108,7 @@ const GR00T_DEFAULT = {
 const COSMOS3_DEFAULT = {
     enabled: false,
     huggingFaceToken: "",
+    huggingFaceTokenSecretArn: "",
     useCodeBuild: false,
     useWarmInstances: false,
     warmInstanceCount: 1,
@@ -143,6 +146,7 @@ const COSMOS3_DEFAULT = {
 const IMAGE_TO_3D_DEFAULT = {
     enabled: false,
     huggingFaceToken: "",
+    huggingFaceTokenSecretArn: "",
     useCodeBuild: true,
     autoRegisterWithVAMS: true,
     autoTriggerOnFileExtensionsUpload: "",
@@ -192,6 +196,8 @@ const COMMERCIAL: ConfigShape = {
             },
             useS3TransferAcceleration: false,
             tagSyncedObjects: true,
+            autoCreateAssets: true,
+            autoCreateDatabases: false,
             externalAssetBuckets: null,
         },
         adminUserId: "administrator",

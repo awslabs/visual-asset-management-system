@@ -27,7 +27,7 @@ OPEN_PIPELINE_FUNCTION_NAME_EKS = os.environ.get("OPEN_PIPELINE_FUNCTION_NAME_EK
 logger = safeLogger(service="VamsExecuteRapidPipelineEKS")
 lambda_client = boto3.client('lambda', config=retry_config)
 s3_client = boto3.client('s3', config=retry_config)
-region = os.environ.get("AWS_REGION", "us-west-2")
+region = os.environ["AWS_REGION"]
 sfn_client = boto3.client('stepfunctions', region_name=region, config=retry_config)
 
 

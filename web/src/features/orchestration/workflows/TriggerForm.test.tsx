@@ -90,3 +90,23 @@ describe("TriggerForm", () => {
         );
     });
 });
+
+describe("TriggerForm stored default template the pipeline no longer has", () => {
+    it("shows it as a visible 'Missing template' option instead of None", () => {
+        renderForm({
+            draft: { ...emptyDraft("fileUpload"), defaultTemplateIds: { "db1:p1": "gone-1" } },
+        });
+
+        const select = screen.getByRole("combobox") as HTMLSelectElement;
+        expect(select.value).toBe("gone-1");
+        expect(screen.getByRole("option", { name: "Missing template gone-1" })).toBeInTheDocument();
+    });
+
+    it("adds no such option when the stored template exists", () => {
+        renderForm({
+            draft: { ...emptyDraft("fileUpload"), defaultTemplateIds: { "db1:p1": "t1" } },
+        });
+
+        expect(screen.queryByText(/Missing template/)).not.toBeInTheDocument();
+    });
+});

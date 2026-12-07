@@ -44,10 +44,12 @@ from common.dynamodb import query_all_items
 from common.s3MetadataKeys import (
     SEARCHABLE_VAMS_METADATA_KEYS,
     is_system_metadata_key,
+    VAMS_CHANGE_SOURCE_METADATA_KEY,
+    VAMS_CHANGE_SOURCE_RELOCATION_VALUES,
 )
 from common.s3 import S3_VERSIONS_PAGE_SIZE, is_object_version_archived, list_all_object_versions, region_routing_s3_client, bucket_region_fields
 from common.s3PathPatterns import RESERVED_S3_PREFIX_FOLDERS, EXCLUDED_FILE_PATH_PATTERNS
-from common.assetLocations import normalize_base_prefix, object_key_for
+from common.assetLocations import layout_fields, normalize_base_prefix, object_key_for_path
 from common.fileAttribution import AMBIGUOUS, attribute_object, binding_of, stored_location
 from common.bucketRegistrations import REGISTRATION_DUPLICATE_OF_FIELD
 from common.indexerEvents import carry_bucket_id_stamp, stamped_bucket_id
@@ -224,6 +226,7 @@ def get_bucket_details(bucket_id: str) -> Optional[Dict[str, Any]]:
             'bucketId': bucket_id,
             'bucketName': bucket_name,
             'baseAssetsPrefix': base_assets_prefix,
+            **layout_fields(bucket),
             **bucket_region_fields(bucket)
         }
         # The registration this row duplicates, so the attribution check treats both as one.
@@ -526,9 +529,11 @@ def convert_file_to_ngsi_ld(
                     "value": bucket_details['bucketName']
                 }
             
-            # Calculate full S3 key
-            s3_key = object_key_for(stored_location({**asset_data, 'assetId': asset_id}, bucket_details),
-                                    file_path) or ''
+            # Calculate full S3 key. The path is the one relative_path_in gives the key, so the key is that
+            # function's inverse, which drops exactly one leading slash: in the folder A1/, /x names A1/x and
+            # //x names A1//x, another file (#2128).
+            s3_key = object_key_for_path(stored_location({**asset_data, 'assetId': asset_id}, bucket_details),
+                                         file_path) or ''
             
             ngsi_ld_entity["s3Key"] = {
                 "type": "Property",
@@ -774,6 +779,16 @@ def handle_s3_notification(event_record: Dict[str, Any]) -> bool:
         asset_details = attribution.asset_row
         relative_path = attribution.relative_path
 
+        change_source = (s3_response.get('Metadata') or {}).get(VAMS_CHANGE_SOURCE_METADATA_KEY)
+        if event_name.startswith('ObjectCreated') and change_source in VAMS_CHANGE_SOURCE_RELOCATION_VALUES:
+            # A relocation (the upgrade step that moves a single-file asset's file into its own folder) copies
+            # every version the file held to a new key at the same asset path. The entity is keyed by that
+            # path; the step's search re-index of the path, through the file metadata stream, sends it once
+            # with the new key and the newest version, so no entity is sent per copied version here.
+            logger.info(f"Not sending {database_id}/{asset_id}{relative_path} to Garnet: the object was "
+                        f"written by '{change_source}', which relocates a stored version")
+            return True
+
         # Get bucket details
         bucket_details = get_bucket_details(asset_details.get('bucketId'))
         if not bucket_details:
@@ -887,8 +902,9 @@ def handle_file_metadata_stream(event_record: Dict[str, Any]) -> bool:
         # Get file metadata and attributes
         file_metadata, file_attributes = get_file_metadata(database_id, asset_id, file_path)
         
-        # Get S3 file information
-        s3_key = object_key_for(stored_location({**asset_details, 'assetId': asset_id}, bucket_details), file_path)
+        # Get S3 file information, from the key of the record's path (relative_path_in's inverse, as above)
+        s3_key = object_key_for_path(stored_location({**asset_details, 'assetId': asset_id}, bucket_details),
+                                     file_path)
         if not s3_key:
             logger.warning(f"File path {file_path} names no single file of asset {database_id}/{asset_id}")
             return True  # Skip, not an error

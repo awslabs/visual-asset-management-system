@@ -163,6 +163,10 @@ echo "$VAMS_TOKEN" | vamscli auth login --user-id john.doe@example.com --token-o
 VamsCLI automatically detects the authentication type based on the Amplify configuration. If `cognitoUserPoolId` is configured, Amazon Cognito authentication is available. If it is not configured, only token override authentication is available.
 :::
 
+:::note[User profile at sign-in]
+`auth login` and `auth set-override` read the user's login profile, which is where VAMS keeps the email address [subscriptions](comments-and-subscriptions.md) send to. When the profile has no email address, the command records it the way the web application does at sign-in: the API takes the email address from the sign-in token (the Amazon Cognito user's `email` attribute, or the identity provider's `email` claim), so a user created through the API can subscribe after their first `vamscli auth login`. The CLI never supplies an email address of its own. When the token carries none, the command warns that no email address is recorded (the warning is not printed with `--json-output`), and the user's subscriptions stay refused unless the user ID is itself an email address. A profile that already has an email address is left as it is. A VAMS API key used as the token reads the profile only.
+:::
+
 :::warning[Federated and external authentication]
 Username/password sign-in works only for users that exist natively in the Amazon Cognito user pool. Use token override in all of these cases:
 

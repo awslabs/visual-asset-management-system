@@ -41,7 +41,7 @@ const ADDON_FEATURES_PY = path.resolve(
     "../../../backend/backend/common/addonFeatures.py"
 );
 
-// Five full-app synths: the three shipped templates and two commercial hybrids.
+// Full-app synths: the three shipped templates and commercial hybrids.
 jest.setTimeout(600_000);
 
 /** handler -> the value each listing Lambda carries, and every other Lambda that carries one. */
@@ -68,6 +68,22 @@ const auditSearchOff = (c: any) => {
     c.app.auditLogging.search.enabled = false;
 };
 
+const vectorSearchOff = (c: any) => {
+    c.app.vectorSearch.enabled = false;
+};
+
+// The core switches the commercial template publishes in the list: audit log search and
+// natural-language search (app.vectorSearch.enabled), both on there.
+const COMMERCIAL_CORE = [CORE_FEATURES.AUDITLOGSEARCH, CORE_FEATURES.VECTORSEARCH];
+
+// What each shipped template publishes with no add-on: GovCloud has audit log search but ships
+// vector search off, and EU Sovereign ships both off.
+const SHIPPED: Record<TemplateName, string> = {
+    commercial: COMMERCIAL_CORE.join(","),
+    govcloud: CORE_FEATURES.AUDITLOGSEARCH,
+    eusovereign: "",
+};
+
 const expectEveryListingLambda = (s: SynthResult, value: string) => {
     const { listing, others } = listingEnvironment(s);
     expect(listing).toEqual(Object.fromEntries(LISTING_HANDLERS.map((h) => [h, value])));
@@ -76,28 +92,33 @@ const expectEveryListingLambda = (s: SynthResult, value: string) => {
 
 describe("the add-on switches reach the listing Lambdas", () => {
     // Audit log search (a core feature gated by the same list) is on in the commercial and GovCloud
-    // templates and off in the EU Sovereign one, where Logs Insights is not available.
+    // templates and off in the EU Sovereign one, where Logs Insights is not available. Natural-language
+    // search, the other one, is on in the commercial template only.
     test.each(ALL_TEMPLATES)(
         "%s as shipped: each of the three carries the variable, with no add-on",
         (name: TemplateName) => {
-            expectEveryListingLambda(
-                synthTemplate(name),
-                name === "eusovereign" ? "" : CORE_FEATURES.AUDITLOGSEARCH
-            );
+            expectEveryListingLambda(synthTemplate(name), SHIPPED[name]);
         }
     );
 
-    test("audit log search switched off: the variable is empty, and on again it names the switch", () => {
+    test("audit log search switched off: the variable leaves out its switch only", () => {
         expectEveryListingLambda(
             synthTemplate("commercial", { mutate: auditSearchOff, mutateKey: "auditSearchOff" }),
-            ""
+            CORE_FEATURES.VECTORSEARCH
+        );
+    });
+
+    test("natural-language search switched off: the variable leaves out VECTORSEARCH only", () => {
+        expectEveryListingLambda(
+            synthTemplate("commercial", { mutate: vectorSearchOff, mutateKey: "vectorSearchOff" }),
+            CORE_FEATURES.AUDITLOGSEARCH
         );
     });
 
     test("with EDH Workstations on: its switch", () => {
         expectEveryListingLambda(
             synthTemplate("commercial", { mutate: enableEdh, mutateKey: "edhWorkstationsEnabled" }),
-            [ADDON_APP_FEATURES.EDH_WORKSTATIONS, CORE_FEATURES.AUDITLOGSEARCH].join(",")
+            [ADDON_APP_FEATURES.EDH_WORKSTATIONS, ...COMMERCIAL_CORE].join(",")
         );
     });
 
@@ -112,7 +133,8 @@ describe("the add-on switches reach the listing Lambdas", () => {
                 ADDON_APP_FEATURES.EDH_WORKSTATIONS,
                 ADDON_APP_FEATURES.EDH_CONTAINERS,
                 ADDON_APP_FEATURES.EDH_AMI_RECIPES,
-                CORE_FEATURES.AUDITLOGSEARCH,
+                ADDON_APP_FEATURES.MIRIS_ADDON,
+                ...COMMERCIAL_CORE,
             ].join(",")
         );
     });
@@ -194,6 +216,12 @@ describe("the backend reads the same variable and switch names", () => {
     test("the audit log search switch name mirrors VAMS_APP_FEATURES.AUDITLOGSEARCH", () => {
         expect(backendSource()).toMatch(
             new RegExp(`^CORE_FEATURE_AUDIT_LOG_SEARCH = "${CORE_FEATURES.AUDITLOGSEARCH}"$`, "m")
+        );
+    });
+
+    test("the natural-language search switch name mirrors VAMS_APP_FEATURES.VECTORSEARCH", () => {
+        expect(backendSource()).toMatch(
+            new RegExp(`^CORE_FEATURE_VECTOR_SEARCH = "${CORE_FEATURES.VECTORSEARCH}"$`, "m")
         );
     });
 

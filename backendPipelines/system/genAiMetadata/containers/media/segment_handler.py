@@ -7,10 +7,10 @@ a presigned URL of the input (the object is downloaded once to /tmp when the URL
 within the MEDIA download bound), the configured
 Converse model describes the window, the window's text is embedded through the vendored adapter, the videoTime
 document is written beside the whole-file document, one vector.embedding.ready event is published, and the
-description is kept as a results-prefix record. A caught Bedrock failure (a guardrail intervention included),
-and a PutEvents failure, are recorded through execution.status.json and the window's .failed.json and the child
-returns normally; a window without a readable frame is skipped with a .failed.json record and no execution
-failure.
+description is kept as a results-prefix record. A caught Bedrock failure and a PutEvents failure are recorded
+through execution.status.json and the window's .failed.json and the child returns normally. A window the
+guardrail's content filter blocks, and a window without a readable frame, are skipped: the window's .failed.json
+carries status SKIPPED, no execution.status.json is written, and the execution is not failed.
 
 When a Bedrock guardrail is configured (``BEDROCK_GUARDRAIL_IDENTIFIER`` and ``BEDROCK_GUARDRAIL_VERSION``, both
 or neither), every Converse call carries it and the parts of the prompt that come from the file and its metadata
@@ -19,7 +19,8 @@ intervention above; a reply the sensitive-information filter only masked is a su
 the filter's type tokens, and the window's record notes ``guardrailMasked`` with the masked entity types. The
 window's composed text is then screened with ``ApplyGuardrail`` before the embeddings model receives it — the
 asset name and the file path it carries come from the file and its metadata — and the masked output is what is
-embedded and stored as ``sourceText``; a text the guardrail blocks fails the window under the same code."""
+embedded and stored as ``sourceText``; a text the guardrail blocks skips the window the same way
+(``BedrockGuardrailIntervened``, reason ``skipped: content filter``)."""
 
 import datetime
 import hashlib
@@ -89,7 +90,7 @@ SEGMENT_FFMPEG_TIMEOUT_SECONDS = 30
 # ffmpeg message or an exception's text reaches a log line or the window's results record.
 SEGMENT_JSON_KEYS = ("description", "keywords", "objects", "actions", "textSeen")
 ERROR_BEDROCK_SEGMENT = "BedrockSegmentError"
-# A guardrail intervention is a caught failure recorded under its own code, like the whole-file analysis.
+# A guardrail intervention is recorded under its own code and skips the window, like the whole-file analysis.
 ERROR_BEDROCK_GUARDRAIL_INTERVENED = "BedrockGuardrailIntervened"
 # A PutEvents failure is recorded like a Bedrock failure, never raised: a raise would fail the whole Map.
 ERROR_SEGMENT_PUBLISH = "SegmentPublishError"
@@ -99,6 +100,8 @@ ERROR_NO_FRAMES = "SegmentFramesUnavailable"
 STATUS_SUCCEEDED = "SUCCEEDED"
 STATUS_FAILED = "FAILED"
 STATUS_SKIPPED = "SKIPPED"
+# The reason a window or file the guardrail's content filter blocked is reported skipped with.
+SKIPPED_CONTENT_FILTER_REASON = "skipped: content filter"
 # The reserved results file the process-output step reads, and its cause cap (the analysisCommon literals).
 EXECUTION_STATUS_RESULTS_FILENAME = "execution.status.json"
 STATUS_CAUSE_MAX_CHARS = 1024
@@ -575,7 +578,7 @@ def publish(detail: dict, source: str) -> bool:
 
 
 def write_failure(results_uri: str, segment: dict, status: str, error: str, cause: str, generated_at: str,
-                  write_status: bool) -> None:
+                  write_status: bool, reason: str = "") -> None:
     """The window's .failed.json under the results prefix and, for a caught failure, the reserved
     execution.status.json the process-output step reads."""
     bucket, prefix = parse_s3_uri(results_uri)
@@ -583,6 +586,7 @@ def write_failure(results_uri: str, segment: dict, status: str, error: str, caus
         "schemaVersion": 1, "segmentKey": segment["segmentKey"], "label": segment.get("label"),
         "startMs": segment.get("startMs"), "endMs": segment.get("endMs"), "status": status, "error": error,
         "cause": cause, "generatedAt": generated_at,
+        **({"reason": reason} if reason else {}),
     })
     if write_status:
         write_json(bucket, _join(prefix, EXECUTION_STATUS_RESULTS_FILENAME),
@@ -660,6 +664,14 @@ def lambda_handler(event, context):
     except (SegmentAnalysisFailure, ClientError, embeddings.EmbeddingModelError) as exc:
         error = getattr(exc, "code", None) if isinstance(exc, SegmentAnalysisFailure) else ERROR_BEDROCK_SEGMENT
         cause = scrub_urls(f"segment {segment_key}: {exc}")[:STATUS_CAUSE_MAX_CHARS]
+        if error == ERROR_BEDROCK_GUARDRAIL_INTERVENED:
+            # The guardrail's content filter blocked this window's frames or text. The window is reported as
+            # skipped with that reason and the run goes on: no execution.status.json is written, so the
+            # execution is not recorded FAILED for a file the filter refused.
+            logger.warning(f"Segment {SKIPPED_CONTENT_FILTER_REASON} ({error}): {cause}")
+            write_failure(results_uri, segment, STATUS_SKIPPED, error, cause, generated_at, write_status=False,
+                          reason=SKIPPED_CONTENT_FILTER_REASON)
+            return {"segmentKey": segment_key, "status": STATUS_SKIPPED, "error": error, "documentS3Location": None}
         logger.error(f"Segment analysis failed ({error}): {cause}")
         write_failure(results_uri, segment, STATUS_FAILED, error, cause, generated_at, write_status=True)
         return {"segmentKey": segment_key, "status": STATUS_FAILED, "error": error, "documentS3Location": None}

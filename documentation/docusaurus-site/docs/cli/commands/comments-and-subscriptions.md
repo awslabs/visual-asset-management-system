@@ -5,7 +5,7 @@ title: Comment and Subscription Commands
 
 # Comment and Subscription Commands
 
-Manage review comments on an asset, and the event subscriptions that notify users when an asset changes.
+Manage review comments on an asset, and your own event subscriptions, which notify you when an asset changes.
 
 Two databases may hold assets with the same asset ID, so every comment and asset subscription command names the asset's database with `-d`, `--database-id`.
 
@@ -153,13 +153,28 @@ The flag is the whole confirmation: there is no interactive prompt to skip. With
 
 ## Subscription Commands
 
-A subscription notifies a set of subscribers when an event occurs on an entity. Each subscription is identified by the entity's database and ID together with the event name and entity name, which default to `Asset Version Change` and `Asset`.
+A subscription notifies its subscribers when an event occurs on an entity. Each subscription is identified by the entity's database and ID together with the event name and entity name, which default to `Asset Version Change` and `Asset`.
+
+Every subscription command acts only for you, the signed-in user. `subscription create` and `subscription unsubscribe` take only your own user ID, `subscription list` and `subscription check` show only you, and the API refuses `subscription update` and `subscription delete` for every caller. No role or permission lets a caller subscribe, list, check, or remove another user. Each command needs its route in your role; `create`, `unsubscribe`, and `check` also need read access to the asset, and `list` shows only assets you can read. In the examples, replace `your-username@example.com` with your own user ID.
+
+:::note[What a `403` means]
+A subscription command answers `403` when it names another user's ID, when it is `update` or `delete`, or when your role lacks the command's route or read access to the asset. The CLI reports the API's reason after `Permission Denied: Access forbidden.`:
+
+| Cause                                          | Reported as                                                                                                                            |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Another user's ID on `create` or `unsubscribe` | `Permission Denied: Access forbidden. You can only subscribe or unsubscribe your own user ID.`                                         |
+| Another user's ID on `check`                   | `Permission Denied: Access forbidden. You can only check your own subscription.`                                                       |
+| `update` or `delete`                           | `Permission Denied: Access forbidden. Subscriber lists cannot be edited or deleted. Each user subscribes and unsubscribes themselves.` |
+| No route, or no read access to the asset       | `Permission Denied: Access forbidden. Not Authorized`                                                                                  |
+
+Signing in again does not change these answers.
+:::
 
 ---
 
 ## subscription list
 
-List all subscriptions the caller can read. Each item carries the asset's `databaseId`.
+List your subscriptions: the ones that list you, on assets you can read. Each item carries the asset's `databaseId`, and its `subscribers` holds only your own user ID.
 
 ```bash
 vamscli subscription list [OPTIONS]
@@ -181,33 +196,34 @@ vamscli subscription list --max-items 100 --json-output
 
 ## subscription create
 
-Create a subscription for one entity with one or more subscribers. Repeat `-s`, `--subscriber` to name several.
+Subscribe yourself to one entity. Pass your own user ID with `-s`, `--subscriber`, once.
 
 ```bash
 vamscli subscription create [OPTIONS]
 ```
 
-| Option                | Type | Required | Description                                                  |
-| --------------------- | ---- | -------- | ------------------------------------------------------------ |
-| `-d`, `--database-id` | TEXT | Yes      | Database of the entity's asset                               |
-| `-i`, `--entity-id`   | TEXT | Yes      | ID of the entity to subscribe to                             |
-| `-s`, `--subscriber`  | TEXT | Yes      | User to subscribe; repeat the option for several subscribers |
-| `--event-name`        | TEXT | No       | Event to subscribe to (default: `Asset Version Change`)      |
-| `--entity-name`       | TEXT | No       | Entity type the ID refers to (default: `Asset`)              |
-| `--json-output`       | FLAG | No       | Output raw JSON response                                     |
+| Option                | Type | Required | Description                                             |
+| --------------------- | ---- | -------- | ------------------------------------------------------- |
+| `-d`, `--database-id` | TEXT | Yes      | Database of the entity's asset                          |
+| `-i`, `--entity-id`   | TEXT | Yes      | ID of the entity to subscribe to                        |
+| `-s`, `--subscriber`  | TEXT | Yes      | Your own user ID; the API accepts exactly one           |
+| `--event-name`        | TEXT | No       | Event to subscribe to (default: `Asset Version Change`) |
+| `--entity-name`       | TEXT | No       | Entity type the ID refers to (default: `Asset`)         |
+| `--json-output`       | FLAG | No       | Output raw JSON response                                |
 
 ```bash
-vamscli subscription create -d my-database -i my-asset -s reviewer@example.com
-vamscli subscription create -d my-database -i my-asset -s reviewer@example.com -s lead@example.com
+vamscli subscription create -d my-database -i my-asset -s your-username@example.com
 ```
 
-Each subscriber must have a usable email address on their user profile; a subscriber without one is rejected.
+Another user's ID is refused with `403`, and more than one `-s` with `400` (`Exactly one subscriber is accepted: your own user ID.`). If you are already subscribed, the call is rejected rather than ignored.
+
+Notifications go to the email address on your user profile, or to your user ID when it is an email address; without either, the call is rejected. Signing in to the web application, or with `vamscli auth login`, records the email address your sign-in carries on the profile (see [User profile at sign-in](setup-and-auth.md#auth-login)). Amazon SNS sends a confirmation request to each new address, and notifications start once the address is confirmed. When your sign-in carries no email claim, as with an API key, set the profile email with `POST /auth/loginProfile/{userId}` (see [Authentication API](../../api/authentication.md)).
 
 ---
 
 ## subscription update
 
-Set the subscriber list for a subscription.
+Refused for every caller. The API answers `403` (`Subscriber lists cannot be edited or deleted. Each user subscribes and unsubscribes themselves.`) and no subscription changes. To subscribe yourself, use [`subscription create`](#subscription-create); to unsubscribe yourself, use [`subscription unsubscribe`](#subscription-unsubscribe).
 
 ```bash
 vamscli subscription update [OPTIONS]
@@ -217,24 +233,16 @@ vamscli subscription update [OPTIONS]
 | --------------------- | ---- | -------- | ---------------------------------------------------------------- |
 | `-d`, `--database-id` | TEXT | Yes      | Database of the entity's asset                                   |
 | `-i`, `--entity-id`   | TEXT | Yes      | ID of the subscribed entity                                      |
-| `-s`, `--subscriber`  | TEXT | Yes      | Subscriber to keep; repeat the option for several subscribers    |
+| `-s`, `--subscriber`  | TEXT | Yes      | User ID; repeat the option for several                           |
 | `--event-name`        | TEXT | No       | Event name of the subscription (default: `Asset Version Change`) |
 | `--entity-name`       | TEXT | No       | Entity type the ID refers to (default: `Asset`)                  |
 | `--json-output`       | FLAG | No       | Output raw JSON response                                         |
-
-```bash
-vamscli subscription update -d my-database -i my-asset -s reviewer@example.com -s lead@example.com
-```
-
-:::warning[The subscriber list is replaced, not extended]
-`--subscriber` supplies the complete list the subscription will have afterwards. A subscriber who is currently subscribed and is not named in the call is unsubscribed: the confirmed notification subscription for their current profile email is removed. An address subscribed before a profile email change keeps receiving notifications until its recipient uses the unsubscribe link in the email or the subscription is deleted. To add someone while keeping the existing subscribers, name all of them, including the ones already present. Use `vamscli subscription list` first to read the current list.
-:::
 
 ---
 
 ## subscription delete
 
-Delete a subscription entirely.
+Refused for every caller. The API answers `403` with the same message as [`subscription update`](#subscription-update), and no subscriber or notification topic is removed. To unsubscribe yourself, use [`subscription unsubscribe`](#subscription-unsubscribe).
 
 ```bash
 vamscli subscription delete [OPTIONS]
@@ -244,29 +252,17 @@ vamscli subscription delete [OPTIONS]
 | --------------------- | ---- | -------- | ---------------------------------------------------------------- |
 | `-d`, `--database-id` | TEXT | Yes      | Database of the entity's asset                                   |
 | `-i`, `--entity-id`   | TEXT | Yes      | ID of the subscribed entity                                      |
-| `-s`, `--subscriber`  | TEXT | Yes      | Required by the API, and ignored: every subscriber is removed    |
+| `-s`, `--subscriber`  | TEXT | Yes      | User ID; repeat the option for several                           |
 | `--event-name`        | TEXT | No       | Event name of the subscription (default: `Asset Version Change`) |
 | `--entity-name`       | TEXT | No       | Entity type the ID refers to (default: `Asset`)                  |
 | `--confirm`           | FLAG | Yes      | Confirm the deletion                                             |
 | `--json-output`       | FLAG | No       | Output raw JSON response                                         |
 
-```bash
-vamscli subscription delete -d my-database -i my-asset -s reviewer@example.com --confirm
-```
-
-:::danger[Deletes the whole subscription and unsubscribes everyone]
-This removes the subscription record and, for an asset, the asset's notification topic, so every subscriber is unsubscribed regardless of which subscribers the call names. `-s`, `--subscriber` is required by the API but plays no part in what is deleted, so a call naming one subscriber removes them all. Only the named database's subscription is deleted; an asset with the same ID in another database keeps its own.
-
-The endpoint still validates what it ignores: an empty or malformed subscriber list is rejected with `400`.
-
-To remove a single subscriber and leave the rest subscribed, use [`subscription unsubscribe`](#subscription-unsubscribe), which is a different operation.
-:::
-
 ---
 
 ## subscription unsubscribe
 
-Remove one subscriber from a subscription, leaving the subscription and its other subscribers in place.
+Unsubscribe yourself from one entity. Only your own entry is removed; the subscription and its other entries stay in place.
 
 ```bash
 vamscli subscription unsubscribe [OPTIONS]
@@ -276,23 +272,27 @@ vamscli subscription unsubscribe [OPTIONS]
 | --------------------- | ---- | -------- | ---------------------------------------------------------------- |
 | `-d`, `--database-id` | TEXT | Yes      | Database of the entity's asset                                   |
 | `-i`, `--entity-id`   | TEXT | Yes      | ID of the subscribed entity                                      |
-| `-s`, `--subscriber`  | TEXT | Yes      | The single subscriber to remove                                  |
+| `-s`, `--subscriber`  | TEXT | Yes      | Your own user ID                                                 |
 | `--event-name`        | TEXT | No       | Event name of the subscription (default: `Asset Version Change`) |
 | `--entity-name`       | TEXT | No       | Entity type the ID refers to (default: `Asset`)                  |
 | `--confirm`           | FLAG | Yes      | Confirm the unsubscribe                                          |
 | `--json-output`       | FLAG | No       | Output raw JSON response                                         |
 
 ```bash
-vamscli subscription unsubscribe -d my-database -i my-asset -s reviewer@example.com --confirm
+vamscli subscription unsubscribe -d my-database -i my-asset -s your-username@example.com --confirm
 ```
 
-Unlike `subscription create`, `update`, and `delete`, this command takes a single `-s`, `--subscriber`; the option cannot be repeated.
+This command takes a single `-s`, `--subscriber`; the option cannot be repeated. Another user's ID is refused with `403`.
+
+Unsubscribing removes the notification subscriptions for your current profile email and for your user ID, unless another entry on the subscription still resolves to the same address. An address you subscribed under an earlier profile email keeps receiving notifications until you use the unsubscribe link in an email sent to it.
+
+The unsubscribe link in a notification email stops mail to that address but leaves your entry listed, so `subscription list` and `subscription check` still show you as subscribed until you run `subscription unsubscribe`.
 
 ---
 
 ## subscription check
 
-Report whether a user is subscribed to an asset.
+Report whether you are subscribed to an asset.
 
 ```bash
 vamscli subscription check [OPTIONS]
@@ -302,16 +302,18 @@ vamscli subscription check [OPTIONS]
 | --------------------- | ---- | -------- | ------------------------ |
 | `-d`, `--database-id` | TEXT | Yes      | Database of the asset    |
 | `-a`, `--asset-id`    | TEXT | Yes      | Asset to check           |
-| `-u`, `--user-id`     | TEXT | Yes      | User to check            |
+| `-u`, `--user-id`     | TEXT | Yes      | Your own user ID         |
 | `--json-output`       | FLAG | No       | Output raw JSON response |
 
 ```bash
-vamscli subscription check -d my-database -a my-asset -u reviewer@example.com
-vamscli subscription check -d my-database -a my-asset -u reviewer@example.com --json-output
+vamscli subscription check -d my-database -a my-asset -u your-username@example.com
+vamscli subscription check -d my-database -a my-asset -u your-username@example.com --json-output
 ```
 
+Another user's ID is refused with `403`.
+
 :::note[Both answers are a success]
-The API answers `200` whether or not the subscription exists, and reports the result in the response message: `success` when the user is subscribed, and `Subscription doesn't exists.` when they are not. A script must read the message, because the status code and the exit code are the same either way.
+The API answers `200` whether or not the subscription exists, and reports the result in the response message: `success` when you are subscribed, and `Subscription doesn't exists.` when you are not. A script must read the message, because the status code and the exit code are the same either way.
 :::
 
 ---
@@ -325,18 +327,23 @@ vamscli comment add -d engineering -a turbine-housing -v 4 -b "Wall thickness ve
 vamscli comment list -d engineering -a turbine-housing -v 4 --json-output
 ```
 
-### Add a subscriber without dropping the existing ones
+### Follow an asset's new versions
 
 ```bash
-# Read the current list first: update replaces it.
-vamscli subscription list --json-output
-vamscli subscription update -d engineering -i turbine-housing -s reviewer@example.com -s lead@example.com -s newjoiner@example.com
+vamscli subscription create -d engineering -i turbine-housing -s your-username@example.com
+vamscli subscription check -d engineering -a turbine-housing -u your-username@example.com --json-output
 ```
 
-### Remove one subscriber
+### List the assets you follow
 
 ```bash
-vamscli subscription unsubscribe -d engineering -i turbine-housing -s reviewer@example.com --confirm
+vamscli subscription list --json-output
+```
+
+### Stop following an asset
+
+```bash
+vamscli subscription unsubscribe -d engineering -i turbine-housing -s your-username@example.com --confirm
 ```
 
 ---

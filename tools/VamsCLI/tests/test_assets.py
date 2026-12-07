@@ -200,6 +200,42 @@ class TestAssetCreateCommand:
             assert '✗ Asset Already Exists' in result.output
             assert 'vamscli assets get' in result.output
     
+    def test_create_help_says_bucket_key_names_a_folder(self, cli_runner):
+        """--bucket-key takes an existing folder; a file key is refused by the API."""
+        result = cli_runner.invoke(cli, ['assets', 'create', '--help'])
+        assert result.exit_code == 0
+        help_text = ' '.join(result.output.split())
+        assert "--bucket-key TEXT [OPTIONAL] Existing S3 folder key (ending in '/') to create the asset on;" in help_text
+        assert 'a key that names a file is refused' in help_text
+
+    def test_create_with_bucket_key_sends_it_as_bucket_existing_key(self, cli_runner, assets_command_mocks):
+        with assets_command_mocks as mocks:
+            mocks['api_client'].create_asset.return_value = {'assetId': 'scan-asset', 'message': 'Asset created'}
+
+            result = cli_runner.invoke(cli, [
+                'assets', 'create', '-d', 'test-database', '--name', 'Scan', '--description', 'Site scan',
+                '--distributable', '--bucket-key', 'projects/site-7/'
+            ])
+
+            assert result.exit_code == 0, result.output
+            call_args = mocks['api_client'].create_asset.call_args[0][0]
+            assert call_args['bucketExistingKey'] == 'projects/site-7/'
+
+    def test_create_with_a_file_bucket_key_prints_the_refusal(self, cli_runner, assets_command_mocks):
+        message = ("The specified bucketExistingKey names a file. It must name a folder (a key ending in /) "
+                   "that holds the asset's files.")
+        with assets_command_mocks as mocks:
+            mocks['api_client'].create_asset.side_effect = InvalidAssetDataError(f"Invalid asset data: {message}")
+
+            result = cli_runner.invoke(cli, [
+                'assets', 'create', '-d', 'test-database', '--name', 'Scan', '--description', 'Site scan',
+                '--distributable', '--bucket-key', 'projects/site-7/scan.e57'
+            ])
+
+            assert result.exit_code == 1
+            assert '✗ Invalid Asset Data' in result.output
+            assert message in ' '.join(result.output.split())
+
     def test_create_database_not_found(self, cli_runner, assets_command_mocks):
         """Test asset creation with database not found."""
         with assets_command_mocks as mocks:
@@ -1505,6 +1541,8 @@ class TestAssetDownloadCommand:
                 ]
             }
             
+            # The server names the file's preview (issue #1310)
+            mocks['api_client'].get_file_info.return_value = {'previewFile': '/model.gltf.previewFile.png'}
             # Mock download URLs (main file + preview)
             mocks['api_client'].download_asset_file.side_effect = [
                 {'downloadUrl': 'https://s3.amazonaws.com/bucket/model.gltf', 'expiresIn': 86400},
@@ -1739,6 +1777,26 @@ class TestAssetDownloadCommand:
             assert '✓ Shareable links generated successfully!' in result.output
             assert 'Files (2):' in result.output
     
+    def test_download_shareable_link_passes_version_id(self, cli_runner, assets_command_mocks):
+        """--version-id must reach the API for a single file with --shareable-links-only."""
+        with assets_command_mocks as mocks:
+            mocks['api_client'].download_asset_file.return_value = {
+                'downloadUrl': 'https://example.com/download/url',
+                'expiresIn': 86400
+            }
+
+            result = cli_runner.invoke(cli, [
+                'assets', 'download',
+                '-d', 'test-database',
+                '-a', 'test-asset',
+                '--file-key', '/model.glb',
+                '--version-id', 'v-first',
+                '--shareable-links-only'
+            ])
+
+            assert result.exit_code == 0
+            assert mocks['api_client'].download_asset_file.call_args.kwargs['version_id'] == 'v-first'
+
     def test_download_asset_preview_only(self, cli_runner, assets_command_mocks):
         """Test download command for asset preview only."""
         with assets_command_mocks as mocks:
@@ -1809,7 +1867,7 @@ class TestAssetDownloadCommand:
             assert 'Expires: in 24 hours' in result.output
             
             # Verify API call
-            mocks['api_client'].download_asset_file.assert_called_once_with('test-database', 'test-asset', '/model.gltf', asset_version_id=None, asset_version_alias=None)
+            mocks['api_client'].download_asset_file.assert_called_once_with('test-database', 'test-asset', '/model.gltf', version_id=None, asset_version_id=None, asset_version_alias=None)
 
     def test_download_shareable_links_whole_asset(self, cli_runner, assets_command_mocks):
         """Test download command with shareable links for whole asset."""
@@ -1974,7 +2032,7 @@ class TestAssetDownloadCommand:
             assert '✓ Shareable links generated successfully!' in result.output
             
             # Verify API call uses JSON data
-            mocks['api_client'].download_asset_file.assert_called_once_with('json-database', 'json-asset', '/json-model.gltf', asset_version_id=None, asset_version_alias=None)
+            mocks['api_client'].download_asset_file.assert_called_once_with('json-database', 'json-asset', '/json-model.gltf', version_id=None, asset_version_id=None, asset_version_alias=None)
     
     def test_download_json_output(self, cli_runner, assets_command_mocks):
         """Test download command with JSON output."""

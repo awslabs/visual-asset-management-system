@@ -27,12 +27,15 @@ from handlers.auth import request_to_claims
 from customLogging.logger import safeLogger
 from common.eventLogSummary import event_log_summary
 from customLogging.auditLogging import audited_handler, log_action
+from models.common import BucketNotConnectedError, bucket_not_connected_error
+from common.bucketRegistrations import require_connected
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, validation_error_message
 from models.common import VAMSAuthorizationDeniedResponse, VAMSAssetNotFoundResponse
 from common.dynamodb import to_update_expr, query_all_items, get_asset_record, asset_authorization_object
 from common.assetProvenance import ASSET_VERSION_STAMPED_FIELDS, stamp_asset_version_provenance
 from common.assetLocations import (
-    NestedLocations, contains, normalize_base_prefix, object_key_for_path, relative_path_in, viewer_data_scope,
+    NestedLocations, contains, normalize_base_prefix, normalize_location, object_key_for_path, relative_path_in,
+    viewer_data_scope,
 )
 from common.fileAttribution import nested_locations_of_asset
 from common.s3MetadataKeys import (
@@ -184,6 +187,7 @@ def get_default_bucket_details(bucketId):
         )
         # Use the first item from the query results
         bucket = bucket_response.get("Items", [{}])[0] if bucket_response.get("Items") else {}
+        require_connected(bucket)
         bucket_id = bucket.get('bucketId')
         bucket_name = bucket.get('bucketName')
         base_assets_prefix = bucket.get('baseAssetsPrefix')
@@ -200,6 +204,8 @@ def get_default_bucket_details(bucketId):
             'baseAssetsPrefix': base_assets_prefix,
             **bucket_region_fields(bucket)
         }
+    except BucketNotConnectedError:
+        raise
     except Exception as e:
         logger.exception(f"Error getting bucket details: {e}")
         raise VAMSGeneralErrorResponse(f"Error getting bucket details.")
@@ -428,15 +434,16 @@ def list_s3_files_with_versions(bucket: str, prefix: str, include_archived: bool
     result = []
 
     try:
-        # The listing prefix is the location key itself; a single-file location also matches keys
-        # that only share its characters, so each listed key is kept only when the location holds it
-        location = prefix
+        # The listing prefix is the location key without a stored leading '/', the keys uploads write and the
+        # file routes act on (#2240); a single-file location also matches keys that only share its
+        # characters, so each listed key is kept only when the location holds it
+        location = normalize_location(prefix)
 
         # Use a single paginated list_object_versions walk rather than a
         # head_object per file. list_object_versions returns VersionId + IsLatest
         # inline, so each key's current state is derived without any per-file
         # calls — turning ~2 calls per file into ~one paginated listing.
-        versions_data = list_all_object_versions(bucket, prefix, client=s3_client)
+        versions_data = list_all_object_versions(bucket, location, client=s3_client)
         all_versions = versions_data.get('Versions', [])
         delete_markers = versions_data.get('DeleteMarkers', [])
 
@@ -1677,8 +1684,10 @@ def revert_asset_metadata_version(databaseId: str, assetId: str, target_assetVer
         
         logger.info(f"Found {len(target_metadata)} metadata/attribute items in version {target_assetVersionId}")
         
-        # 2. Delete ALL current metadata/attributes for this asset using GSI query
+        # 2. Delete the current metadata/attributes the restore replaces: the reverted files' rows
+        # and the asset-level record. A file the revert does not restore keeps its own rows.
         composite_key = f"{databaseId}:{assetId}"
+        row_path_prefix = f"{composite_key}:"
         logger.info(f"Starting deletion of current metadata/attributes for composite key: {composite_key}")
         
         # Delete from assetFileMetadataStorageTable using GSI query
@@ -1699,6 +1708,9 @@ def revert_asset_metadata_version(databaseId: str, assetId: str, target_assetVer
                 
                 for item in page_iterator.get('Items', []):
                     deserialized = {k: deserializer.deserialize(v) for k, v in item.items()}
+                    row_path = deserialized['databaseId:assetId:filePath'][len(row_path_prefix):]
+                    if row_path not in versioned_file_paths:
+                        continue
                     items_to_delete.append({
                         'DeleteRequest': {
                             'Key': {
@@ -1740,6 +1752,9 @@ def revert_asset_metadata_version(databaseId: str, assetId: str, target_assetVer
                 
                 for item in page_iterator.get('Items', []):
                     deserialized = {k: deserializer.deserialize(v) for k, v in item.items()}
+                    row_path = deserialized['databaseId:assetId:filePath'][len(row_path_prefix):]
+                    if row_path not in versioned_file_paths:
+                        continue
                     items_to_delete.append({
                         'DeleteRequest': {
                             'Key': {
@@ -2330,7 +2345,8 @@ def get_asset_version_details(databaseId: str, assetId: str, request_model: GetA
     archived_keys = set()
 
     if snapshot_files:
-        versions_data = list_all_object_versions(bucket, prefix, client=s3_client)
+        # Under the location without a stored leading '/', where the version's files are (#2240)
+        versions_data = list_all_object_versions(bucket, normalize_location(prefix), client=s3_client)
         for version in versions_data.get('Versions', []):
             existing_version_ids.add(version.get('VersionId'))
         for marker in versions_data.get('DeleteMarkers', []):
@@ -2473,6 +2489,8 @@ def handle_create_version(event, context) -> APIGatewayProxyResponseV2:
         return validation_error(body={'message': validation_error_message(v)}, event=event)
     except VAMSAuthorizationDeniedResponse:
         return authorization_error(event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -2579,6 +2597,8 @@ def handle_revert_version(event, context) -> APIGatewayProxyResponseV2:
         return validation_error(body={'message': validation_error_message(v)}, event=event)
     except VAMSAuthorizationDeniedResponse:
         return authorization_error(event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -2659,6 +2679,8 @@ def handle_get_versions(event, context) -> APIGatewayProxyResponseV2:
         return authorization_error(event=event)
     except VAMSAssetNotFoundResponse:
         return general_error(status_code=404, body={'message': 'Asset not found'}, event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -2744,6 +2766,8 @@ def handle_get_version(event, context) -> APIGatewayProxyResponseV2:
         return authorization_error(event=event)
     except VAMSAssetNotFoundResponse:
         return general_error(status_code=404, body={'message': 'Asset not found'}, event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -2871,6 +2895,8 @@ def handle_update_asset_version(event, context) -> APIGatewayProxyResponseV2:
         return validation_error(body={'message': validation_error_message(v)}, event=event)
     except VAMSAuthorizationDeniedResponse:
         return authorization_error(event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -2981,6 +3007,8 @@ def handle_archive_asset_version(event, context) -> APIGatewayProxyResponseV2:
         return validation_error(body={'message': validation_error_message(v)}, event=event)
     except VAMSAuthorizationDeniedResponse:
         return authorization_error(event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -3083,6 +3111,8 @@ def handle_unarchive_asset_version(event, context) -> APIGatewayProxyResponseV2:
         return validation_error(body={'message': validation_error_message(v)}, event=event)
     except VAMSAuthorizationDeniedResponse:
         return authorization_error(event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)

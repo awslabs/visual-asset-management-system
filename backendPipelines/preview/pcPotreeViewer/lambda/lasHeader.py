@@ -13,8 +13,9 @@ The format is read from the file's header bytes, never from its extension: the h
 layout, so a ranged GET of its first bytes is enough and the point data is never read.
 
 A file in a format PotreeConverter reads is also sent through PDAL when an Extra Bytes descriptor's
-name or description fills its 32 bytes with no NUL, which PotreeConverter reads past (#783); the VLR
-block is read with a second ranged GET for that."""
+name or description fills its 32 bytes with no NUL, which PotreeConverter reads past (#783), or when a
+descriptor's data type is one PotreeConverter has no handler for (#1222); the VLR block is read with a
+second ranged GET for that."""
 
 import struct
 from typing import Optional
@@ -51,8 +52,10 @@ def needs_pdal_conversion(point_format: Optional[int]) -> bool:
     return point_format is not None and point_format not in POTREE_CONVERTER_POINT_FORMATS
 
 
-def _ranged_read(s3_client, bucket_name: str, object_key: str, version_id: str, first: int, last: int) -> bytes:
-    """Bytes ``first`` to ``last`` (inclusive) of the object; raises on any S3 failure."""
+def ranged_read(s3_client, bucket_name: str, object_key: str, version_id: str, first: int, last: int) -> bytes:
+    """Bytes ``first`` to ``last`` (inclusive) of the object; raises on any S3 failure.
+
+    plyHeader reads a PLY header with it as well."""
     kwargs = {
         "Bucket": bucket_name,
         "Key": object_key,
@@ -97,6 +100,14 @@ EXTRA_BYTES_USER_ID = b"LASF_Spec"
 EXTRA_BYTES_RECORD_ID = 4
 EXTRA_BYTES_DESCRIPTOR_BYTES = 192
 EXTRA_BYTES_TEXT_FIELDS = ((4, 32), (160, 32))  # (offset, length): name, description
+# The descriptor's data type is the byte at offset 2. PotreeConverter's lasTypeInfo maps 1-10 (one element),
+# 11-20 (two) and 21-30 (three) to a base type and exits on any other value, and type 0 (undocumented extra
+# bytes) maps to its UNDEFINED type, for which the chunker's attribute handler (createAttributeHandlers,
+# chunker_countsort_laszip.cpp) selects no reader and calls an empty std::function: std::bad_function_call
+# (#1222, seen with PDAL's extrabytes.las). Types 31 to 255 are reserved. A file with either is converted
+# by PDAL first, which drops its Extra Bytes.
+EXTRA_BYTES_TYPE_OFFSET = 2
+EXTRA_BYTES_READABLE_TYPES = frozenset(range(1, 31))
 # The VLR block read is capped: a header whose VLRs run past this keeps the direct path.
 VLR_BLOCK_MAX_BYTES = 64 * 1024
 
@@ -120,6 +131,23 @@ def has_unterminated_extra_bytes_text(vlr_block: bytes, vlr_count: int) -> Optio
     """True when an Extra Bytes descriptor in ``vlr_block`` (the bytes from the end of the public
     header to the point data) has a name or description without a NUL, False when every one has
     both, None when the block is malformed (a VLR or the declared count runs past the block)."""
+    return _extra_bytes_problem(vlr_block, vlr_count, check_text=True, check_type=False)
+
+
+def has_unreadable_extra_bytes_type(vlr_block: bytes, vlr_count: int) -> Optional[bool]:
+    """True when an Extra Bytes descriptor in ``vlr_block`` has a data type PotreeConverter has no
+    handler for (0, or above 30; #1222), False when every one is readable, None when the block is
+    malformed."""
+    return _extra_bytes_problem(vlr_block, vlr_count, check_text=False, check_type=True)
+
+
+def has_extra_bytes_potree_cannot_read(vlr_block: bytes, vlr_count: int) -> Optional[bool]:
+    """True when an Extra Bytes descriptor has an unterminated name or description (#783) or a data
+    type PotreeConverter has no handler for (#1222), False when none has, None when malformed."""
+    return _extra_bytes_problem(vlr_block, vlr_count, check_text=True, check_type=True)
+
+
+def _extra_bytes_problem(vlr_block: bytes, vlr_count: int, check_text: bool, check_type: bool) -> Optional[bool]:
     position = 0
     for _ in range(vlr_count):
         if position + VLR_HEADER_BYTES > len(vlr_block):
@@ -135,9 +163,12 @@ def has_unterminated_extra_bytes_text(vlr_block: bytes, vlr_count: int) -> Optio
             # PotreeConverter reads whole descriptors only (size // 192), as is done here.
             for index in range(len(data) // EXTRA_BYTES_DESCRIPTOR_BYTES):
                 descriptor = data[index * EXTRA_BYTES_DESCRIPTOR_BYTES:(index + 1) * EXTRA_BYTES_DESCRIPTOR_BYTES]
-                for offset, size in EXTRA_BYTES_TEXT_FIELDS:
-                    if b"\0" not in descriptor[offset:offset + size]:
-                        return True
+                if check_type and descriptor[EXTRA_BYTES_TYPE_OFFSET] not in EXTRA_BYTES_READABLE_TYPES:
+                    return True
+                if check_text:
+                    for offset, size in EXTRA_BYTES_TEXT_FIELDS:
+                        if b"\0" not in descriptor[offset:offset + size]:
+                            return True
         position = data_end
     return False
 
@@ -146,7 +177,8 @@ def read_routing_facts(s3_client, bucket_name: str, object_key: str, version_id:
                        walk_vlrs: bool = True) -> dict:
     """What the header says about routing a LAS/LAZ input, as state-machine input fields:
     ``pointFormat`` (int) when the header could be read, and ``unterminatedExtraBytes`` (True) when an
-    Extra Bytes descriptor lacks a NUL (#783). A fact that could not be established is left out.
+    Extra Bytes descriptor lacks a NUL (#783) or has a data type PotreeConverter cannot read (#1222; the
+    name is kept, since an execution in flight carries it). A fact that could not be established is left out.
 
     The first ranged GET is the 105-byte prefix. The VLR block is read with a second ranged GET only
     when the format is one PotreeConverter reads (a format 8-10 input goes through PDAL anyway) and
@@ -155,7 +187,7 @@ def read_routing_facts(s3_client, bucket_name: str, object_key: str, version_id:
     facts = {}
     location = f"s3://{bucket_name}/{object_key}"
     try:
-        prefix = _ranged_read(s3_client, bucket_name, object_key, version_id, 0, HEADER_PREFIX_BYTES - 1)
+        prefix = ranged_read(s3_client, bucket_name, object_key, version_id, 0, HEADER_PREFIX_BYTES - 1)
     except Exception as e:  # nosec B110 - the header read is advisory; the run keeps the direct path
         logger.warning(f"Could not read the LAS header of {location}: {e}")
         return facts
@@ -171,12 +203,12 @@ def read_routing_facts(s3_client, bucket_name: str, object_key: str, version_id:
         return facts
     first, last = block_range
     try:
-        vlr_block = _ranged_read(s3_client, bucket_name, object_key, version_id, first, last)
+        vlr_block = ranged_read(s3_client, bucket_name, object_key, version_id, first, last)
     except Exception as e:  # nosec B110 - advisory, as above
         logger.warning(f"Could not read the LAS VLRs of {location}: {e}")
         return facts
     vlr_count = struct.unpack_from("<I", prefix, VLR_COUNT_OFFSET)[0]
-    unterminated = has_unterminated_extra_bytes_text(vlr_block, vlr_count)
+    unterminated = has_extra_bytes_potree_cannot_read(vlr_block, vlr_count)
     if unterminated is None:
         logger.warning(f"{location} has a malformed VLR block; keeping the direct path")
     elif unterminated:

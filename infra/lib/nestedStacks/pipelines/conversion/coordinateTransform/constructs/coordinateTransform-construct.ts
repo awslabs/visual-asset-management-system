@@ -32,6 +32,7 @@ import {
     generateUniqueNameHash,
     grantExternalAssetBucketKmsKeys,
     kmsKeyPolicyStatementGenerator,
+    addRoleDefaultPolicySuppressionsByPath,
 } from "../../../../../helper/security";
 import {
     buildConstructPipelineFunction,
@@ -43,6 +44,7 @@ import {
 import { CoordinateTransformCodeBuildConstruct } from "./coordinateTransformCodeBuild-construct";
 import { VamsSchemaRegistration } from "../../../constructs/vamsSchemaRegistration-construct";
 import path = require("path");
+import { stateMachineLogs } from "../../../../../helper/stateMachineLogging";
 
 export interface CoordinateTransformConstructProps extends cdk.StackProps {
     config: Config.Config;
@@ -398,11 +400,7 @@ export class CoordinateTransformConstruct extends Construct {
             // timeout and reaches pipelineEnd — which releases the external task token — rather
             // than being cut short by an execution-level States.Timeout.
             timeout: COORDINATE_TRANSFORM_STATE_MACHINE_TIMEOUT,
-            logs: {
-                destination: stateMachineLogGroup,
-                includeExecutionData: true,
-                level: sfn.LogLevel.ALL,
-            },
+            logs: stateMachineLogs(stateMachineLogGroup),
             tracingEnabled: true,
         });
 
@@ -518,7 +516,7 @@ export class CoordinateTransformConstruct extends Construct {
             true
         );
 
-        NagSuppressions.addResourceSuppressionsByPath(
+        addRoleDefaultPolicySuppressionsByPath(
             Stack.of(this),
             `/${this.toString()}/CoordTransformProcessing-StateMachine/Role/DefaultPolicy/Resource`,
             [

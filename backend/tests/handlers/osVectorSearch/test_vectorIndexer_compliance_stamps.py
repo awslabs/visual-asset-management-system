@@ -41,7 +41,7 @@ def indexer():
     return m
 
 
-def _stamp_record(module, source, database_key="db1"):
+def _stamp_record(module, source, database_key="db1"):  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
     """The relayed asset-table MODIFY a stamp raises (the asset table streams the new image)."""
     keys = {"databaseId": {"S": database_key}, "assetId": {"S": "a1"}}
     image = {**keys, "assetName": {"S": "Pump"}, "isDistributable": {"BOOL": True},

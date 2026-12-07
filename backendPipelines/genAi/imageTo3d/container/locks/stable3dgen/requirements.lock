@@ -46,9 +46,9 @@ einops==0.8.2 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
 fast-simplification==0.2.0 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
     --hash=sha256:ed02ea6f4968ec98f963f2d3665dbafd0297ec12aea9e4d0a87c4b3c14d608a8 \
     --hash=sha256:fd0d9657902a47c04c9a837257de9cc8020b002e894c5ce26e7b424857af4f76
-filelock==4.2.4 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
-    --hash=sha256:301241438c57936ef93f4243a94f2559022268bfcf9b375a9a72eb0f8db8358e \
-    --hash=sha256:c6d8663535e1650ee430507b4ffbac7b464dd64b7647ea0112a9f406499d163d
+filelock==4.3.0 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
+    --hash=sha256:143407310acf479e82d88068e3b9a6486f45fb410c0ed8729fe7359eaabeb6f1 \
+    --hash=sha256:f933f39f7e01249a4a49b9abab30edc6d4b874624c3de5dd0b0d137aa8adb979
 fire==0.7.1 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
     --hash=sha256:3b208f05c736de98fb343310d090dcc4d8c78b2a89ea4f32b837c586270a9cbf \
     --hash=sha256:e43fd8a5033a9001e7e2973bab96070694b9f12f2e0ecf96d4683971b5ab1882

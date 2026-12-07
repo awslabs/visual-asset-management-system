@@ -91,6 +91,9 @@ const CORE_NON_FORM_PATHS: readonly string[] = [
     "app.assetBuckets.externalAssetBuckets.bucketKmsKeyArn",
     "app.assetBuckets.externalAssetBuckets.useS3TransferAcceleration",
     "app.assetBuckets.externalAssetBuckets.tagSyncedObjects",
+    "app.assetBuckets.externalAssetBuckets.assetLayout",
+    "app.assetBuckets.externalAssetBuckets.autoCreateAssets",
+    "app.assetBuckets.externalAssetBuckets.autoCreateDatabases",
     // Component: fields/ExternalBridgesField.tsx
     "app.pipelines.externalPipelineBridges.accountId",
     "app.pipelines.externalPipelineBridges.roleArnPattern",

@@ -16,9 +16,15 @@ from common.validators import validate
 from common.dynamodb import validate_pagination_info, to_update_expr, database_authorization_object
 from common.bucketRegistrations import (
     BUCKET_NOT_AVAILABLE_MESSAGE,
+    RESERVED_DATABASE_ID_MESSAGE,
     bucket_authorization_object,
     choosable_registration,
+    database_id_reserved_on,
+    layout_of,
+    names_database,
     STATE_ACTIVE,
+    STATE_DISCONNECTED,
+    bucket_status,
     registration_source,
     registration_state,
 )
@@ -176,6 +182,7 @@ def get_database(database_id, show_deleted=False, claims_and_roles=None):
                 # Get bucket information if defaultBucketId exists
                 bucket_name = None
                 base_assets_prefix = None
+                bucket_state = None
                 if database.get('defaultBucketId'):
                     buckets_table = dynamodb.Table(s3_asset_buckets_table)
                     bucket_response = buckets_table.query(
@@ -186,6 +193,7 @@ def get_database(database_id, show_deleted=False, claims_and_roles=None):
                     bucket = bucket_response.get("Items", [{}])[0] if bucket_response.get("Items") else {}
                     bucket_name = bucket.get('bucketName')
                     base_assets_prefix = bucket.get('baseAssetsPrefix')
+                    bucket_state = bucket_status(bucket) if bucket else None
                 
                 # Convert to model with bucket information and new config fields
                 return GetDatabaseResponseModel(
@@ -196,6 +204,7 @@ def get_database(database_id, show_deleted=False, claims_and_roles=None):
                     defaultBucketId=database.get('defaultBucketId'),
                     bucketName=bucket_name,
                     baseAssetsPrefix=base_assets_prefix,
+                    bucketStatus=bucket_state,
                     restrictMetadataOutsideSchemas=database.get('restrictMetadataOutsideSchemas', False),
                     restrictFileUploadsToExtensions=database.get('restrictFileUploadsToExtensions', ''),
                     complianceSchemaName=database.get('complianceSchemaName'),
@@ -263,6 +272,7 @@ def get_databases(query_params, show_deleted=False, claims_and_roles=None):
                     # Get bucket information if defaultBucketId exists
                     bucket_name = None
                     base_assets_prefix = None
+                    bucket_state = None
                     if deserialized_document.get('defaultBucketId'):
                         buckets_table = dynamodb.Table(s3_asset_buckets_table)
                         bucket_response = buckets_table.query(
@@ -273,6 +283,7 @@ def get_databases(query_params, show_deleted=False, claims_and_roles=None):
                         bucket = bucket_response.get("Items", [{}])[0] if bucket_response.get("Items") else {}
                         bucket_name = bucket.get('bucketName')
                         base_assets_prefix = bucket.get('baseAssetsPrefix')
+                        bucket_state = bucket_status(bucket) if bucket else None
                     
                     # Convert to model with bucket information and new config fields
                     database_model = GetDatabaseResponseModel(
@@ -283,6 +294,7 @@ def get_databases(query_params, show_deleted=False, claims_and_roles=None):
                         defaultBucketId=deserialized_document.get('defaultBucketId'),
                         bucketName=bucket_name,
                         baseAssetsPrefix=base_assets_prefix,
+                        bucketStatus=bucket_state,
                         restrictMetadataOutsideSchemas=deserialized_document.get('restrictMetadataOutsideSchemas', False),
                         restrictFileUploadsToExtensions=deserialized_document.get('restrictFileUploadsToExtensions', ''),
                         complianceSchemaName=deserialized_document.get('complianceSchemaName'),
@@ -310,6 +322,11 @@ class DatabaseAccessDeniedError(VAMSGeneralErrorResponse):
 class BucketNotAvailableError(VAMSGeneralErrorResponse):
     """The bucket an update moves the database to is unknown, not active or not readable to the caller.
     Answered as database create answers it: 400 {"message": BUCKET_NOT_AVAILABLE_MESSAGE}."""
+
+
+class ReservedDatabaseIdError(VAMSGeneralErrorResponse):
+    """The database id is a reserved folder name and the bucket it moves to stores assets under
+    {databaseId}/{assetId}. Answered 400 {"message": RESERVED_DATABASE_ID_MESSAGE}, as database create does."""
 
 
 def update_database(database_id, update_data, claims_and_roles=None, event=None):
@@ -363,6 +380,10 @@ def update_database(database_id, update_data, claims_and_roles=None, event=None)
                 if registration is None or not casbin_enforcer.enforce(
                         bucket_authorization_object(registration), "GET"):
                     raise BucketNotAvailableError(BUCKET_NOT_AVAILABLE_MESSAGE)
+                # A reserved folder name cannot be a database's folder on a {databaseId}/{assetId}
+                # registration, so such a database cannot move onto one.
+                if database_id_reserved_on(registration, database_id):
+                    raise ReservedDatabaseIdError(RESERVED_DATABASE_ID_MESSAGE)
         
         updates = {
             field: update_data[field]
@@ -603,6 +624,8 @@ def update_database_handler(event, path_parameters, body, claims_and_roles):
         return authorization_error(event=event)
     except BucketNotAvailableError:
         return validation_error(body={'message': BUCKET_NOT_AVAILABLE_MESSAGE}, event=event)
+    except ReservedDatabaseIdError:
+        return validation_error(body={'message': RESERVED_DATABASE_ID_MESSAGE}, event=event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -665,7 +688,8 @@ def get_buckets(query_params, claims_and_roles=None):
         request_model = GetBucketsRequestModel(
             maxItems=int(query_params.get('maxItems', 10000)),
             pageSize=int(query_params.get('pageSize', BUCKETS_DEFAULT_PAGE_SIZE)),
-            startingToken=query_params.get('startingToken')
+            startingToken=query_params.get('startingToken'),
+            showDisconnected=str(query_params.get('showDisconnected', 'false')).strip().lower() == 'true'
         )
         
         # Build scan parameters
@@ -693,7 +717,9 @@ def get_buckets(query_params, claims_and_roles=None):
             # configuration (no bucket sync and no grants serve it; its row stays for the assets that
             # name its bucketId), and a runtime one that is pending or disabled is not connected. A page
             # can therefore hold fewer rows than its size; NextToken still continues the scan.
-            if registration_state(deserialized_document) != STATE_ACTIVE:
+            # With showDisconnected the registrations that left the configuration are listed too.
+            state = registration_state(deserialized_document)
+            if state != STATE_ACTIVE and not (request_model.showDisconnected and state == STATE_DISCONNECTED):
                 continue
 
             # Tier 2: the row is listed only when the caller may read the registration.
@@ -711,7 +737,13 @@ def get_buckets(query_params, claims_and_roles=None):
                 bucketAccountId=deserialized_document.get('bucketAccountId') or None,
                 isAccelerated=deserialized_document.get('isAccelerated') is True,
                 source=registration_source(deserialized_document),
-                status=registration_state(deserialized_document)
+                status=registration_state(deserialized_document),
+                assetLayout=layout_of(deserialized_document),
+                autoCreateAssets=deserialized_document.get('autoCreateAssets') is not False,
+                # Bucket sync creates databases only on a `{databaseId}/{assetId}` registration; on a row whose
+                # stored layout is `{assetId}` the stored flag has no effect and is reported false (#1979).
+                autoCreateDatabases=(names_database(deserialized_document)
+                                     and deserialized_document.get('autoCreateDatabases') is True)
             )
             items.append(bucket_model)
 

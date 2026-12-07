@@ -34,7 +34,7 @@ describe("API key expiration date picker calendar buttons", () => {
         render(
             <UpdateApiKey
                 {...modalProps}
-                apiKey={{ apiKeyId: "k1", apiKeyName: "key", description: "", isActive: "true" }}
+                apiKey={{ apiKeyId: "k1", apiKeyName: "key", description: "", isActive: "true" }} // pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
             />
         );
         expect(
@@ -47,8 +47,8 @@ describe("API key expiration date picker calendar buttons", () => {
             <UpdateApiKey
                 {...modalProps}
                 apiKey={{
-                    apiKeyId: "k1",
-                    apiKeyName: "key",
+                    apiKeyId: "k1", // pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
+                    apiKeyName: "key", // pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
                     description: "",
                     isActive: "true",
                     expiresAt: "2030-01-02T23:59:59Z",

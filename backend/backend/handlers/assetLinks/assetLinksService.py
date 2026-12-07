@@ -386,6 +386,9 @@ def get_asset_links_for_asset(asset_id: str, database_id: str, child_tree_view: 
                             assetLinkId=link['assetLinkId'],
                             assetLinkAliasId=alias_id if alias_id else None
                         ))
+                    elif child_tree_view:
+                        # build_child_tree walks the root's child links again and counts them there
+                        pass
                     elif to_key in unresolved:
                         unresolved_counts.children += 1
                     else:

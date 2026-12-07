@@ -29,6 +29,7 @@ import pytest
 import backend.backend.handlers.authz as authz_module  # noqa: E402
 from backend.backend.common.apiRoutes import (  # noqa: E402
     ALL_API_ROUTES,
+    API_ADDON_MIRIS_VIEWER_KEY,
     API_ASSET_EXPORT,
     API_AUTH_LOGIN_PROFILE,
     API_AUTH_ROUTES,
@@ -39,6 +40,7 @@ from backend.backend.common.apiRoutes import (  # noqa: E402
     API_SEARCH,
     API_SEARCH_NLP,
     API_SEARCH_SIMPLE,
+    API_UNSUBSCRIBE,
     API_ZIP_DOWNLOADS_ASSET,
     API_ZIP_DOWNLOADS_ASSET_REQUEST,
     API_ZIP_DOWNLOADS_ASSET_REQUEST_URL,
@@ -212,10 +214,17 @@ _TEMPLATE_ALLOWED = {(POST, route) for route in (
 # it signs), and cancelling or deleting the caller's own job. The seeded role does not.
 _TEMPLATE_ZIP_DOWNLOADS = {(POST, API_ZIP_DOWNLOADS_ASSET), (DELETE, API_ZIP_DOWNLOADS_ASSET_REQUEST),
                            (POST, API_ZIP_DOWNLOADS_ASSET_REQUEST_URL)}
+# The Miris viewer key route reads through a POST body (a viewer key grants streaming only), and the
+# read-only templates grant it (tests/handlers/addon/miris/addonRouteGrants.py).
+_TEMPLATE_MIRIS_VIEWER_KEY = {(POST, API_ADDON_MIRIS_VIEWER_KEY)}
+
+# Every read-only set unsubscribes the caller itself from an asset's notifications; the route removes
+# only the caller's own entry and needs GET on the asset.
+_UNSUBSCRIBE = {(DELETE, API_UNSUBSCRIBE)}
 EXPECTED_WRITE_METHOD_ROUTES = {
-    "template database-readonly.json": _TEMPLATE_ALLOWED | _TEMPLATE_ZIP_DOWNLOADS,
-    "template global-readonly.json": _TEMPLATE_ALLOWED | _TEMPLATE_ZIP_DOWNLOADS,
-    "seeded basicReadOnly": _TEMPLATE_ALLOWED | {
+    "template database-readonly.json": _TEMPLATE_ALLOWED | _TEMPLATE_ZIP_DOWNLOADS | _UNSUBSCRIBE | _TEMPLATE_MIRIS_VIEWER_KEY,
+    "template global-readonly.json": _TEMPLATE_ALLOWED | _TEMPLATE_ZIP_DOWNLOADS | _UNSUBSCRIBE | _TEMPLATE_MIRIS_VIEWER_KEY,
+    "seeded basicReadOnly": _TEMPLATE_ALLOWED | _UNSUBSCRIBE | {
         (method, route) for route in ALL_API_ROUTES if route.path.startswith("/auth/user/api-keys")
         for method in WRITE_METHODS if method in route.methods},
 }

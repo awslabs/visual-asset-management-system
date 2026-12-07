@@ -113,6 +113,25 @@ describe("ExecutionDetailPage for a SKIPPED record", () => {
         expect(screen.queryByText("Output Type:")).not.toBeInTheDocument();
     });
 
+    it("names a redeploy refusal in words, not by its raw scope", async () => {
+        renderPage({
+            ...base,
+            executionStatus: "SKIPPED",
+            skip: {
+                reason: "The workflow's state machine could not be brought up to date.",
+                scope: "deployment",
+                count: 2,
+                firstSkippedDate: "2026-11-06T10:00:00Z",
+                lastSkippedDate: "2026-11-06T10:09:00Z",
+                files: [],
+                filesTruncated: false,
+            },
+        });
+        const panel = await screen.findByTestId("skipped-launch-panel");
+        expect(panel).toHaveTextContent("Cause: Workflow redeploy failed");
+        expect(panel).not.toHaveTextContent("deployment");
+    });
+
     it("keeps the run fields for any other status", async () => {
         renderPage({ ...base, executionStatus: "SUCCEEDED" });
         expect(await screen.findByText("Start:")).toBeInTheDocument();

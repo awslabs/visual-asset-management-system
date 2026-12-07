@@ -28,6 +28,7 @@ import {
     generateUniqueNameHash,
     grantExternalAssetBucketKmsKeys,
     kmsKeyPolicyStatementGenerator,
+    addRoleDefaultPolicySuppressionsByPath,
 } from "../../../../../helper/security";
 import {
     buildConstructPipelineFunction,
@@ -46,6 +47,7 @@ import {
     VAMS_PIPELINE_TAG_VALUES,
 } from "../../../constructs/pipelineJobTags";
 import path = require("path");
+import { stateMachineLogs } from "../../../../../helper/stateMachineLogging";
 
 export interface CadStepAgentConstructProps extends cdk.StackProps {
     config: Config.Config;
@@ -599,11 +601,7 @@ export class CadStepAgentConstruct extends Construct {
             // Envelopes the run taskTimeout so an overrunning agent hits that task's own timeout and
             // reaches pipelineEnd rather than an execution-level States.Timeout.
             timeout: cdk.Duration.hours(3),
-            logs: {
-                destination: stateMachineLogGroup,
-                includeExecutionData: true,
-                level: sfn.LogLevel.ALL,
-            },
+            logs: stateMachineLogs(stateMachineLogGroup),
             tracingEnabled: true,
         });
 
@@ -691,7 +689,7 @@ export class CadStepAgentConstruct extends Construct {
             true
         );
 
-        NagSuppressions.addResourceSuppressionsByPath(
+        addRoleDefaultPolicySuppressionsByPath(
             Stack.of(this),
             `/${this.toString()}/CadStepAgent-StateMachine/Role/DefaultPolicy/Resource`,
             [

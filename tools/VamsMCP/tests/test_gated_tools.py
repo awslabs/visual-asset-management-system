@@ -544,8 +544,7 @@ def test_create_subscription_forwards_an_explicit_event_and_entity(gated):
 
 
 def test_update_subscription_sends_the_list_as_given(gated):
-    """A REPLACEMENT: the tool must not read the current subscribers and merge, because a list
-    assembled from a stale read silently unsubscribes whoever joined in between."""
+    """The tool forwards the list as given and reads nothing first; the API decides the call."""
     server, client = gated
     client.api.update_subscription.return_value = {"message": "success"}
     server.update_subscription("db-1", "asset-1", ["only-user"])

@@ -4,6 +4,7 @@
  */
 
 import { expect, Locator, Page, test } from "@playwright/test";
+import { isLiveTopLevelFile } from "./treePaths";
 
 /**
  * Reusable Playwright harness for the VAMS orchestration UI.
@@ -51,6 +52,8 @@ export async function gotoOrchestration(
     route: "pipelines" | "workflows" | "executions",
     heading: RegExp | string
 ): Promise<void> {
+    // Leave the previous page first (see gotoEdh): a deep link from a fresh document.
+    await page.goto("about:blank");
     await page.goto(`/#/${route}/`, { waitUntil: "domcontentloaded" });
     await expect(page.getByRole("heading", { name: heading, level: 1 })).toBeVisible({
         timeout: 60_000,
@@ -1244,16 +1247,8 @@ export async function findAssetsWithFiles(
             const files = itemsOf(
                 await asJson(`/database/${databaseId}/assets/${assetId}/listFiles?basic=true`)
             );
-            const file = files.find((f) => {
-                const relative: string = f?.relativePath ?? "";
-                return (
-                    relative &&
-                    !f.isFolder &&
-                    !f.isArchived &&
-                    !relative.endsWith("/") &&
-                    relative.replace(/^\/+/, "").split("/").length === 1
-                );
-            });
+            // `//q.glb` is not top-level: the tree shows it inside the folder named `/`.
+            const file = files.find(isLiveTopLevelFile);
             if (file) {
                 const relative: string = file.relativePath;
                 const key = relative.startsWith("/") ? relative : `/${relative}`;

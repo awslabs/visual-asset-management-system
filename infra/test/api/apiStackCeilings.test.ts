@@ -161,14 +161,28 @@ const resourceCount = (s: SynthResult, key: string): number =>
     Object.keys(s.templates[key].Resources ?? {}).length;
 
 /**
+ * `aws:asset:path` as a deployment writes it. The test app skips asset staging (`newTestApp`), so CDK
+ * records each asset's absolute source path, whose length depends on where the repository is checked
+ * out. `cdk deploy` stages the asset and records `asset.<64-hex hash>` plus the source's extension
+ * (`path.extname`, as CDK's staging names it), so the stand-in below has that length wherever the
+ * checkout is.
+ */
+const STAGED_ASSET_HASH = "0".repeat(64);
+const asDeployedAssetPath = (key: string, value: unknown): unknown =>
+    key === "aws:asset:path" && typeof value === "string" && path.isAbsolute(value)
+        ? `asset.${STAGED_ASSET_HASH}${path.extname(value)}`
+        : value;
+
+/**
  * Serialized size of one emitted template, in bytes.
  *
  * CDK writes `*.template.json` minified, so `JSON.stringify` of the parsed template is byte-for-byte
  * the object CloudFormation reads from Amazon S3 — not an approximation of it — provided the synth
- * wrote the metadata a deployment writes (`worstSynth`).
+ * wrote the metadata a deployment writes (`worstSynth`) and each asset path is the staged name
+ * (`asDeployedAssetPath`).
  */
 const templateBytes = (s: SynthResult, key: string): number =>
-    Buffer.byteLength(JSON.stringify(s.templates[key]), "utf8");
+    Buffer.byteLength(JSON.stringify(s.templates[key], asDeployedAssetPath), "utf8");
 
 /** The inline OpenAPI paths of the single `SpecRestApi`. */
 function restApiPaths(s: SynthResult): string[] {

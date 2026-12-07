@@ -4,14 +4,19 @@
 """Compliance notifications helper.
 
 Publishes compliance event notifications to asset SNS topics,
-following the existing VAMS per-asset subscription pattern.
+following the existing VAMS per-asset subscription pattern. Before each
+publish, every subscriber who may no longer view the asset leaves the topic
+(`common/notificationRecipients.py`); when that check cannot be completed,
+nothing is published for the event.
 """
 
 from typing import Dict, Optional
 
 import boto3
+from boto3.dynamodb.types import TypeDeserializer
 from botocore.config import Config
 
+from common.notificationRecipients import clear_recipients
 from common.resourceNames import ResourceKeys, get_table_name
 from customLogging.logger import safeLogger
 
@@ -19,6 +24,7 @@ retry_config = Config(retries={"max_attempts": 5, "mode": "adaptive"})
 dynamodb_client = boto3.client("dynamodb", config=retry_config)
 sns_client = boto3.client("sns", config=retry_config)
 logger = safeLogger(service_name="ComplianceNotifications")
+deserializer = TypeDeserializer()
 
 try:
     asset_table_name = get_table_name(ResourceKeys.ASSET_STORAGE_TABLE)
@@ -34,7 +40,7 @@ def notify_quarantine(
     rule_failures: Optional[list] = None,
 ):
     """Notify subscribers that an asset has been quarantined."""
-    asset_name, topic_arn = _get_asset_topic(database_id, asset_id)
+    asset_name, topic_arn, asset_row = _get_asset_topic(database_id, asset_id)
     if not topic_arn:
         return
 
@@ -65,6 +71,9 @@ def notify_quarantine(
         topic_arn,
         message,
         subject=f"[QUARANTINED] {asset_name} — compliance failure",
+        database_id=database_id,
+        asset_id=asset_id,
+        asset_row=asset_row,
     )
 
 
@@ -77,7 +86,7 @@ def notify_cascade_pending(
     """Notify subscribers that a cascade is awaiting approval. `child_count` is the audit entry's
     `childCount`: the direct children that are not archived (`cascadeAuditSummary.opened_details`).
     This one message goes to every subscriber, so it counts no archived child."""
-    asset_name, topic_arn = _get_asset_topic(database_id, asset_id)
+    asset_name, topic_arn, asset_row = _get_asset_topic(database_id, asset_id)
     if not topic_arn:
         return
 
@@ -103,6 +112,9 @@ def notify_cascade_pending(
         topic_arn,
         message,
         subject=f"[CASCADE PENDING] {asset_name} — approval required",
+        database_id=database_id,
+        asset_id=asset_id,
+        asset_row=asset_row,
     )
 
 
@@ -119,7 +131,7 @@ def notify_cascade_completed(
     a reader who may see those archived assets may count. `other_database_nodes` is the number of
     descendants in other databases (`other_database_node_count`), given without their ids, names or
     results: this one message goes to every subscriber, whatever databases each may read."""
-    asset_name, topic_arn = _get_asset_topic(database_id, asset_id)
+    asset_name, topic_arn, asset_row = _get_asset_topic(database_id, asset_id)
     if not topic_arn:
         return
 
@@ -153,17 +165,20 @@ def notify_cascade_completed(
         topic_arn,
         message,
         subject=f"[CASCADE COMPLETE] {asset_name} — re-evaluation finished",
+        database_id=database_id,
+        asset_id=asset_id,
+        asset_row=asset_row,
     )
 
 
 def _get_asset_topic(
     database_id: str, asset_id: str
 ) -> tuple:
-    """Look up asset name and SNS topic ARN from the asset table."""
+    """Look up the asset name, SNS topic ARN and stored record (deserialized) from the asset
+    table. The whole record is read: the subscriber check decides on the fields it carries."""
     try:
         resp = dynamodb_client.query(
             TableName=asset_table_name,
-            ProjectionExpression="assetName, snsTopic",
             KeyConditionExpression=(
                 "assetId = :asset_id AND databaseId = :database_id"
             ),
@@ -174,18 +189,30 @@ def _get_asset_topic(
         )
         items = resp.get("Items", [])
         if not items:
-            return ("", "")
+            return ("", "", {})
         item = items[0]
         asset_name = item.get("assetName", {}).get("S", asset_id)
         topic_arn = item.get("snsTopic", {}).get("S", "")
-        return (asset_name, topic_arn)
+        asset_row = {name: deserializer.deserialize(value) for name, value in item.items()}
+        return (asset_name, topic_arn, asset_row)
     except Exception as e:
         logger.exception(f"Failed to look up asset topic: {e}")
-        return ("", "")
+        return ("", "", {})
 
 
-def _publish(topic_arn: str, message: str, subject: str):
-    """Publish a message to an SNS topic."""
+def _publish(topic_arn: str, message: str, subject: str, *, database_id: str, asset_id: str,
+             asset_row: dict):
+    """Publish a message to the asset's SNS topic, once every subscriber who may no longer view
+    the asset has left it. Fail closed: when that check cannot be completed, nothing is published;
+    nothing is published either when no subscriber is left. Never raises."""
+    try:
+        notified = clear_recipients(topic_arn, asset_row, database_id, asset_id)
+    except Exception as e:
+        logger.exception(f"Subscriber check failed; the notification for asset {asset_id} is not sent: {e}")
+        return
+    if notified == 0:
+        logger.info(f"No subscriber of asset {asset_id} to notify")
+        return
     try:
         sns_client.publish(
             TopicArn=topic_arn,

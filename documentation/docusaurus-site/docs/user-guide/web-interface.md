@@ -36,6 +36,8 @@ The **Settings** menu next to it holds the theme choice, which is stored in your
 
 ## Database Listing Page
 
+Map thumbnails are read only for the databases on screen, a few at a time, as you scroll. The page for a database your role cannot read shows "This database does not exist or your role cannot read it." instead of an empty search result.
+
 The **Databases** page displays all databases you have access to in a searchable, sortable table.
 
 ![Database listing page showing all databases in a searchable table](/img/database_page_20261109_v2.7.png)
@@ -161,7 +163,7 @@ When you select a file in the file manager and choose to view it, VAMS opens a d
 
 ### Supported Viewer Types
 
-VAMS includes 25 built-in viewer plugins covering 3D models, point clouds, Gaussian splats, images (including TIFF and TGA, which browsers cannot show, plus WebP and BMP), video, audio, documents, text files such as NVIDIA MDL materials, and tabular data. The viewer is selected automatically only when exactly one viewer supports the file extension. If multiple viewers support the same extension, you choose one from a dropdown and can switch between them.
+VAMS includes 26 built-in viewer plugins covering 3D models, point clouds, Gaussian splats, images (including TIFF and TGA, which browsers cannot show, plus WebP and BMP), video, audio, documents, text files such as NVIDIA MDL materials, and tabular data. The viewer is selected automatically when exactly one viewer supports the file extension, or when the top-priority viewer is configured to open automatically, as the Miris Spatial Streaming viewer is for USD files. Otherwise, when multiple viewers support the same extension, you choose one from a dropdown and can switch between them.
 
 For the complete list of supported file viewers and extensions, see [File Viewers](../concepts/viewers.md).
 

@@ -10,7 +10,14 @@ import ExecutionQuickView from "./ExecutionQuickView";
 
 jest.mock("../api/queries", () => ({
     useExecutionDetails: jest.fn(),
+    useAssetLocationKey: jest.fn(),
 }));
+
+/**
+ * Stored asset locations by "{databaseId}/{assetId}", as GET /database/{db}/assets/{asset} returns
+ * `assetLocation.Key`. An asset not listed has no location the browser could read.
+ */
+let locations: Record<string, string> = {};
 
 const detail = (over: Record<string, any> = {}) => ({
     workflowExecutionId: "e1",
@@ -26,8 +33,11 @@ const detail = (over: Record<string, any> = {}) => ({
 });
 
 const renderPanel = (over: Record<string, any> = {}) => {
-    const { useExecutionDetails } = require("../api/queries");
+    const { useExecutionDetails, useAssetLocationKey } = require("../api/queries");
     useExecutionDetails.mockReturnValue({ data: detail(over), isLoading: false, error: null });
+    useAssetLocationKey.mockImplementation((databaseId?: string, assetId?: string) => ({
+        data: databaseId && assetId ? locations[`${databaseId}/${assetId}`] ?? null : undefined,
+    }));
     render(
         <MemoryRouter>
             <ExecutionQuickView open onClose={jest.fn()} executionId="e1" />
@@ -36,7 +46,10 @@ const renderPanel = (over: Record<string, any> = {}) => {
 };
 
 describe("ExecutionQuickView", () => {
-    beforeEach(() => jest.clearAllMocks());
+    beforeEach(() => {
+        jest.clearAllMocks();
+        locations = { "db-1/a-1": "a-1/" };
+    });
 
     // The side panel is a distinct component from the full detail page, so the output-target and
     // input-path presentation has to be asserted here too — fixing only the detail page left the panel
@@ -109,15 +122,19 @@ describe("ExecutionQuickView", () => {
         expect(screen.queryByText("/a-1/models/pump.laz")).not.toBeInTheDocument();
     });
 
-    it("leaves a path that does not start with the asset id untouched", () => {
+    it("[control] shows a key its asset's location does not hold as stored", () => {
         renderPanel({
-            inputFiles: [{ assetId: "a-1", inputAssetFileKey: "/other/file.glb" }],
+            inputFiles: [
+                { databaseId: "db-1", assetId: "a-1", inputAssetFileKey: "/other/file.glb" },
+            ],
         });
         expect(screen.getByText("/other/file.glb")).toBeInTheDocument();
     });
 
     it("renders a whole-asset selection as '/'", () => {
-        renderPanel({ inputFiles: [{ assetId: "a-1", inputAssetFileKey: "/a-1" }] });
+        renderPanel({
+            inputFiles: [{ databaseId: "db-1", assetId: "a-1", inputAssetFileKey: "/a-1" }],
+        });
         expect(screen.getByText("/")).toBeInTheDocument();
     });
 
@@ -125,11 +142,13 @@ describe("ExecutionQuickView", () => {
         renderPanel({
             inputFiles: [
                 {
+                    databaseId: "db-1",
                     assetId: "a-1",
                     inputAssetFileKey: "/a-1/f.glb",
                     versionId: "3HL4kqtJlcpXroDTDmJ",
                 },
                 {
+                    databaseId: "db-1",
                     assetId: "a-1",
                     inputAssetFileKey: "/a-1/f.glb",
                     versionId: "Zq9WpL0aB7cDeFgHiJk",
@@ -164,5 +183,60 @@ describe("ExecutionQuickView", () => {
         renderPanel();
         expect(screen.getByRole("button", { name: /close panel/i })).toBeInTheDocument();
         expect(screen.queryByRole("button", { name: "×" })).not.toBeInTheDocument();
+    });
+});
+
+/**
+ * #2139: the stored `inputAssetFileKey` is the file's full bucket key, so its form follows the asset's
+ * stored location. The path in the asset is read against that location, for every location shape.
+ */
+describe("ExecutionQuickView input path for every asset location shape (#2139)", () => {
+    beforeEach(() => jest.clearAllMocks());
+
+    it.each([
+        ["[control] at the root of an {assetId} registration", "x1/", "/x1/top.obj", "/top.obj"],
+        ["under a base prefix", "fr-t1/x1/", "/fr-t1/x1/top.obj", "/top.obj"],
+        ["on the {databaseId}/{assetId} layout", "db1/x1/", "/db1/x1/top.obj", "/top.obj"],
+        [
+            "on the database layout under a base prefix",
+            "fr-t1/db1/x1/",
+            "/fr-t1/db1/x1/parts/a.obj",
+            "/parts/a.obj",
+        ],
+        ["for a single-file asset's own object", "fr-t1/top.obj", "/fr-t1/top.obj", "/top.obj"],
+        [
+            "for a single-file asset's companion file",
+            "fr-t1/top.obj",
+            "/fr-t1/top.obj/top.mtl",
+            "/top.mtl",
+        ],
+    ])("shows the path in the asset %s", (_label, location, storedKey, shown) => {
+        locations = { "db1/x1": location };
+        renderPanel({
+            inputFiles: [{ databaseId: "db1", assetId: "x1", inputAssetFileKey: storedKey }],
+        });
+        expect(screen.getByText(shown)).toBeInTheDocument();
+        expect(screen.queryByText(storedKey)).not.toBeInTheDocument();
+    });
+
+    it("reads the location of the input file's own asset", () => {
+        locations = { "db1/x1": "fr-t1/x1/" };
+        renderPanel({
+            inputFiles: [
+                { databaseId: "db1", assetId: "x1", inputAssetFileKey: "/fr-t1/x1/top.obj" },
+            ],
+        });
+        const { useAssetLocationKey } = require("../api/queries");
+        expect(useAssetLocationKey).toHaveBeenCalledWith("db1", "x1");
+    });
+
+    it("[control] shows the stored key, not a guess from the asset id, while the location is unknown", () => {
+        locations = {};
+        renderPanel({
+            inputFiles: [
+                { databaseId: "db1", assetId: "x1", inputAssetFileKey: "/fr-t1/x1/top.obj" },
+            ],
+        });
+        expect(screen.getByText("/fr-t1/x1/top.obj")).toBeInTheDocument();
     });
 });

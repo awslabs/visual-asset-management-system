@@ -17,11 +17,12 @@ import { MaterialLibraryItem } from "./ThreeJSMaterialLibrary";
 import Alert from "@cloudscape-design/components/alert";
 import { isCadSupportError } from "./utils/fileLoaders";
 import { isOcctNoGeometryError } from "./utils/occtLoader";
-import { AssetDependencyResolver, isAbortError } from "./utils/assetDependencyResolver";
+import { AssetDependencyResolver } from "./utils/assetDependencyResolver";
 import { loadWithDependencies, USD_NO_GEOMETRY_MESSAGE } from "./utils/dependencyLoading";
 import { applySceneEnvironment, applySceneLighting, SceneEnvironment } from "./utils/sceneLighting";
 import { ApiRefusalError, isApiRefusalError } from "../../core/streamFailure";
 import { fetchPresignedFile } from "../../core/presignedFetch";
+import { readAssetLocationKey } from "../../../common/assetPaths";
 import {
     applySelectionHighlight,
     createHighlightMaterial,
@@ -313,8 +314,6 @@ const ThreeJSViewerComponent: React.FC<ViewerPluginProps> = ({
         // signal. An abort from this controller is the run's own cancellation, not a failure: it is
         // not logged or listed, and the rest of the load stops (#1643).
         const runAbort = new AbortController();
-        const cancelledByCleanup = (error: unknown) =>
-            runAbort.signal.aborted && isAbortError(error);
         // The renderer is created before any file loads, while viewerInstanceRef is set only once
         // the scene is ready, so this run's renderer is held here: cleanup releases it after a
         // load that failed or was cancelled too.
@@ -377,6 +376,18 @@ const ThreeJSViewerComponent: React.FC<ViewerPluginProps> = ({
                 const errors: Array<{ file: string; error: string; refusal?: boolean }> = [];
                 const allAnimations: any[] = [];
                 const unloaded: string[] = [];
+                // Each asset's stored location, read once per asset in this run: referenced files
+                // resolve within the asset's own folder (#2087).
+                const assetLocations = new Map<string, Promise<string | null>>();
+                const assetLocationOf = (fileDatabaseId: string, fileAssetId: string) => {
+                    const id = `${fileDatabaseId}/${fileAssetId}`;
+                    let location = assetLocations.get(id);
+                    if (!location) {
+                        location = readAssetLocationKey(fileDatabaseId, fileAssetId);
+                        assetLocations.set(id, location);
+                    }
+                    return location;
+                };
 
                 for (let i = 0; i < filesToLoad.length; i++) {
                     if (cancelled) {
@@ -436,6 +447,7 @@ const ThreeJSViewerComponent: React.FC<ViewerPluginProps> = ({
                         const resolver = new AssetDependencyResolver({
                             assetId: fileAssetId,
                             databaseId: fileDatabaseId,
+                            assetLocationKey: await assetLocationOf(fileDatabaseId, fileAssetId),
                             assetVersionId: assetVersionId,
                             signal: runAbort.signal,
                         });
@@ -487,9 +499,14 @@ const ThreeJSViewerComponent: React.FC<ViewerPluginProps> = ({
 
                         console.log(`Successfully loaded ${fileName}`);
                     } catch (fileError: any) {
-                        // This run's cleanup aborted the download: a cancellation, so nothing is
-                        // logged or listed and the rest of this load stops.
-                        if (cancelledByCleanup(fileError)) return;
+                        // This run's cleanup stopped the load: a cancellation, so nothing is logged or
+                        // listed and the rest of this load stops. Cleanup sets `cancelled` before it
+                        // aborts the download, so the one flag covers both ways a stopped load fails: the
+                        // download's AbortError, and a parse that was still running and refuses with
+                        // "ThreeJS bundle not loaded" once cleanup has deleted window.THREEBundle (#1643,
+                        // #2233). A run that was not cancelled still reports every error, an AbortError
+                        // from a stopped download included.
+                        if (cancelled) return;
                         // Console logging only: a % specifier in the interpolated value can at most
                         // garble this one log line; nothing is executed, stored or returned from
                         // it.
@@ -722,18 +739,28 @@ const ThreeJSViewerComponent: React.FC<ViewerPluginProps> = ({
                 // Held on the instance so cleanup can detach it; an inline listener could never be
                 // removed and kept the camera, renderer and container alive after unmount.
                 const handleResize = () => {
-                    if (containerRef.current) {
-                        camera.aspect =
-                            containerRef.current.clientWidth / containerRef.current.clientHeight;
-                        camera.updateProjectionMatrix();
-                        renderer.setSize(
-                            containerRef.current.clientWidth,
-                            containerRef.current.clientHeight
-                        );
-                    }
+                    const container = containerRef.current;
+                    if (!container) return;
+                    const width = container.clientWidth;
+                    const height = container.clientHeight;
+                    // A hidden container measures 0; a 0 height would make the aspect NaN.
+                    if (width <= 0 || height <= 0) return;
+                    camera.aspect = width / height;
+                    camera.updateProjectionMatrix();
+                    renderer.setSize(width, height);
                 };
                 viewerInstanceRef.current.resizeHandler = handleResize;
                 window.addEventListener("resize", handleResize);
+
+                // The host's wide and fullscreen modes change the container's size without
+                // necessarily resizing the window, so the container itself is observed (#2343).
+                // The observer also reports the size on observe(), which picks up a mode change
+                // made while the files were loading.
+                if (typeof ResizeObserver !== "undefined" && containerRef.current) {
+                    const resizeObserver = new ResizeObserver(handleResize);
+                    resizeObserver.observe(containerRef.current);
+                    viewerInstanceRef.current.resizeObserver = resizeObserver;
+                }
 
                 setIsLoading(false);
             } catch (error) {
@@ -767,6 +794,7 @@ const ThreeJSViewerComponent: React.FC<ViewerPluginProps> = ({
                 if (viewerInstanceRef.current.resizeHandler) {
                     window.removeEventListener("resize", viewerInstanceRef.current.resizeHandler);
                 }
+                viewerInstanceRef.current.resizeObserver?.disconnect();
 
                 controls?.dispose();
             }

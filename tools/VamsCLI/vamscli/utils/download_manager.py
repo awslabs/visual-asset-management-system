@@ -5,6 +5,8 @@ import aiohttp
 import aiofiles
 import time
 import os
+import hashlib
+import shlex
 from datetime import datetime
 from typing import List, Dict, Any, Optional, Callable, NamedTuple
 from pathlib import Path
@@ -14,7 +16,7 @@ from ..constants import (
     MAX_DOWNLOAD_KEYS_PER_REQUEST
 )
 from .exceptions import FileDownloadError, DownloadError
-from .api_client import APIClient
+from .api_client import APIClient, has_control_character
 
 
 class DownloadFileInfo(NamedTuple):
@@ -99,6 +101,129 @@ def confined_local_paths(root: Path, entries: List[tuple]) -> List[tuple]:
     return results
 
 
+def file_folder_collision(relative_paths: List[str]) -> Optional[tuple]:
+    """``(file_path, other_path)`` when one file's local path is also a folder of another file's, else None.
+
+    An asset can hold a file ``/a.txt`` and files under ``/a.txt/`` (two ordinary keys in Amazon S3), and a
+    converted single-file asset holds ``/model.glb`` and ``/model.glb/...``. No local folder holds a file
+    and a folder of one name, so one of the two could not be written. Local paths drop empty segments (as
+    ``confined_local_path`` joins them) and are compared with ``os.path.normcase``. The first file listed
+    that is such a folder is returned with the first path listed under it (#2070)."""
+    def local_segments(path: str) -> List[str]:
+        return [segment for segment in (path or '').split('/') if segment and segment != '.']
+
+    files = {}
+    for path in relative_paths:
+        files.setdefault(os.path.normcase('/'.join(local_segments(path))), path)
+    for path in relative_paths:
+        segments = local_segments(path)
+        for depth in range(1, len(segments)):
+            folder = os.path.normcase('/'.join(segments[:depth]))
+            if folder in files:
+                return files[folder], path
+    return None
+
+
+# The control characters (C0, DEL and C1) that shell_quote prints escaped; the named escapes, else \xHH
+_NAMED_ESCAPES = {'\n': '\\n', '\t': '\\t', '\r': '\\r'}
+
+
+def is_control_character(char: str) -> bool:
+    """Whether ``char`` is a C0 control character, DEL or a C1 control character (U+0000-U+001F, U+007F-U+009F)."""
+    code = ord(char)
+    return code < 0x20 or 0x7f <= code <= 0x9f
+
+
+def shell_quote(value: str) -> str:
+    """``value`` as one shell word that prints on one line.
+
+    A value holding a control character (``is_control_character``: a line break, a tab, an escape, ...) is
+    printed in the ANSI-C form ``$'...'`` that bash and zsh read, each such character escaped (``\\n``,
+    ``\\t``, ``\\r``, else ``\\xHH``, a C1 character as its two UTF-8 bytes) and a quote or a backslash as
+    ``\\'`` or ``\\\\``, so no line break or terminal sequence reaches the output and the shell reads the exact
+    value back. Any other value is ``shlex.quote``d."""
+    if not any(is_control_character(char) for char in value):
+        return shlex.quote(value)
+    escaped = []
+    for char in value:
+        if char in _NAMED_ESCAPES:
+            escaped.append(_NAMED_ESCAPES[char])
+        elif is_control_character(char):
+            escaped.append(''.join(f"\\x{byte:02x}" for byte in char.encode('utf-8')))
+        elif char in ("'", '\\'):
+            escaped.append('\\' + char)
+        else:
+            escaped.append(char)
+    return "$'" + ''.join(escaped) + "'"
+
+
+def path_argument(path) -> str:
+    """A local path as the positional argument of a printed command: ``shell_quote``d, with ``./`` in front
+    when it starts with ``-``, which the command would read as an option."""
+    text = str(path)
+    if text.startswith('-'):
+        text = './' + text
+    return shell_quote(text)
+
+
+def quoted_name(value: str) -> str:
+    """A name in a sentence: in single quotes, or in ``shell_quote``'s ``$'...'`` form when it holds a control
+    character, so the sentence stays on one line."""
+    if any(is_control_character(char) for char in value):
+        return shell_quote(value)
+    return f"'{value}'"
+
+
+# What a file-and-folder refusal says instead of the commands that would download the file or the folder of an
+# asset on its own, when the asset's id holds a character no request path may carry (cli_cannot_name_asset)
+UNREQUESTABLE_ASSET_ID_SENTENCE = ("This asset's id holds a control character and cannot be used in a CLI request, "
+                                   "so vamscli cannot download the file or the folder on its own.")
+
+
+# What a file-and-folder refusal says instead of those commands when the asset's id names no folder inside the
+# download folder (confined_local_path), so the download into the folder of its id has nowhere to go
+UNPLACEABLE_ASSET_ID_SENTENCE = ("This asset's id does not name a folder inside the download folder, so vamscli "
+                                 "cannot download the file or the folder on its own into it.")
+
+
+def cli_cannot_name_asset(asset_id: str) -> bool:
+    """Whether no vamscli command can name the asset: its id holds a character a request path refuses
+    (``api_client.has_control_character``), so a hint command with ``-a <id>`` would be refused too."""
+    return has_control_character(asset_id or '')
+
+
+def hint_lines(sentence: str, *commands: str) -> str:
+    """A refusal's way out: ``sentence``, then each command on a line of its own, so no sentence punctuation
+    touches a command. Every value interpolated into a command must be ``shell_quote``d by the caller, so each
+    command stays one line."""
+    return sentence + ''.join(f"\n  {command}" for command in commands)
+
+
+def check_no_file_folder_collision(relative_paths: List[str],
+                                   hint: Optional[Callable[[str, str], str]] = None) -> None:
+    """Raise ``FileDownloadError`` before anything is written when two files of one download cannot both
+    be written locally (``file_folder_collision``): it names both and how to download each on its own.
+
+    ``hint(file_path, folder)`` gives that last part for a command whose options differ from
+    ``assets download``'s (``--file-key``), such as ``assets export`` and ``sync file pull``. The commands and
+    options a hint names stand one per line (``hint_lines``), with every value they carry shell-quoted
+    (``shell_quote``), so a name holding a quote, a space or ``$(...)`` is pasted as one argument and never run,
+    and a name holding a line break or another control character prints escaped, on the command's own line. The
+    sentence names both paths with ``quoted_name``."""
+    collision = file_folder_collision(relative_paths)
+    if collision:
+        file_path, other_path = collision
+        folder = file_path.rstrip('/') + '/'
+        how = hint(file_path, folder) if hint else hint_lines(
+            "Download the file or the folder on its own, with the same command and one of these options:",
+            f"--file-key {shell_quote(file_path)}",
+            f"--file-key {shell_quote(folder)} --recursive")
+        file_name, other_name = quoted_name(file_path), quoted_name(other_path)
+        raise FileDownloadError(
+            f"Cannot download both {file_name} and {other_name}: {file_name} is a file and "
+            f"{other_name} is in a folder of the same name, and no local folder can hold both. {how}")
+
+
 def parse_remote_timestamp(timestamp: Optional[str]) -> Optional[float]:
     """Parse an ISO-8601 timestamp from the API into epoch seconds."""
     if not timestamp:
@@ -171,6 +296,33 @@ def generate_presigned_urls(api_client: APIClient, database_id: str, asset_id: s
                 results[key] = {'error': 'URL generation failed'}
 
     return results
+
+
+TEMP_DOWNLOAD_SUFFIX = '.vamsdownload'
+MAX_FILE_NAME_BYTES = 255  # file-name limit of common Linux and macOS file systems
+
+
+def file_name_length(name: str, windows: Optional[bool] = None) -> int:
+    """Length of a file name in the unit its file system limits: bytes, or UTF-16 code units on Windows (NTFS)."""
+    if windows is None:
+        windows = os.name == 'nt'
+    if windows:
+        return len(name.encode('utf-16-le', 'surrogatepass')) // 2
+    return len(os.fsencode(name))
+
+
+def temp_download_path(local_path: Path) -> Path:
+    """Path of the temporary file a download is written to before it is renamed into place.
+
+    It sits beside the destination as `<name>.vamsdownload`. A name that would pass the
+    255-byte file-name limit once the suffix is added (a final name of 243 to 255 bytes,
+    which is itself valid) gets a short hashed name in the same folder instead.
+    """
+    temp_name = local_path.name + TEMP_DOWNLOAD_SUFFIX
+    if len(temp_name.encode('utf-8')) <= MAX_FILE_NAME_BYTES:
+        return local_path.with_name(temp_name)
+    digest = hashlib.sha256(local_path.name.encode('utf-8')).hexdigest()[:16]
+    return local_path.with_name(f'.{digest}{TEMP_DOWNLOAD_SUFFIX}')
 
 
 class DownloadProgress:
@@ -452,9 +604,15 @@ class DownloadManager:
         # Ensure local directory exists
         file_info.local_path.parent.mkdir(parents=True, exist_ok=True)
 
+        # A name over the file-system limit cannot be saved, so refuse it before any transfer
+        if file_name_length(file_info.local_path.name) > MAX_FILE_NAME_BYTES:
+            raise DownloadError(
+                f"File name too long ({MAX_FILE_NAME_BYTES} bytes at most, 255 UTF-16 units on Windows): {file_info.relative_key}"
+            )
+
         # Download to a temporary file so failed transfers never leave a
         # partial file at the final path, then atomically replace
-        temp_path = file_info.local_path.with_name(file_info.local_path.name + '.vamsdownload')
+        temp_path = temp_download_path(file_info.local_path)
 
         try:
             async with self.session.get(file_info.download_url) as response:

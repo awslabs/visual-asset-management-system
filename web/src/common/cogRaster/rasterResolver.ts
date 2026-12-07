@@ -7,6 +7,7 @@ import { fromUrl } from "geotiff";
 import { fetchFileInfo, fetchFileMetadata } from "../../services/APIService";
 import { RasterDownloadRefused, RasterFileRef, requestPresignedUrl } from "./presignedUrl";
 import { PlacedImage, RasterTooLarge, buildPlacedImage } from "./placedImage";
+import { isWebMercator } from "./projections";
 import { RasterFacts, RefusalReason, decideRasterDisplay } from "./rasterEligibility";
 import { readTiffFacts } from "./tiffHeader";
 
@@ -21,6 +22,7 @@ export const RASTER_ATTRIBUTE_KEYS = {
     crs: "ext_crs",
     georeferenced: "ext_georeferenced",
     cogFile: "cog_link_cogFile",
+    cogOf: "cog_link_cogOf",
     cogOfVersionId: "cog_link_cogOfVersionId",
     cogOutputCrs: "cog_link_outputCrs",
 } as const;
@@ -30,6 +32,8 @@ export const COG_SUFFIX = ".cog.tif";
 
 export interface RasterAttributes extends RasterFacts {
     cogFile?: string;
+    /** The source a converted COG was made from (on a converted COG). */
+    cogOf?: string;
     cogOfVersionId?: string;
     /** The CRS the COG pipeline wrote the COG in (on a converted COG). */
     cogOutputCrs?: string;
@@ -57,6 +61,8 @@ export function attributeFacts(rows: any[] | undefined | null): RasterAttributes
     if (typeof crs === "string" && crs.trim()) facts.crs = crs.trim();
     const cogFile = byKey.get(RASTER_ATTRIBUTE_KEYS.cogFile);
     if (typeof cogFile === "string" && cogFile.trim()) facts.cogFile = cogFile.trim();
+    const cogOf = byKey.get(RASTER_ATTRIBUTE_KEYS.cogOf);
+    if (typeof cogOf === "string" && cogOf.trim()) facts.cogOf = cogOf.trim();
     const cogOfVersionId = byKey.get(RASTER_ATTRIBUTE_KEYS.cogOfVersionId);
     if (typeof cogOfVersionId === "string" && cogOfVersionId.trim()) {
         facts.cogOfVersionId = cogOfVersionId.trim();
@@ -71,6 +77,26 @@ export function attributeFacts(rows: any[] | undefined | null): RasterAttributes
 /** True for a name that is a converted COG: `<source>.cog.tif`. */
 export function isCogFileName(key: string): boolean {
     return key.toLowerCase().endsWith(COG_SUFFIX);
+}
+
+/**
+ * The converted COG to show in place of an opened file, or undefined when the file itself is shown.
+ *
+ * The link (`cog_link_cogFile`) decides, not the name: the COG pipeline also converts a user's own
+ * `*.cog.tif` in a CRS other than EPSG:3857 and records the link on it. A file named `*.cog.tif` is
+ * shown itself when it has no link, or when it is a conversion output (it names its source, or it is
+ * already in Web Mercator). A link that names the opened file is never followed.
+ */
+export function convertedCogFor(key: string, attributes: RasterAttributes): string | undefined {
+    const cogFile = attributes.cogFile;
+    if (!cogFile || cogKeyFor(cogFile) === cogKeyFor(key)) return undefined;
+    if (!isCogFileName(key)) return cogFile;
+    const isOutput =
+        !!attributes.cogOf ||
+        !!attributes.cogOfVersionId ||
+        isWebMercator(attributes.crs) ||
+        isWebMercator(attributes.cogOutputCrs);
+    return isOutput ? undefined : cogFile;
 }
 
 /** True for a TIFF the viewer can try: .tif or .tiff, including `.cog.tif`. */
@@ -355,7 +381,7 @@ export async function isStaleCog(
  * Works out how to show one raster file and gets everything the map needs for it.
  *
  *  1. Reads the file's attributes. When a converted COG is recorded (`cog_link_cogFile`) and the caller
- *     did not open a COG directly, the COG is requested through the same download route; if the API
+ *     did not open a conversion output directly, the COG is requested through the same download route; if the API
  *     refuses it or it is gone, the source is used. A file opened at a version (a file version or an
  *     asset version) is drawn from a COG only when the COG was made from that version; otherwise that
  *     version of the source is drawn, labelled with its version and flagged `staleCog`.
@@ -380,9 +406,7 @@ export async function prepareRaster(
     const sourceAttributes = await readRasterAttributes(file);
 
     const cogFile =
-        options.preferCog !== false && !isCogFileName(file.key)
-            ? sourceAttributes.cogFile
-            : undefined;
+        options.preferCog !== false ? convertedCogFor(file.key, sourceAttributes) : undefined;
 
     let pinned = false;
     if (cogFile && isPinned(file)) {

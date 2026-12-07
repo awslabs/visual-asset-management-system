@@ -1,8 +1,9 @@
 #!/bin/bash
-# Script to run the VAMS v2.6 to v2.7 migration (asset location folder keys, orphaned trigger cleanup,
-# vector index backfill, system-pipeline retirement report, asset location index backfill)
-# Usage: ./run_migration.sh [config_file] [--execute] [--resume] [--clear-vectors] [--async]
-#                           [--generate-metadata-for-existing-files]
+# Script to run the VAMS v2.6 to v2.7 migration (asset location folder keys, asset location file to folder,
+# orphaned trigger cleanup, vector index backfill, system-pipeline retirement report, asset location index
+# backfill)
+# Usage: ./run_migration.sh [config_file] [--execute] [--resume] [--clear-vectors] [--reanalyze-all] [--async]
+#                           [--generate-metadata-for-existing-files] [--report-orphan-folders]
 #                           [--steps STEP] [--limit N] [--profile NAME] [--region NAME]
 #                           [--log-level LEVEL] [--confirm-account ID]
 #
@@ -34,7 +35,7 @@ while [ $# -gt 0 ]; do
             EXTRA_ARGS+=("$1")
             shift
             ;;
-        --resume|--clear-vectors|--async|--generate-metadata-for-existing-files)
+        --resume|--clear-vectors|--reanalyze-all|--async|--generate-metadata-for-existing-files|--report-orphan-folders)
             EXTRA_ARGS+=("$1")
             shift
             ;;
@@ -43,8 +44,8 @@ while [ $# -gt 0 ]; do
             shift
             ;;
         --*)
-            echo "Error: unknown flag '$1'. Supported: --execute --resume --clear-vectors --async"
-            echo "       --generate-metadata-for-existing-files"
+            echo "Error: unknown flag '$1'. Supported: --execute --resume --clear-vectors --reanalyze-all --async"
+            echo "       --generate-metadata-for-existing-files --report-orphan-folders"
             echo "       --steps --limit --profile --region --log-level --confirm-account"
             exit 1
             ;;
@@ -137,6 +138,15 @@ if [ "$MIGRATION_STATUS" -eq 0 ]; then
         echo "     says 'Completion marker written'; if not, run --steps assetLocationIndex --execute again"
         echo "  5. Read the comment and subscription keys summary: for each id listed as 'ambiguous', name its database in"
         echo "     comment_subscription_resolution_file and run --steps commentSubscriptionKeys --execute again"
+        echo "  6. Read the assetLocationFileToFolder report: decide a move or include-siblings for each refused asset"
+        echo "     in a resolutions file (asset_location_file_to_folder_resolutions), then run"
+        echo "     --steps assetLocationFileToFolder --execute again"
+        echo "  7. Read the bucketReadConstraints report: add a bucket constraint by hand for each role listed 'unreadable'"
+        echo "     that lists buckets or creates or updates databases, and for each user listed 'userGrantNotChanged'"
+        echo "     that needs one"
+        echo "  8. Read the bucketRegistrationLayouts report: each registration is listed with its layout; a row listed"
+        echo "     'unknownLayout' stores a value this release does not write and is read as {assetId}"
+        echo "  9. Read the workflowStateMachineLogging report: a workflow listed 'failed' or 'deferred' needs the step run again"
     else
         echo "This was a dry run: no rows were deleted and no executions were launched."
         echo "Review the summaries above, then set \"dry_run\": false in the config and re-run with --execute to apply them."

@@ -32,12 +32,17 @@ function resolve(base: unknown, mutate: (c: any) => void): () => Config.Config {
     const config = JSON.parse(JSON.stringify(base));
     config.env.account = "123456789012";
     config.app.baseStackName = "vamstest";
+    mutate(config);
     if (config.app.useAlb?.enabled) {
         config.app.useAlb.domainHost = "vams.example.com";
-        config.app.useAlb.certificateArn =
-            "arn:aws:acm:us-east-1:123456789012:certificate/11111111-2222-3333-4444-555555555555";
+        config.app.useAlb.certificateArn = `arn:${
+            config.env.region.startsWith("us-gov")
+                ? "aws-us-gov"
+                : config.env.region.startsWith("eusc")
+                ? "aws-eusc"
+                : "aws"
+        }:acm:${config.env.region}:123456789012:certificate/11111111-2222-3333-4444-555555555555`;
     }
-    mutate(config);
     (fs.readFileSync as unknown as jest.Mock).mockImplementation(
         (p: string, ...rest: unknown[]) => {
             if (typeof p === "string" && p.endsWith("config.json")) return JSON.stringify(config);
@@ -195,6 +200,20 @@ describe("app.vectorSearch backfill", () => {
         })();
         expect(config.app.vectorSearch.enabled).toBe(false);
         expect(warnings()).not.toContain("app.vectorSearch is not set");
+    });
+
+    test("an absent block in the EU Sovereign partition without the restricted flag never fails on vector search (#2364)", () => {
+        // The default follows the partition allow-list, not only app.govCloud.enabled. The partition's own
+        // govCloud.enabled check still refuses this configuration, but it is the error the operator should
+        // see: the vector search partition error names a setting they never wrote.
+        const resolveIt = eusovereign((c) => {
+            delete c.app.vectorSearch;
+            c.app.govCloud.enabled = false;
+            c.app.pipelines.useSystemGenAiMetadata.enabled = true;
+            c.app.pipelines.useSystemGenAiMetadata.autoRegisterAutoTriggerOnFileUpload = true;
+        });
+        expect(resolveIt).toThrow(/app\.govCloud\.enabled/);
+        expect(resolveIt).not.toThrow(/vector search/);
     });
 
     test("an absent block with the pipeline's upload trigger unset resolves to disabled, naming the settings to add", () => {

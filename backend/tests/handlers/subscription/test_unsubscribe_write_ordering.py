@@ -115,6 +115,9 @@ class Wiring:
         # the submitted value is the address the topic holds.
         monkeypatch.setattr(
             subscriptionService, "get_userProfile_Email", lambda user_id: user_id)
+        # The other entries on the row have no profile email either, so each keeps only its own
+        # value on the topic (test_subscription_caller_only.py covers entries with one).
+        monkeypatch.setattr(unsubscribeService, "_profile_emails", lambda user_ids: {})
 
     def _record(self, name):
         def side_effect(**kwargs):

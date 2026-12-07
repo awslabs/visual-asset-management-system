@@ -84,11 +84,13 @@ class TestAnInitMarkerImportsItsFolder:
         m.delete_s3_object.assert_called_once()
         m.update_asset_type.assert_called_once()
         records = _sent_records(m)
-        assert [r["s3"]["object"]["key"] for r in records] == ["a1/model.glb", "a1/sub/part.obj"]
+        # An older version is queued for its change-history row only (#2151)
+        assert [(r["s3"]["object"]["key"], r.get("vamsImportHistoryOnly")) for r in records] == [
+            ("a1/model.glb", None), ("a1/sub/part.obj", None), ("a1/old.bin", "version")]
         owner = {"databaseId": "db1", "assetId": "a1", "bucketId": "bucket-1"}
-        assert [r["vamsImport"] for r in records] == [owner, owner]
+        assert [r["vamsImport"] for r in records] == [owner, owner, owner]
         assert [(r["eventName"], r["s3"]["object"]["versionId"]) for r in records] == [
-            ("ObjectCreated:Put", "v1"), ("ObjectCreated:Put", "v1")]
+            ("ObjectCreated:Put", "v1"), ("ObjectCreated:Put", "v1"), ("ObjectCreated:Put", "v0")]
 
     def test_listing_pages_and_message_pages(self):
         m = _load()

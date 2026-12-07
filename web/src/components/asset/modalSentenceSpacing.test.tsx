@@ -107,6 +107,8 @@ describe("modal sentences split across JSX lines", () => {
         );
         expect(pageText()).toContain(`to the ${Synonyms.asset} and files`);
         fireEvent.click(screen.getByRole("checkbox"));
-        expect(pageText()).toContain(`current metadata and attributes for the ${Synonyms.asset}`);
+        expect(pageText()).toContain(
+            `for the ${Synonyms.asset} and the files this revert restores. Files that`
+        );
     });
 });

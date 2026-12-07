@@ -23,7 +23,7 @@ class TestSecretKeysAreRedacted:
     def test_token_keys_are_redacted_at_any_depth(self):
         doc = {
             "X-EDH-TOKEN": "rk-secret-1",
-            "session": {"authToken": "at-secret-2", "items": [{"password": "pw-secret-3", "name": "keep"}]},
+            "session": {"authToken": "at-secret-2", "items": [{"password": "pw-secret-3", "name": "keep"}]},  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         }
 
         out = fs.sanitize_document(doc)
@@ -65,10 +65,10 @@ class TestApiKeyAndAwsCredentialKeysAreRedacted:
     ``secret`` the base list already covers."""
 
     def test_apikey_is_redacted(self):
-        assert fs.sanitize_document({"apikey": "ak-1"}) == {"apikey": fs.REDACTED}
+        assert fs.sanitize_document({"apikey": "ak-1"}) == {"apikey": fs.REDACTED}  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
     def test_api_key_is_redacted(self):
-        assert fs.sanitize_document({"api_key": "ak-2"}) == {"api_key": fs.REDACTED}
+        assert fs.sanitize_document({"api_key": "ak-2"}) == {"api_key": fs.REDACTED}  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
     def test_x_api_key_is_redacted(self):
         assert fs.sanitize_document({"x-api-key": "ak-3"}) == {"x-api-key": fs.REDACTED}
@@ -85,7 +85,7 @@ class TestApiKeyAndAwsCredentialKeysAreRedacted:
         }
 
     def test_session_local_admin_password_is_redacted(self):
-        assert fs.sanitize_document({"session_local_admin_password": "pw-1"}) == {
+        assert fs.sanitize_document({"session_local_admin_password": "pw-1"}) == {  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
             "session_local_admin_password": fs.REDACTED
         }
 
@@ -94,18 +94,18 @@ class TestApiKeyAndAwsCredentialKeysAreRedacted:
         assert fs.sanitize_document({"broker_session_id": "bs-1"}) == {"broker_session_id": fs.REDACTED}
 
     def test_accesskeyid_is_redacted(self):
-        assert fs.sanitize_document({"accesskeyid": "AKIAEXAMPLEKEYID0000"}) == {
+        assert fs.sanitize_document({"accesskeyid": "AKIAEXAMPLEKEYID0000"}) == {  # pragma: allowlist secret - test fixture, an example key id, not a credential
             "accesskeyid": fs.REDACTED
         }
 
     def test_secretaccesskey_is_redacted(self):
-        assert fs.sanitize_document({"secretaccesskey": "sk-1"}) == {"secretaccesskey": fs.REDACTED}
+        assert fs.sanitize_document({"secretaccesskey": "sk-1"}) == {"secretaccesskey": fs.REDACTED}  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
     def test_bearer_is_redacted(self):
         assert fs.sanitize_document({"bearer": "br-1"}) == {"bearer": fs.REDACTED}
 
     def test_privatekey_is_redacted(self):
-        assert fs.sanitize_document({"privatekey": "-----BEGIN PRIVATE KEY-----"}) == {
+        assert fs.sanitize_document({"privatekey": "-----BEGIN PRIVATE KEY-----"}) == {  # pragma: allowlist secret - test fixture, a PEM header stub, not a key
             "privatekey": fs.REDACTED
         }
 
@@ -165,7 +165,7 @@ class TestDeploymentIdentifiersAreReplaced:
         assert first == again
         assert first != other
         assert first.startswith("i-" + fs.SANITIZED_ID_MARK)
-        assert "0abc123def4567890" not in first
+        assert "0abc123def4567890" not in first  # pragma: allowlist secret - test fixture, a hash or id, not a secret
 
     def test_ami_and_security_group_ids_follow_the_same_rule(self):
         out = fs.sanitize_string("ami-0123456789abcdef0 sg-0fedcba9876543210")
@@ -353,7 +353,7 @@ class TestMainRefusesToLeak:
         code, out = self._run(
             tmp_path,
             monkeypatch,
-            {"password": "rootkey-value-0001", "host": "internal-edh-1.us-east-1.elb.amazonaws.com"},
+            {"password": "rootkey-value-0001", "host": "internal-edh-1.us-east-1.elb.amazonaws.com"},  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         )
 
         assert code == 0

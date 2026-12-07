@@ -60,6 +60,21 @@ def test_get_file_info_forwards_versions_and_archived(mock_client):
     assert params == {"filePath": "/a.glb", "includeVersions": "true", "showArchived": "true"}
 
 
+def test_get_file_info_returns_the_change_source_of_every_version_and_marker(mock_client):
+    """A file written and deleted straight in Amazon S3 reads as direct, its marker and versions too (#2151)."""
+    mock_client.api.get_file_info.return_value = {
+        "fileName": "a.glb", "relativePath": "/a.glb", "isArchived": True, "changeSource": "direct",
+        "versions": [
+            {"versionId": "dm1", "isLatest": True, "isArchived": True, "changeSource": "direct"},
+            {"versionId": "v1", "isLatest": False, "isArchived": False, "changeSource": "upload",
+             "changeUserId": "alice"},
+        ],
+    }
+    result = server_module.get_file_info("db1", "a1", "/a.glb", include_versions=True)
+    assert result["changeSource"] == "direct"
+    assert [v["changeSource"] for v in result["versions"]] == ["direct", "upload"]
+
+
 def test_export_asset_sends_every_filter_with_the_bounded_defaults(mock_client):
     mock_client.api.export_asset.return_value = {"assets": [], "totalAssetsInTree": 0, "assetsInThisPage": 0}
     result = server_module.export_asset("db1", "root")

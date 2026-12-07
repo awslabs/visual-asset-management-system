@@ -95,6 +95,8 @@ vamscli execution details my-execution-id --include-sub-executions
 vamscli execution details my-execution-id --json-output
 ```
 
+Input files are shown by their path in the asset, read against the asset's stored location (one asset lookup per asset per command, text output only). When the asset cannot be read, the row shows `(stored key: <key>)`, the full bucket key as the API stored it. `--json-output` returns the API response unchanged, with `inputAssetFileKey` as the stored bucket key.
+
 `Workflow version` names the published workflow state machine version the run started on, marked
 `(latest)` while the workflow still runs it or `(superseded)` once the workflow's state machine has
 been redeployed since the run. A save from the workflow builder always redeploys it, as does an API
@@ -109,7 +111,7 @@ example, the workflow was deleted), and a run started before versions were recor
 `not recorded`.
 
 A `SKIPPED` execution records file-upload trigger launches the workflow's concurrency restriction
-refused. `execution list` and `workflow list-executions` print its `Skipped launches` count and
+refused, or that were refused because the workflow could not be redeployed (scope `deployment`). `execution list` and `workflow list-executions` print its `Skipped launches` count and
 `Skip reason`, and `execution details` prints a `Skipped launches` section with the reason, the
 first and last refusal, the first files and, only when you may read it, `Blocked by` with the
 blocking execution's id. `--json-output` carries the API fields unchanged (`skippedLaunchCount`,
@@ -242,6 +244,8 @@ vamscli execution details files my-execution-id --collection output --pipeline-i
 | `--starting-token` | Continuation token for manual pagination                                      |
 | `--auto-paginate`  | Fetch every page up to `--max-items`                                          |
 | `--json-output`    | Output the raw JSON response                                                  |
+
+Input file rows in the text output follow the same rule as in `execution details`.
 
 `input` reads the workflow-level input files, each printed as `databaseId:assetId` and the
 asset-relative path with the S3 version the run read. `output` reads the files the pipelines wrote,
@@ -441,6 +445,11 @@ when that version is still the current one. A web launch from the current asset 
 `fileUpload` trigger launch are not pinned, so their re-runs take the current version. An execution recorded before versions were pinned re-runs every file on its current version. If a
 named version has since been deleted, the re-run is refused the way an execute naming that version
 is.
+
+A `SKIPPED` execution re-runs its recorded files as one execution. One that holds more than one
+file (repeated uploads into one asset) cannot be re-run on a workflow that takes one input file per
+execution: the command fails with the API's `400` message and launches nothing, so run the
+workflow on the files one at a time.
 
 A re-run reconstructs the original run's metadata sources along with its input files, so it reads the
 same metadata the first run did. It reports the same warnings an execute does — a database whose

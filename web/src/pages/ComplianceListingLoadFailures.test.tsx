@@ -45,7 +45,11 @@ jest.mock("react-router", () => ({
 // as one who may call every route.
 let mockAllowAll = false;
 jest.mock("../features/orchestration/permissions/useAllowedRoutes", () => ({
-    useAllowedRoutes: () => ({ loading: false, can: () => mockAllowAll }),
+    useAllowedRoutes: () => ({
+        loading: false,
+        can: (method: string, path: string) =>
+            mockAllowAll || (method === "GET" && path === "/compliance/state/{databaseId}"),
+    }),
 }));
 
 jest.mock("../services/ComplianceService", () => ({

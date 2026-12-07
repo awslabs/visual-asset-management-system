@@ -99,6 +99,34 @@ describe("useAllowedRoutes", () => {
         expect(result.current.can("GET", "/workflows/executions/{executionId}/logs")).toBe(false);
     });
 
+    it("returns the userId the listing was read for", async () => {
+        (APIService.fetchAllowedApiRoutes as jest.Mock).mockResolvedValue([
+            true,
+            { routes: [], userId: "alice@example.com" },
+        ]);
+        const { result } = renderHook(() => useAllowedRoutes());
+        expect(result.current.userId).toBeUndefined();
+        await waitFor(() => expect(result.current.loading).toBe(false));
+        expect(result.current.userId).toBe("alice@example.com");
+    });
+
+    it("returns no userId after a failed fetch, and none from a listing without one", async () => {
+        (APIService.fetchAllowedApiRoutes as jest.Mock).mockResolvedValue([false, "Network error"]);
+        const failed = renderHook(() => useAllowedRoutes());
+        await waitFor(() => expect(failed.result.current.loading).toBe(false));
+        expect(failed.result.current.failed).toBe(true);
+        expect(failed.result.current.userId).toBeUndefined();
+
+        __resetCache();
+        (APIService.fetchAllowedApiRoutes as jest.Mock).mockResolvedValue([
+            true,
+            { routes: [], userId: "" },
+        ]);
+        const empty = renderHook(() => useAllowedRoutes());
+        await waitFor(() => expect(empty.result.current.loading).toBe(false));
+        expect(empty.result.current.userId).toBeUndefined();
+    });
+
     it("can() returns false on fetch error and loading becomes false", async () => {
         (APIService.fetchAllowedApiRoutes as jest.Mock).mockResolvedValue([false, "Network error"]);
         const { result } = renderHook(() => useAllowedRoutes());

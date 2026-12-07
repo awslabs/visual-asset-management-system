@@ -89,17 +89,20 @@ def lambda_handler(event, context):
 
 
 def relative_subdir_from_manifest_path(relative_path):
-    """The input file's subdirectory within the asset, derived from its asset-relative manifest
-    path ('/parts/housing/model.obj' -> 'parts/housing'). A file at the asset root yields ''."""
-    trimmed = (relative_path or "").strip("/")
+    """The input file's folder within the asset as a key prefix, derived from its asset-relative
+    manifest path ('/parts/housing/model.obj' -> 'parts/housing/'). A file at the asset root yields ''.
+    Only the path's first '/' is removed and empty segments are kept: '//model.obj' is its own file in
+    the empty-named folder ('/'), not '/model.obj'."""
+    trimmed = (relative_path or "")
+    trimmed = (trimmed[1:] if trimmed.startswith("/") else trimmed).rstrip("/")
     if "/" not in trimmed:
         return ""
-    return trimmed.rsplit("/", 1)[0]
+    return trimmed.rsplit("/", 1)[0] + "/"
 
 
 def relative_subdir_from_asset_id(input_s3_asset_file_key, asset_id):
-    """The input file's subdirectory within the asset, located by the threaded assetId within the
-    file's full S3 key ('base/xidM/parts/housing/model.obj' + 'xidM' -> 'parts/housing'). Yields ''
+    """The input file's folder within the asset as a key prefix, located by the threaded assetId within
+    the file's full S3 key ('base/xidM/parts/housing/model.obj' + 'xidM' -> 'parts/housing/'). Yields ''
     when the assetId names no segment of the key, so an asset whose base location key does not
     contain it writes at the output root rather than at a guessed depth."""
     if not asset_id:
@@ -107,32 +110,23 @@ def relative_subdir_from_asset_id(input_s3_asset_file_key, asset_id):
     segments = (input_s3_asset_file_key or "").split("/")
     if asset_id not in segments:
         return ""
-    return "/".join(segments[segments.index(asset_id) + 1:-1])
+    return "".join(segment + "/" for segment in segments[segments.index(asset_id) + 1:-1])
 
 
 def input_relative_subdir(event, input_s3_asset_file_key):
     """The subdirectory the converted file is written under, relative to the output-files prefix.
 
-    The preferred source is the workflow manifest's first input file relativePath, which is
-    asset-relative already; the threaded assetId is the fallback. The subdirectory is never derived
-    from the S3 key on its own: an asset's root prefix within its bucket is configurable per bucket
-    (baseAssetsPrefix) and per asset (assetLocation), so the asset-relative part of a key is not
-    recoverable from the key alone.
-
-    The manifest read is best-effort. The vamsExecute lambda already read the same manifest at
-    launch, and this state carries no catch, so a transient read failure writes at the output root
-    rather than failing the state machine and leaving the workflow's task token unreported.
+    The preferred source is the input's asset-relative manifest path (``inputRelativePath``), which
+    ``vamsExecute`` read once from the workflow manifest at launch and ``openPipeline`` forwarded; a
+    read failure there reaches the task token, so this state never reads the manifest. The threaded
+    assetId is the fallback for an event from an older launcher (a run in flight during an upgrade).
+    The subdirectory is never derived from the S3 key on its own: an asset's root prefix within its
+    bucket is configurable per bucket (baseAssetsPrefix) and per asset (assetLocation), so the
+    asset-relative part of a key is not recoverable from the key alone.
     """
-    manifest_s3_location = manifestHelper.manifest_location(event)
-    if manifest_s3_location:
-        try:
-            manifest = manifestHelper.fetch_manifest(s3, manifest_s3_location)
-        except Exception as e:
-            logger.warning(f"Could not read the input manifest at {manifest_s3_location}: {e}")
-            manifest = None
-        input_files = (manifest or {}).get('inputFiles') or []
-        if input_files:
-            return relative_subdir_from_manifest_path((input_files[0] or {}).get('relativePath'))
+    relative_path = event.get('inputRelativePath') or ''
+    if relative_path:
+        return relative_subdir_from_manifest_path(relative_path)
     return relative_subdir_from_asset_id(input_s3_asset_file_key, event.get('assetId', ''))
 
 
@@ -160,8 +154,13 @@ def output_relative_subdir(relative_subdir, input_extension, output_extension):
     two relative paths — coincide. A format-changing conversion still lands directly beside its
     source, and the folder is constant per format, so it separates the output from the input rather
     than separating runs from each other (the workflow's own output path extension does that).
+
+    Both the input's and the returned subdirectory are key prefixes ('' at the root, else ending in
+    '/'); a leading or doubled '/' is an empty-named folder and is kept.
     """
-    subdir = (relative_subdir or "").strip("/")
+    subdir = relative_subdir or ""
+    if subdir and not subdir.endswith("/"):
+        subdir += "/"
     # Compared without the leading dot and case-folded: the input's extension is derived from the S3
     # key while the output's is whatever `outputType` carries, and that is caller data - the shipped
     # templates write ".glb", a caller may write "glb". A raw comparison reads those as a format
@@ -169,7 +168,7 @@ def output_relative_subdir(relative_subdir, input_extension, output_extension):
     # object, which is the outcome this function exists to prevent.
     if (input_extension or "").lstrip(".").lower() != (output_extension or "").lstrip(".").lower():
         return subdir
-    return f"{subdir}/{SAME_FORMAT_OUTPUT_SUBDIR}" if subdir else SAME_FORMAT_OUTPUT_SUBDIR
+    return f"{subdir}{SAME_FORMAT_OUTPUT_SUBDIR}/"
 
 
 def output_object_prefix(output_s3_asset_files_key, relative_subdir):
@@ -179,14 +178,17 @@ def output_object_prefix(output_s3_asset_files_key, relative_subdir):
 
     `aws s3 cp` takes the source file's own name for a destination ending in '/', which is what
     keeps the output name unchanged; a destination NOT ending in '/' would write a single object
-    named after the prefix instead. Exactly one separator joins the two parts, so a prefix that
-    already ends in '/' and a file at the asset root both compose without an empty segment.
+    named after the prefix instead. The subdirectory is a key prefix ('' at the root, else ending in
+    '/') appended as it is, so a prefix that already ends in '/' and a file at the asset root compose
+    without an extra separator, while an empty-named folder ('/' for '//model.obj') is kept.
     """
     prefix = output_s3_asset_files_key or ""
     if prefix and not prefix.endswith("/"):
         prefix += "/"
-    subdir = (relative_subdir or "").strip("/")
-    return f"{prefix}{subdir}/" if subdir else prefix
+    subdir = relative_subdir or ""
+    if subdir and not subdir.endswith("/"):
+        subdir += "/"
+    return f"{prefix}{subdir}"
 
 
 def auxiliary_object_key(auxiliary_files_key, object_name):

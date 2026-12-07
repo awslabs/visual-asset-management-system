@@ -218,6 +218,12 @@ export default function CreateDatabase({
     const [loadingGroups, setLoadingGroups] = useState(true);
     const [inProgress, setInProgress] = useState(false);
     const [formError, setFormError] = useState("");
+    // Validation messages wait for the first edit, as in UpdateAsset. The dialog opens with an
+    // empty name and description, and each fails its check; the Create button is disabled for the
+    // invalid form whether or not the messages are shown. One bucket message is different: with no
+    // bucket for the role, the field says so at once, because that explains an empty list rather
+    // than something the user typed.
+    const [isFormTouched, setIsFormTouched] = useState(false);
 
     // A failed permissions check is retried once each time the form opens (by the bucket list
     // below); the schema-binding field follows the retried answer.
@@ -345,7 +351,6 @@ export default function CreateDatabase({
                     const items: BucketOption[] = bucketsData.Items;
                     setBuckets(items);
                     setBucketsLoaded(true);
-                    console.log("Loaded buckets:", items);
 
                     // Show the bucket the database already uses as selected.
                     const current = items.find(
@@ -423,6 +428,7 @@ export default function CreateDatabase({
         setSavedState(null);
         setSelectedSchema(null);
         setInitialSchemaValue(null);
+        setIsFormTouched(false);
     };
 
     // Cancel or dismiss: the unsaved edits are dropped, so an edit form reopens on the database as
@@ -430,6 +436,7 @@ export default function CreateDatabase({
     const closeModal = () => {
         setOpen(false);
         setFormError("");
+        setIsFormTouched(false);
         if (!initState?.databaseId) {
             resetCreateForm();
             return;
@@ -469,6 +476,7 @@ export default function CreateDatabase({
             return;
         }
 
+        setIsFormTouched(true);
         setInProgress(true);
         setFormError("");
         try {
@@ -588,15 +596,18 @@ export default function CreateDatabase({
                         <SpaceBetween direction="vertical" size="s">
                             <FormField
                                 label={`${Synonyms.Database} Name`}
-                                errorText={validateDatabaseName(formState.databaseId)}
+                                errorText={
+                                    isFormTouched && validateDatabaseName(formState.databaseId)
+                                }
                                 constraintText="Required. 4-63 characters: letters, numbers, - and _ only."
                             >
                                 <Input
                                     value={formState.databaseId}
                                     disabled={inProgress || savedState !== null}
-                                    onChange={({ detail }) =>
-                                        setFormState({ ...formState, databaseId: detail.value })
-                                    }
+                                    onChange={({ detail }) => {
+                                        setIsFormTouched(true);
+                                        setFormState({ ...formState, databaseId: detail.value });
+                                    }}
                                     placeholder={`${Synonyms.Database} Name`}
                                     data-testid="database-name"
                                 />
@@ -604,14 +615,18 @@ export default function CreateDatabase({
                             <FormField
                                 label={`${Synonyms.Database} Description`}
                                 constraintText="Required. Max 256 characters."
-                                errorText={validateDatabaseDescriptionLength(formState.description)}
+                                errorText={
+                                    isFormTouched &&
+                                    validateDatabaseDescriptionLength(formState.description)
+                                }
                             >
                                 <Textarea
                                     value={formState.description}
                                     disabled={inProgress}
-                                    onChange={({ detail }) =>
-                                        setFormState({ ...formState, description: detail.value })
-                                    }
+                                    onChange={({ detail }) => {
+                                        setIsFormTouched(true);
+                                        setFormState({ ...formState, description: detail.value });
+                                    }}
                                     rows={4}
                                     placeholder={`${Synonyms.Database} Description`}
                                     data-testid="database-desc"
@@ -628,7 +643,9 @@ export default function CreateDatabase({
                                     !formState.defaultBucketId
                                         ? noBucketAvailable
                                             ? NO_BUCKET_AVAILABLE_MESSAGE
-                                            : "A default bucket is required"
+                                            : isFormTouched
+                                            ? "A default bucket is required"
+                                            : null
                                         : null
                                 }
                             >
@@ -642,6 +659,7 @@ export default function CreateDatabase({
                                 <Select
                                     selectedOption={selectedBucket}
                                     onChange={({ detail }) => {
+                                        setIsFormTouched(true);
                                         setSelectedBucket(detail.selectedOption);
                                         setFormState({
                                             ...formState,
@@ -678,12 +696,13 @@ export default function CreateDatabase({
                             >
                                 <Checkbox
                                     checked={formState.restrictMetadataOutsideSchemas || false}
-                                    onChange={({ detail }) =>
+                                    onChange={({ detail }) => {
+                                        setIsFormTouched(true);
                                         setFormState({
                                             ...formState,
                                             restrictMetadataOutsideSchemas: detail.checked,
-                                        })
-                                    }
+                                        });
+                                    }}
                                     disabled={inProgress}
                                 >
                                     Enable metadata schema restrictions
@@ -699,12 +718,13 @@ export default function CreateDatabase({
                             >
                                 <Input
                                     value={formState.restrictFileUploadsToExtensions || ""}
-                                    onChange={({ detail }) =>
+                                    onChange={({ detail }) => {
+                                        setIsFormTouched(true);
                                         setFormState({
                                             ...formState,
                                             restrictFileUploadsToExtensions: detail.value,
-                                        })
-                                    }
+                                        });
+                                    }}
                                     placeholder="e.g., .jpg,.png,.pdf or leave blank for all"
                                     disabled={inProgress}
                                     data-testid="database-file-extensions"
@@ -732,13 +752,14 @@ export default function CreateDatabase({
                                 >
                                     <Select
                                         selectedOption={selectedSchema}
-                                        onChange={({ detail }) =>
+                                        onChange={({ detail }) => {
+                                            setIsFormTouched(true);
                                             setSelectedSchema(
                                                 detail.selectedOption?.value
                                                     ? detail.selectedOption
                                                     : null
-                                            )
-                                        }
+                                            );
+                                        }}
                                         options={[
                                             ...(canUnbindComplianceSchema || !initialSchemaValue
                                                 ? [

@@ -46,7 +46,10 @@ def _create(base_prefix, existing_key):
     m.get_default_bucket_details = MagicMock(return_value={
         "bucketId": "b1", "bucketName": "asset-bucket", "baseAssetsPrefix": base_prefix})
     m.resolve_colocated_bucket_ids = MagicMock(return_value=["b1"])
-    m.check_s3_key_exists = MagicMock(return_value=True)
+    # Every key names a folder: a marker object for a key ending in '/', else objects under `{key}/` and
+    # nothing at the key itself (a key that names an object is refused after the reserved-folder check).
+    m.check_s3_key_exists = MagicMock(return_value=(existing_key or "").endswith("/"))
+    m.check_s3_folder_has_objects = MagicMock(return_value=True)
     m.assert_existing_key_not_owned = MagicMock(side_effect=_ReachedOwnershipCheck)
     request = m.CreateAssetRequestModel(
         databaseId="db-one", assetName="asset-a", description="a description", isDistributable=True, tags=[],
@@ -158,3 +161,13 @@ class TestReservedAssetId:
             m, error = _create_with_id(accepted)
             assert error is not None and "Database does not exist" in error, (accepted, error)
             m.database_table.get_item.assert_called_once()
+
+
+@pytest.mark.unit
+class TestMissingDatabaseMessage:
+    def test_a_missing_database_is_reported_with_the_prefix_once(self):
+        # VAMSGeneralErrorResponse adds "VAMS General Error: " itself; the raise passed a message
+        # that already carried it, so the answer read "VAMS General Error: VAMS General Error: ..."
+        # (#2202).
+        m, error = _create_with_id(None)
+        assert error == "VAMS General Error: Database does not exist", error

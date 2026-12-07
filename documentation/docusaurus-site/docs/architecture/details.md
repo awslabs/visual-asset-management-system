@@ -247,6 +247,7 @@ Each pipeline step in a workflow receives designated Amazon S3 output paths from
 | 3D Preview Thumbnail (SYSTEM - Preview)    | AWS Batch (Fargate)                                         | Generate GIF/JPG/PNG preview thumbnails for 3D files                                                     |
 | Media Preview Thumbnail (SYSTEM - Preview) | AWS Batch (Fargate), the 3D Preview Thumbnail container     | Generate JPEG/GIF previews for images, TGA/TIFF and video (optional)                                     |
 | Coordinate Transform                       | AWS Batch (Fargate)                                         | Reproject point clouds between coordinate reference systems                                              |
+| COG Conversion                             | AWS Batch (Fargate)                                         | Convert a georeferenced TIFF into a Cloud Optimized GeoTIFF for the Search map                           |
 | Point Cloud Potree Viewer                  | AWS Batch (Fargate)                                         | Generate Potree octree data for point cloud visualization                                                |
 | Gaussian Splatting (Splat Toolbox)         | AWS Batch (GPU)                                             | Generate Gaussian splat reconstructions                                                                  |
 | Video SOP/BOM Extraction                   | AWS Batch (Fargate)                                         | Teardown-video transcription and SOP/BOM extraction using Amazon Transcribe and Amazon Bedrock           |
@@ -259,6 +260,7 @@ Each pipeline step in a workflow receives designated Amazon S3 output paths from
 | RapidPipeline (ECS)                        | Amazon ECS (Fargate)                                        | RapidPipeline integration via Amazon ECS                                                                 |
 | RapidPipeline (EKS)                        | Amazon EKS                                                  | RapidPipeline integration via Amazon EKS                                                                 |
 | Model Optimization (ModelOps)              | Amazon ECS (Fargate)                                        | Optimize 3D models for web delivery                                                                      |
+| Zip Archive (SYSTEM - Utility)             | AWS Batch (Fargate)                                         | Stream files, folders or a whole asset into a zip, tar or tar.gz archive for Download as Zip             |
 
 ## Configuration Flow
 
@@ -315,7 +317,7 @@ An enabled add-on adds feature flags of its own, which are listed on the add-on'
 
 ## Nested Stack Dependency Chain
 
-The following diagram shows the nested stacks that `CoreVAMSStack` builds and the deployment order declared between them. Each solid arrow is an explicit `addStackDependency()` call in `infra/lib/core-stack.ts`, drawn from the prerequisite stack to the stack that deploys after it; the stacks the root points at declare no dependency, except LocationService, which declares one on StaticWeb when the static web stack is built. RestApi renders the routes that ApiBuilder, ApiBuilder2, ApiBuilder3, SearchBuilder, AddonBuilder, and CustomBuilder register into a single Amazon API Gateway REST API, so it deploys after each of them. The dashed arrow is declared only under a condition: AddonBuilder deploys after ApiBuilder only while an enabled add-on invokes a function built there. ApiBuilder3 is built only while `app.auditLogging.search.enabled` is `true` (the default; `false` in the EU Sovereign Cloud template).
+The following diagram shows the nested stacks that `CoreVAMSStack` builds and the deployment order declared between them. Each solid arrow is an explicit `addStackDependency()` call in `infra/lib/core-stack.ts`, drawn from the prerequisite stack to the stack that deploys after it; the stacks the root points at declare no dependency, except LocationService, which declares one on StaticWeb when the static web stack is built. RestApi renders the routes that ApiBuilder, ApiBuilder2, ApiBuilder3, SearchBuilder, AddonBuilder, and CustomBuilder register into a single Amazon API Gateway REST API, so it deploys after each of them. The dashed arrows are declared only under a condition: AddonBuilder deploys after ApiBuilder only while an enabled add-on invokes a function built there, and after ApiBuilder2 only while an enabled add-on registers a pipeline through the `vamsSchema` import function built there. ApiBuilder3 is built only while `app.auditLogging.search.enabled` is `true` (the default; `false` in the EU Sovereign Cloud template).
 
 Stacks also read each other's outputs (the Lambda layers, `storageResources`, `authResources`, and the VPC), and AWS CloudFormation orders each such reference implicitly. StaticWeb reads the REST API endpoint and `authResources`, and declares its dependencies on RestApi and AuthBuilder explicitly. The dotted arrow from PipelineBuilder to SearchBuilder is an explicit dependency declared only when `vectorSearch.enabled` is `true`, so the vector reindex custom resource runs after the system pipelines it launches exist. When `env.loadContextIgnoreVPCStacks` is `true`, ApiBuilder, ApiBuilder2, ApiBuilder3, SearchBuilder, PipelineBuilder, AddonBuilder, CustomBuilder, RestApi, and StaticWeb are not built.
 
@@ -355,6 +357,7 @@ graph TD
     SRB --> Addon["AddonBuilder"]
     RNB --> Addon
     APIBuild -.-> Addon
+    APIBuild2 -.-> Addon
 
     SRB --> Custom["CustomBuilder"]
     RNB --> Custom

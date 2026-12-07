@@ -50,9 +50,16 @@ const RESOURCE_NAMES_PY = path.join(BACKEND_ROOT, "common", "resourceNames.py");
 /**
  * Python packages (and single modules) whose functions the reachability walk follows into.
  * `common.assetProvenance` is followed for `record_indexed_change`, the change stamp the trigger
- * writes on the asset row through the table handle it is passed.
+ * writes on the asset row through the table handle it is passed. `common.notificationRecipients` is
+ * followed for `clear_recipients`, the subscriber check the compliance notifications make before
+ * they publish (the subscription and user tables it reads).
  */
-const FOLLOWED_PACKAGES = ["handlers.compliance", "common.compliance", "common.assetProvenance"];
+const FOLLOWED_PACKAGES = [
+    "handlers.compliance",
+    "common.compliance",
+    "common.assetProvenance",
+    "common.notificationRecipients",
+];
 
 /** `boto3` Table methods that mutate rows. Any other reference to a table is a read. */
 const WRITE_METHODS = new Set([
@@ -515,13 +522,28 @@ const NOT_FOLLOWED_READS: Record<string, string[]> = {
 /**
  * Single-item reads granted as GetItem only. Saving a pipeline rule checks that the caller may run
  * its workflow (`complianceSchemaService.may_run_workflow`): one GetItem of the workflow and one of
- * each pipeline it names, and nothing else on either table.
+ * each pipeline it names, and nothing else on either table. The notifying functions read the
+ * subscription and user tables the same way.
  */
 const GET_ITEM_ONLY_READS: Record<string, string[]> = {
     "handlers.compliance.complianceSchemaService": [
         "WORKFLOW_STORAGE_TABLE_V2",
         "PIPELINE_STORAGE_TABLE_V2",
     ],
+    // The subscriber check before a notification (common/notificationRecipients.py): one GetItem of
+    // the asset's subscription row and one of each subscriber's user record.
+    ...Object.fromEntries(
+        [
+            "complianceCascadeExecutor",
+            "complianceEvaluateService",
+            "complianceQuarantineService",
+            "complianceTrigger",
+            "complianceWorkflowCallback",
+        ].map((name) => [
+            `handlers.compliance.${name}`,
+            ["SUBSCRIPTIONS_STORAGE_TABLE", "USER_STORAGE_TABLE"],
+        ])
+    ),
 };
 
 /** `deriveNeeds` with the narrow reads (retirement record, run-rights check) and the move's writes. */
@@ -908,6 +930,29 @@ describe("compliance Lambda table grants cover the tables the handlers reach", (
             index: false,
         });
         expect(callback.get("ASSET_STORAGE_TABLE")).toMatchObject({ write: false });
+    });
+
+    test("every compliance Lambda that notifies reads the subscription and user tables", () => {
+        // The subscriber check before a notification (common/notificationRecipients.py) reads the
+        // asset's subscription row and each subscriber's user record, and writes neither. Positive
+        // control for the coverage test below: without the followed module these needs are absent.
+        for (const name of [
+            "complianceCascadeExecutor",
+            "complianceEvaluateService",
+            "complianceQuarantineService",
+            "complianceTrigger",
+            "complianceWorkflowCallback",
+        ]) {
+            const needs = deriveNeeds(`handlers.compliance.${name}`);
+            expect([name, needs.get("SUBSCRIPTIONS_STORAGE_TABLE")]).toEqual([
+                name,
+                expect.objectContaining({ write: false }),
+            ]);
+            expect([name, needs.get("USER_STORAGE_TABLE")]).toEqual([
+                name,
+                expect.objectContaining({ write: false }),
+            ]);
+        }
     });
 
     test("every compliance Lambda is granted every table its code reaches", () => {

@@ -37,6 +37,7 @@ import { AddonBuilderNestedStack } from "./nestedStacks/addon/addonBuilder-neste
 import { CustomBuilderNestedStack } from "./nestedStacks/custom/customBuilder-nestedStack";
 import { IamRoleTransform } from "./aspects/iam-role-transform.aspect";
 import { LogRetentionAspect } from "./aspects/log-retention.aspect";
+import { LambdaVpcEniPermissionsAspect } from "./aspects/lambda-vpc-eni-permissions.aspect";
 import * as s3AssetBuckets from "./helper/s3AssetBuckets";
 import { Aspects } from "aws-cdk-lib";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
@@ -109,6 +110,15 @@ export class CoreVAMSStack extends cdk.Stack {
             priority: AspectPriority.MUTATING,
         });
 
+        // While there is a VPC, every Lambda role keeps the network interface permissions, so an update
+        // that takes a function out of the VPC does not orphan its network interfaces. Runs before
+        // CDK Nag so the checks see the result.
+        if (props.config.app.useGlobalVpc.enabled) {
+            Aspects.of(this).add(new LambdaVpcEniPermissionsAspect(), {
+                priority: AspectPriority.MUTATING,
+            });
+        }
+
         //Setup GovCloud Feature Enabled
         if (props.config.app.govCloud.enabled) {
             this.enabledFeatures.push(VAMS_APP_FEATURES.GOVCLOUD);
@@ -158,6 +168,14 @@ export class CoreVAMSStack extends cdk.Stack {
             resourceNameRegistry,
             props.crossRegionBucketTopics || {}
         );
+
+        // Asset bucket registrations whose configured assetLayout differs from the stored layout, which
+        // the deployment keeps (#1979). A root-stack output, so cdk deploy prints it.
+        new cdk.CfnOutput(this, "AssetBucketLayoutWarnings", {
+            value: storageResourcesNestedStack.assetBucketLayoutWarnings,
+            description:
+                "Asset bucket registrations whose assetLayout in the configuration differs from the stored layout, which is kept ('none' when every one matches)",
+        });
 
         //Deploy Resource Names SSM Parameters (nested stack). Deploys directly after storage
         //and before the downstream Lambda-bearing stacks so the parameters exist before any of
@@ -366,12 +384,15 @@ export class CoreVAMSStack extends cdk.Stack {
                 storageResources: storageResourcesNestedStack.storageResources,
                 lambdaCommonBaseLayer: lambdaLayers.lambdaCommonBaseLayer,
                 vpc: this.vpc,
+                vpceSecurityGroup: this.vpceSecurityGroup,
                 isolatedSubnets: this.subnetsIsolated,
                 privateSubnets: this.subnetsPrivate,
                 registry: apiRouteRegistry,
                 // The API key service built in ApiBuilder; an add-on that mints temporary session
                 // keys invokes it.
                 apiKeyServiceFunction: apiBuilderNestedStack.apiKeyServiceFunction,
+                importGlobalPipelineWorkflowV2FunctionName:
+                    apiBuilder2NestedStack.importGlobalPipelineWorkflowV2FunctionName,
             });
             addonBuilderNestedStack.addStackDependency(storageResourcesNestedStack);
             addonBuilderNestedStack.addStackDependency(resourceNamesNestedStack);
@@ -381,6 +402,11 @@ export class CoreVAMSStack extends cdk.Stack {
             if (addonBuilderNestedStack.usesApiKeyService) {
                 addonBuilderNestedStack.addStackDependency(apiBuilderNestedStack);
             }
+            // An add-on pipeline's V2 vamsSchema registration CRs invoke the import lambda built in
+            // ApiBuilder2.
+            if (addonBuilderNestedStack.invokesVamsSchemaImportFunction) {
+                addonBuilderNestedStack.addStackDependency(apiBuilder2NestedStack);
+            }
 
             this.enabledFeatures.push(...addonBuilderNestedStack.enabledFeatures);
 
@@ -389,9 +415,12 @@ export class CoreVAMSStack extends cdk.Stack {
             // does not build. The value is a plain string, so it adds no cross-stack reference.
             // The audit log search switch (a core feature gated like an add-on, so its /audit routes
             // leave the listings when it is off) is carried in the same list.
+            // Natural-language search (app.vectorSearch.enabled) is the other such core feature: its
+            // POST /search/nlp route exists only when it is on (SearchBuilderNestedStack).
             const addonFeaturesEnabled = [
                 ...addonBuilderNestedStack.enabledFeatures,
                 ...(auditSearchEnabled ? [VAMS_APP_FEATURES.AUDITLOGSEARCH] : []),
+                ...(props.config.app.vectorSearch.enabled ? [VAMS_APP_FEATURES.VECTORSEARCH] : []),
             ].join(",");
             for (const listingFunction of [
                 ...apiBuilderNestedStack.addonFeatureListingFunctions,
@@ -456,7 +485,8 @@ export class CoreVAMSStack extends cdk.Stack {
                 configureApiCloudWatchRoleReuse(
                     this,
                     apiNestedStack.apiImplementation.restApi,
-                    awsEnv ? awsEnv["IamRoleNamePrefix"] : undefined
+                    awsEnv ? awsEnv["IamRoleNamePrefix"] : undefined,
+                    props.config.app.iamRoleConfig?.useCustomVamsStackRoles === true
                 );
             }
             apiNestedStack.addStackDependency(storageResourcesNestedStack);
@@ -582,7 +612,10 @@ export class CoreVAMSStack extends cdk.Stack {
             }
 
             let useCasefunctionNumber = 1;
-            for (const pipelineVamsExecuteLambdaFunction of pipelineBuilderNestedStack.pipelineVamsLambdaFunctionNames) {
+            for (const pipelineVamsExecuteLambdaFunction of [
+                ...pipelineBuilderNestedStack.pipelineVamsLambdaFunctionNames,
+                ...addonBuilderNestedStack.pipelineVamsLambdaFunctionNames,
+            ]) {
                 const pipelineVamsExecuteLambdaFunctionOutput = new cdk.CfnOutput(
                     this,
                     `VamsPipelineExecuteLambdaFunctionOutput_${useCasefunctionNumber}`,
@@ -766,7 +799,7 @@ export class CoreVAMSStack extends cdk.Stack {
                     NagSuppressions.addResourceSuppressions(fn, [
                         {
                             id: "AwsSolutions-L1",
-                            reason: "The lambda function is configured with the appropriate runtime version",
+                            reason: "Accepted: Python 3.12 or Node.js 22 (VAMS-tested), or a runtime CDK pins.",
                         },
                     ]);
                 }

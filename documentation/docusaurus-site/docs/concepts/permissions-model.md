@@ -73,8 +73,9 @@ authorization tiers. `basicReadOnly` grants GET on the read paths (assets, files
 pipelines, workflows, executions, tags, comments, subscriptions, metadata schemas), the non-mutating
 POST paths (`/auth/routes`, `/search`, `/check-subscription`), the file download request
 (`POST /database/{databaseId}/assets/{assetId}/download`, which the file viewers use), the asset export
-request (`POST /database/{databaseId}/assets/{assetId}/export`), and management of the caller's own API
-keys. It holds no compliance constraint.
+request (`POST /database/{databaseId}/assets/{assetId}/export`), `DELETE /unsubscribe`, so its users can
+unsubscribe themselves from asset notifications, and management of the caller's own API keys. It holds
+no `POST /subscriptions`, so its users cannot subscribe, and no compliance constraint.
 
 Two routes are administrative and belong to `admin` alone: detailed execution logs
 (`GET /workflows/executions/{executionId}/logs`) and execution permanent delete
@@ -294,7 +295,6 @@ The following web routes can be checked via the `web` object type with the `rout
 | `/auth/cognitousers`                                                 | Amazon Cognito user management        |
 | `/auth/constraints`                                                  | Constraint management                 |
 | `/auth/roles`                                                        | Role management                       |
-| `/auth/subscriptions`                                                | Subscription management               |
 | `/auth/tags`                                                         | Tag management                        |
 | `/auth/tags/:databaseId`                                             | Tag management (database-scoped)      |
 | `/auth/userroles`                                                    | User-role assignment                  |
@@ -525,11 +525,22 @@ On a `pipeline` or `workflow` object, `POST` means **create** and `PUT` means **
 
 ### Subscription routes
 
-| Route                 | Methods                | Tier 2 Object Type | Tier 2 Fields                                                 |
-| --------------------- | ---------------------- | ------------------ | ------------------------------------------------------------- |
-| `/subscriptions`      | GET, PUT, POST, DELETE | `asset`            | `assetName`, `databaseId`, `assetType`, `tags`                |
-| `/check-subscription` | POST                   | `asset`            | `assetName`, `databaseId`, `assetType`, `tags` (non-mutating) |
-| `/unsubscribe`        | DELETE                 | `asset`            | `assetName`, `databaseId`, `assetType`, `tags`                |
+| Route                 | Methods     | Tier 2 Object Type              | Tier 2 Fields                                                                         |
+| --------------------- | ----------- | ------------------------------- | ------------------------------------------------------------------------------------- |
+| `/subscriptions`      | GET         | `asset` (`GET`, per listed row) | `assetName`, `databaseId`, `assetType`, `tags`; lists only the caller's own entries   |
+| `/subscriptions`      | POST        | `asset` (`GET`)                 | `assetName`, `databaseId`, `assetType`, `tags`; subscribes the caller only            |
+| `/subscriptions`      | PUT, DELETE | -- (refused for every caller)   | --                                                                                    |
+| `/check-subscription` | POST        | `asset` (`GET`)                 | `assetName`, `databaseId`, `assetType`, `tags`; checks the caller only (non-mutating) |
+| `/unsubscribe`        | DELETE      | `asset` (`GET`)                 | `assetName`, `databaseId`, `assetType`, `tags`; removes the caller's own entry only   |
+
+Every subscription route acts only for the caller, administrators included, and no role or constraint
+lets a caller subscribe, list, check, or remove another user. Subscribing and unsubscribing yourself
+need the route and `GET` on the asset. `PUT /subscriptions` and `DELETE /subscriptions` return `403` for
+every caller once the route is authorized. The read-only roles (the `database-readonly` and
+`global-readonly` templates and the seeded `basicReadOnly` role) hold `DELETE /unsubscribe` but no
+`POST /subscriptions`, so their users can unsubscribe themselves but cannot subscribe. Because both
+routes check `GET` on the asset, users whose role carries the Deny Tagged Asset Editing overlay can
+subscribe and unsubscribe themselves on tagged assets they can read.
 
 ### Tag and tag type routes
 
@@ -579,9 +590,11 @@ The routes are deployed unless `app.auditLogging.search.enabled` is `false`, as 
 
 ### Add-on routes
 
-| Route                  | Methods | Tier 2 Object Type | Tier 2 Fields                                  |
-| ---------------------- | ------- | ------------------ | ---------------------------------------------- |
-| `/addon/physna/viewer` | GET     | `asset`            | `assetName`, `databaseId`, `assetType`, `tags` |
+| Route                       | Methods | Tier 2 Object Type         | Tier 2 Fields                                  |
+| --------------------------- | ------- | -------------------------- | ---------------------------------------------- |
+| `/addon/physna/viewer`      | GET     | `asset`                    | `assetName`, `databaseId`, `assetType`, `tags` |
+| `/addon/miris/asset-status` | GET     | `asset`                    | `assetName`, `databaseId`, `assetType`, `tags` |
+| `/addon/miris/viewer-key`   | POST    | `asset` (checked as `GET`) | `assetName`, `databaseId`, `assetType`, `tags` |
 
 #### EDH Workstations routes
 

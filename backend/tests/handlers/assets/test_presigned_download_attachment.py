@@ -203,7 +203,7 @@ class TestPresignedParams:
         params = s3.presigned_get_object_params({"Bucket": "b", "Key": 'asset1/Grüße "x", y.txt'},
                                                 attachment=True)
         client = boto3.client("s3", region_name="us-east-1", aws_access_key_id="AKIDEXAMPLE",
-                              aws_secret_access_key="example-secret")
+                              aws_secret_access_key="example-secret")  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         url = client.generate_presigned_url("get_object", Params=params, ExpiresIn=60)
         query = parse_qs(urlsplit(url).query)
         assert query["response-content-disposition"] == [params["ResponseContentDisposition"]]
@@ -215,7 +215,7 @@ class TestPresignedParams:
         s3 = _shipped_s3()
         params = s3.presigned_get_object_params({"Bucket": "b", "Key": f"asset1/{name}"}, attachment=True)
         client = boto3.client("s3", region_name="us-east-1", aws_access_key_id="AKIDEXAMPLE",
-                              aws_secret_access_key="example-secret")
+                              aws_secret_access_key="example-secret")  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         url = client.generate_presigned_url("get_object", Params=params, ExpiresIn=60)
         raw = [p.split("=", 1)[1] for p in urlsplit(url).query.split("&")
                if p.startswith("response-content-disposition=")]
@@ -282,10 +282,12 @@ class TestDownloadAssetUrls:
         assert by_key["asset1/sub/drawing.svg"]["ResponseContentType"] == "image/svg+xml"
         assert "ResponseContentType" not in by_key["asset1/sub/photo.png"]
 
-    def test_a_folder_prefix_url_is_a_bare_attachment(self, download):
-        download.download_asset_file("db1", "asset1",
-                                     _parse_download({"downloadType": "assetFile", "key": "/okdir/"}))
-        assert _signed_params(download.s3)["ResponseContentDisposition"] == "attachment"
+    def test_a_folder_key_signs_no_url(self, download):
+        """#1186: a folder key answers 400 and nothing is signed."""
+        with pytest.raises(download.VAMSGeneralErrorResponse):
+            download.download_asset_file("db1", "asset1",
+                                         _parse_download({"downloadType": "assetFile", "key": "/okdir/"}))
+        download.s3.generate_presigned_url.assert_not_called()
 
     @pytest.mark.parametrize("preview_key", ["previews/asset1/thumb.png", "previews/asset1/thumb.jpg"])
     def test_the_asset_preview_url_stays_inline(self, download, preview_key):
@@ -337,8 +339,8 @@ def bulk_download(monkeypatch):
     monkeypatch.setattr(m, "presigned_get_object_params", _shipped_s3().presigned_get_object_params)
     token = base64.b64encode(random.Random(2026).randbytes(900)).decode()
     assert len(token) == 1200
-    client = boto3.client("s3", region_name="us-west-2", aws_access_key_id="ASIAEXAMPLEEXAMPLE00",
-                          aws_secret_access_key="example-secret", aws_session_token=token)
+    client = boto3.client("s3", region_name="us-west-2", aws_access_key_id="ASIAEXAMPLEEXAMPLE00",  # pragma: allowlist secret - test fixture, an example key id, not a credential
+                          aws_secret_access_key="example-secret", aws_session_token=token)  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
     m.s3.generate_presigned_url.side_effect = client.generate_presigned_url
     return m
 
@@ -368,6 +370,64 @@ class TestBulkResponseSize:
             assert len(raw) == 1 and len(raw[0]) <= s3.ATTACHMENT_DISPOSITION_MAX_LENGTH
         envelope = json.dumps(bulk_download.success(body=response.dict()))
         assert len(envelope.encode()) <= BULK_RESPONSE_BUDGET, len(envelope.encode())
+
+
+# The longest folder path a key leaves room for: S3 caps a key at 1,024 bytes of UTF-8.
+def _long_folder_keys(char, count):
+    folder = char * ((1024 - len(BULK_ASSET_FOLDER) - 16) // len(char.encode()))
+    return [{"key": "/%s/%04d.txt" % (folder, i), "versionId": BULK_VERSION_ID} for i in range(count)]
+
+
+@pytest.mark.unit
+class TestBulkResponseOverTheBudgetIsRefused:
+    """A bulk response the Lambda limit could not carry is refused with a message, not sent (#2056)."""
+
+    def test_a_full_request_of_the_longest_ascii_keys_is_signed(self, bulk_download):
+        from models.assetsV3 import MAX_DOWNLOAD_RESPONSE_BYTES, MAX_KEYS_PER_DOWNLOAD_REQUEST
+        keys = _long_folder_keys("a", MAX_KEYS_PER_DOWNLOAD_REQUEST)
+        response = bulk_download.download_asset_files_bulk(
+            "db1", "asset1", _parse_download({"downloadType": "assetFile", "keys": keys}))
+        assert len(response.files) == MAX_KEYS_PER_DOWNLOAD_REQUEST
+        assert all(f.success for f in response.files)
+        # Over 5 MiB, so a smaller budget would refuse a request that fits the Lambda limit
+        assert 5 * 1024 * 1024 < bulk_download.bulk_response_bytes(response) <= MAX_DOWNLOAD_RESPONSE_BYTES
+        envelope = json.dumps(bulk_download.success(body=response.dict()))
+        assert len(envelope.encode()) <= LAMBDA_RESPONSE_LIMIT
+
+    @pytest.mark.parametrize("char", ["\u4e2d"], ids=["3-byte-folder"])
+    def test_a_full_request_of_long_folder_keys_is_refused(self, bulk_download, char):
+        from models.assetsV3 import MAX_KEYS_PER_DOWNLOAD_REQUEST
+        from models.common import VAMSGeneralErrorResponse
+        keys = _long_folder_keys(char, MAX_KEYS_PER_DOWNLOAD_REQUEST)
+        with pytest.raises(VAMSGeneralErrorResponse) as refusal:
+            bulk_download.download_asset_files_bulk(
+                "db1", "asset1", _parse_download({"downloadType": "assetFile", "keys": keys}))
+        assert refusal.value.user_message == (
+            "Download request too large; split the keys across several requests")
+        assert refusal.value.status_code == 400
+        # The message names no key
+        assert char * 8 not in str(refusal.value)
+
+    def test_the_same_keys_in_a_smaller_request_are_signed(self, bulk_download):
+        from models.assetsV3 import MAX_DOWNLOAD_RESPONSE_BYTES
+        keys = _long_folder_keys("\u4e2d", 300)
+        response = bulk_download.download_asset_files_bulk(
+            "db1", "asset1", _parse_download({"downloadType": "assetFile", "keys": keys}))
+        assert len(response.files) == 300 and all(f.success for f in response.files)
+        assert bulk_download.bulk_response_bytes(response) <= MAX_DOWNLOAD_RESPONSE_BYTES
+
+    def test_the_measured_size_covers_the_proxy_envelope_body(self, bulk_download):
+        keys = _long_folder_keys("\u4e2d", 50)
+        response = bulk_download.download_asset_files_bulk(
+            "db1", "asset1", _parse_download({"downloadType": "assetFile", "keys": keys}))
+        envelope = json.dumps(bulk_download.success(body=response.dict()))
+        measured = bulk_download.bulk_response_bytes(response)
+        # The envelope adds only its status code and headers to the measured body
+        assert 0 < len(envelope.encode()) - measured < 4096
+
+    def test_the_budget_leaves_headroom_under_the_lambda_limit(self):
+        from models.assetsV3 import MAX_DOWNLOAD_RESPONSE_BYTES
+        assert MAX_DOWNLOAD_RESPONSE_BYTES <= LAMBDA_RESPONSE_LIMIT - 64 * 1024
 
 
 @pytest.mark.unit

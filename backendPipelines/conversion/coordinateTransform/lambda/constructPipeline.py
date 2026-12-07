@@ -17,7 +17,7 @@ retry_config = Config(retries={'max_attempts': 5, 'mode': 'adaptive'})
 logger = safeLogger(service="ConstructPipeline-CoordinateTransform")
 
 s3 = boto3.client('s3', config=retry_config)
-sfn = boto3.client('stepfunctions', region_name=os.environ.get('AWS_REGION', 'us-east-1'), config=retry_config)
+sfn = boto3.client('stepfunctions', region_name=os.environ['AWS_REGION'], config=retry_config)
 
 # The input's launch version travels as a second Batch command argument, {"inputVersions": {<stage
 # type>: <version id>}}, never inside the definition. An image built before the field parses the
@@ -70,7 +70,7 @@ def _merge_metadata_into_params(
         sourceCrs, targetCrs, outputFormats,
         sourceScaleFactor, targetScaleFactor,
         applyScaleCorrection, combinedScaleFactor,
-        chunkSize, enforceSourceCrs, onMismatch, compressLaz
+        chunkSize, enforceSourceCrs, onMismatch, compressLaz, colorDepth
     """
     RECOGNIZED_KEYS = {
         "sourcecrs": "sourceCrs",
@@ -84,6 +84,7 @@ def _merge_metadata_into_params(
         "enforcesourcecrs": "enforceSourceCrs",
         "onmismatch": "onMismatch",
         "compresslaz": "compressLaz",
+        "colordepth": "colorDepth",
     }
 
     # Parse base parameters
@@ -157,6 +158,25 @@ def _as_bool(value):
     return None
 
 
+# The values colorDepth takes: the bit depth of a LAS/LAZ file's colour values, or `auto` to read the
+# whole file (the container's ColorDepth enum is the same set).
+_COLOR_DEPTHS = ("auto", "8", "16")
+
+
+def _color_depth(value):
+    """The colorDepth a parameter value names: "auto", "8" or "16" (a number or a string, any case).
+    An absent or blank value is "auto"; anything else raises, so a typo does not silently mean auto."""
+    if value is None:
+        return "auto"
+    if not isinstance(value, bool):
+        text = str(value).strip().lower()
+        if text == "":
+            return "auto"
+        if text in _COLOR_DEPTHS:
+            return text
+    raise ValueError(f"colorDepth must be auto, 8 or 16, but {value!r} was supplied")
+
+
 def _output_formats_list(value):
     """The output-format list a parameter value stands for, whichever form it arrived in."""
     if isinstance(value, str):
@@ -167,7 +187,8 @@ def _output_formats_list(value):
 
 
 def _validated_transform_params(input_parameters):
-    """The merged parameter set with compressLaz resolved to a real boolean.
+    """The merged parameter set with compressLaz resolved to a real boolean and colorDepth to one of
+    "auto", "8" and "16" (anything else is refused).
 
     LAZ is the compressed LAS format, so `compressLaz: false` with `laz` in `outputFormats` asks for
     a compressed file and for it not to be compressed. That run is refused rather than served with
@@ -184,8 +205,12 @@ def _validated_transform_params(input_parameters):
                   if isinstance(input_parameters, str) else input_parameters)
     except (json.JSONDecodeError, TypeError):
         return input_parameters
-    if not isinstance(params, dict) or "compressLaz" not in params:
+    if not isinstance(params, dict):
         return input_parameters
+    if "colorDepth" in params:
+        params["colorDepth"] = _color_depth(params["colorDepth"])
+    if "compressLaz" not in params:
+        return json.dumps(params) if "colorDepth" in params else input_parameters
 
     compress = _as_bool(params["compressLaz"])
     if compress is None:

@@ -25,7 +25,9 @@ from common.s3PathPatterns import (
 from common.apiRoutes import API_ASSET_EXPORT
 from common.dynamoDbMetadataKeys import HIDDEN_FIELD_PREFIX
 from common.dynamodb import query_all_items, batch_get_items
-from common.assetLocations import contains, is_folder_location, normalize_base_prefix, relative_path_in
+from common.assetLocations import (
+    contains, is_folder_location, normalize_base_prefix, normalize_location, relative_path_in,
+)
 from common.s3 import validateUnallowedFileExtensionAndContentType
 from common.validators import validate
 from common.s3 import region_routing_s3_client, bucket_region_fields, presigned_get_object_params
@@ -36,6 +38,9 @@ from handlers.authz import CasbinEnforcer
 from handlers.auth import request_to_claims
 from customLogging.logger import safeLogger
 from customLogging.auditLogging import audited_handler, log_action, log_file_download_bulk
+from models.common import BucketNotConnectedError, bucket_not_connected_error
+from common.bucketRegistrations import require_connected
+from common.fileAttribution import nested_locations_of_asset
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, commonHeaders, validation_error_message
 from models.common import VAMSAuthorizationDeniedResponse, VAMSAssetNotFoundResponse
 from models.assetExport import (
@@ -144,6 +149,7 @@ def get_default_bucket_details(bucketId: str) -> Dict:
             Limit=1
         )
         bucket = bucket_response.get("Items", [{}])[0] if bucket_response.get("Items") else {}
+        require_connected(bucket)
         bucket_id = bucket.get('bucketId')
         bucket_name = bucket.get('bucketName')
         base_assets_prefix = bucket.get('baseAssetsPrefix')
@@ -872,7 +878,7 @@ def get_asset_file_versions(databaseId: str, assetId: str, assetVersionId: str) 
 
 def list_s3_files(bucket: str, prefix: str, max_objects: Optional[int] = None,
                   start_after_key: Optional[str] = None,
-                  exclude_folders: bool = False) -> List[Dict]:
+                  exclude_folders: bool = False, nested=None) -> List[Dict]:
     """List the current version of every object under an asset prefix
 
     A single paginated list_object_versions walk carries VersionId inline for each key, so the
@@ -894,15 +900,20 @@ def list_s3_files(bucket: str, prefix: str, max_objects: Optional[int] = None,
             root marker, which is why the export was returning exactly one fewer file than requested
             at every page size.
 
+        nested: The asset's ``NestedLocations``. A key another asset's location holds is that asset's
+            file, not this asset's: it is left out before it is built or counted against
+            `max_objects`, as every file route leaves it out.
+
     Returns:
         List of file dictionaries in S3 key order.
     """
     files = []
 
     try:
-        # The listing prefix is the location key itself; a single-file location also matches keys
-        # that only share its characters, so each listed key is kept only when the location holds it
-        location = prefix
+        # The listing prefix is the location key without a stored leading '/', the keys uploads write and the
+        # file routes act on (#2240); a single-file location also matches keys that only share its
+        # characters, so each listed key is kept only when the location holds it
+        location = prefix = normalize_location(prefix)
         single_file = not is_folder_location(location)
 
         list_kwargs = {'Bucket': bucket, 'Prefix': prefix, 'MaxKeys': S3_LISTING_PAGE_SIZE}
@@ -930,6 +941,9 @@ def list_s3_files(bucket: str, prefix: str, max_objects: Optional[int] = None,
                     continue
 
                 if single_file and not contains(location, key):
+                    continue
+
+                if nested is not None and not nested.keep(key):
                     continue
 
                 is_folder = key.endswith('/')
@@ -1361,9 +1375,13 @@ def process_asset_batch(
         asset_info, asset = authorized_assets[position]
         bucket_details = get_default_bucket_details(asset['bucketId'])
         asset_location_key = asset.get('assetLocation', {}).get('Key', '')
+        # Files a nested asset's location holds are that asset's: they are neither listed nor signed here
+        nested = nested_locations_of_asset(asset_table, buckets_table, asset, bucket_details['bucketName'],
+                                           asset_location_key, asset_table_name=asset_storage_table_name)
         files = list_s3_files(
             bucket_details['bucketName'],
             asset_location_key,
+            nested=nested,
             max_objects=file_budget,
             start_after_key=start_after_key if position == 0 else None,
             # Folders the request is going to discard must not be counted against the budget the
@@ -1388,6 +1406,10 @@ def process_asset_batch(
                 position = futures[future]
                 try:
                     listings[position] = future.result()
+                except BucketNotConnectedError:
+                    # The asset's bucket registration is not connected: the export answers the 409 (D3),
+                    # never an empty page
+                    raise
                 except Exception as e:
                     logger.exception(
                         f"Error listing files for asset "
@@ -1481,7 +1503,8 @@ def process_asset_batch(
                             'value': None if value is None else str(value)
                         }
 
-            asset_location_key = asset.get('assetLocation', {}).get('Key', '')
+            # Without a stored leading '/', as the listing reads it, so each preview maps to its path (#2240)
+            asset_location_key = normalize_location(asset.get('assetLocation', {}).get('Key', ''))
 
             # Download URLs are issued only for a distributable asset, the same check the
             # dedicated download routes make before signing anything.
@@ -1552,8 +1575,9 @@ def process_asset_batch(
             # Process each base file
             export_files = []
             for file in base_files_list:
-                # Check version mismatch
-                relative_key = file['relativePath'].lstrip('/')
+                # Check version mismatch. The entry is looked up in its stored form, so '//x.glb' reads its
+                # own entry, not the entry 'x.glb' of the other file '/x.glb'
+                relative_key = stored_version_entry_key(file['relativePath'])
                 matching_version = file_version_lookup.get(relative_key)
 
                 if file['isFolder']:
@@ -1622,14 +1646,10 @@ def process_asset_batch(
                 if not file['isFolder']:
                     base_file_key = file['key']
                     top_preview = select_newest_preview_file(preview_lookup.get(base_file_key, []))
-                    if top_preview and not is_folder_location(asset_location_key):
+                    # The path the file list gives the preview key, so '{location}//x.glb.previewFile.png'
+                    # is '//x.glb.previewFile.png', not the preview path of the other file '/x.glb'
+                    if top_preview:
                         preview_file_path = relative_path_in(asset_location_key, top_preview) or ''
-                    elif top_preview:
-                        if top_preview.startswith(asset_location_key):
-                            preview_relative = top_preview[len(asset_location_key):]
-                            if not preview_relative.startswith('/'):
-                                preview_relative = '/' + preview_relative
-                            preview_file_path = preview_relative
 
                 export_file = {
                     'fileName': file['fileName'],
@@ -1996,6 +2016,8 @@ def handle_post_export(event, context) -> APIGatewayProxyResponseV2:
     except QuarantineBlockedResponse as refusal:
         # An expected refusal: one INFO line, no traceback (D174).
         return quarantine_refusal(refusal, event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
@@ -2044,6 +2066,8 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     except QuarantineBlockedResponse as refusal:
         # An expected refusal: one INFO line, no traceback (D174).
         return quarantine_refusal(refusal, event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)

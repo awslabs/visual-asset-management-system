@@ -35,6 +35,12 @@ export interface BatchGpuPipelineConstructProps extends cdk.StackProps {
     enableGpuDeviceMappings?: boolean;
     enableSharedMemory?: boolean;
     enableUlimits?: boolean;
+    /**
+     * Mount a volume of the job's own at the container's `/tmp`, for a container that works on large
+     * files there. The volume names no host path, so each job gets a new, empty one on the
+     * instance's root volume and never sees the files of an earlier or concurrent job on the same
+     * instance; the ECS agent deletes it when it cleans up the stopped job.
+     */
     enableWorkspaceVolume?: boolean;
     enablePrivilegedMode?: boolean;
     vcpus?: number;
@@ -113,24 +119,6 @@ export class BatchGpuPipelineConstruct extends Construct {
                 },
             ],
         };
-
-        // Add user data only if workspace volume is enabled
-        if (props.enableWorkspaceVolume) {
-            const userData = `MIME-Version: 1.0
-Content-Type: multipart/mixed; boundary="==MYBOUNDARY=="
-
---==MYBOUNDARY==
-Content-Type: text/x-shellscript; charset="us-ascii"
-
-#!/bin/bash
-mkdir -p /mnt/workspace
-chown ecs-agent:ecs-agent /mnt/workspace
-chmod 775 /mnt/workspace
-
---==MYBOUNDARY==--
-`;
-            launchTemplateData.userData = Buffer.from(userData).toString("base64");
-        }
 
         const launchTemplate = new ec2.CfnLaunchTemplate(this, "BatchLaunchTemplate", {
             launchTemplateData,
@@ -315,6 +303,10 @@ chmod 775 /mnt/workspace
             containerProperties.mountPoints = [];
             containerProperties.volumes = [];
 
+            // `/tmp` never maps to a folder on the instance: that folder outlives the job, so the
+            // next job on a warm instance would start with this job's files (issue #2167). The
+            // workspace volume names no host path, so Docker gives each job its own empty one;
+            // without it, `/tmp` is the container's own.
             if (props.enableWorkspaceVolume) {
                 containerProperties.mountPoints.push({
                     sourceVolume: "workspace",
@@ -323,22 +315,6 @@ chmod 775 /mnt/workspace
                 });
                 containerProperties.volumes.push({
                     name: "workspace",
-                    host: {
-                        sourcePath: "/mnt/workspace",
-                    },
-                });
-            } else {
-                // Default /tmp mount
-                containerProperties.mountPoints.push({
-                    sourceVolume: "tmp",
-                    containerPath: "/tmp",
-                    readOnly: false,
-                });
-                containerProperties.volumes.push({
-                    name: "tmp",
-                    host: {
-                        sourcePath: "/tmp",
-                    },
                 });
             }
 

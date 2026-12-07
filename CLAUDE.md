@@ -8,16 +8,16 @@ VAMS is an AWS-native Visual Asset Management System for managing, visualizing, 
 
 -   **React frontend** (`web/`) — Cloudscape UI, many viewer plugins for 3D/media
 -   **Python Lambda backend** (`backend/`) — Casbin ABAC/RBAC auth, DynamoDB, S3
--   **CDK TypeScript infrastructure** (`infra/`) — 15 core nested stacks plus one per enabled pipeline and add-on, multi-partition support
+-   **CDK TypeScript infrastructure** (`infra/`) — the core nested stacks listed in `infra/lib/core-stack.ts` plus one per enabled pipeline and add-on, multi-partition support
 -   **Python CLI tool** (`tools/VamsCLI/`) — Click framework, profile-based config
 -   **Processing pipelines** (`backendPipelines/`) — 3D conversion, coordinate transform, TIF to Cloud Optimized GeoTIFF (COG) conversion, SYSTEM GenAI metadata generation (Amazon Bedrock analysis, attributes, and vector-search embeddings for every uploaded file: dedicated extraction for the types it recognizes, a generic probe for the rest) and its asset summary (one description of a whole asset or folder from its files' descriptions), video SOP/BOM extraction, GenAI CAD STEP agent (Strands), Gaussian splatting, point cloud, SYSTEM 3D preview thumbnails, media previews (images, TGA/TIFF, video; `useMediaPreviews`), NVIDIA Cosmos Predict, NVIDIA Cosmos Reason, NVIDIA Cosmos Transfer, NVIDIA Cosmos 3 (omni), NVIDIA GR00T fine-tuning, NVIDIA Isaac Lab training, image to 3D, the zipArchive system pipeline (Download as Zip), and more
--   **Add-ons** (`infra/lib/nestedStacks/addon/`, `backend/backend/handlers/addon/`) — optional, feature-gated integrations deployed from their own nested stacks: Garnet Framework, Physna Sync, EDH Workstations (see `documentation/docusaurus-site/docs/developer/addons-overview.md`)
+-   **Add-ons** (`infra/lib/nestedStacks/addon/`, `backend/backend/handlers/addon/`) — optional, feature-gated integrations deployed from their own nested stacks: Garnet Framework, Physna Sync, EDH Workstations, Miris Spatial Streaming (see `documentation/docusaurus-site/docs/developer/addons-overview.md`)
 
 ### **Version Info**
 
 VAMS version: see `infra/config/config.ts` and `tools/VamsCLI/vamscli/version.py`. Python 3.12 (Lambda), 3.13+ (dev). Node 22.x (Lambda). npm `>=11.10.0 <12` (11.10.0 adds min-release-age support; npm 12 skips dependency install scripts that no `allowScripts` entry approves, so `engines.npm` and `engine-strict` refuse it). React 18.3 (Vite build). Pydantic **1.10.13 (v1, NOT v2)** — uses `@root_validator`, `@validator`, `class Config`. CDK: `aws-cdk-lib`.
 
-**Rolling the VAMS version** — the version string is duplicated across seven files; update all of them together in the same change:
+**Rolling the VAMS version** — the version string is duplicated across eight files; update all of them together in the same change:
 
 1. Root `package.json` (`"version"` field)
 2. Root `package-lock.json` (both `project-root` `"version"` fields: top-level and `packages[""]`)
@@ -26,6 +26,7 @@ VAMS version: see `infra/config/config.ts` and `tools/VamsCLI/vamscli/version.py
 5. `tools/VamsCLI/tests/test_log_redaction.py` (the `vamscli/X.Y.Z` User-Agent fixture value and its assertion)
 6. `tools/VamsMCP/pyproject.toml` (`[project]` `version`)
 7. `tools/VamsMCP/vams_mcp/__init__.py` (`__version__` — what the running MCP server reports; Pattern 7 rule 6)
+8. `documentation/VAMS_API.yaml` (`info.version`; `infra/test/config/vamsVersionSync.test.ts` checks it)
 
 The sub-package `package.json`/`package-lock.json` files under `infra/`, `web/`, and `documentation/docusaurus-site/` carry their own versions and are not part of the roll, nor are third-party pins that happen to share the digits (`urllib3`, `pdal`, `cadquery`). Each release also gets a new `## [X.Y.Z] (YYYY-MM-DD)` section at the top of `CHANGELOG.md` and a matching row plus `### X.Y.Z` section in `documentation/docusaurus-site/docs/additional/revisions.md`.
 
@@ -72,7 +73,8 @@ root/
 │   │   └── genAiMetadata/     # SYSTEM - GenAI metadata pipeline (lambda/, containers/{blender,media}, vamsSchema/; vamsSchema/assetSummary/ = the asset summary workflow)
 │   ├── utility/
 │   │   └── zipArchive/        # zipArchive system pipeline (utility-zip-archive): streaming ZIP64/tar writer for Download as Zip and zipArchive runs
-│   ├── conversion/, preview/, 3dRecon/, simulation/, multi/
+│   ├── addon/                 # Add-on pipelines, each built by its add-on's nested stack
+│   └── conversion/, preview/, 3dRecon/, simulation/, multi/
 ├── backendAddons/             # Add-on build sources shipped with the repo, one folder per add-on
 ├── documentation/             # User guides, API spec, permission templates
 │   └── CLAUDE.md              # Documentation development guide
@@ -142,11 +144,12 @@ Workflow outputs over 1 GiB and API uploads over 5 GiB are copied into their ass
 
 ### **Deployment Modes**
 
-| Mode           | Distribution             | Notes                                                                             |
-| -------------- | ------------------------ | --------------------------------------------------------------------------------- |
-| Commercial AWS | CloudFront + S3          | Default                                                                           |
-| GovCloud       | ALB + S3                 | No CloudFront, no Location Service; `useFips` adds only the AWS KMS FIPS endpoint |
-| Air-gapped     | ALB + S3 + VPC endpoints | Full VPC isolation                                                                |
+| Mode           | Distribution             | Notes                                                                                                                                    |
+| -------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Commercial AWS | CloudFront + S3          | Default                                                                                                                                  |
+| GovCloud       | ALB + S3                 | No CloudFront, no Location Service; `useFips` adds only the AWS KMS FIPS endpoint                                                        |
+| EU Sovereign   | ALB + S3                 | Deploys with the GovCloud guardrails; no CloudFront, no Location Service (`documentation/docusaurus-site/docs/architecture/overview.md`) |
+| Air-gapped     | ALB + S3 + VPC endpoints | Full VPC isolation                                                                                                                       |
 
 ---
 
@@ -172,8 +175,9 @@ Upstream adding an add-on uses the add-on lane; a fork uses the custom lane. Def
 
 -   **Tier-1 AWS services**: Amazon S3, Amazon DynamoDB, Amazon API Gateway, AWS Lambda, AWS IAM, Amazon Cognito, Amazon CloudFront, Application Load Balancer, Amazon Route 53, Amazon VPC and its endpoints, AWS CloudFormation, AWS KMS, AWS Step Functions, Amazon EventBridge, Amazon SQS, Amazon SNS, AWS Secrets Manager, AWS Systems Manager Parameter Store, Amazon CloudWatch, AWS CloudTrail, AWS WAF and AWS Certificate Manager. A service joins the list only by a maintainer decision recorded here.
 -   **Not add-ons**, even when they call an AWS service outside the tier-1 set or a vendor's service: viewers, each a plugin with its own `enabled` flag (a licensed viewer or an add-on's viewer registers in the add-on viewer files, see "Adding a New Viewer Plugin"); processing pipelines, each its own nested stack behind an `app.pipelines.*` switch, and the pipeline system that runs them, including the execution types and the job control the workflow engine uses for their sub-processes (AWS Batch and Amazon SageMaker jobs) (`backendPipelines/CLAUDE.md`); configuration that points core at a deployment's own resources (an external OAuth, SAML or OIDC identity provider, existing asset buckets, VPC or KMS key); and the client-side connectors in `tools/ExternalIntegrations/`, which run inside the external application and deploy nothing.
+-   **Download controls**: an add-on that sends asset files to an external system is outside the core download controls (`isDistributable`, the extension and content-type blocklist, the quarantine guard and the download audit entry; the sync writes only its own action record) by design (owner, 2026-12-05). The Physna file sync and viewer are the case; the exclusion is stated in `documentation/docusaurus-site/docs/developer/physna-integration.md`.
 -   **Every add-on has an on/off toggle in configuration** and is off by default: its block under `app.addons.*` (a new add-on keeps its interface, defaults and validation in its own module under `infra/config/addon/`, joined through `addonConfig.ts`), or a stand-alone viewer's `enabled` flag; a viewer that belongs to an add-on is gated by that add-on's feature switch through `featuresEnabledRestriction`. A deployment with the add-on off shows nothing of it.
--   **Core exceptions**: three core features run on AWS services outside the tier-1 set: search and indexing (Amazon OpenSearch Service, `app.openSearch.*`), the maps (Amazon Location Service, `app.useLocationService`) and the AWS Deadline Cloud pipeline execution type (`app.pipelines.deadlineCloudExecutionTypeEnabled`, off by default). Search and the maps move to the add-on lane later; the Deadline Cloud execution type stays core as part of the optional pipeline system. Changes to all three stay in core behind their switches, but no new feature that needs one of those services joins them in core.
+-   **Core exceptions**: four core features run on AWS services outside the tier-1 set: search and indexing (Amazon OpenSearch Service, `app.openSearch.*`), the maps (Amazon Location Service, `app.useLocationService`), vector search (Amazon Bedrock, which embeds the query at search time, `app.vectorSearch.enabled`; owner decision 2026-12-05) and the AWS Deadline Cloud pipeline execution type (`app.pipelines.deadlineCloudExecutionTypeEnabled`, off by default). Search and the maps move to the add-on lane later; vector search and the Deadline Cloud execution type stay core, the latter as part of the optional pipeline system. Changes to all four stay in core behind their switches, but no new feature that needs one of those services joins them in core.
 
 A change that meets any of the three conditions and lands in core is a review finding.
 
@@ -210,8 +214,11 @@ backend API (apiRoutes.py + handler + model)
     │    → tools/VamsAgentSkill/SKILL.md (only if an order-of-operations rule changes)
     └─ tools/ExternalIntegrations (subprocess consumers of the CLI executable)
          ├─ isaacsim_vams_integration/vams/connector/isaacsim/vams_cli_service.py
-         └─ arcgispro-connector-for-vams/Services/VamsCliService.cs + Models/VamsModels.cs
+         ├─ arcgispro-connector-for-vams/Services/VamsCliService.cs + Models/VamsModels.cs
+         └─ isaacsim_vams_integration/vams/connector/isaacsim/storage_adapter/ (imports `vamscli` Python: see the note below)
 ```
+
+The Isaac Sim **storage adapter** (`storage_adapter/server.py`, `token_helper.py`) is the one connector component that imports `vamscli` Python instead of shelling out: it builds an `APIClient` from the user's bearer token and calls `list_databases`, `list_asset_files`, `download_asset_file`, `route_path` and `API_DATABASE_ASSETS`, and reads the profile through `ProfileManager` and `get_authenticator`. A rename or signature change of those names breaks the Content window at runtime only, because its unit tests mock the client, so rule 1 applies to it as it does to the MCP server and the change must carry the adapter along. It is not covered by `tools/VamsMCP/tests/api_coverage.py`.
 
 **Rules:**
 
@@ -230,6 +237,7 @@ backend API (apiRoutes.py + handler + model)
 
 6. **Roll the CLI version and MCP version together** when the MCP server's contract with the CLI changes. The MCP version is duplicated, so all three files move in the same change: `tools/VamsCLI/vamscli/version.py`, `tools/VamsMCP/pyproject.toml`, and `tools/VamsMCP/vams_mcp/__init__.py` (`__version__`). Bumping the package metadata without the importable `__version__` leaves a diagnostic that reports the running server version silently wrong.
 7. **A change to these rules lands in both steering families** (Rule 11). This pattern is restated for Claude Code in `tools/VamsCLI/CLAUDE.md` and `tools/VamsMCP/CLAUDE.md`, and for Kiro in `.kiro/steering/CLI_DEVELOPMENT_WORKFLOW.md` "Step 9: MCP and Connector Propagation". Editing the chain here without updating those leaves one agent scaffolding the old workflow.
+8. **Every CLI or MCP change updates every document it touches in the same change.** Code and docs travel together: a new, renamed or removed `vamscli` command, option or `--json-output` shape, and a new, renamed or removed MCP tool, update (a) the CLI docs-site page under `documentation/docusaurus-site/docs/cli/` (`command-reference.md` and the command's page under `commands/`), (b) the MCP docs-site pages under `documentation/docusaurus-site/docs/mcp/` and, for an add-on tool, the add-on's MCP page, so that every tool the server registers is named on the docs site (not only in `tools/VamsMCP/README.md`), (c) the API reference and user guide pages that describe the same operation, (d) the steering that mentions it (both families), and (e) `CHANGELOG.md` and `documentation/docusaurus-site/docs/additional/revisions.md`. Counts of commands, groups and tools are not typed into prose: state them only where a repo script derives them, and update every place that does. Reviewers reject a CLI or MCP change that leaves one of these pages stale.
 
 Reverse direction applies too: a change to the MCP server or a connector that reveals a missing or wrong `APIClient` method should be fixed in the CLI rather than worked around with raw requests in the consumer.
 
@@ -375,7 +383,7 @@ VAMS uses a custom Lambda authorizer for all API Gateway endpoints. Never use bu
 
 ### **Rule 6: Feature Switches Must Be Defined**
 
-New features must have a feature switch in `vamsAppFeatures.ts` and be gated by config in the core stack. Never deploy features unconditionally, with one accepted carve-out: a feature that is **inert until an operator configures it at runtime** — none of its behavior applies until a record is written through its own API (an event-driven Lambda of the feature may run per event and no-op without that record, or keep the feature's own change bookkeeping current at no more than one write per change, so that bookkeeping is already correct when the record is written), nothing beyond idle storage, those invocations and that bookkeeping is billed, the core requests the feature observes cost exactly what they cost without it, and access is governed by Casbin like every other route — may deploy without a switch. Compliance is the example: its tables, Lambdas, the trigger's queue and `/compliance/*` routes always deploy; the trigger consumes the indexer topics through its own queue, records each metadata or link change on the asset row (one conditional UpdateItem per change, in every database, bound or not), removes a permanently deleted asset's compliance record, registers a new asset of a bound database, and evaluates nothing without a binding; the workflow callback no-ops without one. The metadata and link requests themselves do no compliance work, so no compliance behavior applies until a schema is bound to a database or asset. A feature that does work on its own (a poller, a scheduled job, an event consumer that acts on every event) does not qualify. An add-on's switch goes in `infra/common/addonAppFeatures.ts` (`ADDON_APP_FEATURES`) and is pushed by `AddonBuilderNestedStack.enabledFeatures`. Each add-on API route, permission object type, web route and navigation entry names the switch it is deployed under (`ApiRoute.addon_feature` and `ADDON_CONSTRAINT_OBJECT_TYPE_FEATURES` in the backend, `featuresEnabledRestriction` in the web app), so a deployment without the add-on neither lists, offers nor mounts it (`backend/CLAUDE.md`, `web/CLAUDE.md`). In a fork, the switch goes in `infra/common/customAppFeatures.ts` and is returned from `buildCustomResources()`, gated on the fork's settings in `infra/config/custom/customConfig.json`. **Audit log search** is the first core feature with a switch that is on by default: `app.auditLogging.search.enabled` (absent or `true` deploys it; the EU Sovereign template ships `false` because Amazon CloudWatch Logs Insights is not available there, and `true` in `aws-eusc` is a configuration error). It started as an unconditional exception (owner, 2026-11-16) and gained the switch on 2026-11-18, for the EU Sovereign Cloud and for deployments that do not want its cost. The switch covers only the search capability (`/audit/*` routes, `handlers/audit/auditLogService.py`, `AuditLogQueriesStorageTable`, the ApiBuilder3 stack, the web page, the CLI commands and the MCP tools); the recording of audit events is always on, and the `auditLog` permission object type and the admin's seeded constraint stay either way. Its routes carry `ApiRoute.addon_feature=CORE_FEATURE_AUDIT_LOG_SEARCH` (`AUDITLOGSEARCH` in `VAMS_APP_FEATURES`), the core stack adds the name to the same `ADDON_FEATURES_ENABLED` list the add-ons use, and the web nav entry, page and compliance cross-link use `featuresEnabledRestriction`. Access, when on, is decided by Casbin (route plus the `auditLog` object per log group, `admin` seeded).
+New features must have a feature switch in `vamsAppFeatures.ts` and be gated by config in the core stack. Never deploy features unconditionally, with one accepted carve-out: a feature that is **inert until an operator configures it at runtime** — none of its behavior applies until a record is written through its own API (an event-driven Lambda of the feature may run per event and no-op without that record, or keep the feature's own change bookkeeping current at no more than one write per change, so that bookkeeping is already correct when the record is written), nothing beyond idle storage, those invocations and that bookkeeping is billed, the core requests the feature observes cost exactly what they cost without it, and access is governed by Casbin like every other route — may deploy without a switch. Compliance is the example: its tables, Lambdas, the trigger's queue and `/compliance/*` routes always deploy; the trigger consumes the indexer topics through its own queue, records each metadata or link change on the asset row (one conditional UpdateItem per change, in every database, bound or not), removes a permanently deleted asset's compliance record, registers a new asset of a bound database, and evaluates nothing without a binding; the workflow callback no-ops without one. The metadata and link requests themselves do no compliance work, so no compliance behavior applies until a schema is bound to a database or asset. The metadata and link stamps are also written in unbound databases, which is the contract above; the asset-row write they make is one more asset-table stream record per change, so a search deployment reindexes the asset once more and the trigger runs once more (and does nothing without a binding). That cost is accepted: the asset stream carries the new image only, so a consumer cannot tell a stamp-only change from an edit without a stream view change, which is not made here. A feature that does work on its own (a poller, a scheduled job, an event consumer that acts on every event) does not qualify. Two features are recorded core carve-outs (owner, 2026-11-29): compliance, which deploys without a switch under the inert-until-configured rule above, and the large object copy engine (its state machine, jobs table and handler), which always deploys because it is part of the file write path and does work only when a workflow output over 1 GiB or an API upload over 5 GiB needs it. An add-on's switch goes in `infra/common/addonAppFeatures.ts` (`ADDON_APP_FEATURES`) and is pushed by `AddonBuilderNestedStack.enabledFeatures`. Each add-on API route, permission object type, web route and navigation entry names the switch it is deployed under (`ApiRoute.addon_feature` and `ADDON_CONSTRAINT_OBJECT_TYPE_FEATURES` in the backend, `featuresEnabledRestriction` in the web app), so a deployment without the add-on neither lists, offers nor mounts it (`backend/CLAUDE.md`, `web/CLAUDE.md`). In a fork, the switch goes in `infra/common/customAppFeatures.ts` and is returned from `buildCustomResources()`, gated on the fork's settings in `infra/config/custom/customConfig.json`. **Audit log search** is the first core feature with a switch that is on by default: `app.auditLogging.search.enabled` (absent or `true` deploys it; the EU Sovereign template ships `false` because Amazon CloudWatch Logs Insights is not available there, and `true` in `aws-eusc` is a configuration error). It started as an unconditional exception (owner, 2026-11-16) and gained the switch on 2026-11-18, for the EU Sovereign Cloud and for deployments that do not want its cost. The switch covers only the search capability (`/audit/*` routes, `handlers/audit/auditLogService.py`, `AuditLogQueriesStorageTable`, the ApiBuilder3 stack, the web page, the CLI commands and the MCP tools); the recording of audit events is always on, and the `auditLog` permission object type and the admin's seeded constraint stay either way. Its routes carry `ApiRoute.addon_feature=CORE_FEATURE_AUDIT_LOG_SEARCH` (`AUDITLOGSEARCH` in `VAMS_APP_FEATURES`), the core stack adds the name to the same `ADDON_FEATURES_ENABLED` list the add-ons use, and the web nav entry, page and compliance cross-link use `featuresEnabledRestriction`. Access, when on, is decided by Casbin (route plus the `auditLog` object per log group, `admin` seeded).
 
 ### **Rule 7: All CLI API Endpoints in Constants**
 
@@ -605,7 +613,7 @@ When implementing new features, follow the patterns in these files:
 
 ## 📚 **Supplementary Documentation**
 
-Deep-dive workflow guides in `.kiro/steering/`:
+Deep-dive workflow guides in `.kiro/steering/`. Each file starts with `inclusion: fileMatch` front matter naming the paths it governs, so Kiro loads it only when a matching file is in the context, not into every interaction; give a new steering file the same front matter. Rules inside each file are numbered once: the `Mandatory Rules` section holds `Rule N`, and the earlier implementation-standards sections of the CDK, CLI and backend guides hold `Standard N`.
 
 -   `CDK_DEVELOPMENT_WORKFLOW.md` — CDK nested stacks, constructs, lambda builders, security patterns, pipeline development
 -   `BACKEND_CDK_DEVELOPMENT_WORKFLOW.md` — End-to-end API endpoint development across backend + CDK
@@ -630,7 +638,7 @@ Runtime versions are in the Project Overview version table.
 
 -   **Frontend (`web/`)**: Cloudscape Design System, AWS Amplify v6 (auth), custom fetch-based `apiClient` (auto auth headers), HashRouter, TypeScript throughout (`__mocks__/*.js` remain JS). Viewer plugins: Three.js, Needle Engine, Potree, Gaussian Splat, GLTF, USD, IFC/BIM.
 -   **Backend (`backend/`)**: Casbin ABAC/RBAC, boto3, AWS Lambda Powertools (logging, tracing). Pydantic v1 only.
--   **Infrastructure (`infra/`)**: AWS CDK (TypeScript), 15 core nested stacks, CDK Nag security checks, REST API (v1), custom Lambda authorizer (unified JWT + IP).
+-   **Infrastructure (`infra/`)**: AWS CDK (TypeScript), the core nested stacks listed in `infra/lib/core-stack.ts`, CDK Nag security checks, REST API (v1), custom Lambda authorizer (unified JWT + IP).
 -   **CLI (`tools/VamsCLI/`)**: Click command framework, profile-based multi-environment config, `--json-output` for machine-readable output.
 -   **MCP server (`tools/VamsMCP/`)**: Model Context Protocol server (`mcp` SDK) exposing the VAMS API as agent tools over stdio. Stores no credentials — reuses the `vamscli` profile and `APIClient`. Write and destructive tools are gated off by default via `VAMS_ENABLE_WRITES` / `VAMS_ENABLE_DESTRUCTIVE`.
 -   **Agent skill (`tools/VamsAgentSkill/`)**: Portable skill for operating a live deployment through `vamscli`; self-discovers commands, read-only by default. Surfaced in Claude Code as `/vams-agent`.
@@ -671,6 +679,7 @@ VAMS uses single-table design with composite keys. Common patterns:
 -   **IP range restrictions** — optional, via the custom authorizer
 -   **No secrets in code** — use SSM parameters or Secrets Manager
 -   **CDK Nag enforcement** — all stacks checked against AWS Solutions rules
+-   **No execution data in state machine logs** — every VAMS Step Functions state machine logs every state transition (level ALL) and never the state input and output (`includeExecutionData: false`), because the input carries values such as the workflow task token. CDK machines use `stateMachineLogs()` (`infra/lib/helper/stateMachineLogging.ts`, guard `infra/test/security/stateMachineLogging.test.ts`), runtime-built workflow machines use `STATE_MACHINE_LOGGING_INCLUDE_EXECUTION_DATA` (`backend/backend/common/workflows/stepfunctions_builder.py`). There is no setting to turn it back on; the v2.6-to-v2.7 `workflowStateMachineLogging` migration step updates workflows saved by v2.6.
 
 ---
 
@@ -721,7 +730,7 @@ See `backendPipelines/CLAUDE.md` "Adding a New Processing Pipeline" for the auth
 | Pydantic model file      | camelCase             | `assetsV3.py`, `roleConstraints.py`    |
 | CDK lambda builder       | `build{Name}Function` | `buildCreateAssetFunction()`           |
 | CDK nested stack class   | `{Name}NestedStack`   | `ApiBuilderNestedStack`                |
-| CLI command group        | kebab-case (Click)    | `vamscli role-constraint list`         |
+| CLI command group        | kebab-case (Click)    | `vamscli zip-download list`            |
 | Frontend component       | PascalCase            | `AssetViewer.tsx`, `DatabaseList.tsx`  |
 | Frontend service         | PascalCase            | `APIService.ts`                        |
 | DynamoDB table env var   | UPPER_SNAKE_CASE      | `ASSET_STORAGE_TABLE_NAME`             |

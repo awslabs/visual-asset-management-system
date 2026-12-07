@@ -9,6 +9,7 @@ import { IAMArn, Service, Partition } from "../../../helper/service-helper";
 import { NagSuppressions } from "cdk-nag";
 import { CfnOutput, CustomResource } from "aws-cdk-lib";
 import * as cr from "aws-cdk-lib/custom-resources";
+import { vamsAwsCustomResource } from "../../../helper/customResourceRole";
 import * as path from "path";
 import { LAMBDA_NODE_RUNTIME } from "../../../../config/config";
 import { Port, SecurityGroup, Vpc } from "aws-cdk-lib/aws-ec2";
@@ -16,9 +17,12 @@ import * as Config from "../../../../config/config";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import {
+    generateUniqueNameHash,
     kmsKeyLambdaPermissionAddToResourcePolicy,
     schemaDeploySsmParameterArns,
 } from "../../../helper/security";
+import * as logs from "aws-cdk-lib/aws-logs";
+import * as iam from "aws-cdk-lib/aws-iam";
 import { storageResources } from "../../storage/storageBuilder-nestedStack";
 import * as njslambda from "aws-cdk-lib/aws-lambda-nodejs";
 
@@ -106,7 +110,7 @@ export class OpensearchProvisionedConstruct extends Construct {
         // we ignore InvalidInput to make the call a safe check-or-create. The partition-aware OpenSearch
         // service principal is resolved via the service helper.
         const openSearchServicePrincipal = Service("ES").PrincipalString;
-        const serviceLinkedRole = new cr.AwsCustomResource(this, "OpensearchServiceLinkedRole", {
+        const serviceLinkedRole = vamsAwsCustomResource(this, "OpensearchServiceLinkedRole", {
             onCreate: {
                 service: "IAM",
                 action: "createServiceLinkedRole",
@@ -126,13 +130,25 @@ export class OpensearchProvisionedConstruct extends Construct {
             },
             //No onUpdate/onDelete: the shared, account-wide service-linked role must not be deleted when
             //this stack is torn down (other resources may depend on it).
-            policy: cr.AwsCustomResourcePolicy.fromStatements([
+            statements: [
                 new cdk.aws_iam.PolicyStatement({
                     effect: cdk.aws_iam.Effect.ALLOW,
                     actions: ["iam:CreateServiceLinkedRole"],
                     resources: ["*"],
                 }),
-            ]),
+                //Upgrade from a release before v2.7.0 only (#1287): those releases created an account-level
+                //CloudWatch Logs resource policy through the CDK Domain's `ESLogGroupPolicy` custom resource.
+                //The update removes that resource, and CloudFormation then runs its delete as this stack's
+                //custom resource role, which is still in the template. Without this action the delete fails
+                //("skipped"), the update still reports success and the account-level policy stays, counting
+                //against the 10 per Region limit. The action has no resource level scoping in IAM. Kept to
+                //this one action.
+                new cdk.aws_iam.PolicyStatement({
+                    effect: cdk.aws_iam.Effect.ALLOW,
+                    actions: ["logs:DeleteResourcePolicy"],
+                    resources: ["*"],
+                }),
+            ],
             installLatestAwsSdk: false,
         });
 
@@ -198,13 +214,36 @@ export class OpensearchProvisionedConstruct extends Construct {
             removalPolicy: cdk.RemovalPolicy.DESTROY,
             enableVersionUpgrade: true,
             enableAutoSoftwareUpdate: true,
-            logging: {
-                //auditLogEnabled: true, //Used only for fine-grained access control
-                slowSearchLogEnabled: true,
-                appLogEnabled: true,
-                slowIndexLogEnabled: true,
-            },
+            //Log publishing is NOT enabled through the Domain `logging` prop: that prop makes the CDK create
+            //an account-level CloudWatch Logs resource policy (ESLogGroupPolicy) that counts against the
+            //10-per-Region account limit (#1287). It is enabled below on the L1 domain, writing to log
+            //groups that carry their own resource policy.
         });
+
+        //Log publishing (slow search, slow index and application logs). Each log group carries its own
+        //resource policy (AWS::Logs::LogGroup ResourcePolicyDocument), which is not an account-level
+        //policy (same approach as the orchestration bus audit log group, #1266).
+        const logGroups = this.createLogPublishingGroups(props);
+        const cfnDomain = osDomain.node.defaultChild as cdk.aws_opensearchservice.CfnDomain;
+        cfnDomain.logPublishingOptions = {
+            SEARCH_SLOW_LOGS: {
+                enabled: true,
+                cloudWatchLogsLogGroupArn: logGroups.slowSearch.logGroupArn,
+            },
+            INDEX_SLOW_LOGS: {
+                enabled: true,
+                cloudWatchLogsLogGroupArn: logGroups.slowIndex.logGroupArn,
+            },
+            ES_APPLICATION_LOGS: {
+                enabled: true,
+                cloudWatchLogsLogGroupArn: logGroups.application.logGroupArn,
+            },
+            //AUDIT_LOGS is used only with fine-grained access control, which VAMS leaves off.
+        };
+        //The groups and their policies must exist before the domain starts publishing to them.
+        for (const group of Object.values(logGroups)) {
+            osDomain.node.addDependency(group);
+        }
 
         //The domain can only be created in the VPC after the OpenSearch Service service-linked role exists,
         //so order the domain after the check-or-create custom resource.
@@ -253,7 +292,7 @@ export class OpensearchProvisionedConstruct extends Construct {
         // three PutParameterCommand calls (deployschema.ts) and reads nothing.
         schemaDeploy.addToRolePolicy(
             new cdk.aws_iam.PolicyStatement({
-                actions: ["ssm:PutParameter"],
+                actions: ["ssm:PutParameter", "ssm:GetParameter", "ssm:DeleteParameter"],
                 resources: schemaDeploySsmParameterArns(props.config),
                 effect: cdk.aws_iam.Effect.ALLOW,
             })
@@ -319,11 +358,6 @@ export class OpensearchProvisionedConstruct extends Construct {
                     id: "AwsSolutions-OS3",
                     reason: "Configured as intended. Provisioned configuration meant primarily for GovCloud deployment that won't be public and restricted to individual lambda roles for access to the domain.",
                 },
-                {
-                    id: "AwsSolutions-IAM5",
-                    reason: "The Domain construct's CDK-generated ESLogGroupPolicy custom resource calls logs:PutResourcePolicy so the domain can write the enabled slow/application CloudWatch logs. PutResourcePolicy has no resource-level scoping in IAM, so the AwsCustomResource policy is emitted with Resource: *; this policy is generated by the aws-cdk Domain construct, not authored by VAMS.",
-                    appliesTo: ["Resource::*"],
-                },
             ],
             true
         );
@@ -333,7 +367,7 @@ export class OpensearchProvisionedConstruct extends Construct {
             [
                 {
                     id: "AwsSolutions-IAM5",
-                    reason: "iam:CreateServiceLinkedRole requires a wildcard resource; it can only create the AWS-managed OpenSearch Service service-linked role and creates no other IAM resources.",
+                    reason: "iam:CreateServiceLinkedRole requires a wildcard resource; it can only create the AWS-managed OpenSearch Service service-linked role and creates no other IAM resources. logs:DeleteResourcePolicy has no resource level scoping in IAM; it is granted only so an upgrade from a release before v2.7.0 can remove the legacy account-level CloudWatch Logs resource policy the CDK Domain created (#1287).",
                 },
                 {
                     id: "AwsSolutions-IAM4",
@@ -346,6 +380,73 @@ export class OpensearchProvisionedConstruct extends Construct {
             ],
             true
         );
+    }
+
+    /**
+     * The three log groups a provisioned domain publishes to, each with its own resource policy that lets
+     * only the OpenSearch Service principal write to that group (#1287).
+     *
+     * The group name is a literal (a Ref to the group inside its own policy is circular). The policy is
+     * limited to `logs:CreateLogStream` and `logs:PutLogEvents` on this group's streams, to this account,
+     * and to domains of this account and Region. The domain's own ARN cannot be named: the domain depends
+     * on these groups and its name is generated.
+     */
+    private createLogPublishingGroups(props: OpensearchProvisionedConstructProps) {
+        const stack = cdk.Stack.of(this);
+        const make = (id: string, kind: string, sid: string) => {
+            const logGroupName =
+                "/aws/OpenSearchService/domains/" +
+                generateUniqueNameHash(
+                    props.config.env.coreStackName,
+                    props.config.env.account,
+                    id,
+                    10
+                ) +
+                "/" +
+                kind;
+            const group = new logs.LogGroup(this, id, {
+                logGroupName: logGroupName,
+                encryptionKey: props.config.app.useKmsCmkEncryption.enabled
+                    ? props.storageResources.encryption.kmsKey
+                    : undefined,
+                retention: logs.RetentionDays.ONE_YEAR,
+                removalPolicy: cdk.RemovalPolicy.DESTROY,
+            });
+            const logGroupArn = stack.formatArn({
+                service: "logs",
+                resource: "log-group",
+                arnFormat: cdk.ArnFormat.COLON_RESOURCE_NAME,
+                resourceName: logGroupName,
+            });
+            (group.node.defaultChild as logs.CfnLogGroup).resourcePolicyDocument =
+                new iam.PolicyDocument({
+                    statements: [
+                        new iam.PolicyStatement({
+                            sid: sid,
+                            effect: iam.Effect.ALLOW,
+                            principals: [Service("ES").Principal],
+                            actions: ["logs:CreateLogStream", "logs:PutLogEvents"],
+                            resources: [`${logGroupArn}:*`],
+                            conditions: {
+                                StringEquals: { "aws:SourceAccount": stack.account },
+                                ArnLike: {
+                                    "aws:SourceArn": stack.formatArn({
+                                        service: "es",
+                                        resource: "domain",
+                                        resourceName: "*",
+                                    }),
+                                },
+                            },
+                        }),
+                    ],
+                });
+            return group;
+        };
+        return {
+            slowSearch: make("SlowSearchLogs", "search-logs", "OpenSearchSlowSearchLogWrite"),
+            slowIndex: make("SlowIndexLogs", "index-logs", "OpenSearchSlowIndexLogWrite"),
+            application: make("AppLogs", "application-logs", "OpenSearchApplicationLogWrite"),
+        };
     }
 
     public grantOSDomainAccess(lambdaFunction: lambda.Function & { role?: cdk.aws_iam.IRole }) {

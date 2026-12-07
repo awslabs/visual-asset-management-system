@@ -12,10 +12,12 @@ import { synthTemplate, SynthResult, TemplateName } from "../support/templateSyn
  * CloudWatch Logs Insights is not available) decides whether audit log search is deployed.
  *
  * Off: no ApiBuilder3 nested stack, no audit Lambda, no /audit route in the REST API, no
- * `logs:StartQuery` grant, no query table, no table-name SSM parameter, and no AUDITLOGSEARCH switch in
+ * `logs:StartQuery` grant, no table-name SSM parameter, and no AUDITLOGSEARCH switch in
  * the feature list or the listing Lambdas. The `auditLog` permission object type and the seeded admin
  * constraint stay (core authorization, inert without the routes), and so does the recording of audit
  * events (the nine log groups and the writer grants).
+ * The query table itself stays in the stack in both states (like the vector embeddings table), so turning the
+ * switch off and on again reuses it instead of leaving a retained table behind and creating another.
  * On: all of that is present, as before the switch existed.
  */
 jest.setTimeout(900_000);
@@ -45,7 +47,8 @@ describe.each(PARTITIONS)("audit log search switched off (%s)", (template) => {
     test("nothing of the search deployment exists", () => {
         expect(hasApiBuilder3(s)).toBe(false);
         expect(auditFunctions(s)).toHaveLength(0);
-        expect(queryTables(s)).toHaveLength(0);
+        // The handle table stays, so an off/on cycle reuses it.
+        expect(queryTables(s)).toHaveLength(1);
         expect(apiPaths(s).filter((p) => p.startsWith("/audit"))).toEqual([]);
         expect(allText(s)).not.toContain("logs:StartQuery");
         expect(allText(s)).not.toContain("dynamoTables/auditLogQueriesStorage");
@@ -135,20 +138,17 @@ describe("the shipped templates and the partition rule", () => {
 });
 
 describe("turning the switch off removes only what search added", () => {
-    test("the resource set differs by the search stack, its Lambda, table, parameter and routes", () => {
+    test("the resource set differs by the search stack, its Lambda, parameter and routes, not by the table", () => {
         const on = synth("commercial", true);
         const off = synth("commercial", false);
         const ids = (s: SynthResult, type: string) => s.ofType(type).map((r) => r.logicalId);
-        // The three audit-search types that vanish.
-        expect(
-            ids(on, "AWS::DynamoDB::Table").filter((id) => /AuditLogQueries/.test(id))
-        ).toHaveLength(1);
-        expect(
-            ids(off, "AWS::DynamoDB::Table").filter((id) => /AuditLogQueries/.test(id))
-        ).toHaveLength(0);
-        // Everything else a table is: unchanged.
+        // The table is in the stack in both states, under the same logical id.
+        const tableIds = (x: SynthResult) =>
+            ids(x, "AWS::DynamoDB::Table").filter((id) => /AuditLogQueries/.test(id));
+        expect(tableIds(on)).toHaveLength(1);
+        expect(tableIds(off)).toEqual(tableIds(on));
         expect(ids(off, "AWS::DynamoDB::Table").length).toBe(
-            ids(on, "AWS::DynamoDB::Table").length - 1
+            ids(on, "AWS::DynamoDB::Table").length
         );
     });
 });

@@ -102,7 +102,9 @@ def compute_relative_subdir(object_key: str, asset_id: str, relative_path: str =
     PRIOR step's output and so carries no assetId at all; there the path within the asset is read
     from the pipeline output convention instead (see ``_relative_within_pipeline_output``).
     """
-    relative = str(relative_path or "").strip("/")
+    # Only the first '/' is removed: '//image.png' is its own file in the empty-named folder ('/').
+    relative = str(relative_path or "")
+    relative = (relative[1:] if relative.startswith("/") else relative).rstrip("/")
     if relative:
         return relative.rsplit("/", 1)[0] + "/" if "/" in relative else ""
     if not asset_id:

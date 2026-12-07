@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { appCache } from "../services/appCache";
 import { fetchAllDatabases } from "../services/APIService";
 import CreateDatabase from "../components/createupdate/CreateDatabase";
@@ -16,6 +16,7 @@ import Toggle from "@cloudscape-design/components/toggle";
 import { MetadataContainer } from "../components/metadataV2/MetadataContainer";
 import { featuresEnabled } from "../common/constants/featuresEnabled";
 import DatabaseMapThumbnail from "../components/search/SearchResults/DatabaseMapThumbnail";
+import { clearDatabaseMetadataCache } from "../components/search/SearchResults/databaseMetadataRequests";
 import { usePageTitle } from "../hooks/usePageTitle";
 import { useAllowedRoutes } from "../features/orchestration/permissions/useAllowedRoutes";
 import { routeDisabledReason } from "../features/orchestration/permissions/routeDisabledReason";
@@ -39,6 +40,11 @@ export default function Databases() {
     usePageTitle(Synonyms.Databases);
     const [metadataModalDatabaseId, setMetadataModalDatabaseId] = useState(null);
     const [showMapThumbnails, setShowMapThumbnails] = useState(false);
+    // Thumbnail locations are cached for this visit to the page, so a return reads current metadata.
+    useEffect(() => {
+        clearDatabaseMetadataCache();
+        return () => clearDatabaseMetadataCache();
+    }, []);
     // Create is disabled, and Edit and Delete Selected are hidden, for a role whose API route
     // permissions do not allow them.
     const { loading: permissionsLoading, failed: permissionsFailed, can } = useAllowedRoutes();

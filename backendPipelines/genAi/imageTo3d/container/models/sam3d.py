@@ -554,7 +554,19 @@ def gpu_name():
 
 
 def upstream_commit(repo_dir):
-    """The revision of the upstream checkout that ran, or the reason it could not be read."""
+    """The revision of the upstream checkout that ran, or the reason it could not be read.
+
+    The image build writes the pinned commit to VAMS_UPSTREAM_COMMIT inside the checkout. The job runs as
+    uid 10000 on that root-owned clone, where git refuses the repository for its ownership, so the file is
+    read first and git is asked only when the file is missing or empty.
+    """
+    try:
+        with open(os.path.join(repo_dir, "VAMS_UPSTREAM_COMMIT"), encoding="utf-8") as handle:
+            recorded = handle.read().strip()
+    except OSError:
+        recorded = ""
+    if recorded:
+        return recorded
     try:
         result = subprocess.run(["git", "-C", repo_dir, "rev-parse", "HEAD"],
                                 capture_output=True, text=True, timeout=30)
@@ -706,7 +718,8 @@ class Sam3dAdapter(ModelAdapter):
         if not os.environ.get("HF_TOKEN"):
             raise RuntimeError(
                 "Meta SAM 3D Objects weights are gated on HuggingFace. Set "
-                "app.pipelines.useImageTo3d.huggingFaceToken to a token whose account has accepted "
+                "app.pipelines.useImageTo3d.huggingFaceToken, or huggingFaceTokenSecretArn (the ARN "
+                "of a Secrets Manager secret that holds it), to a token whose account has accepted "
                 "the Meta SAM License for facebook/sam-3d-objects. The licence also carries "
                 "trade-control restrictions and requires that any redistribution keep the same "
                 "terms."

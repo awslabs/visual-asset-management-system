@@ -87,7 +87,7 @@ class TestMaskSensitiveData:
     def test_header_names_that_only_resemble_credentials_survive(self):
         """Matching is on the whole header name: an identifier or a cache header stays readable."""
         event = {"headers": {"X-Api-Key-Id": "key-id-1", "Cookie-Policy": "strict",
-                             "X-Amzn-Trace-Id": "Root=1-abc", "apiKeyId": "k1"}}
+                             "X-Amzn-Trace-Id": "Root=1-abc", "apiKeyId": "k1"}}  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         assert mask_sensitive_data(event) == event
 
     def test_non_sensitive_keys_survive(self):

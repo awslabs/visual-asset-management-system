@@ -237,24 +237,72 @@ class Heartbeat:
         self._stop.set()
 
 
-def input_asset_root(entry, asset_id):
+def input_asset_root(entry, asset_id, database_id=""):
     """The asset root (ending in ``/``) a run manifest input entry's key lies under, or None.
 
     The entry's ``assetRootS3Key`` names it when the entry is read from that root's bucket
     (``assetRootBucket``, else the entry's own) and its key is the root or lies under it, which holds
-    for an asset created on an existing bucket folder, whose keys need not contain the asset ID. An
+    for an asset created on an existing bucket folder, whose keys need not contain the asset ID. A
+    single-file asset's root is the object's own key (no trailing ``/``): its root is the folder that
+    holds the file, so the entry reads as that one file in it and never lists its siblings (#1854). An
     entry without a root takes the key up to its asset ID segment. Any other entry (another asset's
-    file, or an earlier step's output read from the run bucket) is None."""
+    file, or an earlier step's output read from the run bucket) is None. On a bucket whose layout is
+    ``{databaseId}/{assetId}`` the root is that pair of folders: the database's own folder is never the
+    root, even when the database and the asset share an ID."""
     key = entry.get("key") or ""
     root = (entry.get("assetRootS3Key") or "").lstrip("/")
     if root:
-        root = root if root.endswith("/") else root + "/"
         root_bucket = entry.get("assetRootBucket") or entry.get("bucket") or ""
-        return root if root_bucket == entry.get("bucket") and key.startswith(root) else None
+        if root_bucket != entry.get("bucket"):
+            return None
+        if key and key == root.rstrip("/") and not root.endswith("/"):
+            return key[:key.rfind("/") + 1]
+        root = root if root.endswith("/") else root + "/"
+        return root if key.startswith(root) else None
     parts = key.split("/")
     if not asset_id or asset_id not in parts:
         return None
-    return "/".join(parts[:parts.index(asset_id) + 1]) + "/"
+    index = parts.index(asset_id)
+    if database_id:
+        for i in range(len(parts) - 1):
+            if parts[i] == database_id and parts[i + 1] == asset_id:
+                index = i + 1
+                break
+    return "/".join(parts[:index + 1]) + "/"
+
+
+def input_asset_identity(entry, base):
+    """What tells a run's entries apart by asset: the entry's ``assetRootS3Key`` (a folder root with its
+    trailing ``/``), else ``base``, the root read from the key.
+
+    A single-file asset's entries have two bases: its own file is archived relative to the folder that
+    holds the object, and a file under its companion folder ``{key}/`` relative to that folder. Both
+    carry the object's key as their root, so they are entries of one asset (#2291); for every other
+    entry the identity is the base itself."""
+    return (entry.get("assetRootS3Key") or "").lstrip("/") or base
+
+
+def shadowed_original(entry):
+    """``(bucket, base, key)`` of the asset original a run manifest entry stands for when an earlier
+    workflow step's output shadows it, else None (#1850).
+
+    The resolved manifest of a later step keeps a shadowed input's asset identity and root
+    (``assetRootS3Key`` in ``assetRootBucket``, the asset's bucket) but points its ``bucket``, ``key``
+    and ``versionId`` at the earlier step's output. The archive covers the asset's own files, so the
+    entry is read as the original: the root plus the entry's ``relativePath``, at its current version
+    (the entry's pinned version is the output's). ``base`` is the folder prefix the path is relative
+    to: the root, or for a single-file asset (root without a trailing ``/``) the folder holding it."""
+    root = (entry.get("assetRootS3Key") or "").lstrip("/")
+    rel = entry.get("relativePath") or ""
+    bucket = entry.get("assetRootBucket") or entry.get("bucket") or ""
+    parts = [p for p in rel.split("/") if p]
+    if not root or not bucket or not parts or ".." in parts:
+        return None
+    if root.endswith("/"):
+        return bucket, root, root + rel[1:] if rel.startswith("/") else root + rel
+    base = root[:root.rfind("/") + 1]
+    name = root[len(base):]
+    return bucket, base, root if all(p == name for p in parts) else root + "/" + "/".join(parts)
 
 
 class Job:
@@ -464,7 +512,9 @@ class Job:
         return {"status": "succeeded", "archiveSizeBytes": archive_size, "files": files}
 
     # ---- mode 2 -------------------------------------------------------------------------------
-    def _pinned_members(self, run, asset_version_id):
+    def _pinned_members(self, run, asset_version_id, base_key=None, inputs=None):
+        """The files of an asset version the run's inputs select; with ``base_key`` and ``inputs``, the
+        ones those inputs select under that base (a single-file asset's inputs have two, #2291)."""
         table = self.dynamodb.Table(os.environ["ASSET_FILE_VERSIONS_STORAGE_TABLE_NAME"])
         pk = f"{run['databaseId']}:{run['assetId']}:{asset_version_id}"
         items, kwargs = [], {"KeyConditionExpression": Key("databaseId:assetId:assetVersionId").eq(pk)}
@@ -476,7 +526,8 @@ class Job:
             kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
         if not items:
             raise Refusal("The requested asset version has no files")
-        prefixes = [entry["relativePrefix"] for entry in run["inputs"]]
+        prefixes = [entry["relativePrefix"] for entry in (run["inputs"] if inputs is None else inputs)]
+        base_key = run["assetBaseKey"] if base_key is None else base_key
         pinned = []
         for item in items:
             # The entry's path in the asset by the one-slash rule (backend assetVersions.version_entry_key):
@@ -489,7 +540,7 @@ class Job:
             if not item.get("versionId") or not any(rel == p or (p.endswith("/") and rel.startswith(p))
                                                     for p in prefixes):
                 continue
-            pinned.append({"key": run["assetBaseKey"] + rel[1:], "versionId": item["versionId"],
+            pinned.append({"key": base_key + rel[1:], "versionId": item["versionId"],
                            "size": int(item.get("size") or 0)})
         return pinned
 
@@ -501,22 +552,45 @@ class Job:
         client = self.clients.for_bucket(location["bucket"])
         manifest = json.loads(client.get_object(Bucket=location["bucket"], Key=location["key"])["Body"].read())
         asset_id = spec.get("assetId", "")
-        bucket, base_key, inputs, exclude = None, None, [], set()
+        database_id = spec.get("databaseId", "")
+        bucket, base_key, identity, inputs, exclude, left_out = None, None, None, [], set(), []
         for entry in manifest.get("inputFiles") or []:
+            # An entry that names an asset or database other than the run's is not read, whichever root it carries
+            for field, expected in (("assetId", asset_id), ("databaseId", database_id)):
+                named = entry.get(field)
+                if expected and isinstance(named, str) and named and named != expected:
+                    raise Refusal("An input file is outside the run's asset")
             # Locations of other assets nested in a folder input: their keys are those assets' files
             exclude.update(loc for loc in entry.get("excludeLocations") or [] if isinstance(loc, str) and loc)
             key = entry.get("key", "")
-            entry_base = input_asset_root(entry, asset_id)
-            if entry_base is None:
-                raise Refusal("An input file is outside the run's asset")
-            if bucket is None:
-                bucket, base_key = entry.get("bucket", ""), entry_base
-            elif entry.get("bucket") != bucket or entry_base != base_key:
-                raise Refusal("A zipArchive run archives files of one asset")
+            entry_bucket, entry_base = entry.get("bucket", ""), input_asset_root(entry, asset_id, database_id)
             version = entry.get("versionId") if isinstance(entry.get("versionId"), str) else ""
-            inputs.append({"relativePrefix": "/" + key[len(entry_base):], "versionId": version or None})
+            if entry_base is None:
+                shadowed = shadowed_original(entry)
+                if shadowed is not None:
+                    # An earlier step's output shadows an asset file: archive the asset's own file.
+                    entry_bucket, entry_base, key = shadowed
+                    version = ""
+                elif entry.get("assetId") == "" and not entry.get("assetRootS3Key"):
+                    # A new file an earlier step produced: it belongs to no asset, so it is not archived.
+                    left_out.append(entry.get("relativePath") or key)
+                    continue
+                else:
+                    raise Refusal("An input file is outside the run's asset")
+            # A single-file asset's own file and its companion folders have different bases and one root:
+            # they are one asset's files (#2291), so the asset is compared and each input keeps its base
+            entry_identity = input_asset_identity(entry, entry_base)
+            if bucket is None:
+                bucket, base_key, identity = entry_bucket, entry_base, entry_identity
+            elif entry_bucket != bucket or (entry_base != base_key and entry_identity != identity):
+                raise Refusal("A zipArchive run archives files of one asset")
+            inputs.append({"relativePrefix": "/" + key[len(entry_base):], "versionId": version or None,
+                           "baseKey": entry_base})
+        if left_out:
+            self.log("Left out of the archive (files an earlier step produced, not part of the asset): "
+                     + ", ".join(sorted(left_out)))
         if not inputs:
-            raise Refusal("The run has no input files")
+            raise Refusal("The run has no input files from the asset" if left_out else "The run has no input files")
         return {"assetBucket": bucket, "assetBaseKey": base_key, "inputs": inputs,
                 "assetId": asset_id, "databaseId": spec.get("databaseId", ""),
                 "excludeLocations": sorted(exclude)}
@@ -537,25 +611,38 @@ class Job:
         compression = config.get("compression") or "store"
         if compression not in ("store", "deflate") or (compression == "deflate" and archive_format != "zip"):
             raise ArchiveFailure("compression must be store, or deflate for zip", refusal=True)
-        bucket, base_key = run["assetBucket"], run["assetBaseKey"]
+        bucket = run["assetBucket"]
         client = self.clients.for_bucket(bucket)
+        # The inputs by the folder each is archived relative to: one group, except for a single-file
+        # asset's own file selected with its companion folders (#2291)
+        groups = {}
+        for entry in run["inputs"]:
+            groups.setdefault(entry.get("baseKey", run["assetBaseKey"]), []).append(entry)
         try:
             include_previews = include_preview_files(config)
-            if config.get("assetVersionId"):
-                pinned = self._pinned_members(run, str(config["assetVersionId"]))
-                members, empty_dirs = expand_selection(client, bucket, base_key, [], pinned, include_previews,
-                                                       exclude_locations=run.get("excludeLocations"))
-            else:
-                entries = []
-                for entry in run["inputs"]:
-                    key = base_key + entry["relativePrefix"].lstrip("/")
-                    if entry["relativePrefix"].endswith("/"):
-                        entries.append({"type": "folder", "key": key})
-                    else:
-                        entries.append({"type": "file", "key": key, "versionId": entry.get("versionId")})
-                members, empty_dirs = expand_selection(client, bucket, base_key, entries,
-                                                       include_preview_files=include_previews,
-                                                       exclude_locations=run.get("excludeLocations"))
+            members, empty_dirs = [], []
+            for base_key, group in groups.items():
+                if config.get("assetVersionId"):
+                    pinned = self._pinned_members(run, str(config["assetVersionId"]), base_key, group)
+                    found, empty = expand_selection(client, bucket, base_key, [], pinned, include_previews,
+                                                    exclude_locations=run.get("excludeLocations"))
+                else:
+                    entries = []
+                    for entry in group:
+                        # Exactly one leading '/' is the marker (as for a pinned version, #1977): '//x' is
+                        # the key '{base}/x', the one with an empty segment after the location (#2197)
+                        key = base_key + entry["relativePrefix"][1:]
+                        if entry["relativePrefix"].endswith("/"):
+                            entries.append({"type": "folder", "key": key})
+                        else:
+                            entries.append({"type": "file", "key": key, "versionId": entry.get("versionId")})
+                    found, empty = expand_selection(client, bucket, base_key, entries,
+                                                    include_preview_files=include_previews,
+                                                    exclude_locations=run.get("excludeLocations"))
+                held = {m["key"] for m in members}
+                members.extend(m for m in found if m["key"] not in held)
+                empty_dirs.extend(d for d in empty if d not in empty_dirs)
+            members.sort(key=lambda m: m["relativePath"])
             members = filter_patterns(members, config.get("includePatterns"), config.get("excludePatterns"))
             check_members(self.clients.for_bucket, members, CORE_BLOCKED_EXTENSIONS,
                           CORE_BLOCKED_CONTENT_TYPES, empty_dirs)

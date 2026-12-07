@@ -38,34 +38,34 @@ def _asset(relative_path, root="", root_bucket=""):
 class TestSubfolderFromTheManifest:
     def test_a_normal_asset_file(self):
         assert core._relative_subdir(_input(f"{ASSET_ID}/test/pump.glb"), _output(), ASSET_ID,
-                                     _asset("/test/pump.glb", f"{ASSET_ID}/")) == "test"
+                                     _asset("/test/pump.glb", f"{ASSET_ID}/")) == "test/"
 
     def test_an_asset_on_an_existing_bucket_folder(self):
         # The key does not contain the asset ID: the asset-ID search put the preview at the top.
         stage_input = _input("projects/site-a/scans/pump.glb")
         assert core._relative_subdir(stage_input, _output(), ASSET_ID) == ""
         assert core._relative_subdir(stage_input, _output(), ASSET_ID,
-                                     _asset("/scans/pump.glb", "projects/site-a/")) == "scans"
+                                     _asset("/scans/pump.glb", "projects/site-a/")) == "scans/"
 
     def test_a_chained_input(self):
         # An earlier step's output, keyed under the run's output folder by its asset-relative path.
         stage_input = _input(f"{OUTPUT_FILES_DIR}a/b/model.glb", bucket="run-bucket")
         assert core._relative_subdir(stage_input, _output("run-bucket"), ASSET_ID,
-                                     _asset("/a/b/model.glb", f"{ASSET_ID}/", "asset-bucket")) == "a/b"
+                                     _asset("/a/b/model.glb", f"{ASSET_ID}/", "asset-bucket")) == "a/b/"
 
     def test_two_same_named_files_in_two_subfolders_keep_apart(self):
         first = core._relative_subdir(_input("projects/site-a/left/pump.glb"), _output(), ASSET_ID,
                                       _asset("/left/pump.glb", "projects/site-a/"))
         second = core._relative_subdir(_input("projects/site-a/right/pump.glb"), _output(), ASSET_ID,
                                        _asset("/right/pump.glb", "projects/site-a/"))
-        assert (first, second) == ("left", "right")
+        assert (first, second) == ("left/", "right/")
 
     def test_a_file_at_the_asset_root(self):
         assert core._relative_subdir(_input("projects/site-a/pump.glb"), _output(), ASSET_ID,
                                      _asset("/pump.glb", "projects/site-a/")) == ""
 
     def test_without_the_manifest_the_key_decides(self):
-        assert core._relative_subdir(_input(f"{ASSET_ID}/test/pump.glb"), _output(), ASSET_ID, None) == "test"
+        assert core._relative_subdir(_input(f"{ASSET_ID}/test/pump.glb"), _output(), ASSET_ID, None) == "test/"
 
 
 @pytest.mark.unit

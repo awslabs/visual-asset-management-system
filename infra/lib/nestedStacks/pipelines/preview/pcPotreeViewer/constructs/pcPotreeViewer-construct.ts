@@ -33,6 +33,7 @@ import * as Config from "../../../../../../config/config";
 import {
     NAG_REASON_ECS_TASK_EXECUTION_MANAGED,
     generateUniqueNameHash,
+    addRoleDefaultPolicySuppressionsByPath,
 } from "../../../../../helper/security";
 import { kmsKeyPolicyStatementGenerator } from "../../../../../helper/security";
 import { grantExternalAssetBucketKmsKeys } from "../../../../../helper/security";
@@ -42,6 +43,7 @@ import {
     suppressBatchJobTaggingNag,
     VAMS_PIPELINE_TAG_VALUES,
 } from "../../../constructs/pipelineJobTags";
+import { stateMachineLogs } from "../../../../../helper/stateMachineLogging";
 
 export interface PcPotreeViewerConstructProps extends cdk.StackProps {
     config: Config.Config;
@@ -499,11 +501,7 @@ export class PcPotreeViewerConstruct extends NestedStack {
             {
                 definitionBody: sfn.DefinitionBody.fromChainable(sfnPipelineDefinition),
                 timeout: PC_POTREE_STATE_MACHINE_TIMEOUT,
-                logs: {
-                    destination: stateMachineLogGroup,
-                    includeExecutionData: true,
-                    level: sfn.LogLevel.ALL,
-                },
+                logs: stateMachineLogs(stateMachineLogGroup),
                 tracingEnabled: true,
             }
         );
@@ -742,7 +740,7 @@ export class PcPotreeViewerConstruct extends NestedStack {
         //     true
         // );
 
-        NagSuppressions.addResourceSuppressionsByPath(
+        addRoleDefaultPolicySuppressionsByPath(
             Stack.of(this),
             `/${this.toString()}/PcPotreeViewerProcessing-StateMachine/Role/DefaultPolicy/Resource`,
             [
@@ -815,7 +813,7 @@ export class PcPotreeViewerConstruct extends NestedStack {
             true
         );
 
-        NagSuppressions.addResourceSuppressionsByPath(
+        addRoleDefaultPolicySuppressionsByPath(
             Stack.of(this),
             `/${this.toString()}/vamsExecutePreviewPcPotreeViewerPipeline/ServiceRole/DefaultPolicy/Resource`,
             [

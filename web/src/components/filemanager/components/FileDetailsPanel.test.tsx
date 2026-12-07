@@ -312,7 +312,8 @@ describe("FileDetailsPanel — request failures", () => {
             expect.objectContaining({
                 assetId: "a1",
                 databaseId: "db1",
-                key: "a1/optimized/BoomBox.glb",
+                // The file's path in the asset, never its full key
+                key: "/optimized/BoomBox.glb",
                 versionId: "g.cFP5H7RuKiXmhtKp26tyfdu3_IF8Bg",
             })
         );
@@ -393,5 +394,61 @@ describe("FileDetailsPanel — toolbar at phone width", () => {
         expect(base).toMatch(/\.file-actions\s*{[^}]*flex-wrap:\s*nowrap/);
         expect(base).toMatch(/\.file-actions\s*{[^}]*flex-shrink:\s*0/);
         expect(base).toMatch(/\.file-info-title\s*{[^}]*max-width:\s*50%/);
+    });
+});
+
+describe("FileDetailsPanel — a version the upgrade relocated (#1888 in-dev D23)", () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockCan.mockReturnValue(true);
+    });
+
+    it("shows the current version's original source with the relocation, as the version list does", () => {
+        renderPanel(
+            fileNode({
+                changeSource: "direct",
+                changeUserId: undefined,
+                changeWorkflowId: undefined,
+                changeWorkflowExecutionId: undefined,
+                relocatedBy: "fileRelocate",
+            }),
+            jest.fn()
+        );
+        expect(changeSourceRow()).toHaveTextContent("Direct S3 · relocated (upgrade)");
+    });
+
+    it("shows a current version recorded as the relocation as the relocation alone", () => {
+        renderPanel(
+            fileNode({
+                changeSource: "fileRelocate",
+                changeUserId: "SYSTEM_USER",
+                changeWorkflowId: undefined,
+                changeWorkflowExecutionId: undefined,
+                relocatedBy: "fileRelocate",
+            }),
+            jest.fn()
+        );
+        expect(changeSourceRow()).toHaveTextContent("File Relocate (upgrade) (SYSTEM_USER)");
+    });
+});
+
+describe("FileDetailsPanel — a file written straight to Amazon S3 (#2151)", () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        mockCan.mockReturnValue(true);
+    });
+
+    it("shows Direct S3 as the current version's source", () => {
+        renderPanel(
+            fileNode({
+                changeSource: "direct",
+                changeUserId: undefined,
+                changeWorkflowId: undefined,
+                changeWorkflowExecutionId: undefined,
+                relocatedBy: undefined,
+            }),
+            jest.fn()
+        );
+        expect(changeSourceRow()).toHaveTextContent("Direct S3");
     });
 });

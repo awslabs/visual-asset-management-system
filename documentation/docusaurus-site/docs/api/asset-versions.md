@@ -97,7 +97,7 @@ GET /database/{databaseId}/assets/{assetId}/getVersion/{assetVersionId}
 
 ### Response
 
-Returns a single version object with full details including file listings. Each file's `relativeKey` is its path in the asset without its leading `/` (`models/a.glb`), whichever form the version was created with.
+Returns a single version object with full details including file listings. Each file's `relativeKey` is its path in the stored form, whichever form the version was created with: the path without its leading `/` for a plain path (`models/a.glb` for `/models/a.glb`), and the path as it is for a path that starts with `//` (`//x.glb`).
 
 ### Error responses
 
@@ -316,10 +316,10 @@ POST /database/{databaseId}/assets/{assetId}/revertAssetVersion/{assetVersionId}
 
 ### Request body
 
-| Field            | Type    | Required | Description                                                                        |
-| ---------------- | ------- | -------- | ---------------------------------------------------------------------------------- |
-| `comment`        | string  | Yes      | Comment for the new version created by the revert (1-256 characters).              |
-| `revertMetadata` | boolean | No       | When `true`, also revert the asset's metadata and attributes. Defaults to `false`. |
+| Field            | Type    | Required | Description                                                                                                                                                   |
+| ---------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `comment`        | string  | Yes      | Comment for the new version created by the revert (1-256 characters).                                                                                         |
+| `revertMetadata` | boolean | No       | When `true`, also revert the asset's metadata and the metadata and attributes of the files the revert restores; other files keep theirs. Defaults to `false`. |
 
 ### Request body example
 

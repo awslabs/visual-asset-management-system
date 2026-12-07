@@ -16,6 +16,7 @@ import time
 import conversion_service
 import expansion_bounds
 import incomplete_result
+import placed_references
 import referenced_files
 import size_check
 import units_axes
@@ -268,12 +269,15 @@ def fetch_input_configuration(input_configuration_s3_location):
 
 
 def relative_subdir_from_manifest_path(relative_path):
-    """The input file's subdirectory within the asset, derived from its asset-relative manifest
-    path ('/parts/housing/model.obj' -> 'parts/housing'). A file at the asset root yields ''."""
-    trimmed = (relative_path or "").strip("/")
+    """The input file's folder within the asset as a key prefix, derived from its asset-relative
+    manifest path ('/parts/housing/model.obj' -> 'parts/housing/'). A file at the asset root yields ''.
+    Only the path's first '/' is removed and empty segments are kept: '//model.obj' is its own file in
+    the empty-named folder ('/'), not '/model.obj'."""
+    trimmed = (relative_path or "")
+    trimmed = (trimmed[1:] if trimmed.startswith("/") else trimmed).rstrip("/")
     if "/" not in trimmed:
         return ""
-    return trimmed.rsplit("/", 1)[0]
+    return trimmed.rsplit("/", 1)[0] + "/"
 
 
 # The mesh formats this pipeline accepts as input: every one is a format trimesh loads with the
@@ -442,11 +446,16 @@ def output_relative_subdir(relative_subdir, input_extension, output_extension):
     lands directly beside its source, and the folder is constant per format, so it separates the
     output from the input rather than separating runs from each other (the workflow's own output path
     extension does that).
+
+    Both the input's and the returned subdirectory are key prefixes ('' at the root, else ending in
+    '/'); a leading or doubled '/' is an empty-named folder and is kept.
     """
-    subdir = (relative_subdir or "").strip("/")
+    subdir = relative_subdir or ""
+    if subdir and not subdir.endswith("/"):
+        subdir += "/"
     if input_extension != output_extension:
         return subdir
-    return f"{subdir}/{SAME_FORMAT_OUTPUT_SUBDIR}" if subdir else SAME_FORMAT_OUTPUT_SUBDIR
+    return f"{subdir}{SAME_FORMAT_OUTPUT_SUBDIR}/"
 
 
 def resolve_inputs_from_manifest(data):
@@ -1040,14 +1049,18 @@ def convert_input_output(input_path, output_path, output_filetype, relative_subd
             relative_subdir, input_s3_asset_extension, output_filetype)
         if not output_key.endswith("/"):
             output_key += "/"
-        if output_subdir:
-            output_key = f"{output_key}{output_subdir}/"
+        output_key = f"{output_key}{output_subdir}"
 
         exported = exported_files(export_dir)
         if outputFileName not in exported:
             raise RuntimeError(
                 f"The Trimesh export of {outputFileName} produced no such file "
                 f"(the export directory holds {exported or 'nothing'})")
+
+        # The write-back inserts the run's output path extension before each file's own name, so with a
+        # file-name prefix (/E_) the companions are stored as E_gltf_buffer_0.bin and the model must name
+        # them that way (#1722). A loose USD output already does (usd_io.placed_reference).
+        placed_references.place_companion_references(export_dir, exported, _output_path_extension)
 
         # An export that emitted companion files is placed in a folder of its own, named after the
         # converted model. Companions are referenced by the model RELATIVE to itself and their names

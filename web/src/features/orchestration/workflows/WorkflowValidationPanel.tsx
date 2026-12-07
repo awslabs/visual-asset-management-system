@@ -10,6 +10,11 @@ interface WorkflowValidationPanelProps {
     validationWarnings: string[];
     backendWarnings: string[];
     saveError: string | null;
+    /**
+     * The page is read-only for this role, so no save can happen: the messages about the workflow's
+     * content are notes, not errors that block a save.
+     */
+    readOnly?: boolean;
 }
 
 const WorkflowValidationPanel: React.FC<WorkflowValidationPanelProps> = ({
@@ -17,6 +22,7 @@ const WorkflowValidationPanel: React.FC<WorkflowValidationPanelProps> = ({
     validationWarnings,
     backendWarnings,
     saveError,
+    readOnly = false,
 }) => {
     const hasAnyMessages =
         saveError ||
@@ -34,8 +40,12 @@ const WorkflowValidationPanel: React.FC<WorkflowValidationPanelProps> = ({
                     </div>
                 )}
                 {validationErrors.length > 0 && (
-                    <div className="text-vams-error">
-                        <strong>Errors (blocking save):</strong>
+                    <div className={readOnly ? "text-text-secondary" : "text-vams-error"}>
+                        <strong>
+                            {readOnly
+                                ? "Notes (this workflow is read-only):"
+                                : "Errors (blocking save):"}
+                        </strong>
                         <ul className="list-disc list-inside">
                             {validationErrors.map((e, i) => (
                                 <li key={i}>{e}</li>

@@ -15,6 +15,7 @@ import { region_info } from "aws-cdk-lib";
 import { oidcSettings } from "./oidc-config";
 import { samlSettings } from "./saml-config";
 import type { ConfigAddonLane } from "./addon/addonConfig";
+import { searchLambdasInVpc } from "../lib/helper/searchPlacement";
 import {
     addonVpcRequiringFeatures,
     applyAddonConfigDefaults,
@@ -73,6 +74,13 @@ export const CUSTOM_AUTHORIZER_IGNORED_PATHS = ["/api/amplify-config", "/api/ver
 // (e.g. an ALB-based entry point) can be added without changing the selection contract.
 export const API_TYPE_APIGATEWAY_REST = "APIGATEWAY_REST";
 export const SUPPORTED_API_TYPES = [API_TYPE_APIGATEWAY_REST];
+
+/**
+ * Secrets Manager secret ARN shape accepted for a HuggingFace token secret: the complete ARN,
+ * including the random six-character suffix Secrets Manager appends to the name, in any partition.
+ */
+export const HUGGING_FACE_TOKEN_SECRET_ARN_PATTERN =
+    /^arn:aws(?:-[a-z]+)*:secretsmanager:[a-z0-9-]+:\d{12}:secret:[A-Za-z0-9/_+=.@-]+-[A-Za-z0-9]{6}$/;
 
 // Fixed REST API deployment stage name. This is intentionally NOT a per-deployment config
 // option: the value is also baked into the VamsCLI endpoint constants and the web app's
@@ -392,6 +400,19 @@ export const ZIP_DOWNLOADS_DEFAULTS = {
     // Build the zipArchive container image with AWS CodeBuild instead of local Docker.
     useCodeBuild: false,
 };
+
+// The folder layouts of new assets under an asset bucket registration's baseAssetsPrefix (#1979). A
+// registration the deployment creates gets its entry's assetLayout, or ASSET_LAYOUT_DEFAULT when the
+// entry sets none; a registration row that exists keeps its stored layout, and a row without one (every
+// registration from an earlier version) is "{assetId}". The populator custom resource and the backend
+// (common/bucketRegistrations.py) use the same strings.
+export const ASSET_LAYOUT_ASSET_ID = "{assetId}";
+export const ASSET_LAYOUT_DATABASE_ASSET_ID = "{databaseId}/{assetId}";
+export const ASSET_LAYOUTS: readonly string[] = [
+    ASSET_LAYOUT_ASSET_ID,
+    ASSET_LAYOUT_DATABASE_ASSET_ID,
+];
+export const ASSET_LAYOUT_DEFAULT = ASSET_LAYOUT_DATABASE_ASSET_ID;
 
 // External OAuth: the token claims the authorizer compares with lambdaAuthorizorJWTAudience and
 // additionalTokenAudiences when lambdaAuthorizorJWTAudienceClaims is not set. getConfig() assigns
@@ -1666,6 +1687,57 @@ export function isAuditSearchEnabled(config: ConfigPublic): boolean {
     return typeof value === "boolean" ? value : config.env?.partition !== "aws-eusc";
 }
 
+/**
+ * Validate where a pipeline's HuggingFace token comes from: the literal `huggingFaceToken` or an
+ * existing secret named by `huggingFaceTokenSecretArn`. Never both. When the pipeline needs a token
+ * (`tokenRequired`), exactly one of the two must be set.
+ */
+export function validateHuggingFaceTokenSource(
+    pipelineKey: string,
+    cfg: { huggingFaceToken?: string; huggingFaceTokenSecretArn?: string },
+    tokenRequired: boolean
+): void {
+    const hasLiteral =
+        typeof cfg.huggingFaceToken === "string" && cfg.huggingFaceToken.trim() !== "";
+    const arn =
+        typeof cfg.huggingFaceTokenSecretArn === "string" // pragma: allowlist secret - constant, a type name, not a value
+            ? cfg.huggingFaceTokenSecretArn.trim()
+            : "";
+    const hasArn = arn !== "";
+    if (hasLiteral && hasArn) {
+        throw new Error(
+            `Configuration Error: ${pipelineKey} sets both huggingFaceToken and huggingFaceTokenSecretArn. ` +
+                "Set exactly one: the token value itself, or the ARN of an existing Secrets Manager secret that holds it."
+        );
+    }
+    if (hasArn && !HUGGING_FACE_TOKEN_SECRET_ARN_PATTERN.test(arn)) {
+        throw new Error(
+            `Configuration Error: ${pipelineKey}.huggingFaceTokenSecretArn must be the complete ARN of a Secrets Manager secret ` +
+                "(arn:<partition>:secretsmanager:<region>:<account>:secret:<name>-<6 characters>)."
+        );
+    }
+    if (tokenRequired && !hasLiteral && !hasArn) {
+        throw new Error(
+            `Configuration Error: ${pipelineKey} requires a HuggingFace token for model downloads. ` +
+                "Set huggingFaceToken (the token value itself) or huggingFaceTokenSecretArn " +
+                "(the ARN of an existing Secrets Manager secret that holds the token as plain text), not both."
+        );
+    }
+    //The literal keeps working; the ARN is the recommended source. The literal is written into the code
+    //asset of the custom resource that fills the secret (populateHuggingFaceTokenSecret.ts), so it is
+    //readable through lambda:GetFunction and stays in the CDK assets bucket after a rotation.
+    if (hasLiteral) {
+        console.warn(
+            `Configuration Warning: ${pipelineKey}.huggingFaceToken holds the HuggingFace token value. ` +
+                "Deployment packages the value into a Lambda function's code to store it in Secrets Manager, so " +
+                "anyone allowed lambda:GetFunction on that function can read it, and it stays in the CDK assets " +
+                "bucket after you rotate it. Create a Secrets Manager secret that holds the token and set " +
+                `${pipelineKey}.huggingFaceTokenSecretArn to its ARN instead (leave huggingFaceToken empty). ` +
+                "The token value is still accepted, for example for a test deployment."
+        );
+    }
+}
+
 export function getConfig(app: cdk.App): Config {
     // CDK context `configFile` names the file (`-c configFile=config.staging.json`); default config.json.
     const configFilePath = resolveConfigFilePath(app.node.tryGetContext(CONFIG_FILE_CONTEXT_KEY));
@@ -2316,8 +2388,9 @@ export function getConfig(app: cdk.App): Config {
     }
 
     //Natural-language file search over the embeddings the system GenAI metadata pipeline produces.
-    //Keyed on that pipeline and on the restricted-partition flag: a config.json without the block (or
-    //without its enabled) follows the pipeline outside GovCloud/EU Sovereign, and stays off inside them.
+    //Keyed on that pipeline, the restricted-partition flag and the partition allow-list: a config.json
+    //without the block (or without its enabled) follows the pipeline outside GovCloud/EU Sovereign, and stays
+    //off inside them and in any partition that is not in VECTOR_SEARCH_PARTITIONS (#2364).
     //It turns on only when every setting the vector checks below require is on, as the register flags
     //resolve further down (an absent autoRegisterWithVAMS registers, an absent upload trigger is
     //disarmed); otherwise it resolves to disabled with the warning that names the settings to add,
@@ -2330,7 +2403,8 @@ export function getConfig(app: cdk.App): Config {
         (systemPipelineForVector.autoRegisterWithVAMS == undefined ||
             systemPipelineForVector.autoRegisterWithVAMS === true) &&
         systemPipelineForVector.autoRegisterAutoTriggerOnFileUpload === true &&
-        !(config.app.govCloud.enabled === true);
+        !(config.app.govCloud.enabled === true) &&
+        VECTOR_SEARCH_PARTITIONS.includes(config.env.partition);
     if (config.app.vectorSearch == undefined) {
         config.app.vectorSearch = {
             enabled: vectorSearchDefaultEnabled,
@@ -2408,6 +2482,7 @@ export function getConfig(app: cdk.App): Config {
         config.app.pipelines.useNvidiaCosmos = {
             enabled: false,
             huggingFaceToken: "",
+            huggingFaceTokenSecretArn: "",
             useCodeBuild: false,
             useWarmInstances: false,
             warmInstanceCount: 1,
@@ -2475,6 +2550,7 @@ export function getConfig(app: cdk.App): Config {
         config.app.pipelines.useNvidiaCosmos3 = {
             enabled: false,
             huggingFaceToken: "",
+            huggingFaceTokenSecretArn: "",
             useCodeBuild: false,
             useWarmInstances: false,
             warmInstanceCount: 1,
@@ -2531,6 +2607,7 @@ export function getConfig(app: cdk.App): Config {
         config.app.pipelines.useNvidiaGr00t = {
             enabled: false,
             huggingFaceToken: "",
+            huggingFaceTokenSecretArn: "",
             useCodeBuild: false,
             useWarmInstances: false,
             warmInstanceCount: 1,
@@ -2553,6 +2630,7 @@ export function getConfig(app: cdk.App): Config {
         config.app.pipelines.useImageTo3d = {
             enabled: false,
             huggingFaceToken: "",
+            huggingFaceTokenSecretArn: "",
             useCodeBuild: true,
             autoRegisterWithVAMS: true,
             autoTriggerOnFileExtensionsUpload: "",
@@ -2909,6 +2987,15 @@ export function getConfig(app: cdk.App): Config {
 
     if (config.app.assetBuckets.tagSyncedObjects == undefined) {
         config.app.assetBuckets.tagSyncedObjects = true;
+    }
+
+    // The created bucket's direct-write settings (#1979). assetLayout gets no default here: an unset
+    // layout is the default for a new row only (assetLayoutOf), and a stored row keeps its own.
+    if (config.app.assetBuckets.autoCreateAssets == undefined) {
+        config.app.assetBuckets.autoCreateAssets = true;
+    }
+    if (config.app.assetBuckets.autoCreateDatabases == undefined) {
+        config.app.assetBuckets.autoCreateDatabases = false;
     }
 
     // Null/omitted restriction lists mean no restrictions (no bucket policy statement).
@@ -3530,15 +3617,11 @@ export function getConfig(app: cdk.App): Config {
             );
         }
 
-        if (
-            !config.app.pipelines.useNvidiaCosmos.huggingFaceToken ||
-            config.app.pipelines.useNvidiaCosmos.huggingFaceToken.trim() === ""
-        ) {
-            throw new Error(
-                "Configuration Error: useNvidiaCosmos requires huggingFaceToken " +
-                    "(the HuggingFace access token value itself) for model downloads."
-            );
-        }
+        validateHuggingFaceTokenSource(
+            "useNvidiaCosmos",
+            config.app.pipelines.useNvidiaCosmos,
+            true
+        );
 
         if (
             cosmosModels.text2world2B_v2.enabled &&
@@ -3624,14 +3707,11 @@ export function getConfig(app: cdk.App): Config {
                     "Enable at least one model in useNvidiaCosmos3.modelsOmni."
             );
         }
-        if (
-            !config.app.pipelines.useNvidiaCosmos3.huggingFaceToken ||
-            config.app.pipelines.useNvidiaCosmos3.huggingFaceToken.trim() === ""
-        ) {
-            throw new Error(
-                "Configuration Error: useNvidiaCosmos3 requires huggingFaceToken when enabled."
-            );
-        }
+        validateHuggingFaceTokenSource(
+            "useNvidiaCosmos3",
+            config.app.pipelines.useNvidiaCosmos3,
+            true
+        );
         if (
             c3?.nano16B?.enabled &&
             (!c3.nano16B.instanceTypes || c3.nano16B.instanceTypes.length === 0)
@@ -3744,15 +3824,7 @@ export function getConfig(app: cdk.App): Config {
             );
         }
 
-        if (
-            !config.app.pipelines.useNvidiaGr00t.huggingFaceToken ||
-            config.app.pipelines.useNvidiaGr00t.huggingFaceToken.trim() === ""
-        ) {
-            throw new Error(
-                "Configuration Error: useNvidiaGr00t requires huggingFaceToken " +
-                    "for model downloads from HuggingFace."
-            );
-        }
+        validateHuggingFaceTokenSource("useNvidiaGr00t", config.app.pipelines.useNvidiaGr00t, true);
 
         if (
             gr00tModels.gr00tN1_5_3B.enabled &&
@@ -3808,15 +3880,17 @@ export function getConfig(app: cdk.App): Config {
             );
         }
 
-        if (
-            !config.app.pipelines.useImageTo3d.huggingFaceToken ||
-            config.app.pipelines.useImageTo3d.huggingFaceToken.trim() === ""
-        ) {
-            throw new Error(
-                "Configuration Error: useImageTo3d requires huggingFaceToken " +
-                    "for model downloads from HuggingFace."
-            );
-        }
+        // The Blender agent downloads only ungated weights and gets no token, so a deployment that
+        // enables it alone needs none. Any other enabled model needs the token.
+        const imageTo3dNeedsToken = Object.entries(imageTo3dModels ?? {}).some(
+            ([modelKey, model]) =>
+                modelKey !== "blenderagent" && (model as { enabled?: boolean })?.enabled === true
+        );
+        validateHuggingFaceTokenSource(
+            "useImageTo3d",
+            config.app.pipelines.useImageTo3d,
+            imageTo3dNeedsToken
+        );
 
         if (
             !config.app.pipelines.useImageTo3d.instanceTypes ||
@@ -4354,21 +4428,43 @@ export function getConfig(app: cdk.App): Config {
                 `Configuration Error: app.useGlobalVpc.addCrossRegionS3Endpoints is true, but cross-Region AWS PrivateLink to Amazon S3 is available in the commercial partition only. External bucket ${bucketConfig.bucketArn} is in '${bucketConfig.bucketRegion}' while the deployment is in '${config.env.region}' (${config.env.partition}). Set app.useGlobalVpc.addCrossRegionS3Endpoints to false and provide your own network path from the VPC to Amazon S3 in '${bucketConfig.bucketRegion}'.`
             );
         }
+        // The warning covers every deployment whose asset-reading Lambdas run in the VPC without
+        // the cross-Region endpoint: useForAllLambdas, and also the search and indexer Lambdas that
+        // searchLambdasInVpc (infra/lib/helper/searchPlacement.ts) places there for a provisioned
+        // OpenSearch domain or a private Serverless collection. That helper imports ConfigPublic
+        // from this file as a type only, so there is no runtime import cycle.
         if (
             config.app.useGlobalVpc.enabled &&
-            config.app.useGlobalVpc.useForAllLambdas &&
+            searchLambdasInVpc(config) &&
             !config.app.useGlobalVpc.addCrossRegionS3Endpoints
         ) {
             const regions = crossRegionExternalBucketRegions(
                 config.app.assetBuckets.externalAssetBuckets,
                 config.env.region
             );
+            // With useForAllLambdas every Lambda is affected and the message reads as it always
+            // has; otherwise only the search and indexing Lambdas are in the VPC, so it names them
+            // and only their failure.
+            const useForAllLambdas = config.app.useGlobalVpc.useForAllLambdas;
+            const affected = useForAllLambdas
+                ? "app.useGlobalVpc.useForAllLambdas is true and "
+                : "the search and indexing Lambdas run in the VPC (provisioned OpenSearch or a private OpenSearch Serverless collection) and ";
+            const impact = useForAllLambdas
+                ? "uploads, downloads and indexing of those buckets fail"
+                : "indexing and search of those buckets fail";
+            // getConfig() rejects addCrossRegionS3Endpoints outside the commercial partition when
+            // a cross-Region bucket is configured (the error above), so there the only fix is the
+            // VPC's own path, and the message must not offer the flag.
+            const fix =
+                config.env.partition === "aws"
+                    ? "turn app.useGlobalVpc.addCrossRegionS3Endpoints on, or give the VPC its own path to Amazon S3 in each of those Regions"
+                    : "give the VPC its own path (a NAT gateway, a proxy, or an interface endpoint created outside VAMS) to Amazon S3 in each of those Regions";
             console.warn(
-                `Configuration Warning: app.useGlobalVpc.useForAllLambdas is true and app.useGlobalVpc.addCrossRegionS3Endpoints is false, but external asset buckets are configured in ${regions
+                `Configuration Warning: ${affected}app.useGlobalVpc.addCrossRegionS3Endpoints is false, but external asset buckets are configured in ${regions
                     .map((region) => `'${region}'`)
                     .join(
                         ", "
-                    )}. Lambdas in the VPC's isolated subnets have no route to Amazon S3 in another Region, so uploads, downloads and indexing of those buckets fail unless the VPC provides its own path (interface endpoint, NAT gateway or proxy) to Amazon S3 in each of those Regions.`
+                    )}. Lambdas in the VPC's isolated subnets have no route to Amazon S3 in another Region, so ${impact} unless the VPC provides its own path (interface endpoint, NAT gateway or proxy) to Amazon S3 in each of those Regions. To fix it, ${fix}. If records from those buckets have already failed, redrive the file indexer and vector indexer dead-letter queues to their source queues after the path exists; records that used all their retries do not recover on their own.`
             );
         }
     }
@@ -4401,6 +4497,7 @@ export function getConfig(app: cdk.App): Config {
     //Validate S3 Transfer Acceleration (#1610)
     validateS3TransferAcceleration(config.app.assetBuckets, config.env.partition);
     validateTagSyncedObjects(config.app.assetBuckets);
+    validateAssetLayouts(config.app.assetBuckets);
 
     if (
         config.app.useGlobalVpc.enabled &&
@@ -4564,6 +4661,33 @@ export function getConfig(app: cdk.App): Config {
         throw new Error(
             "Configuration Error: Cannot use ALB deployment without specifying a valid domain hostname and a ACM Certificate ARN to use for SSL/TLS security!"
         );
+    }
+
+    // The ALB listener takes a certificate from the deployment's own Region and partition. The
+    // GovCloud and EU Sovereign templates ship a placeholder ARN (<REGION>, <ACCOUNTID>,
+    // <CERTIFICATEID>) that passes the empty check above and would otherwise fail only at deploy.
+    if (config.app.useAlb.enabled) {
+        const albCertMatch = ACM_CERTIFICATE_ARN_PATTERN.exec(config.app.useAlb.certificateArn);
+        if (
+            !albCertMatch ||
+            albCertMatch[1] !== config.env.partition ||
+            albCertMatch[2] !== config.env.region
+        ) {
+            throw new Error(
+                "Configuration Error: app.useAlb.certificateArn must be the ARN of an ACM certificate in " +
+                    `the ${config.env.partition} partition and the deployment Region (${config.env.region}); ` +
+                    "replace any <...> placeholder from the configuration template with real values. " +
+                    "Provided ARN: " +
+                    config.app.useAlb.certificateArn
+            );
+        }
+        if (/(^|\.)example\.(com|org|net)$/i.test(config.app.useAlb.domainHost)) {
+            console.warn(
+                "Configuration Warning: app.useAlb.domainHost is still an example domain (" +
+                    config.app.useAlb.domainHost +
+                    "). Set the hostname users will browse to."
+            );
+        }
     }
 
     // The ALB web app bucket is named domainHost and its access-logs bucket domainHost +
@@ -6473,6 +6597,85 @@ export interface ConfigPublicAssetS3Buckets {
     // Bucket sync writes the VAMS:databaseId and VAMS:assetId object tags on every file version it
     // syncs from this registration. Missing means true.
     tagSyncedObjects?: boolean;
+    // The folder layout of new assets under baseAssetsPrefix (#1979): "{assetId}" or
+    // "{databaseId}/{assetId}". Read only when the deployment creates the registration's row; a row
+    // that exists keeps its stored layout (assetLayoutOf). Missing gives a new row
+    // "{databaseId}/{assetId}", and a new row whose prefix already holds objects needs it set.
+    assetLayout?: string;
+    // Whether a direct write into a folder no asset owns creates an asset. Missing means true.
+    autoCreateAssets?: boolean;
+    // Whether a direct write into a folder named after a database that does not exist creates that
+    // database on this registration. Only with assetLayout "{databaseId}/{assetId}". Missing means false.
+    autoCreateDatabases?: boolean;
+}
+
+/** Whether an assetLayout value is unset: undefined, null, "" or "UNDEFINED", as other optional fields. */
+function assetLayoutUnset(value: unknown): boolean {
+    return value === undefined || value === null || value === "" || value === "UNDEFINED";
+}
+
+/**
+ * The layout an asset bucket entry gives a registration row the deployment creates, and whether the
+ * entry set it (an unset assetLayout takes ASSET_LAYOUT_DEFAULT). The configuration is
+ * not rewritten with the default, so a configuration file written back keeps the difference between a
+ * chosen layout and the default.
+ */
+export function assetLayoutOf(entry: { assetLayout?: string | null } | undefined | null): {
+    layout: string;
+    explicit: boolean;
+} {
+    const value = entry ? entry.assetLayout : undefined;
+    if (assetLayoutUnset(value)) {
+        return { layout: ASSET_LAYOUT_DEFAULT, explicit: false };
+    }
+    return { layout: String(value), explicit: true };
+}
+
+/**
+ * Validates the layout settings of the bucket VAMS creates (app.assetBuckets) and of each external
+ * entry (#1979): assetLayout is one of ASSET_LAYOUTS when set; autoCreateAssets and
+ * autoCreateDatabases are real booleans when set; autoCreateDatabases is true only together with an
+ * assetLayout of "{databaseId}/{assetId}" set on the same entry, because a stored "{assetId}" row
+ * (a registration from an earlier version) would keep its layout and never name a database.
+ */
+export function validateAssetLayouts(assetBuckets: {
+    assetLayout?: string | null;
+    autoCreateAssets?: boolean;
+    autoCreateDatabases?: boolean;
+    externalAssetBuckets?: ConfigPublicAssetS3Buckets[] | null;
+}): void {
+    const entries: Array<{ path: string; entry: any }> = [
+        { path: "app.assetBuckets", entry: assetBuckets },
+        ...(assetBuckets.externalAssetBuckets || []).map((entry, index) => ({
+            path: `app.assetBuckets.externalAssetBuckets[${index}]`,
+            entry,
+        })),
+    ];
+    for (const { path, entry } of entries) {
+        if (!entry) {
+            continue;
+        }
+        const value = entry.assetLayout;
+        if (!assetLayoutUnset(value)) {
+            if (typeof value !== "string" || !ASSET_LAYOUTS.includes(value)) {
+                throw new Error(
+                    `Configuration Error: ${path}.assetLayout must be "${ASSET_LAYOUT_ASSET_ID}" or "${ASSET_LAYOUT_DATABASE_ASSET_ID}". Fixed leading folders belong in baseAssetsPrefix.`
+                );
+            }
+        }
+        for (const flag of ["autoCreateAssets", "autoCreateDatabases"]) {
+            if (entry[flag] !== undefined && typeof entry[flag] !== "boolean") {
+                throw new Error(
+                    `Configuration Error: ${path}.${flag} must be a boolean (true or false, not a string).`
+                );
+            }
+        }
+        if (entry.autoCreateDatabases === true && value !== ASSET_LAYOUT_DATABASE_ASSET_ID) {
+            throw new Error(
+                `Configuration Error: ${path}.autoCreateDatabases is true, which needs ${path}.assetLayout set to "${ASSET_LAYOUT_DATABASE_ASSET_ID}". A registration with the "${ASSET_LAYOUT_ASSET_ID}" layout never names a database in its folders.`
+            );
+        }
+    }
 }
 
 /**
@@ -6602,6 +6805,15 @@ export interface ConfigPublic {
             // Bucket sync tags every file version it syncs from the VAMS-created bucket with
             // VAMS:databaseId and VAMS:assetId. Default true.
             tagSyncedObjects: boolean;
+            // The folder layout of new assets in the VAMS-created bucket (#1979), as on an external
+            // entry. Unset gives a new row "{databaseId}/{assetId}"; a stored row keeps its layout.
+            assetLayout?: string;
+            // Whether a direct write into a folder of the VAMS-created bucket that no asset owns creates
+            // an asset. Default true.
+            autoCreateAssets: boolean;
+            // Whether a direct write into a folder named after a database that does not exist creates
+            // that database. Only with assetLayout "{databaseId}/{assetId}". Default false.
+            autoCreateDatabases: boolean;
             externalAssetBuckets: [ConfigPublicAssetS3Buckets];
         };
         adminUserId: string;
@@ -6871,6 +7083,8 @@ export interface ConfigPublic {
             useNvidiaCosmos: {
                 enabled: boolean;
                 huggingFaceToken: string;
+                /** Existing Secrets Manager secret (complete ARN) holding the token; exactly one of this and huggingFaceToken. */
+                huggingFaceTokenSecretArn?: string;
                 useCodeBuild: boolean;
                 useWarmInstances: boolean;
                 warmInstanceCount: number;
@@ -6931,6 +7145,8 @@ export interface ConfigPublic {
             useNvidiaCosmos3: {
                 enabled: boolean;
                 huggingFaceToken: string;
+                /** Existing Secrets Manager secret (complete ARN) holding the token; exactly one of this and huggingFaceToken. */
+                huggingFaceTokenSecretArn?: string;
                 useCodeBuild: boolean;
                 useWarmInstances: boolean;
                 warmInstanceCount: number;
@@ -6967,6 +7183,8 @@ export interface ConfigPublic {
             useNvidiaGr00t: {
                 enabled: boolean;
                 huggingFaceToken: string;
+                /** Existing Secrets Manager secret (complete ARN) holding the token; exactly one of this and huggingFaceToken. */
+                huggingFaceTokenSecretArn?: string;
                 useCodeBuild: boolean;
                 useWarmInstances: boolean;
                 warmInstanceCount: number;
@@ -6982,6 +7200,8 @@ export interface ConfigPublic {
             useImageTo3d: {
                 enabled: boolean;
                 huggingFaceToken: string;
+                /** Existing Secrets Manager secret (complete ARN) holding the token; exactly one of this and huggingFaceToken. */
+                huggingFaceTokenSecretArn?: string;
                 useCodeBuild: boolean;
                 autoRegisterWithVAMS: boolean;
                 autoTriggerOnFileExtensionsUpload: string;

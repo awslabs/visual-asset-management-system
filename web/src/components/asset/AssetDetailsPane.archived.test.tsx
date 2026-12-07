@@ -30,9 +30,10 @@ jest.mock("../common/StatusMessage", () => ({
 
 // The header's compliance badge asks the permissions check for the compliance state route. These
 // tests are about the archived header, so the role cannot read compliance state and no state is read
-// (AssetDetailsPane.test.tsx covers the badge, an archived asset's included).
+// (AssetDetailsPane.test.tsx covers the badge, an archived asset's included). The listing names the
+// signed-in user, whose subscription the live asset's toggle asks about.
 jest.mock("../../features/orchestration/permissions/useAllowedRoutes", () => ({
-    useAllowedRoutes: () => ({ loading: false, can: () => false }),
+    useAllowedRoutes: () => ({ loading: false, failed: false, userId: "admin", can: () => false }),
 }));
 const mockFetchComplianceState = jest.fn();
 jest.mock("../../services/ComplianceService", () => ({
@@ -160,5 +161,18 @@ describe("AssetDetailsPane for an archived asset", () => {
         // Control for the archived case: a live asset does ask for its status and its preview
         await waitFor(() => expect(mockCheckSubscription).toHaveBeenCalled());
         await waitFor(() => expect(mockDownloadAsset).toHaveBeenCalled());
+    });
+
+    it("renders Edit enabled on a live asset, with no gate prop (#2451)", async () => {
+        // The pane takes no Edit gate; ViewAsset.permissions.test.tsx holds the per-role proof.
+        const { onOpenUpdateAsset } = renderPane({
+            isArchived: false,
+            asset: { ...archivedAsset, status: undefined },
+        });
+        const edit = screen.getByRole("button", { name: "Edit" });
+        expect(edit).not.toHaveAttribute("aria-disabled", "true");
+        fireEvent.click(edit);
+        expect(onOpenUpdateAsset).toHaveBeenCalledTimes(1);
+        await screen.findByRole("button", { name: /subscribe/i });
     });
 });

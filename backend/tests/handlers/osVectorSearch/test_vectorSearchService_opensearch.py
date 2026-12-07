@@ -83,8 +83,9 @@ def test_constraints_keep_only_the_documents_the_index_returns(svc, opensearch):
     filters = _search_body(opensearch.client)["query"]["bool"]["filter"]
     assert {"term": {"bool_archived": False}} not in filters
     assert any("should" in f.get("bool", {}) for f in filters)
-    assert opensearch.builder._build_query_clause.call_count == 1
-    keyword_request, databases, index_type = opensearch.builder._build_query_clause.call_args.args
+    # one build for the clause budget check before the search, one for the step itself (not one per window)
+    assert opensearch.builder._build_query_clause.call_count == 2
+    keyword_request, databases, index_type = opensearch.builder._build_query_clause.call_args.args  # the step's
     assert databases == ["db1"] and index_type == "file"
     assert keyword_request.query is None and keyword_request.includeArchived is True
 
@@ -126,7 +127,8 @@ def test_constrained_hits_go_to_opensearch_in_windows_each_sized_to_its_own_ids(
     assert len(sent) == len(set(sent)) == 120
     assert all(size == len(ids) and len(ids) <= svc.OPENSEARCH_ENRICH_WINDOW for ids, size, _ in windows)
     assert all(any("should" in clause.get("bool", {}) for clause in clauses) for _, _, clauses in windows)
-    assert opensearch.builder._build_query_clause.call_count == 1
+    # one build for the clause budget check before the search, one for the step itself (not one per window)
+    assert opensearch.builder._build_query_clause.call_count == 2
 
 
 def test_a_constrained_hit_the_index_answers_in_a_later_window_is_kept(svc, opensearch):

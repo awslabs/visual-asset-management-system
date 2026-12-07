@@ -348,7 +348,7 @@ An asset file's key is the asset's root key followed by the file's relative path
 `{assetRoot}{relative_path}/{filename}`, where the relative path has zero or more subdirectories. The
 root is usually `{baseAssetsPrefix}{assetId}/`. An asset created on an existing bucket folder
 (`bucketExistingKey`) keeps that folder as its root, so its keys need not contain the asset ID.
-An asset created from a single object key (a `bucketExistingKey` with no trailing `/`) holds that object at `/{file name}`, its companion folder `{key}/` and its previews; see [Files](../api/files.md#list-files).
+An asset created from a single object key before v2.7 (a `bucketExistingKey` that named a file, which v2.7 refuses), until the upgrade step `assetLocationFileToFolder` converts it to a folder asset, holds that object at `/{file name}`, its companion folder `{key}/` and its previews; see [Files](../api/files.md#list-files).
 
 The output paths point to the run's output folders, not to the asset. The process-output step writes
 each file it finds there to the same relative path within the asset.
@@ -360,6 +360,22 @@ Output dir:     {outputS3AssetFilesPath}
 Correct output: {outputS3AssetFilesPath}test/pump.e57.previewFile.gif
 Wrong output:   {outputS3AssetFilesPath}pump.e57.previewFile.gif   (relative path lost)
 ```
+
+The key below the output folder is the file's path in the asset without its leading `/`, every segment
+kept. An asset can hold a file whose key has an empty segment right after the asset's folder: its
+`relativePath` is `//x.glb`, and it is another file than `/x.glb`. To write an output at an input's path,
+append the input's `relativePath` without its first `/` to the output folder. For `//x.glb` that is
+`{outputS3AssetFilesPath}/x.glb`, which is written to `//x.glb`. `{outputS3AssetFilesPath}x.glb` is
+written to `/x.glb`. The same rule applies to `.metadata.json` and `.attribute.json` files under
+`outputS3AssetMetadataPath`: `/x.glb.metadata.json` below that folder is the metadata of `//x.glb`.
+
+:::note[Built-in pipelines and a `//x` input]
+The built-in pipelines follow this rule: for a `//x.glb` input they stage their outputs, metadata and
+previews at `/x.glb` or a name derived from it below each output folder, so they are written beside
+`//x.glb` (`//x.obj`, for example). A pipeline that writes its result at the input's own name, such as
+the CAD STEP agent in modify mode, adds a version to `//x.glb`. The process-output step writes every
+output at its staged path, so a custom pipeline that removes every leading `/` writes to `/x.glb`.
+:::
 
 ### Computing the relative subdirectory
 
@@ -376,18 +392,26 @@ only for a launch that carries no `relativePath`:
 
 ```python
 # relative_path is the input's manifest relativePath ("" when the launch named none)
-relative = (relative_path or "").strip("/")
+# Only the first "/" is dropped: "//pump.e57" is its own file in the empty-named folder "/", not "/pump.e57".
+relative = relative_path or ""
+relative = (relative[1:] if relative.startswith("/") else relative).rstrip("/")
 if relative:
-    relative_subdir = relative.rsplit("/", 1)[0] if "/" in relative else ""
+    relative_subdir = relative.rsplit("/", 1)[0] + "/" if "/" in relative else ""
 else:
     input_parts = stage_input.objectKey.split("/")
-    relative_subdir = ("/".join(input_parts[input_parts.index(assetId) + 1:-1])
+    relative_subdir = ("".join(part + "/" for part in input_parts[input_parts.index(assetId) + 1:-1])
                        if assetId and assetId in input_parts else "")  # "" at the asset root or for a key without the asset ID
+# relative_subdir is "" or ends in "/" ("scans/a/", "/" for "//pump.e57", "a//" for "/a//pump.e57");
+# append it and the file name to the output folder as they are: f"{output_dir}{relative_subdir}{name}"
 ```
 
 To read another file of the same asset, join its asset-relative path to the entry's `assetRootS3Key` in
 the bucket `assetRootBucket`, never in the entry's `bucket`: an input an earlier step rewrote is read
-from the run bucket while its asset root stays in the asset bucket.
+from the run bucket while its asset root stays in the asset bucket. `assetRootS3Key` is the asset's
+location as its keys start, with no leading `/`. For a folder asset it ends in `/`, and the path joins
+without its first `/` (`scans/` and `/sub/b.glb` name `scans/sub/b.glb`). For a single-file asset it is
+the object's own key, and the asset's other files are in its companion folder (`scans/model.glb` and
+`/extras/a.txt` name `scans/model.glb/extras/a.txt`).
 
 ## Threading assetId through the pipeline
 
@@ -500,15 +524,15 @@ Four behaviors are worth knowing:
 -   **Each `inputFiles` entry is self-locating.** It carries the file's asset-relative `relativePath`;
     its S3 location by bucket name (`bucket`, `key`, and `versionId` -- empty on an unversioned
     bucket); its asset identity (`databaseId`, `assetId`, and the asset's root folder,
-    `assetRootS3Key` in the bucket `assetRootBucket`); its auxiliary-bucket
+    `assetRootS3Key` in the bucket `assetRootBucket`, with no leading `/`); its auxiliary-bucket
     preview prefix (`auxPreviewPrefix`); `bucketId`, the asset bucket's registration id; and the
     bucket's placement -- `bucketRegion`, the Region the bucket is in (`""` for the deployment
     Region), and `bucketAccountId`, its owning account when that is not the deployment account
     (`""` otherwise). A folder input (a `key` ending in `/`, or the whole asset) whose asset holds the
     location of another asset inside it also carries `excludeLocations`, those stored locations, in every step's manifest: their
     keys are the other assets' files, so a pipeline that lists the folder leaves out every key one of
-    them holds (a folder location holds every key under it; a single-file location its own key, the keys
-    under `{key}/` and its previews). Read S3 with `bucket`, through a client for `bucketRegion`
+    them holds (a folder location holds every key under it; a single-file location, which an asset
+    created on a file before v2.7 keeps until the upgrade converts it, its own key, the keys under `{key}/` and its previews). Read S3 with `bucket`, through a client for `bucketRegion`
     (`manifestHelper.s3_client_for_region`); the resolved inputs expose the first file's Region as
     `inputBucketRegion` and the output bucket's as `outputBucketRegion`. From the second step of a
     workflow on, an input that an earlier step rewrote is read from the run's output bucket, so its
@@ -1876,6 +1900,7 @@ Use this checklist when building a new pipeline:
 -   [ ] Every nested `RequestResponse` invoke checked for `FunctionError`, not only `StatusCode` — a nested function that raised returns 200 with `FunctionError` set, which a status-only check reads as a successful launch
 -   [ ] `states:SendTaskFailure` granted on the **entry-point** Lambda builder specifically, not merely present somewhere in the builder file — see [Every failure route reports the token](#every-failure-route-reports-the-token)
 -   [ ] CDK nested stack created with Lambda builders, AWS Step Functions, and compute resources
+-   [ ] Every state machine takes `logs: stateMachineLogs(logGroup)` (`infra/lib/helper/stateMachineLogging.ts`): level ALL, execution data off, so the workflow task token in the state input never reaches CloudWatch Logs
 -   [ ] All Lambda builders follow the standard security pattern (4 required security calls)
 -   [ ] Configuration flag added to `ConfigPublic` with backward-compatibility defaults in `getConfig()`
 -   [ ] Validation added in `getConfig()` for any required sub-options

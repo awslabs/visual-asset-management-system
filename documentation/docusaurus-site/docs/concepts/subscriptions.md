@@ -6,7 +6,7 @@ Subscriptions provide email notifications when asset versions change. You can su
 
 A subscription is made of three parts: the **event** to watch for, the **entity** to watch, and the **subscribers** to notify. The event is an asset version change, and the entity is a single asset, so one subscription monitors one asset for changes to its content.
 
-Subscribers are named by user ID. VAMS resolves each subscriber's email address from their user profile when the subscriber is added to the subscription (on create or update), not when a notification is sent, so a subscriber needs an email address on their profile at that moment. A later change to the profile email does not move an existing subscription: notifications keep going to the address that was subscribed.
+Subscribers are named by user ID, and each user subscribes and unsubscribes only themselves. VAMS resolves a user's email address from their user profile when they subscribe, not when a notification is sent, so a user needs an email address on their profile at that moment. A later change to the profile email does not move an existing subscription: notifications keep going to the address that was subscribed.
 
 For the field-level reference, see the [Subscriptions API](../api/subscriptions.md#create-a-subscription).
 
@@ -28,11 +28,11 @@ sequenceDiagram
     SNS->>E: Send email to subscribers
 ```
 
-1. **Subscribe** -- You choose an asset and name the subscribers to notify, by user ID (or by email address for a recipient without a user account). VAMS creates an Amazon Simple Notification Service (Amazon SNS) topic for the asset (if one does not already exist) and stores the subscription record.
+1. **Subscribe** -- You subscribe yourself to an asset. VAMS creates an Amazon Simple Notification Service (Amazon SNS) topic for the asset (if one does not already exist), subscribes your email address to it, and stores the subscription record. Amazon SNS sends a confirmation request to each new address and delivers nothing to it until it is confirmed.
 
 2. **Trigger** -- When the monitored event occurs (for example, a new asset version is created or files are modified), VAMS publishes a notification to the asset's Amazon SNS topic.
 
-3. **Notify** -- Amazon SNS delivers email notifications to all subscribed addresses.
+3. **Notify** -- VAMS checks that each subscriber can still view the asset, then Amazon SNS delivers the email notification to the confirmed subscribed addresses (see [Subscription permissions](#subscription-permissions)).
 
 ## What a notification carries
 
@@ -41,11 +41,11 @@ Every notification names its asset in the subject and the body:
 -   **Asset change** -- the subject is `[<asset name>] - File or Asset Changed (<version ID>)`, shortened to 99 characters, and the body gives the asset name and the asset's current version ID.
 -   **Compliance** -- the asset's subscribers are also notified through its topic when the asset enters quarantine, when an automatic cascade from the asset waits for approval, and when a cascade from the asset completes (see [Compliance](compliance.md#quarantine)). The subject carries the asset name. The body carries the asset name, the database ID and the asset ID, with the schema name and up to 10 failed rules for a quarantine, or the cascade ID and counts of downstream assets for a cascade.
 
-Each asset has its own Amazon SNS topic. VAMS creates it when the asset is created, and again when someone subscribes to an asset that has no topic. The topic is named `AssetTopic{databaseId}-{assetId}-{hash}` (see [Notification Subscriptions](../developer/backend.md#notification-subscriptions) for how the name is built). Some topics are named `AssetTopic{databaseId}-{assetId}`, without the hash, because VAMS does not rename a topic once it exists. Every topic name, and so every topic ARN, carries the database ID and the asset ID.
+Each asset has its own Amazon SNS topic. VAMS creates it when someone first subscribes to the asset, so an asset nobody subscribed to has no topic and creating assets does not count against the account's Amazon SNS topic quota. Topics that already exist for an asset stay. The topic is named `AssetTopic{databaseId}-{assetId}-{hash}` (see [Notification Subscriptions](../developer/backend.md#notification-subscriptions) for how the name is built). Some topics are named `AssetTopic{databaseId}-{assetId}`, without the hash, because VAMS does not rename a topic once it exists. Every topic name, and so every topic ARN, carries the database ID and the asset ID.
 
 Amazon SNS also names the topic in the emails it sends. The subscription confirmation email carries the topic ARN, and the unsubscribe link in each notification carries the subscription ARN, which contains the topic ARN.
 
-VAMS has no setting that turns subscription email off or leaves these values out of it. A role granted neither `POST` nor `PUT` on `/subscriptions` cannot add subscribers (see [Subscription routes](permissions-model.md#subscription-routes)).
+VAMS has no setting that turns subscription email off or leaves these values out of it. Each user subscribes only themselves, and a role without `POST` on `/subscriptions` cannot subscribe (see [Subscription routes](permissions-model.md#subscription-routes)).
 
 ### AWS GovCloud (US)
 
@@ -55,16 +55,26 @@ In VAMS, those fields carry the values listed above. A deployment whose asset na
 
 ## Managing subscriptions
 
-You can create a subscription, review the subscriptions you have access to, change the subscribers on an existing subscription, check whether an asset is already monitored, and unsubscribe. Each of these is available from the web interface -- see the [Subscriptions User Guide](../user-guide/subscriptions.md) for the procedures.
+You subscribe to and unsubscribe from an asset on its detail page, which also shows whether you are subscribed -- see the [Subscriptions User Guide](../user-guide/subscriptions.md) for the procedures. Each user manages only their own subscription: no user, administrators included, can subscribe, list, check, or remove another user, and a subscription's subscriber list cannot be edited or deleted as a whole.
+
+The unsubscribe link in a notification email stops mail to that address but leaves the entry in the subscription, so the asset page still shows the user as subscribed. An entry that is not a user's ID, such as a resource account's address, cannot be removed through the subscription routes, which remove only the caller's own user ID; its confirmed address keeps receiving notifications until its owner uses that link.
 
 The same operations are available programmatically for automation and custom integrations. See the [Subscriptions API](../api/subscriptions.md) reference.
 
 ## Subscription permissions
 
-Subscription access is governed by the `asset` object type in the permissions model. To manage subscriptions for an asset, a user must have the appropriate permissions on the asset itself (including `databaseId`, `assetName`, `assetType`, and `tags` constraint fields). This ensures that users cannot subscribe to assets they are not authorized to view.
+Subscription access is governed by the `asset` object type in the permissions model. To subscribe to, unsubscribe from, or check an asset, a user needs the subscription API route and `GET` permission on the asset itself (evaluated on the `databaseId`, `assetName`, `assetType`, and `tags` constraint fields). This ensures that users cannot subscribe to assets they are not authorized to view. Subscribing uses `POST /subscriptions` and unsubscribing uses `DELETE /unsubscribe`, so a role can hold one without the other: the read-only roles hold `DELETE /unsubscribe` but not `POST /subscriptions`, so their users can unsubscribe themselves but cannot subscribe.
+
+Access is checked again each time a notification is sent, for asset change emails and compliance notifications alike. Each subscriber who is a VAMS user (one with a user record or an assigned role) must still be allowed to open the asset: their roles must allow `GET` on both the asset's API route (`/database/{databaseId}/assets/{assetId}`) and the asset itself, as every asset route requires. All of their assigned roles count, including roles that require MFA. A role that grants the asset but not its API route, such as the shipped `compliance-admin` and `compliance-readonly` templates, does not let its holder open the asset, so it does not keep the notifications either. A subscriber who is not allowed is removed from the asset's notification topic and receives nothing; their subscription record is kept. To receive notifications again once they can open the asset, a subscriber whose role can subscribe (`POST /subscriptions`) unsubscribes and subscribes again. A subscriber whose role cannot subscribe, such as the read-only roles, should not unsubscribe, because they could not subscribe again; instead, an operator subscribes their address to the asset's Amazon SNS topic again, and since the subscription still lists them, the check keeps them once the address is confirmed. A recipient that is an email address with no VAMS user is not checked. If the check cannot be completed, no notification is sent for that change or compliance event.
+
+The topic holds email addresses, not users, so the removal is by address:
+
+-   An address that a removed subscriber shares with another subscriber, for example a shared mailbox used as two users' profile email, is removed for everyone on it. This differs from an [unsubscribe](../api/subscriptions.md#unsubscribe), which keeps an address that another entry still resolves to. While the removed subscriber stays listed and cannot open the asset, the address is removed again at every notification, so subscribing again does not bring it back for the others on it until every subscriber listed with that address can open the asset.
+-   As when a subscriber unsubscribes, an address that was subscribed before a profile email change is not matched.
+-   A VAMS user is recognised by a user record or by a role assignment. VAMS writes the user record when the user first signs in to the web interface, when the user signs in with `vamscli auth login` or `vamscli auth set-override` while their profile has no email address, and when the user sets their profile email with `POST /auth/loginProfile/{userId}`. A VamsCLI sign-in with a VAMS API key does not write it. A user who has done none of these, for example one who has used the API, VamsCLI or the MCP server only with an API key, has no user record, so once all of that user's roles are removed their subscription is treated as an email-only recipient and is not checked. Such an address stops receiving notifications when its owner uses the unsubscribe link in a notification email, or when an operator removes that address's subscription from the asset's Amazon SNS topic.
 
 ## Related topics
 
 -   [Assets](assets.md) -- the entities that subscriptions monitor
--   [Permissions Model](permissions-model.md) -- access control for subscription management
--   [Subscriptions User Guide](../user-guide/subscriptions.md) -- step-by-step subscription management instructions
+-   [Permissions Model](permissions-model.md) -- access control for subscriptions
+-   [Subscriptions User Guide](../user-guide/subscriptions.md) -- step-by-step instructions for subscribing and unsubscribing

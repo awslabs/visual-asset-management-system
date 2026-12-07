@@ -1,3 +1,8 @@
+---
+inclusion: fileMatch
+fileMatchPattern: ["documentation/**", "CHANGELOG.md", "README.md"]
+---
+
 # VAMS Documentation Development Workflow & Rules
 
 This document provides comprehensive guidelines for creating, updating, and maintaining VAMS documentation. Follow these rules to ensure consistency, accuracy, and quality across all documentation pages.
@@ -25,7 +30,7 @@ This document provides comprehensive guidelines for creating, updating, and main
 documentation/
 ├── CLAUDE.md                        # Documentation steering document
 ├── VAMS_API.yaml                    # OpenAPI specification for all endpoints
-├── diagrams/                        # Architecture diagrams (exported PNGs and JPEGs; draw.io sources in source/drawio/, see Rule 10; main architecture diagram source in source/designinspector/; JPEG diagrams' PowerPoint deck in source/powerpoint/)
+├── diagrams/                        # Architecture diagrams (exported PNGs and JPEGs; draw.io sources in source/drawio/, see Rule 10; JPEG diagrams' PowerPoint deck in source/powerpoint/)
 ├── permissionsTemplates/            # Permission constraint JSON templates
 ├── complianceSchemaTemplates/       # Sample vams-rules-v1 compliance schemas
 └── docusaurus-site/
@@ -40,15 +45,16 @@ documentation/
     └── docs/                        # Source Markdown and MDX pages, each listed in sidebars.ts
         ├── index.mdx                # Landing page
         ├── overview/                # Solution overview, benefits, use cases, features, costs
-        ├── concepts/                # Core concepts: databases, assets, files, pipelines, metadata, permissions, compliance, tags, subscriptions, viewers
+        ├── concepts/                # Core concepts: databases, assets, files, pipelines, metadata, permissions, compliance, vector search, tags, subscriptions, viewers
         ├── architecture/            # Architecture overview, details, AWS resources, security, networking, data model
         ├── deployment/              # Prerequisites, deploy, config reference, external S3, update, uninstall
-        ├── user-guide/              # Getting started, web UI, upload tutorial, asset mgmt, search, metadata, tags, pipelines, subscriptions, permissions, users, API keys, automation, compliance
-        ├── cli/                     # CLI getting started, installation, command reference, automation
-        ├── pipelines/               # Pipeline overview, the system pipelines category page and its pipelines, one page per built-in pipeline family, custom pipeline guide, v2.5-to-v2.6 migration guide
+        ├── user-guide/              # Getting started, web UI, upload tutorial, asset mgmt, search, metadata, tags, pipelines, subscriptions, permissions, users, API keys, automation, compliance, audit logs, audit and cost attribution, zip downloads
+        ├── cli/                     # CLI getting started, installation, command reference, automation; `commands/` (one page per command group) and `troubleshooting/` (one page per area) subfolders
+        ├── pipelines/               # Pipeline overview, the system pipelines category page and its pipelines, one page per built-in pipeline family, custom pipeline guide, v2.5-to-v2.6 and v2.6-to-v2.7 migration guides
         ├── developer/               # Dev setup, backend, frontend, CDK, viewer plugins, audit logging, fork extension points, add-ons overview
         │   └── <addon>/             # One folder per add-on with several pages (overview, enablement, user guide, resources, uninstall, CLI), in the sidebar's Add-ons category
-        ├── api/                     # API overview, authentication, auth, databases, assets, asset versions, asset links, files, metadata, comments, subscriptions, search, pipelines, workflows, tags, compliance, add-ons
+        ├── api/                     # API overview, authentication, auth, databases, assets, asset versions, asset links, files, metadata, comments, subscriptions, search, pipelines, workflows, tags, compliance, audit, zip downloads, add-ons
+        ├── mcp/                     # MCP server (stdio) and remote MCP server
         ├── troubleshooting/         # Common issues, known limitations, FAQ
         └── additional/              # Quotas, partner integrations, viewer plugins ref, notices, revisions
 ```
@@ -70,6 +76,7 @@ Home (index.mdx)
 │   ├── Addons
 │   ├── Pipelines (including the System pipelines subcategory)
 │   ├── CLI Reference (with Command Details and Troubleshooting subcategories)
+│   ├── MCP Server and Remote MCP Server (two pages)
 │   ├── API Reference
 │   ├── Utilities
 │   ├── External Tool Integrations
@@ -244,7 +251,7 @@ VAMS requires Python 3.12.
 6. **Tables**: Use for comparisons, feature lists, field references
 7. **Never reference other AWS solutions** by name
 8. **Match the surrounding page's level of detail and form**: When adding to an existing page, mirror its density and structure. If the section uses descriptive prose, describe how the behavior works rather than introducing "requirement"/"must" line-item checklists. Reserve upgrade/migration framing for the pages whose subject is a change, listed in rule 9; do not narrate "upgrades" on conceptual or architecture pages.
-9. **Use present-tense framing — describe current behavior, not history**: Document what VAMS does **now**. Do not reference past behavior, version-relative changes, or how something used to work. Avoid phrasings such as "previously", "earlier releases", "no longer", "now defaults to", "used to", "as of version X", "prior to vX", "matches the historical layout", "changed from … to …", or "this used to". State the current behavior directly and, where relevant, the action the reader should take. The exceptions are the pages whose **subject is a change** — an upgrade path, a migration, or a version history — where naming versions and describing prior behavior is required rather than merely tolerated, because a reader cannot act on a migration without knowing which side of it they are on. The pages of that kind today: `deployment/update-the-solution.md` (the migration guide), `additional/revisions.md` (the document revision history), and `pipelines/migrating-pipelines-v25-to-v26.md` (the custom-pipeline porting guide). A new page of the same kind — any upgrade, migration, or version-history guide — is covered by that reasoning and belongs on the list; add it when you create it. The test is whether the page's purpose is to get the reader **across** a version boundary; a page that merely mentions a recent feature is not such a page. Everywhere else (overview, concepts, architecture, configuration reference, deployment, user guide, CLI, pipelines, API, developer, troubleshooting) must read as if the current behavior had always been the behavior.
+9. **Use present-tense framing — describe current behavior, not history**: Document what VAMS does **now**. Do not reference past behavior, version-relative changes, or how something used to work. Avoid phrasings such as "previously", "earlier releases", "no longer", "now defaults to", "used to", "as of version X", "prior to vX", "matches the historical layout", "changed from … to …", or "this used to". State the current behavior directly and, where relevant, the action the reader should take. The exceptions are the pages whose **subject is a change** — an upgrade path, a migration, or a version history — where naming versions and describing prior behavior is required rather than merely tolerated, because a reader cannot act on a migration without knowing which side of it they are on. The pages of that kind today: `deployment/update-the-solution.md` (the migration guide), `additional/revisions.md` (the document revision history), `pipelines/migrating-pipelines-v25-to-v26.md` (the custom-pipeline porting guide), and `pipelines/migrating-pipelines-v26-to-v27.md` (the porting guide for v2.6 to v2.7). A new page of the same kind — any upgrade, migration, or version-history guide — is covered by that reasoning and belongs on the list; add it when you create it. The test is whether the page's purpose is to get the reader **across** a version boundary; a page that merely mentions a recent feature is not such a page. Everywhere else (overview, concepts, architecture, configuration reference, deployment, user guide, CLI, pipelines, API, developer, troubleshooting) must read as if the current behavior had always been the behavior.
 
     ```text
     # WRONG (architecture/config/reference page) — references the past

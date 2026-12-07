@@ -89,13 +89,17 @@ absolute S3 key.
 
 ```python
 # relative_path is the definition's inputRelativePath ("" when the launch named none)
-relative = (relative_path or "").strip("/")
+# Only the first "/" is dropped: "//pump.e57" is its own file in the empty-named folder "/", not "/pump.e57".
+relative = relative_path or ""
+relative = (relative[1:] if relative.startswith("/") else relative).rstrip("/")
 if relative:
-    relative_subdir = relative.rsplit("/", 1)[0] if "/" in relative else ""
+    relative_subdir = relative.rsplit("/", 1)[0] + "/" if "/" in relative else ""
 else:
     input_parts = stage_input.objectKey.split("/")
-    relative_subdir = ("/".join(input_parts[input_parts.index(assetId) + 1:-1])
+    relative_subdir = ("".join(part + "/" for part in input_parts[input_parts.index(assetId) + 1:-1])
                        if assetId and assetId in input_parts else "")  # "" at the asset root or for a key without the asset ID
+# relative_subdir is "" or ends in "/" ("scans/a/", "/" for "//pump.e57", "a//" for "/a//pump.e57");
+# append it and the file name to the output folder as they are: f"{output_dir}{relative_subdir}{name}"
 ```
 
 5. **Read the input at its launch version.** vamsExecute forwards `resolved['inputVersionId']` → openPipeline puts `"inputVersionId"` on the state machine input → constructPipeline puts it on the definition (only when non-empty, so an image built before the field still parses a no-version definition) → the container passes it as `VersionId` on every read of the input file (download, HEAD/size checks, streamed GETs; `aws s3api get-object --version-id` for an AWS CLI container), and sends exactly today's call when it is `""`. A version deleted after launch fails the run naming the file and version. Grant the container role `s3:GetObjectVersion` on the asset buckets. `backendPipelines/tests/test_pipeline_input_versions.py` and `infra/test/pipelines/pipelineInputVersionGrants.test.ts` fail on a pipeline that misses either; see `backendPipelines/CLAUDE.md` "Input Version Threading".
@@ -445,7 +449,7 @@ After creating all files, verify:
 -   [ ] Sub-process and log sources registered from `openPipeline` (state-machine entry with `sourceType`/`label`; one container entry per Batch state (only the state the run is routed to when several states share one job definition) naming the group the job definition writes to — vended `/aws/vendedlogs/Pipelines/<Name><hash>` for Fargate, `/aws/batch/job` for GPU — with `logStreamPrefix "<jobDefinitionName>/default/"` and `stageName` = the ASL state name)
 -   [ ] Registering lambda env: `ORCHESTRATION_BUS_NAME`, `vendedBatchJobLogGroupEnvironment(containerLogGroup)` (Fargate) or `batchJobLogGroupEnvironment()` (GPU), `BATCH_JOB_DEFINITION_NAME`; `grantPutEventsTo`
 -   [ ] Pipeline added to `infra/test/pipelines/batchLogRegistrationEnvFargate.test.ts` / `batchLogRegistrationEnvGpu.test.ts` / `containerLogRegistrationEnvEcs.test.ts` (env present; every `*_STATE_NAME` literal is a key of the synthesized ASL `States`), and `lambda/tests/test_manifest_refactor.py` asserts the emitted `logGroupArn` passes `CLOUDWATCH_LOG_GROUP_ARN` and `logStreamPrefix` passes `LOG_STREAM_NAME`
--   [ ] `suppressCdkNagLambda` and CDK Nag suppressions with justified reasons on all resources
+-   [ ] `suppressCdkNagLambda` and CDK Nag suppressions with justified reasons on all resources; a role's default policy (`.../DefaultPolicy/Resource`) is suppressed with `addRoleDefaultPolicySuppressionsByPath`, which pre-created VAMS stack roles need (infra/CLAUDE.md)
 -   [ ] Documentation updated: configuration-reference.md, pipelines page, overview table and VPC chart, features.md (row + count), sidebars.ts, root CLAUDE.md, NOTICE.md + additional/notices.md for licensed dependencies
 
 **After deploying**, confirm registration actually landed — a malformed bundle can fail to import while

@@ -155,7 +155,7 @@ def test_cli_python_is_none_without_a_cli(tmp_path):
     ("http://127.0.0.1:8099/discovery", ("http", "127.0.0.1", 8099)),
     ("HTTP://127.0.0.1:8099", ("http", "127.0.0.1", 8099)),
     ("https://example.com/x", ("https", "example.com", 443)),
-    ("http://user:pw@127.0.0.1:8099", None),
+    ("http://user:pw@127.0.0.1:8099", None),  # pragma: allowlist secret - test fixture, example URL credentials
     ("not a url", None),
 ])
 def test_origin_of(url, origin):

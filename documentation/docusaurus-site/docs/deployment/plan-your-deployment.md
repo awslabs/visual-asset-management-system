@@ -77,6 +77,10 @@ Amazon OpenSearch Service provides keyword search, metadata filtering, and map-v
 You cannot enable both OpenSearch Serverless and OpenSearch Provisioned at the same time.
 :::
 
+:::warning[The shipped commercial configuration sends every upload to Amazon Bedrock]
+The shipped `config.json` and the commercial template turn on the SYSTEM GenAI metadata pipeline with its upload trigger, GenAI analysis and vector search. On a new commercial deployment every uploaded file is analysed with Amazon Bedrock and embedded, and Amazon Bedrock bills that use. Set `pipelines.useSystemGenAiMetadata.enabled` and `vectorSearch.enabled` to `false` before the first deploy if you do not want it. See [Costs](../overview/costs.md).
+:::
+
 :::warning[Provisioned is for advanced deployments only]
 Amazon OpenSearch Serverless is the recommended option for most deployments. Provisioned is intended for advanced use cases that require dedicated capacity, custom instance sizing, or features unsupported by Serverless. It can complicate stack deployments — domain configuration changes trigger blue/green updates that may exceed the AWS CloudFormation custom-resource timeout, and major-version engine upgrades can fail in place and require redeploying with OpenSearch disabled before re-enabling. See the [OpenSearch configuration reference](configuration-reference.md#amazon-opensearch-service-appopensearch) for the full caveat list.
 :::

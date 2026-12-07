@@ -99,6 +99,20 @@ def uri_join(base_uri, name):
     return f"s3://{bucket}/{join_key(key, name)}"
 
 
+def file_document_uri(base_uri, relative_path, suffix):
+    """The URI of a file's ``.metadata.json`` or ``.attribute.json`` (``suffix``) in the run's metadata
+    folder ``base_uri``: the folder, then the file's asset-relative path without its first ``/``, then the
+    suffix. Every other ``/`` is kept, so the document of ``//x.glb`` (its own file, with an empty segment
+    after the asset's folder) is ``metadata//x.glb.metadata.json``, which the workflow's output step
+    applies to ``//x.glb``, never to the other file ``/x.glb``."""
+    bucket, key = manifestHelper.parse_s3_uri(base_uri)
+    if key and not key.endswith("/"):
+        key += "/"
+    relative = relative_path or ""
+    relative = relative[1:] if relative.startswith("/") else relative
+    return f"s3://{bucket}/{key}{relative}{suffix}"
+
+
 def read_json(s3_client, uri):
     """The JSON object at ``uri``. Raises ``ValueError`` when the body is not an object."""
     bucket, key = manifestHelper.parse_s3_uri(uri)
@@ -121,6 +135,25 @@ def write_execution_status(s3_client, results_prefix_uri, error, cause):
     """The reserved results file the process-output step reads to record the execution FAILED."""
     body = {"status": STATUS_FAILED, "error": error, "cause": str(cause)[:STATUS_CAUSE_MAX_CHARS]}
     return write_json(s3_client, uri_join(results_prefix_uri, EXECUTION_STATUS_RESULTS_FILENAME), body)
+
+
+SKIPPED_CONTENT_FILTER_REASON = "skipped: content filter"
+ANALYSIS_SKIPPED_RESULTS_FILENAME = "analysis-skipped.json"
+EMBEDDING_SKIPPED_RESULTS_FILENAME = "embedding-skipped.json"
+
+
+def is_content_filter_block(code):
+    """Whether a caught Bedrock failure code is the guardrail's content filter refusing the file."""
+    return code == ERROR_BEDROCK_GUARDRAIL_INTERVENED
+
+
+def write_skipped_record(s3_client, results_prefix_uri, error, cause, filename=ANALYSIS_SKIPPED_RESULTS_FILENAME):
+    """The run's results row for a file the guardrail's content filter blocked: reported as skipped with the reason,
+    not as a failure. It is not execution.status.json, so the process-output step does not record the execution
+    FAILED."""
+    body = {"status": STATUS_SKIPPED, "reason": SKIPPED_CONTENT_FILTER_REASON, "error": error,
+            "cause": str(cause)[:STATUS_CAUSE_MAX_CHARS]}
+    return write_json(s3_client, uri_join(results_prefix_uri, filename), body)
 
 
 def bedrock_error_code(exc):

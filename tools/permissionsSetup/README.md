@@ -25,6 +25,7 @@ Pre-built JSON templates are located in `documentation/permissionsTemplates/`. F
 | `compliance-admin.json`        | `DATABASE_ID`                   | Compliance management and schema binding for one database; runs its database's and GLOBAL workflows (execute route only)              |
 | `compliance-readonly.json`     | `DATABASE_ID`                   | Read-only compliance access for one database                                                                                          |
 | `compliance-global-admin.json` | —                               | `GLOBAL` schema management, read-only compliance everywhere; runs GLOBAL workflows (execute route only)                               |
+| `audit-reader.json`            | `ALLOWED_GROUPS`                | Audit Log Search page and audit routes for the audit log groups the regular expression matches (default `.*`, every group)            |
 | `edh-user.json`                | —                               | EDH Workstations add-on: launch and manage your own workstations; no capacity reservation                                             |
 | `edh-admin.json`               | —                               | EDH Workstations add-on: everything in `edh-user.json` plus images, session oversight, capacity and the capacity reservation registry |
 

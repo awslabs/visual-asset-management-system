@@ -670,6 +670,7 @@ export function generateContentSecurityPolicy(
     const addonSources = addonCspSources(config);
     connectSrc.push(...addonSources.connectSrc);
     frameSrc.push(...addonSources.frameSrc);
+    scriptSrc = mergeCSPSources(scriptSrc, addonSources.scriptSrc);
 
     // Merge additional CSP sources if configuration is loaded
     if (additionalCSPConfig) {
@@ -735,10 +736,40 @@ export const NAG_REASON_LAMBDA_BASIC_EXECUTION =
  * `AWSLambdaVPCAccessExecutionRole` — acceptable because its content is ENI management only.
  *
  * Adds `ec2:CreateNetworkInterface`, `DescribeNetworkInterfaces` and `DeleteNetworkInterface`. A Lambda
- * attached to the VAMS VPC cannot start without them, and they act on the function's own ENIs.
+ * attached to the VAMS VPC cannot start without them, and they act on the function's own ENIs. While the
+ * VPC is enabled, the role of a function outside the VPC keeps the policy too, so Lambda can delete the
+ * function's ENIs after it leaves the VPC; that function's code is denied the ENI changes
+ * (`LambdaVpcEniPermissionsAspect`).
  */
 export const NAG_REASON_LAMBDA_VPC_ACCESS =
     "Grants only the ENI create/describe/delete a VPC-attached Lambda needs.";
+
+/** `AWSLambdaBasicExecutionRole` as an AwsSolutions-IAM4 finding names it, for an exact `appliesTo`. */
+export const NAG_IAM4_LAMBDA_BASIC_EXECUTION_POLICY =
+    "Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole";
+
+/** `AWSLambdaVPCAccessExecutionRole` as an AwsSolutions-IAM4 finding names it, for an exact `appliesTo`. */
+export const NAG_IAM4_LAMBDA_VPC_ACCESS_POLICY =
+    "Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole";
+
+/**
+ * The AwsSolutions-IAM4 suppression of `AWSLambdaVPCAccessExecutionRole` on the role of a function that
+ * runs outside the VPC (a custom resource provider, a CodeBuild build trigger).
+ *
+ * While the deployment has a VPC, `LambdaVpcEniPermissionsAspect` attaches the policy to the role of every
+ * Lambda function, so Lambda can delete a function's network interfaces after the function leaves the VPC,
+ * and denies the network interface changes to the function's code. A construct that scopes its IAM4
+ * suppressions with `appliesTo` instead of calling `suppressCdkNagLambda` adds this entry beside its
+ * `NAG_IAM4_LAMBDA_BASIC_EXECUTION_POLICY` entry; without a VPC it suppresses nothing.
+ */
+export const NAG_SUPPRESSION_LAMBDA_VPC_ACCESS_OUTSIDE_VPC: NagPackSuppression = {
+    id: "AwsSolutions-IAM4",
+    reason:
+        "While the deployment has a VPC, every Lambda role carries AWSLambdaVPCAccessExecutionRole " +
+        "so Lambda can manage the function's network interfaces; an inline Deny keeps those calls " +
+        "from the function's code.",
+    appliesTo: [NAG_IAM4_LAMBDA_VPC_ACCESS_POLICY],
+};
 
 /**
  * `AmazonECSTaskExecutionRolePolicy` + `AWSXrayWriteOnlyAccess` on a container role.
@@ -844,6 +875,40 @@ function iam5IsReadOnDefaultPolicy(resource: CfnResource, targets: Set<CfnResour
     return defaultPolicy instanceof iam.CfnPolicy && targets.has(defaultPolicy);
 }
 
+/** The construct path suffix of a role's default policy resource. */
+const ROLE_DEFAULT_POLICY_PATH_SUFFIX = "/DefaultPolicy/Resource";
+
+/**
+ * `NagSuppressions.addResourceSuppressionsByPath` for a role's default policy
+ * (`<role path>/DefaultPolicy/Resource`), skipped when the role has no default policy.
+ *
+ * With VAMS stack role customization (`app.iamRoleConfig.useCustomVamsStackRoles`, which calls
+ * `iam.Role.customizeRoles`), AWS CDK records a role's statements in the IAM policy report and never
+ * creates its `DefaultPolicy`, in both `generateReportOnly` modes. A suppression by path on that policy
+ * then matches nothing and cdk-nag stops the synth. With no policy there is no finding to suppress, so
+ * the call is skipped. Any other path, including one whose role does not exist, goes to cdk-nag
+ * unchanged, so a mistyped path still fails the synth. Every suppression on a role's default policy
+ * path goes through here (`test/security/nagSuppressionScope.test.ts`).
+ */
+export function addRoleDefaultPolicySuppressionsByPath(
+    stack: Stack,
+    path: string,
+    suppressions: NagPackSuppression[],
+    applyToChildren?: boolean
+): void {
+    if (!path.endsWith(ROLE_DEFAULT_POLICY_PATH_SUFFIX)) {
+        throw new Error(
+            `addRoleDefaultPolicySuppressionsByPath: "${path}" does not end in ${ROLE_DEFAULT_POLICY_PATH_SUFFIX}`
+        );
+    }
+    const rolePath = path.slice(0, -ROLE_DEFAULT_POLICY_PATH_SUFFIX.length).replace(/^\//, "");
+    const role = stack.node.findAll().find((node) => node.node.path === rolePath);
+    if (role instanceof iam.Role && !role.node.tryFindChild("DefaultPolicy")) {
+        return;
+    }
+    NagSuppressions.addResourceSuppressionsByPath(stack, path, suppressions, applyToChildren);
+}
+
 /**
  * Applies the standard CDK Nag suppressions required by every VAMS Lambda function,
  * scoped to the function's own execution role and policies rather than the whole stack.
@@ -920,6 +985,7 @@ export function suppressCdkNagLambdaFrameworkResources(scope: Construct) {
         "CDKBucketDeployment",
         "AWS679f53fac002430cb0da5b7982bd2287", // CDK AwsCustomResource provider singleton
         "CustomResourcePolicy",
+        "VamsAwsCustomResourceRole",
         "lambdaPipelineRole",
         "MetadataSchemaDefaultCustomResourceRole",
         "AuthDefaultCustomResourceRole",

@@ -28,6 +28,7 @@ asset's own bucket, resolved independently by the end-state process-output lambd
 """
 
 import contextvars
+import hashlib
 import json
 import os
 from concurrent.futures import ThreadPoolExecutor
@@ -41,8 +42,8 @@ from aws_lambda_powertools.utilities.parser import parse, ValidationError
 
 from common.validators import validate
 from common.assetLocations import (
-    folder_listing_prefix, in_folder, is_folder_location, normalize_base_prefix, normalize_location,
-    object_key_for_request, relative_path_in,
+    derive_location, folder_listing_prefix, in_folder, is_folder_location, layout_fields,
+    normalize_base_prefix, normalize_location, object_key_for_request, relative_path_in,
 )
 from common.fileAttribution import folder_input_exclude_locations, nested_locations_of_asset
 from common.resourceNames import get_table_name, get_bucket_name, ResourceKeys
@@ -83,8 +84,11 @@ from common.s3 import region_routing_s3_client, bucket_region_fields
 from common.workflows.defaultBucket import (
     resolve_default_bucket,
     default_bucket_key,
+    DEFAULT_BUCKET_UNRESOLVED_MESSAGE,
     DefaultBucketNotFoundError,
 )
+from models.common import BucketNotConnectedError, bucket_not_connected_error
+from common.bucketRegistrations import require_connected
 from models.common import (
     APIGatewayProxyResponseV2,
     commonHeaders,
@@ -353,12 +357,15 @@ def _asset_bucket_details(bucket_id):
     response = _buckets_table().query(
         KeyConditionExpression=Key("bucketId").eq(bucket_id), Limit=1)
     bucket = (response.get("Items") or [{}])[0]
+    # An asset on a registration that is not connected answers 409 (before any execution row or lock)
+    require_connected(bucket)
     bucket_name = bucket.get("bucketName")
     base_prefix = bucket.get("baseAssetsPrefix") or ""
     if not bucket_name:
         raise VAMSGeneralErrorResponse("Asset bucket details could not be resolved.")
     base_prefix = normalize_base_prefix(base_prefix)
-    details = {"bucketName": bucket_name, "baseAssetsPrefix": base_prefix, **bucket_region_fields(bucket)}
+    details = {"bucketName": bucket_name, "baseAssetsPrefix": base_prefix, **bucket_region_fields(bucket),
+               **layout_fields(bucket)}
     _bucket_details_cache[bucket_id] = details
     return details
 
@@ -811,17 +818,20 @@ def _expand_asset_selections(order, grouped, asset_records):
     truncated = []
     for key in order:
         items = grouped[key]
-        selections = _collapse_selections(
-            [item["relativeFileKey"] for item in items if _is_expansion_selection(item["relativeFileKey"])])
-        if not selections:
+        requested = [item["relativeFileKey"] for item in items if _is_expansion_selection(item["relativeFileKey"])]
+        if not requested:
             continue
         database_id, asset_id = key
         explicit = {er.normalize_file_key(item["relativeFileKey"]) for item in items
                     if not _is_expansion_selection(item["relativeFileKey"])}
         asset = asset_records.get(key, {}) or {}
-        root = _asset_root_key(asset)
+        # The location without a stored leading '/': the keys uploads write and the file routes and the file
+        # list use, so a location stored as '/scans/' lists 'scans/...'
+        root = normalize_location(_asset_root_key(asset))
         try:
             bucket = _asset_bucket_details(asset.get("bucketId"))["bucketName"]
+        except BucketNotConnectedError:
+            raise
         except VAMSGeneralErrorResponse:
             bucket = ""
         if not root or not bucket:
@@ -831,10 +841,12 @@ def _expand_asset_selections(order, grouped, asset_records):
             continue
         root_prefix = root.rstrip("/") + "/"
         if not is_folder_location(root):
-            # A single-file asset's whole-asset selection is its object, not a folder to expand
-            selections = [selection for selection in selections if selection not in ("", "/")]
-            if not selections:
-                continue
+            # A single-file asset's whole-asset selection is its object, not a folder to expand, so it covers
+            # none of its companion folder's selections
+            requested = [selection for selection in requested if selection not in ("", "/")]
+        selections = _collapse_selections(requested)
+        if not selections:
+            continue
         expansion = {"selections": selections, "files": [], "omitted": 0, "exact": True}
         for selection in selections:
             # {database}:{asset}:{selection}, so the asset id and the selection read apart.
@@ -1168,6 +1180,12 @@ def _build_grouped_metadata(selected_inputs, asset_records, metadata_inputs, eve
             relative_key = item["relativeFileKey"]
             if relative_key in ("", "/"):
                 continue  # whole-asset selection has no per-file metadata beyond the '/' record
+            if relative_key.endswith("/"):
+                # A folder selection names no file: the metadata service refuses a read for a path that
+                # ends in '/', so asking would send two refused reads (#1040). Its record below stays,
+                # with no metadata, so the envelope keeps its shape; assetFileMetadata expands it into
+                # the files under it.
+                continue
             if want_file:
                 _add_job(("metadata", database_id, asset_id, relative_key),
                          lambda d=database_id, a=asset_id, r=relative_key: _fetch_file_metadata(
@@ -1530,6 +1548,8 @@ def _resolve_and_authorize_assets(selected_inputs, output_asset_id, output_datab
         return authorization_error(), None, None, None
     try:
         output_bucket_details = _asset_bucket_details(output_asset.get("bucketId"))
+    except BucketNotConnectedError:
+        raise
     except VAMSGeneralErrorResponse:
         return validation_error(body={"message": "The output asset bucket is invalid."}), None, None, None
 
@@ -1792,14 +1812,49 @@ def _missing_metadata_source_warnings(pipeline_records, resolved_configs, workfl
     return warnings
 
 
+def _ignored_template_tag_warnings(pipeline_records, pipeline_exec_params, resolved_configs):
+    """Non-blocking warnings for a pipeline the run sent templateTags for but that resolved no template
+    and no custom override: templateResolution case 4 renders no configuration, so the tags had no
+    effect. The run still starts (a caller that always sends tags works today); the warning makes the
+    dropped tags visible (#1151). One message per pipeline, however many steps reference it."""
+    warnings = []
+    seen = set()
+    for record in pipeline_records:
+        pipeline_db = record.get("databaseId", "")
+        pipeline_id = record.get("pipelineId", "")
+        composite = er.pipeline_composite_key(pipeline_db, pipeline_id)
+        if composite in seen:
+            continue
+        seen.add(composite)
+        tags = (pipeline_exec_params.get(pipeline_id) or {}).get("templateTags")
+        resolved = resolved_configs.get(composite) or {}
+        if tags and not resolved.get("templateId") and not resolved.get("customTemplateOverrideUsed"):
+            warnings.append(f"pipeline '{pipeline_db}:{pipeline_id}': templateTags were ignored because "
+                            "no template was selected.")
+    return warnings
+
+
 #######################
 # Input key resolution + existence
 #######################
 
 def _asset_root_key(asset):
-    """The asset's base location key within its bucket (asset-bucket relative, no scheme)."""
+    """The asset's base location key within its bucket (asset-bucket relative, no scheme).
+
+    A row without a stored location resolves to the folder its registration derives for it, the
+    same fallback the output write-back uses (`processWorkflowExecutionOutput._destination_key`), so a
+    run reads its inputs and writes its outputs under one root. "" only when no root can be derived."""
     location = asset.get("assetLocation") or {}
-    return location.get("Key", "") if isinstance(location, dict) else ""
+    key = location.get("Key", "") if isinstance(location, dict) else ""
+    if key or not asset.get("assetId"):
+        return key
+    try:
+        return derive_location(_asset_bucket_details(asset.get("bucketId")),
+                               asset.get("databaseId"), asset.get("assetId"))
+    except BucketNotConnectedError:
+        raise
+    except (VAMSGeneralErrorResponse, ValueError):
+        return ""
 
 
 def _resolve_full_key(asset_root_key, relative_file_key):
@@ -1816,10 +1871,12 @@ def _resolve_full_key(asset_root_key, relative_file_key):
 
 def _input_key(asset_root_key, relative_file_key):
     """The S3 key an input selection names: the asset's folder for a whole-asset selection ('' or
-    '/'), else the file's key. A single-file asset's whole-asset selection is its object."""
+    '/'), else the file's key. A single-file asset's whole-asset selection is its object. The folder is the
+    location without a stored leading '/', as every file key is (`object_key_for_request`), so a location
+    stored as '/scans/' names 'scans/'."""
     root = asset_root_key or ""
     if relative_file_key in ("", "/") and (not root or is_folder_location(root)):
-        return root.rstrip("/") + "/"
+        return normalize_location(root).rstrip("/") + "/"
     return _resolve_full_key(root, relative_file_key)
 
 
@@ -1840,6 +1897,8 @@ def _verify_inputs_exist(selected_inputs, asset_records):
         asset = asset_records[(item["databaseId"], item["assetId"])]
         try:
             bucket = _asset_bucket_details(asset.get("bucketId"))["bucketName"]
+        except BucketNotConnectedError:
+            raise
         except VAMSGeneralErrorResponse:
             missing.append(f"{item['assetId']}{item['relativeFileKey']}")
             continue
@@ -2296,6 +2355,10 @@ def _launch_workflow(workflow, pipeline_records, resolved_configs, selected_inpu
 
     # Pipeline 1's manifest: input entries (each from its own asset bucket) + run-bucket output/aux.
     input_entries = _build_input_manifest_entries(first_pipeline_inputs, asset_records)
+    # The output asset's location in its bucket, in the form the input entries carry theirs; "" for a
+    # results-only run. Every step's manifest names it (outputTarget.assetRootS3Key), so it also
+    # travels in the Step Functions input for the interim lambda.
+    output_asset_root_s3_key = normalize_location(_asset_root_key(output_asset or {}))
     out_prefixes = er.pipeline_output_prefixes(first_pipeline_name, first_job_name, execution_id)
     # The manifest hands the pipeline locations it writes to directly, so the output prefixes are full
     # run-bucket keys. The aux temp prefix is NOT joined: the auxiliary bucket is VAMS-created and has
@@ -2360,7 +2423,8 @@ def _launch_workflow(workflow, pipeline_records, resolved_configs, selected_inpu
         output_target=er.build_manifest_output_target(
             location_type=output_location_type, asset_id=output_asset_id,
             database_id=output_database_id,
-            file_base_execution_path_extension=output_extension),
+            file_base_execution_path_extension=output_extension,
+            asset_root_s3_key=output_asset_root_s3_key),
     )
     # A system-pipeline run hands its pipeline the server-only context in a reserved manifest key of its
     # own, never inside systemConfig. Every other run's manifest is unchanged (no key at all).
@@ -2499,6 +2563,7 @@ def _launch_workflow(workflow, pipeline_records, resolved_configs, selected_inpu
                 "outputLocationType": output_location_type,
                 "outputAssetId": output_asset_id,
                 "outputDatabaseId": output_database_id,
+                "outputAssetRootS3Key": output_asset_root_s3_key,
                 "outputFileBaseExecutionPathExtension": output_extension,
                 "executingUserName": executing_user,
                 "executingRequestContext": executing_request_context,
@@ -2603,7 +2668,7 @@ def _holder_has_execution_record(workflow_database_id, workflow_id):
 
 
 # Main-row statuses a run has ended in; a slot holder in one of them runs no further.
-_HOLDER_ENDED_STATUSES = frozenset({"SUCCEEDED", "FAILED", "ABORTED", "TIMED_OUT", er.EXECUTION_STATUS_SKIPPED})
+_HOLDER_ENDED_STATUSES = frozenset(er.TERMINAL_EXECUTION_STATUSES)
 
 
 def _holder_still_running(workflow_database_id, workflow_id):
@@ -2678,6 +2743,40 @@ def _stop_started_execution(workflow_execution_arn):
         return el.sfn_execution_has_ended(sfn_client, workflow_execution_arn)
 
 
+class _DeploymentRefusal:
+    """A trigger launch refused because the workflow's state machine could not be brought up to date.
+    Shaped like el.ExecutionLockConflict for _record_skipped_launch, with no blocking run: the skip
+    record is keyed on the workflow, the launch's input assets and the refusal's reason. Repeated
+    uploads into one asset refused for one reason land on one record, as a perAsset lock conflict's
+    do; an upload into another asset, or a different reason, starts its own record, so each record's
+    read check and re-run cover only the assets of its own uploads."""
+    scope = "deployment"
+
+    def __init__(self, workflow, message, selected_inputs=()):
+        assets = ",".join(sorted({f"{item.get('databaseId', '')}:{item.get('assetId', '')}"
+                                  for item in selected_inputs or ()}))
+        self.lock_key = (f"deployment|{workflow.get('databaseId', '')}:"
+                         f"{workflow.get('workflowId', '')}|{assets}")
+        self.holder_execution_id = ""
+        self.record_key = hashlib.sha256((message or "").encode("utf-8")).hexdigest()[:32]
+        self.message = message
+
+
+def _refusal_message(error_response) -> str:
+    """The message of a general_error response ('' when it cannot be read)."""
+    try:
+        return str((json.loads(error_response.get("body") or "{}") or {}).get("message") or "")
+    except (TypeError, ValueError, AttributeError):
+        return ""
+
+
+def _is_trigger_dispatch_launch(event, request_model, system_execution) -> bool:
+    """Whether this launch is the upload-trigger dispatcher's (a fileUpload trigger by the system
+    caller, not a system-pipeline launch): the caller that drops a refusal."""
+    return (request_model.triggerType == "fileUpload" and system_execution is None
+            and _is_system_cross_call(event))
+
+
 def _record_skipped_launch(workflow, conflict, selected_inputs, asset_records,
                            output_location_type=OUTPUT_LOCATION_TYPE_ASSET, output_asset_id="",
                            output_database_id="", output_extension=None,
@@ -2702,16 +2801,19 @@ def _record_skipped_launch(workflow, conflict, selected_inputs, asset_records,
 
     The main row is what lists and details read, so it appears only once the rows its read check is
     evaluated over exist. A failure before step 3 writes no main row: the refusal is logged, uncounted,
-    and the caller answers the same 400. No pipeline or lock row is written.
+    and the caller answers the same 400 (409 for a deployment refusal). No pipeline or lock row is
+    written.
 
-    Best-effort and never raises: the caller answers the same 400 whatever happens here, so the trigger
-    dispatcher and every client keep the contract they had. A conflict whose holder is unknown names no
-    run to aggregate on, so nothing is recorded for it."""
+    Best-effort and never raises: the caller answers the same 400 (or 409) whatever happens here, so
+    the trigger dispatcher and every client keep the contract they had. A lock conflict whose holder is
+    unknown names no run to aggregate on, so nothing is recorded for it."""
     holder = conflict.holder_execution_id or ""
-    if not holder:
+    record_key = holder or getattr(conflict, "record_key", "")
+    refused_by = f"blocked by execution {holder}" if holder else f"refused ({conflict.scope})"
+    if not record_key:
         logger.info(f"Lock conflict on {conflict.lock_key} names no holder; no skip record written")
         return ""
-    skip_id = er.skip_record_execution_id(conflict.lock_key, holder)
+    skip_id = er.skip_record_execution_id(conflict.lock_key, record_key)
     skipped_at = er.iso_now()
     try:
         # 1) Configuration row, first refusal wins. Its executionStartDate is the record's first-skip
@@ -2758,6 +2860,8 @@ def _record_skipped_launch(workflow, conflict, selected_inputs, asset_records,
                 full_key = _input_key(root, relative)
                 try:
                     asset_bucket = _asset_bucket_details(asset.get("bucketId"))["bucketName"]
+                except BucketNotConnectedError:
+                    raise
                 except VAMSGeneralErrorResponse:
                     asset_bucket = ""
                 # Not pinned: nobody chose the uploaded version, so a re-run reads the file's current
@@ -2778,7 +2882,7 @@ def _record_skipped_launch(workflow, conflict, selected_inputs, asset_records,
             logger.info(f"Skip record {skip_id} has listed its maximum of refusals; this one is only "
                         f"counted")
     except Exception as error:
-        logger.exception(f"Could not write the rows of the skipped trigger launch blocked by {holder}; "
+        logger.exception(f"Could not write the rows of the skipped trigger launch {refused_by}; "
                          f"no record was written for this refusal: {error}")
         return ""
 
@@ -2795,10 +2899,10 @@ def _record_skipped_launch(workflow, conflict, selected_inputs, asset_records,
         row = dynamodb.Table(workflow_execution_database_v2).update_item(**update).get(
             "Attributes", {}) or {}
         logger.info(f"Recorded skipped trigger launch on skip record {skip_id} (refusal "
-                    f"{er.stored_int(row.get('skippedLaunchCount'))}) blocked by execution {holder}")
+                    f"{er.stored_int(row.get('skippedLaunchCount'))}) {refused_by}")
         return skip_id
     except Exception as error:
-        logger.exception(f"Could not count the skipped trigger launch blocked by {holder}: {error}")
+        logger.exception(f"Could not count the skipped trigger launch {refused_by}: {error}")
         return ""
 
 
@@ -2879,6 +2983,8 @@ def _persist_execution_records(execution_id, workflow_arn, workflow_execution_ar
         full_key = _input_key(root, relative)
         try:
             asset_bucket = _asset_bucket_details(asset.get("bucketId"))["bucketName"]
+        except BucketNotConnectedError:
+            raise
         except VAMSGeneralErrorResponse:
             asset_bucket = ""
         row = er.build_workflow_execution_input_record(
@@ -3106,13 +3212,22 @@ def execute_workflow(event, workflow_database_id, workflow_id, request_model):
     #     immutable, so a pipeline edit landing later in this request cannot change what this run
     #     executes, and the pipeline-execution rows below are derived from these same records.
     err = _ensure_current_deployment(workflow, pipeline_records, event)
+    deferred_deployment_refusal = None
     if err:
-        return err
+        if not _is_trigger_dispatch_launch(event, request_model, system_execution):
+            return err
+        # A fileUpload trigger launch has nobody waiting on its answer, so the refusal is recorded as a
+        # visible execution once the inputs are resolved (step 5), then answered with this same 409.
+        # A launch that fails a check before then (an input asset deleted or not readable, the
+        # workflow's file-count rule) answers that check's 400/403/404 instead and records nothing,
+        # as the same launch would on an up-to-date workflow.
+        deferred_deployment_refusal = err
 
     # The ASL's uuid-prefixed job names are only recoverable from the workflow record's jobNames; a
     # record that cannot supply them would send every pipeline's outputs to a folder the end-state
     # lambda never lists, so refuse to launch rather than orphaning the run's outputs.
-    job_names_reason = _stored_job_names_error(workflow, pipeline_records)
+    job_names_reason = ("" if deferred_deployment_refusal
+                        else _stored_job_names_error(workflow, pipeline_records))
     if job_names_reason:
         logger.error(f"Workflow {workflow_database_id}:{workflow_id} cannot be executed: "
                      f"{job_names_reason}")
@@ -3237,6 +3352,16 @@ def execute_workflow(event, workflow_database_id, workflow_id, request_model):
     if err:
         return err
 
+    if deferred_deployment_refusal:
+        _record_skipped_launch(
+            workflow, _DeploymentRefusal(workflow, _refusal_message(deferred_deployment_refusal),
+                                         selected_inputs),
+            selected_inputs, asset_records, output_location_type=output_location_type,
+            output_asset_id=output_asset_id, output_database_id=output_database_id,
+            output_extension=request_model.outputFileBaseExecutionPathExtension,
+            pipeline_execution_parameters=request_model.pipelineExecutionParameters or {})
+        return deferred_deployment_refusal
+
     # 5a) A run reads its input files' bytes, and its outputs can land in another asset or leave the
     #     deployment, so the quarantine block applies to the input assets of a caller's run as to a
     #     download (a no-op unless COMPLIANCE_QUARANTINE_BLOCKS_DOWNLOAD is on). Checked after every
@@ -3316,7 +3441,7 @@ def execute_workflow(event, workflow_database_id, workflow_id, request_model):
         run_prefix = er.normalize_base_prefix(run_bucket_row.get("baseAssetsPrefix"))
     except DefaultBucketNotFoundError as de:
         logger.exception(f"Default run bucket not resolved: {de}")
-        return internal_error(event=event)
+        return validation_error(body={"message": DEFAULT_BUCKET_UNRESOLVED_MESSAGE}, event=event)
 
     # 8) Per-pipeline template resolution + tag validation.
     pipeline_exec_params = request_model.pipelineExecutionParameters or {}
@@ -3362,6 +3487,8 @@ def execute_workflow(event, workflow_database_id, workflow_id, request_model):
     warnings = _missing_metadata_source_warnings(
         pipeline_records, resolved_configs, metadata_inputs, metadata_source_assets,
         metadata_source_databases) + capture_notices
+    warnings = _ignored_template_tag_warnings(
+        pipeline_records, pipeline_exec_params, resolved_configs) + warnings
     try:
         execution_id = _launch_workflow(
             workflow=workflow, pipeline_records=pipeline_records, resolved_configs=resolved_configs,
@@ -3524,12 +3651,14 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
         return validation_error(body={"message":
             f"An input configuration renders to more than {e.limit} characters. Reduce the template "
             f"tags it repeats, or the amount of metadata the run captures."}, event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={"message": str(v)}, event=event)
     except DefaultBucketNotFoundError as de:
         logger.exception(f"Default bucket not resolved: {de}")
-        return internal_error(event=event)
+        return validation_error(body={"message": DEFAULT_BUCKET_UNRESOLVED_MESSAGE}, event=event)
     except botocore.exceptions.ClientError as err:
         code = err.response.get("Error", {}).get("Code")
         if code in ("LimitExceededException", "ThrottlingException"):

@@ -81,7 +81,10 @@ from common.compliance import listing
 from common.compliance.auditRecord import build_audit_item
 from common.dynamodb import query_all_items, to_update_expr
 from common.resourceNames import ResourceKeys, get_table_name
-from common.assetLocations import contains, object_key_for, relative_path_in
+from common.assetLocations import (
+    NestedLocations, contains, normalize_location, object_key_for_path, relative_path_in)
+from common.bucketRegistrations import STATE_ACTIVE, registration_state
+from common.fileAttribution import nested_locations_of_asset
 from common.s3 import (
     bucket_region_fields,
     list_all_object_versions,
@@ -503,8 +506,10 @@ def _metadata_by_file_path(rows: List[Dict[str, Any]], database_id: str, asset_i
                            type_attributes: Tuple[str, ...]) -> Dict[str, Dict[str, Any]]:
     """File metadata or attribute rows grouped by the file they belong to: `{"/path": {key: typed
     value}}`. The path is the `databaseId:assetId:filePath` sort key with the asset's own
-    `databaseId:assetId:` prefix removed (a path may itself contain ':') and normalized to a single
-    leading '/' (backend Rule 13), the form `get_current_files` keys files by. Rows for `/` — the
+    `databaseId:assetId:` prefix removed (a path may itself contain ':'), with a '/' added only when
+    it has none (`engine.normalize_relative_key`, backend Rule 13): the rows are keyed by the path
+    the file is listed at, the form `get_current_files` keys files by, so the rows of `//x.glb` stay
+    that file's and are never read as those of `/x.glb`. Rows for `/` — the
     asset's own metadata — are left out. A row's key, value and type are read from the first present
     attribute of each tuple, the way `metadataService` reads attribute rows that predate the
     `attribute*` names."""
@@ -719,6 +724,11 @@ def asset_s3_location(asset: Dict[str, Any]) -> Optional[Tuple[str, str]]:
     bucket_name = rows[0].get("bucketName") if rows else None
     if not bucket_name:
         return None
+    if registration_state(rows[0]) != STATE_ACTIVE:
+        # The shared answer of the other file routes: a disconnected registration's bucket is not listed.
+        # The caller reports the files as not listable (a tooling error, not a verdict on the files).
+        logger.warning(f"The bucket registration {bucket_id} of the asset is not connected; its files are not listed")
+        return None
     bucket_region_fields(rows[0])
     return bucket_name, key
 
@@ -733,14 +743,26 @@ def resolve_asset_s3_location(database_id: str, asset_id: str) -> Optional[Tuple
     return location
 
 
-def list_file_keys_under(bucket: str, prefix: str) -> List[str]:
+def asset_nested_locations(asset: Optional[Dict[str, Any]], bucket: str, prefix: str) -> NestedLocations:
+    """The stored locations of other assets nested in the asset's location: the files they hold are
+    those assets', so the asset's evaluation leaves them out, as every file route does
+    (`common.fileAttribution.nested_locations_of_asset`, a read). Raises when the lookup fails: the
+    caller treats the files as not listable rather than evaluating another asset's files."""
+    return nested_locations_of_asset(asset_table, None, asset, bucket, prefix,
+                                     asset_table_name=asset_table_name)
+
+
+def list_file_keys_under(bucket: str, prefix: str, nested: Optional[NestedLocations] = None) -> List[str]:
     """The asset-relative `/…` keys of every object under an asset's S3 prefix, paged to exhaustion,
     folder markers dropped, sorted. An archived file's current version is a delete marker, so it is
-    not listed."""
+    not listed. Keys a nested asset's location holds (`nested`) are left out."""
     keys = set()
-    for entry in list_all_objects(bucket, prefix, client=s3_client):
+    # Under the location without a stored leading '/', the keys uploads write and the file routes act on (#2240)
+    for entry in list_all_objects(bucket, normalize_location(prefix), client=s3_client):
         key = entry.get("Key", "")
         if not key or key.endswith("/") or not contains(prefix, key):
+            continue
+        if nested is not None and not nested.keep(key):
             continue
         keys.add(relative_path_in(prefix, key))
     return sorted(keys)
@@ -752,7 +774,12 @@ def list_asset_file_keys(database_id: str, asset_id: str) -> Optional[List[str]]
     location = resolve_asset_s3_location(database_id, asset_id)
     if location is None:
         return None
-    return list_file_keys_under(*location)
+    try:
+        nested = asset_nested_locations(None, *location)
+    except Exception as e:
+        logger.exception(f"Could not read the locations nested in asset {database_id}:{asset_id}: {e}")
+        return None
+    return list_file_keys_under(*location, nested=nested)
 
 
 def object_change_source(bucket: str, key: str) -> str:
@@ -768,9 +795,13 @@ def object_change_source(bucket: str, key: str) -> str:
 
 
 def asset_file_change_source(location: Tuple[str, str], relative_key: str) -> str:
-    """`object_change_source` of an asset-relative `/…` key under the asset's S3 location."""
+    """`object_change_source` of an asset-relative `/…` key under the asset's S3 location.
+
+    The key is a path `list_file_keys_under` listed (`relative_path_in`), so it resolves through that
+    function's inverse, `object_key_for_path`, which drops exactly one leading '/': `//x.glb` reads
+    `{folder}/x.glb` with its empty segment, not the other file `/x.glb` (#2238)."""
     bucket, prefix = location
-    return object_change_source(bucket, object_key_for(prefix, relative_key))
+    return object_change_source(bucket, object_key_for_path(prefix, relative_key))
 
 
 # --- File-structure and version-coverage inputs ---
@@ -784,8 +815,9 @@ def get_current_files(database_id: str, asset_id: str,
     """The asset's current, non-archived files as `(relativeKey, versionId)` pairs sorted by key:
     one `list_object_versions` walk of the asset's S3 prefix, paged to exhaustion, keeping each key's
     `IsLatest` content version. Folder markers are dropped; an archived file's latest entry is a
-    delete marker, so it is not listed. `relativeKey` carries a single leading '/'; `versionId` is
-    None for an object S3 reports without a version (`null`).
+    delete marker, so it is not listed. `relativeKey` is the path the file list shows
+    (`relative_path_in`), so `{folder}/x.glb` is `//x.glb`, its own file beside `/x.glb`;
+    `versionId` is None for an object S3 reports without a version (`null`).
 
     `asset` is the asset row when the caller has read it already. None (logged) when the asset or
     its S3 location cannot be resolved or the listing fails."""
@@ -797,7 +829,9 @@ def get_current_files(database_id: str, asset_id: str,
         return None
     bucket, prefix = location
     try:
-        listing = list_all_object_versions(bucket, prefix, client=s3_client)
+        nested = asset_nested_locations(asset, bucket, prefix)
+        # Under the location without a stored leading '/', the keys uploads write and the file routes act on (#2240)
+        listing = list_all_object_versions(bucket, normalize_location(prefix), client=s3_client)
     except Exception as e:
         logger.exception(f"Could not list the file versions of asset {database_id}:{asset_id}: {e}")
         return None
@@ -805,7 +839,7 @@ def get_current_files(database_id: str, asset_id: str,
     for version in listing.get("Versions") or []:
         key = version.get("Key", "")
         if (not version.get("IsLatest") or not key or key.endswith("/")
-                or not contains(prefix, key)):
+                or not contains(prefix, key) or not nested.keep(key)):
             continue
         relative = relative_path_in(prefix, key)
         version_id = version.get("VersionId")
@@ -817,8 +851,10 @@ def get_current_files(database_id: str, asset_id: str,
 def get_versioned_file_keys(database_id: str, asset_id: str) -> Set[Tuple[str, str]]:
     """Every `(relativeKey, versionId)` an asset version of the asset records: the asset's rows of
     the asset file-versions table, read through its `databaseIdAssetIdIndex` GSI (partition
-    `databaseId:assetId`, every asset version) to exhaustion. Each row's `fileKey` is normalized to a
-    single leading '/'; a row without an S3 version id records nothing a current file can match."""
+    `databaseId:assetId`, every asset version) to exhaustion. Each row's `fileKey` reads as the path
+    the file list shows (`engine.normalize_relative_key`): the stored `x.glb` and a legacy `/x.glb`
+    are `/x.glb`, and `//x.glb` stays `//x.glb`; a row without an S3 version id records
+    nothing a current file can match."""
     rows = query_all_items(
         asset_file_versions_table,
         IndexName="databaseIdAssetIdIndex",
@@ -1707,7 +1743,14 @@ def start_pipeline_rule_executions(
     def asset_file_keys() -> Optional[List[str]]:
         if "keys" not in cache:
             location = asset_location()
-            cache["keys"] = list_file_keys_under(*location) if location else None
+            keys = None
+            if location:
+                try:
+                    nested = asset_nested_locations(None, *location)
+                    keys = list_file_keys_under(*location, nested=nested)
+                except Exception as e:
+                    logger.exception(f"Could not list the files of asset {database_id}:{asset_id}: {e}")
+            cache["keys"] = keys
         return cache["keys"]
 
     def file_change_source(relative_key: str) -> str:

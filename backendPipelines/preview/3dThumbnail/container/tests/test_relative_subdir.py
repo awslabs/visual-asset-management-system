@@ -29,11 +29,11 @@ def _output(object_dir=OUTPUT_FILES_DIR, bucket="run-bucket"):
 class TestRelativeSubdirAssetInput:
     def test_subdirectory_input(self):
         assert core._relative_subdir(
-            _input(f"{ASSET_ID}/test/pump.e57"), _output(), ASSET_ID) == "test"
+            _input(f"{ASSET_ID}/test/pump.e57"), _output(), ASSET_ID) == "test/"
 
     def test_nested_subdirectory_input(self):
         assert core._relative_subdir(
-            _input(f"{ASSET_ID}/a/b/model.glb"), _output(), ASSET_ID) == "a/b"
+            _input(f"{ASSET_ID}/a/b/model.glb"), _output(), ASSET_ID) == "a/b/"
 
     def test_asset_root_input(self):
         assert core._relative_subdir(
@@ -41,7 +41,7 @@ class TestRelativeSubdirAssetInput:
 
     def test_custom_asset_base_prefix_before_the_asset_id(self):
         assert core._relative_subdir(
-            _input(f"base/{ASSET_ID}/test/pump.e57"), _output(), ASSET_ID) == "test"
+            _input(f"base/{ASSET_ID}/test/pump.e57"), _output(), ASSET_ID) == "test/"
 
     def test_asset_id_absent_from_the_key(self):
         assert core._relative_subdir(
@@ -55,7 +55,7 @@ class TestRelativeSubdirAssetInput:
 class TestRelativeSubdirShadowedInput:
     def test_prior_step_output_nests_beside_its_file(self):
         stage_input = _input(f"{OUTPUT_FILES_DIR}test/pump.glb", bucket="run-bucket")
-        assert core._relative_subdir(stage_input, _output(), ASSET_ID) == "test"
+        assert core._relative_subdir(stage_input, _output(), ASSET_ID) == "test/"
 
     def test_prior_step_output_at_the_asset_root(self):
         stage_input = _input(f"{OUTPUT_FILES_DIR}pump.glb", bucket="run-bucket")
@@ -63,11 +63,11 @@ class TestRelativeSubdirShadowedInput:
 
     def test_prior_step_output_nested_several_levels(self):
         stage_input = _input(f"{OUTPUT_FILES_DIR}a/b/model.glb", bucket="run-bucket")
-        assert core._relative_subdir(stage_input, _output(), ASSET_ID) == "a/b"
+        assert core._relative_subdir(stage_input, _output(), ASSET_ID) == "a/b/"
 
     def test_prior_step_output_with_no_asset_id_threaded(self):
         stage_input = _input(f"{OUTPUT_FILES_DIR}test/pump.glb", bucket="run-bucket")
-        assert core._relative_subdir(stage_input, _output(), "") == "test"
+        assert core._relative_subdir(stage_input, _output(), "") == "test/"
 
     def test_matching_prefix_in_a_different_bucket_is_not_treated_as_output(self):
         stage_input = _input(f"{OUTPUT_FILES_DIR}test/pump.glb", bucket="asset-bucket")
@@ -76,4 +76,4 @@ class TestRelativeSubdirShadowedInput:
     def test_local_test_paths_carry_no_bucket_and_fall_back_to_the_asset_id(self):
         stage_input = _input(f"{ASSET_ID}/test/pump.glb", bucket="")
         assert core._relative_subdir(
-            stage_input, _output(object_dir="/data/output/", bucket=""), ASSET_ID) == "test"
+            stage_input, _output(object_dir="/data/output/", bucket=""), ASSET_ID) == "test/"

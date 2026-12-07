@@ -8,7 +8,8 @@ Invoked directly (operator or data-migration tooling), or as a CloudFormation cu
 `app.vectorSearch.reindexOnCdkDeploy` is set — the same two shapes the OpenSearch `crReindexer` takes.
 There is no event source. Direct payload:
 
-    {operation: "enqueue" | "clear" | "both", dryRun?: bool, limit?: int, databaseId?: str, startAfter?: str}
+    {operation: "enqueue" | "clear" | "both", dryRun?: bool, limit?: int, databaseId?: str, startAfter?: str,
+     skipIndexed?: bool}
 
 `clear` pages the table on its two key attributes and batch-deletes; with `databaseId` the scan is filtered
 to partition keys beginning `<databaseId>:`, so a scoped clear never touches another database's vectors.
@@ -16,6 +17,10 @@ to partition keys beginning `<databaseId>:`, so a scoped clear never touches ano
 resolution, archived assets excluded), keeps the files the system workflow's input filters admit, and sends
 one launch message per file to the system-workflow launch queue in batches of ten; the launcher paces the
 executions. `both` runs `clear` to completion across every continuation and only then starts `enqueue`.
+`skipIndexed` (with `enqueue` only, and vector search on) leaves out a file whose current S3 version already
+has a whole-file vector item written by this deployment's embedding model, so a repeat run analyzes only
+what a first run did not finish (one HEAD and one keys-only read per candidate file; a read that fails
+counts the file as not indexed). The skipped files are counted in the response (`skipped`).
 
 The function exists whenever the system GenAI metadata pipeline is on and registered, with vector search
 on or off; `VECTOR_SEARCH_ENABLED` says which. With vector search off there is no vector index and nothing
@@ -46,16 +51,19 @@ Every invocation that runs or refuses a reindex writes one `searchReindex` audit
 import json
 import os
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import boto3
 from common.s3 import region_routing_s3_client
 from botocore.config import Config
 
+from common.indexing.documentIds import build_vector_file_version_key
+from common.assetLocations import index_ready, reset_index_ready_cache
 from common.indexing.fileEnumeration import FileRef, encode_continuation, enumerate_latest_live_files
 from common.resourceNames import ResourceKeys, get_table_name
 from common.validators import validate
-from common.vectorsearch.vectorStore import DynamoDbVectorStore
+from common.vectorsearch.vectorStore import DynamoDbVectorStore, build_partition_key
 from common.workflows.executionValidation import aggregate_input_file_filters, apply_input_file_filters
 from customLogging.auditLogging import audited_handler, current_audit_context, log_action
 from customLogging.logger import safeLogger
@@ -73,9 +81,12 @@ lambda_client = boto3.client('lambda', config=invoke_config)
 logger = safeLogger(service_name="VectorReindexer")
 
 OPERATIONS = ('enqueue', 'clear', 'both')
-ALLOWED_KEYS = frozenset({'operation', 'dryRun', 'limit', 'databaseId', 'startAfter', 'continuation'})
+ALLOWED_KEYS = frozenset({'operation', 'dryRun', 'limit', 'databaseId', 'startAfter', 'continuation', 'skipIndexed',
+                          'refreshLocationIndex'})
 CONTINUATION_KEYS = frozenset(
-    {'runId', 'phase', 'clearStartKey', 'startAfter', 'chunk', 'enqueued', 'deleted', 'invocations'})
+    {'runId', 'phase', 'clearStartKey', 'startAfter', 'chunk', 'enqueued', 'deleted', 'invocations', 'skipped'})
+# Threads of the per-file indexed check of `skipIndexed` (one HEAD and one keys-only read each).
+SKIP_CHECK_WORKERS = 8
 PHASE_CLEAR = 'clear'
 PHASE_ENQUEUE = 'enqueue'
 PHASE_DONE = 'done'
@@ -178,6 +189,16 @@ def validate_payload(event: Any) -> Tuple[Optional[Dict[str, Any]], Optional[str
     dry_run = event.get('dryRun', False)
     if not isinstance(dry_run, bool):
         return None, "dryRun must be a boolean"
+    skip_indexed = event.get('skipIndexed', False)
+    if not isinstance(skip_indexed, bool):
+        return None, "skipIndexed must be a boolean"
+    if skip_indexed and operation != 'enqueue':
+        return None, "skipIndexed applies to operation 'enqueue' only"
+    if skip_indexed and not vector_search_enabled:
+        return None, "vector search is not enabled on this deployment, so no file has a vector to skip"
+    refresh_location_index = event.get('refreshLocationIndex', False)
+    if not isinstance(refresh_location_index, bool):
+        return None, "refreshLocationIndex must be a boolean"
     limit = event.get('limit')
     if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 1):
         return None, "limit must be a positive integer"
@@ -196,6 +217,7 @@ def validate_payload(event: Any) -> Tuple[Optional[Dict[str, Any]], Optional[str
     return {
         'operation': operation, 'dryRun': dry_run, 'limit': limit,
         'databaseId': database_id, 'startAfter': start_after, 'continuation': continuation,
+        'skipIndexed': skip_indexed, 'refreshLocationIndex': refresh_location_index,
     }, None
 
 
@@ -212,6 +234,8 @@ def _initial_state(params: Dict[str, Any]) -> Dict[str, Any]:
     state.setdefault('startAfter', params['startAfter'])
     state.setdefault('chunk', 0)
     state.setdefault('enqueued', 0)
+    if params.get('skipIndexed'):
+        state.setdefault('skipped', 0)
     state.setdefault('deleted', 0)
     state.setdefault('invocations', 0)
     state['invocations'] += 1
@@ -254,6 +278,37 @@ def _system_workflow_filters() -> Dict[str, List[str]]:
         pipeline_configs.append(row.get('systemConfig') or {})
     aggregate = aggregate_input_file_filters(workflow.get('systemConfig') or {}, pipeline_configs)
     return {'allow': aggregate['allow'], 'exclude': aggregate['exclude']}
+
+
+def _item_file_path(relative_file_key: str) -> str:
+    """The path a file's vector items are stored under (vectorIndexer._item_file_path): one leading slash."""
+    return relative_file_key if relative_file_key.startswith('/') else '/' + relative_file_key
+
+
+def _is_indexed(ref: FileRef) -> bool:
+    """Whether the file's current S3 version already has its whole-file vector item, written by this
+    deployment's embedding model. Any read that fails answers False: the file is analyzed again, never
+    silently left out."""
+    try:
+        head = s3_client.head_object(Bucket=ref.bucket_name, Key=ref.s3_key)
+        version_id = head.get('VersionId') or 'null'
+        sort_key = build_vector_file_version_key(_item_file_path(ref.relative_file_key), version_id)
+        return vector_store.item_exists_for_model(
+            build_partition_key(ref.database_id, ref.asset_id), sort_key, embedding_model_id)
+    except Exception as e:
+        logger.warning(f"Could not check whether {ref.asset_id}{ref.relative_file_key} is indexed; "
+                       f"it is enqueued: {type(e).__name__}")
+        return False
+
+
+def _without_indexed(refs: List[FileRef]) -> Tuple[List[FileRef], int]:
+    """(the files still to analyze, how many were skipped as already indexed)."""
+    if not refs:
+        return [], 0
+    with ThreadPoolExecutor(max_workers=min(SKIP_CHECK_WORKERS, len(refs))) as executor:
+        indexed = list(executor.map(_is_indexed, refs))
+    remaining = [ref for ref, done in zip(refs, indexed) if not done]
+    return remaining, len(refs) - len(remaining)
 
 
 def _record_sent(state: Dict[str, Any], sent: List[FileRef]) -> None:
@@ -299,12 +354,20 @@ def run_enqueue(state: Dict[str, Any], params: Dict[str, Any], time_left: Callab
     filters = _system_workflow_filters()
     if params['limit'] is not None and state['enqueued'] >= params['limit']:
         return True
+    if params.get('refreshLocationIndex'):
+        # The migration writes the location index's completion marker and invokes this function seconds later: a warm
+        # container may hold a cached "not ready" answer (INDEX_READY_CACHE_TTL_SECONDS), which would make the walk
+        # read the v2.6 layout and skip every file of an asset not stored at {assetId}/ (#2388).
+        reset_index_ready_cache()
     refs, token = enumerate_latest_live_files(
         s3_client=s3_client, buckets_table=s3_asset_buckets_table, asset_table=asset_storage_table,
         database_id=params['databaseId'], start_after=state.get('startAfter'),
         time_remaining_fn=time_left, min_remaining_ms=MIN_REMAINING_MS)
     candidates = [{'relativeFileKey': ref.relative_file_key, 'ref': ref} for ref in refs]
     selected = [c['ref'] for c in apply_input_file_filters(candidates, filters)]
+    if params.get('skipIndexed'):
+        selected, skipped = _without_indexed(selected)
+        state['skipped'] = state.get('skipped', 0) + skipped
     if params['limit'] is not None:
         selected = selected[:max(0, params['limit'] - state['enqueued'])]
     _send_launch_messages(selected, state, params['dryRun'])
@@ -328,6 +391,10 @@ def continuation_payload(params: Dict[str, Any], state: Dict[str, Any]) -> Dict[
         payload['limit'] = params['limit']
     if params['databaseId'] is not None:
         payload['databaseId'] = params['databaseId']
+    if params.get('skipIndexed'):
+        payload['skipIndexed'] = True
+    if params.get('refreshLocationIndex'):
+        payload['refreshLocationIndex'] = True
     return payload
 
 
@@ -362,10 +429,14 @@ def _log_reindex(trigger: str, params: Optional[Dict[str, Any]] = None, state: O
         if params['limit'] is not None:
             details['limit'] = params['limit']
         database_id = params['databaseId']
+        if params.get('skipIndexed'):
+            details['skipIndexed'] = True
     if state is not None:
         details.update({'reindexRunId': state['runId'], 'invocation': state['invocations'],
                         'phase': state['phase'], 'continued': reason is None and state['phase'] != PHASE_DONE,
                         'deleted': state['deleted'], 'enqueued': state['enqueued']})
+        if 'skipped' in state:
+            details['skipped'] = state['skipped']
         item_count = (state['deleted'] - before[0]) + (state['enqueued'] - before[1])
     log_action(ctx.event, "searchReindex", outcome="failed" if reason else "success", reason=reason,
                item_count=item_count, database_id=database_id, details=details)
@@ -404,6 +475,11 @@ def _run_reindex(params: Dict[str, Any], context: Any, raise_on_failure: bool = 
             'chunks': (state['enqueued'] + FILES_PER_CHUNK - 1) // FILES_PER_CHUNK,
             'continued': continued, 'invocations': state['invocations'],
         }
+        if 'skipped' in state:
+            body['skipped'] = state['skipped']
+        if params.get('refreshLocationIndex'):
+            # What the walk of this invocation used: the migration fails its step when this is false
+            body['locationIndexUsed'] = index_ready(getattr(asset_storage_table, 'name', '') or '')
         # tableEmpty speaks for the whole table, so a databaseId-scoped clear never reports it.
         if params['operation'] in ('clear', 'both') and state['phase'] != PHASE_CLEAR \
                 and params['databaseId'] is None:

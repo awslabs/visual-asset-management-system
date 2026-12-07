@@ -1,7 +1,7 @@
 {
     "metadata": {
         "name": "Database Read-Only",
-        "description": "Read-only access scoped to a specific database. Users can view all data types within the database but cannot modify, create, or delete anything.",
+        "description": "Read-only access scoped to a specific database. Users can view all data types within the database and cannot modify, create, or delete anything, except that they can unsubscribe themselves from asset notifications.",
         "version": "1.0"
     },
     "variables": [
@@ -76,6 +76,11 @@
                     "field": "route__path",
                     "operator": "starts_with",
                     "value": "/addon/physna/viewer"
+                },
+                {
+                    "field": "route__path",
+                    "operator": "equals",
+                    "value": "/addon/miris/asset-status"
                 }
             ],
             "groupPermissions": [{ "action": "GET", "type": "allow" }]
@@ -111,9 +116,24 @@
                     "field": "route__path",
                     "operator": "starts_with",
                     "value": "/check-subscription"
+                },
+                {
+                    "field": "route__path",
+                    "operator": "equals",
+                    "value": "/addon/miris/viewer-key"
                 }
             ],
             "groupPermissions": [{ "action": "POST", "type": "allow" }]
+        },
+        {
+            "name": "{{ROLE_NAME}}-api-routes-unsubscribe",
+            "description": "Allow users to unsubscribe themselves from asset notifications (DELETE /unsubscribe removes only the caller's own entry and also requires asset GET permission). The role holds no POST /subscriptions, so it cannot subscribe",
+            "objectType": "api",
+            "criteriaAnd": [
+                { "field": "route__path", "operator": "equals", "value": "/unsubscribe" }
+            ],
+            "criteriaOr": [],
+            "groupPermissions": [{ "action": "DELETE", "type": "allow" }]
         },
         {
             "name": "{{ROLE_NAME}}-api-routes-download",

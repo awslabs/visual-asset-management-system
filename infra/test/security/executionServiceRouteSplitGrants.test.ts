@@ -97,8 +97,8 @@ const ROUTE_SET_GRANTS: Record<string, string[]> = {
         ...LOCK_RELEASE,
         main: ["Query", "UpdateItem"],
         "main/index/WorkflowExecutionsByWorkflowGSI": ["Query"],
-        "main/index/WorkflowExecutionsByGroupGSI": ["Query"],
-        "main/index/WorkflowExecutionsByDateGSI": ["Query"],
+        "main/index/WorkflowExecutionsByGroupGSI": ["Query"], // pragma: allowlist secret - test fixture, an id or placeholder, not a credential
+        "main/index/WorkflowExecutionsByDateGSI": ["Query"], // pragma: allowlist secret - test fixture, an id or placeholder, not a credential
         "inputs/index/WorkflowExecInputsByAssetGSI": ["Query"],
         "configuration/index/WorkflowExecConfigByOutputAssetGSI": ["Query"], // pragma: allowlist secret
         pipelineExecutions: ["UpdateItem"],

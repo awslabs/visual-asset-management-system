@@ -290,6 +290,30 @@ class TestZipDownloadMode:
         assert table.row["status"] == "FAILED"
         assert s3.completed == {} and s3.uploads == {} and s3.aborted == []
 
+    @pytest.mark.parametrize("folder_key", ["a.glb/b.txt", "a.glb/"], ids=["file-in-folder", "empty-folder"])
+    def test_a_file_and_a_folder_of_its_name_refuse_the_archive_before_the_upload(self, s3, folder_key):
+        """#2070: 'a.glb' and 'a.glb/...' cannot both be extracted; the job fails with both paths in its
+        errorMessage, which the job status shows, and nothing is uploaded."""
+        s3.add(BASE + folder_key, b"" if folder_key.endswith("/") else b"B", content_type="")
+        job, table = _zip_job(s3, _manifest(entries=[{"type": "asset", "key": BASE, "relativePath": "/"}]))
+        with pytest.raises(runner.ArchiveFailure) as e:
+            job.run()
+        assert e.value.refusal
+        for text in (e.value.reason, table.row["errorMessage"]):
+            assert "'/a.glb'" in text and repr("/" + folder_key) in text and "download them separately" in text
+        assert table.row["status"] == "FAILED"
+        assert s3.completed == {} and s3.uploads == {} and s3.aborted == []
+
+    def test_the_file_alone_and_the_folder_alone_still_archive(self, s3):
+        s3.add(BASE + "a.glb/b.txt", b"B")
+        job, _ = _zip_job(s3, _manifest(entries=[{"type": "file", "key": BASE + "a.glb", "relativePath": "/a.glb"}]))
+        assert job.run()["status"] == "succeeded"
+        s3.completed.clear()
+        job, _ = _zip_job(s3, _manifest(entries=[{"type": "folder", "key": BASE + "a.glb/", "relativePath": "/a.glb/"}]))
+        assert job.run()["status"] == "succeeded"
+        with zipfile.ZipFile(io.BytesIO(next(iter(s3.completed.values())))) as z:
+            assert z.namelist() == ["a.glb/b.txt"]
+
     def test_deleted_pinned_version_refused(self, s3):
         s3.add(BASE + "gone.glb", b"", version="dm", delete_marker=True)
         job, table = _zip_job(s3, _manifest(pinned=[{"key": BASE + "gone.glb", "relativePath": "/gone.glb", "versionId": "dm", "size": 0}]))
@@ -457,6 +481,38 @@ class TestZipArchiveRunMode:
             assert sorted(z.namelist()) == ["m.txt", "x.las"]
             assert z.read("x.las") == b"EMPTY-SEGMENT"
 
+    def test_an_unpinned_empty_segment_file_reads_its_own_key(self, s3):
+        """#2197: without an asset version, a file stored at '{base}/x.las' ('//x.las') is read at that key; it
+        was read as '{base}x.las' and failed ("/x.las was not found"), or took the other file's bytes."""
+        s3.add(BASE + "/x.las", b"EMPTY-SEGMENT")
+        s3.add(BASE + "m.txt", b"M", content_type="text/plain")
+        job = self._job(s3, [{"bucket": ASSETS, "key": BASE + "/x.las"}, {"bucket": ASSETS, "key": BASE + "m.txt"}],
+                        {"format": "zip"})
+        result = job.run()
+        with zipfile.ZipFile(io.BytesIO(s3.completed[(ASSETS, result["archiveKey"])])) as z:
+            assert sorted(z.namelist()) == ["m.txt", "x.las"]
+            assert z.read("x.las") == b"EMPTY-SEGMENT"
+
+    def test_an_unpinned_empty_segment_file_is_not_read_as_the_file_beside_it(self, s3):
+        """#2197: '{base}/x.las' selected alone is never archived with the bytes of '{base}x.las'."""
+        s3.add(BASE + "/x.las", b"EMPTY-SEGMENT")
+        s3.add(BASE + "x.las", b"ROOT")
+        job = self._job(s3, [{"bucket": ASSETS, "key": BASE + "/x.las"}], {"format": "zip"})
+        result = job.run()
+        with zipfile.ZipFile(io.BytesIO(s3.completed[(ASSETS, result["archiveKey"])])) as z:
+            assert z.namelist() == ["x.las"]
+            assert z.read("x.las") == b"EMPTY-SEGMENT"
+
+    def test_an_unpinned_empty_segment_folder_lists_its_own_prefix(self, s3):
+        """#2197: the folder '{base}/scans/' ('//scans/') lists that prefix, not '{base}scans/'."""
+        s3.add(BASE + "/scans/a.las", b"EMPTY-SEGMENT")
+        s3.add(BASE + "scans/b.las", b"ROOT")
+        job = self._job(s3, [{"bucket": ASSETS, "key": BASE + "/scans/"}], {"format": "zip"})
+        result = job.run()
+        with zipfile.ZipFile(io.BytesIO(s3.completed[(ASSETS, result["archiveKey"])])) as z:
+            assert z.namelist() == ["scans/a.las"]
+            assert z.read("scans/a.las") == b"EMPTY-SEGMENT"
+
     @pytest.mark.parametrize("plain", ["x.las", "/x.las"], ids=["stored", "legacy"])
     def test_a_version_holding_both_files_is_refused_naming_both(self, s3, monkeypatch, plain):
         """D6: '/x.las' and '//x.las' would both be the member 'x.las'; the run is refused with both paths,
@@ -511,7 +567,7 @@ class TestZipArchiveRunMode:
         with zipfile.ZipFile(io.BytesIO(s3.completed[(ASSETS, result["archiveKey"])])) as z:
             assert z.namelist() == ["left/part.glb"]
 
-    def test_an_earlier_steps_output_read_from_the_run_bucket_is_refused(self, s3):
+    def test_an_earlier_steps_output_with_no_path_to_its_original_is_refused(self, s3):
         entry = {"bucket": "run-bkt", "key": "pipelines/p0/J/output/E1/files/a.glb", "versionId": "v1",
                  "assetRootS3Key": "projects/site-a/", "assetRootBucket": ASSETS}
         with pytest.raises(runner.ArchiveFailure) as e:

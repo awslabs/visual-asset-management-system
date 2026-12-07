@@ -16,6 +16,8 @@ al = sys.modules['common.assetLocations']
 
 IN_USE = "The specified bucketExistingKey is already in use by another asset"
 MISSING = "The specified bucketExistingKey does not exist in the asset's database default S3 bucket"
+FILE_KEY = ("The specified bucketExistingKey names a file. It must name a folder (a key ending in /) that "
+            "holds the asset's files.")
 
 
 def _entry(database_id="other-db", asset_id="owner-1", location="projects/alpha/"):
@@ -108,7 +110,6 @@ class TestExistingKeyFolderWithoutMarker:
         m.check_s3_key_exists = MagicMock(return_value=head_hits)
         m.check_s3_folder_has_objects = MagicMock(return_value=folder_has_objects)
         m.create_initial_version_record = MagicMock(return_value="0")
-        m.create_sns_topic_for_asset = MagicMock(return_value="arn:sns")
         m.update_asset_count = MagicMock()
         m.write_asset_history_record = MagicMock()
         m.validate_tags_exist = MagicMock(return_value=True)
@@ -132,14 +133,16 @@ class TestExistingKeyFolderWithoutMarker:
         m.check_s3_folder_has_objects.assert_called_once_with("vams-assets", "projects/synced/")
         m.assert_existing_key_not_owned.assert_called_once_with(["b1"], "projects/synced/", "vams-assets")
 
-    def test_a_key_that_names_an_object_stays_a_single_file_location(self):
-        # Objects under `{key}/` are the single file's companion folder, so they do not make it a folder.
+    def test_a_key_that_names_an_object_is_refused_even_with_objects_under_it(self):
+        # An asset is created on a folder: objects under `{key}/` do not make a file key a folder.
         m = _load_create_asset(fresh=True)
         self._wire(m, head_hits=True, folder_has_objects=True)
-        row = self._create(m, "projects/model.glb")
-        assert row["assetLocation"] == {"Key": "projects/model.glb"}
+        with pytest.raises(m.VAMSGeneralErrorResponse) as raised:
+            self._create(m, "projects/model.glb")
+        assert str(raised.value).endswith(FILE_KEY)
+        m.asset_table.put_item.assert_not_called()
         m.check_s3_folder_has_objects.assert_not_called()
-        m.assert_existing_key_not_owned.assert_called_once_with(["b1"], "projects/model.glb", "vams-assets")
+        m.assert_existing_key_not_owned.assert_not_called()
 
     def test_the_folder_probe_reads_one_entry_under_the_folder(self):
         m = _load_create_asset(fresh=True)
@@ -160,3 +163,49 @@ class TestExistingKeyFolderWithoutMarker:
         m.asset_table.put_item.assert_not_called()
         # The folder form was probed before refusing.
         m.check_s3_folder_has_objects.assert_called_once_with("vams-assets", "projects/missing/")
+
+
+@pytest.mark.unit
+class TestSameKeyInAnotherBucketOfTheDatabase:
+    """The auxiliary bucket keys an asset's preview and viewer data `{databaseId}/{file key}/`, with no
+    bucket in the key, so one database cannot hold the same key in two buckets."""
+
+    def _wire(self, m, ready=True, conflicts_by_bucket=None, buckets=("vams-assets", "other-bucket")):
+        m.index_ready = MagicMock(return_value=ready)
+        m.buckets_table = MagicMock()
+        m.buckets_table.scan.return_value = {"Items": [{"bucketName": name} for name in buckets]}
+        m.asset_table = MagicMock()
+        by_bucket = conflicts_by_bucket or {}
+        m.find_conflicts = MagicMock(side_effect=lambda table, bucket, key: list(by_bucket.get(bucket, [])))
+
+    def test_same_database_holder_in_another_bucket_is_refused(self):
+        m = _load_create_asset(fresh=True)
+        self._wire(m, conflicts_by_bucket={"other-bucket": [_entry(database_id="db1", location="shared/x/")]})
+        with pytest.raises(m.VAMSGeneralErrorResponse) as raised:
+            m.assert_location_unique_in_database("db1", "vams-assets", "shared/x/")
+        assert IN_USE in str(raised.value)
+        assert "in a different bucket" in str(raised.value)
+        m.find_conflicts.assert_called_once_with(m.asset_table, "other-bucket", "shared/x/")
+
+    def test_an_archived_holder_of_the_same_database_counts(self):
+        m = _load_create_asset(fresh=True)
+        self._wire(m, conflicts_by_bucket={"other-bucket": [_entry(database_id="db1#deleted")]})
+        with pytest.raises(m.VAMSGeneralErrorResponse):
+            m.assert_location_unique_in_database("db1", "vams-assets", "shared/x/")
+
+    def test_another_databases_holder_is_not_a_conflict(self):
+        m = _load_create_asset(fresh=True)
+        self._wire(m, conflicts_by_bucket={"other-bucket": [_entry(database_id="db2")]})
+        m.assert_location_unique_in_database("db1", "vams-assets", "shared/x/")
+
+    def test_the_new_buckets_own_holders_are_left_to_the_ownership_check(self):
+        m = _load_create_asset(fresh=True)
+        self._wire(m, conflicts_by_bucket={"vams-assets": [_entry(database_id="db1")]})
+        m.assert_location_unique_in_database("db1", "vams-assets", "shared/x/")
+        assert [c.args[1] for c in m.find_conflicts.call_args_list] == ["other-bucket"]
+
+    def test_index_not_ready_skips_the_check(self):
+        m = _load_create_asset(fresh=True)
+        self._wire(m, ready=False)
+        m.assert_location_unique_in_database("db1", "vams-assets", "shared/x/")
+        m.find_conflicts.assert_not_called()

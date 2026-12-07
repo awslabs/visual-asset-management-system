@@ -35,7 +35,7 @@ jest.mock("fs", () => {
 });
 
 const AUTHORIZER_HANDLER = "handlers.auth.apiGatewayAuthorizerRest.lambda_handler";
-const MCP_CLIENT = "4abcdefghijklmnopqrstuvw12";
+const MCP_CLIENT = "4abcdefghijklmnopqrstuvw12"; // pragma: allowlist secret - test fixture, an id or placeholder, not a credential
 
 function baseConfig(mutate: (c: any) => void = () => undefined): any {
     const config = JSON.parse(JSON.stringify(commercialTemplate));

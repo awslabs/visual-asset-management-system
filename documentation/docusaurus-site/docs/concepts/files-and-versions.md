@@ -202,19 +202,23 @@ VAMS records change provenance for each file version, capturing how the version 
 
 Each tracked file version records a change source, the responsible user, and -- where applicable -- the workflow or source location that produced it. The change source is returned as the `changeSource` field on file and version responses.
 
-| Change source        | Description                                                       |
-| -------------------- | ----------------------------------------------------------------- |
-| `direct`             | The version was changed outside VAMS (a direct Amazon S3 upload). |
-| `upload`             | The version was created through a VAMS file upload.               |
-| `workflowExecution`  | The version was produced by a pipeline workflow execution.        |
-| `fileCopy`           | The version was created by copying a file.                        |
-| `fileMove`           | The version was created by moving a file.                         |
-| `fileRename`         | The version was created by renaming a file.                       |
-| `fileArchive`        | The version is a delete marker created by archiving the file.     |
-| `fileUnarchive`      | The version was created by unarchiving (restoring) the file.      |
-| `assetArchive`       | The version is a delete marker created by archiving the asset.    |
-| `fileRevert`         | The version was created by reverting the file to a prior version. |
-| `fileMetadataUpdate` | The version was created by changing the file's primary type.      |
+| Change source        | Description                                                                                                                                                                                                                                           |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `direct`             | The version was written, or the delete marker made, straight in Amazon S3 (outside VAMS), for a new file and for a later overwrite or delete, or the version was written by VAMS before v2.6.0, which stamped no change source. Shown as "Direct S3". |
+| `upload`             | The version was created through a VAMS file upload.                                                                                                                                                                                                   |
+| `workflowExecution`  | The version was produced by a pipeline workflow execution.                                                                                                                                                                                            |
+| `fileCopy`           | The version was created by copying a file.                                                                                                                                                                                                            |
+| `fileMove`           | The version was created by moving a file.                                                                                                                                                                                                             |
+| `fileRename`         | The version was created by renaming a file.                                                                                                                                                                                                           |
+| `fileArchive`        | The version is a delete marker created by archiving the file.                                                                                                                                                                                         |
+| `fileUnarchive`      | The version was created by unarchiving (restoring) the file.                                                                                                                                                                                          |
+| `assetArchive`       | The version is a delete marker created by archiving the asset.                                                                                                                                                                                        |
+| `assetUnarchive`     | The version was restored by unarchiving the asset.                                                                                                                                                                                                    |
+| `fileRevert`         | The version was created by reverting the file to a prior version.                                                                                                                                                                                     |
+| `fileMetadataUpdate` | The version was created by changing the file's primary type.                                                                                                                                                                                          |
+| `fileRelocate`       | The version was copied to a new key by the v2.7 upgrade step `assetLocationFileToFolder` (a `move`) from a source version that had no provenance record; it starts no workflow.                                                                       |
+
+A version that the upgrade step `assetLocationFileToFolder` copied to a new key (a `move`) keeps the provenance of the version it was copied from, so its `changeSource` still says who wrote that content and how, and it also carries `relocatedBy: fileRelocate`, which file listings, file details and version history return. The web app shows both, for example "Direct S3 · relocated (upgrade)". When the source version had no provenance record, the step writes one for the copy with `changeSource` `fileRelocate`, so the copy reads "File Relocate (upgrade)". Every other version returns `relocatedBy` as `null`.
 
 For copy, move, and rename operations, the source location (`changeAssetIdFrom`, `changeDatabaseIdFrom`, `changeAssetFilePathFrom`) and the source Amazon S3 version (`changeAssetFileVersionFrom`) are recorded. For file revert operations, `changeAssetFileVersionFrom` records the Amazon S3 version that was reverted to; for a primary type change, the version whose content the new version keeps. For workflow-produced versions, the originating `changeWorkflowId` and `changeWorkflowExecutionId` are recorded.
 
@@ -223,7 +227,11 @@ Provenance is recorded as each version is created, and is surfaced in two places
 -   **File listings and current-file details** show the current version's change source and the user who created it.
 -   **Version history** (file details requested with versions included) shows the full per-version provenance, including workflow and source-location fields.
 
-A version that carries no provenance record returns its change fields blank or absent.
+Every file version and every delete marker has a change source, by one rule: its provenance record; else, for a version, the change source its own Amazon S3 object metadata names (a version VAMS wrote keeps what VAMS stamped on it); else `direct`. A version without a record and without a VAMS change source stamp reads `direct` whether it was written straight to Amazon S3 or by a VAMS release earlier than v2.6.0, which wrote no stamp: its data does not say which. A delete marker carries no metadata, so one without a record was made straight in Amazon S3 and reads `direct`; VAMS records the markers it makes itself (archive, and the source of a move or rename). Only a folder has no change source, and a version whose provenance record or object could not be read when the request ran (its change fields are then empty, never `direct`).
+
+Bucket sync records the change source of a file written straight to Amazon S3 for its first version and every later one, of each version of a folder's existing files when the folder becomes an asset's location (a `bucketExistingKey` asset), and of a delete marker made straight in Amazon S3. A version deleted by its version id leaves the version list, so it gets no record. An import of a folder whose files have many versions takes proportionally longer, because each version is read and recorded. The upgrade step `fileVersionHistoryBackfill` records the versions and delete markers that have no record (see [Update the solution](../deployment/update-the-solution.md#v26-to-v27)).
+
+A delete marker VAMS made without a record reads `direct` too: the marker a move or rename leaves at the source (of the file and of each preview file that moves with it), the markers of the preview files an archive archives with their file, and the marker of a preview companion of another extension that a workflow output replaced, when the deployment holds them from a release that did not record them. `fileVersionHistoryBackfill` records a move or rename source marker as `fileMove` or `fileRename` with the user who made it when the moved copy names that file and the version right before the marker as its source, and every other such marker as `direct`.
 
 The same per-version provenance is available from the CLI for scripted review -- see [CLI: Files](../cli/commands/files.md#file-info). For how the records are stored, see the [Asset File Version History Storage Table](../architecture/data-model.md#asset-file-version-history-storage-table).
 
@@ -323,7 +331,7 @@ If the destination file already has metadata with the same keys, the copy operat
 
 ## Viewing files
 
-VAMS includes 25 built-in viewer plugins that render files directly in the browser. When you select a file in the file manager, VAMS opens it in the viewer that supports its file extension, or, when several viewers support it, lets you choose one from a dropdown. Viewers cover 3D models, point clouds, Gaussian splats, USD scenes, images, video, audio, documents, and tabular data.
+VAMS includes 26 built-in viewer plugins that render files directly in the browser. When you select a file in the file manager, VAMS opens it in the viewer that supports its file extension, or, when several viewers support it, lets you choose one from a dropdown unless the top-priority viewer is configured to open automatically. Viewers cover 3D models, point clouds, Gaussian splats, USD scenes, images, video, audio, documents, and tabular data.
 
 For the complete list of supported file viewers and extensions, see [File Viewers](viewers.md).
 

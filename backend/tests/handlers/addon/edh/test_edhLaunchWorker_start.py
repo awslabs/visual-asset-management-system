@@ -57,8 +57,8 @@ def _stamp(seconds_ago=5):
 def _start_row(stamp, **overrides):
     """A stopped desktop the workstation service claimed for a start and minted a key for."""
     row = own_row(state="STOPPED", edhState="stopped", connectionAvailable=False, instanceId=INSTANCE_ID,
-                  startRequestedAt=stamp, activity="starting", apiKeyId="key-2",
-                  secretName="vams/edh-session/x", secretBoundInstanceId="", keyExpiresAt="2026-09-09T04:00:00Z")
+                  startRequestedAt=stamp, activity="starting", apiKeyId="key-2",  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
+                  secretName="vams/edh-session/x", secretBoundInstanceId="", keyExpiresAt="2026-09-09T04:00:00Z")  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
     row.update(overrides)
     return row
 
@@ -217,7 +217,7 @@ class TestAStartEdhRefusesForCapacity:
         assert stored["lastError"] == "CAPACITY_UNAVAILABLE"
         assert stored["startRequestedAt"] is None
         # The key stays named, for the sweep to revoke.
-        assert stored["apiKeyId"] == "key-2"
+        assert stored["apiKeyId"] == "key-2"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
 
 
 @pytest.mark.unit
@@ -423,7 +423,7 @@ class TestAStartWhoseAnswerIsLost:
         assert stored["state"] == "STOPPED"
         # The claim and the mark stay, and so does the key: the start may still happen in EDH.
         assert stored["startRequestedAt"] == stamp and stored["activity"] == "starting"
-        assert stored["apiKeyId"] == "key-2"
+        assert stored["apiKeyId"] == "key-2"  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
         assert stored.get("lastError") is None
         fakes.revoke.assert_not_called()
         # EDH's start is never sent a second time.

@@ -22,6 +22,7 @@ from utils.aws.staging import STAGED_ASSET_FILES_ENV, stage_asset_files
 from utils.training.config import (
     PipelineConfig, PHYSICS_ENGINES, RL_LIBRARIES, TASK_DEFAULT_PHYSICS)
 from utils.training.checkpoints import find_checkpoints, old_rsl_rl_checkpoint_message
+from utils.training.evaluation_metrics import write_evaluation_summary_csv
 from utils.training.task_physics import (
     NO_PRESETS_NOTE, is_typed_preset_rejection, isaac_lab_version, preset_error_message,
     run_isaac_lab, unknown_preset_message)
@@ -69,7 +70,7 @@ EVALUATION_SECONDS_PER_STEP = 0.1
 EVALUATION_TIME_LIMIT_CAP_SECONDS = 27000
 
 # Get region from environment (set by Batch job definition)
-AWS_REGION = os.environ.get("AWS_REGION", os.environ.get("AWS_DEFAULT_REGION", "us-west-2"))
+AWS_REGION = os.environ.get("AWS_REGION") or os.environ["AWS_DEFAULT_REGION"]
 
 
 def get_job_uuid_from_output_path(output_s3_path: str) -> str:
@@ -189,7 +190,7 @@ def main():
                 pass
         
         # Start heartbeat thread to prevent Step Function timeout
-        # Send heartbeat every 5 minutes (well under the 30-minute heartbeat timeout)
+        # Send heartbeat every 5 minutes (well under the 45-minute heartbeat timeout of the state machine)
         heartbeat = HeartbeatThread(internal_task_token, external_task_token, interval_seconds=300)
         heartbeat.start()
         
@@ -684,9 +685,15 @@ def upload_evaluation_results(s3: S3Client, config: PipelineConfig, job_config: 
 
     print(f"Uploading evaluation results for execution {job_uuid} to {base_output_path}")
 
-    # Convert TensorBoard events to CSV for VAMS compatibility
-    export_tensorboard_to_csv(LOCAL_LOG_PATH)
-    
+    # Convert TensorBoard events to CSV for VAMS compatibility. Isaac Lab's play scripts write no events
+    # for built-in tasks, so without any the run's metrics.csv is a summary of the evaluation (issue #1316).
+    if export_tensorboard_to_csv(LOCAL_LOG_PATH) is None:
+        try:
+            summary_path = write_evaluation_summary_csv(LOCAL_LOG_PATH, config)
+            print(f"Wrote the evaluation run summary to {summary_path}")
+        except OSError as e:
+            print(f"Warning: Failed to write the evaluation run summary: {e}")
+
     # Convert .diff files to .txt for VAMS compatibility
     convert_diff_to_txt(LOCAL_LOG_PATH)
 

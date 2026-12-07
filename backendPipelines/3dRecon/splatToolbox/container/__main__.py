@@ -1,6 +1,7 @@
 # Copyright 2023 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
+import collections
 import json
 import os
 import shutil
@@ -108,6 +109,37 @@ def stage_baked_models(model_path: str, baked_dir: str = BAKED_MODEL_DIR) -> lis
     return staged
 
 
+# Where this launch sequence and `main.py` put the job's input, models and outputs. The job definition
+# mounts a volume of the job's own here (`enableWorkspaceVolume` in `batch-gpu-pipeline.ts`), so a
+# job never starts with another job's files.
+WORK_FOLDER = '/tmp'
+
+
+def remove_job_files(work_folder: str, entries_at_start) -> list:
+    """Delete what the job added to its work folder, by top-level name; the names removed.
+
+    The ECS agent deletes the job's volume only once it cleans up the stopped job, by default three
+    hours later, so a job that leaves its inputs and outputs behind takes that disk from the next job
+    on the instance. Only entries absent when the job started are removed, so nothing the job did not
+    create is touched.
+    """
+    # shortcut: a job stopped by a timeout, a cancel or the out-of-memory killer never gets here, so
+    # its folder waits for the ECS agent's cleanup; shorten ECS_ENGINE_TASK_CLEANUP_WAIT_DURATION on
+    # the instances if back-to-back large captures ever run out of disk after such a stop.
+    removed = []
+    for name in sorted(set(os.listdir(work_folder)) - set(entries_at_start)):
+        path = os.path.join(work_folder, name)
+        try:
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path)
+            else:
+                os.remove(path)
+            removed.append(name)
+        except OSError as error:
+            print(f"Could not remove {path} from the work folder: {error}")
+    return removed
+
+
 METADATA_SCHEMA_VERSION_GROUPED = 2
 
 
@@ -144,8 +176,8 @@ def resolve_asset_metadata(metadata_obj: dict) -> dict:
 
 # Ceilings on what a single input archive may extract to. The Batch instance this container runs on has
 # one 200 GiB gp3 root volume, and the container's `/tmp` — where `main.py` unpacks every archive — is a
-# bind mount of a directory on that volume, shared with the operating system, the container image, the
-# models and the run's own outputs. The byte ceiling is therefore the volume itself: an archive that
+# volume of the job's own on that root volume, which it shares with the operating system, the container
+# image and the run's own outputs. The byte ceiling is therefore the volume itself: an archive that
 # expands past it cannot fit whatever this code does, so the ceiling refuses no input that could have
 # finished, while a ceiling above the volume would bound nothing. Splat and photogrammetry inputs are
 # image sets and videos in the tens to hundreds of gigabytes and are admitted up to what the volume
@@ -298,15 +330,145 @@ def extract_within_limits(archive, extractall, *args, **kwargs):
 FAILURE_CAUSE_MAX_LENGTH = 256
 
 
-def failure_cause(error) -> str:
+def failure_cause(error, gpu_out_of_memory=False) -> str:
     """The `SendTaskFailure` cause for a failed `main.py` run, within the length the peer pipelines use.
 
     Carries the exit status rather than the launched command: the command is the launcher source, which
-    would fill the whole cause and leave the status out of it.
+    would fill the whole cause and leave the status out of it. A run whose output reported a GPU
+    out-of-memory error says so, with the model and Gaussian cap it ran with. It names no stage:
+    reconstruction, background removal and object erasure also run on the GPU before training does.
     """
-    cause = ("Pipeline execution failed with exit status "
-             f"{getattr(error, 'returncode', 'unknown')}")
+    status = getattr(error, 'returncode', 'unknown')
+    if gpu_out_of_memory:
+        cause = (f"The GPU ran out of memory (exit status {status}, model "
+                 f"{os.environ.get('MODEL', 'splatfacto')}, NUM_GAUSSIANS "
+                 f"{os.environ.get('NUM_GAUSSIANS', 'unset')}). Lower NUM_GAUSSIANS (splatfacto-mcmc), "
+                 f"use fewer or smaller images, or a GPU with more memory.")
+    else:
+        cause = f"Pipeline execution failed with exit status {status}"
     return cause[:FAILURE_CAUSE_MAX_LENGTH]
+
+
+# What PyTorch and CUDA print when a GPU allocation fails. Every GPU stage runs under `main.py`, so its
+# output reaches this process through `_run_streaming`.
+GPU_OUT_OF_MEMORY_MARKERS = ("CUDA out of memory", "torch.OutOfMemoryError", "CUDA error: out of memory")
+
+# Enough lines to carry a Python traceback plus the output that preceded it. Bounded because a job that
+# prints a progress line per step would otherwise grow this process's memory for the whole run, and the
+# failure message needs the END of the output, not all of it.
+_TAIL_LINES = 80
+# A single line can be arbitrarily long (a full command echo, a serialized tensor shape), so the line
+# bound above is only a real memory bound with a per-line one beside it.
+_TAIL_LINE_CHARS = 2000
+
+
+def _run_streaming(cmd, env=None, cwd=None, tail_lines=_TAIL_LINES):
+    """Run `cmd`, streaming its output onward while keeping a bounded copy of the tail.
+
+    Returns `(returncode, tail_text, gpu_out_of_memory)`.
+
+    The helper the NVIDIA inference containers carry (`backendPipelines/CLAUDE.md`, "Capturing a Child
+    Process's Output"), with one addition: `gpu_out_of_memory` is True when any line of the output
+    carried one of GPU_OUT_OF_MEMORY_MARKERS. Every line is checked, because the error can be followed
+    by more output than the tail holds.
+
+    One pipe, drained incrementally as the child writes, which keeps the live log and still leaves this
+    process holding the tail. Reading before waiting is what keeps a full pipe buffer from blocking the
+    child. stderr is merged into stdout because with two pipes and a single reader the unread pipe is
+    exactly the one that fills.
+    """
+    tail = collections.deque(maxlen=tail_lines)
+    gpu_out_of_memory = False
+    proc = subprocess.Popen(  # nosemgrep: dangerous-subprocess-use-audit
+        cmd, env=env, cwd=cwd,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    )  # nosemgrep: dangerous-subprocess-use-audit
+    try:
+        for raw in iter(lambda: proc.stdout.readline(), b""):
+            # errors="replace": container output can carry non-UTF-8 bytes, and a decode error must not
+            # abort a run whose real work already succeeded.
+            line = raw.decode("utf-8", "replace").rstrip("\r\n")
+            # Forwarded to this process's stdout so CloudWatch still receives the child's output.
+            print(line, flush=True)
+            if line.strip():
+                tail.append(line[:_TAIL_LINE_CHARS])
+            if not gpu_out_of_memory and any(marker in line for marker in GPU_OUT_OF_MEMORY_MARKERS):
+                gpu_out_of_memory = True
+    finally:
+        if proc.stdout:
+            proc.stdout.close()
+        proc.wait()
+    return proc.returncode, "\n".join(tail), gpu_out_of_memory
+
+
+def gaussian_cap_cause(value):
+    """Why a NUM_GAUSSIANS setting cannot cap training, or None when it can or is not set.
+
+    `main.py` reads the value with `int()` only when training starts, after camera reconstruction, so a
+    value it cannot read is refused before the run starts instead.
+    """
+    if value is None:
+        return None
+    text = str(value).strip()
+    if text.isascii() and text.isdigit() and int(text) > 0:
+        return None
+    return f"NUM_GAUSSIANS must be a positive whole number of Gaussians, not {text[:40]!r}"
+
+
+# The settings that decide whether upstream `main.py` can finish with both steps off, with the default
+# each has in the pinned upstream `config.json`. The default is used for a key that file does not carry.
+LOOP_SETTING_DEFAULTS = {
+    'RUN_RECON': 'True',
+    'RUN_TRAIN': 'True',
+    'FILTER_BLURRY_IMAGES': 'True',
+    'USE_POSE_PRIOR_TRANSFORM_JSON': 'False',
+    'USE_POSE_PRIOR_COLMAP_MODEL_FILES': 'False',
+}
+
+
+def config_defaults() -> dict:
+    """The defaults in the runtime `config.json`, or an empty dict when it cannot be read."""
+    try:
+        with open(os.path.abspath('config.json'), 'r') as f:
+            loaded = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def loop_settings(environ, defaults=None) -> dict:
+    """Each `LOOP_SETTING_DEFAULTS` key as upstream `load_config` reads it.
+
+    `load_config` takes the environment variable when it is set and the `config.json` default when it
+    is not, and lower-cases and strips either one. `main.py` then compares the result with 'true' or
+    'false'.
+    """
+    defaults = defaults if isinstance(defaults, dict) else {}
+    settings = {}
+    for key, pinned_default in LOOP_SETTING_DEFAULTS.items():
+        value = environ[key] if key in environ else defaults.get(key, pinned_default)
+        settings[key] = str(value).lower().strip()
+    return settings
+
+
+def both_steps_off_cause(settings: dict):
+    """Why a run with camera reconstruction and splat training both off cannot run, or None when it can.
+
+    `main.py` creates its `VideoToImages` step when the blur filter is on and neither pose prior is
+    used. With both steps off that step's branch continues without advancing the component loop, so
+    the job repeats it until the job timeout, whatever the input holds. With the blur filter off, or
+    with a pose prior on, the step is not created and the run exports.
+    """
+    if settings['RUN_RECON'] != 'false' or settings['RUN_TRAIN'] != 'false':
+        return None
+    if settings['FILTER_BLURRY_IMAGES'] != 'true':
+        return None
+    if (settings['USE_POSE_PRIOR_TRANSFORM_JSON'] != 'false'
+            or settings['USE_POSE_PRIOR_COLMAP_MODEL_FILES'] != 'false'):
+        return None
+    return ("RUN_RECON and RUN_TRAIN are both off while FILTER_BLURRY_IMAGES is on, and a run with these "
+            "settings never finishes. Turn on RUN_RECON or RUN_TRAIN, or set FILTER_BLURRY_IMAGES to "
+            "false to only export from an earlier run's archive.")
 
 
 # `main.py` extracts the input archive through `zipfile.ZipFile.extractall`, at more than one site and
@@ -553,6 +715,18 @@ def main():
 
     # Set config parameters from metadata and parameters (metadata takes priority)
     set_config_parameters(input_parameters_obj, metadata_config)
+
+    # A Gaussian cap main.py cannot read would otherwise fail the run only after camera reconstruction.
+    gaussian_cap_failure = gaussian_cap_cause(os.environ.get('NUM_GAUSSIANS'))
+    if gaussian_cap_failure:
+        print(gaussian_cap_failure)
+        if pipeline_def.get('externalSfnTaskToken'):
+            sfn_client = boto3.client('stepfunctions', region_name=os.environ['AWS_REGION'],
+                                      config=retry_config)
+            sfn_client.send_task_failure(taskToken=pipeline_def['externalSfnTaskToken'],
+                                         error='Pipeline Failure',
+                                         cause=gaussian_cap_failure[:FAILURE_CAUSE_MAX_LENGTH])
+        sys.exit(1)
     
     # Extract the input file information from the first stage
     if not pipeline_def.get('stages') or len(pipeline_def['stages']) == 0:
@@ -588,6 +762,18 @@ def main():
             sfn_client.send_task_failure(taskToken=pipeline_def['externalSfnTaskToken'],
                                          error='Pipeline Failure',
                                          cause=missing_version_cause[:FAILURE_CAUSE_MAX_LENGTH])
+        sys.exit(1)
+
+    # With both steps off and the blur filter on, main.py would loop until the job timeout.
+    steps_off_failure = both_steps_off_cause(loop_settings(os.environ, config_defaults()))
+    if steps_off_failure:
+        print(steps_off_failure)
+        if pipeline_def.get('externalSfnTaskToken'):
+            sfn_client = boto3.client('stepfunctions', region_name=os.environ['AWS_REGION'],
+                                      config=retry_config)
+            sfn_client.send_task_failure(taskToken=pipeline_def['externalSfnTaskToken'],
+                                         error='Pipeline Failure',
+                                         cause=steps_off_failure[:FAILURE_CAUSE_MAX_LENGTH])
         sys.exit(1)
 
     # Set environment variables that main.py expects
@@ -641,14 +827,15 @@ def main():
     env['PYTHONPATH'] = '/opt/ml/code'
     
     # Call the existing main.py from the directory, under the archive extraction limits
+    gpu_out_of_memory = False
     try:
         print("Starting main.py with real-time output...")
         launcher = _GUARDED_MAIN_LAUNCHER.format(
             entry_path=os.path.abspath(__file__), script_path='main.py')
-        result = subprocess.run([sys.executable, '-c', launcher], # nosemgrep: dangerous-subprocess-use-audit
-                              cwd='/opt/ml/code',
-                              env=env,
-                              check=True)
+        returncode, _, gpu_out_of_memory = _run_streaming([sys.executable, '-c', launcher],
+                                                          env=env, cwd='/opt/ml/code')
+        if returncode != 0:
+            raise subprocess.CalledProcessError(returncode, 'main.py')
         print("Pipeline completed successfully")
 
         # A zero exit status does not mean the run uploaded anything (see missing_output_cause)
@@ -692,12 +879,24 @@ def main():
             sfn_client.send_task_failure(
                 taskToken=task_token,
                 error='Pipeline Failure',
-                cause=failure_cause(e)
+                cause=failure_cause(e, gpu_out_of_memory)
             )
             print("Failure callback sent")
         
         sys.exit(1)
 
 
+def run(work_folder: str = WORK_FOLDER):
+    """Run the job, then delete what it added to its work folder, whether it succeeded or not."""
+    entries_at_start = os.listdir(work_folder)
+    print(f"Work folder {work_folder} at job start: {len(entries_at_start)} entries "
+          f"{sorted(entries_at_start)[:20]}")
+    try:
+        main()
+    finally:
+        removed = remove_job_files(work_folder, entries_at_start)
+        print(f"Removed {len(removed)} entries this job added to {work_folder}")
+
+
 if __name__ == "__main__":
-    main()
+    run()

@@ -284,7 +284,7 @@ def _run_world(enforcer, roles, seed, body):
                 "complianceState": VERDICTS[asset_id]}),
             patch.object(evaluate_svc, "check_and_trigger_cascade", MagicMock()),
             patch.object(notifications, "_get_asset_topic",
-                         side_effect=lambda database_id, asset_id: (NAMES[asset_id], TOPIC)),
+                         side_effect=lambda database_id, asset_id: (NAMES[asset_id], TOPIC, {})),
             patch.object(notifications, "_publish", publish),
         ]
         for active in patches:

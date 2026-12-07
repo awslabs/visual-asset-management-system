@@ -50,6 +50,7 @@ import * as Infra from "../../lib/core-stack";
 import { buildCrossRegionBucketNotificationStacks } from "../../lib/crossRegionBucketNotifications-stack";
 import { buildApiOriginVerifyStack } from "../../lib/apiOriginVerify-stack";
 import { s3AssetBucketRecords } from "../../lib/helper/s3AssetBuckets";
+import { applyVamsStackRoleCustomization } from "../../lib/helper/iamRoleCustomization";
 import commercialTemplate from "../../config/config.template.commercial.json";
 import govcloudTemplate from "../../config/config.template.govcloud.json";
 import eusovereignTemplate from "../../config/config.template.eusovereign.json";
@@ -92,6 +93,18 @@ export interface SynthWarning {
     message: string;
 }
 
+/** `iam-policy-report.json` as AWS CDK writes it with `iam.Role.customizeRoles` (one entry per role). */
+export interface IamPolicyReport {
+    roles: Array<{
+        /** Construct path of the role: the key `precreatedRoles` maps to a role name. */
+        roleConstructPath: string;
+        roleName: string;
+        /** true for a role with no pre-created name mapped; absent for a role referenced by name. */
+        missing?: boolean;
+        [field: string]: unknown;
+    }>;
+}
+
 /** Every resource in every emitted template, with helpers for querying across all of them. */
 export class SynthResult {
     constructor(
@@ -104,7 +117,12 @@ export class SynthResult {
         /** Error-level annotations; CDK Nag findings arrive here when the synth ran with `nag`. */
         readonly errors: SynthWarning[] = [],
         /** Info-level annotations; CDK Nag logs each suppressed finding here under `nag`. */
-        readonly infos: SynthWarning[] = []
+        readonly infos: SynthWarning[] = [],
+        /**
+         * `iam-policy-report.json` of the assembly, written only with VAMS stack role customization
+         * (`app.iamRoleConfig.useCustomVamsStackRoles`); undefined otherwise.
+         */
+        readonly policyReport?: IamPolicyReport
     ) {}
 
     ofType(type: string): Resource[] {
@@ -416,6 +434,7 @@ export function synthTemplate(
                     warnings: r.warnings,
                     errors: r.errors,
                     infos: r.infos,
+                    policyReport: r.policyReport ?? null,
                 }),
             (text) => {
                 const payload = JSON.parse(text);
@@ -428,7 +447,8 @@ export function synthTemplate(
                     templateResources(payload.templates),
                     payload.warnings,
                     payload.errors,
-                    payload.infos
+                    payload.infos,
+                    payload.policyReport ?? undefined
                 );
             },
             comparableSynth
@@ -530,6 +550,11 @@ function synthFresh(
 
     Service.SetConfig(config);
 
+    // Same wiring as bin/infra.ts: VAMS stack role customization (`iam.Role.customizeRoles` on the
+    // app) before any stack is built. A no-op unless the config sets
+    // `app.iamRoleConfig.useCustomVamsStackRoles`.
+    applyVamsStackRoleCustomization(app, config);
+
     // Same wiring as bin/infra.ts: one notification stack per cross-Region bucket Region, created
     // before the core stack and feeding it the topic ARNs. Emits nothing for the shipped templates.
     const crossRegionBuckets = buildCrossRegionBucketNotificationStacks(app, config);
@@ -540,7 +565,7 @@ function synthFresh(
 
     // Construct id MUST equal stackName — see the header note on Nag suppression paths.
     const stack = new Infra.CoreVAMSStack(app, stackName, {
-        env: { account: ACCOUNT, region: t.region },
+        env: { account: config.env.account, region: t.region },
         stackName,
         ssmWafArnRegional: wafArns?.regional ?? "",
         ssmWafArnCloudfront: wafArns?.cloudfront ?? "",
@@ -570,6 +595,10 @@ function synthFresh(
         templates[stackKey] = JSON.parse(fs.readFileSync(path.join(asm.directory, file), "utf8"));
     }
     const resources = templateResources(templates);
+    const policyReportFile = path.join(asm.directory, "iam-policy-report.json");
+    const policyReport = fs.existsSync(policyReportFile)
+        ? JSON.parse(fs.readFileSync(policyReportFile, "utf8"))
+        : undefined;
 
     if (resources.length === 0) {
         // A zero-resource result would satisfy every negative assertion in the suite.
@@ -617,7 +646,8 @@ function synthFresh(
         resources,
         warnings,
         errors,
-        infos
+        infos,
+        policyReport
     );
 }
 

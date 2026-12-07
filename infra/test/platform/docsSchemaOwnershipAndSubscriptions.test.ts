@@ -9,9 +9,11 @@
  * covered, each paired with an assertion against the source that produces the documented behaviour, so a
  * later change to the code fails here rather than leaving a page quietly wrong.
  *
- * - **FIX-086** — asset notification subscriptions accept a recipient that is not a VAMS user. The owner's
- *   decision is to leave the handler alone (subscription management is an administrative form) and to
- *   record the behaviour in the DEVELOPER documentation.
+ * - **FIX-086** — asset notification subscription recipients. Every subscription route acts only for the
+ *   caller: `POST /subscriptions` and `DELETE /unsubscribe` take exactly one subscriber, the caller's own
+ *   user ID, the list and the check answer for the caller only, and `PUT` and `DELETE /subscriptions` are
+ *   refused for every caller. The DEVELOPER and API documentation record that rule, how the one
+ *   subscriber becomes an email address, and the entries other than the caller's that a row can hold.
  * - **FIX-087** — the deploy-time schema import replaces an operator-modified built-in pipeline, workflow,
  *   or template. The owner's decision is to leave the importer alone and to state that built-ins are
  *   schema-owned by the CDK, including that a front-end change — disabling among them — is reverted.
@@ -67,14 +69,28 @@ function admonitionBody(text: string, title: string): string {
  * ---------------------------------------------------------------------------------------------- */
 
 const SUBSCRIPTION_HEADING = "## Notification Subscriptions";
-const SUBSCRIPTION_CAVEAT_TITLE = ":::warning[A subscriber does not have to be a VAMS user]";
-const SUBSCRIPTION_SERVICE = path.join(
-    "backend",
-    "backend",
-    "handlers",
-    "subscription",
-    "subscriptionService.py"
-);
+const SUBSCRIPTION_CAVEAT_TITLE = ":::warning[Each subscription route acts only for the caller]";
+const SUBSCRIPTION_DIR = path.join("backend", "backend", "handlers", "subscription");
+const SUBSCRIPTION_SERVICE = path.join(SUBSCRIPTION_DIR, "subscriptionService.py");
+const CHECK_SUBSCRIPTION_SERVICE = path.join(SUBSCRIPTION_DIR, "checkSubscriptionService.py");
+const SUBSCRIPTION_CALLER = path.join("backend", "backend", "common", "subscriptionCaller.py");
+/** The response messages the caller rule returns, by their constant names in SUBSCRIPTION_CALLER. */
+const CALLER_MESSAGES = [
+    "ONE_SUBSCRIBER_MESSAGE",
+    "SELF_ONLY_MESSAGE",
+    "CHECK_SELF_ONLY_MESSAGE",
+    "LIST_WRITE_REFUSED_MESSAGE",
+];
+
+/**
+ * The value of a module-level Python string constant, including one written as adjacent literals in
+ * parentheses. Empty when the constant is missing, which the callers treat as a failure.
+ */
+function pythonStringConstant(source: string, name: string): string {
+    const m = source.match(new RegExp(`^${name}\\s*=\\s*\\(?((?:\\s*"[^"]*")+)`, "m"));
+    if (!m) return "";
+    return [...m[1].matchAll(/"([^"]*)"/g)].map((x) => x[1]).join("");
+}
 
 describe("FIX-086: the subscription recipient behaviour is recorded in the developer documentation", () => {
     test("developer/backend.md was read and still carries its pre-existing headings", () => {
@@ -84,11 +100,14 @@ describe("FIX-086: the subscription recipient behaviour is recorded in the devel
         expect(text).toContain(SUBSCRIPTION_HEADING);
     });
 
-    test("developer/backend.md names the validator, the fallback, and the unbounded list", () => {
+    test("developer/backend.md names the validator, the fallback, and the one-subscriber rule", () => {
         const body = section(readDoc("developer/backend.md"), SUBSCRIPTION_HEADING);
         expect(body).toContain("`USERID_ARRAY`");
         expect(body).toContain("get_userProfile_Email()");
-        expect(body).toMatch(/no maximum length/);
+        expect(body).toContain("`common/subscriptionCaller.py`");
+        expect(body).toMatch(/accept exactly one subscriber, the caller/);
+        // POST /subscriptions and DELETE /unsubscribe take one entry, so an unbounded list is false.
+        expect(body).not.toMatch(/no maximum length/);
         // The delivery step that bounds the exposure. A page that omits it overstates the reach.
         expect(body).toContain(SUBSCRIPTION_CAVEAT_TITLE);
         expect(admonitionBody(readDoc("developer/backend.md"), SUBSCRIPTION_CAVEAT_TITLE)).toMatch(
@@ -96,13 +115,25 @@ describe("FIX-086: the subscription recipient behaviour is recorded in the devel
         );
     });
 
-    test("developer/backend.md records that subscription management is an administrative form", () => {
-        const body = admonitionBody(readDoc("developer/backend.md"), SUBSCRIPTION_CAVEAT_TITLE);
-        expect(body).toMatch(/administrative form/);
-        expect(body).toContain("/auth/subscriptions");
-        // The half that is easy to get wrong: the API route is NOT administrator-only, so a page that
-        // says only "admin form" would understate who can add a recipient.
-        expect(body).toContain("`database-user`");
+    test("developer/backend.md records that every route acts only for the caller", () => {
+        const body = section(readDoc("developer/backend.md"), SUBSCRIPTION_HEADING);
+        expect(body).toMatch(
+            /Every subscription route acts only for the caller, administrators included/
+        );
+        expect(body).toContain("`PUT /subscriptions` and `DELETE /subscriptions` return `403`");
+        expect(body).toMatch(/for every caller, in a check that follows route authorization/);
+        const caveat = admonitionBody(readDoc("developer/backend.md"), SUBSCRIPTION_CAVEAT_TITLE);
+        // database-user holds POST /subscriptions, for its users to subscribe themselves, and the
+        // read-only roles hold DELETE /unsubscribe only.
+        expect(caveat).toContain("`database-user`");
+        expect(caveat).toContain("`basicReadOnly`");
+        expect(caveat).toMatch(/No role or constraint lets a caller name or remove another user/);
+        // A row can list entries no route returns or removes; the page says what happens to their mail.
+        expect(caveat).toMatch(/entries other than the caller's/);
+        expect(caveat).toMatch(/unsubscribe link in a notification email/);
+        // No administrative page authors recipient lists.
+        expect(caveat).not.toMatch(/administrative form/);
+        expect(body).not.toContain("/auth/subscriptions");
     });
 
     test("developer/security.md frames it as the boundary of the two-tier model", () => {
@@ -113,14 +144,30 @@ describe("FIX-086: the subscription recipient behaviour is recorded in the devel
         expect(text).toContain(heading);
         const body = section(text, heading);
         expect(body).toContain("`USERID_ARRAY`");
-        expect(body).toContain("/auth/subscriptions");
+        expect(body).toContain("`common/subscriptionCaller.py`");
+        expect(body).toMatch(/every subscription route acts only for the caller/);
+        expect(body).not.toContain("/auth/subscriptions");
         // Cross-link rather than a second copy of the mechanism.
         expect(body).toContain("./backend.md#notification-subscriptions");
     });
 
-    test("the handler still behaves the way both pages describe", () => {
+    test("the pages quote the response messages the caller rule returns", () => {
+        const caller = readRepo(SUBSCRIPTION_CALLER);
+        const backend = section(readDoc("developer/backend.md"), SUBSCRIPTION_HEADING);
+        const api = readDoc("api/subscriptions.md");
+        for (const name of CALLER_MESSAGES) {
+            const message = pythonStringConstant(caller, name);
+            // Control: the constant was found, so the containment below compares a real message.
+            expect(`${name}: ${message}`).toMatch(new RegExp(`^${name}: .{10,}`));
+            expect(backend).toContain(message);
+            expect(api).toContain(message);
+        }
+    });
+
+    test("the handlers still behave the way the pages describe", () => {
         // The pages claim shape-only validation with a verbatim-email fallback and an Amazon SNS email
-        // subscription. A change to any of the three makes the documentation wrong, so it fails here.
+        // subscription, one subscriber who must be the caller, a GET on the asset, and a refusal of PUT
+        // and DELETE /subscriptions ahead of the body. A change to any of them makes the pages wrong.
         const source = readRepo(SUBSCRIPTION_SERVICE);
         expect(source.length).toBeGreaterThan(0);
         expect(source).toContain("'validator': 'USERID_ARRAY'");
@@ -128,11 +175,15 @@ describe("FIX-086: the subscription recipient behaviour is recorded in the devel
         expect(source).toContain("'validator': 'EMAIL'");
         expect(source).toContain("email = userId");
         expect(source).toContain("Protocol='email'");
-        // Both removal paths resolve the subscriber to the address the topic holds: the update
-        // path through emailsDeleted and `/unsubscribe` through get_userProfile_Email.
-        expect(source).toContain(
-            'delete_sns_subscriptions(body["databaseId"], body["entityId"], list(emailsDeleted)'
-        );
+        expect(source).toContain("self_only_refusal(body['subscribers'], claims_and_roles)");
+        expect(source).toContain('casbin_enforcer.enforce(authorization_object, "GET")');
+        expect(source).not.toContain('casbin_enforcer.enforce(authorization_object, "POST")');
+        const refusal = source.indexOf("if httpMethod in ('PUT', 'DELETE'):");
+        expect(refusal).toBeGreaterThan(0);
+        expect(source.indexOf("LIST_WRITE_REFUSED_MESSAGE", refusal)).toBeGreaterThan(refusal);
+        expect(refusal).toBeLessThan(source.indexOf("if not event.get('body'):"));
+        // `/unsubscribe` resolves the subscriber to the address the topic holds through
+        // get_userProfile_Email, and removes only the caller.
         const unsubscribe = readRepo(
             path.join("backend", "backend", "handlers", "subscription", "unsubscribeService.py")
         );
@@ -141,6 +192,13 @@ describe("FIX-086: the subscription recipient behaviour is recorded in the devel
         expect(unsubscribe).toContain(
             'delete_sns_subscriptions(body["databaseId"], body["entityId"], endpoints,'
         );
+        expect(unsubscribe).toContain("self_only_refusal(body['subscribers'], claims_and_roles)");
+        expect(unsubscribe).toContain('casbin_enforcer.enforce(authorization_object, "GET")');
+        expect(readRepo(CHECK_SUBSCRIPTION_SERVICE)).toContain("CHECK_SELF_ONLY_MESSAGE");
+        // The rule compares exactly one subscriber to the caller.
+        const caller = readRepo(SUBSCRIPTION_CALLER);
+        expect(caller).toContain("len(subscribers) != 1");
+        expect(caller).toContain("normalize_userid(");
     });
 
     test("no shipped role template grants the /auth/subscriptions web route", () => {
@@ -178,9 +236,32 @@ describe("FIX-086: the subscription recipient behaviour is recorded in the devel
         }
         // Second control: the scan understands the template shape, so the absence above is meaningful.
         expect(webConstraints).toBeGreaterThan(0);
-        // The documented asymmetry: write access to the API route IS granted by a non-admin template.
+        // As the pages state, a non-admin template (`database-user`) grants POST /subscriptions, so its
+        // users subscribe themselves.
         expect(apiPostSubscriptions).toBeGreaterThan(0);
         expect(grantsSubscriptionPage).toEqual([]);
+    });
+
+    test("the read-only templates grant DELETE /unsubscribe and no POST /subscriptions, as the pages state", () => {
+        const dir = path.join(REPO, "documentation", "permissionsTemplates");
+        for (const file of ["database-readonly.json", "global-readonly.json"]) {
+            const doc = JSON.parse(fs.readFileSync(path.join(dir, file), "utf8"));
+            const api = (doc.constraints ?? []).filter((c: any) => c.objectType === "api");
+            // Control: the template was read and has api constraints to scan.
+            expect(api.length).toBeGreaterThan(0);
+            const grants = (route: string, action: string): boolean =>
+                api.some(
+                    (c: any) =>
+                        [...(c.criteriaAnd ?? []), ...(c.criteriaOr ?? [])].some(
+                            (k: any) => k.value === route
+                        ) &&
+                        (c.groupPermissions ?? []).some(
+                            (g: any) => g.action === action && g.type === "allow"
+                        )
+                );
+            expect(`${file}: ${grants("/unsubscribe", "DELETE")}`).toBe(`${file}: true`);
+            expect(`${file}: ${grants("/subscriptions", "POST")}`).toBe(`${file}: false`);
+        }
     });
 });
 

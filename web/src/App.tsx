@@ -4,6 +4,7 @@
  */
 
 import { useEffect, useState } from "react";
+import HashLocationSync from "./layout/HashLocationSync";
 import ReactDOM from "react-dom";
 import { appCache } from "./services/appCache";
 import { HashRouter } from "react-router-dom";
@@ -143,6 +144,7 @@ function App() {
                     />
                 </HeaderPortal>
                 <HashRouter>
+                    <HashLocationSync />
                     <AppRoutes
                         navigationOpen={navigationOpen}
                         user={user}

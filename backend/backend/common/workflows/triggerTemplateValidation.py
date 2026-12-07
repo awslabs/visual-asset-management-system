@@ -241,6 +241,38 @@ def _workflow_includes_pipeline(workflow_row, pipeline_composite):
     return False
 
 
+def workflows_referencing_template(workflows_table, pipeline_database_id, pipeline_id, template_id):
+    """Return (workflow keys, complete) for the workflows whose steps name this template as their
+    `defaultTemplateId` for this pipeline: a list of (workflowDatabaseId, workflowId) tuples, in scan
+    order, at most MAX_TRIGGER_TEMPLATE_WARNINGS of them. `complete` is False when the walk stopped at the
+    page or name cap, or failed (the list is then a lower bound). Same bounded scan and projection as
+    pipeline_trigger_template_warnings, for the same reason: it runs on a synchronous request and the
+    sparse workflow index would miss rows. Used by the template delete to warn about workflow steps that
+    would fail at run time with the template gone (#1151 family, N1)."""
+    composite = pr.pipeline_composite_key(pipeline_database_id, pipeline_id)
+    found = []
+    try:
+        kwargs = {"ProjectionExpression": "databaseId, workflowId, specifiedPipelines",
+                  "Limit": WORKFLOW_WALK_PAGE_SIZE}
+        for _ in range(MAX_WORKFLOW_WALK_PAGES):
+            resp = workflows_table.scan(**kwargs) or {}
+            for wf in resp.get("Items", []):
+                for ref in (wf or {}).get("specifiedPipelines", []) or []:
+                    if ((ref or {}).get("pipelineDatabaseId:pipelineId") == composite
+                            and (ref or {}).get("defaultTemplateId") == template_id):
+                        if len(found) >= MAX_TRIGGER_TEMPLATE_WARNINGS:
+                            return found, False
+                        found.append((wf.get("databaseId", ""), wf.get("workflowId", "")))
+                        break
+            if "LastEvaluatedKey" not in resp:
+                return found, True
+            kwargs["ExclusiveStartKey"] = resp["LastEvaluatedKey"]
+        return found, False
+    except Exception as e:
+        logger.exception(f"Error reading workflows referencing template {template_id}: {e}")
+        return found, False
+
+
 def pipeline_trigger_template_warnings(workflows_table, get_trigger_row, pipeline_database_id,
                                        pipeline_id, require_template):
     """Return a list of WARNING strings (non-blocking) for a pipeline being saved that REQUIRES a

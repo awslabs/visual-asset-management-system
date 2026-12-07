@@ -74,6 +74,9 @@ const ALLOW: Record<string, string[]> = {
         "useGenAiMetadata3dLabeling",
         "useConversionCadMeshMetadataExtraction",
     ],
+    // The harness and test of the migration report that lists constraints naming the retired ids.
+    "infra/test/platform/fixtures/retirementConstraintReportHarness.py": ["*"],
+    "infra/test/platform/migrationRetirementConstraints.test.ts": ["*"],
     "infra/test/platform/retiredPipelineIdentifiers.test.ts": ["*"],
 };
 

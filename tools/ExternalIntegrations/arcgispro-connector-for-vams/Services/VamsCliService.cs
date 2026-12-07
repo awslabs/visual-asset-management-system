@@ -22,6 +22,7 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using VamsDatabaseExplorer.Models;
@@ -63,8 +64,36 @@ namespace VamsDatabaseExplorer.Services
         public AssetDownloadResponse Report { get; }
     }
 
+    /// <summary>Thrown when the installed vamscli is older than the connector needs.</summary>
+    public class VamsCliVersionException : InvalidOperationException
+    {
+        public VamsCliVersionException(string message, Version installed, Version minimum)
+            : base(message)
+        {
+            InstalledVersion = installed;
+            MinimumVersion = minimum;
+        }
+
+        public Version InstalledVersion { get; }
+        public Version MinimumVersion { get; }
+    }
+
     public class VamsCliService : IDisposable
     {
+        /// <summary>
+        /// The oldest vamscli this connector runs against. Every command it runs (auth, database,
+        /// assets, file) and every option it passes exists in VAMS CLI 2.6.7, and the connector is
+        /// released with 2.7.0, so an older CLI is refused with a message that names the fix.
+        /// Keep this in step with MIN_CLI_VERSION in the Isaac Sim connector.
+        /// </summary>
+        public static readonly Version MinimumCliVersion = new Version(2, 6, 7);
+
+        private static readonly Regex CliVersionPattern = new Regex(@"\bversion\s+(\d+)\.(\d+)\.(\d+)", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+        // Set once the installed CLI has passed the check; a failed check is repeated, so an
+        // upgrade is picked up without restarting ArcGIS Pro.
+        private static bool _cliVersionChecked = false;
+
         /// <summary>The vamscli profile used when none is configured.</summary>
         public const string DefaultProfileName = "default";
 
@@ -140,6 +169,7 @@ namespace VamsDatabaseExplorer.Services
         public async Task<string> LoginAsync(string username, string passwordOrToken)
         {
             System.Diagnostics.Debug.WriteLine("=== LoginAsync: Starting authentication ===");
+            await EnsureCliVersionAsync();
             
             // Get auth type to determine which command to use
             var authType = await GetAuthTypeAsync();
@@ -346,8 +376,72 @@ namespace VamsDatabaseExplorer.Services
             }
         }
 
+        /// <summary>The (major, minor, patch) in the text vamscli prints for --version, or null.</summary>
+        public static Version ParseCliVersion(string text)
+        {
+            if (string.IsNullOrEmpty(text))
+            {
+                return null;
+            }
+            var match = CliVersionPattern.Match(text);
+            return match.Success
+                ? new Version(int.Parse(match.Groups[1].Value), int.Parse(match.Groups[2].Value), int.Parse(match.Groups[3].Value))
+                : null;
+        }
+
+        /// <summary>The message shown for an installed CLI older than <paramref name="minimum"/>; null when it is fine or unreadable.</summary>
+        public static string DescribeCliVersionProblem(Version installed, Version minimum)
+        {
+            if (installed == null || installed >= minimum)
+            {
+                return null;
+            }
+            return $"The VAMS connector needs VAMS CLI {minimum} or later; {installed} is installed.\n\n" +
+                   "Upgrade it from the same VAMS release as the connector:\n" +
+                   "  pip install -e <path-to-VAMS>/tools/VamsCLI\n\n" +
+                   "Then restart ArcGIS Pro.";
+        }
+
+        /// <summary>
+        /// Reads the installed CLI version once (vamscli --version, which needs no profile) and throws
+        /// <see cref="VamsCliVersionException"/> when it is older than <see cref="MinimumCliVersion"/>.
+        /// An output with no version, or a probe that fails, never blocks.
+        /// </summary>
+        private async Task EnsureCliVersionAsync()
+        {
+            if (_cliVersionChecked)
+            {
+                return;
+            }
+            string output;
+            try
+            {
+                output = await ExecuteCommandAsync("vamscli", new List<string> { "--version" }, useProfile: false);
+            }
+            catch (VamsCliNotFoundException)
+            {
+                throw;
+            }
+            catch (InvalidOperationException ex)
+            {
+                // A probe that fails (for example a broken Python environment) never blocks: the first real
+                // command reports the failure. It is tried again at the next call.
+                System.Diagnostics.Debug.WriteLine($"VamsCliService: CLI version probe failed: {ex.Message}");
+                return;
+            }
+            var installed = ParseCliVersion(output);
+            var problem = DescribeCliVersionProblem(installed, MinimumCliVersion);
+            if (problem != null)
+            {
+                throw new VamsCliVersionException(problem, installed, MinimumCliVersion);
+            }
+            _cliVersionChecked = true;
+        }
+
         private async Task EnsureAuthenticatedAsync()
         {
+            await EnsureCliVersionAsync();
+
             var isAuthenticated = await CheckAuthenticationAsync();
             if (!isAuthenticated)
             {
@@ -716,7 +810,7 @@ namespace VamsDatabaseExplorer.Services
         /// </summary>
         private async Task<string> ExecuteCommandAsync(
             string command, IReadOnlyList<string> arguments, string stdinPayload = null,
-            TimeSpan? timeout = null, bool allowTransferReport = false)
+            TimeSpan? timeout = null, bool allowTransferReport = false, bool useProfile = true)
         {
             var commandLabel = DescribeCommand(command, arguments);
             var commandTimeout = timeout ?? CommandTimeout;
@@ -742,8 +836,11 @@ namespace VamsDatabaseExplorer.Services
                     processStartInfo.StandardInputEncoding = new UTF8Encoding(false);
                 }
 
-                processStartInfo.ArgumentList.Add("--profile");
-                processStartInfo.ArgumentList.Add(_profileName);
+                if (useProfile)
+                {
+                    processStartInfo.ArgumentList.Add("--profile");
+                    processStartInfo.ArgumentList.Add(_profileName);
+                }
 
                 foreach (var argument in arguments)
                 {

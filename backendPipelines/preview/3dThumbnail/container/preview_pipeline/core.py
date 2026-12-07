@@ -400,6 +400,12 @@ def _run_preview_stage(
                                      budgets=budgets,
                                      **({"usd_report": usd_report} if usd_handler.can_handle(ext) else {}))
             pv_data = geometry_budget.apply_budgets(pv_data, budgets)
+    except usd_handler.GaussianSplatInUsd as e:
+        # Not a failure: the file is a splat held in USD, which has no thumbnail. The run completes and
+        # the execution's results say why (#1445).
+        summarize_incomplete()
+        return _complete_without_preview(stage, results_location, os.path.basename(local_filepath), str(e),
+                                         media_preview.REASON_GAUSSIAN_SPLAT_IN_USD)
     except MemoryError:
         logger.exception("Out of memory while loading the input")
         summarize_incomplete()
@@ -505,7 +511,8 @@ def _publish_preview(stage: PipelineStage, stage_output: StageOutput, relative_s
         if localTest:
             # In localTest mode, copy output to the mounted /data/output directory
             import shutil
-            local_output_base = os.path.join(stage_output.objectDir, relative_subdir) if relative_subdir else stage_output.objectDir
+            local_subdir = relative_subdir.strip("/")
+            local_output_base = os.path.join(stage_output.objectDir, local_subdir) if local_subdir else stage_output.objectDir
             if not os.path.isdir(local_output_base):
                 os.makedirs(local_output_base, exist_ok=True)
             output_dest = os.path.join(local_output_base, final_filename)
@@ -513,10 +520,7 @@ def _publish_preview(stage: PipelineStage, stage_output: StageOutput, relative_s
             logger.info(f"Local test output saved to: {output_dest}")
         else:
             # Build S3 key preserving relative subdirectory from input
-            if relative_subdir:
-                s3_object_key = stage_output.objectDir + relative_subdir + "/" + final_filename
-            else:
-                s3_object_key = stage_output.objectDir + final_filename
+            s3_object_key = stage_output.objectDir + relative_subdir + final_filename
             logger.info(f"Uploading preview to S3: {stage_output.bucketName}/{s3_object_key}")
             with timer.phase("upload"):
                 upload_result = s3.upload(stage_output.bucketName, s3_object_key, final_path)
@@ -707,13 +711,22 @@ def _reference_root_key(stage_input: StageInput, stage_output: StageOutput, asse
     )
 
 
+def _folder_prefix(path: str) -> str:
+    """The folder of a path below the asset root, as a key prefix: ``""`` at the root, else every
+    segment before the file name followed by ``/``. Empty segments are kept, so ``/x.glb`` (the asset
+    file ``//x.glb``) gives ``/`` and ``a//b.glb`` gives ``a//``."""
+    return path.rsplit("/", 1)[0] + "/" if "/" in path else ""
+
+
 def _relative_subdir(stage_input: StageInput, stage_output: StageOutput, assetId: str,
                      input_asset: dict = None) -> str:
-    """The input file's subdirectory within the asset, so its preview is written beside it.
+    """The input file's folder within the asset as a key prefix (``""`` at the asset root, else ending
+    in ``/``), so its preview is written beside it.
 
     The input's manifest entry names its asset-relative path (``relativePath``), whose folder is the
     subdirectory for an original asset file, an asset created on an existing bucket folder, and a file
-    an earlier workflow step wrote alike. Without one (a launch that named none):
+    an earlier workflow step wrote alike. Only the path's first ``/`` is removed: ``//x.glb`` is its own
+    file, in the empty-named folder ``/``, not ``/x.glb``. Without one (a launch that named none):
 
     A file an earlier workflow step produced or rewrote lives in the run's output FILES folder —
     the same folder this stage writes to — keyed by its asset-relative path, so the path after
@@ -721,23 +734,23 @@ def _relative_subdir(stage_input: StageInput, stage_output: StageOutput, assetId
     asset location instead, where the segments between the asset id and the filename are the
     subdirectory. The assetId is passed through the pipeline definition from the workflow state.
 
-    Example: relativePath "/test/pump.glb" → "test"
+    Example: relativePath "/test/pump.glb" → "test/"; "//pump.glb" → "/"
     Example: input key "pipelines/convert/job/output/exec/files/test/pump.glb" with output dir
-      "pipelines/convert/job/output/exec/files/" → "test"
-    Example: assetId "xd130a6d6", input key "xd130a6d6/a/b/model.glb" → "a/b"
+      "pipelines/convert/job/output/exec/files/" → "test/"
+    Example: assetId "xd130a6d6", input key "xd130a6d6/a/b/model.glb" → "a/b/"
     Example: input key "xd130a6d6/pump.e57" → ""
     """
-    relative = _manifest_relative_path(input_asset)
+    raw = (input_asset or {}).get("relativePath") or ""
+    relative = (raw[1:] if raw.startswith("/") else raw).rstrip("/") if isinstance(raw, str) else ""
     if relative:
-        return relative.rsplit("/", 1)[0] if "/" in relative else ""
+        return _folder_prefix(relative)
 
     input_key = stage_input.objectKey or ""
     output_dir = stage_output.objectDir or ""
     if (input_key and output_dir and stage_output.bucketName
             and stage_input.bucketName == stage_output.bucketName
             and input_key.startswith(output_dir)):
-        relative_path = input_key[len(output_dir):].strip("/")
-        return relative_path.rsplit("/", 1)[0] if "/" in relative_path else ""
+        return _folder_prefix(input_key[len(output_dir):])
 
     if not assetId:
         logger.warning("No assetId provided in pipeline definition — cannot compute relative subdir")
@@ -750,7 +763,7 @@ def _relative_subdir(stage_input: StageInput, stage_output: StageOutput, assetId
     except ValueError:
         logger.warning(f"Asset ID '{assetId}' not found in input key '{input_key}'")
         return ""
-    return "/".join(input_parts[asset_id_idx + 1:-1])
+    return "".join(part + "/" for part in input_parts[asset_id_idx + 1:-1])
 
 
 def _load_file(file_path: str, ext: str, asset_root: str = None, budgets=None, usd_report: dict = None):

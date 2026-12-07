@@ -49,8 +49,8 @@ RESERVED_NAME_REFUSAL = ("API key names starting with the temporary session key 
                          "Please choose a different name.")
 # The key routes a desktop holding its session key is refused: (method, path, body).
 KEY_WRITES = [
-    ("POST", "/auth/api-keys", {"apiKeyName": "forever", "userId": USER, "description": "x"}),
-    ("POST", "/auth/user/api-keys", {"apiKeyName": "mine", "description": "x", "expiresAt": "2027-01-01T00:00:00Z"}),
+    ("POST", "/auth/api-keys", {"apiKeyName": "forever", "userId": USER, "description": "x"}),  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
+    ("POST", "/auth/user/api-keys", {"apiKeyName": "mine", "description": "x", "expiresAt": "2027-01-01T00:00:00Z"}),  # pragma: allowlist secret - test fixture, a placeholder or field name, not a credential
     ("PUT", f"/auth/api-keys/{TARGET_KEY_ID}", {"description": "changed"}),
     ("PUT", f"/auth/user/api-keys/{TARGET_KEY_ID}", {"description": "changed"}),
 ]

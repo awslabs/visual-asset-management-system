@@ -157,6 +157,17 @@ class TestASweepRegistersTheUnrecordedAssetsOfItsBoundDatabases:
         _, register = _sweep(["db-a", "db-b"], casbin=casbin)
         assert [c.args for c in register.call_args_list] == [("db-a", SCHEMA, None)]
 
+    def test_a_deleted_database_is_not_registered(self):
+        """A deleted database's row keeps its binding; its history gets no new record (#2311)."""
+        response, register = _sweep(["db-a", "db-b#deleted"])
+        assert response["statusCode"] == 200
+        assert [c.args for c in register.call_args_list] == [("db-a", SCHEMA, None)]
+
+    def test_a_sweep_of_a_schema_bound_only_to_a_deleted_database_registers_nothing(self):
+        response, register = _sweep(["db-b#deleted"])
+        assert response["statusCode"] == 200
+        register.assert_not_called()
+
 
 # --- the store helpers against real conditional writes (moto) ---------------------------------
 

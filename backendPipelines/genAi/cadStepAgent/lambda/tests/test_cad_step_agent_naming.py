@@ -116,6 +116,13 @@ class TestRelativeSubdir:
         assert naming.relative_subdir_of(prior + "sub/dir/part.step", "assetA") == "sub/dir/"
         assert naming.relative_subdir_of(prior + "part.step", "assetA") == ""
 
+    def test_an_empty_segment_is_kept(self):
+        # 'xabc/assetA//part.stp' is the file '//part.stp', in the empty-named folder '/'.
+        assert naming.relative_subdir_of("xabc/assetA//part.stp", "assetA") == "/"
+        assert naming.relative_subdir_of("xabc/assetA/a//part.stp", "assetA") == "a//"
+        prior = "pipelines/genai-cad-step-agent/CadStepAgent_job/output/E1/files/"
+        assert naming.relative_subdir_of(prior + "/part.step", "assetA") == "/"
+
     def test_a_key_of_neither_shape_is_refused(self):
         # Writing at the asset root would look like success; the run is refused instead.
         for key in ("xabc/other/file.stp", "pipelines/p/job/output/E1/files", ""):

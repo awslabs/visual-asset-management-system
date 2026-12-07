@@ -335,6 +335,8 @@ export function mergeFiles(
                         update.changeWorkflowExecutionId !== undefined
                             ? update.changeWorkflowExecutionId
                             : newNode.changeWorkflowExecutionId;
+                    newNode.relocatedBy =
+                        update.relocatedBy !== undefined ? update.relocatedBy : newNode.relocatedBy;
                 }
             }
 
@@ -488,6 +490,7 @@ export function addFiles(fileKeys: FileKey[], root: FileTree, expandedFolders?: 
                     changeUserId: fileKey.changeUserId,
                     changeWorkflowId: fileKey.changeWorkflowId,
                     changeWorkflowExecutionId: fileKey.changeWorkflowExecutionId,
+                    relocatedBy: fileKey.relocatedBy,
                 });
             } else {
                 // For nested files, find or create parent directories
@@ -567,6 +570,7 @@ export function addFiles(fileKeys: FileKey[], root: FileTree, expandedFolders?: 
                     changeUserId: fileKey.changeUserId,
                     changeWorkflowId: fileKey.changeWorkflowId,
                     changeWorkflowExecutionId: fileKey.changeWorkflowExecutionId,
+                    relocatedBy: fileKey.relocatedBy,
                 });
             }
 
@@ -767,10 +771,11 @@ export interface DownloadFileResult {
     status?: number;
 }
 
+/** Downloads one file, named by its path in the asset with its leading "/" (a tree node's relativePath). */
 export async function downloadFile(
     assetId: string,
     databaseId: string,
-    keyPrefix: string,
+    filePath: string,
     versionId = "",
     assetVersionId?: string
 ): Promise<DownloadFileResult> {
@@ -778,7 +783,7 @@ export async function downloadFile(
         const response = await downloadAsset({
             assetId: assetId,
             databaseId: databaseId,
-            key: keyPrefix,
+            key: filePath,
             versionId: assetVersionId ? "" : versionId,
             assetVersionId: assetVersionId as any,
             downloadType: "assetFile",

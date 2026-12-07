@@ -30,6 +30,7 @@ import * as Config from "../../../../../../config/config";
 import {
     NAG_REASON_ECS_TASK_EXECUTION_MANAGED,
     generateUniqueNameHash,
+    addRoleDefaultPolicySuppressionsByPath,
 } from "../../../../../helper/security";
 import { kmsKeyPolicyStatementGenerator } from "../../../../../helper/security";
 import { grantExternalAssetBucketKmsKeys } from "../../../../../helper/security";
@@ -39,6 +40,7 @@ import {
     tagEcsTaskDefinition,
     VAMS_PIPELINE_TAG_VALUES,
 } from "../../../constructs/pipelineJobTags";
+import { stateMachineLogs } from "../../../../../helper/stateMachineLogging";
 
 export interface ModelOpsConstructProps extends cdk.StackProps {
     config: Config.Config;
@@ -400,11 +402,7 @@ export class ModelOpsConstruct extends NestedStack {
         const pipelineStateMachine = new sfn.StateMachine(this, "ModelOpsProcessing-StateMachine", {
             definitionBody: sfn.DefinitionBody.fromChainable(sfnPipelineDefinition),
             timeout: Duration.hours(5),
-            logs: {
-                destination: stateMachineLogGroup,
-                includeExecutionData: true,
-                level: sfn.LogLevel.ALL,
-            },
+            logs: stateMachineLogs(stateMachineLogGroup),
             tracingEnabled: true,
         });
 
@@ -608,7 +606,7 @@ export class ModelOpsConstruct extends NestedStack {
             true
         );
 
-        NagSuppressions.addResourceSuppressionsByPath(
+        addRoleDefaultPolicySuppressionsByPath(
             Stack.of(this),
             `/${this.toString()}/ModelOpsProcessing-StateMachine/Role/DefaultPolicy/Resource`,
             [
@@ -675,7 +673,7 @@ export class ModelOpsConstruct extends NestedStack {
             true
         );
 
-        NagSuppressions.addResourceSuppressionsByPath(
+        addRoleDefaultPolicySuppressionsByPath(
             Stack.of(this),
             `/${this.toString()}/vamsExecuteModelOps/ServiceRole/DefaultPolicy/Resource`,
             [

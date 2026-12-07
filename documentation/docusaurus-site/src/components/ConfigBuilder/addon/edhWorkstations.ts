@@ -127,7 +127,7 @@ export const EDH_DEFAULTS: ConfigShape = {
         sessionBootstrap: {
             enabled: false,
             sessionKeyTtlMinutes: 480,
-            secretNamePrefix: "vams/edh-session/",
+            secretNamePrefix: "vams/edh-session/", // pragma: allowlist secret - secret-name prefix, not a secret
             workstationInstanceRoleArns: [],
             launchManifest: false,
         },

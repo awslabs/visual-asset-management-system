@@ -572,6 +572,8 @@ CORE_AUDIT_SYSTEM_ACTIONS: Tuple[SystemAction, ...] = (
     SystemAction("handlers.assets.largeObjectCopy", _FILE_UPLOAD),
     SystemAction("handlers.indexing.sqsBucketSync", spec("assetSync", "asset")),
     SystemAction("handlers.indexing.sqsBucketSync", spec("fileSync", "file")),
+    # A database a {databaseId}/{assetId} registration with autoCreateDatabases created for a direct write.
+    SystemAction("handlers.indexing.sqsBucketSync", spec("databaseSync", "database")),
     SystemAction("handlers.indexing.crReindexer", spec("searchReindex", "system")),
     # The deploy-time readiness marker of the asset location index: written on a new deployment, and
     # deleted with the resource.

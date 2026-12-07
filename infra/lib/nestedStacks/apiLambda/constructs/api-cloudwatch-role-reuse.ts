@@ -44,14 +44,18 @@ const HANDLER_SOURCE = path.join(__dirname, "apiCloudWatchRoleDecision", "index.
  * stack that reused a role would create the role with a name that exists; keep the id fixed.
  *
  * No-op when roles are not renamed (`renameRolesPrefix` undefined): CloudFormation then generates
- * the role name and a retained role cannot collide.
+ * the role name and a retained role cannot collide. No-op with pre-created VAMS stack roles
+ * (`rolesPrecreated`, `app.iamRoleConfig.useCustomVamsStackRoles`), in both `generateReportOnly`
+ * modes: the stack does not create the role, the Account points at the pre-created one, and the IAM
+ * policy report lists only the roles the deployment uses, without the decision's two.
  */
 export function configureApiCloudWatchRoleReuse(
     stack: cdk.Stack,
     restApi: apigw.RestApiBase,
-    renameRolesPrefix: string | undefined
+    renameRolesPrefix: string | undefined,
+    rolesPrecreated = false
 ): cdk.CustomResource | undefined {
-    if (renameRolesPrefix === undefined) return undefined;
+    if (renameRolesPrefix === undefined || rolesPrecreated) return undefined;
 
     const role = restApi.node.tryFindChild("CloudWatchRole") as iam.Role | undefined;
     const account = restApi.node.tryFindChild("Account") as apigw.CfnAccount | undefined;
@@ -60,7 +64,9 @@ export function configureApiCloudWatchRoleReuse(
             "configureApiCloudWatchRoleReuse: the REST API has no CloudWatch role; set cloudWatchRole: true."
         );
     }
-    const cfnRole = role.node.defaultChild as iam.CfnRole;
+    const cfnRole = role.node.defaultChild;
+    // A pre-created role (iam.Role.customizeRoles) has no resource in the template to keep or skip.
+    if (!(cfnRole instanceof iam.CfnRole)) return undefined;
     // The same formula the aspect stamps onto the role, so the lookup names exactly that role.
     const roleName = new IamRoleTransform(renameRolesPrefix, undefined).getRoleName(cfnRole);
 

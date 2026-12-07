@@ -65,7 +65,7 @@ def _manifest(relative_path, key, extra_files=0):
 class TestRelativeSubdirFromManifestPath:
     def test_nested_path_yields_subdirectory(self):
         mod = _load()
-        assert mod.relative_subdir_from_manifest_path("/parts/housing/model.obj") == "parts/housing"
+        assert mod.relative_subdir_from_manifest_path("/parts/housing/model.obj") == "parts/housing/"
 
     def test_asset_root_file_yields_empty(self):
         mod = _load()
@@ -84,7 +84,7 @@ class TestResolveInputsFromManifest:
                 {"inputManifestS3Location": "s3://abkt/m.json"})
         assert input_path == "s3://abkt/xid/parts/housing/model.obj"
         assert output_path == "s3://obkt/pipelines/p1/JOB/output/E1/files/"
-        assert relative_subdir == "parts/housing"
+        assert relative_subdir == "parts/housing/"
 
     def test_multiple_inputs_fail_fast(self):
         # inputFileArity 'one': a template override widening arity must not silently drop files.

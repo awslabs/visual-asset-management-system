@@ -100,6 +100,33 @@ class TestRelativeSubdirFromTheManifest:
 
 
 @pytest.mark.unit
+class TestEmptySegmentPaths:
+    """``//photo.png`` is its own file (an empty segment after the asset's folder), so its outputs are
+    staged at ``files//photo.glb``, which the workflow's output step writes to ``//photo.glb``; staging
+    them at ``files/photo.glb`` would write them onto the other file ``/photo.png``'s outputs."""
+
+    @pytest.mark.parametrize("relative_path, staged", [
+        ("/photo.png", "photo.glb"),
+        ("//photo.png", "/photo.glb"),
+        ("///photo.png", "//photo.glb"),
+        ("/a//photo.png", "a//photo.glb"),
+        ("/sub/photo.png", "sub/photo.glb"),
+    ])
+    def test_the_output_is_staged_at_the_inputs_own_folder(self, relative_path, staged):
+        subdir = export.compute_relative_subdir("projects/site-a/" + relative_path[1:], _ASSET_ID, relative_path)
+        assert export.compose_output_key(_OUTPUT_DIR, subdir, "photo.glb") == _OUTPUT_DIR + staged
+
+    def test_a_double_slash_file_beside_its_single_slash_neighbour_keeps_apart(self):
+        subdirs = [export.compute_relative_subdir("projects/site-a/" + p[1:], _ASSET_ID, p)
+                   for p in ("//photo.png", "/photo.png")]
+        assert subdirs == ["/", ""]
+
+    def test_without_the_manifest_the_key_keeps_its_empty_segments(self):
+        assert export.compute_relative_subdir(f"{_ASSET_ID}//photo.png", _ASSET_ID) == "/"
+        assert export.compute_relative_subdir(f"{_OUTPUT_DIR}/photo.png", _ASSET_ID) == "/"
+
+
+@pytest.mark.unit
 class TestComposeOutputKey:
     def test_an_asset_root_input_writes_directly_under_the_output_prefix(self):
         key = export.compose_output_key(_OUTPUT_DIR, "", "photo.glb")
