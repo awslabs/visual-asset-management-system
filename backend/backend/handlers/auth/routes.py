@@ -114,6 +114,11 @@ class ListingScope(NamedTuple):
     asset_id: Optional[str] = None
 
 
+class ListingScopeError(Exception):
+    """An invalid ``databaseId`` / ``assetId`` on ``GET /auth/routes/api/allowed``; the message is
+    the validator's and is returned with the 400."""
+
+
 def _listing_scope(event) -> Optional[ListingScope]:
     """The scope a ``GET /auth/routes/api/allowed`` request asks for, or None for the full listing.
 
@@ -121,7 +126,7 @@ def _listing_scope(event) -> Optional[ListingScope]:
     of the shipped pipelines and workflows). ``assetId`` scopes it to one asset and needs
     ``databaseId``, which is then validated as an asset route's database id (``GLOBAL`` holds no
     assets). Each value is validated with the validator the API applies to the same path
-    parameter. Raises ``ValueError`` with a message for the 400 response.
+    parameter. Raises ``ListingScopeError`` with a message for the 400 response.
     """
     params = event.get('queryStringParameters') or {}
     database_id = params.get(SCOPE_DATABASE_PARAM)
@@ -129,14 +134,14 @@ def _listing_scope(event) -> Optional[ListingScope]:
     if database_id is None and asset_id is None:
         return None
     if database_id is None:
-        raise ValueError(f"{SCOPE_ASSET_PARAM} requires {SCOPE_DATABASE_PARAM}")
+        raise ListingScopeError(f"{SCOPE_ASSET_PARAM} requires {SCOPE_DATABASE_PARAM}")
     checks = {SCOPE_DATABASE_PARAM: {
         'value': database_id, 'validator': 'ID', 'allowGlobalKeyword': asset_id is None}}
     if asset_id is not None:
         checks[SCOPE_ASSET_PARAM] = {'value': asset_id, 'validator': 'ASSET_ID'}
     (valid, message) = validate(checks)
     if not valid:
-        raise ValueError(message)
+        raise ListingScopeError(message)
     return ListingScope(database_id, asset_id)
 
 
@@ -502,7 +507,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
                 return authorization_error()
             try:
                 scope = _listing_scope(event)
-            except ValueError as v:
+            except ListingScopeError as v:
                 return validation_error(body={'message': str(v)}, event=event)
             return get_allowed_api_routes(event, scope)
 
