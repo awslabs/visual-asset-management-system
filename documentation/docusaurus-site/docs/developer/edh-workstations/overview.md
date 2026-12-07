@@ -16,6 +16,8 @@ The add-on's other pages cover the rest: the [EDH Workstations User Guide](./use
 -   **Robotics and physical AI.** Engineers launch NVIDIA Isaac Sim desktops built from the `isaacsim` AMI recipe, which ships the VAMS Isaac Sim connector pre-installed and, with session bootstrap enabled, signed in as the launching user, so simulation assets move between VAMS and the Isaac Sim stage without a second sign-in. With containers enabled, the same add-on runs containerized simulation jobs on the EDH cluster from the **Simulations** tab.
 -   **Digital twins.** Teams that keep their as-built models in VAMS launch Amazon DCV desktops next to those models, optionally with the VAMS CLI signed in on the desktop.
 
+![A simulation playing in Isaac Sim on a desktop built from the isaacsim recipe: the Nova Carter robot drives between pallets in a warehouse, with the scene's props and navigation goals listed in the Stage panel](/img/edh_workstation_isaacsim_simulation_20261112_v2.7.webp)
+
 ---
 
 ## How VAMS integrates with EDH

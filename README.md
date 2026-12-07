@@ -22,7 +22,7 @@ Organizations working with 3D data face a common set of challenges: spatial asse
 
 Through a web interface, command-line tool, REST API, and MCP server for AI agents, VAMS enables any authorized user — not just engineers — to store, search, visualize, transform, and distribute visual assets without requiring specialized desktop software, restrictive licenses, or direct access to storage systems. The solution deploys entirely within your AWS account as a serverless CDK stack, ensuring full data sovereignty while supporting commercial AWS, AWS GovCloud (US), and AWS European Sovereign Cloud regions.
 
-VAMS can store, manage, and version **any file type**. Out of the box, it includes built-in viewer and pipeline support for 3D meshes (glTF, OBJ, STL, FBX), CAD models (STEP, BREP), point clouds (E57, LAS, LAZ), USD scenes, gaussian splats, IFC/BIM models, georeferenced TIFFs (GeoTIFF, COG), robotics logs (MCAP, ROS bags, PX4 ULog), documents, images, video, and audio. Because the platform is extensible through custom viewer plugins and processing pipelines, this represents the current set of native integrations — not a limitation. Associated data such as textures, bills of materials, quality analysis data, and temporal (4D) change tracking can be managed as files or captured through the metadata system.
+VAMS can store, manage, and version **any file type**. It includes built-in viewer and pipeline support for 3D meshes (glTF, OBJ, STL, FBX), CAD models (STEP, BREP), point clouds (E57, LAS, LAZ), USD scenes, gaussian splats, IFC/BIM models, georeferenced TIFFs (GeoTIFF, COG), robotics logs (MCAP, ROS bags, PX4 ULog), documents, images, video, and audio, some of them behind a configuration option. Because the platform is extensible through custom viewer plugins and processing pipelines, this represents the current set of native integrations — not a limitation. Associated data such as textures, bills of materials, quality analysis data, and temporal (4D) change tracking can be managed as files or captured through the metadata system.
 
 As an **open-source project**, VAMS is designed for extensibility. Organizations can integrate new viewer plugins, upstream data sources, downstream consumers, and custom workflow pipelines — adapting the platform to their specific requirements without vendor lock-in. Several ISVs have built commercial products on top of VAMS, and enterprise customers across defense, energy, manufacturing, and construction have adopted and contributed to the solution.
 
@@ -43,30 +43,30 @@ _Use cases include:_
 ### Key capabilities
 
 -   **Centralized storage** — Manage 3D models, point clouds, CAD files, and media in Amazon S3 with versioning and access control
--   **Interactive visualization** — View assets in the browser with 26 built-in viewer plugins (Three.js, Potree, Cesium, USD, Gaussian Splat, and more), and compare files and versions side by side
+-   **Interactive visualization** — View assets in the browser with 26 built-in viewer plugins (Three.js, Potree, Cesium, USD, Gaussian Splat, and more), and compare text files and versions side by side
 -   **Automated processing** — Transform assets using configurable pipelines backed by AWS Lambda, Amazon SQS, Amazon EventBridge, or AWS Deadline Cloud, including preview thumbnails for 3D files, images, TGA/TIFF and video
--   **AI-generated metadata** — A system pipeline analyzes each uploaded file with Amazon Bedrock and writes its technical attributes, a description and keywords, and a map location from GPS or geo data
+-   **AI-generated metadata** — A system pipeline records each uploaded file's technical attributes and its map location from GPS or geo data, and writes a description and keywords with Amazon Bedrock
 -   **Intelligent search** — Full-text and metadata search powered by Amazon OpenSearch, natural-language search powered by Amazon Bedrock embeddings, and map-based geographic views
 -   **Fine-grained permissions** — Attribute-based and role-based access control (ABAC/RBAC) at both API and data entity levels
 -   **Compliance and audit** — Check assets against versioned compliance rules, quarantine assets that fail, and search the audit log
--   **Bulk download** — Download selected files, folders or whole assets as one zip or tar archive
--   **AI agent access** — An MCP server gives AI agents VAMS tools, run locally or hosted for remote clients, where each user signs in with OAuth
+-   **Bulk download** (optional) — Download selected files, folders or whole assets as one zip or tar archive
+-   **AI agent access** — An MCP server, run locally or self-hosted for remote clients with per-user OAuth sign-in, gives AI agents VAMS tools
 -   **Optional add-ons** — Synchronize data to Garnet Framework or Physna, launch Amazon DCV desktops such as NVIDIA Isaac Sim through EDH Workstations, or stream USD files with Miris Spatial Streaming
--   **Multi-region deployment** — Deploy to AWS commercial regions, AWS GovCloud (US), or the AWS European Sovereign Cloud
+-   **Multi-region deployment** — Deploy to AWS commercial regions, AWS GovCloud (US), or the AWS European Sovereign Cloud; available features differ by partition (see the [Configuration Reference](https://awslabs.github.io/visual-asset-management-system/deployment/configuration-reference))
 
 ## Screenshots
 
-|                                                Asset Search                                                 |                                            Asset Detail                                            |                                              Asset Versioning                                               |
-| :---------------------------------------------------------------------------------------------------------: | :------------------------------------------------------------------------------------------------: | :---------------------------------------------------------------------------------------------------------: |
-| ![Asset search table view](./documentation/docusaurus-site/static/img/asset_search_table_20261110_v2.7.png) | ![Asset detail page](./documentation/docusaurus-site/static/img/view_asset_page_20261109_v2.7.png) | ![Asset versions tab](./documentation/docusaurus-site/static/img/view_asset_versions_tab_20261207_v2.7.png) |
+|                                                Asset Search                                                 |                                                                         Asset Detail                                                                          |                                              Asset Versioning                                               |
+| :---------------------------------------------------------------------------------------------------------: | :-----------------------------------------------------------------------------------------------------------------------------------------------------------: | :---------------------------------------------------------------------------------------------------------: |
+| ![Asset search table view](./documentation/docusaurus-site/static/img/asset_search_table_20261110_v2.7.png) | ![Asset detail page with the file manager and its file operations menu](./documentation/docusaurus-site/static/img/file_manager_operations_20261207_v2.7.png) | ![Asset versions tab](./documentation/docusaurus-site/static/img/view_asset_versions_tab_20261207_v2.7.png) |
 
-|                                              File Viewer                                              |                                            Workflow Executions                                            |                                                     Map View                                                      |
-| :---------------------------------------------------------------------------------------------------: | :-------------------------------------------------------------------------------------------------------: | :---------------------------------------------------------------------------------------------------------------: |
-| ![File viewer page](./documentation/docusaurus-site/static/img/view_file_page_usdz_20261109_v2.7.png) | ![Workflow executions page](./documentation/docusaurus-site/static/img/executions_page_20261109_v2.7.png) | ![Asset search map view](./documentation/docusaurus-site/static/img/asset_search_mapView__dark_20261110_v2.7.png) |
+|                                              File Viewer                                              |                                                     Map View                                                      |                                             Natural-Language Search                                              |
+| :---------------------------------------------------------------------------------------------------: | :---------------------------------------------------------------------------------------------------------------: | :--------------------------------------------------------------------------------------------------------------: |
+| ![File viewer page](./documentation/docusaurus-site/static/img/view_file_page_usdz_20261109_v2.7.png) | ![Asset search map view](./documentation/docusaurus-site/static/img/asset_search_mapView__dark_20261110_v2.7.png) | ![Natural-language search results](./documentation/docusaurus-site/static/img/search_nlp_mode_20261110_v2.7.png) |
 
-|                                             Natural-Language Search                                              |                                                                         Isaac Sim Workstation                                                                         |                                               Audit Log Search                                                |
-| :--------------------------------------------------------------------------------------------------------------: | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------: | :-----------------------------------------------------------------------------------------------------------: |
-| ![Natural-language search results](./documentation/docusaurus-site/static/img/search_nlp_mode_20261110_v2.7.png) | ![A simulation playing in Isaac Sim on an EDH workstation desktop](./documentation/docusaurus-site/static/img/edh_workstation_isaacsim_simulation_20261112_v2.7.webp) | ![Audit log search results](./documentation/docusaurus-site/static/img/audit_log_search_results_20261117.png) |
+|                                                                         Isaac Sim Workstation                                                                         |                                               Audit Log Search                                                |
+| :-------------------------------------------------------------------------------------------------------------------------------------------------------------------: | :-----------------------------------------------------------------------------------------------------------: |
+| ![A simulation playing in Isaac Sim on an EDH workstation desktop](./documentation/docusaurus-site/static/img/edh_workstation_isaacsim_simulation_20261112_v2.7.webp) | ![Audit log search results](./documentation/docusaurus-site/static/img/audit_log_search_results_20261117.png) |
 
 ## Architecture
 
@@ -155,7 +155,7 @@ Then open `http://localhost:3000/visual-asset-management-system/` in your browse
 
 ## Partner integrations
 
-**Open source:** Online 3D Viewer, CesiumJS, Potree, BabylonJS, PlayCanvas, Needle Engine, Three.js, Trimesh, CadQuery, Strands Agents, Blender, 3D Reconstruction Toolkit, Garnet Framework, NVIDIA Isaac Sim (VAMS connector) / Isaac Lab / Cosmos / Gr00t, EDH (GPU DCV workstations)
+**Open source:** Online 3D Viewer, CesiumJS, Potree, BabylonJS, PlayCanvas, Needle Engine, Three.js, Trimesh, CadQuery, Strands Agents, Blender, 3D Reconstruction Toolkit, Garnet Framework, NVIDIA Isaac Lab / Cosmos / Gr00t, VAMS Isaac Sim connector, EDH (GPU DCV workstations)
 
 **Licensed:** [RapidPipeline](https://rapidpipeline.com/), [VNTANA](https://www.vntana.com/), [Veerum](https://veerum.com/), [Physna](https://physna.com/), [Miris](https://miris.com/)
 

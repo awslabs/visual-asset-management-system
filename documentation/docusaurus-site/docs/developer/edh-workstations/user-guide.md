@@ -224,7 +224,7 @@ A workstation that has run can also show `The workstation's remote display is no
 
 Choosing **Connect** opens a new browser tab at once, requests the connection address, and loads the Amazon DCV desktop in that tab. The address is requested only when you choose **Connect** and is never kept in the page. If the browser blocks the new tab, a **Connect failed** notification asks you to allow pop-ups for the site and try again.
 
-![The desktop of an Isaac Sim workstation in its Amazon DCV browser tab: Isaac Sim with a warehouse scene opened from VAMS, and the VAMS Connector window listing the asset's files with the Open Stage, Add USD Reference and Download Only actions](/img/edh_workstation_isaacsim_desktop_20261112_v2.7.webp)
+![The desktop of an Isaac Sim workstation: Isaac Sim with a warehouse scene opened from VAMS, and the VAMS Connector window listing the asset's files with the Open Stage, Add USD Reference and Download Only actions](/img/edh_workstation_isaacsim_desktop_20261112_v2.7.webp)
 
 The address is the Amazon DCV connection URL that EDH returns for the desktop. It points at the EDH cluster's DCV entry point, which passes the session on to the desktop instance: in EDH's default high-scale layout, a Network Load Balancer in front of the Amazon DCV Connection Gateway, which relays the session, or, in its standard layout, the EDH Application Load Balancer. VAMS never proxies, frames or stores the desktop traffic. Your browser therefore needs a network path to that entry point: where the cluster's load balancer is internal, connect from the corporate network or over a VPN. Where it is internet-facing, the cluster admits only the address ranges an administrator has put on its client list, so a network that is not on the list cannot open the desktop. See [Architecture](overview.md#architecture).
 
@@ -251,7 +251,7 @@ From the command line, `vamscli edh workstation connect SESSION_ID --show-sign-i
 
 ### Running Isaac Sim scripts
 
-![Isaac Sim on a workstation playing a simulation: the Nova Carter robot drives between pallets in a warehouse, with the scene's props and navigation goals listed in the Stage panel](/img/edh_workstation_isaacsim_simulation_20261112_v2.7.webp)
+![Isaac Sim's Script Editor on an Isaac Sim workstation after a Python script ran: the output lines report a scene manifest written, then uploaded with a map to a VAMS asset](/img/edh_workstation_isaacsim_script_editor_20261113_v2.7.webp)
 
 On an Isaac Sim workstation, run Isaac Sim's standalone Python scripts in a terminal with `vams-isaacsim-python` in place of NVIDIA's `./python.sh` or `/opt/isaacsim/python.sh`, for example `vams-isaacsim-python my_script.py --episodes 3`. It runs Isaac Sim's own Python with the script's arguments and keeps the files Isaac Sim writes while it runs (its data, cache and logs) in a folder of yours, `~/.local/share/ov/isaacsim-portable`. A script started with `python.sh` alone tries to write them inside the Isaac Sim install, which you cannot write to, and logs `Permission denied` for `.../kit/cache`; its shader database and Isaac Sim's graph nodes then fail to load, so scripts that render or use graph nodes can fail. A script that rejects arguments it does not know stops with `unrecognized arguments: --portable-root …`; see [Headless scripts](overview.md#headless-scripts) for the one-line change it needs and for the other details. The Isaac Sim window the desktop opens at sign-in is not affected.
 
