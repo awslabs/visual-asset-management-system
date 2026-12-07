@@ -33,6 +33,15 @@ import {
 
 const BACKEND_CODE_PATH = path.join(__dirname, "../../../../../../backend/backend");
 
+/**
+ * IAM5 `appliesTo` pattern for the viewer key function's object read on an imported external asset
+ * bucket registered under a base prefix: the literal bucket ARN, one or more prefix segments, then the
+ * key wildcard. A bucket this deployment creates, and an external bucket at the root prefix, render as
+ * `<bucket>/*`, which the core object-ARN entry covers.
+ */
+export const MIRIS_VIEWER_KEY_PREFIX_OBJECT_REGEX =
+    "/^Resource::arn:(<AWS::Partition>|aws[a-z-]*):s3:::[a-z0-9][a-z0-9.-]*/([^*?/]+/)+\\*$/g";
+
 /** Read access to exactly the configured Miris Integration Key secret. */
 function mirisIntegrationKeyReadStatement(config: Config.Config): iam.PolicyStatement {
     return new iam.PolicyStatement({
@@ -225,6 +234,20 @@ export function buildMintMirisViewerKeyFunction(
                     return `${record.bucket.bucketArn}/${objectPrefix}*`;
                 }),
             })
+        );
+        NagSuppressions.addResourceSuppressions(
+            fun,
+            [
+                {
+                    id: "AwsSolutions-IAM5",
+                    reason:
+                        "One HeadObject of the viewed file, whose key is known only at run time, under the " +
+                        "base prefix an external asset bucket is registered with; narrower than the core " +
+                        "functions' read of the whole bucket.",
+                    appliesTo: [{ regex: MIRIS_VIEWER_KEY_PREFIX_OBJECT_REGEX }],
+                },
+            ],
+            true
         );
     }
 

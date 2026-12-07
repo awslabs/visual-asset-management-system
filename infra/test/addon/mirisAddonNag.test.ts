@@ -18,6 +18,7 @@ import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as logs from "aws-cdk-lib/aws-logs";
 import * as s3 from "aws-cdk-lib/aws-s3";
 import { AwsSolutionsChecks } from "cdk-nag";
+import * as s3AssetBuckets from "../../lib/helper/s3AssetBuckets";
 import * as Service from "../../lib/helper/service-helper";
 import { suppressCdkNagLambdaFrameworkResources } from "../../lib/helper/security";
 import { RouteRegistry } from "../../lib/nestedStacks/apiLambda/apiRouteRegistry";
@@ -31,8 +32,15 @@ const AUDIT_LOG_GROUPS = (
     "authOther authChanges actions errors"
 ).split(" ");
 
-/** Builds the add-on stack under the Nag pack; returns what the checks need. */
-function synthesizeUnderNag() {
+/** An imported external asset bucket; its ARN is the configured literal, as in a deployment. */
+const EXTERNAL_BUCKET_ARN = "arn:aws:s3:::nag-external-assets";
+
+/**
+ * Builds the add-on stack under the Nag pack; returns what the checks need. With `externalBucketPrefix`,
+ * an imported external asset bucket is registered under that `baseAssetsPrefix`, as the storage stack
+ * registers one from `externalAssetBuckets`.
+ */
+function synthesizeUnderNag(options: { externalBucketPrefix?: string } = {}) {
     const config = createMockConfig();
     config.app.useKmsCmkEncryption.enabled = true;
     config.app.webUi.allowUnsafeEvalFeatures = true;
@@ -76,6 +84,18 @@ function synthesizeUnderNag() {
             ])
         ),
     } as unknown as storageResources;
+
+    // The registry is module state the functions read while they are built.
+    s3AssetBuckets.getS3AssetBucketRecords().length = 0;
+    if (options.externalBucketPrefix !== undefined) {
+        s3AssetBuckets.addS3AssetBucket(
+            s3.Bucket.fromBucketAttributes(parent, "ExternalAssetBucket", {
+                bucketArn: EXTERNAL_BUCKET_ARN,
+            }),
+            options.externalBucketPrefix,
+            "ext-db"
+        );
+    }
 
     const nested = new MirisBuilderNestedStack(parent, "MirisBuilderNestedStack", {
         config,
@@ -139,4 +159,17 @@ test("the add-on stack has no unsuppressed AwsSolutions error", () => {
     expect(applied.some((info) => info.includes("AwsSolutions-IAM4"))).toBe(true);
     expect(applied.some((info) => info.includes("/pipelines/miris-upload/manifests/*"))).toBe(true);
     expect(errors).toEqual([]);
+});
+
+test("with an external asset bucket under a base prefix, the add-on stack has no unsuppressed AwsSolutions error", () => {
+    const { paths, root, applied, errors } = synthesizeUnderNag({
+        externalBucketPrefix: "vams-root/",
+    });
+
+    expect(paths).toContain(`${root}/MirisMintViewerKeyFunction`);
+    expect(errors).toEqual([]);
+    // Control: the viewer key function's object read was built per base prefix and its finding
+    // was suppressed as that exact resource, or "no errors" says nothing about the grant.
+    expect(applied.some((info) => info.includes(`${EXTERNAL_BUCKET_ARN}/vams-root/*`))).toBe(true);
+    expect(applied.some((info) => info.includes(`${EXTERNAL_BUCKET_ARN}/*`))).toBe(false);
 });
