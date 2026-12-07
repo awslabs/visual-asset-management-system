@@ -86,6 +86,7 @@ tools/VamsCLI/
       decorators.py          # @requires_setup_and_auth, @requires_feature
       json_output.py         # output_result(), output_error(), output_status()
       system_records.py      # is_system_record_refusal(): exact match of the API's system-record 400s
+      asset_paths.py         # stored_key_path_in_asset(): a full bucket key's path in its asset (web storedKeyPathInAsset; the Isaac Sim connector keeps a copy)
       confirmation.py        # confirm_destructive_action(): extra prompt only on an interactive terminal
       zip_downloads.py       # zip-download helpers: PATH@VERSIONID parsing, request body, --wait polling, local path, text output
       audit_search.py        # audit helpers: filter body, time parsing, long-poll loop, paging, export chunks, text output

@@ -323,6 +323,11 @@ vamscli workflow list-executions -d my-db -a my-asset -w my-workflow --auto-pagi
 The listing covers executions in both directions: those that read the asset as an input **and** those
 that wrote to it as their output target, merged newest-first.
 
+Each execution's `Input File` is the file's full key in the asset bucket (`inputAssetFileKey`). The text
+output adds a `Path in Asset` line, the path that key has in the asset, read against the asset's stored
+location; a run that wrote to the asset from another asset's file shows the key alone. `--json-output`
+returns the items as the API sent them.
+
 Each item carries `outputTypes` under `--json-output`, the kinds of output the run produced (`File`,
 `Metadata`, `Result`); it is `[]` for a run that produced none or was recorded before the field
 existed.

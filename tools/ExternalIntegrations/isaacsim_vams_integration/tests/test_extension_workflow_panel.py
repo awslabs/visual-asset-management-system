@@ -647,6 +647,27 @@ class TestExecutionHistoryRows:
     def test_a_whole_asset_execution_shows_a_dash(self, panel, key):
         assert "-" in self._row(panel, key)
 
+    @pytest.mark.parametrize("location, key", [
+        ("team1/a1/", "/team1/a1/models/robot.stl"),
+        ("db/a1/", "/db/a1/models/robot.stl"),
+        ("projects/site/", "/projects/site/models/robot.stl"),
+    ])
+    def test_the_file_is_read_against_the_assets_location(self, panel, location, key):
+        # #2353: under a base prefix, the database layout or an existing folder, the full key does not
+        # start with /<assetId>; the asset's stored location gives its path in the asset.
+        panel._selected_asset.asset_location_key = location
+        labels = self._row(panel, key)
+        shown = labels["/models/robot.stl"]
+        assert (shown.get("elided_text"), shown.get("tooltip")) == (True, key)
+
+    def test_another_assets_file_is_shown_as_it_is_against_a_location(self, panel):
+        panel._selected_asset.asset_location_key = "db/a1/"
+        assert self._row(panel, "/db/a2/x.stl")["/db/a2/x.stl"].get("elided_text") is True
+
+    def test_the_assets_folder_against_a_location_shows_a_dash(self, panel):
+        panel._selected_asset.asset_location_key = "db/a1/"
+        assert "-" in self._row(panel, "/db/a1/")
+
     def test_the_workflow_and_start_labels_are_bounded(self, panel):
         labels = self._row(panel, "/a1/models/robot.stl")
         workflow = labels["conversion-3d-basic"]

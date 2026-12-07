@@ -302,6 +302,13 @@ class TestListingArgumentsAndKeys:
         assert cli_service.commands == [[
             "assets", "list", "--database-id", "db", "--auto-paginate", "--json-output"]]
         assert (assets[0].asset_id, assets[0].asset_name) == ("a1", "Asset One")
+        assert assets[0].asset_location_key == ""
+
+    def test_asset_list_carries_the_assets_location(self, cli_service):
+        cli_service.responses = [json.dumps({"Items": [
+            {"assetId": "a1", "assetName": "Asset One", "databaseId": "db",
+             "assetLocation": {"Key": "team1/a1/"}}]})]
+        assert cli_service.list_assets("db")[0].asset_location_key == "team1/a1/"
 
     def test_file_list_uses_the_lowercase_items_key(self, cli_service):
         """The real `--basic` item shape. Basic mode skips the per-object head_object calls, so the

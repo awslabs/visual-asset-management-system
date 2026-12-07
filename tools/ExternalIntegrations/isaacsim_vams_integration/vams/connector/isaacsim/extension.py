@@ -17,6 +17,7 @@ import omni.ext
 import omni.kit.app
 import omni.ui as ui
 
+from .asset_paths import stored_key_path_in_asset
 from .connector import IsaacVAMSConnector, MalformedXmlError, _free_prim_path, _prim_name
 from .content_connection import (
     ContentConnectionError,
@@ -144,9 +145,13 @@ def _workflow_button(wf):
     return f"  {_bounded(text)}", tooltip
 
 
-def _asset_relative_key(file_key, asset_id):
-    """An execution's input file key as a path within its asset. The service records a file of the
-    asset as ``/<assetId>/<path>``; a key that does not start with the asset is returned as it is."""
+def _asset_relative_key(file_key, asset_id, location_key=""):
+    """An execution's input file key as a path within its asset. The service records the file's full
+    bucket key, read here against the asset's stored location (``assetLocation.Key``); a key the
+    location does not hold, such as another asset's file, is returned as it is. Without a location,
+    a key under ``/<assetId>/`` (the root of an ``{assetId}`` registration) is read as that path."""
+    if location_key:
+        return stored_key_path_in_asset(file_key, location_key) or file_key
     prefix = f"/{asset_id}"
     if asset_id and (file_key == prefix or file_key.startswith(f"{prefix}/")):
         return file_key[len(prefix):] or "/"
@@ -866,7 +871,8 @@ class VamsConnectorExtension(omni.ext.IExt):
                 for ex in self._workflow_executions:
                     s = ex.execution_status or "Unknown"
                     key = ex.input_file_key or ""
-                    shown = _asset_relative_key(key, asset_id)
+                    shown = _asset_relative_key(
+                        key, asset_id, self._selected_asset.asset_location_key)
                     fk = shown if shown and shown != "/" else "-"
                     # Elided, so a long workflow ID, key or date cannot widen the window.
                     with ui.HStack(height=18):

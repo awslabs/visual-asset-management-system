@@ -285,6 +285,8 @@ class Asset:
     status: str = ""
     tags: List[str] = field(default_factory=list)
     current_version: Optional[Dict[str, Any]] = None
+    # assetLocation.Key: where the asset's files sit in its bucket, for reading full bucket keys.
+    asset_location_key: str = ""
 
 
 @dataclass
@@ -907,6 +909,7 @@ class VamsCliService:
                 status=item.get("status", ""),
                 tags=item.get("tags", []),
                 current_version=item.get("currentVersion"),
+                asset_location_key=(item.get("assetLocation") or {}).get("Key", ""),
             )
             for item in items
         ]

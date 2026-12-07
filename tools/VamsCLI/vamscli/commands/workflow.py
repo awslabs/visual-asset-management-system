@@ -24,10 +24,11 @@ from ..utils.decorators import requires_setup_and_auth, get_profile_manager_from
 from ..utils.api_client import APIClient
 from ..utils.json_output import output_status, output_result, output_error, output_warning
 from ..utils.system_records import system_runs_hidden_hint
+from ..utils.asset_paths import stored_key_path_in_asset
 from ..utils.exceptions import (
     WorkflowNotFoundError, WorkflowExecutionError, WorkflowAlreadyRunningError,
     InvalidWorkflowDataError, WorkflowTriggerNotFoundError, InvalidWorkflowTriggerDataError,
-    AssetNotFoundError, DatabaseNotFoundError,
+    AssetNotFoundError, DatabaseNotFoundError, BusinessLogicError,
 )
 
 # The API's 400 for a trigger type it does not support (backend workflowTriggerService.py) starts with
@@ -1017,6 +1018,21 @@ def list_executions(ctx: click.Context, database_id: str, asset_id: str, workflo
             window += "\n" + system_runs_hidden_hint(workflow_id, workflow_database_id)
         return window
 
+    location_cache: Dict[str, Optional[str]] = {}
+
+    def _asset_location_key() -> Optional[str]:
+        """The asset's stored location key, read once, for the input files' paths in the asset. A
+        failed read leaves the keys shown as stored."""
+        if 'key' not in location_cache:
+            try:
+                asset = _message(api_client.get_asset(database_id, asset_id))
+                location = asset.get('assetLocation') if isinstance(asset, dict) else None
+                key = location.get('Key') if isinstance(location, dict) else None
+                location_cache['key'] = key if isinstance(key, str) else None
+            except BusinessLogicError:
+                location_cache['key'] = None
+        return location_cache['key']
+
     def _fmt(data: Dict[str, Any]) -> str:
         def _rendered(lines) -> str:
             # The cap on distinct assets the page resolves for permission checks. Rendered on the
@@ -1062,6 +1078,11 @@ def list_executions(ctx: click.Context, database_id: str, asset_id: str, workflo
                     out.append(f"  Skip reason: {ex['skipReason']}")
             if ex.get('inputAssetFileKey'):
                 out.append(f"  Input File: {ex['inputAssetFileKey']}")
+                # The key is the file's full bucket key; a run that wrote to this asset may have read
+                # another asset's file, which this asset's location does not hold.
+                path = stored_key_path_in_asset(ex['inputAssetFileKey'], _asset_location_key())
+                if path:
+                    out.append(f"  Path in Asset: {path}")
             out.append("-" * 80)
         if not data.get('autoPaginated') and data.get('NextToken'):
             out.append(f"\nNext token: {data['NextToken']}")
