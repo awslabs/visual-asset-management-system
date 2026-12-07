@@ -30,7 +30,7 @@ This document provides comprehensive guidelines for creating, updating, and main
 documentation/
 ├── CLAUDE.md                        # Documentation steering document
 ├── VAMS_API.yaml                    # OpenAPI specification for all endpoints
-├── diagrams/                        # Architecture diagrams (exported PNGs and JPEGs; draw.io sources in source/drawio/, see Rule 10; main architecture diagram source in source/designinspector/; JPEG diagrams' PowerPoint deck in source/powerpoint/)
+├── diagrams/                        # Architecture diagrams (exported PNGs and JPEGs; draw.io sources in source/drawio/, see Rule 10; JPEG diagrams' PowerPoint deck in source/powerpoint/)
 ├── permissionsTemplates/            # Permission constraint JSON templates
 ├── complianceSchemaTemplates/       # Sample vams-rules-v1 compliance schemas
 └── docusaurus-site/

@@ -22,7 +22,7 @@ VAMS frontend is a **React 18.3 + TypeScript ^5.0.0** single-page application bu
 -   `lazyWithRetry` (React.lazy plus chunk-download retry) + Suspense for route-level code splitting
 -   Every `React.lazy` uses `lazyWithRetry` and an inline error boundary with a retry, so a failed chunk or editor download does not replace the page (#1115)
 -   `layout/HashLocationSync.tsx` (inside the `HashRouter`) re-reads the address bar hash after mount, so a route set during start-up renders (#1640)
--   A control gated on the API's route decision names the route it reads (`useAllowedRoutes` + `routeDisabledReason`): asset Edit, file metadata, file version Revert To and Download, Execute Workflow, workflow edit
+-   A control gated on the API's route decision names the route it reads (`useAllowedRoutes` + `routeDisabledReason`): file metadata, file version Revert To and Download, Execute Workflow, workflow edit. Asset Edit is offered to every role and the API decides the save, because the listing cannot report a `PUT` granted for one database (#2451)
 
 ---
 
@@ -1433,6 +1433,8 @@ Core specs (tracked) must pass against **any** sandbox — empty, freshly seeded
 they derive their subject from whatever exists and skip when a precondition is absent. Per-change
 specs stay untracked. Shared selector knowledge lives in `e2e/support/fixtures.ts`; `e2e/auth.setup.ts`
 performs the one-time Cognito login and saves `storageState` for the rest of the suite.
+
+The Admin - Auth pages (API keys, roles, access control constraints, Cognito users) have core specs `e2e/auth.apikeys.spec.ts`, `auth.roles.spec.ts`, `auth.constraints.spec.ts` and `auth.cognitousers.spec.ts`; their limited-role cases need `E2E_READONLY_USERNAME` / `E2E_READONLY_PASSWORD`.
 
 A tracked spec may also create its own data when it asks for the `scratch` fixture (`e2e/support/scratchData.ts`): a uniquely named database that holds the spec's assets, files, schemas and workflows and is removed after the test (metadata schemas, asset comments, subscription toggle, create and upload, file manager actions, workflow triggers, disconnected-bucket states). The data is created as the admin; role-gating cases sign in a second user from `E2E_READONLY_USERNAME` / `E2E_READONLY_PASSWORD`, and a leftover fails the test.
 
