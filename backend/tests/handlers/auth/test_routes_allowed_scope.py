@@ -27,6 +27,7 @@ from backend.backend.handlers.auth import authConstraintsTemplateService as svc 
 from backend.backend.handlers.auth import routes as routes_module  # noqa: E402
 from common.auth import scopedListingChecks as sc  # noqa: E402
 from common.apiRoutes import get_public_api_routes  # noqa: E402
+from tests.handlers.auth.scopedChecksHarness import CASES as HANDLER_CASES  # noqa: E402
 from tests.handlers.auth.test_permission_templates_web_action_routes import (  # noqa: E402
     DATABASE_ID,
     ROLE_NAME,
@@ -196,11 +197,14 @@ class TestScopedListingReadsNoRecord:
     def test_no_aws_client_is_created_or_called(self, listing):
         constraints = _stored_constraints("database-user.json")
         run = listing(constraints)
+        table_client = MagicMock(side_effect=AssertionError("authz DynamoDB client called"))
         with patch("boto3.client", side_effect=AssertionError("boto3.client called")), \
-                patch("boto3.resource", side_effect=AssertionError("boto3.resource called")):
+                patch("boto3.resource", side_effect=AssertionError("boto3.resource called")), \
+                patch.object(authz_module, "_dynamodb_client", table_client):
             responses = [run({"databaseId": DATABASE_ID, "assetId": "asset1"}),
                          run({"databaseId": "db-that-does-not-exist", "assetId": "asset1"})]
         assert [response["statusCode"] for response in responses] == [200, 200]
+        assert table_client.mock_calls == []
 
     def test_an_unknown_database_answers_like_any_other_the_policy_does_not_name(self, listing):
         run = listing(_stored_constraints("global-readonly.json"))
@@ -477,6 +481,62 @@ class TestScopedListingExamples:
         move = ("/database/{databaseId}/assets/{assetId}/moveFile", "POST")
         assert move in _listed(listing(role)({"databaseId": OWN, "assetId": asset_id}))
 
+    # An existing asset id may end in one of these (ASSET_ID's last-character rule); the web sends it
+    # raw on the asset routes, as a browser leaves it raw in a URL path (measured in Chromium).
+    @pytest.mark.parametrize("last", list("!$&()+;=@[]"))
+    def test_a_trailing_character_the_browser_leaves_raw_reaches_tier_one_raw(self, listing, last):
+        asset_id = "x" + last
+        # A criterion value is a regular expression, so the id is escaped as a role author writes it.
+        role = _custom_role("raw-tail", [f"/database/{OWN}/assets/{re.escape(asset_id)}/"], _OWN_DATABASE)
+        move = ("/database/{databaseId}/assets/{assetId}/moveFile", "POST")
+        assert move in _listed(listing(role)({"databaseId": OWN, "assetId": asset_id}))
+
+    @pytest.mark.parametrize("asset_id, segment", [("x^", "x%5E"), ("x#", "x%23"), ("x%", "x%25"),
+                                                   ("x{", "x%7B")])
+    def test_a_trailing_character_the_browser_encodes_reaches_tier_one_encoded(
+            self, listing, asset_id, segment):
+        role = _custom_role("enc-tail", [f"/database/{OWN}/assets/{re.escape(segment)}/"], _OWN_DATABASE)
+        move = ("/database/{databaseId}/assets/{assetId}/moveFile", "POST")
+        assert move in _listed(listing(role)({"databaseId": OWN, "assetId": asset_id}))
+
+    def test_a_path_deny_on_the_raw_id_withdraws_the_route(self, listing):
+        """The deny a path constraint writes on the id as the web sends it also holds for the listing."""
+        role = _custom_role("deny-raw", [f"/database/{OWN}/"], _OWN_DATABASE)
+        role += [svc.build_constraint_data({
+            "name": "deny-raw-path", "description": "scoped", "objectType": "api", "criteriaAnd": [],
+            "criteriaOr": [{"field": "route__path", "operator": "starts_with",
+                            "value": f"/database/{OWN}/assets/{re.escape('x!')}"}],
+            "groupPermissions": [{"action": action, "type": "deny"} for action in ALL_ACTIONS],
+        }, ROLE_NAME, {"tokens": [USER_ID]})]
+        move = ("/database/{databaseId}/assets/{assetId}/moveFile", "POST")
+        run = listing(role)
+        assert move not in _listed(run({"databaseId": OWN, "assetId": "x!"}))
+        # The control: another asset of the database keeps the route.
+        assert move in _listed(run({"databaseId": OWN, "assetId": "y1"}))
+
+    @pytest.mark.parametrize("route, prefix", [
+        (("/comments/database/{databaseId}/assets/{assetId}", "POST"), "/comments/database/{db}/assets/{seg}"),
+        (("/comments/database/{databaseId}/assets/{assetId}/{commentId}", "DELETE"),
+         "/comments/database/{db}/assets/{seg}"),
+        (("/database/{databaseId}/assets/{assetId}/download/zip", "POST"), "/database/{db}/assets/{seg}/download"),
+        (("/database/{databaseId}/assets/{assetId}/download/zip-all-users", "GET"),
+         "/database/{db}/assets/{seg}/download"),
+        (("/database/{databaseId}/assets/{assetId}/download/stream/{proxy+}", "GET"),
+         "/database/{db}/assets/{seg}/download"),
+        (("/database/{databaseId}/assets/{assetId}/auxiliaryPreviewAssets/stream/{proxy+}", "GET"),
+         "/database/{db}/assets/{seg}/auxiliaryPreviewAssets"),
+    ])
+    def test_the_routes_the_web_encodes_with_encode_uri_component_carry_that_form(
+            self, listing, route, prefix):
+        """The web builds these paths with encodeURIComponent: a comma reaches the API as %2C."""
+        asset_id = "v2,c"
+        grant = prefix.format(db=OWN, seg="v2%2Cc")
+        role = _custom_role("component", [grant], _OWN_DATABASE)
+        listed = _listed(listing(role)({"databaseId": OWN, "assetId": asset_id}))
+        assert route in listed
+        # The control: on the asset's own routes the comma stays raw, so this grant does not reach them.
+        assert ("/database/{databaseId}/assets/{assetId}/moveFile", "POST") not in listed
+
     def test_scoped_denials_reach_the_listing_audit_batch(self, listing):
         """Tier 1 and Tier 2 denials of a scoped listing are kept for the batched probe audit."""
         run = listing(_stored_constraints("database-user.json"))
@@ -497,3 +557,21 @@ class TestScopedCheckTable:
 
     def test_the_archived_suffix_is_the_enforcers(self):
         assert sc.ARCHIVED_DATABASE_ID_SUFFIX == authz_module.ARCHIVED_DATABASE_ID_SUFFIX
+
+    def test_the_handler_cases_cover_every_object_type_and_action_the_table_decides(self):
+        """Each pair is driven through a handler by a test_scoped_listing_checks_*.py module."""
+        decided = {(check.object_type, check.action)
+                   for checks in sc.SCOPED_TIER_TWO_CHECKS.values() for check in checks
+                   if check.record != sc.RECORD_UNKNOWN}
+        covered = set()
+        for case in HANDLER_CASES:
+            first = sc.SCOPED_TIER_TWO_CHECKS[(case.template, case.method)][0]
+            covered.add((first.object_type, first.action))
+        assert decided - covered == set()
+
+    def test_the_handler_cases_cover_every_archived_form(self):
+        archived = {route for route, checks in sc.SCOPED_TIER_TWO_CHECKS.items()
+                    if any(check.record in (sc.RECORD_ARCHIVED, sc.RECORD_LIVE_AND_ARCHIVED)
+                           for check in checks)}
+        assert archived
+        assert archived <= {(case.template, case.method) for case in HANDLER_CASES}

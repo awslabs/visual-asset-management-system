@@ -145,16 +145,36 @@ def _listing_scope(event) -> Optional[ListingScope]:
     return ListingScope(database_id, asset_id)
 
 
-def _scope_path_segment(value: str) -> str:
+# The characters a browser leaves as they are in a URL path, besides letters, digits and "-._~"
+# (the WHATWG path percent-encode set as Chromium applies it). The web's apiClient sends an id this
+# way: it builds the path with the raw id and lets the URL parser encode it.
+_URL_PATH_SAFE = "!$&'()*+,:;=@[]"
+# The characters encodeURIComponent leaves as they are, besides letters, digits and "-._~".
+_URI_COMPONENT_SAFE = "!'()*"
+# The routes whose {assetId} segment the web encodes with encodeURIComponent: the comment and zip
+# download paths (APIService) and the viewers' stream URLs. Every other route carries the raw id.
+_URI_COMPONENT_ASSET_ROUTES = (
+    "/comments/database/{databaseId}/assets/{assetId}",
+    "/database/{databaseId}/assets/{assetId}/download/zip",
+    "/database/{databaseId}/assets/{assetId}/download/stream/",
+    "/database/{databaseId}/assets/{assetId}/auxiliaryPreviewAssets/stream/",
+)
+
+
+def _scope_path_segment(value: str, path_template: str) -> str:
     """A scope id as it appears in the request path the API authorization check reads.
 
     That path is not percent-decoded (``enforceAPI`` reads it as the gateway passed it), so an
-    id is written in the form a client sends it in: percent-encoded except for the characters
-    browsers and the CLI's HTTP client leave as they are in a path (letters, digits and
-    ``-._~,'``). A database id (``[-_a-zA-Z0-9]``) is unchanged; an asset id with a space or a
-    non-ASCII letter is encoded as it would be on the asset's own routes.
+    id is written in the form the web sends it in on that route: encoded with
+    ``encodeURIComponent`` on the routes in ``_URI_COMPONENT_ASSET_ROUTES``, and otherwise as a
+    browser encodes a raw id in a URL path. A database id (``[-_a-zA-Z0-9]``) is the same either
+    way. vamscli sends the id in the path form on every route, so on the comment, zip and stream
+    routes a character ``encodeURIComponent`` encodes (a comma, for example) reaches the API
+    differently from vamscli than from the web.
     """
-    return urllib.parse.quote(value, safe="-._~,'")
+    if path_template.startswith(_URI_COMPONENT_ASSET_ROUTES):
+        return urllib.parse.quote(value, safe=_URI_COMPONENT_SAFE)
+    return urllib.parse.quote(value, safe=_URL_PATH_SAFE)
 
 
 def _route_probe_path(path_template: str, scope: Optional[ListingScope] = None) -> str:
@@ -172,9 +192,9 @@ def _route_probe_path(path_template: str, scope: Optional[ListingScope] = None) 
         if not (segment.startswith("{") and segment.endswith("}")):
             segments.append(segment)
         elif scope is not None and segment == "{databaseId}":
-            segments.append(_scope_path_segment(scope.database_id))
+            segments.append(_scope_path_segment(scope.database_id, path_template))
         elif scope is not None and scope.asset_id is not None and segment == "{assetId}":
-            segments.append(_scope_path_segment(scope.asset_id))
+            segments.append(_scope_path_segment(scope.asset_id, path_template))
         else:
             segments.append(API_ROUTE_PROBE_SEGMENT)
     return "/".join(segments)
@@ -188,10 +208,10 @@ class _ScopedRouteDecider:
     an object built from the scope alone. No record is read, so a check is decided only when every
     policy line that can decide it reads no field but those the scope supplies (``databaseId``, and
     a field the handler fixes). When a check cannot be decided that way -- a rule on an asset's name,
-    type or tags, or a check on an object a stored record names -- the route keeps its unscoped
-    answer, so the scope never offers a method the unscoped listing withholds unless both tiers
-    allow it, and never withdraws one on a check it cannot decide. A check that is decided and
-    refused withdraws the method. Denials are recorded through the listing's batched probe audit.
+    type or tags, or a check on an object a stored record names -- the route is listed only when
+    both the scoped Tier 1 path check and the unscoped listing allow it: the scope never offers a
+    method the unscoped listing withholds, and withdraws one on a check it cannot decide only when
+    the scoped path check refuses it. A check that is decided and refused withdraws the method. Denials are recorded through the listing's batched probe audit.
     """
 
     def __init__(self, scope, casbin_enforcer, denial_audit):

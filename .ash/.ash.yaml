@@ -2254,20 +2254,20 @@ global_settings:
         # Documentation code samples (request and response examples).
         - rule_id: SECRET-SECRET-KEYWORD
           path: documentation/docusaurus-site/docs/api/auth.md
-          line_start: 905
-          line_end: 905
+          line_start: 906
+          line_end: 906
           value_sha1_prefix: "b8b773be"
           reason: apiKeyName field holding a display name in a request example, not a secret
         - rule_id: SECRET-SECRET-KEYWORD
           path: documentation/docusaurus-site/docs/api/auth.md
-          line_start: 985
-          line_end: 985
+          line_start: 986
+          line_end: 986
           value_sha1_prefix: "7f232284"
           reason: masked API key placeholder (vams_ followed by x characters) in a response example
         - rule_id: SECRET-SECRET-KEYWORD
           path: documentation/docusaurus-site/docs/api/auth.md
-          line_start: 1105
-          line_end: 1105
+          line_start: 1106
+          line_end: 1106
           value_sha1_prefix: "11200972"
           reason: apiKeyName field holding a display name in a request example, not a secret
         - rule_id: SECRET-HEX-HIGH-ENTROPY-STRING
