@@ -1345,6 +1345,15 @@ def get_or_create_fallback_database(bucket_id: str, bucket_name: str, prefix: st
     return _fallback_database(bucket_id, bucket_name, prefix, cache_key, matching_databases)
 
 
+def _database_assigned_to_registration(database: Optional[Dict], bucket_id: str) -> bool:
+    """Whether a database row is assigned to this registration (its `defaultBucketId` is the bucketId, or the
+    row of the registration this one duplicates). A database of another registration is not used."""
+    assigned_id = str((database or {}).get('defaultBucketId') or '')
+    if not assigned_id:
+        return False
+    return assigned_id == bucket_id or same_registration(registration_row(assigned_id), registration_row(bucket_id))
+
+
 def _fallback_database(bucket_id: str, bucket_name: str, prefix: str, cache_key: str,
                        matching_databases: List[Dict]) -> Optional[str]:
     """The registration's fallback database, given the databases assigned to it (`matching_databases`): the
@@ -1376,6 +1385,9 @@ def _fallback_database(bucket_id: str, bucket_name: str, prefix: str, cache_key:
     db_cache_key = f"database:{unique_db_id}"
     cached_db = database_cache.get(db_cache_key)
     if cached_db is not None:
+        if not _database_assigned_to_registration(cached_db, bucket_id):
+            logger.warning(f"Database {unique_db_id} is not assigned to bucket registration {bucket_id}; not used")
+            return None
         logger.info(f"Cache hit for database {unique_db_id}")
         # Cache the bucket/prefix mapping as well
         database_cache.set(cache_key, unique_db_id)
@@ -1395,6 +1407,9 @@ def _fallback_database(bucket_id: str, bucket_name: str, prefix: str, cache_key:
     
     # If database exists and is active, use it
     if existing_db:
+        if not _database_assigned_to_registration(existing_db, bucket_id):
+            logger.warning(f"Database {unique_db_id} is not assigned to bucket registration {bucket_id}; not used")
+            return None
         logger.info(f"Using existing database {unique_db_id} for bucket {bucket_name} prefix {prefix}")
         # Cache the bucket/prefix mapping
         database_cache.set(cache_key, unique_db_id)
@@ -1422,6 +1437,9 @@ def _fallback_database(bucket_id: str, bucket_name: str, prefix: str, cache_key:
     # dropped (#2211). A read that fails raises RecordRedrive (lookup_database_row).
     live_db, archived = lookup_database_row(unique_db_id)
     if live_db:
+        if not _database_assigned_to_registration(live_db, bucket_id):
+            logger.warning(f"Database {unique_db_id} is not assigned to bucket registration {bucket_id}; not used")
+            return None
         logger.info(f"Using database {unique_db_id}, created by a concurrent write, for bucket {bucket_name} "
                     f"prefix {prefix}")
         database_cache.set(db_cache_key, live_db)

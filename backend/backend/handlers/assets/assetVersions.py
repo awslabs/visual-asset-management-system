@@ -2001,6 +2001,12 @@ def revert_asset_version(databaseId: str, assetId: str, request_model: RevertAss
     """
     # Get asset and verify permissions
     asset = get_asset_with_permissions(databaseId, assetId, "POST", claims_and_roles)
+
+    # Removing metadata keys is what the metadata routes' DELETE does, so a revert that restores metadata
+    # also needs DELETE on the asset (checked before any write)
+    if request_model.revertMetadata and not CasbinEnforcer(claims_and_roles).enforce(
+            asset_authorization_object(asset, databaseId, assetId), "DELETE"):
+        raise VAMSAuthorizationDeniedResponse()
     
     # Get asset location
     bucket, prefix = get_asset_s3_location(asset)
@@ -2550,6 +2556,15 @@ def handle_revert_version(event, context) -> APIGatewayProxyResponseV2:
             comment=body.get('comment'),
             revertMetadata=body.get('revertMetadata', False)
         )
+
+        # A revert that restores metadata removes metadata keys: the metadata route's DELETE is needed too.
+        # The same route check decides it (and records the denial).
+        if request_model.revertMetadata:
+            metadata_event = {**event, 'requestContext': {**event['requestContext'], 'http': {
+                **event['requestContext']['http'],
+                'path': f"/database/{path_params['databaseId']}/assets/{path_params['assetId']}/metadata"}}}
+            if not CasbinEnforcer(claims_and_roles).enforceAPI(metadata_event, 'DELETE'):
+                return authorization_error(event=event)
         
         logger.info(f"Parsed request model - revertMetadata: {request_model.revertMetadata}, comment provided: {bool(request_model.comment)}")
         
