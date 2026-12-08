@@ -184,3 +184,78 @@ class TestKeySource:
         with bound_as():
             assert pagingToken.read_optional_token(None) is None
             assert pagingToken.read_optional_token("") is None
+
+
+SECRET_ARN = "arn:aws:secretsmanager:us-east-1:000000000000:secret:paging-test"  # placeholder, tests only
+
+
+def _secret_client(monkeypatch, side_effect=None):
+    """A Secrets Manager client stand-in installed for the process; the key is read from it on first use."""
+    pagingToken._state.update(key=None, aead=None, aead_key=None, client=None)
+    monkeypatch.setenv(pagingToken.SECRET_ARN_ENV, SECRET_ARN)
+    client = MagicMock()
+    if side_effect is not None:
+        client.get_secret_value.side_effect = side_effect
+    else:
+        client.get_secret_value.return_value = {"SecretString": "k" * 64}
+    return client
+
+
+class TestOneKeyReadPerProcess:
+    def test_many_tokens_issued_and_read_make_one_secret_read_and_one_cipher(self, monkeypatch):
+        client = _secret_client(monkeypatch)
+        from cryptography.hazmat.primitives.ciphers import aead as aead_module
+        real = aead_module.AESGCM
+        with patch("boto3.client", return_value=client) as make_client, \
+                patch.object(aead_module, "AESGCM", side_effect=real) as make_aead:
+            with bound_as():
+                tokens = [pagingToken.issue_token({"n": i}) for i in range(25)]
+                assert [pagingToken.read_token(t) for t in tokens] == [{"n": i} for i in range(25)]
+        assert client.get_secret_value.call_count == 1
+        assert make_client.call_count == 1
+        assert make_aead.call_count == 1
+
+    def test_nothing_is_read_until_a_token_is_issued_or_read(self, monkeypatch):
+        client = _secret_client(monkeypatch)
+        with patch("boto3.client", return_value=client):
+            pagingToken.bind_request(_event(), _claims())
+            assert pagingToken.read_optional_token(None) is None
+        assert client.get_secret_value.call_count == 0
+
+    def test_a_failed_read_is_not_cached_and_the_next_request_reads_again(self, monkeypatch):
+        client = _secret_client(monkeypatch, side_effect=[RuntimeError("AccessDeniedException: " + SECRET_ARN),
+                                                          {"SecretString": "k" * 64}])
+        with patch("boto3.client", return_value=client):
+            with pytest.raises(pagingToken.PagingTokenUnavailableError) as failed:
+                _issue()
+            assert pagingToken._state["key"] is None
+            assert SECRET_ARN not in str(failed.value) and "AccessDenied" not in str(failed.value)
+            assert _read(_issue()) == CURSOR
+        assert client.get_secret_value.call_count == 2
+
+    def test_the_client_uses_the_standard_retry_mode(self, monkeypatch):
+        client = _secret_client(monkeypatch)
+        with patch("boto3.client", return_value=client) as make_client:
+            _issue()
+        config = make_client.call_args.kwargs["config"]
+        assert config.retries["mode"] == "standard"
+
+
+def test_seal_and_open_time_per_token(capsys):
+    """Microbenchmark (printed): sealing and opening a DynamoDB-key cursor with the cached cipher."""
+    import time as _time
+    n = 2000
+    with bound_as():
+        pagingToken.issue_token(CURSOR)  # builds the cipher
+        start = _time.perf_counter()
+        tokens = [pagingToken.issue_token(CURSOR) for _ in range(n)]
+        sealed = _time.perf_counter()
+        for t in tokens:
+            pagingToken.read_token(t)
+        opened = _time.perf_counter()
+    seal_us = (sealed - start) / n * 1e6
+    open_us = (opened - sealed) / n * 1e6
+    with capsys.disabled():
+        print(f"\n[paging token timing] seal {seal_us:.1f} us/token, open {open_us:.1f} us/token, "
+              f"token length {len(tokens[0])} chars, n={n}")
+    assert seal_us < 2000 and open_us < 2000

@@ -883,11 +883,10 @@ def _paging_token_test_key_and_binding():
     default binding, so a test that calls a listing function directly can issue and read tokens; a
     test that calls lambda_handler gets the binding of its own event. Cleared after each test."""
     from common import pagingToken
-    pagingToken._state["key"] = b"\x07" * 32
-    pagingToken._state["binding"] = {"u": "test-user", "m": "GET", "p": "/test", "q": {}}
+    pagingToken._state.update(key=b"\x07" * 32, aead=None, aead_key=None, client=None,
+                              binding={"u": "test-user", "m": "GET", "p": "/test", "q": {}})
     yield
-    pagingToken._state["key"] = None
-    pagingToken._state["binding"] = None
+    pagingToken._state.update(key=None, aead=None, aead_key=None, client=None, binding=None)
 
 
 @pytest.fixture(scope="function")

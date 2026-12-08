@@ -61,7 +61,10 @@ _TAG_BYTES = 16
 # Tokens far larger than any cursor a listing issues are refused before any work is done.
 _MAX_TOKEN_CHARS = 64 * 1024
 
-_state: Dict[str, Any] = {"binding": None, "key": None}
+# Per-process state. "key" is the derived AES key and "aead" the AESGCM built from it, both made
+# once on the first token issued or read in the process; "client" is the Secrets Manager client.
+# Nothing is cached when the read fails, so the next request tries again.
+_state: Dict[str, Any] = {"binding": None, "key": None, "aead": None, "aead_key": None, "client": None}
 
 
 class InvalidPagingTokenError(VAMSGeneralErrorResponse):
@@ -119,23 +122,34 @@ def _aad(purpose: str) -> bytes:
     return _AAD_LABEL + _canonical({**binding, "k": purpose})
 
 
+def _secrets_client():
+    client = _state.get("client")
+    if client is None:
+        import boto3
+        from botocore.config import Config as BotoConfig
+
+        # botocore's standard retry mode (3 attempts with backoff). Short connect and read timeouts
+        # bound a read that cannot reach Secrets Manager (for example a VPC with no route to it) to
+        # seconds, well inside the Lambda timeout.
+        client = boto3.client(
+            "secretsmanager",
+            config=BotoConfig(connect_timeout=2, read_timeout=5, retries={"mode": "standard"}),
+        )
+        _state["client"] = client
+    return client
+
+
 def _read_secret() -> str:
     secret_arn = os.environ.get(SECRET_ARN_ENV, "")
     if not secret_arn:
         raise PagingTokenUnavailableError(f"{SECRET_ARN_ENV} is not set")
-    import boto3
-    from botocore.config import Config as BotoConfig
-
-    client = boto3.client(
-        "secretsmanager",
-        config=BotoConfig(connect_timeout=2, read_timeout=2, retries={"max_attempts": 2, "mode": "standard"}),
-    )
     try:
-        value = client.get_secret_value(SecretId=secret_arn).get("SecretString") or ""
+        value = _secrets_client().get_secret_value(SecretId=secret_arn).get("SecretString") or ""
     except Exception as e:
-        raise PagingTokenUnavailableError(f"could not read the paging token secret: {type(e).__name__}") from None
+        # The error class only: no secret ARN and no service error text reach a log or a caller.
+        raise PagingTokenUnavailableError(f"could not read the paging token key: {type(e).__name__}") from None
     if not value:
-        raise PagingTokenUnavailableError("the paging token secret is empty")
+        raise PagingTokenUnavailableError("the paging token key is empty")
     return value
 
 
@@ -155,9 +169,16 @@ def _key() -> bytes:
 
 
 def _aesgcm():
-    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    """The process's AESGCM, built once from the derived key (rebuilt only if the key changes)."""
+    key = _key()
+    aead = _state.get("aead")
+    if aead is None or _state.get("aead_key") is not key:
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-    return AESGCM(_key())
+        aead = AESGCM(key)
+        _state["aead"] = aead
+        _state["aead_key"] = key
+    return aead
 
 
 def issue_token(cursor: Any, purpose: str = "list") -> str:

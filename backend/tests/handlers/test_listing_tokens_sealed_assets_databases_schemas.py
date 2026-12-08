@@ -411,3 +411,51 @@ class TestListingTokens:
         assert status == 200, body
         assert [item[listing.item_id] for item in listing.items(body)] == listing.visible_ids()
         assert not body.get("NextToken")
+
+
+SECRET_ARN = "arn:aws:secretsmanager:us-east-1:000000000000:secret:paging-test"  # placeholder, tests only
+
+
+@pytest.fixture
+def secret_client(monkeypatch):
+    """The process reads its key from this Secrets Manager stand-in, as a cold Lambda would."""
+    pagingToken._state.update(key=None, aead=None, aead_key=None, client=None)
+    monkeypatch.setenv(pagingToken.SECRET_ARN_ENV, SECRET_ARN)
+    client = MagicMock()
+    client.get_secret_value.return_value = {"SecretString": "k" * 64}
+    with patch("boto3.client", return_value=client):
+        yield client
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("listing", LISTINGS, ids=lambda listing: listing.name.split()[0])
+class TestListingKeyReads:
+    def test_a_listing_on_one_page_reads_no_key(self, listing, secret_client):
+        status, body = listing.call("alice", page_size=100)
+        assert status == 200 and not body.get("NextToken"), body
+        assert secret_client.get_secret_value.call_count == 0
+
+    def test_walking_every_page_reads_the_key_once(self, listing, secret_client):
+        token, pages = None, 0
+        while True:
+            status, body = listing.call("alice", token=token)
+            assert status == 200, body
+            pages += 1
+            token = body.get("NextToken")
+            if not token:
+                break
+        assert pages > 2
+        assert secret_client.get_secret_value.call_count == 1
+
+    def test_an_unreadable_key_is_a_500_naming_nothing_and_the_next_request_tries_again(self, listing,
+                                                                                       secret_client):
+        secret_client.get_secret_value.side_effect = [RuntimeError(f"AccessDeniedException on {SECRET_ARN}"),
+                                                      {"SecretString": "k" * 64}]
+        status, body = listing.call("alice")
+        assert status == 500, body
+        text = json.dumps(body)
+        assert SECRET_ARN not in text and "AccessDenied" not in text and "secret" not in text.lower()
+        assert pagingToken._state["key"] is None
+        status, body = listing.call("alice")
+        assert status == 200 and body.get("NextToken"), body
+        assert secret_client.get_secret_value.call_count == 2
