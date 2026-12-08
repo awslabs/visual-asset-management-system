@@ -373,7 +373,6 @@ export default function CreateDatabase({
                             ...prevState,
                             defaultBucketId: bucket.bucketId,
                         }));
-                        console.log("Auto-selected the only available bucket:", bucket.bucketId);
                     }
                 } else {
                     console.error("Failed to fetch buckets or no buckets found:", bucketsData);

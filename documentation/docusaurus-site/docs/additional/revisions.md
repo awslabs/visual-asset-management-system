@@ -808,6 +808,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **SAM 3D run stats name the upstream commit** — An Image to 3D SAM 3D Objects run reads its upstream commit from the file the image build writes, so `upstreamCommit` in its run stats is the pinned commit instead of git's "dubious ownership" error. (issue #2420)
 -   **Web actions for roles scoped to one database or asset** — The asset page and its tabs, a database's assets list, the database compliance page, and the pipeline, template, workflow and trigger pages read the route listing for the database or asset they act on, and the Databases, Pipelines, Workflows and Quarantine lists one per row database (up to 25), so a role whose permissions name one database or asset is offered the actions the API allows there. A database-user role no longer sees Create Template, or Create Pipeline and Create Workflow on a list opened for one database, which the API refused. (issue #2454)
 -   **NVIDIA Cosmos jobs use their own GPUs** — Cosmos 3, Predict, Reason and Transfer jobs on a multi-GPU instance each use the GPUs Batch assigned, where concurrent jobs shared the same first cards of the instance. (issue #2196)
+-   **Bucket list kept out of the console** — The Create and Update Database form does not write the loaded asset bucket list, or the bucket it selects when only one is registered, to the browser console. (issue #2208)
 
 **Documentation:**
 
