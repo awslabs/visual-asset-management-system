@@ -32,7 +32,7 @@ infra/
 ├── common/
 │   ├── vamsAppFeatures.ts    # Feature switch constants and enums (core)
 │   ├── addonAppFeatures.ts   # Add-on feature switches (ADDON_APP_FEATURES)
-│   ├── addonResourceParamKeys.ts   # Add-on SSM resource-name keys (mirrored in backend/common/addonResourceNames.py)
+│   ├── addonResourceParamKeys.ts   # Add-on SSM resource-name keys (mirrored in backend/backend/common/addonResourceNames.py)
 │   ├── customAppFeatures.ts  # FORK EXTENSION POINT: custom feature switches (shipped empty)
 │   └── customResourceParamKeys.ts  # FORK EXTENSION POINT: custom SSM resource-name keys (shipped empty)
 ├── lib/

@@ -27,8 +27,8 @@ infra/
   common/
     vamsAppFeatures.ts          # VAMS_APP_FEATURES enum (core switches)
     addonAppFeatures.ts         # ADDON_APP_FEATURES enum (add-on switches), pushed by AddonBuilderNestedStack
-    resourceParamKeys.ts        # SSM key constants (mirrored in backend/common/resourceNames.py; openSearch/web/location in backend/common/deployTimeValues.py)
-    addonResourceParamKeys.ts   # Add-on SSM keys (mirrored in backend/common/addonResourceNames.py)
+    resourceParamKeys.ts        # SSM key constants (mirrored in backend/backend/common/resourceNames.py; openSearch/web/location in backend/backend/common/deployTimeValues.py)
+    addonResourceParamKeys.ts   # Add-on SSM keys (mirrored in backend/backend/common/addonResourceNames.py)
     customAppFeatures.ts        # FORK EXTENSION POINT: CUSTOM_APP_FEATURES enum (shipped empty)
     customResourceParamKeys.ts  # FORK EXTENSION POINT: custom SSM keys (mirrored in backend/custom/customResourceNames.py)
   config/
