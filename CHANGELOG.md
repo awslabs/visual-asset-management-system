@@ -395,6 +395,9 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
+-   **Backend** Bucket sync looks a record up again, instead of refusing it, when the asset of its own folder was created a moment earlier by another invocation. (#2486)
+-   **Backend** Bucket sync's fallback database lookup checks that the database is assigned to the bucket registration. (#2486)
+-   **Backend** A version revert that restores metadata requires the metadata delete permission. (#2486)
 -   **Web** On a narrow window, the 3D viewers' wide and fullscreen buttons no longer cover the scene panel's controls. ([#1163](https://github.com/awslabs/visual-asset-management-system/issues/1163))
 -   **Web** A workflow opened by a role that may not update it is shown read-only, and the templates of pipelines the role cannot read are not requested. ([#1176](https://github.com/awslabs/visual-asset-management-system/issues/1176))
 -   **Web** The execute dialog describes whole-asset and folder selections correctly and shows a loading state, with Retry on failure, for the workflow list. ([#1144](https://github.com/awslabs/visual-asset-management-system/issues/1144))
