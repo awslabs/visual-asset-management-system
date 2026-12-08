@@ -6,8 +6,7 @@ VAMS ships **26 built-in viewer plugins** across five categories: 14 in 3D, 4 in
 
 -   **Two licensed viewers** — VNTANA and VEERUM, both [add-ons](../developer/addons-overview.md) — ship disabled and require both a vendor license and enabling them in the viewer configuration.
 -   **Five viewers require `app.webUi.allowUnsafeEvalFeatures`** — Needle USD, the SuperSplat Editor, ThatOpen IFC BIM, the Robotics Data Viewer and the Online 3D Viewer for Rhinoceros 3D (`.3dm`). Their loaders use `eval`, so VAMS does not offer them at all when a deployment has not enabled that setting.
--   **The Physna Viewer** appears only when the Physna Sync add-on is enabled.
--   **The Miris Spatial Streaming viewer** appears only when the Miris Spatial Streaming add-on is enabled, which also requires `app.webUi.allowUnsafeEvalFeatures`.
+-   **Two add-on viewers** appear only when their add-on is enabled, and one of them also requires `app.webUi.allowUnsafeEvalFeatures`; [Add-on viewers](#add-on-viewers) names them.
 -   **The GeoTIFF Map Viewer** appears only when the deployment enables location services (`LOCATIONSERVICES`).
 
 The [master viewer table](#master-viewer-table) lists all 26; any other page quoting a viewer count is checked against this one. The count is the number of entries in `viewerConfig.json` (22) and `addonViewerConfig.json` (4); the Online 3D Viewer appears twice, once for the formats that need no `eval` and once for `.3dm`.
@@ -81,7 +80,7 @@ This table is the definitive reference for all built-in viewer plugins. The [SYS
 
 ## File extension to viewer mapping
 
-This table provides a quick lookup from file extension to the viewer(s) that handle it. When more than one viewer is available for an extension, VAMS does not open the file automatically: the viewer dropdown lists the viewers with the lowest priority number first, and the file opens once you choose one. You can switch to any other listed viewer from the same dropdown. The exception is the Miris Spatial Streaming viewer, which sets `autoSelect`: as the only match at the lowest priority, it opens USD files outside compare mode and the other matches stay in the dropdown.
+This table provides a quick lookup from file extension to the viewer(s) that handle it. When more than one viewer is available for an extension, VAMS does not open the file automatically: the viewer dropdown lists the viewers with the lowest priority number first, and the file opens once you choose one. You can switch to any other listed viewer from the same dropdown. The exception is a viewer that sets `autoSelect`: as the only match at the lowest priority, it opens the file outside compare mode and the other matches stay in the dropdown. Of the shipped viewers, only an [add-on viewer](#add-on-viewers) sets it.
 
 ### 3D model extensions
 
@@ -107,7 +106,7 @@ This table provides a quick lookup from file extension to the viewer(s) that han
 | `.stl`           | Three.js Viewer                  | --                      |
 | `.wrl`           | Online 3D Viewer                 | --                      |
 
-The tables in this section list every built-in viewer, not only those available in every deployment: the licensed VNTANA and VEERUM viewers ship disabled, the Needle USD, SuperSplat, ThatOpen IFC, Rhinoceros 3D and Robotics Data viewers need `ALLOWUNSAFEEVAL`, the GeoTIFF Map Viewer needs location services (`LOCATIONSERVICES`), and the Miris Spatial Streaming viewer needs its add-on and `ALLOWUNSAFEEVAL`. The Physna Viewer adds a further set of proprietary CAD formats -- `.asm`, `.catpart`, `.catproduct`, `.iam`, `.ipt`, `.jt`, `.par`, `.prt`, `.sldasm`, `.sldprt`, `.x_b`, `.x_t` -- and becomes an additional choice for several of the formats above, but only on a deployment with the Physna Sync add-on enabled. See [Add-on viewers](#add-on-viewers).
+The tables in this section list every built-in viewer, not only those available in every deployment: the licensed VNTANA and VEERUM viewers ship disabled, the Needle USD, SuperSplat, ThatOpen IFC, Rhinoceros 3D and Robotics Data viewers need `ALLOWUNSAFEEVAL`, the GeoTIFF Map Viewer needs location services (`LOCATIONSERVICES`), and each add-on viewer needs its add-on. The Physna Viewer adds a further set of proprietary CAD formats -- `.asm`, `.catpart`, `.catproduct`, `.iam`, `.ipt`, `.jt`, `.par`, `.prt`, `.sldasm`, `.sldprt`, `.x_b`, `.x_t` -- and becomes an additional choice for several of the formats above, but only on a deployment with the Physna Sync add-on enabled. See [Add-on viewers](#add-on-viewers).
 
 ### Point cloud and Gaussian splat extensions
 
@@ -137,7 +136,7 @@ The `.ply` extension is used for both point cloud data and Gaussian splat data. 
 | `.usdz`   | Three.js Viewer | Needle USD Viewer (Experimental), with `ALLOWUNSAFEEVAL`; the Miris Spatial Streaming viewer, with its add-on |
 
 :::info[USD files and several viewers]
-Without `ALLOWUNSAFEEVAL`, the Three.js Viewer is the only USD viewer and opens USD files directly. With `ALLOWUNSAFEEVAL` enabled, the Needle USD Viewer and the Three.js Viewer both match at priority 1, so VAMS lists both and you choose one. An operator who wants only Needle for USD removes the four USD extensions from the `threejs-viewer` entry in `viewerConfig.json`. When the Miris Spatial Streaming add-on is enabled (it requires `ALLOWUNSAFEEVAL`), its viewer matches USD files at priority 0 and opens them automatically, and the other USD viewers stay available in the viewer selector; see [Add-on viewers](#add-on-viewers).
+Without `ALLOWUNSAFEEVAL`, the Three.js Viewer is the only USD viewer and opens USD files directly. With `ALLOWUNSAFEEVAL` enabled, the Needle USD Viewer and the Three.js Viewer both match at priority 1, so VAMS lists both and you choose one. An operator who wants only Needle for USD removes the four USD extensions from the `threejs-viewer` entry in `viewerConfig.json`. An add-on viewer can match USD files ahead of these and open them automatically, with the other USD viewers still in the viewer selector; see [Add-on viewers](#add-on-viewers).
 :::
 
 :::warning[Needle USD Viewer -- Experimental]
@@ -271,7 +270,7 @@ The following viewers use WASM:
 | Miris Spatial Streaming            | Miris web SDK                                             | `ALLOWUNSAFEEVAL`     |
 
 :::warning[Content Security Policy]
-Enabling `ALLOWUNSAFEEVAL` adds `unsafe-eval` to the Content Security Policy `script-src` directive. This is required by the SuperSplat Editor, by the Robotics Data Viewer, by the Miris Spatial Streaming viewer, and by WASM loaders for OpenCascade, Needle USD, web-ifc (the ThatOpen IFC BIM viewer), and rhino3dm (the Online 3D Viewer's `.3dm` support). Review this setting with your organization's security team before enabling. Set `app.webUi.allowUnsafeEvalFeatures` to `true` in the CDK `config.json` to enable.
+Enabling `ALLOWUNSAFEEVAL` adds `unsafe-eval` to the Content Security Policy `script-src` directive. This is required by the SuperSplat Editor, by the Robotics Data Viewer, by add-on viewers that need it (see [Add-on viewers](#add-on-viewers)), and by WASM loaders for OpenCascade, Needle USD, web-ifc (the ThatOpen IFC BIM viewer), and rhino3dm (the Online 3D Viewer's `.3dm` support). Review this setting with your organization's security team before enabling. Set `app.webUi.allowUnsafeEvalFeatures` to `true` in the CDK `config.json` to enable.
 :::
 
 The Three.js Viewer works without `ALLOWUNSAFEEVAL` for standard mesh formats (`.gltf`, `.glb`, `.obj`, `.fbx`, `.stl`, `.ply`, `.dae`, `.3ds`, `.3mf`) and for USD (`.usd`, `.usda`, `.usdc`, `.usdz`), which it parses in JavaScript. The WASM requirement applies only to CAD formats (`.stp`, `.step`, `.iges`, `.igs`, `.brep`) which use the OpenCascade library.
@@ -306,7 +305,7 @@ Some viewers are provided by optional VAMS add-ons and are gated by a feature fl
 
 The Physna Viewer renders the Physna-hosted 3D/CAD viewer inside VAMS. A VAMS-authorized endpoint applies both authorization tiers and returns a Physna viewer token to the browser, which then loads the viewer directly from Physna; the Physna client credentials stay in AWS Secrets Manager and never reach the browser. That token carries no asset scope, so Physna-hosted viewer access is flat across every synced database. See the [Physna Integration](../developer/physna-integration.md#physna-viewer) developer guide for architecture, configuration, and the side effects of that limitation.
 
-The Miris Spatial Streaming viewer streams USD files from Miris instead of downloading them. See the [Miris Spatial Streaming add-on](../developer/addon/miris-spatial-streaming/overview.md).
+The Miris Spatial Streaming viewer streams USD files from Miris instead of downloading them. It needs `ALLOWUNSAFEEVAL` as well, matches USD files at priority 0 and opens them automatically, with the other USD viewers still in the viewer selector. See the [Miris Spatial Streaming add-on](../developer/addon/miris-spatial-streaming/overview.md).
 
 ---
 
