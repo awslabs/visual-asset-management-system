@@ -182,7 +182,17 @@ VAMS follows the [AWS Shared Responsibility Model](https://aws.amazon.com/compli
 
 ## Costs
 
-Costs depend on deployment configuration, data volume, and usage patterns. A minimal deployment starts at approximately $10-15/month. See the [Cost Estimation guide](https://awslabs.github.io/visual-asset-management-system/overview/costs) for detailed breakdowns.
+Costs depend on deployment configuration, data volume, and usage patterns. See the [Cost Estimation guide](https://awslabs.github.io/visual-asset-management-system/overview/costs) for detailed breakdowns, including every pipeline, feature and add-on option.
+
+The cheapest VAMS deployment costs about $20/month while idle and about $50/month for a small team (US East (N. Virginia) on-demand prices; 10 users, 50,000 API requests, 1,000 new file versions, 10 GB in Amazon S3, and search in use 2 hours a working day). Start from `infra/config/config.template.commercial.json`, which keeps Amazon CloudFront, AWS WAF and the stack AWS CloudTrail trail, and set:
+
+-   `app.openSearch.useServerless`: `nextGen: true`, `minIndexingOcu: 0`, `minSearchOcu: 0`, `maxIndexingOcu: 2`, `maxSearchOcu: 2`, so next-generation Amazon OpenSearch Serverless scales to zero and bills only storage while idle
+-   `app.vectorSearch.enabled`, `app.pipelines.useSystemGenAiMetadata.enabled` and `app.pipelines.useConversion3dBasic.enabled`: `false` (every other pipeline and every add-on is already off)
+-   `app.useGlobalVpc.enabled` and `app.useLocationService.enabled`: `false`
+
+AWS WAF is optional (`app.useWaf`) and is $18 of the idle cost; turning it off saves that but leaves the web app and the API without a web ACL. From February 1, 2027, AWS WAF bills per protected resource instead of per web ACL and rule, and the two resources VAMS protects cost about $14.60/month, so the cheapest deployment costs about $17/month idle and $46/month for the small team. Turning Amazon OpenSearch off as well (`app.openSearch.useServerless.enabled: false`) is cheaper still, about $24/month for the same small team ($21 from February 2027), without keyword search. See [Cheapest configuration](https://awslabs.github.io/visual-asset-management-system/overview/costs#cheapest-configuration) for the full configuration, each line of the estimate and its assumptions.
+
+The commercial template as shipped holds Amazon OpenSearch Serverless at 2 indexing and 2 search OCUs, about $700/month before any use. Any pipeline that needs the VPC adds its interface endpoints, about $175/month at two Availability Zones before any job runs; NAT gateways and GPU pipelines add more.
 
 Natural-language (vector) search, on in the commercial template, has no hourly charge of its own: each new file version costs about $0.01-0.05 to analyze and embed, and each query about $0.0001 (US East (N. Virginia) estimates). Its optional Fargate renderer requires a VPC, whose interface endpoints add about $175/month. See [Natural-language (vector) search costs](https://awslabs.github.io/visual-asset-management-system/overview/costs#natural-language-vector-search).
 
