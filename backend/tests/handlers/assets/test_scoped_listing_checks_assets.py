@@ -8,6 +8,8 @@ through its Tier 2 checks, which must be the entry of
 ``common.auth.scopedListingChecks.SCOPED_TIER_TWO_CHECKS`` for the route and method.
 """
 
+import random
+
 import pytest
 
 from backend.backend.handlers.assets import assetFiles, assetVersions
@@ -25,13 +27,8 @@ def _stored(databaseId, assetId, *args, **kwargs):
 
 
 def _modules(monkeypatch, name):
-    if name == "assetService":
-        service = _load_asset_service()
-        # The loaded assetService is one copy shared by this directory's tests, several of which
-        # replace its record reader; read the stored record for the ids the handler asks for.
-        monkeypatch.setattr(service, "get_asset_details", _stored)
-        return service
-    return {
+    module = {
+        "assetService": _load_asset_service,
         "assetFiles": lambda: assetFiles,
         "assetVersions": lambda: assetVersions,
         "downloadAsset": test_downloadAsset_bulk._load,
@@ -40,9 +37,37 @@ def _modules(monkeypatch, name):
         "assetExportService": _load_asset_export_service,
         "assetHistory": _load_asset_history,
     }[name]()
+    # Each loaded module is one copy shared by this directory's tests (and, under pytest-xdist, by
+    # whichever tests ran before this one on the worker), several of which assign their own record
+    # reader (for example ``db1``/``asset1``) on it without restoring it. Read the stored record for the
+    # ids the handler asks for, whatever ran before.
+    if hasattr(module, "get_asset_details"):
+        monkeypatch.setattr(module, "get_asset_details", _stored)
+    return module
 
 
 @pytest.mark.unit
 @pytest.mark.parametrize("case", cases_for("assets"), ids=lambda case: case.id)
 def test_the_tier_two_checks_are_the_scoped_listing_tables(monkeypatch, case):
     assert_case(monkeypatch, _modules(monkeypatch, case.module.split(".")[1]), case)
+
+
+_CASES = cases_for("assets")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("order", ["reversed", "shuffled"])
+def test_the_cases_pass_in_any_order_after_a_test_leaves_its_own_reader_on_a_module(monkeypatch, order):
+    """The cases do not depend on what ran before them in the process.
+
+    A test that assigns its own record reader on a loaded handler module without restoring it (as
+    ``test_downloadAsset_bulk._wire_asset_context`` does) must not change what a case sees."""
+    for module in (test_downloadAsset_bulk._load(), test_streamAsset_range_header_casing._load(),
+                   test_streamAuxiliaryPreviewAsset_range_header_casing._load()):
+        monkeypatch.setattr(module, "get_asset_details", lambda *a, **k: {
+            "databaseId": "leaked-db", "assetId": "leaked-asset", "isDistributable": True,
+            "bucketId": "b", "assetLocation": {"Key": "leaked-asset/"}})
+    ordered = list(reversed(_CASES)) if order == "reversed" else random.Random(2503).sample(_CASES, len(_CASES))
+    for case in ordered:
+        with monkeypatch.context() as scope:
+            assert_case(scope, _modules(scope, case.module.split(".")[1]), case)
