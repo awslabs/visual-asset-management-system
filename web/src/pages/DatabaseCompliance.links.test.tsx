@@ -46,7 +46,7 @@ jest.mock("../features/orchestration/permissions/useAllowedRoutes", () => ({
 }));
 
 const service = () =>
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     require("../services/ComplianceService");
 
 const COMPLIANCE_ADMIN = [

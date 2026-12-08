@@ -38,7 +38,7 @@ jest.mock("../services/APIService", () => ({
 
 let mockAllowed: string[] = [];
 jest.mock("../features/orchestration/permissions/useAllowedRoutes", () =>
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     require("../features/orchestration/permissions/allowedRoutesMock.testdata").allowedRoutesModuleMock(
         () => ({
             loading: false,
@@ -52,7 +52,7 @@ jest.mock("../hooks/useAssetPageAccess", () => ({
 }));
 
 const service = () =>
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     require("../services/ComplianceService");
 
 const setHash = (hash: string) => window.history.replaceState(null, "", `/${hash}`);

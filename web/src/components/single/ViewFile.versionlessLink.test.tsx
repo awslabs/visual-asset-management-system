@@ -61,14 +61,13 @@ jest.mock("../metadata/FileMetadata", () => ({ __esModule: true, default: () => 
 const mockTableMounts: string[] = [];
 const mockTableLoads: string[] = [];
 jest.mock("../filemanager/components/FileVersionsTable", () => {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const ReactInMock = require("react");
     return {
         FileVersionsTable: (props: { databaseId: string; assetId: string; filePath: string }) => {
             ReactInMock.useEffect(() => {
                 mockTableMounts.push(props.filePath);
                 // Mount-only: counts table instances
-                // eslint-disable-next-line react-hooks/exhaustive-deps
             }, []);
             ReactInMock.useEffect(() => {
                 mockTableLoads.push(props.filePath);
@@ -92,9 +91,9 @@ jest.mock("../../visualizerPlugin/components/DynamicViewer", () => ({
     ),
 }));
 
-// eslint-disable-next-line @typescript-eslint/no-var-requires
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const ViewFile = require("./ViewFile").default;
-// eslint-disable-next-line @typescript-eslint/no-var-requires
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const { fetchFileInfo } = require("../../services/APIService");
 
 let go: ReturnType<typeof useNavigate> = () => undefined;

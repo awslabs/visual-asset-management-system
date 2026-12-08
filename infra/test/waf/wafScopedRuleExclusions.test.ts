@@ -392,7 +392,7 @@ describe.each([WAFScope.CLOUDFRONT, WAFScope.REGIONAL])(
             const group = (policy.managedRuleGroups || []).find(
                 (g) => g.managedRuleGroupName === COMMON_RULE_SET
             );
-            // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+
             group!.ruleActionOverrides = [...(group!.ruleActionOverrides || []), ...overrides];
             return policy;
         };
@@ -1073,7 +1073,7 @@ describe("buildWafStacks", () => {
         const config = withCloudFront();
         const originVerify = buildApiOriginVerifyStack(app, config);
         expect(originVerify).toBeDefined();
-        // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+
         const stacks = buildWafStacks(app, config, originVerify)!;
         const base = config.app.baseStackName;
 
@@ -1090,7 +1090,7 @@ describe("buildWafStacks", () => {
 
     test("without CloudFront, keeps the regional stack name and builds no CloudFront stack", () => {
         const config = apiOnly();
-        // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+
         const stacks = buildWafStacks(newTestApp(), config)!;
         expect(stacks.regional.stackName).toBe(`${config.name}-waf-${config.app.baseStackName}`);
         expect(stacks.regional.region).toBe(config.env.region);
@@ -1106,9 +1106,9 @@ describe("buildWafStacks", () => {
         const app = newTestApp();
         const config = withCloudFront();
         const originVerify = buildApiOriginVerifyStack(app, config);
-        // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+
         const stacks = buildWafStacks(app, config, originVerify)!;
-        // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+
         const cloudfront = stacks.cloudfront!;
 
         const regionalReference = policyOnlyStack(
@@ -1143,7 +1143,7 @@ describe("buildWafStacks", () => {
     test("without CloudFront and no add-on exclusion, the regional web ACL is the policy's alone", () => {
         const app = newTestApp();
         const config = apiOnly();
-        // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+
         const stacks = buildWafStacks(app, config)!;
         const reference = policyOnlyStack(
             app,
@@ -1159,9 +1159,9 @@ describe("buildWafStacks", () => {
         const app = newTestApp();
         const config = withCloudFront();
         const originVerify = buildApiOriginVerifyStack(app, config);
-        // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+
         const stacks = buildWafStacks(app, config, originVerify)!;
-        // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+
         const cloudfront = stacks.cloudfront!;
 
         // A request to `<distribution>/api/*` meets the CloudFront ACL first, on the viewer's path,

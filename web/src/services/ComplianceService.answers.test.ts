@@ -242,7 +242,7 @@ afterEach(() => jest.restoreAllMocks());
 describe("a compliance call reads the API's answer, not its message text (D188)", () => {
     it("covers every compliance service call", () => {
         // Every async export of the service calls the API; a new one gets a row in CALLS.
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
         const source: string = require("fs").readFileSync(
             require.resolve("./ComplianceService.ts"),
             "utf8"

@@ -50,7 +50,7 @@ jest.mock("../services/ComplianceService", () => ({
 let mockAllowed: string[] = [];
 let mockLoading = false;
 jest.mock("../features/orchestration/permissions/useAllowedRoutes", () =>
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     require("../features/orchestration/permissions/allowedRoutesMock.testdata").allowedRoutesModuleMock(
         () => ({
             loading: mockLoading,
@@ -61,7 +61,7 @@ jest.mock("../features/orchestration/permissions/useAllowedRoutes", () =>
 );
 
 const service = () =>
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     require("../services/ComplianceService");
 
 const READ_ROUTES = [
