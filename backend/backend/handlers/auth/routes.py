@@ -37,7 +37,8 @@ from customLogging import auditLogging
 from handlers.auth import request_to_claims, CLAIMS_CHECK_FAILED
 from common.auth.scopedListingChecks import (
     ARCHIVED_DATABASE_ID_SUFFIX, RECORD_ARCHIVED, RECORD_LIVE, RECORD_LIVE_AND_ARCHIVED, RECORD_UNKNOWN,
-    SCOPED_TIER_TWO_CHECKS, WHEN_GLOBAL_DATABASE, WHEN_POLICY_HAS_ASSET_LINES, ScopedCheck,
+    SCOPED_TIER_TWO_CHECKS, WHEN_GLOBAL_DATABASE, WHEN_NOT_GLOBAL_DATABASE, WHEN_POLICY_HAS_ASSET_LINES,
+    ScopedCheck,
 )
 from handlers.authz import CasbinEnforcer
 from customLogging.logger import safeLogger
@@ -246,6 +247,8 @@ class _ScopedRouteDecider:
     def _applies(self, check: ScopedCheck) -> bool:
         if check.when == WHEN_GLOBAL_DATABASE:
             return self._scope.database_id == "GLOBAL"
+        if check.when == WHEN_NOT_GLOBAL_DATABASE:
+            return self._scope.database_id != "GLOBAL"
         if check.when == WHEN_POLICY_HAS_ASSET_LINES:
             return self._casbin_enforcer.policy_has_object_type("asset")
         return True

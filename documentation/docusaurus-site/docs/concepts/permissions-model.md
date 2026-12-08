@@ -268,6 +268,7 @@ A common mistake is creating a `database` constraint and assuming it automatical
 **Additional pitfalls to avoid:**
 
 -   **Missing API route constraints** -- Without Tier 1 `api` constraints, the user cannot call any endpoints, even if Tier 2 data constraints exist.
+-   **Missing database read for a database's listings** -- Listing a database's assets, metadata schemas, pipelines or workflows also needs `GET` on that `database`, so a role with `asset`, `metadataSchema`, `pipeline` or `workflow` rights and no `database` constraint is refused with `403` on those listings. See [Listings scoped to one database](#listings-scoped-to-one-database).
 -   **Missing web route constraints** -- Without `web` constraints, the UI hides pages from the user (though API access still works if configured).
 -   **Using `criteriaAnd` for multiple databases** -- If you need access to multiple databases, use `criteriaOr` (not `criteriaAnd`). A single entity can only have one `databaseId`, so multiple `equals` conditions in `criteriaAnd` will never match simultaneously.
 -   **Forgetting non-mutating POST routes for read-only roles** -- Routes like `/search` and `/auth/routes` use POST but do not modify data. Read-only roles must allow POST on these specific paths for the UI to function.
@@ -376,6 +377,18 @@ edit form sends it with every save). An unknown, retired or unreadable bucket ID
 The seeded `admin` role, the seeded read-only role and every shipped permission template read every
 bucket, so shipped roles keep what they had. The web application reads the route in one place, the
 default-bucket selector on the database create and edit form, and shows only what the API returned.
+
+### Listings scoped to one database
+
+`GET /database/{databaseId}/assets`, `GET /metadataschema` with a `databaseId` (with or without
+`metadataEntityType`), `GET /database/{databaseId}/pipelines` and `GET /database/{databaseId}/workflows`
+also need Tier 2 `GET` on the named `database`. It is decided on the `databaseId` before the listing reads
+anything, so a caller who may not read the database and an ID that names no database both get the same
+`403`. `GLOBAL` names the global metadata schemas, pipelines and workflows rather than a database, and is
+not checked. Each item in the page is then checked on its own object type, as the tables below show.
+Every shipped permission template grants `GET` on the databases whose listings its roles use. A custom
+role needs a `database` constraint with `GET` on each database whose assets, metadata schemas, pipelines
+or workflows it lists.
 
 ### Asset routes
 

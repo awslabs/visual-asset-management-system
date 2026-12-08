@@ -137,11 +137,11 @@ Same structure as [List all workflows](#list-all-workflows).
 
 ### Error responses
 
-| Status | Description                                              |
-| ------ | -------------------------------------------------------- |
-| `400`  | Invalid `databaseId` format, or an invalid `hasTriggers` |
-| `403`  | Not authorized                                           |
-| `500`  | Internal server error                                    |
+| Status | Description                                                                                           |
+| ------ | ----------------------------------------------------------------------------------------------------- |
+| `400`  | Invalid `databaseId` format, or an invalid `hasTriggers`                                              |
+| `403`  | Not authorized, or the caller may not read the database (the same answer for an unknown `databaseId`) |
+| `500`  | Internal server error                                                                                 |
 
 ---
 
