@@ -954,6 +954,7 @@ from boto3.dynamodb.conditions import Key
 from common.resourceNames import get_table_name, ResourceKeys
 from common.s3 import region_routing_s3_client, bucket_region_fields
 from common.assetLocations import layout_fields, normalize_base_prefix
+from common.bucketRegistrations import REGISTRATION_DUPLICATE_OF_FIELD
 
 _dynamodb = boto3.resource("dynamodb", config=_retry_config)
 _s3_client = region_routing_s3_client()
@@ -1088,10 +1089,14 @@ def get_bucket_details(bucket_id: str) -> Optional[Dict[str, Any]]:
         return None
     bucket = items[0]
     base_prefix = normalize_base_prefix(bucket.get("baseAssetsPrefix", "/"))
-    return {
+    details = {
         "bucketId": bucket_id,
         "bucketName": bucket.get("bucketName"),
         "baseAssetsPrefix": base_prefix,
         **layout_fields(bucket),
         **bucket_region_fields(bucket),
     }
+    # The registration this row duplicates, so the attribution check treats both as one.
+    if bucket.get(REGISTRATION_DUPLICATE_OF_FIELD):
+        details[REGISTRATION_DUPLICATE_OF_FIELD] = bucket[REGISTRATION_DUPLICATE_OF_FIELD]
+    return details
