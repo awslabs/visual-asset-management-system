@@ -64,7 +64,7 @@ VAMS records each key's Miris key ID in the add-on's viewer key table, with a `t
 
 Expiry and revocation apply when a stream starts; an open stream is not ended. The key is visible in the browser, so a short lifetime limits the exposure of a copied key.
 
-Each key is written to the `AUTHOTHER` audit log as `mirisViewerKeyMint`, without the key material, with `userId`, `databaseId`, `assetId`, `filePath`, `mirisAssetUuid`, `mirisViewerKeyId` and `expiresAt`. A successful status request records `mirisAssetStatusGet` in the actions audit log. See [Audit Logging](../../audit-logging.md).
+Each key is written to the `AUTHOTHER` audit log as `mirisViewerKeyMint`, without the key material, with `userId`, `databaseId`, `assetId`, `filePath`, `mirisAssetUuid`, `mirisViewerKeyId` and `expiresAt`. A returned key also writes a `fileStream` record to the file-download-streamed audit log, as the core stream route records a file it serves, with `streamType` `mirisViewerKey`, the file's key, the source version (`versionId`), `mirisAssetUuid` and `mirisViewerKeyId`, and never the key. A successful status request records `mirisAssetStatusGet` in the actions audit log. See [Audit Logging](../../audit-logging.md).
 
 ## Stream metadata
 
