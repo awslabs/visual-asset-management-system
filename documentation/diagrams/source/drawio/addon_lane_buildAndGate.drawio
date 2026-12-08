@@ -10,37 +10,37 @@
         <mxCell id="existing-2" value="&lt;font color=&quot;#000000&quot;&gt;&lt;b&gt;AWS VAMS (Existing)&lt;/b&gt;&lt;/font&gt;" style="fillColor=none;strokeColor=#000000;dashed=1;verticalAlign=top;fontStyle=0;fontColor=#147EBA;whiteSpace=wrap;html=1;dashPattern=1 2;" vertex="1" parent="1">
           <mxGeometry x="240" y="150" width="730" height="640" as="geometry" />
         </mxCell>
-        <mxCell id="op" value="Operator" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#232F3D;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=1;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.user;labelBackgroundColor=#ffffff;" vertex="1" parent="1">
+        <mxCell id="op" value="Operator" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#232F3D;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=14;fontStyle=1;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.user;labelBackgroundColor=#ffffff;" vertex="1" parent="1">
           <mxGeometry x="76" y="0" width="58" height="58" as="geometry" />
         </mxCell>
-        <mxCell id="abn" value="AWS CloudFormation&lt;br&gt;Add-on Nested Stacks&lt;br&gt;(one per enabled add-on)" style="points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;gradientColor=none;gradientDirection=north;fillColor=#E7157B;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.cloudformation;labelBackgroundColor=#ffffff;" vertex="1" parent="1">
+        <mxCell id="abn" value="AWS CloudFormation&lt;br&gt;Add-on Nested Stacks&lt;br&gt;(one per enabled add-on)" style="points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;gradientColor=none;gradientDirection=north;fillColor=#E7157B;strokeColor=#ffffff;dashed=0;verticalLabelPosition=top;verticalAlign=bottom;align=center;html=1;fontSize=14;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.cloudformation;labelBackgroundColor=#ffffff;" vertex="1" parent="1">
           <mxGeometry x="60" y="230" width="50" height="50" as="geometry" />
         </mxCell>
-        <mxCell id="fn" value="AWS Lambda&lt;br&gt;Add-on Handlers" style="points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;gradientColor=none;gradientDirection=north;fillColor=#ED7100;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.lambda;labelBackgroundColor=#ffffff;" vertex="1" parent="1">
+        <mxCell id="fn" value="AWS Lambda&lt;br&gt;Add-on Handlers" style="points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;gradientColor=none;gradientDirection=north;fillColor=#ED7100;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=14;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.lambda;labelBackgroundColor=#ffffff;" vertex="1" parent="1">
           <mxGeometry x="60" y="440" width="50" height="50" as="geometry" />
         </mxCell>
-        <mxCell id="cfn" value="AWS CloudFormation&lt;br&gt;Core Stack" style="points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;gradientColor=none;gradientDirection=north;fillColor=#E7157B;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.cloudformation;labelBackgroundColor=#ffffff;" vertex="1" parent="1">
+        <mxCell id="cfn" value="AWS CloudFormation&lt;br&gt;Core Stack" style="points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;gradientColor=none;gradientDirection=north;fillColor=#E7157B;strokeColor=#ffffff;dashed=0;labelPosition=right;verticalLabelPosition=middle;verticalAlign=middle;align=left;spacingLeft=4;html=1;fontSize=14;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.cloudformation;labelBackgroundColor=#ffffff;" vertex="1" parent="1">
           <mxGeometry x="330" y="230" width="50" height="50" as="geometry" />
         </mxCell>
-        <mxCell id="api" value="Amazon API Gateway&lt;br&gt;VAMS REST API" style="points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;gradientColor=none;gradientDirection=north;fillColor=#E7157B;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.api_gateway;labelBackgroundColor=#ffffff;" vertex="1" parent="1">
+        <mxCell id="api" value="Amazon API Gateway&lt;br&gt;VAMS REST API" style="points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;gradientColor=none;gradientDirection=north;fillColor=#E7157B;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=14;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.api_gateway;labelBackgroundColor=#ffffff;" vertex="1" parent="1">
           <mxGeometry x="880" y="230" width="50" height="50" as="geometry" />
         </mxCell>
-        <mxCell id="dyn" value="Amazon DynamoDB&lt;br&gt;App Feature Enabled&lt;br&gt;Table" style="points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;gradientColor=none;gradientDirection=north;fillColor=#C925D1;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.dynamodb;labelBackgroundColor=#ffffff;" vertex="1" parent="1">
+        <mxCell id="dyn" value="Amazon DynamoDB&lt;br&gt;App Feature Enabled&lt;br&gt;Table" style="points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;gradientColor=none;gradientDirection=north;fillColor=#C925D1;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=14;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.dynamodb;labelBackgroundColor=#ffffff;" vertex="1" parent="1">
           <mxGeometry x="330" y="440" width="50" height="50" as="geometry" />
         </mxCell>
-        <mxCell id="sc" value="AWS Lambda&lt;br&gt;Secure Config" style="points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;gradientColor=none;gradientDirection=north;fillColor=#ED7100;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.lambda;labelBackgroundColor=#ffffff;" vertex="1" parent="1">
-          <mxGeometry x="480" y="440" width="50" height="50" as="geometry" />
+        <mxCell id="sc" value="AWS Lambda&lt;br&gt;Secure Config" style="points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;gradientColor=none;gradientDirection=north;fillColor=#ED7100;strokeColor=#ffffff;dashed=0;labelPosition=right;verticalLabelPosition=middle;verticalAlign=middle;align=left;spacingLeft=4;html=1;fontSize=14;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.lambda;labelBackgroundColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="540" y="440" width="50" height="50" as="geometry" />
         </mxCell>
-        <mxCell id="lst" value="AWS Lambda&lt;br&gt;Route and Object-Type&lt;br&gt;Listings" style="points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;gradientColor=none;gradientDirection=north;fillColor=#ED7100;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.lambda;labelBackgroundColor=#ffffff;" vertex="1" parent="1">
+        <mxCell id="lst" value="AWS Lambda&lt;br&gt;Route and Object-Type&lt;br&gt;Listings" style="points=[[0,0,0],[0.25,0,0],[0.5,0,0],[0.75,0,0],[1,0,0],[0,1,0],[0.25,1,0],[0.5,1,0],[0.75,1,0],[1,1,0],[0,0.25,0],[0,0.5,0],[0,0.75,0],[1,0.25,0],[1,0.5,0],[1,0.75,0]];outlineConnect=0;fontColor=#232F3E;gradientColor=none;gradientDirection=north;fillColor=#ED7100;strokeColor=#ffffff;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=14;fontStyle=0;aspect=fixed;shape=mxgraph.aws4.resourceIcon;resIcon=mxgraph.aws4.lambda;labelBackgroundColor=#ffffff;" vertex="1" parent="1">
           <mxGeometry x="880" y="440" width="50" height="50" as="geometry" />
         </mxCell>
-        <mxCell id="web" value="Web Application&lt;br&gt;add-on routes and pages" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#232F3D;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=1;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.client;labelBackgroundColor=#ffffff;" vertex="1" parent="1">
-          <mxGeometry x="480" y="650" width="50" height="50" as="geometry" />
+        <mxCell id="web" value="Web Application&lt;br&gt;add-on routes and pages" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#232F3D;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=14;fontStyle=1;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.client;labelBackgroundColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="540" y="650" width="50" height="50" as="geometry" />
         </mxCell>
-        <mxCell id="cli" value="VAMS CLI&lt;br&gt;add-on commands" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#232F3D;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=1;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.client;labelBackgroundColor=#ffffff;" vertex="1" parent="1">
-          <mxGeometry x="680" y="650" width="50" height="50" as="geometry" />
+        <mxCell id="cli" value="VAMS CLI&lt;br&gt;add-on commands" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#232F3D;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=14;fontStyle=1;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.client;labelBackgroundColor=#ffffff;" vertex="1" parent="1">
+          <mxGeometry x="710" y="650" width="50" height="50" as="geometry" />
         </mxCell>
-        <mxCell id="mcp" value="VAMS MCP Server&lt;br&gt;add-on tools" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#232F3D;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=12;fontStyle=1;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.client;labelBackgroundColor=#ffffff;" vertex="1" parent="1">
+        <mxCell id="mcp" value="VAMS MCP Server&lt;br&gt;add-on tools" style="sketch=0;outlineConnect=0;fontColor=#232F3E;gradientColor=none;fillColor=#232F3D;strokeColor=none;dashed=0;verticalLabelPosition=bottom;verticalAlign=top;align=center;html=1;fontSize=14;fontStyle=1;aspect=fixed;pointerEvents=1;shape=mxgraph.aws4.client;labelBackgroundColor=#ffffff;" vertex="1" parent="1">
           <mxGeometry x="880" y="650" width="50" height="50" as="geometry" />
         </mxCell>
         <mxCell id="e-3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;jumpStyle=arc;jumpSize=8;strokeColor=#232F3E;exitX=1;exitY=0.5;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="op" target="cfn">
@@ -50,7 +50,7 @@
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-3-l" value="deploy with&lt;br&gt;app.addons.*" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=11;labelBackgroundColor=#ffffff;" vertex="1" connectable="0" parent="e-3">
+        <mxCell id="e-3-l" value="deploy with&lt;br&gt;app.addons.*" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=13;labelBackgroundColor=#ffffff;" vertex="1" connectable="0" parent="e-3">
           <mxGeometry x="0.1" relative="1" as="geometry">
             <mxPoint x="0" y="0" as="offset" />
           </mxGeometry>
@@ -59,7 +59,7 @@
           <mxGeometry relative="1" as="geometry">
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-4-l" value="builds a nested stack,&lt;br&gt;returns its switches" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=11;labelBackgroundColor=#ffffff;" vertex="1" connectable="0" parent="e-4">
+        <mxCell id="e-4-l" value="builds a nested stack,&lt;br&gt;returns its switches" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=13;labelBackgroundColor=#ffffff;" vertex="1" connectable="0" parent="e-4">
           <mxGeometry x="0" relative="1" as="geometry">
             <mxPoint x="0" y="0" as="offset" />
           </mxGeometry>
@@ -68,7 +68,7 @@
           <mxGeometry relative="1" as="geometry">
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-5-l" value="creates" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=11;labelBackgroundColor=#ffffff;" vertex="1" connectable="0" parent="e-5">
+        <mxCell id="e-5-l" value="creates" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=13;labelBackgroundColor=#ffffff;" vertex="1" connectable="0" parent="e-5">
           <mxGeometry x="0.0" relative="1" as="geometry">
             <mxPoint x="0" y="0" as="offset" />
           </mxGeometry>
@@ -76,13 +76,13 @@
         <mxCell id="e-6" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;jumpStyle=arc;jumpSize=8;strokeColor=#232F3E;exitX=1;exitY=0.25;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="fn" target="api">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="160" y="352" />
-              <mxPoint x="850" y="352" />
+              <mxPoint x="205" y="335" />
+              <mxPoint x="850" y="335" />
               <mxPoint x="850" y="255" />
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-6-l" value="routes through the&lt;br&gt;route registry" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=11;labelBackgroundColor=#ffffff;" vertex="1" connectable="0" parent="e-6">
+        <mxCell id="e-6-l" value="routes through the&lt;br&gt;route registry" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=13;labelBackgroundColor=#ffffff;" vertex="1" connectable="0" parent="e-6">
           <mxGeometry x="0.15" relative="1" as="geometry">
             <mxPoint x="0" y="0" as="offset" />
           </mxGeometry>
@@ -91,21 +91,21 @@
           <mxGeometry relative="1" as="geometry">
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-7-l" value="writes the enabled&lt;br&gt;switches" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=11;labelBackgroundColor=#ffffff;" vertex="1" connectable="0" parent="e-7">
-          <mxGeometry x="0" relative="1" as="geometry">
+        <mxCell id="e-7-l" value="writes the enabled&lt;br&gt;switches" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=13;labelBackgroundColor=#ffffff;" vertex="1" connectable="0" parent="e-7">
+          <mxGeometry x="0.1" relative="1" as="geometry">
             <mxPoint x="0" y="0" as="offset" />
           </mxGeometry>
         </mxCell>
         <mxCell id="e-8" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;jumpStyle=arc;jumpSize=8;strokeColor=#232F3E;exitX=0.75;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;entryPerimeter=0;dashed=1;" edge="1" parent="1" source="cfn" target="lst">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="367" y="400" />
-              <mxPoint x="830" y="400" />
+              <mxPoint x="367" y="415" />
+              <mxPoint x="830" y="415" />
               <mxPoint x="830" y="465" />
             </Array>
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-8-l" value="ADDON_FEATURES_ENABLED" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=11;labelBackgroundColor=#ffffff;" vertex="1" connectable="0" parent="e-8">
+        <mxCell id="e-8-l" value="ADDON_FEATURES_ENABLED" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=13;labelBackgroundColor=#ffffff;" vertex="1" connectable="0" parent="e-8">
           <mxGeometry x="-0.35" relative="1" as="geometry">
             <mxPoint x="0" y="0" as="offset" />
           </mxGeometry>
@@ -114,7 +114,7 @@
           <mxGeometry relative="1" as="geometry">
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-9-l" value="reads the switches" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=11;labelBackgroundColor=#ffffff;" vertex="1" connectable="0" parent="e-9">
+        <mxCell id="e-9-l" value="reads the switches" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=13;labelBackgroundColor=#ffffff;" vertex="1" connectable="0" parent="e-9">
           <mxGeometry x="0.0" relative="1" as="geometry">
             <mxPoint x="0" y="0" as="offset" />
           </mxGeometry>
@@ -123,7 +123,7 @@
           <mxGeometry relative="1" as="geometry">
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-10-l" value="constraint editor,&lt;br&gt;allowed-route checks" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=11;labelBackgroundColor=#ffffff;" vertex="1" connectable="0" parent="e-10">
+        <mxCell id="e-10-l" value="constraint editor,&lt;br&gt;allowed-route checks" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=13;labelBackgroundColor=#ffffff;" vertex="1" connectable="0" parent="e-10">
           <mxGeometry x="0.0" relative="1" as="geometry">
             <mxPoint x="0" y="0" as="offset" />
           </mxGeometry>
@@ -132,7 +132,7 @@
           <mxGeometry relative="1" as="geometry">
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-11-l" value="featuresEnabled" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=11;labelBackgroundColor=#ffffff;" vertex="1" connectable="0" parent="e-11">
+        <mxCell id="e-11-l" value="featuresEnabled" style="edgeLabel;html=1;align=center;verticalAlign=middle;resizable=0;points=[];fontSize=13;labelBackgroundColor=#ffffff;" vertex="1" connectable="0" parent="e-11">
           <mxGeometry x="-0.2" relative="1" as="geometry">
             <mxPoint x="0" y="0" as="offset" />
           </mxGeometry>
@@ -140,15 +140,15 @@
         <mxCell id="e-12" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;jumpStyle=arc;jumpSize=8;strokeColor=#232F3E;exitX=0.5;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="sc" target="cli">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="505" y="570" />
-              <mxPoint x="705" y="570" />
+              <mxPoint x="565" y="570" />
+              <mxPoint x="735" y="570" />
             </Array>
           </mxGeometry>
         </mxCell>
         <mxCell id="e-13" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;jumpStyle=arc;jumpSize=8;strokeColor=#232F3E;exitX=0.5;exitY=1;exitDx=0;exitDy=0;exitPerimeter=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;entryPerimeter=0;" edge="1" parent="1" source="sc" target="mcp">
           <mxGeometry relative="1" as="geometry">
             <Array as="points">
-              <mxPoint x="505" y="570" />
+              <mxPoint x="565" y="570" />
               <mxPoint x="905" y="570" />
             </Array>
           </mxGeometry>
@@ -169,82 +169,82 @@
           <mxGeometry x="300" y="432" width="25" height="25" as="geometry" />
         </mxCell>
         <mxCell id="n-19" value="&lt;font color=&quot;#fcfcfc&quot;&gt;&lt;b&gt;6&lt;/b&gt;&lt;/font&gt;" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#66B2FF;strokeColor=#ffffff;" vertex="1" parent="1">
-          <mxGeometry x="450" y="432" width="25" height="25" as="geometry" />
+          <mxGeometry x="510" y="432" width="25" height="25" as="geometry" />
         </mxCell>
         <mxCell id="n-20" value="&lt;font color=&quot;#fcfcfc&quot;&gt;&lt;b&gt;7&lt;/b&gt;&lt;/font&gt;" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#66B2FF;strokeColor=#ffffff;" vertex="1" parent="1">
           <mxGeometry x="935" y="432" width="25" height="25" as="geometry" />
         </mxCell>
         <mxCell id="n-21" value="&lt;font color=&quot;#fcfcfc&quot;&gt;&lt;b&gt;8&lt;/b&gt;&lt;/font&gt;" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#66B2FF;strokeColor=#ffffff;" vertex="1" parent="1">
-          <mxGeometry x="450" y="642" width="25" height="25" as="geometry" />
+          <mxGeometry x="510" y="642" width="25" height="25" as="geometry" />
         </mxCell>
         <mxCell id="n-22" value="&lt;font color=&quot;#fcfcfc&quot;&gt;&lt;b&gt;9&lt;/b&gt;&lt;/font&gt;" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#66B2FF;strokeColor=#ffffff;" vertex="1" parent="1">
-          <mxGeometry x="650" y="642" width="25" height="25" as="geometry" />
+          <mxGeometry x="680" y="642" width="25" height="25" as="geometry" />
         </mxCell>
         <mxCell id="n-23" value="&lt;font color=&quot;#fcfcfc&quot;&gt;&lt;b&gt;10&lt;/b&gt;&lt;/font&gt;" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#66B2FF;strokeColor=#ffffff;" vertex="1" parent="1">
           <mxGeometry x="850" y="642" width="25" height="25" as="geometry" />
         </mxCell>
         <mxCell id="panel-24" value="" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f2f2f2;dashed=1;dashPattern=1 2;" vertex="1" parent="1">
-          <mxGeometry x="1040" y="110" width="620" height="715" as="geometry" />
+          <mxGeometry x="1040" y="110" width="760" height="1082" as="geometry" />
         </mxCell>
         <mxCell id="n-25" value="&lt;font color=&quot;#fcfcfc&quot;&gt;&lt;b&gt;1&lt;/b&gt;&lt;/font&gt;" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#66B2FF;strokeColor=#ffffff;" vertex="1" parent="1">
-          <mxGeometry x="1058" y="146.0" width="25" height="25" as="geometry" />
+          <mxGeometry x="1058" y="159.5" width="25" height="25" as="geometry" />
         </mxCell>
-        <mxCell id="panel-t-26" value="An operator turns an add-on on in &lt;code&gt;app.addons.*&lt;/code&gt; in the deployment configuration. Every add-on is off by default. The core stack (&lt;b&gt;AWS CloudFormation&lt;/b&gt;) deploys with that configuration." style="text;whiteSpace=wrap;html=1;fontSize=12;verticalAlign=middle;" vertex="1" parent="1">
-          <mxGeometry x="1094" y="132" width="544" height="53" as="geometry" />
+        <mxCell id="panel-t-26" value="An operator turns an add-on on in &lt;code&gt;app.addons.*&lt;/code&gt; in the deployment configuration. Every add-on is off by default. The core stack (&lt;b&gt;AWS CloudFormation&lt;/b&gt;) deploys with that configuration." style="text;whiteSpace=wrap;html=1;fontSize=17;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="1094" y="132" width="684" height="80" as="geometry" />
         </mxCell>
         <mxCell id="n-27" value="&lt;font color=&quot;#fcfcfc&quot;&gt;&lt;b&gt;2&lt;/b&gt;&lt;/font&gt;" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#66B2FF;strokeColor=#ffffff;" vertex="1" parent="1">
-          <mxGeometry x="1058" y="220.5" width="25" height="25" as="geometry" />
+          <mxGeometry x="1058" y="281.5" width="25" height="25" as="geometry" />
         </mxCell>
-        <mxCell id="panel-t-28" value="The core stack builds &lt;code&gt;AddonBuilderNestedStack&lt;/code&gt;, which creates one nested stack for each enabled add-on (&lt;code&gt;infra/lib/nestedStacks/addon/&lt;/code&gt;) and nothing for a disabled one. The add-on files sit beside the core lists they extend: Content Security Policy sources, VPC endpoints, WAF exclusions and default role routes." style="text;whiteSpace=wrap;html=1;fontSize=12;verticalAlign=middle;" vertex="1" parent="1">
-          <mxGeometry x="1094" y="199" width="544" height="68" as="geometry" />
+        <mxCell id="panel-t-28" value="The core stack builds &lt;code&gt;AddonBuilderNestedStack&lt;/code&gt;, which creates one nested stack for each enabled add-on (&lt;code&gt;infra/lib/nestedStacks/addon/&lt;/code&gt;) and nothing for a disabled one. The add-on files sit beside the core lists they extend: Content Security Policy sources, VPC endpoints, WAF exclusions and default role routes." style="text;whiteSpace=wrap;html=1;fontSize=17;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="1094" y="230" width="684" height="128" as="geometry" />
         </mxCell>
         <mxCell id="n-29" value="&lt;font color=&quot;#fcfcfc&quot;&gt;&lt;b&gt;3&lt;/b&gt;&lt;/font&gt;" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#66B2FF;strokeColor=#ffffff;" vertex="1" parent="1">
-          <mxGeometry x="1058" y="302.5" width="25" height="25" as="geometry" />
+          <mxGeometry x="1058" y="415.5" width="25" height="25" as="geometry" />
         </mxCell>
-        <mxCell id="panel-t-30" value="An add-on&#x27;s handlers (&lt;b&gt;AWS Lambda&lt;/b&gt;) and models sit under &lt;code&gt;handlers/addon/&lt;/code&gt; and &lt;code&gt;models/addon/&lt;/code&gt;. Its routes are declared in &lt;code&gt;common/addonApiRoutes.py&lt;/code&gt;, each naming the feature switch that gates it, and the nested stack registers them with &lt;code&gt;attachFunctionToApi&lt;/code&gt;. A route that repeats a core route fails synthesis." style="text;whiteSpace=wrap;html=1;fontSize=12;verticalAlign=middle;" vertex="1" parent="1">
-          <mxGeometry x="1094" y="281" width="544" height="68" as="geometry" />
+        <mxCell id="panel-t-30" value="An add-on&#x27;s handlers (&lt;b&gt;AWS Lambda&lt;/b&gt;) and models sit under &lt;code&gt;handlers/addon/&lt;/code&gt; and &lt;code&gt;models/addon/&lt;/code&gt;. Its routes are declared in &lt;code&gt;common/addonApiRoutes.py&lt;/code&gt;, each naming the feature switch that gates it, and the nested stack registers them with &lt;code&gt;attachFunctionToApi&lt;/code&gt;. A route that repeats a core route fails synthesis." style="text;whiteSpace=wrap;html=1;fontSize=17;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="1094" y="376" width="684" height="104" as="geometry" />
         </mxCell>
         <mxCell id="n-31" value="&lt;font color=&quot;#fcfcfc&quot;&gt;&lt;b&gt;4&lt;/b&gt;&lt;/font&gt;" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#66B2FF;strokeColor=#ffffff;" vertex="1" parent="1">
-          <mxGeometry x="1058" y="377.0" width="25" height="25" as="geometry" />
+          <mxGeometry x="1058" y="525.5" width="25" height="25" as="geometry" />
         </mxCell>
-        <mxCell id="panel-t-32" value="The core stack deploys the REST API after the add-on stacks. It reads every registered route and renders one OpenAPI document for &lt;b&gt;Amazon API Gateway&lt;/b&gt;, so a disabled add-on has no routes." style="text;whiteSpace=wrap;html=1;fontSize=12;verticalAlign=middle;" vertex="1" parent="1">
-          <mxGeometry x="1094" y="363" width="544" height="53" as="geometry" />
+        <mxCell id="panel-t-32" value="The core stack deploys the REST API after the add-on stacks. It reads every registered route and renders one OpenAPI document for &lt;b&gt;Amazon API Gateway&lt;/b&gt;, so a disabled add-on has no routes." style="text;whiteSpace=wrap;html=1;fontSize=17;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="1094" y="498" width="684" height="80" as="geometry" />
         </mxCell>
         <mxCell id="n-33" value="&lt;font color=&quot;#fcfcfc&quot;&gt;&lt;b&gt;5&lt;/b&gt;&lt;/font&gt;" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#66B2FF;strokeColor=#ffffff;" vertex="1" parent="1">
-          <mxGeometry x="1058" y="444.0" width="25" height="25" as="geometry" />
+          <mxGeometry x="1058" y="635.5" width="25" height="25" as="geometry" />
         </mxCell>
-        <mxCell id="panel-t-34" value="The add-on builder returns one feature switch for each enabled add-on or sub-feature (&lt;code&gt;ADDON_APP_FEATURES&lt;/code&gt;). The core stack adds them to its own switches, and a custom resource writes them to the app feature enabled table in &lt;b&gt;Amazon DynamoDB&lt;/b&gt;." style="text;whiteSpace=wrap;html=1;fontSize=12;verticalAlign=middle;" vertex="1" parent="1">
-          <mxGeometry x="1094" y="430" width="544" height="53" as="geometry" />
+        <mxCell id="panel-t-34" value="The add-on builder returns one feature switch for each enabled add-on or sub-feature (&lt;code&gt;ADDON_APP_FEATURES&lt;/code&gt;). The core stack adds them to its own switches, and a custom resource writes them to the app feature enabled table in &lt;b&gt;Amazon DynamoDB&lt;/b&gt;." style="text;whiteSpace=wrap;html=1;fontSize=17;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="1094" y="596" width="684" height="104" as="geometry" />
         </mxCell>
         <mxCell id="n-35" value="&lt;font color=&quot;#fcfcfc&quot;&gt;&lt;b&gt;6&lt;/b&gt;&lt;/font&gt;" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#66B2FF;strokeColor=#ffffff;" vertex="1" parent="1">
-          <mxGeometry x="1058" y="503.5" width="25" height="25" as="geometry" />
+          <mxGeometry x="1058" y="733.5" width="25" height="25" as="geometry" />
         </mxCell>
-        <mxCell id="panel-t-36" value="&lt;code&gt;GET /api/secure-config&lt;/code&gt; returns the list as &lt;code&gt;featuresEnabled&lt;/code&gt; with the core switches. The web app, the CLI and the MCP server read it." style="text;whiteSpace=wrap;html=1;fontSize=12;verticalAlign=middle;" vertex="1" parent="1">
-          <mxGeometry x="1094" y="497" width="544" height="38" as="geometry" />
+        <mxCell id="panel-t-36" value="&lt;code&gt;GET /api/secure-config&lt;/code&gt; returns the list as &lt;code&gt;featuresEnabled&lt;/code&gt; with the core switches. The web app, the CLI and the MCP server read it." style="text;whiteSpace=wrap;html=1;fontSize=17;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="1094" y="718" width="684" height="56" as="geometry" />
         </mxCell>
         <mxCell id="n-37" value="&lt;font color=&quot;#fcfcfc&quot;&gt;&lt;b&gt;7&lt;/b&gt;&lt;/font&gt;" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#66B2FF;strokeColor=#ffffff;" vertex="1" parent="1">
-          <mxGeometry x="1058" y="570.5" width="25" height="25" as="geometry" />
+          <mxGeometry x="1058" y="831.5" width="25" height="25" as="geometry" />
         </mxCell>
-        <mxCell id="panel-t-38" value="The core stack passes the same switches to the Lambda functions that list API routes and permission object types in &lt;code&gt;ADDON_FEATURES_ENABLED&lt;/code&gt;. The constraint editor and the allowed-route checks leave out the routes and object types of an add-on that is not deployed." style="text;whiteSpace=wrap;html=1;fontSize=12;verticalAlign=middle;" vertex="1" parent="1">
-          <mxGeometry x="1094" y="549" width="544" height="68" as="geometry" />
+        <mxCell id="panel-t-38" value="The core stack passes the same switches to the Lambda functions that list API routes and permission object types in &lt;code&gt;ADDON_FEATURES_ENABLED&lt;/code&gt;. The constraint editor and the allowed-route checks leave out the routes and object types of an add-on that is not deployed." style="text;whiteSpace=wrap;html=1;fontSize=17;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="1094" y="792" width="684" height="104" as="geometry" />
         </mxCell>
         <mxCell id="n-39" value="&lt;font color=&quot;#fcfcfc&quot;&gt;&lt;b&gt;8&lt;/b&gt;&lt;/font&gt;" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#66B2FF;strokeColor=#ffffff;" vertex="1" parent="1">
-          <mxGeometry x="1058" y="645.0" width="25" height="25" as="geometry" />
+          <mxGeometry x="1058" y="941.5" width="25" height="25" as="geometry" />
         </mxCell>
-        <mxCell id="panel-t-40" value="The web app (&lt;code&gt;web/src/addons/&lt;/code&gt;) mounts an add-on&#x27;s pages, navigation entries and API calls only when its switch is in &lt;code&gt;featuresEnabled&lt;/code&gt;. Without it the page address shows &lt;b&gt;Page not found&lt;/b&gt;." style="text;whiteSpace=wrap;html=1;fontSize=12;verticalAlign=middle;" vertex="1" parent="1">
-          <mxGeometry x="1094" y="631" width="544" height="53" as="geometry" />
+        <mxCell id="panel-t-40" value="The web app (&lt;code&gt;web/src/addons/&lt;/code&gt;) mounts an add-on&#x27;s pages, navigation entries and API calls only when its switch is in &lt;code&gt;featuresEnabled&lt;/code&gt;. Without it the page address shows &lt;b&gt;Page not found&lt;/b&gt;." style="text;whiteSpace=wrap;html=1;fontSize=17;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="1094" y="914" width="684" height="80" as="geometry" />
         </mxCell>
         <mxCell id="n-41" value="&lt;font color=&quot;#fcfcfc&quot;&gt;&lt;b&gt;9&lt;/b&gt;&lt;/font&gt;" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#66B2FF;strokeColor=#ffffff;" vertex="1" parent="1">
-          <mxGeometry x="1058" y="712.0" width="25" height="25" as="geometry" />
+          <mxGeometry x="1058" y="1039.5" width="25" height="25" as="geometry" />
         </mxCell>
-        <mxCell id="panel-t-42" value="The CLI registers an add-on&#x27;s commands from &lt;code&gt;commands/addon/&lt;/code&gt;. After &lt;code&gt;vamscli auth login&lt;/code&gt; reads the switches, a command of an add-on that is not deployed is not listed and refuses to run." style="text;whiteSpace=wrap;html=1;fontSize=12;verticalAlign=middle;" vertex="1" parent="1">
-          <mxGeometry x="1094" y="698" width="544" height="53" as="geometry" />
+        <mxCell id="panel-t-42" value="The CLI registers an add-on&#x27;s commands from &lt;code&gt;commands/addon/&lt;/code&gt;. After &lt;code&gt;vamscli auth login&lt;/code&gt; reads the switches, a command of an add-on that is not deployed is not listed and refuses to run." style="text;whiteSpace=wrap;html=1;fontSize=17;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="1094" y="1012" width="684" height="80" as="geometry" />
         </mxCell>
         <mxCell id="n-43" value="&lt;font color=&quot;#fcfcfc&quot;&gt;&lt;b&gt;10&lt;/b&gt;&lt;/font&gt;" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#66B2FF;strokeColor=#ffffff;" vertex="1" parent="1">
-          <mxGeometry x="1058" y="771.5" width="25" height="25" as="geometry" />
+          <mxGeometry x="1058" y="1125.5" width="25" height="25" as="geometry" />
         </mxCell>
-        <mxCell id="panel-t-44" value="The MCP server (&lt;code&gt;addon_tools/&lt;/code&gt;) registers an add-on&#x27;s tools only when its switch is present and the selected tool sets include the add-on." style="text;whiteSpace=wrap;html=1;fontSize=12;verticalAlign=middle;" vertex="1" parent="1">
-          <mxGeometry x="1094" y="765" width="544" height="38" as="geometry" />
+        <mxCell id="panel-t-44" value="The MCP server (&lt;code&gt;addon_tools/&lt;/code&gt;) registers an add-on&#x27;s tools only when its switch is present and the selected tool sets include the add-on." style="text;whiteSpace=wrap;html=1;fontSize=17;verticalAlign=middle;" vertex="1" parent="1">
+          <mxGeometry x="1094" y="1110" width="684" height="56" as="geometry" />
         </mxCell>
       </root>
     </mxGraphModel>
