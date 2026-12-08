@@ -25,6 +25,8 @@ import { versionFilePath } from "../versionFilePath";
 
 interface AssetVersionListProps {
     onRevertVersion: (version: AssetVersion) => void;
+    /** Set when the role may not revert: each Revert button is greyed with this reason. */
+    revertDisabledReason?: string;
     onVersionSelect: (version: AssetVersion) => void;
     onEditVersion: (version: AssetVersion) => void;
     onArchiveVersion: (version: AssetVersion) => void;
@@ -32,6 +34,7 @@ interface AssetVersionListProps {
 
 export const AssetVersionList: React.FC<AssetVersionListProps> = ({
     onRevertVersion,
+    revertDisabledReason,
     onVersionSelect,
     onEditVersion,
     onArchiveVersion,
@@ -469,7 +472,12 @@ export const AssetVersionList: React.FC<AssetVersionListProps> = ({
                     </Button>
                     {/* Only show revert button for non-current versions */}
                     {!item.isCurrent && !item.isArchived && (
-                        <Button onClick={() => onRevertVersion(item)} iconName="undo">
+                        <Button
+                            onClick={() => onRevertVersion(item)}
+                            iconName="undo"
+                            disabled={!!revertDisabledReason}
+                            disabledReason={revertDisabledReason}
+                        >
                             Revert
                         </Button>
                     )}
