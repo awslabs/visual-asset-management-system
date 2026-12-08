@@ -27,7 +27,7 @@ re-stamps `lastChangeSource` / `lastChangeAt`. A pipeline rule's own metadata ou
 re-evaluate the asset on it.
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from botocore.exceptions import ClientError
 
@@ -106,6 +106,15 @@ def is_provenance_only_change(old_image, new_image):
     return bool(changed) and changed <= PROVENANCE_STAMP_ATTRIBUTES
 
 
+def _one_second_before(instant):
+    """`instant` (an ISO-8601 string) one second earlier, in the same format; the string unchanged
+    when it does not parse."""
+    try:
+        return (datetime.fromisoformat(instant) - timedelta(seconds=1)).isoformat(timespec="microseconds")
+    except (TypeError, ValueError):
+        return instant
+
+
 def record_indexed_change(table, database_id, asset_id, source, change_at,
                           workflow_execution_id=None):
     """Record a change the compliance trigger read from an indexer event (a metadata, file-attribute,
@@ -120,24 +129,36 @@ def record_indexed_change(table, database_id, asset_id, source, change_at,
     only while it exists under `databaseId` (an archived or deleted asset is not stamped) and its
     `lastChangeAt` is absent or not later than `change_at`. A user change also overwrites a later
     `workflowExecution` stamp, since that stamp's MODIFY starts no evaluation and the user change
-    would otherwise never be evaluated. `lastUploadAt` and `lastAssetVersionAt` are left as they are.
+    would otherwise never be evaluated. `lastUploadAt` and `lastAssetVersionAt` are left as they are. A change inside a finished asset-version
+    revert's window (start mark to closing `lastAssetVersionAt`) is not stamped either: the closing stamp's
+    evaluation covers it.
 
     Returns True when the row was stamped and False when the condition did not hold. Any other error
     is raised: the caller retries the event rather than lose the change."""
     names = {"#src": "lastChangeSource", "#at": "lastChangeAt", "#rec": "lastChangeRecordedAt",
-             "#wf": "lastChangeWorkflowExecutionId", "#asset": "assetId"}
+             "#wf": "lastChangeWorkflowExecutionId", "#asset": "assetId",
+             "#rs": ASSET_VERSION_REVERT_STARTED_ATTRIBUTE, "#ver": "lastAssetVersionAt"}
     values = {":at": change_at, ":rec": datetime.now(timezone.utc).isoformat(timespec="microseconds")}
+    # A change made inside a finished revert's window (from its start mark to its closing
+    # `lastAssetVersionAt`) is covered by the evaluation that closing stamp starts, so it is not
+    # stamped, which would start another. `change_at` is the stream's instant rounded up to the
+    # next second, so the window's end is compared with the instant one second earlier.
+    values[":floor"] = _one_second_before(change_at)
+    outside_revert_window = ("(attribute_not_exists(#rs) OR attribute_not_exists(#ver) OR #ver < #rs "
+                             "OR #rs > :at OR #ver < :floor)")
     if workflow_execution_id:
         values[":src"] = VAMS_CHANGE_SOURCE_WORKFLOW_EXECUTION
         values[":wf"] = workflow_execution_id
         expression = "SET #src = :src, #at = :at, #rec = :rec, #wf = :wf"
-        condition = "attribute_exists(#asset) AND (attribute_not_exists(#at) OR #at <= :at)"
+        condition = ("attribute_exists(#asset) AND (attribute_not_exists(#at) OR #at <= :at) "
+                     f"AND {outside_revert_window}")
     else:
         values[":src"] = source
         values[":wfsrc"] = VAMS_CHANGE_SOURCE_WORKFLOW_EXECUTION
         expression = "SET #src = :src, #at = :at, #rec = :rec REMOVE #wf"
         condition = ("attribute_exists(#asset) AND "
-                     "(attribute_not_exists(#at) OR #at <= :at OR #src = :wfsrc)")
+                     "(attribute_not_exists(#at) OR #at <= :at OR #src = :wfsrc) "
+                     f"AND {outside_revert_window}")
     try:
         table.update_item(
             Key={"databaseId": database_id, "assetId": asset_id},
