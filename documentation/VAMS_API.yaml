@@ -4056,7 +4056,7 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized to revert this asset.
+                    description: Not authorized to revert this asset. A request with revertMetadata set also needs the metadata delete permission.
                     content:
                         application/json:
                             schema:
@@ -19706,7 +19706,7 @@ components:
                 revertMetadata:
                     type: boolean
                     default: false
-                    description: "Whether to revert metadata and attributes to the target version state. When true, replaces the asset-level metadata and the metadata/attributes of the files the revert restores with the target version's; other files keep theirs."
+                    description: "Whether to revert metadata and attributes to the target version state. When true, replaces the asset-level metadata and the metadata/attributes of the files the revert restores with the target version's; other files keep theirs. Requires the metadata delete permission: the DELETE method on the asset's metadata route and delete access to the asset. Without it the request is refused with 403 before anything is written."
         
         bucket:
             type: object

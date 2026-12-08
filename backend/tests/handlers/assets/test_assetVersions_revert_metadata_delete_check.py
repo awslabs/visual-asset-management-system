@@ -3,6 +3,7 @@
 
 """A version revert that restores metadata also needs the metadata routes' DELETE permission."""
 
+import json
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -38,10 +39,31 @@ def _enforcer(route_delete_allowed, asset_delete_allowed=True):
 @pytest.mark.unit
 class TestRevertMetadataNeedsDelete:
     def test_route_delete_missing_is_refused_before_any_write(self):
+        enforcer = _enforcer(route_delete_allowed=False)
         response, spy = _invoke(_REVERT_WITH_METADATA, authorizer={"cognito:username": "alice"},
-                                enforcer=_enforcer(route_delete_allowed=False))
+                                enforcer=enforcer)
         assert response["statusCode"] == 403
+        # The generic refusal body: no reason, no existence information
+        assert json.loads(response["body"]) == {"message": "Not Authorized"}
         spy.assert_not_called()
+        # The denial is decided (and audited) by enforceAPI on the metadata route with the DELETE method
+        denied = [c for c in enforcer.return_value.enforceAPI.call_args_list if c.args[1:] == ("DELETE",)]
+        assert len(denied) == 1
+        assert denied[0].args[0]["requestContext"]["http"]["path"] == f"/database/{_DB}/assets/{_ASSET}/metadata"
+
+    def test_an_event_without_a_request_context_is_decided_by_the_enforcer_not_a_key_error(self):
+        m = _load_asset_versions()
+        enforcer = _enforcer(route_delete_allowed=False)
+        event = {"lambdaCrossCall": True, "pathParameters": {"databaseId": _DB, "assetId": _ASSET,
+                                                              "assetVersionId": "1"},
+                 "body": json.dumps({"comment": "c", "revertMetadata": True})}
+        business = MagicMock()
+        with patch.object(m, "request_to_claims", MagicMock(return_value={"tokens": ["SYSTEM_USER"], "roles": []})), \
+                patch.object(m, "logger", MagicMock()), patch.object(m, "CasbinEnforcer", enforcer), \
+                patch.object(m, "revert_asset_version", business):
+            response = m.handle_revert_version(event, MagicMock())
+        assert response["statusCode"] == 403
+        business.assert_not_called()
 
     def test_route_delete_checked_against_the_metadata_route(self):
         enforcer = _enforcer(route_delete_allowed=True)
