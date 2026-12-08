@@ -52,7 +52,7 @@ npm 11.21 and later print an `install scripts not yet covered by allowScripts` w
 
 Docker is the default and most widely tested container engine for building VAMS. However, AWS CDK also supports Docker-compatible alternatives. If your organization restricts Docker Desktop or prefers open-source tooling, you can use one of the following:
 
--   **[Finch](https://aws.github.io/finch/)** (AWS recommended) — An open-source container development tool from AWS that provides a native CLI experience on macOS and Windows without requiring Docker Desktop.
+-   **[Finch](https://runfinch.com/)** (AWS recommended) — An open-source container development tool from AWS that provides a native CLI experience on macOS and Windows without requiring Docker Desktop.
 -   **[Podman](https://podman.io/)** — A daemonless, open-source container engine that can serve as a drop-in replacement for Docker.
 
 To use an alternative container engine with AWS CDK, you must configure the `CDK_DOCKER` environment variable to point to your chosen tool's CLI. For detailed setup instructions, see:

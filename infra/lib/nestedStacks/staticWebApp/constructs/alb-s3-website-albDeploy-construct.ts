@@ -10,6 +10,7 @@ import * as iam from "aws-cdk-lib/aws-iam";
 import {
     requireTLSAndAdditionalPolicyAddToResourcePolicy,
     suppressCdkNagLambda,
+    suppressCdkNagUnscopableResourceWildcard,
 } from "../../../helper/security";
 import { aws_wafv2 as wafv2 } from "aws-cdk-lib";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
@@ -263,6 +264,12 @@ export class AlbS3WebsiteAlbDeployConstruct extends Construct {
             );
 
             suppressCdkNagLambda(getVpcEndpointIpsFunction);
+            suppressCdkNagUnscopableResourceWildcard(
+                getVpcEndpointIpsFunction,
+                "ec2:DescribeNetworkInterfaces is read-only and supports no resource-level " +
+                    "permissions, so Resource must be '*'. It reads the interfaces of the S3 VPC " +
+                    "endpoint, whose ids the custom resource passes."
+            );
 
             // Create custom resource provider
             const getVpcEndpointIpsProvider = new customResources.Provider(

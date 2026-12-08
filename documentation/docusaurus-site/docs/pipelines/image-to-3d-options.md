@@ -982,8 +982,9 @@ Step1X-3D case surfaced only because a build failed compiling it.
 
 ## Measurements
 
-Everything here is from recorded live rounds in
-`backendPipelines/genAi/imageTo3d/benchmark/baselines/`. Read the caveats: they are what make the
+Everything here is from recorded live rounds of the benchmark harness in
+`backendPipelines/genAi/imageTo3d/benchmark/`, whose `README.md` describes how to run and record a
+round; the recorded rounds themselves are not shipped. Read the caveats: they are what make the
 numbers usable.
 
 :::warning[What a single run does and does not tell you]

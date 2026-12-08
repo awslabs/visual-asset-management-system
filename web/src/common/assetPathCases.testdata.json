@@ -1,10 +1,14 @@
 {
     "_comment": [
         "The asset path rule, stated once for the backend (relative_path_in in",
-        " backend/backend/common/assetLocations.py) and the web (pathInAsset and",
-        " storedKeyPathInAsset in web/src/common/assetPaths.ts). Both test suites",
-        " read this file (#2375), so the two implementations cannot drift apart",
-        " while both of their hand-written tables still pass.",
+        " backend/backend/common/assetLocations.py), the web (pathInAsset and",
+        " storedKeyPathInAsset in web/src/common/assetPaths.ts) and the two",
+        " connector copies (path_in_asset in tools/VamsCLI/vamscli/utils/asset_paths.py",
+        " and stored_key_path_in_asset in the Isaac Sim connector's asset_paths.py).",
+        " The backend and web suites read this file (#2375), and",
+        " backend/tests/common/test_assetPathCopies.py holds both connector copies to",
+        " `path` on every row (#2497), so no copy can drift from the backend's rule",
+        " while its own hand-written table still passes.",
         "",
         " Each case is one stored location and the keys it may or may not hold.",
         " `path` is the path in the asset as the backend states it, with its",
@@ -242,6 +246,22 @@
             ]
         },
         {
+            "name": "a file named like a preview stem, with overlapping markers (#2504)",
+            "location": "p/x.previewFile",
+            "keys": [
+                {
+                    "key": "p/x.previewFile.previewFile.z",
+                    "path": "/x.previewFile.previewFile.z",
+                    "why": "the file's own preview: its marker overlaps the end of the file name, so a search that skips overlapping markers misses it"
+                },
+                {
+                    "key": "p/x.previewFile/x.previewFile.previewFile.png",
+                    "path": "/x.previewFile/x.previewFile.previewFile.png",
+                    "why": "a preview of the companion entry named like the file, one level down; read at a non-overlapping marker it would take the file's own preview's form"
+                }
+            ]
+        },
+        {
             "name": "a file named .previewFile.x",
             "location": "p/.previewFile.x",
             "keys": [
@@ -287,6 +307,29 @@
                     "key": "projects/building-a//x",
                     "path": "//x",
                     "why": "an empty segment is kept: exactly one leading \"/\" is dropped"
+                }
+            ]
+        },
+        {
+            "name": "a folder under a base prefix and a database",
+            "location": "fr-t1/db1/x1/",
+            "keys": [
+                { "key": "fr-t1/db1/x1/top.obj", "path": "/top.obj" },
+                { "key": "fr-t1/db1/x1/sub/a.png", "path": "/sub/a.png" },
+                {
+                    "key": "fr-t1/db1/x1/x1",
+                    "path": "/x1",
+                    "why": "a folder location has no chain: an entry named like the folder sits at its own path"
+                },
+                {
+                    "key": "fr-t1/db1/x10/top.obj",
+                    "path": null,
+                    "why": "a sibling folder that shares the location's characters"
+                },
+                {
+                    "key": "db1/x1/top.obj",
+                    "path": null,
+                    "why": "the same asset path without the base prefix is another key"
                 }
             ]
         },

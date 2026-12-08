@@ -60,9 +60,7 @@ def path_in_asset(stored_key: Optional[str], asset_location_key: Optional[str]) 
     if not location or not key:
         return None
     if not _contains(location, key):
-        # A folder location also holds its own marker written without the trailing slash.
-        if location.endswith("/") and key == location[:-1]:
-            return "/"
+        # As the backend: a folder location does not hold its own name without the trailing slash.
         return None
     if location.endswith("/"):
         return "/" + key[len(location):]

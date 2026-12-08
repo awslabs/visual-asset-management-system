@@ -19,6 +19,7 @@ directory's test module runs its own cases, under the conftest that lets its han
 import importlib.util
 import json
 import os
+import sys
 import types
 from typing import NamedTuple, Optional, Tuple
 from unittest.mock import MagicMock
@@ -44,6 +45,10 @@ class _Recorder:
 
     calls = []
     allow = 0
+    # The operation names of the real AWS calls the run made, each refused (``_refuse_aws_call``), and
+    # the exception types the handler answered 500 for.
+    aws_calls = []
+    errors = []
 
     def __init__(self, *args, **kwargs):
         # The compliance routes make their asset GET on the engine itself (AssetAccess._asset_readable).
@@ -66,9 +71,10 @@ class _Recorder:
         return set(fields)
 
 
-# The pass a case runs in: the scope's database (GLOBAL for an entry with a GLOBAL-only check) and
-# whether the stored record is live or archived (for an entry that acts on either).
-_PASS = {"database": DATABASE_ID, "archived": False}
+# The pass a case runs in: the scope's database (GLOBAL for an entry with a GLOBAL-only check),
+# whether the stored record is live or archived (for an entry that acts on either), and whether the
+# tables accept writes (only when every check is allowed, so the handler can go on past its first write).
+_PASS = {"database": DATABASE_ID, "archived": False, "writes": False}
 
 
 def _scope_database():
@@ -101,18 +107,32 @@ def stored_record():
             "workflowName": WORKFLOW_ID, "assetType": "folder", "tags": [], "description": "d",
             "isDistributable": True, "bucketId": "b", "triggerType": "fileUpload",
             "dateCreated": "2026-01-01T00:00:00Z", "metadataSchemaEntityType": "assetMetadata",
-            "schemaName": "scope-schema"}
+            "schemaName": "scope-schema", "bucketName": "scope-bucket", "baseAssetsPrefix": "/",
+            "assetLocation": {"Key": ASSET_ID + "/"},
+            "schemaBody": json.dumps({"schemaFormat": "vams-rules-v1", "rules": []})}
+
+
+def _condition_values(condition):
+    if condition is None or not hasattr(condition, "get_expression"):
+        return
+    for value in condition.get_expression().get("values", ()):
+        yield value
+        yield from _condition_values(value)
 
 
 def _names_archived(condition):
     """Whether a key condition names an archived partition."""
-    if condition is None or not hasattr(condition, "get_expression"):
-        return False
-    for value in condition.get_expression().get("values", ()):
-        if _names_archived(value) or (
-                isinstance(value, str) and value.endswith(sc.ARCHIVED_DATABASE_ID_SUFFIX)):
-            return True
-    return False
+    return any(isinstance(value, str) and value.endswith(sc.ARCHIVED_DATABASE_ID_SUFFIX)
+               for value in _condition_values(condition))
+
+
+def _names_scope_database(condition):
+    """Whether a key condition names the scope's database (live or archived), as a key or a key prefix;
+    a query on another key (a bucket id) answers the stored record in either pass."""
+    database = _scope_database()
+    return any(isinstance(value, str) and (value == database or value.startswith(database + ":")
+                                           or value.startswith(database + sc.ARCHIVED_DATABASE_ID_SUFFIX))
+               for value in _condition_values(condition))
 
 
 class _Table:
@@ -129,7 +149,8 @@ class _Table:
         return {"Item": {**self.record, **(Key or {})}}
 
     def query(self, **kwargs):
-        if _names_archived(kwargs.get("KeyConditionExpression")) != _PASS["archived"]:
+        condition = kwargs.get("KeyConditionExpression")
+        if _names_scope_database(condition) and _names_archived(condition) != _PASS["archived"]:
             return {"Items": [], "Count": 0}
         return {"Items": [dict(self.record)], "Count": 1}
 
@@ -137,7 +158,9 @@ class _Table:
         return {"Items": [dict(self.record)], "Count": 1}
 
     def _write(self, **kwargs):
-        raise AssertionError("a refused request wrote")
+        if not _PASS["writes"]:
+            raise AssertionError("a refused request wrote")
+        return {"Attributes": dict(self.record)}
 
     put_item = update_item = delete_item = _write
 
@@ -156,8 +179,38 @@ class _Resource:
         return MagicMock(name=f"resource.{name}")
 
 
+def _from_the_audit_logger(client):
+    """Whether a call on ``client`` is a CloudWatch Logs call made by the audit logger's own code
+    (customLogging/auditLogging.py, in whichever copy of it the handler loaded)."""
+    service = getattr(getattr(getattr(client, "meta", None), "service_model", None), "service_name", None)
+    if service != "logs":
+        return False
+    frame = sys._getframe(2)
+    while frame is not None:
+        if frame.f_globals.get("__name__", "").endswith("customLogging.auditLogging"):
+            return True
+        frame = frame.f_back
+    return False
+
+
 def _refuse_aws_call(self, operation_name, api_params):
+    # The audit logger writes to CloudWatch Logs only when the AUDIT_LOG_* names resolve, which the
+    # tests/common audit tests set at import and never restore: in a full run every worker has them, in
+    # a run of the tie modules alone none does. Its writes are refused like every call but not recorded
+    # as a cause; any other call, a CloudWatch Logs call from other code included, is recorded.
+    if not _from_the_audit_logger(self):
+        _Recorder.aws_calls.append(operation_name)
     raise AssertionError(f"a real AWS call: {operation_name}")
+
+
+def _recording_internal_error(internal_error):
+    """The handler's 500 answer, recording the type of the exception it answers for."""
+    def recording(*args, **kwargs):
+        error = sys.exc_info()[1]
+        if error is not None:
+            _Recorder.errors.append(type(error).__name__)
+        return internal_error(*args, **kwargs)
+    return recording
 
 
 def _isolate(monkeypatch, module, record):
@@ -170,9 +223,22 @@ def _isolate(monkeypatch, module, record):
     _replace_aws_objects(monkeypatch, module, record)
     monkeypatch.setattr(module, "CasbinEnforcer", _Recorder)
     monkeypatch.setattr(module, "request_to_claims", lambda event: dict(CLAIMS))
+    if callable(getattr(module, "internal_error", None)):
+        monkeypatch.setattr(module, "internal_error", _recording_internal_error(module.internal_error))
+    # The asset history helper writes through its own table, which another test may have left unset
+    # or mocked on its module; stand it in, so the history write is the same in every test order.
+    for value in list(vars(module).values()):
+        if getattr(value, "__module__", None) == "common.assetHistory" and hasattr(value, "__globals__"):
+            monkeypatch.setitem(value.__globals__, "asset_history_table", _Table(record))
     for name in ("log_action", "log_authorization", "log_authorization_api"):
         if hasattr(module, name):
             monkeypatch.setattr(module, name, MagicMock())
+
+
+_DYNAMODB_PATH = os.path.join(os.path.dirname(__file__), "..", "..", "..", "backend", "common", "dynamodb.py")
+_dynamodb_spec = importlib.util.spec_from_file_location("_common_dynamodb_for_handler_tests", _DYNAMODB_PATH)
+_dynamodb = importlib.util.module_from_spec(_dynamodb_spec)
+_dynamodb_spec.loader.exec_module(_dynamodb)
 
 
 def _replace_aws_objects(monkeypatch, module, record):
@@ -180,12 +246,22 @@ def _replace_aws_objects(monkeypatch, module, record):
         type_name = type(value).__name__
         cls_module = type(value).__module__ or ""
         stand_in = isinstance(value, MagicMock)  # a module loaded with boto3 stubbed
-        if type_name == "dynamodb.Table" or (stand_in and attr.endswith("_table")):
+        # A table another test left on a shared handler copy (a fake with get_item) is replaced too.
+        if type_name == "dynamodb.Table" or (
+                attr.endswith("_table") and (stand_in or hasattr(value, "get_item"))):
             monkeypatch.setattr(module, attr, _Table(record))
         elif type_name == "dynamodb.ServiceResource" or (stand_in and attr == "dynamodb"):
             monkeypatch.setattr(module, attr, _Resource(record))
-        elif cls_module.startswith("botocore.client"):
+        elif (cls_module.startswith("botocore.client") or type_name == "RegionRoutingS3Client"
+              or (stand_in and (attr.endswith("_client") or attr == "s3"))):
+            # A fresh mock, so a client another test configured on a shared handler copy answers
+            # the same here whatever ran before.
             monkeypatch.setattr(module, attr, MagicMock(name=attr))
+        elif stand_in and callable(getattr(_dynamodb, attr, None)):
+            # tests/conftest.py stands a mock in for common.dynamodb, so a handler copy loaded while
+            # it is registered binds mocks for its helpers; bind the real ones, so the allow-all
+            # answer does not depend on which copy a test loaded.
+            monkeypatch.setattr(module, attr, getattr(_dynamodb, attr))
 
 
 _PATH_VALUES = {
@@ -283,7 +359,8 @@ CASES = [
          proxy="f1.txt/preview/p.png"),
     Case("assets.assetExportService", _A + "/export", "POST", {}),
     Case("assets.assetHistory", _A + "/assetHistory", "GET"),
-    Case("zipDownloads.zipDownloadService", _A + "/download/zip", "GET"),
+    # The zip listing decides each listed request's asset on its own (a refused row is left out).
+    Case("zipDownloads.zipDownloadService", _A + "/download/zip", "GET", per_item=(("asset", "GET"),)),
     Case("zipDownloads.zipDownloadService", _A + "/download/zip", "POST",
          {"selection": [{"type": "asset", "relativePath": "/"}]}),
     Case("zipDownloads.zipDownloadService", _A + "/download/zip/{requestId}", "GET"),
@@ -349,7 +426,8 @@ CASES = [
     Case("pipelines.pipelineService", _P, "DELETE"),
     Case("pipelines.pipelineTemplateService", _P + "/templates", "GET"),
     Case("pipelines.pipelineTemplateService", _P + "/templates", "POST",
-         {"templateId": "scope-template", "configFormat": "json", "configBody": "{}"}, passes=("global",)),
+         {"templateId": "scope-template", "templateName": "scope-template", "configFormat": "json",
+          "configBody": "{}"}, passes=("global",)),
     Case("pipelines.pipelineTemplateService", _P + "/templates/{templateId}", "GET"),
     Case("pipelines.pipelineTemplateService", _P + "/templates/{templateId}", "PUT", {"description": "after"}),
     Case("pipelines.pipelineTemplateService", _P + "/templates/{templateId}", "DELETE", passes=("global",)),
@@ -405,6 +483,125 @@ def cases_for(directory):
     return [case for case in CASES if case.module.split(".")[0] == directory]
 
 
+# What a case's allow-all pass answers when it is not a plain success, per case id: a (status, cause)
+# pair for every pass, or a dict of them per pass ("live", "archived", "global"); see ``outcome`` for the
+# cause. With every check allowed the handler runs on the stand-in tables (one stored record answering
+# every read, writes accepted) and mocked S3 clients, and any other real AWS call is refused. Where that
+# stops the handler before its last step, the stop and its cause are declared here, so a run that stops
+# anywhere else, or at the same status for another cause, fails; a check the handler makes only after a
+# declared stop is not compared with the entry.
+ALLOW_ALL_STOPS = {
+    # A success that is not 200: a database binding is accepted and applied to its assets afterwards.
+    "PUT /compliance/bind/{databaseId}": (202, ""),
+    # A real read the harness refuses (a client it does not stand in): the database-wide evaluation's
+    # asset row check (complianceTrigger.asset_row_exists) and a comment's own read
+    # (commentService.get_single_comment).
+    "POST /compliance/evaluate/{databaseId}": (500, "GetItem"),
+    "PUT /comments/database/{databaseId}/assets/{assetId}/{commentId}": (500, "GetItem"),
+    # The one stored record answers every read: a create finds its id taken, a database finds
+    # workflows, a state-specific route finds the asset in another state, a history listing finds no
+    # history fields, a zip finds no files and its archive no finished state.
+    "PUT /database/{databaseId}/assets/{assetId}/unarchiveAsset": (
+        400, "VAMS General Error: Asset is not archived. Only archived assets can be unarchived."),
+    "DELETE /database/{databaseId}/assets/{assetId}/deleteAssetPreview": (
+        400, "VAMS General Error: Asset scope-asset does not have a preview file"),
+    "GET /database/{databaseId}/assets/{assetId}/assetHistory": (
+        400, "historyRecordId: field required; recordDate: field required; changeSource: field required; "
+             "changeUserId: field required"),
+    "DELETE /database/{databaseId}": (400, "Database contains active workflows"),
+    "POST /database/{databaseId}/pipelines": (400, "A pipeline with this ID already exists."),
+    "POST /database/{databaseId}/pipelines/{pipelineId}/templates": (400, "A template with this ID already exists."),
+    "POST /database/{databaseId}/workflows": (400, "A workflow with this ID already exists."),
+    "POST /compliance/quarantine/{databaseId}/{assetId}/release": (400, "Asset is not quarantined"),
+    "POST /compliance/quarantine/{databaseId}/{assetId}/exception": (
+        400, "Cannot grant exception: asset is not quarantined"),
+    "DELETE /compliance/quarantine/{databaseId}/{assetId}/exception": (400, "No active exception"),
+    "POST /database/{databaseId}/assets/{assetId}/download/zip": (400, "A selected folder is empty or does not exist"),
+    "POST /database/{databaseId}/assets/{assetId}/download/zip/{requestId}/url": (
+        409, "The archive is not ready for download"),
+    # A mocked S3 client answers a mock where the handler reads an object list, a head, a version list,
+    # a presigned URL or a body.
+    "POST /database/{databaseId}/assets/{assetId}/download": (400, "downloadUrl: str type expected"),
+    "GET /database/{databaseId}/assets/{assetId}/download/stream/{proxy+}": (500, "TypeError"),
+    "GET /database/{databaseId}/assets/{assetId}/auxiliaryPreviewAssets/stream/{proxy+}": (500, "TypeError"),
+    "GET /database/{databaseId}/assets/{assetId}/fileInfo": (
+        400, "contentType: str type expected; lastModified: str type expected; etag: str type expected; "
+             "storageClass: str type expected; isArchived: value could not be parsed to a boolean; "
+             "primaryType: str type expected"),
+    "POST /database/{databaseId}/assets/{assetId}/moveFile": (
+        400, "VAMS General Error: Cannot move or rename archived file. Unarchive it first."),
+    "POST /database/{databaseId}/assets/{assetId}/copyFile": (
+        400, "VAMS General Error: Destination file already exists."),
+    "POST /database/{databaseId}/assets/{assetId}/unarchiveFile": (400, "VAMS General Error: File not found."),
+    "DELETE /database/{databaseId}/assets/{assetId}/deleteFile": (400, "VAMS General Error: File not found."),
+    "DELETE /database/{databaseId}/assets/{assetId}/deleteAuxiliaryPreviewAssetFiles": (
+        400, "VAMS General Error: No auxiliary files found under prefix"),
+    "POST /database/{databaseId}/assets/{assetId}/revertFileVersion/{versionId}": (
+        400, "VAMS General Error: No version history found for file."),
+    "PUT /database/{databaseId}/assets/{assetId}/setPrimaryFile": (
+        400, "VAMS General Error: Cannot set primary type on archived file."),
+    # Other stand-in answers a handler cannot use: a missing field (KeyError), the asset links
+    # lookup, and a comment delete whose service answers its own 500 with no exception recorded.
+    "POST /database/{databaseId}/assets/{assetId}/export": (
+        400, "VAMS General Error: Error retrieving asset relationships"),
+    "DELETE /database/{databaseId}/pipelines/{pipelineId}/templates/{templateId}": (500, "KeyError"),
+    "PUT /database/{databaseId}/pipelines/{pipelineId}/templates/{templateId}/tagSchema": (500, "KeyError"),
+    "GET /database/{databaseId}/assets/{assetId}/asset-links": (500, "KeyError"),
+    "DELETE /comments/database/{databaseId}/assets/{assetId}/{commentId}": (500, "Internal Server Error"),
+}
+
+# The status a route answers when its first Tier 2 check is refused, where it is not 403: these routes
+# answer a refused caller as if the object did not exist.
+REFUSAL_STATUS = {
+    "GET /database/{databaseId}": 404,
+    "GET /database/{databaseId}/assets/{assetId}/download/zip": 404,
+    "POST /database/{databaseId}/assets/{assetId}/download/zip": 404,
+    "GET /database/{databaseId}/assets/{assetId}/download/zip/{requestId}": 404,
+    "DELETE /database/{databaseId}/assets/{assetId}/download/zip/{requestId}": 404,
+    "POST /database/{databaseId}/assets/{assetId}/download/zip/{requestId}/url": 404,
+    "GET /database/{databaseId}/assets/{assetId}/download/zip-all-users": 404,
+}
+
+
+_SUCCESS = (200, "")
+
+
+def _allow_all_outcome(case, database, archived):
+    stop = ALLOW_ALL_STOPS.get(case.id, _SUCCESS)
+    if isinstance(stop, tuple):
+        return stop
+    return stop.get("global" if database == "GLOBAL" else "archived" if archived else "live", _SUCCESS)
+
+
+def _message(response):
+    try:
+        return str(json.loads(response.get("body") or "{}").get("message", ""))
+    except (AttributeError, TypeError, ValueError):
+        return ""
+
+
+def outcome(response):
+    """The last run's answer: its status and what caused it, which is the real AWS calls it made (each
+    refused), else the type of the exception a 500 answers for, else the message of a non-2xx answer;
+    empty for a 2xx that made no real call."""
+    status = _status(response)
+    if _Recorder.aws_calls:
+        return status, ",".join(_Recorder.aws_calls)
+    if status is not None and status >= 500 and _Recorder.errors:
+        return status, _Recorder.errors[-1]
+    if status is None or status >= 300:
+        return status, _message(response)
+    return status, ""
+
+
+def _succeeded(response):
+    """Whether the request answered a 2xx: what a refused per-item check, a refused Tier 1 check on
+    another route and an empty entry's refused run must answer, so a refusal turned into a 404, 400 or
+    500 fails too."""
+    status = _status(response)
+    return status is not None and 200 <= status < 300
+
+
 ALLOW_ALL = 1000
 
 
@@ -414,14 +611,17 @@ def run(monkeypatch, module, case, allow=0, database=DATABASE_ID, archived=False
     checks and the response."""
     monkeypatch.setitem(_PASS, "database", database)
     monkeypatch.setitem(_PASS, "archived", archived)
+    monkeypatch.setitem(_PASS, "writes", allow >= ALLOW_ALL)
     _isolate(monkeypatch, module, stored_record())
     _Recorder.calls = []
     _Recorder.allow = allow
+    _Recorder.aws_calls = []
+    _Recorder.errors = []
     try:
         response = module.lambda_handler(
             _event(case.method, case.template, case.body, case.query, case.proxy), None)
     finally:
-        _PASS.update(database=DATABASE_ID, archived=False)
+        _PASS.update(database=DATABASE_ID, archived=False, writes=False)
     return list(_Recorder.calls), response
 
 
@@ -464,20 +664,24 @@ def _passes(case, entry):
 def assert_case(monkeypatch, module, case):
     """The handler's Tier 2 checks are the table's entry for the route, in order, and no more.
 
-    With every check refused, the first check is the entry's first and the request is refused (a route
-    whose entry is empty, a list the handler filters per item, answers no refusal instead). With every
-    check allowed, the handler's whole sequence of checks, less those the case names as checks on a
-    body-named object, is the entry's checks that apply to the pass, one for one, each with its object
-    type, action, database id form and fixed field. A dropped, added, reordered or changed check,
-    trailing ones included, therefore fails. Each entry is driven in every pass ``_passes`` names.
+    With every check refused, the first check is the entry's first and the request answers the route's
+    refusal status (``REFUSAL_STATUS``, else 403); a route whose entry is empty, a list the handler
+    filters per item, answers a 2xx instead. With every check allowed, the handler's whole sequence of
+    checks, less those the case names as checks on a body-named object, is the entry's checks that apply
+    to the pass, one for one, each with its object type, action, database id form and fixed field, and
+    the request answers 200 with no real AWS call, or the stop ``ALLOW_ALL_STOPS`` declares for it with
+    its cause. A dropped, added, reordered or changed check, trailing ones included, therefore fails, and
+    so does a run that stops early or for another cause. Refusing a per-item check or a Tier 1 check on
+    another route must still answer a 2xx. Each entry is driven in every pass ``_passes`` names.
     """
     entry = sc.SCOPED_TIER_TWO_CHECKS[(case.template, case.method)]
     calls, response = run(monkeypatch, module, case)
     if not entry:
-        assert _status(response) not in (401, 403), (response, calls)
+        # A list filtered per item answers its (possibly empty) list, whatever is refused.
+        assert _succeeded(response), (response, calls)
         return calls
     assert calls, f"{case.id} reached no Tier 2 check: {response}"
-    assert _status(response) in (403, 404), (response, calls)
+    assert _status(response) == REFUSAL_STATUS.get(case.id, 403), (response, calls)
     reached = [check for check in entry if check.when != sc.WHEN_GLOBAL_DATABASE]
     _assert_check(case, calls[0], reached[0], DATABASE_ID, False, calls)
     for database, archived in _passes(case, entry):
@@ -485,6 +689,7 @@ def assert_case(monkeypatch, module, case):
                     if check.when != sc.WHEN_GLOBAL_DATABASE or database == "GLOBAL"]
         calls, response = run(monkeypatch, module, case, allow=ALLOW_ALL, database=database,
                               archived=archived)
+        answered = outcome(response)
         where = f"{case.id} ({database}, {'archived' if archived else 'live'} record)"
         remaining = list(expected)
         for position, call in enumerate(calls):
@@ -492,18 +697,23 @@ def assert_case(monkeypatch, module, case):
                 remaining.pop(0)
                 continue
             kind = (call[0].get("object__type"), call[1])
-            if kind in case.per_item:
+            # An "api" object is a Tier 1 decision on another route (the zip list's per-row flags),
+            # outside the Tier 2 table; like a per-item check, refusing it must not refuse the request.
+            if kind in case.per_item or kind[0] == "api":
                 # Refusing a per-item check leaves the item out; it does not refuse the request.
                 _, refused = run(monkeypatch, module, case, allow=position, database=database,
                                  archived=archived)
-                assert _status(refused) not in (401, 403), (where, kind, refused)
+                assert _succeeded(refused), (where, kind, refused)
                 continue
-            # An "api" object is a Tier 1 decision on another route (the zip list's per-row flags),
-            # outside the Tier 2 table.
-            assert kind[0] == "api" or kind in case.skip, (
+            assert kind in case.skip, (
                 f"{where}: check {position + 1} {call} is not the entry's next check "
                 f"{remaining[:1]} and the case does not name it as a body-named or per-item check: {calls}")
         assert not remaining, f"{where}: the handler never made {remaining}: {calls} (response {response})"
+        # A run that stops before the handler's last step hides any check after the stop, so the stop
+        # and its cause are declared, and a stop at the same status for another cause fails too.
+        assert answered == _allow_all_outcome(case, database, archived), (
+            f"{where}: answered {answered} with every check allowed, not "
+            f"{_allow_all_outcome(case, database, archived)} (ALLOW_ALL_STOPS): {response}")
     return calls
 
 
