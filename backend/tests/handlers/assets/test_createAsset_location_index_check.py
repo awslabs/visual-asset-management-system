@@ -166,46 +166,128 @@ class TestExistingKeyFolderWithoutMarker:
 
 
 @pytest.mark.unit
-class TestSameKeyInAnotherBucketOfTheDatabase:
+class TestAuxiliaryBaseOverlapInAnotherBucketOfTheDatabase:
     """The auxiliary bucket keys an asset's preview and viewer data `{databaseId}/{file key}/`, with no
-    bucket in the key, so one database cannot hold the same key in two buckets."""
+    bucket in the key, so one database cannot hold overlapping auxiliary bases in two buckets (#2355)."""
 
-    def _wire(self, m, ready=True, conflicts_by_bucket=None, buckets=("vams-assets", "other-bucket")):
-        m.index_ready = MagicMock(return_value=ready)
+    def _wire(self, m, monkeypatch, ready=True, conflicts_by_bucket=None, buckets=("vams-assets", "other-bucket")):
+        aux = sys.modules['common.auxBaseCollisions']
+        monkeypatch.setattr(aux, 'index_ready', MagicMock(return_value=ready))
         m.buckets_table = MagicMock()
         m.buckets_table.scan.return_value = {"Items": [{"bucketName": name} for name in buckets]}
         m.asset_table = MagicMock()
         by_bucket = conflicts_by_bucket or {}
-        m.find_conflicts = MagicMock(side_effect=lambda table, bucket, key: list(by_bucket.get(bucket, [])))
+        finder = MagicMock(side_effect=lambda table, bucket, key: list(by_bucket.get(bucket, [])))
+        monkeypatch.setattr(aux, 'find_conflicts', finder)
+        return finder
 
-    def test_same_database_holder_in_another_bucket_is_refused(self):
+    def test_same_database_holder_in_another_bucket_is_refused(self, monkeypatch):
         m = _load_create_asset(fresh=True)
-        self._wire(m, conflicts_by_bucket={"other-bucket": [_entry(database_id="db1", location="shared/x/")]})
+        finder = self._wire(m, monkeypatch, conflicts_by_bucket={
+            "other-bucket": [_entry(database_id="db1", location="shared/x/")]})
         with pytest.raises(m.VAMSGeneralErrorResponse) as raised:
-            m.assert_location_unique_in_database("db1", "vams-assets", "shared/x/")
+            m.assert_location_unique_in_database("db1", "vams-assets", "shared/x/", m.AUX_OVERLAP_EXISTING_KEY_MESSAGE)
         assert IN_USE in str(raised.value)
         assert "in a different bucket" in str(raised.value)
-        m.find_conflicts.assert_called_once_with(m.asset_table, "other-bucket", "shared/x/")
+        assert "owner-1" not in str(raised.value) and "other-bucket" not in str(raised.value)
+        finder.assert_called_once_with(m.asset_table, "other-bucket", "shared/x/")
 
-    def test_an_archived_holder_of_the_same_database_counts(self):
+    @pytest.mark.parametrize("holder, new", [
+        ("shared/", "shared/x/"),          # a folder holding a nested folder
+        ("shared/x/", "shared/"),          # the nested folder against the folder above it
+        ("a/", "a/b.glb"),                 # a folder holding a single file
+        ("x.glb", "x.glb/"),               # a single file against a folder of its own name
+        ("x.glb/", "x.glb"),
+        ("shared/x/", "shared/x/y.glb"),
+    ])
+    def test_overlapping_bases_are_refused_not_only_equal_keys(self, monkeypatch, holder, new):
         m = _load_create_asset(fresh=True)
-        self._wire(m, conflicts_by_bucket={"other-bucket": [_entry(database_id="db1#deleted")]})
+        self._wire(m, monkeypatch, conflicts_by_bucket={"other-bucket": [_entry(database_id="db1", location=holder)]})
+        with pytest.raises(m.AssetLocationInUseError) as raised:
+            m.assert_location_unique_in_database("db1", "vams-assets", new)
+        assert raised.value.reason == "sharedAuxiliaryData"
+        assert raised.value.status_code == 400
+
+    def test_a_key_sharing_pair_with_separate_auxiliary_bases_is_not_refused(self, monkeypatch):
+        # `x.previewFile` and `x` share a preview key but their auxiliary bases `x.previewFile/` and `x/` are apart
+        m = _load_create_asset(fresh=True)
+        self._wire(m, monkeypatch, conflicts_by_bucket={
+            "other-bucket": [_entry(database_id="db1", location="a/x.previewFile")]})
+        m.assert_location_unique_in_database("db1", "vams-assets", "a/x")
+
+    def test_an_archived_holder_of_the_same_database_counts(self, monkeypatch):
+        m = _load_create_asset(fresh=True)
+        self._wire(m, monkeypatch, conflicts_by_bucket={
+            "other-bucket": [_entry(database_id="db1#deleted", location="shared/x/")]})
         with pytest.raises(m.VAMSGeneralErrorResponse):
             m.assert_location_unique_in_database("db1", "vams-assets", "shared/x/")
 
-    def test_another_databases_holder_is_not_a_conflict(self):
+    def test_another_databases_holder_is_not_a_conflict(self, monkeypatch):
         m = _load_create_asset(fresh=True)
-        self._wire(m, conflicts_by_bucket={"other-bucket": [_entry(database_id="db2")]})
+        self._wire(m, monkeypatch, conflicts_by_bucket={"other-bucket": [_entry(database_id="db2")]})
         m.assert_location_unique_in_database("db1", "vams-assets", "shared/x/")
 
-    def test_the_new_buckets_own_holders_are_left_to_the_ownership_check(self):
+    def test_the_new_buckets_own_holders_are_left_to_the_ownership_check(self, monkeypatch):
         m = _load_create_asset(fresh=True)
-        self._wire(m, conflicts_by_bucket={"vams-assets": [_entry(database_id="db1")]})
+        finder = self._wire(m, monkeypatch, conflicts_by_bucket={"vams-assets": [_entry(database_id="db1")]})
         m.assert_location_unique_in_database("db1", "vams-assets", "shared/x/")
-        assert [c.args[1] for c in m.find_conflicts.call_args_list] == ["other-bucket"]
+        assert [c.args[1] for c in finder.call_args_list] == ["other-bucket"]
 
-    def test_index_not_ready_skips_the_check(self):
+    def test_index_not_ready_skips_the_check(self, monkeypatch):
         m = _load_create_asset(fresh=True)
-        self._wire(m, ready=False)
+        finder = self._wire(m, monkeypatch, ready=False)
         m.assert_location_unique_in_database("db1", "vams-assets", "shared/x/")
-        m.find_conflicts.assert_not_called()
+        finder.assert_not_called()
+
+
+@pytest.mark.unit
+class TestBothCreateBranchesRunTheAuxiliaryBaseCheck:
+    def _wire(self, m, refuse):
+        m.asset_table = MagicMock()
+        m.asset_table.get_item.return_value = {}
+        m.database_table = MagicMock()
+        m.database_table.get_item.return_value = {"Item": {"databaseId": "testdb1"}}
+        m.get_default_bucket_details = MagicMock(return_value={
+            "bucketId": "b1", "bucketName": "vams-assets", "baseAssetsPrefix": "assets/"})
+        m.assert_existing_key_not_owned = MagicMock()
+        m.assert_derived_asset_key_not_owned = MagicMock()
+        m.resolve_colocated_bucket_ids = MagicMock(return_value=["b1"])
+        m.check_s3_key_exists = MagicMock(return_value=False)
+        m.check_s3_folder_has_objects = MagicMock(return_value=True)
+        m.check_s3_prefix_exists = MagicMock(return_value=False)
+        m.create_prefix_folder = MagicMock(return_value="v1")
+        m.create_initial_version_record = MagicMock(return_value="0")
+        m.update_asset_count = MagicMock()
+        m.write_asset_history_record = MagicMock()
+        m.validate_tags_exist = MagicMock(return_value=True)
+        m.verify_all_required_tags_satisfied = MagicMock(return_value=True)
+        m.assert_location_unique_in_database = MagicMock(
+            side_effect=m.AssetLocationInUseError("refused", owner="db1:other") if refuse else None)
+
+    @staticmethod
+    def _create(m, existing_key=None):
+        extra = {"bucketExistingKey": existing_key} if existing_key else {}
+        request = m.CreateAssetRequestModel(databaseId="testdb1", assetId="asset-1", assetName="asset-1",
+                                            description="derived create", isDistributable=True, tags=[], **extra)
+        return m.create_asset(request, {"tokens": ["user1"]})
+
+    def test_the_derived_branch_checks_its_folder_before_writing_the_marker(self):
+        m = _load_create_asset(fresh=True)
+        self._wire(m, refuse=False)
+        self._create(m)
+        m.assert_location_unique_in_database.assert_called_once_with("testdb1", "vams-assets", "assets/asset-1/")
+
+    def test_the_derived_branch_refusal_writes_nothing(self):
+        m = _load_create_asset(fresh=True)
+        self._wire(m, refuse=True)
+        with pytest.raises(m.AssetLocationInUseError):
+            self._create(m)
+        m.create_prefix_folder.assert_not_called()
+        m.asset_table.put_item.assert_not_called()
+
+    def test_the_existing_key_branch_checks_with_the_existing_key_message(self):
+        m = _load_create_asset(fresh=True)
+        self._wire(m, refuse=False)
+        self._create(m, "projects/synced/")
+        m.assert_location_unique_in_database.assert_called_once_with(
+            "testdb1", "vams-assets", "assets/projects/synced/", m.AUX_OVERLAP_EXISTING_KEY_MESSAGE)

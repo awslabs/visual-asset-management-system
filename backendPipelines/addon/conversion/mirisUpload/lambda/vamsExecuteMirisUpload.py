@@ -33,10 +33,14 @@ COMPLIANCE_ASSET_STATE_STORAGE_TABLE_NAME = os.environ.get(
 
 # The stored trigger type of a user-launched run, rendered into the configuration as {{triggerType}}.
 MANUAL_TRIGGER_TYPE = "Manual"
-# The identity a trigger-launched run executes as.
+# The identity a trigger-launched run executes as. A separate artefact from the backend, so it keeps its
+# own copy of SYSTEM_USER_ID (backend/backend/common/constants.py); tests/test_miris_upload_system_identity.py
+# holds the two equal.
 SYSTEM_USER = "SYSTEM_USER"
 # The asset metadata key naming the root file of an automatic run.
 ROOT_FILE_METADATA_KEY = "miris_root_file"
+# The Amazon S3 object key limit, in UTF-8 bytes.
+MAX_ROOT_FILE_BYTES = 1024
 
 
 def _asset_table():
@@ -139,7 +143,15 @@ def resolve_root_file(resolved):
     metadata = read_input_metadata(resolved.get("inputMetadataS3Location", ""))
     value = manifestHelper.asset_metadata_for(
         metadata, resolved.get("databaseId", ""), resolved.get("assetId", "")).get(ROOT_FILE_METADATA_KEY)
-    return value.strip() if isinstance(value, str) else ""
+    value = value.strip() if isinstance(value, str) else ""
+    # The value travels on the state machine input and in the AWS Batch job's command, both limited
+    # to a few kilobytes, and no S3 key is longer than 1024 bytes, so a longer one names no file.
+    if len(value.encode("utf-8")) > MAX_ROOT_FILE_BYTES:
+        raise Exception(
+            f"The asset metadata {ROOT_FILE_METADATA_KEY} does not name a USD file in the asset "
+            f"(root_file_invalid): it is longer than {MAX_ROOT_FILE_BYTES} bytes. Set it to the root "
+            "file's asset-relative path, such as /scene.usda, or remove it.")
+    return value
 
 
 def same_region_reason(resolved, region=None):

@@ -32,6 +32,7 @@ from botocore.exceptions import ClientError
 from common.resourceNames import ResourceParamKey
 from common.s3MetadataKeys import VAMS_COPY_UPLOAD_TOKEN_METADATA_KEY, is_own_upload_object  # noqa: F401
 from customLogging.logger import safeLogger
+from common.constants import SYSTEM_USER_ID
 
 # Logs under the calling handler's service name.
 logger = safeLogger()
@@ -605,7 +606,7 @@ def build_job(kind, source, dest, metadata, content_headers, database_id, asset_
         "uploadId": upload_id,
         "uploadType": upload_type,
         "relativeKey": relative_key,
-        "changeUserId": change_user_id or "SYSTEM_USER",
+        "changeUserId": change_user_id or SYSTEM_USER_ID,
         "workflowId": workflow_id or "",
         "workflowExecutionId": workflow_execution_id or "",
         "workflowDatabaseId": workflow_database_id or "",

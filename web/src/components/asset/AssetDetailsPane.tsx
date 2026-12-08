@@ -131,7 +131,7 @@ export const AssetDetailsPane: React.FC<AssetDetailsPaneProps> = ({
         failed: routesFailed,
         can: canCallRoute,
         userId,
-    } = useAllowedRoutes();
+    } = useAllowedRoutes({ databaseId, assetId });
     // Compliance badge state
     const canReadCompliance = canCallRoute("GET", COMPLIANCE_STATE_API_ROUTE);
     // The badge is read for the asset the route names (`databaseId`, `assetId`), not for the loaded
@@ -394,9 +394,8 @@ export const AssetDetailsPane: React.FC<AssetDetailsPaneProps> = ({
                                     >
                                         Delete
                                     </Button>
-                                    {/* Not gated on the route listing, which cannot report a PUT
-                                        grant for one database; a refused save shows the API's
-                                        reason in the Edit dialog. */}
+                                    {/* Not gated, by the owner's choice for #2451; a refused save
+                                        shows the API's reason in the Edit dialog. */}
                                     <Button onClick={onOpenUpdateAsset}>Edit</Button>
                                     {asset && (
                                         <Button

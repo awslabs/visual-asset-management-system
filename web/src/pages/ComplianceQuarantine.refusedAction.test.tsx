@@ -24,13 +24,16 @@ jest.mock("../services/ComplianceService", () => ({
     grantException: jest.fn(),
 }));
 
-jest.mock("../features/orchestration/permissions/useAllowedRoutes", () => ({
-    useAllowedRoutes: () => ({
-        loading: false,
-        can: (method: string, path: string) =>
-            method === "POST" && path.startsWith("/compliance/quarantine/"),
-    }),
-}));
+jest.mock("../features/orchestration/permissions/useAllowedRoutes", () =>
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    require("../features/orchestration/permissions/allowedRoutesMock.testdata").allowedRoutesModuleMock(
+        () => ({
+            loading: false,
+            can: (method: string, path: string) =>
+                method === "POST" && path.startsWith("/compliance/quarantine/"),
+        })
+    )
+);
 
 const service = () =>
     // eslint-disable-next-line @typescript-eslint/no-var-requires
