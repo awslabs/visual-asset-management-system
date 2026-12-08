@@ -206,6 +206,14 @@ class TestStagingStaysInsideTheAssetAndTheFolder:
         with pytest.raises(ValueError):
             staging.parse_stage_config(block)
 
+    def test_the_whole_asset_as_open_pipeline_sends_it_is_staged(self, tmp_path):
+        # openPipeline validates '/' to '', the form the job configuration carries.
+        staged, _, local_root = _stage(tmp_path, [""])
+        assert staged["paths"] == [""]
+        assert _files_under(local_root) == ["Isaac/Robots/NVIDIA/NovaCarter/Parts/wheel.usd",
+                                            "Isaac/Robots/NVIDIA/NovaCarter/nova_carter.usd",
+                                            "Isaac/Sensors/HESAI/XT-32.usd", "Isaac2/unrelated.usd"]
+
     def test_a_selection_that_names_no_file_fails_the_run(self, tmp_path):
         with pytest.raises(ValueError, match="names no file in the asset"):
             _stage(tmp_path, ["Isaac/Missing/"])

@@ -107,7 +107,8 @@ def parse_stage_config(stage_config: dict):
     paths = stage_config.get("paths")
     if not isinstance(paths, list) or not paths or len(paths) > MAX_STAGE_ASSET_PATHS:
         raise ValueError(f"stageAssetFiles.paths must list 1 to {MAX_STAGE_ASSET_PATHS} paths")
-    paths = [normalize_stage_asset_path(p) for p in paths]
+    # openPipeline sends each path as validated, where the whole asset ('/') is ''.
+    paths = ["" if p == "" else normalize_stage_asset_path(p) for p in paths]
     total_length = encoded_length(paths)
     if total_length > MAX_STAGE_ASSET_PATHS_TOTAL_LENGTH:
         raise ValueError(

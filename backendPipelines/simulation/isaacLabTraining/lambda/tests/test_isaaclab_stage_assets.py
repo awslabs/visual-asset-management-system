@@ -492,6 +492,12 @@ class TestTheContainerAppliesTheSameLimits:
         lambda_side = _outcome(_load().require_stageable, files, _ROOT)
         assert _outcome(_container_staging().require_stageable, files, _ROOT) == lambda_side
 
+    @pytest.mark.parametrize("paths", [["/"], ["/", "Isaac/"], [" / "], ["Isaac/", "/Isaac/Robots/", "scene.usd"]])
+    def test_the_container_accepts_the_paths_as_the_lambda_sends_them(self, paths):
+        sent = _load().stage_asset_paths({"stageAssetPaths": paths})
+        parsed = _container_staging().parse_stage_config({"rootS3Uri": f"s3://{_BUCKET}/{_ROOT}", "paths": sent})
+        assert parsed[2] == sent
+
     def test_both_layers_bound_the_total_path_length_alike(self):
         mod, container = _load(), _container_staging()
         for paths in (["a" * 1023 + "/", "b" * 1023 + "/"], ["a" * 1023 + "/", "b" * 1023 + "/", "c"],
