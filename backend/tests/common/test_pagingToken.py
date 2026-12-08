@@ -77,6 +77,8 @@ class TestRefusedTokens:
         pagingToken.bind_request(_event(query={"databaseId": "a", "pageSize": "100", "startingToken": token}),
                                  _claims())
         assert pagingToken.read_token(token) == CURSOR
+        pagingToken.bind_request(_event(query={"databaseId": "a", "NextToken": token}), _claims())
+        assert pagingToken.read_token(token) == CURSOR
 
     @pytest.mark.parametrize("make", [
         lambda t: legacy_token(CURSOR),

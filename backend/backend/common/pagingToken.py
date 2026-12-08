@@ -47,8 +47,9 @@ logger = safeLogger()
 TOKEN_VERSION_PREFIX = "v1."
 TOKEN_TTL_SECONDS = 24 * 60 * 60
 # The request parameters that move through a listing rather than choose it; they may differ
-# between the pages of one listing.
-PAGING_CONTROL_PARAMETERS = frozenset({"startingToken", "pageSize", "maxItems"})
+# between the pages of one listing. "NextToken" is the global execution listing's alias of
+# startingToken.
+PAGING_CONTROL_PARAMETERS = frozenset({"startingToken", "NextToken", "pageSize", "maxItems"})
 # pragma: allowlist nextline secret
 SECRET_ARN_ENV = "PAGING_TOKEN_SECRET_ARN"  # nosec B105 - environment variable name, not a secret
 INVALID_TOKEN_MESSAGE = "Invalid pagination token"
