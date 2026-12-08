@@ -40,7 +40,7 @@ The Integration Key authenticates the add-on's Lambda functions and the upload p
 -   The functions cache the key for up to an hour per execution environment, and read it again when Miris answers `401` or `403`. A refusal after that read is logged as `miris_auth_failed` and counted in the `MirisAuthFailures` metric (see [Monitoring](./resources.md#monitoring)).
 -   A Miris integration key belongs to the person who created it; Miris has no key owned by an organization. When that person's account is removed or moves to another default workspace, status checks, viewer keys and uploads fail until a new key is stored.
 
-The functions never follow a redirect from Miris, so a `mirisApiBaseUrl` that redirects makes every call fail. Miris calls are bounded to fit within the API Gateway integration timeout; when time runs out, the status route reports `unknown` and the viewer key route answers `504`.
+The functions never follow a redirect from Miris, so a `mirisApiBaseUrl` that redirects makes every call fail. Miris calls are bounded to fit within the Amazon API Gateway integration timeout; when time runs out, the status route reports `unknown` and the viewer key route answers `504`.
 
 ## Web SDK
 
