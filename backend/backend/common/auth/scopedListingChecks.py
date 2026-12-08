@@ -125,8 +125,9 @@ SCOPED_TIER_TWO_CHECKS: Dict[Tuple[str, str], Tuple[ScopedCheck, ...]] = {
     (_ASSET + "/createFolder", "POST"): (_asset("POST"),),
     # assets/assetVersions.py
     (_ASSET + "/createVersion", "POST"): (_asset("POST"),),
-    # A revert with revertMetadata also makes the metadata route's DELETE checks; that route's own
-    # entry answers them, so a caller who may revert without metadata keeps this route.
+    # A revert with revertMetadata also makes the metadata routes' DELETE checks (the file metadata
+    # route's when the version holds files); those routes' own entries answer them, so a caller who
+    # may revert without metadata keeps this route.
     (_ASSET + "/revertAssetVersion/{assetVersionId}", "POST"): (_asset("POST"),),
     (_ASSET + "/getVersions", "GET"): (_asset("GET"),),
     (_ASSET + "/getVersion/{assetVersionId}", "GET"): (_asset("GET"),),

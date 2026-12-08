@@ -173,7 +173,7 @@ To restore the asset to the state of a previous version:
 1. Select the **Versions** tab.
 2. Find the target version and select the **Revert** action.
 3. Choose whether to include metadata restoration:
-    - **With metadata** -- Restores both files and metadata to the selected version's state.
+    - **With metadata** -- Restores both files and metadata to the selected version's state. The option is greyed, with the reason, when your role may not remove the asset's metadata, or the file metadata of a version that holds files.
     - **Without metadata** -- Restores only files; current metadata is preserved.
 4. Confirm the revert operation. A new version is created that reflects the reverted state.
 
