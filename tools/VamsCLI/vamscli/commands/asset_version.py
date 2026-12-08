@@ -406,7 +406,7 @@ def create(ctx: click.Context, database: str, asset: str, comment: Optional[str]
 @click.option('-a', '--asset', required=True, help='Asset ID to revert')
 @click.option('-v', '--version', required=True, help='Version ID to revert to')
 @click.option('--comment', help='[REQUIRED unless using --json-input] Comment for the new version created by revert operation')
-@click.option('--revert-metadata/--no-revert-metadata', default=False, help='Revert metadata and attributes along with files (default: false)')
+@click.option('--revert-metadata/--no-revert-metadata', default=False, help='Revert metadata and attributes along with files (default: false). Needs the metadata delete permission: DELETE on the asset metadata route, and on the file metadata route when the version holds files')
 @click.option('--json-input', help='JSON input file path or JSON string with complete request data')
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
@@ -419,7 +419,10 @@ def revert(ctx: click.Context, database: str, asset: str, version: str, comment:
     This command reverts an asset to a previous version by creating a new version
     that contains the files from the specified target version. By default, only
     file versions are reverted. Use --revert-metadata to also revert metadata
-    and attributes to their state in the target version.
+    and attributes to their state in the target version; that needs the
+    metadata delete permission (DELETE on the asset metadata route, and on the
+    file metadata route when the version holds files), and without it the
+    request is refused.
     
     Examples:
         vamscli asset-version revert -d my-db -a my-asset -v 2 --comment "Reverting due to issues"

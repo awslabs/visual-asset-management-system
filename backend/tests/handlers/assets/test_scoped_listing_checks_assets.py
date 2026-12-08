@@ -9,6 +9,7 @@ through its Tier 2 checks, which must be the entry of
 """
 
 import random
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -20,7 +21,7 @@ from tests.handlers.assets.test_assetExportService_authz_fail_closed import _loa
 from tests.handlers.assets.test_assetHistory_handler import _load as _load_asset_history
 from tests.handlers.assets.test_assetService_update_tag_scope import _load_asset_service
 from tests.handlers.auth.scopedChecksHarness import (
-    ALLOW_ALL, DATABASE_ID, Case, assert_case, cases_for, run, sc, stored_reader)
+    ALLOW_ALL, ASSET_ID, DATABASE_ID, Case, _Recorder, assert_case, cases_for, run, sc, stored_reader)
 
 
 def _modules(monkeypatch, name):
@@ -72,15 +73,45 @@ def test_the_cases_pass_in_any_order_after_a_test_leaves_its_own_reader_on_a_mod
 
 _REVERT = ("/database/{databaseId}/assets/{assetId}/revertAssetVersion/{assetVersionId}", "POST")
 _METADATA_DELETE = ("/database/{databaseId}/assets/{assetId}/metadata", "DELETE")
+_FILE_METADATA_DELETE = ("/database/{databaseId}/assets/{assetId}/metadata/file", "DELETE")
+
+
+def _route_paths(template):
+    return template.replace("{databaseId}", DATABASE_ID).replace("{assetId}", ASSET_ID).replace(
+        "{assetVersionId}", "1")
 
 
 @pytest.mark.unit
-def test_a_revert_that_restores_metadata_adds_the_metadata_delete_entrys_checks(monkeypatch):
-    """With ``revertMetadata`` the revert's Tier 2 checks are its own entry followed by the metadata
-    route's DELETE entry, so the listing's answer for that route decides the option."""
+@pytest.mark.parametrize("version_files, delete_routes", [
+    ([{"relativeKey": "f1.txt", "versionId": "v1"}], (_METADATA_DELETE, _FILE_METADATA_DELETE)),
+    ([], (_METADATA_DELETE,)),
+], ids=["version-with-files", "version-without-files"])
+def test_a_revert_that_restores_metadata_adds_the_metadata_delete_routes_checks(
+        monkeypatch, version_files, delete_routes):
+    """With ``revertMetadata`` the revert's route checks add DELETE on the metadata routes it removes
+    keys from (the file metadata route's when the version holds files), and its Tier 2 checks are its
+    own entry followed by those routes' DELETE entry, so the listing's answers for those routes decide
+    the option."""
+    module = _modules(monkeypatch, "assetVersions")
+    route_checks = []
+    monkeypatch.setattr(_Recorder, "enforceAPI", lambda self, event, method="", *a, **k: route_checks.append(
+        (event["requestContext"]["http"]["path"], method or event["requestContext"]["http"]["method"])) or True)
+    # The version's stored rows, as far as the revert reads them before its first write; the run stops at
+    # that write
+    monkeypatch.setattr(module, "get_asset_s3_location", lambda asset: ("b", ASSET_ID + "/"))
+    monkeypatch.setattr(module, "get_asset_version_metadata", lambda *a, **k: {"assetVersionId": "1"})
+    monkeypatch.setattr(module, "get_asset_file_versions", lambda *a, **k: {"files": version_files})
+    monkeypatch.setattr(module, "reserve_next_asset_version", MagicMock(
+        side_effect=module.VAMSGeneralErrorResponse("stopped at the first write")))
     case = Case("assets.assetVersions", *_REVERT, {"comment": "c", "revertMetadata": True})
-    calls, response = run(monkeypatch, _modules(monkeypatch, "assetVersions"), case, allow=ALLOW_ALL)
+    calls, response = run(monkeypatch, module, case, allow=ALLOW_ALL)
+    assert "stopped at the first write" in response["body"], response
+    assert route_checks == [(_route_paths(_REVERT[0]), "POST")] + [
+        (_route_paths(template), method) for template, method in delete_routes], (route_checks, response)
     expected = sc.SCOPED_TIER_TWO_CHECKS[_REVERT] + sc.SCOPED_TIER_TWO_CHECKS[_METADATA_DELETE]
+    # Each metadata route's DELETE entry is the same one check on the asset, made once
+    assert all(sc.SCOPED_TIER_TWO_CHECKS[route] == sc.SCOPED_TIER_TWO_CHECKS[_METADATA_DELETE]
+               for route in delete_routes)
     made = [(obj.get("object__type"), action, obj.get("databaseId")) for obj, action in calls
             if obj.get("object__type") != "api"]
     assert made == [(check.object_type, check.action, DATABASE_ID) for check in expected], (made, response)
