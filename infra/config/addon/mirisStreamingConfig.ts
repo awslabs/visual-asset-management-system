@@ -99,6 +99,43 @@ function parseMirisTriggerExtensions(value: unknown): string[] | undefined {
         : undefined;
 }
 
+/**
+ * Expands an IPv6 literal (no brackets) to its eight 16-bit groups, or undefined when it is not one.
+ * Handles `::` compression and a trailing dotted IPv4 part.
+ */
+function ipv6Groups(host: string): number[] | undefined {
+    if (!host.includes(":")) return undefined;
+    let text = host;
+    const v4 = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(text);
+    if (v4) {
+        const o = v4.slice(1).map(Number);
+        if (o.some((n) => n > 255)) return undefined;
+        text =
+            text.slice(0, v4.index) +
+            ((o[0] << 8) | o[1]).toString(16) +
+            ":" +
+            ((o[2] << 8) | o[3]).toString(16);
+    }
+    const halves = text.split("::");
+    if (halves.length > 2) return undefined;
+    const parse = (part: string) => (part === "" ? [] : part.split(":"));
+    const head = parse(halves[0]);
+    const tail = halves.length === 2 ? parse(halves[1]) : [];
+    const fill = 8 - head.length - tail.length;
+    if (halves.length === 2 ? fill < 1 : fill !== 0) return undefined;
+    const all = [...head, ...Array(halves.length === 2 ? fill : 0).fill("0"), ...tail];
+    if (all.length !== 8 || !all.every((g) => /^[0-9a-f]{1,4}$/.test(g))) return undefined;
+    return all.map((g) => parseInt(g, 16));
+}
+
+/** True for the IPv4-compatible range ::/96 and the NAT64 prefix 64:ff9b::/96, whatever the spelling. */
+function isEmbeddedIpv4Range(host: string): boolean {
+    const g = ipv6Groups(host);
+    if (!g) return false;
+    if (!g.slice(2, 6).every((n) => n === 0)) return false;
+    return (g[0] === 0 && g[1] === 0) || (g[0] === 0x64 && g[1] === 0xff9b);
+}
+
 /** True for a whole number greater than zero. */
 function isPositiveInteger(value: unknown): boolean {
     return typeof value === "number" && Number.isInteger(value) && value > 0;
@@ -123,7 +160,10 @@ function validateOutboundHttpsEndpoint(endpoint: string, configPath: string) {
     // The URL parser normalizes the host first: a dotless or decimal IPv4 form (`https://0/`,
     // `https://2130706433/`) arrives dotted, and an IPv4-mapped IPv6 address arrives in hex
     // (`[::ffff:127.0.0.1]` as `::ffff:7f00:1`), so the patterns below see one spelling per address.
-    const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    const host = url.hostname
+        .toLowerCase()
+        .replace(/^\[|\]$/g, "")
+        .replace(/\.+$/, "");
     const blocked =
         host === "localhost" ||
         host.endsWith(".localhost") ||
@@ -131,6 +171,7 @@ function validateOutboundHttpsEndpoint(endpoint: string, configPath: string) {
         host.endsWith(".internal") ||
         host === "::1" ||
         host === "::" || // IPv6 unspecified
+        isEmbeddedIpv4Range(host) || // ::/96 IPv4-compatible and 64:ff9b::/96 NAT64
         /^0\./.test(host) || // 0.0.0.0/8, which reaches the local host on Linux
         /^127\./.test(host) ||
         /^169\.254\./.test(host) || // link-local, including the instance metadata endpoint

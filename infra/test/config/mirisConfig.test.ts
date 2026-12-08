@@ -284,6 +284,17 @@ const REJECTED_FIELDS: [string, string, unknown[], string][] = [
             "https://[febf::1]",
             "https://100.64.0.1",
             "https://100.127.255.254",
+            "https://localhost.",
+            "https://localhost...",
+            "https://service.internal.",
+            "https://printer.local.",
+            "https://[::2]",
+            "https://[0:0:0:0:0:0:0:2]",
+            "https://[::1.2.3.4]",
+            "https://[::7f00:1]",
+            "https://[64:ff9b::7f00:1]",
+            "https://[64:ff9b::127.0.0.1]",
+            "https://[64:ff9b:0:0:0:0:cb00:710a]",
         ],
         "private",
     ],
@@ -389,6 +400,19 @@ test.each([
         expect.stringContaining(fragment)
     );
     expect(builderRules(mutate, rule.split("-")[0] + "-")).toEqual([rule]);
+});
+
+test.each([
+    "https://app.miris.com",
+    "https://app.miris.com.",
+    "https://203.0.113.10",
+    "https://[2001:db8::1]",
+    "https://[64:ff9b:1::1]",
+    "https://[::1:0:0:0:2]",
+])("accepts the external base URL %s in getConfig and the ConfigBuilder", (url) => {
+    const mutate = set(enableMiris, "mirisApiBaseUrl", url);
+    expect(() => resolve(mutate)()).not.toThrow();
+    expect(builderRules(mutate, "miris-baseurl-")).toEqual([]);
 });
 
 test("an armed upload trigger with autoRegisterWithVAMS omitted takes its default and warns nowhere", () => {
