@@ -71,6 +71,7 @@ ROWS = {
         asset_row("db2", "ok", "id-live", "team/ok/"),
         asset_row("db2", "root.glb", "id-live", "team/root.glb/"),
         asset_row("db2", "tab\tname", "id-live", "team/tab\tname/"),
+        asset_row("db2", "slashes", "id-live", "team/slashes//"),
     ],
     "p": [
         pipeline_row("pipe-made", "db1", "vams-fn-made", False),
@@ -104,6 +105,9 @@ OBJECTS = {
         "team/ok/": 0, "team/ok/a.glb": 1,
         "team/orphan/": 0,             # a failed create: marker only, no asset names it
         "team/ok.glb": 1,
+        "team/slashes": 1,             # an object whose key is the location minus all its trailing slashes
+        "team/slashes/": 1,            # the stored location with one trailing slash removed
+        "team/slashes//": 0,           # the stored location's marker
     }
 }
 

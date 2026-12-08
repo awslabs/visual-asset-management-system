@@ -13,6 +13,7 @@ import { Duration } from "aws-cdk-lib";
 import {
     suppressCdkNagErrorsByGrantReadWrite,
     grantPagingTokenSecretRead,
+    suppressCdkNagUnscopableResourceWildcard,
 } from "../helper/security";
 import { storageResources } from "../nestedStacks/storage/storageBuilder-nestedStack";
 import { IAMArn, Service } from "../helper/service-helper";
@@ -206,6 +207,11 @@ export function buildPipelineServiceV2Function(
             // ec2:Describe* actions do not support resource-level permissions.
             resources: ["*"],
         })
+    );
+    suppressCdkNagUnscopableResourceWildcard(
+        fun,
+        "ec2:DescribeSecurityGroups, DescribeSubnets and DescribeVpcs are read-only and support " +
+            "no resource-level permissions, so Resource must be '*'."
     );
     suppressCdkNagErrorsByGrantReadWrite(fun);
     return fun;

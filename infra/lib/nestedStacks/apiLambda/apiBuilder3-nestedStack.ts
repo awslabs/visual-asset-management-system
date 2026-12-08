@@ -69,20 +69,22 @@ export class ApiBuilder3NestedStack extends NestedStack {
             });
         }
 
-        // Nag suppressions, scoped with appliesTo exactly as in ApiBuilder2: the audit-table and log
-        // group wildcards and the CDK-generated custom-resource roles, not every IAM5 wildcard.
+        // Nag suppressions, scoped with appliesTo as in ApiBuilder2: the audit-table and log
+        // group wildcards and the index ARNs of one table, not every IAM5 wildcard.
         NagSuppressions.addResourceSuppressions(
             this,
             [
                 {
                     id: "AwsSolutions-IAM5",
+                    reason: "Audit-table reads and log-group access use action wildcards on VAMS resources.",
+                    appliesTo: [{ regex: "/Action::(dynamodb|logs|s3):.*/g" }],
+                },
+                {
+                    id: "AwsSolutions-IAM5",
                     reason:
-                        "Audit-table reads, log-group access and CDK-generated custom-resource roles use " +
-                        "action/resource wildcards scoped to VAMS resources.",
-                    appliesTo: [
-                        { regex: "/Action::(dynamodb|logs|s3):.*/g" },
-                        { regex: "/^Resource::.*/g" },
-                    ],
+                        "Index ARNs of one named table: a table grant covers its global secondary " +
+                        "indexes, and an index query is denied without them.",
+                    appliesTo: [{ regex: "/^Resource::<.*Table.*\\.Arn>\\/index\\/\\*$/g" }],
                 },
             ],
             true

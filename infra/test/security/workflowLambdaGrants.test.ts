@@ -494,9 +494,11 @@ describe("execution service sub-execution grants", () => {
         }
     );
 
-    test("the abort keeps batch:TerminateJob on the account-wide resource", () => {
+    test("the abort holds batch:TerminateJob on the job ARNs of this account and Region", () => {
         const { template } = service();
-        expect(resourceEntries(template, "executionService", "batch:TerminateJob")).toEqual(["*"]);
+        expect(resourceEntries(template, "executionService", "batch:TerminateJob")).toEqual([
+            "arn:aws:batch:us-east-1:123456789012:job/*",
+        ]);
         expect(actionsOnRole(template, "executionService")).not.toContain("batch:DescribeJobs");
     });
 
@@ -595,13 +597,12 @@ describe("handleExecutionError sub-process stop grants", () => {
         ).not.toContain("*");
     });
 
-    // Batch generates job ids with no deployment-specific prefix, so this one genuinely cannot be
-    // scoped by name. Pinned rather than left implicit: it is the one wildcard in this family, and a
-    // reviewer comparing it with StopExecution above should find the asymmetry asserted on purpose.
-    test("keeps batch:TerminateJob on the account-wide resource Batch ids force", () => {
+    // Batch generates job ids with no deployment-specific prefix, so this one cannot be scoped by
+    // name; it is scoped to the account and Region instead (and no longer `*`).
+    test("holds batch:TerminateJob on the job ARNs of this account and Region", () => {
         expect(
             resourceEntries(synthed().template, "handleExecutionError", "batch:TerminateJob")
-        ).toEqual(["*"]);
+        ).toEqual(["arn:aws:batch:us-east-1:123456789012:job/*"]);
     });
 
     // The failure path shares the stop implementation with the abort path, so it holds the same two
