@@ -1,0 +1,409 @@
+# Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""The ``archiveRouteConstraints`` step of the v2.6 to v2.7 migration.
+
+From v2.7 the ``database-user`` role template grants archiving an asset and its files with a constraint
+of its own, ``<role>-api-routes-delete-archive``: DELETE where the route path starts with ``/database/``,
+contains ``/assets/`` and ends with ``/archiveAsset`` or ``/archiveFile``. Before v2.7 the template put
+the archive grant in ``<role>-api-routes-delete`` as two ``route__path`` ``contains`` criteria, the bare
+words ``archiveAsset`` and ``archiveFile``, rather than matching the routes' own last segment. A role
+imported from the template keeps that form after the upgrade, and a template import only adds
+constraints, so re-importing the template leaves it in place.
+
+The step finds every stored ``api`` constraint item that holds one of those two criteria and rewrites
+the ones whose shape it can decide:
+
+* the item belongs to a role (``groupId``), its ``criteriaAnd`` is empty, the two words sit in its
+  ``criteriaOr`` as plain ``contains`` criteria, and every permission entry it holds is a role's DELETE
+  allow. That is the shape every v2.5 and v2.6 import of the template stored.
+* For each such role it first writes the anchored constraint the v2.7 template carries, with the suffix
+  of each word the role's items named, under an id derived from the role name (one conditional
+  ``PutItem``). A role that already holds an anchored constraint covering those words (for example from
+  re-importing the v2.7 template) gets none.
+* Only then does it remove the two criteria from each of the role's items (one conditional ``UpdateItem``
+  each, on the ``criteriaOr`` it read), keeping every other criterion, and replaces the item's description
+  when it is still the pre-v2.7 template's. An item left with no criterion grants nothing, and is deleted
+  (one conditional ``DeleteItem``).
+
+Everything else is reported and left as it is: a user-level grant, the words in ``criteriaAnd`` or in a
+list value, an item that also grants another action or a deny, and any other ``api`` allow criterion on
+``route__path`` whose ``contains`` or ``ends_with`` value does not begin at a segment boundary (``/``). An
+item whose criteria or permissions cannot be read is reported too.
+
+Every decision is one line of ``archiveRouteConstraints-<dry-run|execute>-report-<UTC time>.jsonl``. A
+repeat writes nothing: the rewritten items no longer hold the two criteria, and the anchored constraint is
+written only when absent. Standard library and botocore only; it imports no backend code.
+"""
+
+import json
+import os
+import uuid
+from datetime import datetime, timezone
+from typing import Callable, Dict, List, Optional, Tuple
+
+from botocore.exceptions import ClientError
+
+from bucket_read_constraints import (
+    API_OBJECT_TYPE,
+    SYSTEM_USER,
+    UnreadableConstraint,
+    _json_list,
+    _s,
+    list_constraint_items,
+)
+
+STEP = 'archiveRouteConstraints'
+ROUTE_FIELD = 'route__path'
+DELETE = 'DELETE'
+ROLE_NAME_VARIABLE = '{{ROLE_NAME}}'
+# The pre-v2.7 template criteria the step rewrites, and the route suffix each one stands for.
+ARCHIVE_WORDS = ('archiveAsset', 'archiveFile')
+WORD_SUFFIX = {word: f'/{word}' for word in ARCHIVE_WORDS}
+# The anchored constraint of the v2.7 database-user template, with ROLE_NAME still unset; criteriaOr is
+# written with the suffixes of the words the role's items named.
+ANCHORED_AND = [
+    {'field': ROUTE_FIELD, 'operator': 'starts_with', 'value': '/database/'},
+    {'field': ROUTE_FIELD, 'operator': 'contains', 'value': '/assets/'},
+]
+TEMPLATE_ANCHORED_CONSTRAINT = {
+    'name': '{{ROLE_NAME}}-api-routes-delete-archive',
+    'description': ('Allow archiving (soft delete) an asset and its files for {{ROLE_NAME}}: DELETE on '
+                    '/database/{databaseId}/assets/{assetId}/archiveAsset and /archiveFile. The suffix criteria '
+                    "match the route's own last segment, so the rule names only these two routes."),
+    'objectType': API_OBJECT_TYPE,
+}
+# <role>-api-routes-delete's description before and after v2.7; the step replaces the first with the second.
+PRE_V27_DELETE_DESCRIPTION = ('Allow DELETE API access for archive operations, database metadata removal, and '
+                              'workflow-execution abort for {{ROLE_NAME}}')
+V27_DELETE_DESCRIPTION = ('Allow DELETE API access for database metadata removal, subscriptions, asset links, '
+                          'comments and workflow-execution abort for {{ROLE_NAME}}. Archiving an asset or a file '
+                          'is granted by {{ROLE_NAME}}-api-routes-delete-archive.')
+UNANCHORED_OPERATORS = ('contains', 'ends_with')
+MATCH_ALL = '.*'
+
+# Fixed namespace of the ids this step writes: the same role always gets the same constraint id.
+_ID_NAMESPACE = uuid.UUID('6f1c3d7e-2b8a-4e59-9d41-a7c0e5b3f912')
+
+OUTCOME_WOULD_ADD = 'wouldAddAnchored'
+OUTCOME_ADDED = 'addedAnchored'
+OUTCOME_ALREADY_ANCHORED = 'alreadyAnchored'
+OUTCOME_ALREADY_ADDED = 'anchoredWrittenEarlier'
+OUTCOME_WOULD_NARROW = 'wouldNarrow'
+OUTCOME_NARROWED = 'narrowed'
+OUTCOME_WOULD_REMOVE = 'wouldRemove'
+OUTCOME_REMOVED = 'removed'
+OUTCOME_CHANGED = 'changedSinceRead'
+OUTCOME_NOT_CHANGED = 'notChangedAnchoredFailed'
+OUTCOME_FAILED = 'failed'
+OUTCOME_REVIEW = 'reviewByHand'
+OUTCOME_UNREADABLE = 'unreadable'
+COUNTED_OUTCOMES = (OUTCOME_WOULD_ADD, OUTCOME_ADDED, OUTCOME_ALREADY_ANCHORED, OUTCOME_ALREADY_ADDED,
+                    OUTCOME_WOULD_NARROW, OUTCOME_NARROWED, OUTCOME_WOULD_REMOVE, OUTCOME_REMOVED,
+                    OUTCOME_CHANGED, OUTCOME_NOT_CHANGED, OUTCOME_FAILED, OUTCOME_REVIEW, OUTCOME_UNREADABLE)
+
+
+def anchored_constraint_id(role: str) -> str:
+    """The base constraint id the step writes for ``role``; the stored item adds ``#group#<role>``."""
+    return str(uuid.uuid5(_ID_NAMESPACE, f'{STEP}:{role}'))
+
+
+def _base_id(item: Dict) -> str:
+    return _s(item, 'constraintId').split('#group#')[0].split('#user#')[0]
+
+
+def _is_archive_word(criterion) -> bool:
+    """A pre-v2.7 template archive criterion: route__path contains one of the two words, as a string."""
+    return (isinstance(criterion, dict) and criterion.get('field') == ROUTE_FIELD
+            and criterion.get('operator') == 'contains' and criterion.get('value') in ARCHIVE_WORDS)
+
+
+def _names_archive_word(criterion) -> bool:
+    """Any route__path criterion whose value (or one of its values) contains one of the two words."""
+    if not isinstance(criterion, dict) or criterion.get('field') != ROUTE_FIELD:
+        return False
+    raw = criterion.get('value')
+    values = raw if isinstance(raw, list) else [raw]
+    return any(word in str(value) for value in values for word in ARCHIVE_WORDS)
+
+
+def _unanchored(criterion) -> bool:
+    """A route__path contains or ends_with criterion with a value that does not begin with '/'."""
+    if not isinstance(criterion, dict) or criterion.get('field') != ROUTE_FIELD:
+        return False
+    if criterion.get('operator') not in UNANCHORED_OPERATORS:
+        return False
+    raw = criterion.get('value')
+    values = raw if isinstance(raw, list) else [raw]
+    # '.*' matches every path on purpose (the seeded admin and read-only roles); it names no word.
+    return any(not str(value).startswith('/') and str(value) != MATCH_ALL for value in values)
+
+
+def _entries(item: Dict) -> Tuple[list, list]:
+    groups = _json_list(item, 'groupPermissions')
+    users = _json_list(item, 'userPermissions')
+    if not all(isinstance(entry, dict) for entry in groups + users):
+        raise UnreadableConstraint('a permission entry is not an object')
+    return groups, users
+
+
+def _is_delete_allow(entry: Dict) -> bool:
+    return entry.get('permission') == DELETE and (entry.get('permissionType') or 'allow') == 'allow'
+
+
+def _anchored_words(criteria_and: list, criteria_or: list) -> List[str]:
+    """The archive words an item's criteria grant in the anchored form (empty when not that form)."""
+    if not all(any(isinstance(c, dict) and all(c.get(k) == v for k, v in wanted.items()) for c in criteria_and)
+               for wanted in ANCHORED_AND):
+        return []
+    suffixes = {c.get('value') for c in criteria_or
+                if isinstance(c, dict) and c.get('field') == ROUTE_FIELD and c.get('operator') == 'ends_with'}
+    return [word for word in ARCHIVE_WORDS if WORD_SUFFIX[word] in suffixes]
+
+
+class Scan:
+    """The stored api constraint items, sorted into what the step rewrites and what it only reports."""
+
+    def __init__(self, items):
+        # role -> [(item, criteriaOr, words)] for the items in the template's pre-v2.7 shape
+        self.wide: Dict[str, List[Tuple[Dict, list, List[str]]]] = {}
+        # role -> archive words its own anchored DELETE allow items already grant
+        self.anchored: Dict[str, set] = {}
+        # (item, reason) for the items the step reports and leaves as they are
+        self.review: List[Tuple[Dict, str]] = []
+        self.unreadable: List[Tuple[Dict, str]] = []
+        for item in items:
+            try:
+                self._sort(item)
+            except UnreadableConstraint as e:
+                self.unreadable.append((item, str(e)))
+
+    def _sort(self, item: Dict):
+        criteria_and = _json_list(item, 'criteriaAnd')
+        criteria_or = _json_list(item, 'criteriaOr')
+        groups, users = _entries(item)
+        allows = [entry for entry in groups + users if (entry.get('permissionType') or 'allow') == 'allow']
+        if not allows:
+            return  # a deny-only item: a wide deny withholds more, never grants
+        role = _s(item, 'groupId')
+        anchored = _anchored_words(criteria_and, criteria_or)
+        if anchored and role and any(_is_delete_allow(e) and e.get('groupId') == role for e in groups):
+            self.anchored.setdefault(role, set()).update(anchored)
+        words = [c['value'] for c in criteria_or if _is_archive_word(c)]
+        decidable = (bool(words) and bool(role) and not criteria_and and not users
+                     and all(_is_delete_allow(entry) for entry in groups))
+        if decidable:
+            rest_or = [c for c in criteria_or if not _is_archive_word(c)]
+            if any(_names_archive_word(c) or _unanchored(c) for c in rest_or):
+                self.review.append((item, 'the item holds another unanchored route criterion as well'))
+                return
+            self.wide.setdefault(role, []).append((item, criteria_or, sorted(set(words), key=ARCHIVE_WORDS.index)))
+            return
+        if anchored:
+            return
+        if words:
+            self.review.append((item, _review_reason(role, criteria_and, users, groups)))
+            return
+        flagged = [c for c in criteria_and + criteria_or if _names_archive_word(c) or _unanchored(c)]
+        if flagged:
+            shown = ', '.join(f"{c.get('operator')} {json.dumps(c.get('value'))}" for c in flagged)
+            self.review.append((item, f'route criteria not anchored at a route segment: {shown}'))
+
+
+def _review_reason(role: str, criteria_and: list, users: list, groups: list) -> str:
+    if not role:
+        return 'a user-level grant'
+    if criteria_and:
+        return 'the item has criteriaAnd as well'
+    if users:
+        return 'the item also grants users'
+    actions = sorted({f"{e.get('permission')} {e.get('permissionType') or 'allow'}" for e in groups
+                      if not _is_delete_allow(e)})
+    return f"the item grants more than DELETE: {', '.join(actions)}"
+
+
+def build_anchored_item(role: str, words: List[str], now: str) -> Dict:
+    """The stored (denormalized, wire-format) item of the v2.7 template's archive constraint for ``role``,
+    shaped as the template import writes it, with the suffixes of ``words``."""
+    base_id = anchored_constraint_id(role)
+    template = TEMPLATE_ANCHORED_CONSTRAINT
+    permissions = [{
+        'id': str(uuid.uuid5(_ID_NAMESPACE, f'{STEP}:{role}:{DELETE}')),
+        'groupId': role,
+        'permission': DELETE,
+        'permissionType': 'allow',
+    }]
+    criteria_or = [{'field': ROUTE_FIELD, 'operator': 'ends_with', 'value': WORD_SUFFIX[word]} for word in words]
+    return {
+        'constraintId': {'S': f'{base_id}#group#{role}'},
+        'groupId': {'S': role},
+        'name': {'S': template['name'].replace(ROLE_NAME_VARIABLE, role)},
+        'description': {'S': template['description'].replace(ROLE_NAME_VARIABLE, role)},
+        'objectType': {'S': template['objectType']},
+        'criteriaAnd': {'S': json.dumps(ANCHORED_AND)},
+        'criteriaOr': {'S': json.dumps(criteria_or)},
+        'groupPermissions': {'S': json.dumps(permissions)},
+        'userPermissions': {'S': json.dumps([])},
+        'dateCreated': {'S': now},
+        'dateModified': {'S': now},
+        'createdBy': {'S': SYSTEM_USER},
+        'modifiedBy': {'S': SYSTEM_USER},
+    }
+
+
+def report_path(output_dir: str, dry_run: bool, started: datetime) -> str:
+    """One report per run, named by its mode and start time (UTC), so a later run keeps earlier lines."""
+    mode = 'dry-run' if dry_run else 'execute'
+    return os.path.join(output_dir, f"{STEP}-{mode}-report-{started.strftime('%Y%m%dT%H%M%SZ')}.jsonl")
+
+
+def _code(error: ClientError) -> str:
+    return error.response.get('Error', {}).get('Code', '')
+
+
+def _narrow(dynamodb_client, table: str, item: Dict, criteria_or: list, role: str, dry_run: bool,
+            stamp: str, line: Dict) -> str:
+    """Remove the two criteria from one item (or delete it when nothing is left); returns the outcome."""
+    remaining = [c for c in criteria_or if not _is_archive_word(c)]
+    line['removed'] = [c for c in criteria_or if _is_archive_word(c)]
+    line['remainingCriteriaOr'] = len(remaining)
+    key = {'constraintId': item['constraintId']}
+    read = item.get('criteriaOr', {'S': '[]'})
+    if not remaining:
+        if dry_run:
+            return OUTCOME_WOULD_REMOVE
+        try:
+            dynamodb_client.delete_item(TableName=table, Key=key, ConditionExpression='criteriaOr = :read',
+                                        ExpressionAttributeValues={':read': read})
+            return OUTCOME_REMOVED
+        except ClientError as e:
+            return _write_failure(e, line)
+    if dry_run:
+        return OUTCOME_WOULD_NARROW
+    values = {':read': read, ':new': {'S': json.dumps(remaining)}, ':now': {'S': stamp},
+              ':by': {'S': SYSTEM_USER}}
+    update = 'SET criteriaOr = :new, dateModified = :now, modifiedBy = :by'
+    if _s(item, 'description') == PRE_V27_DELETE_DESCRIPTION.replace(ROLE_NAME_VARIABLE, role):
+        update += ', description = :description'
+        values[':description'] = {'S': V27_DELETE_DESCRIPTION.replace(ROLE_NAME_VARIABLE, role)}
+    try:
+        dynamodb_client.update_item(TableName=table, Key=key, UpdateExpression=update,
+                                    ConditionExpression='criteriaOr = :read', ExpressionAttributeValues=values)
+        return OUTCOME_NARROWED
+    except ClientError as e:
+        return _write_failure(e, line)
+
+
+def _write_failure(error: ClientError, line: Dict) -> str:
+    code = _code(error)
+    if code == 'ConditionalCheckFailedException':
+        return OUTCOME_CHANGED
+    line['error'] = code or str(error)
+    return OUTCOME_FAILED
+
+
+def run_archive_route_constraints(dynamodb_client, constraints_table: str, dry_run: bool, output_dir: str,
+                                  log: Optional[Callable[[str], None]] = None,
+                                  now: Optional[datetime] = None) -> Dict:
+    """Run the step. Returns the counts and the report path; writes nothing under ``dry_run``."""
+    log = log or (lambda message: None)
+    started = now or datetime.now(timezone.utc)
+    stamp = started.isoformat()
+    mode = 'dry-run' if dry_run else 'execute'
+
+    found = Scan(list(list_constraint_items(dynamodb_client, constraints_table, API_OBJECT_TYPE)))
+    counts = {key: 0 for key in ('rolesWithEarlierForm',) + COUNTED_OUTCOMES}
+    lines: List[Dict] = []
+
+    def record(line: Dict, outcome: str):
+        line['outcome'] = outcome
+        counts[outcome] += 1
+        lines.append(line)
+
+    for role in sorted(found.wide):
+        counts['rolesWithEarlierForm'] += 1
+        entries = found.wide[role]
+        words = [word for word in ARCHIVE_WORDS if any(word in item_words for _, _, item_words in entries)]
+        line = {'step': STEP, 'mode': mode, 'kind': 'anchoredConstraint', 'role': role, 'words': words}
+        missing = [word for word in words if word not in found.anchored.get(role, set())]
+        if not missing:
+            anchored = OUTCOME_ALREADY_ANCHORED
+        else:
+            item = build_anchored_item(role, missing, stamp)
+            line['constraintId'] = item['constraintId']['S']
+            line['suffixes'] = [WORD_SUFFIX[word] for word in missing]
+            if dry_run:
+                anchored = OUTCOME_WOULD_ADD
+            else:
+                try:
+                    dynamodb_client.put_item(TableName=constraints_table, Item=item,
+                                             ConditionExpression='attribute_not_exists(constraintId)')
+                    anchored = OUTCOME_ADDED
+                except ClientError as e:
+                    if _code(e) == 'ConditionalCheckFailedException':
+                        anchored = OUTCOME_ALREADY_ADDED
+                    else:
+                        anchored = OUTCOME_FAILED
+                        line['error'] = _code(e) or str(e)
+        record(line, anchored)
+        log(f"  {role}: {anchored}")
+        for item, criteria_or, item_words in entries:
+            item_line = {'step': STEP, 'mode': mode, 'kind': 'earlierForm', 'role': role,
+                         'constraintId': _s(item, 'constraintId'), 'name': _s(item, 'name'), 'words': item_words}
+            if anchored == OUTCOME_FAILED:
+                # The archive grant is moved, never dropped: without the anchored constraint the item stays.
+                outcome = OUTCOME_NOT_CHANGED
+            else:
+                outcome = _narrow(dynamodb_client, constraints_table, item, criteria_or, role, dry_run, stamp,
+                                  item_line)
+            record(item_line, outcome)
+            log(f"    {_s(item, 'name') or _base_id(item)}: {outcome}")
+
+    for kind, outcome, entries in (('review', OUTCOME_REVIEW, found.review),
+                                   ('unreadable', OUTCOME_UNREADABLE, found.unreadable)):
+        for item, reason in entries:
+            line = {'step': STEP, 'mode': mode, 'kind': kind, 'constraintId': _s(item, 'constraintId'),
+                    'name': _s(item, 'name'), 'reason': reason}
+            if _s(item, 'groupId'):
+                line['role'] = _s(item, 'groupId')
+            if _s(item, 'userId'):
+                line['user'] = _s(item, 'userId')
+            record(line, outcome)
+            log(f"  {line.get('role') or line.get('user') or '-'} {line['name']}: {outcome} ({reason})")
+
+    os.makedirs(output_dir, exist_ok=True)
+    path = report_path(output_dir, dry_run, started)
+    # Appended, so two runs started in the same second keep each other's lines.
+    with open(path, 'a', encoding='utf-8') as report:
+        for line in lines:
+            report.write(json.dumps(line, sort_keys=True) + '\n')
+    return {'counts': counts, 'report': path}
+
+
+def summary_lines(result: Dict, dry_run: bool) -> List[str]:
+    """The step's closing summary, one count per line."""
+    counts = result['counts']
+    added, narrowed, removed = ((OUTCOME_WOULD_ADD, OUTCOME_WOULD_NARROW, OUTCOME_WOULD_REMOVE) if dry_run
+                                else (OUTCOME_ADDED, OUTCOME_NARROWED, OUTCOME_REMOVED))
+    rows = [
+        ('Roles holding the pre-v2.7 archive criteria', counts['rolesWithEarlierForm']),
+        (f'  anchored archive constraint {"to add" if dry_run else "added"} ({added})', counts[added]),
+        (f'  already holding one ({OUTCOME_ALREADY_ANCHORED})', counts[OUTCOME_ALREADY_ANCHORED]),
+        (f'  written by an earlier run ({OUTCOME_ALREADY_ADDED})', counts[OUTCOME_ALREADY_ADDED]),
+        (f'Items {"to narrow" if dry_run else "narrowed"} ({narrowed})', counts[narrowed]),
+        (f'Items {"to delete" if dry_run else "deleted"}, no criterion left ({removed})', counts[removed]),
+        (f'Items changed since read, left as they are ({OUTCOME_CHANGED})', counts[OUTCOME_CHANGED]),
+        (f'Items left as they are, anchored write failed ({OUTCOME_NOT_CHANGED})', counts[OUTCOME_NOT_CHANGED]),
+        (f'Writes failed ({OUTCOME_FAILED})', counts[OUTCOME_FAILED]),
+        (f'Items to review by hand ({OUTCOME_REVIEW})', counts[OUTCOME_REVIEW]),
+        (f'Items unreadable ({OUTCOME_UNREADABLE})', counts[OUTCOME_UNREADABLE]),
+    ]
+    width = max(len(label) for label, _ in rows)
+    return [f"{label}:{' ' * (width - len(label))} {value}" for label, value in rows] + [
+        f"Report: {result['report']}"]
+
+
+def exit_status(result: Dict) -> int:
+    """Non-zero when a write failed or an item was left because of one; a reported item is for review."""
+    counts = result['counts']
+    return 1 if counts[OUTCOME_FAILED] or counts[OUTCOME_NOT_CHANGED] else 0

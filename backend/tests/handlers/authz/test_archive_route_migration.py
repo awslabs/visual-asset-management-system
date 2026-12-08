@@ -1,0 +1,416 @@
+# Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""The v2.6 to v2.7 migration's `archiveRouteConstraints` step, decided by the real authorizer.
+
+The step (infra/deploymentDataMigration/v2.6_to_v2.7/upgrade/archive_route_constraints.py) moves the archive
+grant of a role imported from the `database-user` template before v2.7 to the anchored constraint the v2.7
+template carries (`<role>-api-routes-delete-archive`), and removes the two `contains archiveAsset` /
+`contains archiveFile` criteria from the role's `<role>-api-routes-delete`. Each case seeds the stored
+(denormalized, wire-format) items, runs the step against an in-memory constraints table, and then reads the
+items back through the real policy builder and Casbin enforcer (GroupPermissionsIndex read path included):
+after the step the role is decided exactly as a role imported from the v2.7 template, archive still works,
+and a repeat writes nothing. Shapes the step does not decide are reported and left unchanged.
+
+The migration tree carries no committed tests (infra Development Rule 6); this file tests the step from the
+backend's side because the decision it must match lives here.
+"""
+
+import copy
+import importlib.util
+import json
+import pathlib
+import re
+import sys
+from datetime import datetime, timezone
+from unittest.mock import MagicMock, patch
+
+import pytest
+from boto3.dynamodb.types import TypeSerializer
+from botocore.exceptions import ClientError
+
+import backend.backend.handlers.authz as authz_module
+from backend.backend.common.apiRoutes import ALL_API_ROUTES
+from backend.backend.handlers.auth import authConstraintsTemplateService as template_service
+from tests.handlers.authz import shipped_constraints
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[4]
+UPGRADE_DIR = REPO_ROOT / "infra" / "deploymentDataMigration" / "v2.6_to_v2.7" / "upgrade"
+ROLE = "r"
+OTHER_ROLE = "r2"
+DB = "db-a"
+USER_ID = "archive-user"
+TEMPLATE_VALUES = {"DATABASE_ID": DB, "TAG_VALUE": "locked", "ALLOWED_GROUPS": ".*"}
+NOW = datetime(2026, 12, 8, 12, 0, 0, tzinfo=timezone.utc)
+_SERIALIZER = TypeSerializer()
+PARAMETER = re.compile(r"\{[^/{}]+\}")
+DELETE_ROUTES_OUTSIDE_ARCHIVE = ("deleteAsset", "deleteFile", "deleteAssetPreview",
+                                 "deleteAuxiliaryPreviewAssetFiles", "metadata", "metadata/file")
+
+
+def _load_step():
+    previous, sys.dont_write_bytecode = sys.dont_write_bytecode, True  # no __pycache__ in the migration tree
+    sys.path.insert(0, str(UPGRADE_DIR))
+    try:
+        spec = importlib.util.spec_from_file_location("archive_route_constraints",
+                                                      UPGRADE_DIR / "archive_route_constraints.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.remove(str(UPGRADE_DIR))
+        sys.dont_write_bytecode = previous
+    return module
+
+
+step = _load_step()
+
+
+def _template(template_name, role=ROLE):
+    return shipped_constraints.template_constraints(template_name, role, TEMPLATE_VALUES)
+
+
+def _pre_v27_database_user(role=ROLE):
+    """A database-user role as an import before v2.7 stored it: the archive words in the delete constraint,
+    and no anchored archive constraint."""
+    constraints = []
+    for constraint in _template("database-user.json", role):
+        if constraint["name"] == f"{role}-api-routes-delete-archive":
+            continue
+        if constraint["name"] == f"{role}-api-routes-delete":
+            constraint = copy.deepcopy(constraint)
+            constraint["description"] = step.PRE_V27_DELETE_DESCRIPTION.replace("{{ROLE_NAME}}", role)
+            constraint["criteriaOr"] = [_route("contains", "archiveAsset"),
+                                        _route("contains", "archiveFile")] + constraint["criteriaOr"]
+        constraints.append(constraint)
+    return constraints
+
+
+def _route(operator, value):
+    return {"field": "route__path", "operator": operator, "value": value}
+
+
+def _api(name, criteria_and=(), criteria_or=(), permissions=(("DELETE", "allow"),), role=ROLE, user=None):
+    principal = {"userId": user} if user else {"groupId": role}
+    entries = [dict(principal, id=f"{name}-{i}", permission=action, permissionType=effect)
+               for i, (action, effect) in enumerate(permissions)]
+    return {
+        "identifier": name, "name": name, "description": name, "objectType": "api",
+        "criteriaAnd": list(criteria_and), "criteriaOr": list(criteria_or),
+        "groupPermissions": [] if user else entries, "userPermissions": entries if user else [],
+        "dateCreated": "2026-01-01T00:00:00+00:00", "createdBy": "SYSTEM_USER", "modifiedBy": "SYSTEM_USER",
+    }
+
+
+def _stored_items(constraints):
+    items = []
+    for constraint in constraints:
+        for item in template_service._transform_to_denormalized_format(constraint):
+            items.append({key: _SERIALIZER.serialize(value) for key, value in item.items()})
+    return items
+
+
+def _failed(code):
+    return ClientError({"Error": {"Code": code, "Message": code}}, "op")
+
+
+class _Table:
+    """The constraints table: the step's ObjectTypeIndex query and writes, and the authorizer's reads."""
+
+    def __init__(self, items, fail_puts=False):
+        self.items = {item["constraintId"]["S"]: copy.deepcopy(item) for item in items}
+        self.writes = []
+        self.fail_puts = fail_puts
+
+    def query(self, **kwargs):
+        key = {"ObjectTypeIndex": "objectType", "GroupPermissionsIndex": "groupId",
+               "UserPermissionsIndex": "userId"}[kwargs["IndexName"]]
+        value = next(iter(kwargs["ExpressionAttributeValues"].values()))["S"]
+        return {"Items": [copy.deepcopy(i) for i in self.items.values() if i.get(key, {}).get("S") == value]}
+
+    def put_item(self, TableName, Item, ConditionExpression):
+        assert ConditionExpression == "attribute_not_exists(constraintId)"
+        self.writes.append(("put", Item["constraintId"]["S"]))
+        if self.fail_puts:
+            raise _failed("ProvisionedThroughputExceededException")
+        if Item["constraintId"]["S"] in self.items:
+            raise _failed("ConditionalCheckFailedException")
+        self.items[Item["constraintId"]["S"]] = copy.deepcopy(Item)
+
+    def update_item(self, TableName, Key, UpdateExpression, ConditionExpression, ExpressionAttributeValues):
+        constraint_id = Key["constraintId"]["S"]
+        self.writes.append(("update", constraint_id))
+        item = self.items.get(constraint_id)
+        if item is None or item.get("criteriaOr") != ExpressionAttributeValues[":read"]:
+            raise _failed("ConditionalCheckFailedException")
+        assignments = dict(part.strip().split(" = ") for part in UpdateExpression[len("SET "):].split(","))
+        for attribute, placeholder in assignments.items():
+            item[attribute] = ExpressionAttributeValues[placeholder]
+
+    def delete_item(self, TableName, Key, ConditionExpression, ExpressionAttributeValues):
+        constraint_id = Key["constraintId"]["S"]
+        self.writes.append(("delete", constraint_id))
+        item = self.items.get(constraint_id)
+        if item is None or item.get("criteriaOr") != ExpressionAttributeValues[":read"]:
+            raise _failed("ConditionalCheckFailedException")
+        del self.items[constraint_id]
+
+    def stored(self):
+        return [copy.deepcopy(item) for item in self.items.values()]
+
+
+@pytest.fixture
+def enforcer_for():
+    """A real CasbinEnforcer for USER_ID holding `roles`, reading `items` through the real batch read."""
+    state = {"roles": []}
+    table = _Table([])
+    previous_policy_map = authz_module.casbin_user_policy_map
+    previous_enforcer_map = authz_module.casbin_user_enforcer_map
+
+    def build(items, roles=(ROLE,)):
+        state["roles"] = [{"userId": USER_ID, "roleName": name} for name in roles]
+        table.items = {item["constraintId"]["S"]: copy.deepcopy(item) for item in items}
+        authz_module.casbin_user_policy_map = {}
+        authz_module.casbin_user_enforcer_map = {}
+        return authz_module.CasbinEnforcer({"tokens": [USER_ID], "roles": list(roles), "mfaEnabled": True})
+
+    with patch.object(
+        authz_module.CasbinEnforcerService, "_read_current_user_roles_from_table",
+        side_effect=lambda *_args, **_kwargs: state["roles"],
+    ), patch.object(authz_module, "_dynamodb_client", table), \
+            patch.object(authz_module, "log_authorization", MagicMock()):
+        try:
+            yield build
+        finally:
+            authz_module.casbin_user_policy_map = previous_policy_map
+            authz_module.casbin_user_enforcer_map = previous_enforcer_map
+
+
+def _run(table, tmp_path, dry_run=False, now=NOW):
+    return step.run_archive_route_constraints(table, "constraints", dry_run, str(tmp_path), now=now)
+
+
+def _report(result):
+    with open(result["report"], encoding="utf-8") as report:
+        return [json.loads(line) for line in report]
+
+
+def _api_obj(path):
+    return {"object__type": "api", "route__path": path}
+
+
+def _asset_path(asset_id, suffix, database_id=DB):
+    return f"/database/{database_id}/assets/{asset_id}/{suffix}"
+
+
+def _decisions(enforcer):
+    """Tier-1 decision of every API route and method, its database filled and other ids set to a probe id."""
+    decided = {}
+    for route in ALL_API_ROUTES:
+        path = PARAMETER.sub(lambda m: DB if m.group(0) == "{databaseId}" else "probe-id", route.path)
+        for method in sorted(route.methods):
+            decided[(method, route.path)] = enforcer.enforce(_api_obj(path), method)
+    return decided
+
+
+ODD_IDS = [f"{word}{text}" for word in step.ARCHIVE_WORDS for text in ("", "-x")] + \
+          [f"x-{word}{text}" for word in step.ARCHIVE_WORDS for text in ("", "-x")]
+
+
+@pytest.mark.unit
+class TestTheEarlierFormIsMoved:
+
+    def test_control_the_seeded_role_holds_the_earlier_form(self, enforcer_for):
+        """The seeded items are the pre-v2.7 shape: an asset id holding a word reaches deleteAsset."""
+        enforcer = enforcer_for(_stored_items(_pre_v27_database_user()))
+        assert enforcer.enforce(_api_obj(_asset_path("x-archiveAsset", "deleteAsset")), "DELETE") is True
+        assert enforcer.enforce(_api_obj(_asset_path("a1", "deleteAsset")), "DELETE") is False
+
+    def test_a_dry_run_writes_nothing_and_names_each_change(self, tmp_path):
+        table = _Table(_stored_items(_pre_v27_database_user()))
+        before = table.stored()
+        result = _run(table, tmp_path, dry_run=True)
+        assert table.writes == []
+        assert table.stored() == before
+        lines = _report(result)
+        assert [(line["kind"], line["outcome"]) for line in lines] == [
+            ("anchoredConstraint", step.OUTCOME_WOULD_ADD), ("earlierForm", step.OUTCOME_WOULD_NARROW)]
+        assert lines[0]["suffixes"] == ["/archiveAsset", "/archiveFile"]
+        assert lines[1]["name"] == f"{ROLE}-api-routes-delete"
+        assert lines[1]["removed"] == [_route("contains", "archiveAsset"), _route("contains", "archiveFile")]
+        assert pathlib.Path(result["report"]).name.startswith("archiveRouteConstraints-dry-run-report-")
+        assert step.exit_status(result) == 0
+
+    def test_after_the_step_the_role_is_decided_as_a_v27_import(self, tmp_path, enforcer_for):
+        table = _Table(_stored_items(_pre_v27_database_user()))
+        result = _run(table, tmp_path)
+        assert step.exit_status(result) == 0
+        assert result["counts"][step.OUTCOME_ADDED] == 1
+        assert result["counts"][step.OUTCOME_NARROWED] == 1
+        migrated = _decisions(enforcer_for(table.stored()))
+        imported = _decisions(enforcer_for(_stored_items(_template("database-user.json"))))
+        assert migrated == imported
+        assert migrated[("DELETE", "/database/{databaseId}/assets/{assetId}/archiveAsset")] is True
+        assert migrated[("DELETE", "/database/{databaseId}/assets/{assetId}/archiveFile")] is True
+
+    @pytest.mark.parametrize("asset_id", ODD_IDS)
+    def test_an_asset_id_holding_a_word_reaches_only_the_archive_routes(self, tmp_path, enforcer_for, asset_id):
+        table = _Table(_stored_items(_pre_v27_database_user()))
+        _run(table, tmp_path)
+        enforcer = enforcer_for(table.stored())
+        for suffix in DELETE_ROUTES_OUTSIDE_ARCHIVE:
+            assert enforcer.enforce(_api_obj(_asset_path(asset_id, suffix)), "DELETE") is False, suffix
+        for suffix in step.ARCHIVE_WORDS:
+            assert enforcer.enforce(_api_obj(_asset_path(asset_id, suffix)), "DELETE") is True, suffix
+
+    def test_the_description_and_the_other_criteria_of_the_delete_constraint_are_kept(self, tmp_path):
+        table = _Table(_stored_items(_pre_v27_database_user()))
+        _run(table, tmp_path)
+        expected = next(c for c in _template("database-user.json") if c["name"] == f"{ROLE}-api-routes-delete")
+        stored = next(i for i in table.stored() if i["name"]["S"] == f"{ROLE}-api-routes-delete")
+        assert json.loads(stored["criteriaOr"]["S"]) == expected["criteriaOr"]
+        assert stored["description"]["S"] == expected["description"]
+        assert stored["modifiedBy"]["S"] == "SYSTEM_USER"
+
+    def test_the_written_constraint_is_the_v27_template_constraint(self, tmp_path):
+        table = _Table(_stored_items(_pre_v27_database_user()))
+        _run(table, tmp_path)
+        expected = next(c for c in _template("database-user.json")
+                        if c["name"] == f"{ROLE}-api-routes-delete-archive")
+        written = table.items[f"{step.anchored_constraint_id(ROLE)}#group#{ROLE}"]
+        assert written["name"]["S"] == expected["name"]
+        assert written["description"]["S"] == expected["description"]
+        assert json.loads(written["criteriaAnd"]["S"]) == expected["criteriaAnd"]
+        assert json.loads(written["criteriaOr"]["S"]) == expected["criteriaOr"]
+        assert [(p["groupId"], p["permission"], p["permissionType"])
+                for p in json.loads(written["groupPermissions"]["S"])] == [(ROLE, "DELETE", "allow")]
+
+    def test_a_repeat_writes_nothing(self, tmp_path):
+        table = _Table(_stored_items(_pre_v27_database_user()))
+        _run(table, tmp_path)
+        after_first = table.stored()
+        table.writes = []
+        result = _run(table, tmp_path, now=NOW.replace(hour=13))
+        assert table.writes == []
+        assert table.stored() == after_first
+        assert result["counts"]["rolesWithEarlierForm"] == 0
+        assert _report(result) == []
+
+    def test_a_role_that_already_holds_the_anchored_constraint_gets_no_second_one(self, tmp_path, enforcer_for):
+        """A v2.7 template re-import added the anchored constraint next to the earlier one."""
+        reimported = _pre_v27_database_user() + [
+            c for c in _template("database-user.json") if c["name"] == f"{ROLE}-api-routes-delete-archive"]
+        table = _Table(_stored_items(reimported))
+        result = _run(table, tmp_path)
+        assert result["counts"][step.OUTCOME_ALREADY_ANCHORED] == 1
+        assert result["counts"][step.OUTCOME_NARROWED] == 1
+        assert [kind for kind, _ in table.writes] == ["update"]
+        enforcer = enforcer_for(table.stored())
+        assert enforcer.enforce(_api_obj(_asset_path("x-archiveAsset", "deleteAsset")), "DELETE") is False
+        assert enforcer.enforce(_api_obj(_asset_path("a1", "archiveAsset")), "DELETE") is True
+
+    def test_each_role_is_moved_on_its_own_items(self, tmp_path, enforcer_for):
+        table = _Table(_stored_items(_pre_v27_database_user(ROLE) + _pre_v27_database_user(OTHER_ROLE)))
+        result = _run(table, tmp_path)
+        assert result["counts"][step.OUTCOME_ADDED] == 2
+        enforcer = enforcer_for(table.stored(), roles=(ROLE, OTHER_ROLE))
+        assert enforcer.enforce(_api_obj(_asset_path("x-archiveFile", "deleteFile")), "DELETE") is False
+        assert enforcer.enforce(_api_obj(_asset_path("x-archiveFile", "archiveFile")), "DELETE") is True
+
+    def test_a_constraint_holding_only_the_words_is_deleted_and_its_grant_moved(self, tmp_path, enforcer_for):
+        only = _api("only-archive", [], [_route("contains", "archiveAsset")])
+        table = _Table(_stored_items([only]))
+        result = _run(table, tmp_path)
+        assert result["counts"][step.OUTCOME_REMOVED] == 1
+        assert "only-archive#group#r" not in table.items
+        written = table.items[f"{step.anchored_constraint_id(ROLE)}#group#{ROLE}"]
+        assert json.loads(written["criteriaOr"]["S"]) == [_route("ends_with", "/archiveAsset")]
+        enforcer = enforcer_for(table.stored())
+        assert enforcer.enforce(_api_obj(_asset_path("a1", "archiveAsset")), "DELETE") is True
+        assert enforcer.enforce(_api_obj(_asset_path("a1", "archiveFile")), "DELETE") is False
+        assert enforcer.enforce(_api_obj(_asset_path("x-archiveAsset", "deleteAsset")), "DELETE") is False
+
+    def test_a_failed_anchored_write_leaves_the_earlier_form_in_place(self, tmp_path, enforcer_for):
+        table = _Table(_stored_items(_pre_v27_database_user()), fail_puts=True)
+        before = table.stored()
+        result = _run(table, tmp_path)
+        assert step.exit_status(result) == 1
+        assert result["counts"][step.OUTCOME_FAILED] == 1
+        assert result["counts"][step.OUTCOME_NOT_CHANGED] == 1
+        assert table.stored() == before
+        assert enforcer_for(table.stored()).enforce(_api_obj(_asset_path("a1", "archiveAsset")), "DELETE") is True
+
+    def test_an_item_changed_since_it_was_read_is_left_as_it_is(self, tmp_path):
+        table = _Table(_stored_items(_pre_v27_database_user()))
+        original_update = table.update_item
+
+        def edited_meanwhile(**kwargs):
+            table.items[kwargs["Key"]["constraintId"]["S"]]["criteriaOr"] = {"S": "[]"}
+            return original_update(**kwargs)
+
+        table.update_item = edited_meanwhile
+        result = _run(table, tmp_path)
+        assert result["counts"][step.OUTCOME_CHANGED] == 1
+        assert step.exit_status(result) == 0
+
+
+# Shapes the step reports and does not change: (case id, constraints)
+REVIEW_CASES = [
+    ("words-in-criteria-and", [_api("c", [_route("contains", "archiveAsset")], [])]),
+    ("words-with-another-action",
+     [_api("c", [], [_route("contains", "archiveAsset")], permissions=[("DELETE", "allow"), ("GET", "allow")])]),
+    ("words-with-a-deny", [_api("c", [], [_route("contains", "archiveFile")],
+                                permissions=[("DELETE", "allow"), ("PUT", "deny")])]),
+    ("words-in-a-list", [_api("c", [], [_route("contains", ["archiveAsset", "archiveFile"])])]),
+    ("words-with-slash", [_api("c", [], [_route("contains", "/archiveAsset")])]),
+    ("user-level-grant", [_api("c", [], [_route("contains", "archiveAsset")], user="someone")]),
+    ("another-bare-word", [_api("c", [], [_route("contains", "deleteAsset")], permissions=[("DELETE", "allow")])]),
+    ("bare-ends-with", [_api("c", [], [_route("ends_with", "Asset")])]),
+    ("words-and-another-bare-word",
+     [_api("c", [], [_route("contains", "archiveAsset"), _route("contains", "metadata")])]),
+]
+
+
+@pytest.mark.unit
+class TestShapesTheStepDoesNotDecide:
+
+    @pytest.mark.parametrize("case, constraints", REVIEW_CASES, ids=[case for case, _ in REVIEW_CASES])
+    def test_the_item_is_reported_and_left_unchanged(self, tmp_path, case, constraints):
+        table = _Table(_stored_items(constraints))
+        before = table.stored()
+        result = _run(table, tmp_path)
+        assert table.writes == []
+        assert table.stored() == before
+        lines = _report(result)
+        assert [line["outcome"] for line in lines] == [step.OUTCOME_REVIEW]
+        assert lines[0]["reason"]
+        assert step.exit_status(result) == 0
+
+    def test_an_unreadable_item_is_reported(self, tmp_path):
+        items = _stored_items([_api("c", [], [_route("contains", "archiveAsset")])])
+        items[0]["criteriaOr"] = {"S": "not json"}
+        table = _Table(items)
+        result = _run(table, tmp_path)
+        assert table.writes == []
+        assert [line["outcome"] for line in _report(result)] == [step.OUTCOME_UNREADABLE]
+
+    def test_a_deny_with_a_word_is_not_reported(self, tmp_path):
+        table = _Table(_stored_items([_api("d", [], [_route("contains", "archiveAsset")],
+                                           permissions=[("DELETE", "deny")])]))
+        result = _run(table, tmp_path)
+        assert table.writes == []
+        assert _report(result) == []
+
+    @pytest.mark.parametrize("template_name", shipped_constraints.template_names())
+    def test_a_role_imported_from_a_v27_template_is_left_alone(self, tmp_path, template_name):
+        table = _Table(_stored_items(_template(template_name)))
+        result = _run(table, tmp_path)
+        assert table.writes == []
+        assert _report(result) == []
+
+    @pytest.mark.parametrize("role", ["admin", "basicReadOnly"])
+    def test_the_seeded_roles_are_left_alone(self, tmp_path, role):
+        seeded = [dict(c, identifier=c["constraintId"]) for c in shipped_constraints.seeded_constraints(role)]
+        table = _Table(_stored_items(seeded))
+        result = _run(table, tmp_path)
+        assert table.writes == []
+        assert _report(result) == []

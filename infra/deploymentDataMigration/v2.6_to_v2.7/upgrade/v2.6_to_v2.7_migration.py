@@ -79,6 +79,14 @@ The v2.7 release introduces:
      deployment holds) and that has no ``bucket`` constraint the one the shipped role templates carry
      (``GET`` on every registration). It changes no other constraint, reports user-level grants without
      changing them, and a repeat writes nothing.
+  6b. The ``database-user`` template's archive grant in a constraint of its own: from v2.7
+     ``<role>-api-routes-delete-archive`` allows DELETE only on the two archive routes (the path starts with
+     ``/database/``, contains ``/assets/`` and ends with ``/archiveAsset`` or ``/archiveFile``). A role imported
+     before 2.7.0 holds the earlier form, ``contains archiveAsset`` and ``contains archiveFile`` in
+     ``<role>-api-routes-delete``, and a template import only adds constraints. The ``archiveRouteConstraints``
+     step (module ``archive_route_constraints.py``) writes the anchored constraint for each such role and then
+     removes the two criteria from its items, keeping every other criterion; shapes it cannot decide are
+     reported and left unchanged. A repeat writes nothing.
   7. A folder layout per asset bucket registration: from v2.7 each registration row stores ``assetLayout``
      (``{assetId}`` or ``{databaseId}/{assetId}``), and the deployment keeps a stored layout and stamps
      ``{assetId}`` on a row that stores none only for a registration its configuration lists (a retired or
@@ -163,9 +171,10 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(_HERE, "..", "..", "tools"))
 from ssm_resource_lookup import ResourceParamKeys, SsmResourceLookup  # noqa: E402
 
-# The assetLocationFileToFolder, fileVersionHistoryBackfill, bucketRegistrationLayouts, bucketReadConstraints and
-# workflowStateMachineLogging steps live in their own modules beside this script.
+# The assetLocationFileToFolder, fileVersionHistoryBackfill, bucketRegistrationLayouts, bucketReadConstraints,
+# archiveRouteConstraints and workflowStateMachineLogging steps live in their own modules beside this script.
 sys.path.insert(0, _HERE)
+import archive_route_constraints  # noqa: E402
 import asset_location_file_to_folder as file_to_folder  # noqa: E402
 import bucket_registration_layouts  # noqa: E402
 import buckets_asset_lifecycle_report  # noqa: E402
@@ -1565,6 +1574,49 @@ def run_bucket_read_constraints_step(config: dict, args, base_param_prefix, prof
         logger.info(f"  {line}")
     logger.info("=" * 80)
     return bucket_read_constraints.exit_status(result)
+
+
+#######################
+# STEP: archiveRouteConstraints
+#######################
+
+def run_archive_route_constraints_step(config: dict, args, base_param_prefix, profile, region, dry_run) -> int:
+    """Move the pre-v2.7 database-user archive criteria of each role to the anchored archive constraint the
+    v2.7 template carries. Returns 0 unless a write failed; shapes it cannot decide are reported."""
+    step = archive_route_constraints.STEP
+    try:
+        resolve = make_resolver(config, base_param_prefix, profile, region)
+        constraints_table = resolve('constraints_storage_table_name', ResourceParamKeys.CONSTRAINTS_STORAGE_TABLE)
+    except Exception as e:
+        logger.error(f"Failed resolving the constraints table name for the {step} step: {e}")
+        return 1
+    output_dir = config.get('archive_route_constraints_output_dir') or os.getcwd()
+    dynamodb_client = _session(profile, region).client('dynamodb', config=_DYNAMODB_CLIENT_CONFIG)
+
+    logger.info("=" * 80)
+    logger.info("VAMS v2.6 -> v2.7 ARCHIVE ROUTE CONSTRAINTS")
+    logger.info(f"Constraints table: {constraints_table}")
+    logger.info(f"Output dir:        {output_dir}")
+    logger.info(f"Dry Run: {dry_run}")
+    logger.info("=" * 80)
+
+    start = datetime.now(timezone.utc)
+    try:
+        result = archive_route_constraints.run_archive_route_constraints(
+            dynamodb_client, constraints_table, dry_run, output_dir, log=logger.info, now=start)
+    except Exception as e:
+        logger.error(f"{step} step failed: {e}. Run it again; an item it already rewrote no longer holds the "
+                     "earlier criteria, so a repeat writes only what this run did not.")
+        return 1
+    duration = (datetime.now(timezone.utc) - start).total_seconds()
+
+    logger.info("=" * 80)
+    logger.info("ARCHIVE ROUTE CONSTRAINTS SUMMARY")
+    logger.info(f"  Duration: {duration:.1f}s   Dry Run: {dry_run}")
+    for line in archive_route_constraints.summary_lines(result, dry_run):
+        logger.info(f"  {line}")
+    logger.info("=" * 80)
+    return archive_route_constraints.exit_status(result)
 
 
 #######################
@@ -3867,8 +3919,9 @@ def run_comment_subscription_keys_step(config: dict, args, base_param_prefix, pr
 
 STEP_CHOICES = ('commentSubscriptionKeys', 'assetLocationFolderKeys', 'assetLocationFileToFolder',
                 'fileVersionHistoryBackfill', 'assetLocationIndex', 'orphanedTriggers', 'bucketRegistrationLayouts',
-                'bucketReadConstraints', 'searchValueCopies', 'vectorBackfill', 'metadataBackfill',
-                'systemPipelineRetirement', 'workflowStateMachineLogging', 'bucketsAndAssetLifecycleReport', 'auxBaseCollisionsReport', 'all')
+                'bucketReadConstraints', 'archiveRouteConstraints', 'searchValueCopies', 'vectorBackfill',
+                'metadataBackfill', 'systemPipelineRetirement', 'workflowStateMachineLogging',
+                'bucketsAndAssetLifecycleReport', 'auxBaseCollisionsReport', 'all')
 
 
 def _gated_summary(deletes_triggers: bool, backfills_vectors: bool, clears_vectors: bool,
@@ -3877,7 +3930,7 @@ def _gated_summary(deletes_triggers: bool, backfills_vectors: bool, clears_vecto
                    copies_comments: bool = False, adds_bucket_reads: bool = False,
                    stamps_layouts: bool = False, backfills_history: bool = False,
                    updates_logging: bool = False,
-                   reindexes_search: bool = False) -> str:
+                   reindexes_search: bool = False, moves_archive_rules: bool = False) -> str:
     """What a real run changes, deletes, bills or rewrites, phrased to follow "This run will"."""
     parts = []
     if fixes_locations:
@@ -3904,6 +3957,9 @@ def _gated_summary(deletes_triggers: bool, backfills_vectors: bool, clears_vecto
     if adds_bucket_reads:
         parts.append('add a bucket read constraint to each role allowed GET /buckets, POST /database or '
                      'PUT /database/{databaseId} that has no bucket constraint (bucketReadConstraints)')
+    if moves_archive_rules:
+        parts.append('add the anchored archive constraint to each role holding the pre-v2.7 database-user archive '
+                     'criteria and remove those criteria (archiveRouteConstraints)')
     if reindexes_search:
         parts.append('write every asset and file document of the search indexes again, with the lower-cased '
                      'value copies (searchValueCopies)')
@@ -4000,6 +4056,10 @@ Examples:
 
   # Give roles allowed the bucket routes the bucket read the shipped templates carry (writes constraints)
   python v2.6_to_v2.7_migration.py --config v2.6_to_v2.7_migration_config.json --execute --steps bucketReadConstraints
+
+  # Move the pre-v2.7 database-user archive criteria to the anchored archive constraint (writes constraints)
+  python v2.6_to_v2.7_migration.py --config v2.6_to_v2.7_migration_config.json --execute \\
+      --steps archiveRouteConstraints
 
   # Turn execution data off on the workflow state machines VAMS built at run time (#345)
   python v2.6_to_v2.7_migration.py --config v2.6_to_v2.7_migration_config.json --execute \\
@@ -4107,7 +4167,7 @@ Notes:
     tracing setting are not sent. A dry run lists what would change; a repeat changes nothing; a machine that
     no longer exists is reported. At most 1000 machines are changed per run (re-run to resume). One line per
     workflow goes to workflowStateMachineLogging-<mode>-report-<UTC time>.jsonl in
-    workflow_state_machine_logging_output_dir. It runs after bucketReadConstraints under --steps all.
+    workflow_state_machine_logging_output_dir. It runs after archiveRouteConstraints under --steps all.
   - bucketsAndAssetLifecycleReport only reads (the S3 asset buckets, database, asset and pipeline tables, Amazon
     S3 and AWS Lambda) and writes one report, bucketsAndAssetLifecycleReport-report-<UTC time>.jsonl in
     buckets_asset_lifecycle_report_output_dir, so it needs no --execute and no confirmation, and a repeat gives
@@ -4133,6 +4193,17 @@ Notes:
     only). It runs after orphanedTriggers under --steps all and does not
     wait for the location steps. Skipping it: re-import the templates (or add a bucket constraint by hand)
     for roles that list buckets or create or update databases.
+  - archiveRouteConstraints reads the api constraints (one Query on the constraints table's ObjectTypeIndex)
+    and, for each role whose own item holds the pre-v2.7 database-user archive criteria (route__path contains
+    archiveAsset / archiveFile in criteriaOr, criteriaAnd empty, only DELETE allow entries), writes the
+    anchored archive constraint of the v2.7 template (one conditional PutItem; none when the role already
+    holds one) and then removes the two criteria from each such item (one conditional UpdateItem, or a
+    conditional DeleteItem for an item left with no criterion). It reports, and does not change, user-level
+    grants, other shapes holding the words and any other api allow route criterion whose contains or ends_with
+    value does not begin with '/'. One line per decision goes to archiveRouteConstraints-<mode>-report-<UTC
+    time>.jsonl in archive_route_constraints_output_dir; a repeat writes nothing. It runs after
+    bucketReadConstraints under --steps all and does not wait for the location steps. Skipping it: edit each
+    database-user role's <role>-api-routes-delete as the upgrade guide describes.
         """
     )
 
@@ -4217,6 +4288,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     run_comment_subscription_keys = args.steps in ('commentSubscriptionKeys', 'all')
     run_bucket_registration_layouts = args.steps in ('bucketRegistrationLayouts', 'all')
     run_bucket_read_constraints = args.steps in ('bucketReadConstraints', 'all')
+    run_archive_route_constraints = args.steps in ('archiveRouteConstraints', 'all')
     run_workflow_logging = args.steps in ('workflowStateMachineLogging', 'all')
     # Report only: reads, writes nothing, so it is neither gated nor held by the location steps
     run_lifecycle_report = args.steps in ('bucketsAndAssetLifecycleReport', 'all')
@@ -4278,6 +4350,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         step_plan.append('bucketRegistrationLayouts')
     if run_bucket_read_constraints:
         step_plan.append('bucketReadConstraints')
+    if run_archive_route_constraints:
+        step_plan.append('archiveRouteConstraints')
     if run_workflow_logging:
         step_plan.append('workflowStateMachineLogging')
     if run_lifecycle_report:
@@ -4318,10 +4392,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     # The gate covers every step that deletes, bills or rewrites rows: commentSubscriptionKeys writes comment
     # and subscription rows, assetLocationFolderKeys and assetLocationFileToFolder change asset rows (a move
     # copies files), fileVersionHistoryBackfill writes file version history rows, orphanedTriggers deletes
-    # rows, bucketRegistrationLayouts writes bucket registration rows, bucketReadConstraints writes
-    # constraints, a real vectorBackfill or metadataBackfill launches one Bedrock-billed execution per file
-    # (vectorBackfill whether or not it clears the stored vectors first) and assetLocationIndex writes every
-    # asset row. systemPipelineRetirement only reads.
+    # rows, bucketRegistrationLayouts writes bucket registration rows, bucketReadConstraints and
+    # archiveRouteConstraints write constraints, a real vectorBackfill or metadataBackfill launches one
+    # Bedrock-billed execution per file (vectorBackfill whether or not it clears the stored vectors first) and
+    # assetLocationIndex writes every asset row. systemPipelineRetirement only reads.
     clears_vectors = backfills_vectors and clear_vectors
     if not confirm_migration_target(
         profile=profile,
@@ -4332,6 +4406,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         gated=run_location_keys or run_file_to_folder or run_orphaned_triggers or backfills_vectors or backfills_metadata
         or reindexes_search
         or run_asset_location_index or run_comment_subscription_keys or run_bucket_read_constraints
+        or run_archive_route_constraints
         or run_bucket_registration_layouts or run_workflow_logging or run_history_backfill,
         gated_summary=_gated_summary(run_orphaned_triggers, backfills_vectors, clears_vectors,
                                      backfills_metadata, fixes_locations=run_location_keys,
@@ -4342,7 +4417,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                                      stamps_layouts=run_bucket_registration_layouts,
                                      backfills_history=run_history_backfill,
                                      reindexes_search=reindexes_search,
-                                     updates_logging=run_workflow_logging),
+                                     updates_logging=run_workflow_logging,
+                                     moves_archive_rules=run_archive_route_constraints),
         confirm_account=args.confirm_account,
         step_plan=step_plan,
     ):
@@ -4471,6 +4547,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         logger.info("##### STEP: Bucket read constraints #####")
         rc = run_bucket_read_constraints_step(config, args, base_param_prefix, profile, region, dry_run)
         _record('bucketReadConstraints', rc)
+        if rc != 0:
+            exit_code = rc
+
+    # Reads and writes only the constraints table; it does not depend on the location steps.
+    if run_archive_route_constraints:
+        logger.info("")
+        logger.info("##### STEP: Archive route constraints #####")
+        rc = run_archive_route_constraints_step(config, args, base_param_prefix, profile, region, dry_run)
+        _record('archiveRouteConstraints', rc)
         if rc != 0:
             exit_code = rc
 
