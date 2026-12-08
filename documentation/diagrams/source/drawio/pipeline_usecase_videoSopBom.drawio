@@ -40,20 +40,20 @@
         <mxCell id="pt5" value="&lt;b&gt;AWS Batch&lt;/b&gt; runs the container on &lt;b&gt;AWS Fargate&lt;/b&gt; in the isolated subnets. It downloads the videos, extracts and transcribes the audio, analyzes the transcript, extracts key frames, checks the BOM against them, and uploads the transcript, SOP, BOM, lab summary and key frames." style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;strokeColor=none;fillColor=none;fontSize=14;fontColor=#232F3E;spacing=0;" vertex="1" parent="1">
           <mxGeometry x="1375" y="572" width="385" height="86" as="geometry" />
         </mxCell>
-        <mxCell id="pt6" value="The container has no internet path. It reaches &lt;b&gt;Amazon S3&lt;/b&gt; through the gateway endpoint, and Amazon Transcribe, Amazon Bedrock Runtime, AWS Batch, Amazon ECR, AWS Step Functions and Amazon CloudWatch Logs through interface endpoints." style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;strokeColor=none;fillColor=none;fontSize=14;fontColor=#232F3E;spacing=0;" vertex="1" parent="1">
-          <mxGeometry x="1375" y="680" width="385" height="86" as="geometry" />
+        <mxCell id="pt6" value="The container has no internet path. It reaches &lt;b&gt;Amazon S3&lt;/b&gt; through the gateway endpoint (or an optional cross-Region Amazon S3 interface endpoint for a bucket in another Region), and Amazon Transcribe, Amazon Bedrock Runtime, AWS Batch, Amazon ECR, AWS Step Functions and Amazon CloudWatch Logs through interface endpoints." style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;strokeColor=none;fillColor=none;fontSize=14;fontColor=#232F3E;spacing=0;" vertex="1" parent="1">
+          <mxGeometry x="1375" y="680" width="385" height="120" as="geometry" />
         </mxCell>
         <mxCell id="pt7" value="&lt;b&gt;Amazon Transcribe&lt;/b&gt; turns the audio into a transcript. &lt;b&gt;Amazon Bedrock&lt;/b&gt; (Anthropic Claude through the Converse API) extracts the SOP and BOM and checks them against the key frames. One model is set per deployment." style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;strokeColor=none;fillColor=none;fontSize=14;fontColor=#232F3E;spacing=0;" vertex="1" parent="1">
-          <mxGeometry x="1375" y="788" width="385" height="86" as="geometry" />
+          <mxGeometry x="1375" y="822" width="385" height="86" as="geometry" />
         </mxCell>
         <mxCell id="pt8" value="The container reports its outcome on the pipeline's task token. A last &lt;b&gt;AWS Lambda&lt;/b&gt; function passes it to the VAMS workflow and deletes the run's scratch prefix when the run failed. The workflow then ingests the files and metadata." style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;strokeColor=none;fillColor=none;fontSize=14;fontColor=#232F3E;spacing=0;" vertex="1" parent="1">
-          <mxGeometry x="1375" y="896" width="385" height="86" as="geometry" />
+          <mxGeometry x="1375" y="930" width="385" height="86" as="geometry" />
         </mxCell>
         <mxCell id="pt9" value="At deployment, &lt;b&gt;AWS CodeBuild&lt;/b&gt; builds the container image and pushes it to &lt;b&gt;Amazon ECR&lt;/b&gt;. With the CodeBuild option off, the image is built locally with Docker instead." style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;strokeColor=none;fillColor=none;fontSize=14;fontColor=#232F3E;spacing=0;" vertex="1" parent="1">
-          <mxGeometry x="1375" y="1004" width="385" height="52" as="geometry" />
+          <mxGeometry x="1375" y="1038" width="385" height="52" as="geometry" />
         </mxCell>
         <mxCell id="pt10" value="&lt;b&gt;Amazon CloudWatch Logs&lt;/b&gt; keeps the container and state machine logs. With the optional &lt;b&gt;AWS KMS&lt;/b&gt; customer managed key, the logs and the auxiliary bucket's objects are encrypted with that key." style="text;html=1;whiteSpace=wrap;align=left;verticalAlign=top;strokeColor=none;fillColor=none;fontSize=14;fontColor=#232F3E;spacing=0;" vertex="1" parent="1">
-          <mxGeometry x="1375" y="1078" width="385" height="68" as="geometry" />
+          <mxGeometry x="1375" y="1112" width="385" height="68" as="geometry" />
         </mxCell>
         <mxCell id="e-user" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;jumpStyle=arc;jumpSize=10;strokeColor=#545B64;strokeWidth=1.5;endArrow=block;endFill=1;endSize=7;fontSize=14;fontColor=#232F3E;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;" edge="1" parent="1" source="user" target="wf">
           <mxGeometry x="0.0" relative="1" as="geometry">
@@ -130,7 +130,7 @@
             <mxPoint x="0" y="0" as="offset" />
           </mxGeometry>
         </mxCell>
-        <mxCell id="e-ifep-tr" value="audio" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;jumpStyle=arc;jumpSize=10;strokeColor=#545B64;strokeWidth=1.5;endArrow=block;endFill=1;endSize=7;fontSize=14;fontColor=#232F3E;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="ifep" target="tr">
+        <mxCell id="e-ifep-tr" value="transcription&lt;br&gt;job" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;jumpStyle=arc;jumpSize=10;strokeColor=#545B64;strokeWidth=1.5;endArrow=block;endFill=1;endSize=7;fontSize=14;fontColor=#232F3E;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="ifep" target="tr">
           <mxGeometry x="0.0" relative="1" as="geometry">
             <mxPoint x="0" y="0" as="offset" />
           </mxGeometry>
@@ -265,16 +265,16 @@
           <mxGeometry x="1337" y="677" width="26" height="26" as="geometry" />
         </mxCell>
         <mxCell id="pb7" value="7" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#147EBA;strokeColor=#ffffff;strokeWidth=1.5;fontColor=#ffffff;fontStyle=1;fontSize=13;" vertex="1" parent="1">
-          <mxGeometry x="1337" y="785" width="26" height="26" as="geometry" />
+          <mxGeometry x="1337" y="819" width="26" height="26" as="geometry" />
         </mxCell>
         <mxCell id="pb8" value="8" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#147EBA;strokeColor=#ffffff;strokeWidth=1.5;fontColor=#ffffff;fontStyle=1;fontSize=13;" vertex="1" parent="1">
-          <mxGeometry x="1337" y="893" width="26" height="26" as="geometry" />
+          <mxGeometry x="1337" y="927" width="26" height="26" as="geometry" />
         </mxCell>
         <mxCell id="pb9" value="9" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#147EBA;strokeColor=#ffffff;strokeWidth=1.5;fontColor=#ffffff;fontStyle=1;fontSize=13;" vertex="1" parent="1">
-          <mxGeometry x="1337" y="1001" width="26" height="26" as="geometry" />
+          <mxGeometry x="1337" y="1035" width="26" height="26" as="geometry" />
         </mxCell>
         <mxCell id="pb10" value="10" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#147EBA;strokeColor=#ffffff;strokeWidth=1.5;fontColor=#ffffff;fontStyle=1;fontSize=13;" vertex="1" parent="1">
-          <mxGeometry x="1337" y="1075" width="26" height="26" as="geometry" />
+          <mxGeometry x="1337" y="1109" width="26" height="26" as="geometry" />
         </mxCell>
       </root>
     </mxGraphModel>
