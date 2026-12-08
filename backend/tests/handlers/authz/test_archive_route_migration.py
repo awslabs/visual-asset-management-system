@@ -307,6 +307,21 @@ class TestTheEarlierFormIsMoved:
         assert [(p["groupId"], p["permission"], p["permissionType"])
                 for p in json.loads(written["groupPermissions"]["S"])] == [(ROLE, "DELETE", "allow")]
 
+    @pytest.mark.parametrize("words", [("archiveAsset",), ("archiveFile",), ("archiveAsset", "archiveFile")],
+                             ids=["archiveAsset", "archiveFile", "both"])
+    def test_the_written_description_names_the_routes_its_criteria_cover(self, tmp_path, words):
+        table = _Table(_stored_items([_api("words", [], [_route("contains", word) for word in words])]))
+        _run(table, tmp_path)
+        written = table.items[f"{step.anchored_constraint_id(ROLE)}#group#{ROLE}"]
+        assert json.loads(written["criteriaOr"]["S"]) == [_route("ends_with", f"/{word}") for word in words]
+        description = written["description"]["S"]
+        for word in step.ARCHIVE_WORDS:
+            assert (f"/{word}" in description) is (word in words), word
+        if len(words) == 2:
+            expected = next(c for c in _template("database-user.json")
+                            if c["name"] == f"{ROLE}-api-routes-delete-archive")
+            assert description == expected["description"]
+
     def test_a_repeat_writes_nothing(self, tmp_path):
         table = _Table(_stored_items(_pre_v27_database_user()))
         _run(table, tmp_path)

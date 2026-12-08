@@ -78,6 +78,16 @@ TEMPLATE_ANCHORED_CONSTRAINT = {
                     "match the route's own last segment, so the rule names only these two routes."),
     'objectType': API_OBJECT_TYPE,
 }
+# The written constraint's description for the routes its criteriaOr covers; both is the template's own.
+ANCHORED_DESCRIPTIONS = {
+    ('archiveAsset', 'archiveFile'): TEMPLATE_ANCHORED_CONSTRAINT['description'],
+    ('archiveAsset',): ('Allow archiving (soft delete) an asset for {{ROLE_NAME}}: DELETE on '
+                        '/database/{databaseId}/assets/{assetId}/archiveAsset. The suffix criterion matches the '
+                        "route's own last segment, so the rule names only this route."),
+    ('archiveFile',): ('Allow archiving (soft delete) an asset\'s files for {{ROLE_NAME}}: DELETE on '
+                       '/database/{databaseId}/assets/{assetId}/archiveFile. The suffix criterion matches the '
+                       "route's own last segment, so the rule names only this route."),
+}
 # <role>-api-routes-delete's description in each release before v2.7, and the one the step writes in its
 # place: the same sentence without the archive grant, which the anchored constraint now carries.
 _ARCHIVE_NOTE = ' Archiving an asset or a file is granted by {{ROLE_NAME}}-api-routes-delete-archive.'
@@ -277,7 +287,7 @@ def build_anchored_item(role: str, words: List[str], now: str) -> Dict:
         'constraintId': {'S': f'{base_id}#group#{role}'},
         'groupId': {'S': role},
         'name': {'S': template['name'].replace(ROLE_NAME_VARIABLE, role)},
-        'description': {'S': template['description'].replace(ROLE_NAME_VARIABLE, role)},
+        'description': {'S': ANCHORED_DESCRIPTIONS[tuple(words)].replace(ROLE_NAME_VARIABLE, role)},
         'objectType': {'S': template['objectType']},
         'criteriaAnd': {'S': json.dumps(ANCHORED_AND)},
         'criteriaOr': {'S': json.dumps(criteria_or)},
