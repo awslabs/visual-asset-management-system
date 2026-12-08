@@ -98,7 +98,7 @@ The v2.7 release introduces:
 
   10. The ``auxBaseCollisionsReport`` step (module ``aux_base_collisions_report.py``, #2355) reports, and changes
      nothing: pairs of assets of one database in different buckets whose locations overlap, so they share
-     preview and viewer data in the auxiliary bucket.
+     preview and viewer data in the preview-data bucket.
 
 Order under ``--steps all`` (each step needs the ones before it): the location steps, ``fileVersionHistoryBackfill``
 and ``assetLocationIndex`` come first, because every step that enumerates files (``searchValueCopies``,
@@ -1479,7 +1479,7 @@ def run_buckets_asset_lifecycle_report_step(config: dict, args, base_param_prefi
 
 def run_aux_base_collisions_report_step(config: dict, args, base_param_prefix, profile, region, dry_run) -> int:
     """List the pairs of assets of one database in different buckets whose locations produce overlapping
-    auxiliary bases (shared preview and viewer data, #2355). Report only: it writes no row and no object, in a
+    aux bases (shared preview and viewer data, #2355). Report only: it writes no row and no object, in a
     dry run and in a real run alike. Returns 0 unless a read failed or the report was cut short."""
     step = aux_base_collisions_report.STEP
     try:
@@ -1498,7 +1498,7 @@ def run_aux_base_collisions_report_step(config: dict, args, base_param_prefix, p
     dynamodb_client = session.client('dynamodb', config=_DYNAMODB_CLIENT_CONFIG)
 
     logger.info("=" * 80)
-    logger.info("VAMS v2.6 -> v2.7 AUXILIARY BASE COLLISIONS REPORT (reads only)")
+    logger.info("VAMS v2.6 -> v2.7 AUX BASE COLLISIONS REPORT (reads only)")
     for name, table in tables.items():
         logger.info(f"{name} table: {table}")
     logger.info(f"Output dir:             {output_dir}")
@@ -1513,7 +1513,7 @@ def run_aux_base_collisions_report_step(config: dict, args, base_param_prefix, p
         logger.error(f"{step} step failed: {e}. It changes nothing; run it again.")
         return 1
     logger.info("=" * 80)
-    logger.info("AUXILIARY BASE COLLISIONS REPORT SUMMARY")
+    logger.info("AUX BASE COLLISIONS REPORT SUMMARY")
     for line in aux_base_collisions_report.summary_lines(result):
         logger.info(f"  {line}")
     logger.info("=" * 80)
@@ -4497,7 +4497,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     # Reads only (the S3 asset buckets and asset tables), so it needs no confirmation and nothing holds it back.
     if run_aux_collisions_report:
         logger.info("")
-        logger.info("##### STEP: Auxiliary base collisions report #####")
+        logger.info("##### STEP: Aux base collisions report #####")
         rc = run_aux_base_collisions_report_step(config, args, base_param_prefix, profile, region, dry_run)
         _record('auxBaseCollisionsReport', rc)
         if rc != 0:
