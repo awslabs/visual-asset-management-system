@@ -60,6 +60,7 @@ from common.fileAttribution import (
     RESOLVED_BY_LOCATION_INDEX,
     VAMS_BINDING_FIELD,
 )
+from common.auxBaseCollisions import assert_no_cross_bucket_aux_overlap
 from common.assetLocations import (
     ARCHIVED_DATABASE_SUFFIX,
     RESOLVED_AMBIGUOUS,
@@ -85,6 +86,7 @@ from common.assetLocations import (
     resolve_owner,
     unarchive_conflicts,
 )
+from common.constants import SYSTEM_USER_ID
 
 # The prepared-downloads folder name is a valid asset id, so a key under it would otherwise auto-create
 # an asset over system data; it is skipped with the reserved folders (read at call time, so a test that
@@ -1517,7 +1519,7 @@ def restore_archived_asset(bucket_id: str, asset_id: str, archived_asset: Dict, 
         fill_location_attributes(restored, bucket_name)
         restored['databaseId'] = live_db_id
         restored['unarchivedAt'] = utc_now().isoformat()
-        restored['unarchivedBy'] = 'SYSTEM_USER'
+        restored['unarchivedBy'] = SYSTEM_USER_ID
         restored['unarchivedReason'] = 'Auto-restored by bucket sync: new file uploaded directly to S3 under archived asset prefix'
 
         try:
@@ -1548,7 +1550,7 @@ def restore_archived_asset(bucket_id: str, asset_id: str, archived_asset: Dict, 
 
         # Record the auto-restore in asset history (best-effort)
         write_asset_history_record(
-            live_db_id, asset_id, CHANGE_SOURCE_UNARCHIVE_DIRECT, 'SYSTEM_USER',
+            live_db_id, asset_id, CHANGE_SOURCE_UNARCHIVE_DIRECT, SYSTEM_USER_ID,
             build_asset_snapshot(restored, unarchived_reason=restored.get('unarchivedReason'))
         )
 
@@ -1646,7 +1648,7 @@ def create_new_asset(bucket_id: str, database_id: str, asset_id: str,
         # Create the asset
         # Note: We're passing an empty dict for claims_and_roles since this is a system operation.
         # AssetLocationInUseError (another asset's location holds the folder) reaches the caller.
-        response = create_asset(request_model, {"tokens": ["SYSTEM_USER"]}, True)
+        response = create_asset(request_model, {"tokens": [SYSTEM_USER_ID]}, True)
         
         # Add the new asset to the cache instead of clearing it
         cache_key = f"{bucket_id}:{asset_id}"
@@ -3034,6 +3036,22 @@ def process_s3_record(record: Dict, binding_out: Optional[Dict] = None,
                         location=asset_location_of(archived_asset, base_prefix, owner_asset_id))
                     return reject_record(record, bucket_name, object_key,
                                          REJECTED_REASON_ARCHIVED_OWNER_LOCATION_IN_USE, [owner_entry] + conflicts)
+                # Nor while a live asset of the database in another bucket holds an overlapping auxiliary base
+                # (shared preview and viewer data): rejected the same way.
+                if index_is_ready:
+                    try:
+                        assert_no_cross_bucket_aux_overlap(
+                            asset_table, dynamodb.Table(s3_asset_buckets_table), asset_table_name,
+                            str(archived_asset.get('databaseId', '')).replace(ARCHIVED_DATABASE_SUFFIX, ''),
+                            bucket_name, asset_location_of(archived_asset, base_prefix, owner_asset_id),
+                            include_archived=False)
+                    except AssetLocationInUseError as e:
+                        logger.info(f"Not restoring archived asset {owner_asset_id} for {object_key}: {e.owner}")
+                        return reject_record(
+                            record, bucket_name, object_key, REJECTED_REASON_ARCHIVED_OWNER_LOCATION_IN_USE,
+                            [LocationEntry(database_id=str(archived_asset.get('databaseId', '')),
+                                           asset_id=owner_asset_id, bucket_id=owner_bucket_id or '',
+                                           location=asset_location_of(archived_asset, base_prefix, owner_asset_id))])
                 restored_database_id = restore_archived_asset(owner_bucket_id, owner_asset_id, archived_asset,
                                                               bucket_name=bucket_name)
                 if restored_database_id is ARCHIVED_RECORD_GONE:
@@ -3168,7 +3186,7 @@ def process_s3_record(record: Dict, binding_out: Optional[Dict] = None,
                     # An expected refusal: createAsset logged it once at WARNING with the asset that
                     # holds the location.
                     logger.info(f"Auto-create of asset {asset_id} for {object_key} refused: {e.owner}")
-                    emit_bucket_sync_count(AUTO_CREATE_REFUSED_METRIC, "locationInUse")
+                    emit_bucket_sync_count(AUTO_CREATE_REFUSED_METRIC, e.reason)
                     return False, True, f"Auto-create of asset {asset_id} refused"
                 if not created_asset_id:
                     logger.error(f"Failed to create asset {asset_id} in database {database_id_to_use}")

@@ -14,6 +14,7 @@ import { Config } from "../../../../config/config";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
 import { readFileSync } from "fs";
 import { join } from "path";
+import { SYSTEM_USER_ID } from "../../../../common/systemIdentity";
 
 export interface DynamoDbMetadataSchemaDefaultsConstructProps extends cdk.StackProps {
     customResourceRole: iam.Role;
@@ -448,7 +449,7 @@ function createField(
 
 /** `modifiedBy` of a default that no user has edited since a deployment wrote it. */
 const SEED_WRITERS = {
-    ":systemUser": { S: "SYSTEM_USER" },
+    ":systemUser": { S: SYSTEM_USER_ID },
     // Read-only match for rows that the 2.4.0 to 2.5.3 seeds wrote; never written by this construct.
     ":legacySystem": { S: "SYSTEM" },
 };
@@ -543,10 +544,10 @@ export class DynamoDbMetadataSchemaDefaultsConstruct extends Construct {
                         BOOL: true,
                     },
                     createdBy: {
-                        S: "SYSTEM_USER",
+                        S: SYSTEM_USER_ID,
                     },
                     modifiedBy: {
-                        S: "SYSTEM_USER",
+                        S: SYSTEM_USER_ID,
                     },
                 },
                 tableName + `_assetlinks_initialization`
@@ -596,10 +597,10 @@ export class DynamoDbMetadataSchemaDefaultsConstruct extends Construct {
                         BOOL: true,
                     },
                     createdBy: {
-                        S: "SYSTEM_USER",
+                        S: SYSTEM_USER_ID,
                     },
                     modifiedBy: {
-                        S: "SYSTEM_USER",
+                        S: SYSTEM_USER_ID,
                     },
                 },
                 tableName + `_database_initialization`
@@ -649,10 +650,10 @@ export class DynamoDbMetadataSchemaDefaultsConstruct extends Construct {
                         BOOL: true,
                     },
                     createdBy: {
-                        S: "SYSTEM_USER",
+                        S: SYSTEM_USER_ID,
                     },
                     modifiedBy: {
-                        S: "SYSTEM_USER",
+                        S: SYSTEM_USER_ID,
                     },
                 },
                 tableName + `_asset_initialization`
@@ -705,10 +706,10 @@ export class DynamoDbMetadataSchemaDefaultsConstruct extends Construct {
                         BOOL: true,
                     },
                     createdBy: {
-                        S: "SYSTEM_USER",
+                        S: SYSTEM_USER_ID,
                     },
                     modifiedBy: {
-                        S: "SYSTEM_USER",
+                        S: SYSTEM_USER_ID,
                     },
                 },
                 tableName + `_file_initialization`
@@ -754,10 +755,10 @@ export class DynamoDbMetadataSchemaDefaultsConstruct extends Construct {
                     BOOL: true,
                 },
                 createdBy: {
-                    S: "SYSTEM_USER",
+                    S: SYSTEM_USER_ID,
                 },
                 modifiedBy: {
-                    S: "SYSTEM_USER",
+                    S: SYSTEM_USER_ID,
                 },
             };
             if (fileMetadataSchema.fileKeyTypeRestriction) {

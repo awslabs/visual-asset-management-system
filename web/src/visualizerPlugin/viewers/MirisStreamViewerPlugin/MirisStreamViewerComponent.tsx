@@ -220,7 +220,11 @@ const MirisStreamViewerComponent: React.FC<ViewerPluginProps> = ({
     // Bumped by every load, so an upload request that resolves after the viewed file changed is dropped.
     const loadGenerationRef = useRef(0);
 
-    const { can, loading: routesLoading, failed: routesFailed } = useAllowedRoutes();
+    const {
+        can,
+        loading: routesLoading,
+        failed: routesFailed,
+    } = useAllowedRoutes({ databaseId, assetId });
     // The stream status and the viewer key are each called only when the API's route listing allows
     // that route. Until the listing loads the viewer waits; when the listing could not be read the
     // routes are called and the API decides, as it does for every call. The decision is taken once
