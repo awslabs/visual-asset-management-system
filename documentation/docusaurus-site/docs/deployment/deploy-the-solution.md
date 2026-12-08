@@ -187,7 +187,7 @@ Skipping this step when importing an external VPC will cause the deployment to f
 :::danger[Container engine must be running]
 Ensure Docker (or your configured container engine) is running before deploying. CDK builds container images for AWS Lambda layers and pipeline containers during synthesis. The deployment will fail if a container engine is not available.
 
-If you are using an alternative container engine such as [Finch](https://aws.github.io/finch/) or [Podman](https://podman.io/), set the `CDK_DOCKER` environment variable before deploying (for example, `export CDK_DOCKER=finch`). See the [Prerequisites](prerequisites.md#docker-alternatives) page for setup details.
+If you are using an alternative container engine such as [Finch](https://runfinch.com/) or [Podman](https://podman.io/), set the `CDK_DOCKER` environment variable before deploying (for example, `export CDK_DOCKER=finch`). See the [Prerequisites](prerequisites.md#docker-alternatives) page for setup details.
 :::
 
 Run the CDK deploy command from the `infra/` directory:

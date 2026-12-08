@@ -174,7 +174,7 @@ Every VAMS container image is pinned to `linux/amd64`. Docker Desktop on macOS a
 :::
 
 :::note[Alternative container engines]
-If you are using [Finch](https://aws.github.io/finch/) or [Podman](https://podman.io/) instead of Docker, buildx-specific issues may not apply. However, you may encounter different container build errors specific to your engine. Verify the issue reproduces with Docker before reporting. See the [Prerequisites](../deployment/prerequisites.md#docker-alternatives) page for alternative container engine setup.
+If you are using [Finch](https://runfinch.com/) or [Podman](https://podman.io/) instead of Docker, buildx-specific issues may not apply. However, you may encounter different container build errors specific to your engine. Verify the issue reproduces with Docker before reporting. See the [Prerequisites](../deployment/prerequisites.md#docker-alternatives) page for alternative container engine setup.
 :::
 
 ### Web Build or Infrastructure CDK Errors
