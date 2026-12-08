@@ -328,7 +328,7 @@ All plugin behavior is defined in `viewerConfig.json`:
 -   **Priority**: 0, with `autoSelect`
 -   **Category**: 3d
 -   **Feature restriction**: `MIRIS_ADDON` (set when `app.addons.useMirisStreaming.enabled` is `true`) and `ALLOWUNSAFEEVAL`
--   **Enabled**: false; see `web/customInstalls/miris/README.md` to enable it
+-   **Enabled**: true; the SDK is bundled only when the deployment configuration enables `app.addons.useMirisStreaming` (see `web/customInstalls/miris/README.md`)
 
 ### 21. ThreeJSViewerPlugin
 

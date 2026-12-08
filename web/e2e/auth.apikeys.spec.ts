@@ -51,6 +51,7 @@ async function purgeKeys(page: Page, admin: boolean, prefix: string): Promise<vo
     const base = admin ? "/auth/api-keys" : "/auth/user/api-keys";
     const listed = await api.get(`${base}?pageSize=1000`);
     for (const key of itemsOf(listed.body)) {
+        // pragma: allowlist nextline secret - a type check on the key's display name, not a credential
         if (typeof key?.apiKeyName === "string" && key.apiKeyName.startsWith(prefix)) {
             await api.del(`${base}/${key.apiKeyId}`);
         }
@@ -305,7 +306,7 @@ test.describe("API keys: limited role", () => {
             // Whatever the role is refused, the API denies even when the page is bypassed. A call
             // is made only for a route the listing refuses, so an allowed one creates nothing.
             const api = await apiCaller(page);
-            const body = { apiKeyName: `e2e-denied-${uniqueSuffix()}`, userId: "e2e-denied" };
+            const body = { apiKeyName: `e2e-denied-${uniqueSuffix()}`, userId: "e2e-denied" }; // pragma: allowlist secret - test fixture, a generated key display name, not a credential
             for (const [path, allowed] of [
                 ["/auth/api-keys", routeAllowed(routes!, "POST", "/auth/api-keys")],
                 ["/auth/user/api-keys", routeAllowed(routes!, "POST", "/auth/user/api-keys")],
