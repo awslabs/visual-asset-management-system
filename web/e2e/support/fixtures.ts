@@ -105,7 +105,14 @@ export async function cardSummaries(page: Page): Promise<CardSummary[]> {
         if (!m) continue;
         const card = action.locator("xpath=ancestor::div[contains(@class,'orch-outline')][1]");
         const system = (await card.locator(`[title="${SYSTEM_RECORD_BADGE_TITLE}"]`).count()) > 0;
-        const database = (await card.innerText()).match(/(?:Pipeline|Workflow) Database:\s*(\S+)/);
+        // The card's metadata line holds inline spans whose innerText runs together
+        // ("Pipeline Database: GLOBALCategory: …"), so read the database span on its own.
+        const databaseSpan = card
+            .locator("span")
+            .filter({ hasText: /^(?:Pipeline|Workflow) Database:/ })
+            .first();
+        const databaseText = (await databaseSpan.count()) ? await databaseSpan.innerText() : "";
+        const database = databaseText.match(/Database:\s*(\S+)\s*$/);
         cards.push({ name: m[1].trim(), system, databaseId: database?.[1] });
     }
     return cards;
