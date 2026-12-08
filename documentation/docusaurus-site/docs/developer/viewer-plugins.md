@@ -31,7 +31,7 @@ graph TD
 | DynamicViewer     | `components/DynamicViewer.tsx`  | Main viewer component for rendering                                                    |
 | ViewerSelector    | `components/ViewerSelector.tsx` | UI for choosing between compatible viewers                                             |
 
-The add-on viewers (the Physna and Miris Spatial Streaming viewers, and the licensed VNTANA and VEERUM viewers, which ship disabled) are configured in `config/addonViewerConfig.json` and listed in `viewers/addonManifest.ts`; a fork's viewers go in `config/customViewerConfig.json` and `viewers/custom/customManifest.ts` (see [Extending VAMS in a Fork](customizing-vams.md)). `core/viewerSources.ts` merges the three tiers in the order core, add-on, custom, so on a priority tie a core viewer is listed before an add-on viewer.
+The add-on viewers (see the [Add-ons Overview](addons-overview.md); the licensed VNTANA and VEERUM viewers ship disabled) are configured in `config/addonViewerConfig.json` and listed in `viewers/addonManifest.ts`; a fork's viewers go in `config/customViewerConfig.json` and `viewers/custom/customManifest.ts` (see [Extending VAMS in a Fork](customizing-vams.md)). `core/viewerSources.ts` merges the three tiers in the order core, add-on, custom, so on a priority tie a core viewer is listed before an add-on viewer.
 
 ### How It Works
 
@@ -51,7 +51,7 @@ When multiple viewers support the same file extension, `getCompatibleViewers()` 
 :::
 
 :::info[Automatic selection]
-When several viewers match, `DynamicViewer` waits for the user to choose one, unless the first viewer in priority order sets `autoSelect: true` and no other match shares its priority; that viewer then opens automatically in visualize mode. The Miris Spatial Streaming viewer sets it.
+When several viewers match, `DynamicViewer` waits for the user to choose one, unless the first viewer in priority order sets `autoSelect: true` and no other match shares its priority; that viewer then opens automatically in visualize mode. Only an add-on viewer sets it ([Add-on viewers](../concepts/viewers.md#add-on-viewers)).
 :::
 
 ## Creating a New Viewer Plugin
@@ -236,7 +236,7 @@ If your viewer requires build-time dependency installation beyond standard npm p
 3. Add the script to the `postinstall` chain in `web/package.json`
 
 :::tip[Existing Install Scripts]
-Review existing custom install scripts in `web/customInstalls/` for patterns. Viewers like Three.js, CesiumJS, and Potree all have custom install directories. The VNTANA and VEERUM scripts install their packages only when the viewer's entry is enabled, using `web/customInstalls/utility/checkViewerEnabled.js`. The Miris Spatial Streaming script installs its packages only when the deployment configuration (the file `VAMS_CONFIG_PATH` names, else `infra/config/config.json`) enables that add-on and the viewer's entry is enabled, as it ships.
+Review existing custom install scripts in `web/customInstalls/` for patterns. Viewers like Three.js, CesiumJS, and Potree all have custom install directories. The VNTANA and VEERUM scripts install their packages only when the viewer's entry is enabled, using `web/customInstalls/utility/checkViewerEnabled.js`. An add-on viewer's script can also read the deployment configuration and install only when its add-on is enabled; the add-on's own pages describe it.
 :::
 
 ## Plugin Configuration Fields

@@ -13,7 +13,7 @@ The viewer key route returns a key only for an asset the core download and strea
 ## Data sent to Miris
 
 -   **Uploads.** The root USD file and the files it references, packaged as one `.usdz`, with its file name and size; the Miris asset name (the template's value, the VAMS asset name, or the file name); and the tags `vams`, `vams-asset-<assetId>` and `vams-database-<databaseId>`, plus any tags a user enters in the upload template.
--   **API calls with the Integration Key.** Reads of Miris assets, and the create and delete of each viewer key. A viewer key is created with the name `vams:<databaseId>:<assetId>:<epoch milliseconds>`, scoped to the one Miris asset, and with its expiry.
+-   **API calls with the Integration Key.** Reads of Miris assets, and the create and delete of each viewer key. A viewer key is created with the name `vams:<databaseId>:<assetId>:<epoch milliseconds>`, or `vams:<SHA-256 of databaseId:assetId>:<epoch milliseconds>` when that name is longer than 128 characters, scoped to the one Miris asset, and with its expiry.
 -   **From the browser.** The viewer key and the Miris asset ID, to stream. The Miris web SDK also reports viewer interaction telemetry to Miris.
 
 VAMS sends no other asset data, metadata or user identity to Miris.
