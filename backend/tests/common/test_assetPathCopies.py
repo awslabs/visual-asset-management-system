@@ -64,25 +64,73 @@ ROWS = _rows()
 @pytest.mark.unit
 class TestThreeCopiesAgree:
     def test_the_table_exercises_each_rule(self):
-        """The rows reach every branch the copies have, so trimming the table cannot leave one unchecked."""
+        """The table keeps at least one row for each rule below, so dropping every row of one of them fails here
+        and names the rule. A rule not listed here is not guarded against such a trim.
+
+        - No location: nothing is held.
+        - A folder location: its marker; an entry named like the folder, at its own path (a folder has no
+          chain); its name without the trailing "/", not held; a sibling folder that shares its characters, not
+          held; and the same path without the location's first segment (a base prefix), not held.
+        - A single-file location: its own object; its own preview; a preview marker with no extension, not
+          held; a sibling that shares its characters, not held; its companion folder's marker; a file in the
+          companion folder; a key in the chain named only after the file; a chain key's preview; a key under a
+          chain link that keeps the path after the file key; and, for a file named like a preview, its chain key
+          and its own preview.
+        - An empty segment in a held key.
+        """
         rows = [tuple(row.values) for row in ROWS]
         folder = [(loc, key, path) for loc, key, path in rows if loc.endswith("/")]
         single = [(loc, key, path) for loc, key, path in rows if loc and not loc.endswith("/")]
 
         def name(loc):
-            return loc.rsplit("/", 1)[-1]
+            return loc.rstrip("/").rsplit("/", 1)[-1]
 
-        assert any(not loc for loc, _, _ in rows), "no location"
-        assert any(path == "/" for _, _, path in folder), "a folder's marker"
-        assert any(path is None and key == loc[:-1] for loc, key, path in folder), "a folder's name without its /"
-        assert any(path is None and key.startswith(loc[:-1]) and not key.startswith(loc)
-                   for loc, key, path in folder), "a sibling folder sharing the location's characters"
-        assert any(path == f"/{name(loc)}" for loc, _, path in single), "a single file's own object"
-        assert any(path == f"/{name(loc)}/{name(loc)}" for loc, _, path in single), "the chain"
-        assert any(key.startswith(loc + ".previewFile.") and path for loc, key, path in single), "a preview"
-        assert any(path is None and key.startswith(loc) for loc, key, path in single), "a sibling of the file"
-        assert any(".previewFile." in name(loc) for loc, _, _ in single), "a file named like a preview"
-        assert any("//" in key and path for _, key, path in rows), "an empty segment"
+        def link(loc, depth=1):
+            return loc + f"/{name(loc)}" * depth
+
+        def is_chain(loc, key):
+            return any(key == link(loc, depth) for depth in range(1, key.count("/") + 1))
+
+        def is_chain_preview(loc, key):
+            base, marker, extension = key.rpartition(".previewFile.")
+            return bool(marker and extension) and "/" not in extension and is_chain(loc, base)
+
+        def named_like_preview(loc):
+            return ".previewFile." in name(loc)
+
+        rules = {
+            "no location": any(not loc for loc, _, _ in rows),
+            "a folder's marker": any(key == loc and path == "/" for loc, key, path in folder),
+            "an entry named like the folder": any(key == loc + name(loc) and path for loc, key, path in folder),
+            "a folder's name without its /": any(key == loc[:-1] and path is None for loc, key, path in folder),
+            "a sibling folder sharing the location's characters": any(
+                path is None and key.startswith(loc[:-1]) and not key.startswith(loc) and key != loc[:-1]
+                for loc, key, path in folder),
+            "a key without the location's base prefix": any(
+                path is None and "/" in loc[:-1] and key.startswith(loc.split("/", 1)[1])
+                for loc, key, path in folder),
+            "a single file's own object": any(key == loc and path for loc, key, path in single),
+            "a single file's own preview": any(
+                key.startswith(loc + ".previewFile.") and path for loc, key, path in single),
+            "a preview marker with no extension": any(
+                key in (loc + ".previewFile", loc + ".previewFile.") and path is None for loc, key, path in single),
+            "a sibling sharing the file's characters": any(
+                path is None and key.startswith(loc) and not key.startswith(loc + ".previewFile")
+                for loc, key, path in single),
+            "the companion folder's marker": any(key == loc + "/" and path == "/" for loc, key, path in single),
+            "a file in the companion folder": any(
+                key.startswith(loc + "/") and path and key[len(loc) + 1:].split("/")[0] not in ("", name(loc))
+                for loc, key, path in single),
+            "the chain": any(is_chain(loc, key) and path for loc, key, path in single),
+            "a chain key's preview": any(is_chain_preview(loc, key) and path for loc, key, path in single),
+            "a key under a chain link that keeps the path after the file key": any(
+                key.startswith(link(loc) + "/") and path == key[len(loc):] for loc, key, path in single),
+            "a file named like a preview: its chain key and its own preview": any(
+                named_like_preview(loc) and is_chain(loc, key) for loc, key, _ in single) and any(
+                named_like_preview(loc) and key.startswith(loc + ".previewFile.") for loc, key, _ in single),
+            "an empty segment in a held key": any("//" in key and path for _, key, path in rows),
+        }
+        assert [rule for rule, held in rules.items() if not held] == []
 
     @pytest.mark.parametrize("location,key,path", ROWS)
     def test_every_copy_answers_the_row(self, location, key, path):
