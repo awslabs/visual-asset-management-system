@@ -36,6 +36,7 @@ import {
     MIRIS_DEPENDENCY_MANIFEST_PREFIX,
     MIRIS_DEPENDENCY_MANIFEST_PREFIX_OBJECT_REGEX,
     buildConstructPipelineFunction,
+    buildMirisUploadFileReleaseFunction,
     buildMirisUploadGateFunction,
     buildOpenPipelineFunction,
     buildPipelineEndFunction,
@@ -270,6 +271,25 @@ export class MirisUploadConstruct extends Construct {
         );
 
         // Lambda functions
+        // The container has it release the files the upload holds before anything is packaged: the
+        // core download checks and the file-download audit records. The job role may invoke this
+        // function and no other.
+        const fileReleaseFunction = buildMirisUploadFileReleaseFunction(
+            this,
+            props.lambdaCommonBaseLayer,
+            props.storageResources,
+            props.config,
+            props.vpc,
+            props.pipelineSubnets
+        );
+        containerJobRole.addToPrincipalPolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: ["lambda:InvokeFunction"],
+                resources: [fileReleaseFunction.functionArn],
+            })
+        );
+
         const constructPipelineFunction = buildConstructPipelineFunction(
             this,
             props.lambdaCommonBaseLayer,
@@ -321,6 +341,7 @@ export class MirisUploadConstruct extends Construct {
                         sfn.JsonPath.stringAt("$$.Execution.StartTime"),
                     MIRIS_UPLOAD_EXECUTION_TIMEOUT_SECONDS: String(executionTimeoutSeconds),
                     MIRIS_UPLOAD_ATTEMPT_DURATION_SECONDS: String(attemptDurationSeconds),
+                    MIRIS_UPLOAD_FILE_RELEASE_FUNCTION_NAME: fileReleaseFunction.functionName,
                 },
             },
             integrationPattern: sfn.IntegrationPattern.RUN_JOB,

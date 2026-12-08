@@ -1076,19 +1076,29 @@ deployment took by matching the served main-bundle hash to the local one
 -   Open dialogs and wizards to assert they work, then dismiss them (`Escape`); never Launch.
 -   For a destructive action, assert the confirm appears and says the right thing, then dismiss it (capture a
     native `confirm()` with `page.once("dialog", …)` and `d.dismiss()`).
--   Only an ad-hoc spec may create and clean up its own data. The core exceptions are
+-   Only an ad-hoc spec may create and clean up its own data. There are four core exceptions. The first is
     `zipdownloads.spec.ts`, which creates one zip job and deletes it again only behind `E2E_ZIP_CREATE=1`,
-    and skips that case with the reason without it. The Admin - Auth specs
-    (`auth.apikeys`, `auth.roles`, `auth.constraints`, `auth.cognitousers`) each create their own records with
-    unique `e2e-` names, edit and delete them through the page, remove them through the API in `finally`, and
-    never touch a record they did not create. Creating a Cognito user sends an e-mail, so that case needs
+    and skips that case with the reason without it. The second is the Admin - Auth specs
+    (`auth.apikeys`, `auth.roles`, `auth.constraints`, `auth.cognitousers`): each creates its own records with
+    unique `e2e-` names, edits and deletes them through the page, removes them through the API in `finally`, and
+    never touches a record it did not create. Creating a Cognito user sends an e-mail, so that case needs
     `E2E_COGNITO_CREATE_EMAIL`; the limited-role cases need `E2E_READONLY_USERNAME` / `E2E_READONLY_PASSWORD`
     (a user whose role is refused the routes; the case calls only routes the role's allowed-routes list
-    refuses, expecting 401 or 403) and skip without them. `compliance.lifecycle.spec.ts` builds its own
+    refuses, expecting 401 or 403) and skip without them. The third is `compliance.lifecycle.spec.ts`, which builds its own
     scratch database, assets and schema from unique `e2e-cmp-*` names and deletes them in `afterAll`
     (`compliance.spec.ts` beside it mutates nothing). A core spec that needs a second user reads it from
     `E2E_SECOND_USERNAME` / `E2E_SECOND_PASSWORD` (signed in with `signInAs`, never hardcoded) and skips
     without them. A spec lists its other opt-in variables in its header comment.
+-   The fourth: a tracked spec may create what it tests in a database of its own and remove it again, through the `scratch`
+    fixture of `e2e/support/scratchData.ts` (unique `e2e-scr-<token>` database with a fixed scratch description, `createAsset`, `uploadFile`,
+    `onCleanup`; the test skips with the reason when the signed-in admin may not create databases). It never writes to a
+    `GLOBAL` scope or a record it did not create, and it expects a control exactly when the API's allowed-route
+    list holds the route behind it. Specs of this kind: `metadataschema`, `asset.comments`, `asset.subscription`,
+    `asset.upload`, `asset.filemanager`, `asset.bucket-disconnected`, `orchestration.workflow-triggers`.
+    The data is created as the admin (`E2E_USERNAME`); role-gating cases sign in a second user from
+    `E2E_READONLY_USERNAME` / `E2E_READONLY_PASSWORD` and skip without it. A scratch leftover fails the test;
+    `scratch.sweep.spec.ts` (`E2E_SWEEP_SCRATCH=1`) removes what a killed run left, selecting only the
+    `e2e-scr-` name and scratch description together, never another database.
 
 ### **Rule E3: Use the shared harness, don't re-derive selectors**
 

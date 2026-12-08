@@ -1443,6 +1443,8 @@ and `e2e/compliance.lifecycle.spec.ts` (create and edit a schema, bind, evaluate
 release, audit, unbind, and a limited role, on scratch data it removes itself), with helpers in
 `e2e/support/complianceFixtures.ts`.
 
+A tracked spec may also create its own data when it asks for the `scratch` fixture (`e2e/support/scratchData.ts`): a uniquely named database that holds the spec's assets, files, schemas and workflows and is removed after the test (metadata schemas, asset comments, subscription toggle, create and upload, file manager actions, workflow triggers, disconnected-bucket states). The data is created as the admin; role-gating cases sign in a second user from `E2E_READONLY_USERNAME` / `E2E_READONLY_PASSWORD`, and a leftover fails the test.
+
 See `web/e2e/CLAUDE.md` for the full rules, the tracked-vs-ad-hoc boundary, and the selector reference.
 
 ---

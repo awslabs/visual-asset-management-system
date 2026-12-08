@@ -85,13 +85,15 @@ def asset_bucket_name(buckets_table, asset: dict) -> Optional[str]:
     return (row.get("bucketName") if row else None) or None
 
 
-def current_file_is_live(s3_client, bucket_name: str, asset: dict, file_path: str) -> bool:
-    """Whether the file's current object exists and is not archived: the core stream route's
-    latest-version existence check, one HeadObject of the latest version of the file's key. The
-    core route's nested-asset holder check is not repeated: the binding tags and the per-asset
-    metadata key already keep a nested asset's file from minting a key.
+def current_live_file(s3_client, bucket_name: str, asset: dict, file_path: str) -> Optional[Tuple[str, dict]]:
+    """(S3 key, HeadObject response) of the file's current object when it exists and is not
+    archived, else None: the core stream route's latest-version existence check, one HeadObject of the
+    latest version of the file's key. The key and the head are returned so a caller can apply the core
+    stream route's blocklist to the same object without another S3 call. The core route's nested-asset
+    holder check is not repeated: the binding tags and the per-asset metadata key already keep a
+    nested asset's file from minting a key.
 
-    False when the path names no key of the asset, the key is over the S3 key limit, the current
+    None when the path names no key of the asset, the key is over the S3 key limit, the current
     version is a delete marker or absent (404), or the object is archived (`vams-status` archived or
     deleted, or a GLACIER / DEEP_ARCHIVE storage class). Any other S3 error raises, so a failed check
     is never read as a live file.
@@ -100,14 +102,16 @@ def current_file_is_live(s3_client, bucket_name: str, asset: dict, file_path: st
     location_key = location.get("Key") if isinstance(location, dict) else None
     key = object_key_for_request(location_key, file_path)
     if not key or key.endswith("/") or exceeds_s3_object_key_limit(key):
-        return False
+        return None
     try:
         head = s3_client.head_object(Bucket=bucket_name, Key=key)
     except ClientError as e:
         if e.response.get("Error", {}).get("Code") in ("404", "NoSuchKey", "NotFound"):
-            return False
+            return None
         raise
-    return not head.get("DeleteMarker", False) and not is_file_archived(head)
+    if head.get("DeleteMarker", False) or is_file_archived(head):
+        return None
+    return key, head
 
 
 def stream_uuid(stream_metadata: dict) -> str:

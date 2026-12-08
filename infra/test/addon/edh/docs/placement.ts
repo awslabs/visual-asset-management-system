@@ -40,6 +40,9 @@ export const identifiers: RegExp[] = [
     /\bedh (workstation|catalog|admin|container)\b/,
     // Links into the add-on's pages.
     /\bedh-workstations\//,
+    // The add-on's name in prose: how it works, network, security and troubleshooting belong on its
+    // own pages, so a core page names it only where an allowance below says it may.
+    /\bEDH Workstations\b/,
 ];
 
 export const allowed: AddonDocsAllowance[] = [
@@ -85,7 +88,67 @@ export const allowed: AddonDocsAllowance[] = [
     },
     {
         page: "additional/revisions.md",
-        sections: ["### 2.7.0"],
-        reason: "Rule-mandated: the release notes of the release that ships the add-on.",
+        sections: ["## Revision History", "### 2.7.0"],
+        reason: "Rule-mandated: the release notes, and the revision index row, of the release that ships the add-on.",
+    },
+    {
+        page: "additional/partner-integrations.md",
+        sections: ["## Integration Architecture"],
+        reason: "Registry: the integration diagram draws every partner integration.",
+    },
+    {
+        page: "overview/features.md",
+        reason: "Registry: the feature catalog enumerates every add-on.",
+    },
+    {
+        page: "overview/solution-overview.md",
+        reason: "Registry: the solution overview enumerates every add-on and integration.",
+    },
+    {
+        page: "overview/benefits.md",
+        reason: "Registry: the benefits page enumerates every add-on.",
+    },
+    {
+        page: "overview/use-cases.md",
+        reason: "Registry: the use-case page enumerates the features, add-ons included, each use case draws on.",
+    },
+    {
+        page: "index.mdx",
+        reason: "Registry: the landing page's capability table enumerates every add-on.",
+    },
+    {
+        page: "architecture/overview.md",
+        sections: ["## CDK Stack Organization"],
+        reason: "Registry: the stack diagram mirrors the nested stacks the code builds.",
+    },
+    {
+        page: "deployment/configuration-reference.md",
+        sections: ["## VPC (`app.useGlobalVpc`)"],
+        reason: "Registry: the list of features that require the global VPC, which getConfig() enforces.",
+    },
+    {
+        page: "deployment/plan-your-deployment.md",
+        sections: ["### VPC configuration"],
+        reason: "Registry: the list of features that require the global VPC, which getConfig() enforces.",
+    },
+    {
+        page: "mcp/mcp-server.md",
+        sections: ["## Tools", "### Tool sets"],
+        reason: "Registry: the tool count and the tool-set table cover every tool the server registers, the add-on's included.",
+    },
+    {
+        page: "mcp/remote-mcp-server.md",
+        sections: ["### Tool sets"],
+        reason: "Registry: the tool-set table covers every set the server offers, the add-on's included.",
+    },
+    {
+        page: "developer/setup.md",
+        sections: ["#### Published packages: VamsCLI and VamsMCP"],
+        reason: "Pointer: the VamsCLI lock export is installed by the add-on's AMI recipes, whose page the section links.",
+    },
+    {
+        page: "developer/external-integrations/isaacsim-connector.md",
+        sections: ["## Related Pages"],
+        reason: "Pointer: the add-on's desktop image ships the connector; the connector page links the add-on page.",
     },
 ];

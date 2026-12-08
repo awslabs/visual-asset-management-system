@@ -10,6 +10,7 @@
  */
 
 import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
+import * as logs from "aws-cdk-lib/aws-logs";
 import * as s3 from "aws-cdk-lib/aws-s3";
 import * as Config from "../../config/config";
 import * as s3AssetBuckets from "../../lib/helper/s3AssetBuckets";
@@ -59,7 +60,33 @@ export const makeMirisUploadHarness = (
             partitionKey: { name: "databaseId", type: dynamodb.AttributeType.STRING },
             sortKey: { name: "assetId", type: dynamodb.AttributeType.STRING },
         }),
+        // Read by the file release function (the asset's bucket registration).
+        s3AssetBucketsStorageTable: new dynamodb.Table(h.stack, "S3AssetBucketsStorageTable", {
+            partitionKey: { name: "bucketId", type: dynamodb.AttributeType.STRING },
+        }),
+        complianceAssetStateStorageTable: new dynamodb.Table(
+            h.stack,
+            "ComplianceAssetStateStorageTable",
+            {
+                partitionKey: { name: "databaseId", type: dynamodb.AttributeType.STRING },
+                sortKey: { name: "assetId", type: dynamodb.AttributeType.STRING },
+            }
+        ),
     };
+    // The audit log groups the file release function writes its file-download records to.
+    storage.cloudWatchAuditLogGroups = Object.fromEntries(
+        [
+            "authentication",
+            "authorization",
+            "fileUpload",
+            "fileDownload",
+            "fileDownloadStreamed",
+            "authOther",
+            "authChanges",
+            "actions",
+            "errors",
+        ].map((group) => [group, new logs.LogGroup(h.stack, `AuditLogGroup-${group}`)])
+    );
     if (options.kms !== true) {
         storage.encryption = { kmsKey: undefined };
     }

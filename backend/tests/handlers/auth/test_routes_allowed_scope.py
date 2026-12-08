@@ -29,6 +29,7 @@ from backend.backend.handlers.auth import routes as routes_module  # noqa: E402
 from common.auth import scopedListingChecks as sc  # noqa: E402
 from common.apiRoutes import get_public_api_routes  # noqa: E402
 from tests.handlers.auth.scopedChecksHarness import CASES as HANDLER_CASES  # noqa: E402
+from tests.handlers.auth.scopedChecksHarness import ALLOW_ALL_STOPS, REFUSAL_STATUS  # noqa: E402
 from tests.handlers.auth.test_permission_templates_web_action_routes import (  # noqa: E402
     DATABASE_ID,
     ROLE_NAME,
@@ -576,3 +577,46 @@ class TestScopedCheckTable:
                            for check in checks)}
         assert archived
         assert archived <= {(case.template, case.method) for case in HANDLER_CASES}
+
+    def test_the_declared_stops_and_refusal_statuses_name_cases_and_their_passes(self):
+        cases = {case.id: case for case in HANDLER_CASES}
+        assert set(ALLOW_ALL_STOPS) <= set(cases) and set(REFUSAL_STATUS) <= set(cases)
+        for case_id, stop in ALLOW_ALL_STOPS.items():
+            passes = {"live", *cases[case_id].passes}
+            assert isinstance(stop, tuple) or set(stop) <= passes, (case_id, stop)
+            for status, cause in [stop] if isinstance(stop, tuple) else stop.values():
+                # A plain success is the default, so declaring it would say nothing.
+                assert (status, cause) != (200, ""), case_id
+                # A run that is refused with every check allowed cannot be declared as a stop.
+                assert status not in (401, 403, REFUSAL_STATUS.get(case_id, 403)), (case_id, status)
+        # A refused caller is answered with a 4xx, never a success.
+        assert all(400 <= status < 500 and status not in (401, 403) for status in REFUSAL_STATUS.values())
+
+    def test_an_audit_logger_cloudwatch_call_is_refused_and_not_counted_as_a_stop_cause(self, monkeypatch):
+        import boto3
+        from tests.handlers.auth import scopedChecksHarness as harness
+        # A call made from code of a module named like the audit logger (a handler test may load its own
+        # copy of customLogging/auditLogging.py under such a name).
+        audit_code = {"__name__": "loaded.customLogging.auditLogging",
+                      "client": boto3.client("logs", region_name="us-east-1")}
+        exec(compile("def write():\n    client.create_log_stream(logGroupName='g', logStreamName='s')\n",
+                     "auditLogging.py", "exec"), audit_code)
+        monkeypatch.setattr("botocore.client.BaseClient._make_api_call", harness._refuse_aws_call)
+        monkeypatch.setattr(harness._Recorder, "aws_calls", [])
+        # Still refused: the call never reaches AWS.
+        with pytest.raises(AssertionError, match="a real AWS call: CreateLogStream"):
+            audit_code["write"]()
+        # Not a stop cause.
+        assert harness._Recorder.aws_calls == []
+
+    def test_any_other_refused_call_is_counted_as_a_stop_cause(self, monkeypatch):
+        import boto3
+        from tests.handlers.auth import scopedChecksHarness as harness
+        monkeypatch.setattr("botocore.client.BaseClient._make_api_call", harness._refuse_aws_call)
+        monkeypatch.setattr(harness._Recorder, "aws_calls", [])
+        with pytest.raises(AssertionError, match="a real AWS call: GetItem"):
+            boto3.client("dynamodb", region_name="us-east-1").get_item(TableName="t", Key={"k": {"S": "v"}})
+        # A CloudWatch Logs call through a client other than the audit logger's is counted too.
+        with pytest.raises(AssertionError, match="a real AWS call: CreateLogStream"):
+            boto3.client("logs", region_name="us-east-1").create_log_stream(logGroupName="g", logStreamName="s")
+        assert harness._Recorder.aws_calls == ["GetItem", "CreateLogStream"]
