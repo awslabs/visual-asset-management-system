@@ -78,6 +78,9 @@ def transfer_definition(**overrides):
     definition = base_definition(
         taskMode="transfer",
         inputS3AssetFilePath=f"s3://{ASSET_BUCKET}/{ASSET_ID}/source.mp4",
+        # The run's asset root, from manifest entry 0.
+        inputAssetRootS3Key=f"{ASSET_ID}/",
+        inputAssetRootBucket=ASSET_BUCKET,
         cosmosControlType="edge",
     )
     definition.update(overrides)
