@@ -451,9 +451,13 @@ def held_by(location: Optional[str], nested_locations, object_key: Optional[str]
 
 def aux_bucket_file_base(database_id: Optional[str], file_key: Optional[str]) -> str:
     """``{databaseId}/{file key}/``, the auxiliary-bucket base of one file (or of a folder and all beneath it)."""
-    key = (file_key or "").strip("/")
-    base = (database_id or "").strip("/")
-    return f"{base}/{key}/" if key else f"{base}/"
+    key = (file_key or "").lstrip('/')
+    base = (database_id or '').strip('/')
+    if not key:
+        return f"{base}/"
+    # The key is used literally: a folder key keeps every trailing '/', so the prefix never reaches the
+    # files of a sibling base such as ``{key without its trailing slashes}/``
+    return f"{base}/{key}" if key.endswith('/') else f"{base}/{key}/"
 
 
 def is_location_object(location: Optional[str], object_key: Optional[str]) -> bool:
