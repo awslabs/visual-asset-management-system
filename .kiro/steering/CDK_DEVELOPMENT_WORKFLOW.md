@@ -2211,7 +2211,7 @@ The 3dBasic pipeline and the SYSTEM GenAI metadata pipeline's four image functio
 `lambda.DockerImageFunction`. Three
 settings name the instruction set and must agree: `FROM --platform=linux/amd64` in the Dockerfile,
 `platform: Platform.LINUX_AMD64` on the image asset, and `architecture: lambda.Architecture.X86_64` on the
-function. `infra/test/pipelines/t1LambdaContainerImageArchitecture.test.ts` fails any `PackageType: Image`
+function. Every tracked Dockerfile with a constant `FROM --platform=` (pipeline images and `infra/config/docker/Dockerfile-customDependencyBuildConfig`) starts with the BuildKit parser directive `# check=skip=FromPlatformFlagConstDisallowed` on line 1, above the copyright header (a directive below a comment is read as a comment), so image builds do not warn about the intended pin; `infra/test/pipelines/dockerfilePlatformCheckDirective.test.ts` fails a file without it (#435). `infra/test/pipelines/t1LambdaContainerImageArchitecture.test.ts` fails any `PackageType: Image`
 function without `Architectures: ["x86_64"]` in all three templates. Lambda also rejects an image pushed as
 an OCI image index (`InvalidImage` / unsupported media type). The pinned AWS CDK CLI (2.179.0 and later)
 runs `docker build` for image assets with `BUILDX_NO_DEFAULT_ATTESTATIONS=1`, so Docker's default
