@@ -58,6 +58,7 @@ from common.syncTracking import (
 )
 from . import physnaCommon
 from .physnaCommon import (
+    relative_path_from_physna,
     PhysnaClient,
     PhysnaError,
     VAMS_RESERVED_FILE_VERSION_KEY,
@@ -469,7 +470,7 @@ def _sync_asset_metadata_to_physna(
     # for this asset's folder. Subtracting these yields upload *candidates*,
     # which _upload_missing_physna_files re-checks against the exact path.
     physna_relative_paths = {
-        "/" + item.get("path", "")[len(prefix):]
+        relative_path_from_physna(item.get("path", "")[len(prefix):])
         for item in physna_assets
         if item.get("path", "").startswith(prefix)
     }
@@ -492,7 +493,7 @@ def _sync_asset_metadata_to_physna(
         path = item.get("path", "")
         if not path.startswith(prefix):
             continue
-        relative = "/" + path[len(prefix) :]
+        relative = relative_path_from_physna(path[len(prefix) :])
         if relative in vams_relative_paths:
             # Physna metadata endpoints are scoped by the asset UUID, not the
             # path. The `id` field on each listing item IS that UUID.
@@ -724,7 +725,7 @@ def _delete_by_item_completed(
     archived key, so nothing else ever names the file again.
     """
     path = item.get("path", "")
-    relative = "/" + path[len(prefix):].lstrip("/") if path.startswith(prefix) else path
+    relative = relative_path_from_physna(path[len(prefix):]) if path.startswith(prefix) else path
     try:
         if _delete_by_item(client, tenant, item):
             return True
