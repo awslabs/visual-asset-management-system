@@ -314,6 +314,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 **Key fixes:**
 
 -   **Backend** Per-asset notification topics get collision-free names; an operator utility gives assets that share a topic their own topic. (#2492)
+-   **Notification recipients checked at send time** — Asset notifications check each recipient at send time and honor an unsubscribe that was made while its confirmation was still pending; a subscriber ID that is not an email address is always checked. (#2484)
 -   **Sync of a just-created asset's folder** — Bucket sync looks a record up again, instead of refusing it, when the asset of its own folder was created a moment earlier by another invocation. (#2486)
 -   **Sync fallback database check** — Bucket sync's fallback database lookup checks that the database is assigned to the bucket registration. (#2486)
 -   **Version revert metadata permission** — A version revert that restores metadata requires the metadata delete permission. (#2486)
@@ -509,6 +510,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **3D Basic Conversion of a file that is not UTF-8 text** — An OBJ, ASCII STL, XYZ or glTF input whose text is not UTF-8 (binary data, or text saved in another encoding such as Windows-1252), or a GLB whose JSON is not UTF-8, fails with a message saying the file could not be read instead of `No module named 'charset_normalizer'`. Save such a file as UTF-8 to convert it. (issue #910)
 -   **VAMS CLI profile files written whole** — `ProfileManager` writes each profile file to a temporary file beside it and swaps it in with `os.replace`, so a concurrent reader sees the previous or the new document and never a truncated one, two writers leave one whole document, and a write that fails part way leaves the previous file intact. The credential files (`auth_profile.json`, `credentials.json`) are owner-only before the swap; other files keep the mode of the file they replace. On Windows a swap refused while another process holds the file open is retried briefly. (issue #544)
 -   **Isaac Sim connector** — Opening or importing a USD layer, URDF or MJCF file downloads the whole asset, so its sublayers, references, textures and meshes resolve. (issue #543)
+-   **Search map location checks** — The Search map checks stored location coordinates against the valid latitude and longitude ranges, and the Databases page no longer logs the database list to the browser console. (PR 2482)
 -   **Connector VAMS CLI version check** — The Isaac Sim VAMS Connector window and the ArcGIS Pro connector check the installed VAMS CLI version when they start and show a message that names the version they need (2.6.7 or later) instead of failing at the first command; the Isaac Sim Content window connection does the same for 2.7.0. (issue #2376)
 -   **Isaac Sim connector MJCF document type** — An MJCF file that declares a document type (`<!DOCTYPE ...>`), which MJCF does not use, is refused before the MJCF importer runs, as a file that is not well-formed XML already is, and the status line says so. (PR #865)
 -   **Isaac Sim connector on Isaac Sim 6.x** — URDF and MJCF import work on Isaac Sim 6.2 as well as 5.1. On 6.x the robot is converted into a private temporary directory and added to the stage as a reference under the same parent prim as on 5.1, and a failed import leaves the stage unchanged; Isaac Sim 6.0 and 6.1 are untested. (issue #965)
@@ -820,6 +822,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **NVIDIA Cosmos jobs use their own GPUs** — Cosmos 3, Predict, Reason and Transfer jobs on a multi-GPU instance each use the GPUs Batch assigned, where concurrent jobs shared the same first cards of the instance. (issue #2196)
 -   **Bucket list kept out of the console** — The Create and Update Database form does not write the loaded asset bucket list, or the bucket it selects when only one is registered, to the browser console. (issue #2208)
 -   **Cosmos control paths stay in the run's asset** — A Cosmos 3 control video path is read only within the run's asset, and a Cosmos Transfer control path is read only when the manifest names the asset root; a step whose input file an earlier step produced has no control path available. (PR #2481)
+-   **Physna file sync checks the forwarding registration** — The Physna add-on carries each event's registration stamp to file attribution, like the other file-indexer consumers, so a bucket registered twice no longer syncs one file from both registrations. (issue #2395)
 
 **Documentation:**
 
