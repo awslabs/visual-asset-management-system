@@ -105,7 +105,7 @@ OBJECTS = {
         "team/ok/": 0, "team/ok/a.glb": 1,
         "team/orphan/": 0,             # a failed create: marker only, no asset names it
         "team/ok.glb": 1,
-        "team/slashes": 1,             # a file named like the location without its trailing slashes
+        "team/slashes": 1,             # an object whose key is the location minus all its trailing slashes
         "team/slashes/": 1,            # the stored location with one trailing slash removed
         "team/slashes//": 0,           # the stored location's marker
     }

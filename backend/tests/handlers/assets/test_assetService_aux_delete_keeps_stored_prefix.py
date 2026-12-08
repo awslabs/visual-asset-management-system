@@ -14,11 +14,11 @@ from tests.handlers.assets.test_assetService_dotted_asset_id_archive import BUCK
 from tests.handlers.assets.test_assetService_history import _load
 
 SEEDED = [
-    "db1/a//m.glb/preview/t.png",   # under the stored key a//
-    "db1/a//b//n.glb/preview/t.png",  # under the stored key a//b//
-    "db1/a/m.glb/preview/t.png",    # under the base a/
+    "db1/a//m.glb/preview/t.png",   # stored key a//
+    "db1/a//b//n.glb/preview/t.png",  # stored key a//b//
+    "db1/a/m.glb/preview/t.png",    # stored key a/
     "db1/a/other/o.glb/preview/t.png",
-    "db1/neighbour/keep.png",
+    "db1/other/keep.png",
 ]
 
 
