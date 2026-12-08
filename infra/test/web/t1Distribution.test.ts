@@ -454,7 +454,7 @@ describe("FIX-054 wasm-unsafe-eval in script-src", () => {
         // with the Physna add-on ON, the only add-on that touches the CSP at all.
         const {
             INDEX_HTML_INLINE_SCRIPT_HASHES,
-        } = require("../../lib/helper/cspInlineScriptHashes"); // eslint-disable-line @typescript-eslint/no-var-requires
+        } = require("../../lib/helper/cspInlineScriptHashes"); // eslint-disable-line @typescript-eslint/no-require-imports
         expect(INDEX_HTML_INLINE_SCRIPT_HASHES.length).toBe(3);
         for (const name of ALL_TEMPLATES) {
             const sources = scriptSrc(synthTemplate(name));

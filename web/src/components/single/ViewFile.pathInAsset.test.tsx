@@ -68,7 +68,7 @@ jest.mock("../../visualizerPlugin/components/DynamicViewer", () => ({
     },
 }));
 
-// eslint-disable-next-line @typescript-eslint/no-var-requires
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const ViewFile = require("./ViewFile").default;
 
 const lastProps = (name: string) => (mockSeen[name] || []).slice(-1)[0];
@@ -82,7 +82,7 @@ describe("ViewFile opened from its link", () => {
             search: "",
             state: null,
         };
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
         const { fetchFileInfo } = require("../../services/APIService");
         fetchFileInfo.mockResolvedValue([
             true,
@@ -99,7 +99,7 @@ describe("ViewFile opened from its link", () => {
     afterEach(() => jest.restoreAllMocks());
 
     it("keeps the file's path in the asset for the viewer, its metadata and its versions", async () => {
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
         const { fetchFileInfo } = require("../../services/APIService");
         render(<ViewFile />);
 

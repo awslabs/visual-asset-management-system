@@ -141,7 +141,7 @@ describeIfBundle("installPresignedStreamReads with the real Cesium build", () =>
 
     beforeAll(() => {
         // jsdom lacks the web stream classes the bundle touches while it initializes.
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
         const streams = require("stream/web");
         for (const name of ["TransformStream", "ReadableStream", "WritableStream"]) {
             (globalThis as any)[name] ??= streams[name];
