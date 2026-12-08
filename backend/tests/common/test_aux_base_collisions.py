@@ -15,6 +15,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from backend.backend.common import assetLocations as backend
+from tests.common.fileAttributionFakes import AttributionAssetTable, asset_row
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 UPGRADE_DIR = REPO_ROOT / "infra" / "deploymentDataMigration" / "v2.6_to_v2.7" / "upgrade"
@@ -95,79 +96,158 @@ def test_the_migration_report_copy_of_the_predicate_equals_the_backend():
         for v in values]
 
 
-def _entry(database_id="db1", location="shared/x/", asset_id="holder-1"):
-    return al.LocationEntry(database_id=database_id, asset_id=asset_id, bucket_id="b2", location=location)
+MAIN, OTHER = "main", "bucket-two"
+
+
+def _row(location, database="db1", asset_id="holder-1", archived=False, bucket=OTHER):
+    """An asset row in the location index of `bucket` (the other bucket by default)."""
+    return asset_row(database, asset_id, "b-main" if bucket == MAIN else "b-two", location, bucket,
+                     archived=archived)
 
 
 class _Wire:
-    def __init__(self, monkeypatch, ready=True, by_bucket=None, buckets=("main", "bucket-two")):
-        self.asset_table = MagicMock()
+    """The shared check over the real index reads, on a fake asset table that holds `rows`."""
+
+    def __init__(self, monkeypatch, rows=(), ready=True, buckets=(MAIN, OTHER)):
+        self.asset_table = AttributionAssetTable(rows)
         self.buckets_table = MagicMock()
         self.buckets_table.scan.return_value = {"Items": [{"bucketName": n} for n in buckets]}
-        self.find = MagicMock(side_effect=lambda table, bucket, key: list((by_bucket or {}).get(bucket, [])))
-        monkeypatch.setattr(aux, "find_conflicts", self.find)
         monkeypatch.setattr(aux, "index_ready", MagicMock(return_value=ready))
 
     def check(self, location="shared/x/", database="db1", **kwargs):
         aux.assert_no_cross_bucket_aux_overlap(self.asset_table, self.buckets_table, "asset-table", database,
-                                               "main", location, **kwargs)
+                                               MAIN, location, **kwargs)
+
+    def index_reads(self, bucket=None):
+        return [kwargs for kind, _, kwargs in self.asset_table.reads
+                if kind == "index" and (bucket is None or kwargs["ExpressionAttributeValues"][":b"] == bucket)]
+
+    def walk_reads(self, bucket=OTHER):
+        return [kwargs for kwargs in self.index_reads(bucket) if "begins_with" in kwargs["KeyConditionExpression"]]
 
 
 @pytest.mark.unit
 class TestSharedCheck:
     def test_a_same_database_overlap_in_another_bucket_is_refused_without_naming_the_holder(self, monkeypatch):
-        wire = _Wire(monkeypatch, by_bucket={"bucket-two": [_entry()]})
+        wire = _Wire(monkeypatch, [_row("shared/x/")])
         with pytest.raises(aux.AssetLocationInUseError) as raised:
             wire.check()
         assert raised.value.reason == aux.SHARED_AUX_REASON
         assert raised.value.status_code == 400
         assert raised.value.user_message == aux.AUX_OVERLAP_MESSAGE
-        for secret in ("holder-1", "bucket-two", "db1:"):
+        for secret in ("holder-1", OTHER, "db1:"):
             assert secret not in raised.value.user_message
         assert "holder-1" in raised.value.owner  # for logs only
 
     def test_an_archived_holder_counts_for_a_create_and_not_for_an_unarchive(self, monkeypatch):
-        wire = _Wire(monkeypatch, by_bucket={"bucket-two": [_entry(database_id="db1#deleted")]})
+        wire = _Wire(monkeypatch, [_row("shared/x/", archived=True)])
         with pytest.raises(aux.AssetLocationInUseError):
             wire.check()
         wire.check(include_archived=False)
 
     def test_a_requested_location_with_repeated_slashes_is_looked_up_literally(self, monkeypatch):
-        wire = _Wire(monkeypatch, by_bucket={"bucket-two": [_entry(location="shared//x/")]})
+        wire = _Wire(monkeypatch, [_row("shared//x/")])
         with pytest.raises(aux.AssetLocationInUseError):
             wire.check(location="shared//x/")
-        assert wire.find.call_args.args[2] == "shared//x/"
+        assert {"shared//x/"} <= {k["ExpressionAttributeValues"].get(":k") for k in wire.index_reads(OTHER)}
 
     def test_a_pair_that_shares_a_key_but_has_apart_bases_passes(self, monkeypatch):
-        wire = _Wire(monkeypatch, by_bucket={"bucket-two": [_entry(location="a/x.previewFile")]})
+        wire = _Wire(monkeypatch, [_row("a/x.previewFile")])
         wire.check(location="a/x")
 
     def test_another_database_passes_and_the_own_bucket_is_not_read(self, monkeypatch):
-        wire = _Wire(monkeypatch, by_bucket={"bucket-two": [_entry(database_id="db2")], "main": [_entry()]})
+        wire = _Wire(monkeypatch, [_row("shared/x/", database="db2"), _row("shared/x/", bucket=MAIN)])
         wire.check()
-        assert [c.args[1] for c in wire.find.call_args_list] == ["bucket-two"]
+        assert {k["ExpressionAttributeValues"][":b"] for k in wire.index_reads()} == {OTHER}
 
     def test_nothing_is_read_before_the_index_is_ready_or_without_a_location(self, monkeypatch):
-        wire = _Wire(monkeypatch, ready=False, by_bucket={"bucket-two": [_entry()]})
+        wire = _Wire(monkeypatch, [_row("shared/x/")], ready=False)
         wire.check()
-        wire.find.assert_not_called()
-        wire = _Wire(monkeypatch, by_bucket={"bucket-two": [_entry()]})
+        assert wire.index_reads() == []
+        wire = _Wire(monkeypatch, [_row("shared/x/")])
         wire.check(location="")
-        wire.find.assert_not_called()
+        assert wire.index_reads() == []
 
     def test_a_location_the_index_cannot_answer_for_is_skipped_with_a_warning(self, monkeypatch):
-        wire = _Wire(monkeypatch, by_bucket={"bucket-two": [_entry()]})
-        wire.find.side_effect = al.LocationTooDeepError("too deep")
-        wire.check()
-        wire.find.side_effect = RuntimeError("page limit")
-        wire.check()
+        too_deep = "/".join(["d"] * 40) + "/"
+        wire = _Wire(monkeypatch, [_row(too_deep)])
+        wire.check(location=too_deep)
+        assert wire.index_reads() == []
 
     def test_an_unreadable_index_is_a_generic_error_that_writes_nothing(self, monkeypatch):
         wire = _Wire(monkeypatch)
-        wire.find.side_effect = Exception("boom: table arn:aws:dynamodb:...")
+        wire.asset_table.meta.client.query.side_effect = Exception("boom: table arn:aws:dynamodb:...")
         with pytest.raises(aux.VAMSGeneralErrorResponse) as raised:
             wire.check()
         assert "boom" not in str(raised.value)
+
+
+@pytest.mark.unit
+class TestEveryRowUnderTheLocationIsRead:
+    """The rows under the new location are read past the ones the check does not count, so another database's
+    row, or an archived row on an unarchive, that sorts first cannot hide a holder behind it."""
+
+    def test_another_databases_row_first_does_not_hide_a_holder_on_a_create(self, monkeypatch):
+        wire = _Wire(monkeypatch, [_row("shared/a/", database="db2", asset_id="other-db"), _row("shared/b/")])
+        with pytest.raises(aux.AssetLocationInUseError) as raised:
+            wire.check(location="shared/")
+        assert raised.value.owner.startswith("db1:holder-1 at shared/b/")
+
+    def test_an_archived_row_first_does_not_hide_a_live_holder_on_an_unarchive(self, monkeypatch):
+        wire = _Wire(monkeypatch, [_row("shared/a/", archived=True, asset_id="archived-1"), _row("shared/b/")])
+        with pytest.raises(aux.AssetLocationInUseError) as raised:
+            wire.check(location="shared/", include_archived=False)
+        assert raised.value.owner.startswith("db1:holder-1 at shared/b/")
+
+    def test_a_single_files_companion_folder_is_read_past_another_database(self, monkeypatch):
+        wire = _Wire(monkeypatch, [_row("x.glb/a/", database="db2", asset_id="other-db"), _row("x.glb/b/")])
+        with pytest.raises(aux.AssetLocationInUseError):
+            wire.check(location="x.glb")
+
+    def test_another_databases_row_at_the_location_and_a_holder_inside_it(self, monkeypatch):
+        wire = _Wire(monkeypatch, [_row("shared/", database="db2", asset_id="other-db"), _row("shared/b/")])
+        with pytest.raises(aux.AssetLocationInUseError):
+            wire.check(location="shared/")
+
+    def test_the_walk_pages_past_rows_it_does_not_count(self, monkeypatch):
+        monkeypatch.setattr(al, "AUX_OVERLAP_PAGE_SIZE", 2, raising=False)
+        others = [_row(f"shared/{i}/", database="db2", asset_id=f"other-{i}") for i in range(5)]
+        wire = _Wire(monkeypatch, others + [_row("shared/z/")])
+        with pytest.raises(aux.AssetLocationInUseError):
+            wire.check(location="shared/")
+        assert len(wire.walk_reads()) == 3
+        assert all(k["Limit"] == 2 for k in wire.walk_reads())
+
+    def test_a_holder_above_the_location_is_found_by_the_exact_lookups(self, monkeypatch):
+        wire = _Wire(monkeypatch, [_row("shared/", database="db2", asset_id="other-db"), _row("shared/")])
+        with pytest.raises(aux.AssetLocationInUseError):
+            wire.check(location="shared/x/y/")
+
+    @pytest.mark.parametrize("rows, kwargs", [
+        ([_row("shared/a/", database="db2"), _row("shared/b/", database="db3", asset_id="h3")], {}),
+        ([_row("shared/a/", database="db2"), _row("shared/b/", archived=True)], {"include_archived": False}),
+        ([_row("shared-old/x/"), _row("sharedx/")], {}),   # a neighbour whose name only starts the same
+        ([_row("x.glb.previewFile.png/"), _row("x.glbx/")], {"location": "x.glb"}),
+    ], ids=["other-databases-only", "archived-only-on-unarchive", "neighbour-folders", "file-neighbours"])
+    def test_rows_the_check_does_not_count_pass(self, monkeypatch, rows, kwargs):
+        wire = _Wire(monkeypatch, rows)
+        wire.check(**{"location": "shared/", **kwargs})
+
+    def test_the_reads_per_other_bucket_are_bounded_and_past_the_bound_the_check_is_skipped(self, monkeypatch):
+        """Per other bucket name: one exact query per candidate location (`p/q/`, `p/q`, `p/`, `p`) and at most
+        AUX_OVERLAP_MAX_PAGES pages of the walk under it. Past that, with no holder in the pages read, the index
+        cannot answer and the check is skipped with a warning (the documented limit)."""
+        monkeypatch.setattr(al, "AUX_OVERLAP_PAGE_SIZE", 2, raising=False)
+        others = [_row(f"p/q/{i}/", database="db2", asset_id=f"other-{i}") for i in range(10, 30)]
+        wire = _Wire(monkeypatch, others + [_row("p/q/zz/")])
+        wire.check(location="p/q/")
+        assert len(wire.index_reads(OTHER)) == 4 + al.AUX_OVERLAP_MAX_PAGES
+        assert len(wire.walk_reads()) == al.AUX_OVERLAP_MAX_PAGES
+
+    def test_one_page_settles_a_location_with_few_rows_under_it(self, monkeypatch):
+        wire = _Wire(monkeypatch, [_row("p/q/a/", database="db2")])
+        wire.check(location="p/q/")
+        assert len(wire.index_reads(OTHER)) == 4 + 1
 
     def test_the_registration_scan_is_paged(self, monkeypatch):
         wire = _Wire(monkeypatch)

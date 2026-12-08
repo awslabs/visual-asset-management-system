@@ -99,6 +99,23 @@ class TestTheApiUnarchive:
         assert _unarchive(m).success is True
         m.asset_table.put_item.assert_called_once()
 
+    @pytest.mark.parametrize("first", [
+        dict(database="db1", archived=True, asset_id="h-archived"),
+        dict(database="db2", asset_id="h-other-db"),
+    ], ids=["archived-row-first", "another-database-first"])
+    def test_a_row_it_does_not_count_that_sorts_first_does_not_hide_a_live_holder(self, svc, first):
+        m = svc(_holder(LOCATION + "a/", **first), _holder(LOCATION + "b/"))
+        with pytest.raises(m.VAMSGeneralErrorResponse) as refused:
+            _unarchive(m)
+        assert str(refused.value).endswith(": " + aux.AUX_OVERLAP_MESSAGE)
+        m.asset_table.put_item.assert_not_called()
+        m.unarchive_multi_assetFiles.assert_not_called()
+
+    def test_rows_it_does_not_count_under_the_location_do_not_refuse_it(self, svc):
+        m = svc(_holder(LOCATION + "a/", database="db2", asset_id="h-other-db"),
+                _holder(LOCATION + "b/", archived=True, asset_id="h-archived"))
+        assert _unarchive(m).success is True
+
     def test_before_the_index_is_ready_it_unarchives_as_before(self, svc, monkeypatch):
         monkeypatch.setattr(aux, "index_ready", lambda name: False)
         m = svc(_holder(LOCATION))
@@ -145,6 +162,24 @@ class TestBucketSyncDoesNotRestoreIt:
         [message] = _rejected(m)
         assert message["reason"] == "archivedOwnerLocationInUse" and message["key"] == "projects/alpha/x.glb"
         assert bs._history_rows(m) == [] and bs._tagged(m) == []
+
+    @pytest.mark.parametrize("database, archived", [("db2", False), ("db1", True)],
+                             ids=["another-database-first", "archived-row-first"])
+    def test_a_row_it_does_not_count_that_sorts_first_does_not_hide_a_live_holder(self, database, archived):
+        first = asset_row(database, "first-1", "b2", "projects/alpha/a/", OTHER_BUCKET, archived=archived)
+        holder = asset_row("db1", "holder-1", "b2", "projects/alpha/b/", OTHER_BUCKET)
+        m, response = self._run([first, holder])
+        assert response["batchItemFailures"] == []
+        m.restore_archived_asset.assert_not_called()
+        [message] = _rejected(m)
+        assert message["reason"] == "archivedOwnerLocationInUse" and message["key"] == "projects/alpha/x.glb"
+
+    def test_control_rows_it_does_not_count_under_the_location_do_not_stop_the_restore(self):
+        rows = [asset_row("db2", "first-1", "b2", "projects/alpha/a/", OTHER_BUCKET),
+                asset_row("db1", "gone-1", "b2", "projects/alpha/b/", OTHER_BUCKET, archived=True)]
+        m, _ = self._run(rows)
+        assert m.restore_archived_asset.call_args.args[:2] == ("bucket-1", "owner-1")
+        assert _rejected(m) == []
 
     def test_control_another_database_holder_does_not_stop_the_restore(self):
         holder = asset_row("db2", "holder-1", "b2", "projects/alpha/", OTHER_BUCKET)

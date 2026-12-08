@@ -605,6 +605,11 @@ MAX_PAGES_PER_LOOKUP = 5
 MAX_CANDIDATE_LOCATIONS = 64
 # Rows read per page while looking for a location among a single file's own previews.
 PREVIEW_LOOKUP_PAGE_SIZE = 25
+# Rows read per page, and pages at most, while looking under a location for a row whose auxiliary base
+# overlaps it (`first_aux_overlap`). The index projects only the keys and bucketId, so a page stays under
+# DynamoDB's 1 MB page limit; the walk covers at most AUX_OVERLAP_PAGE_SIZE * AUX_OVERLAP_MAX_PAGES rows.
+AUX_OVERLAP_PAGE_SIZE = 1000
+AUX_OVERLAP_MAX_PAGES = MAX_PAGES_PER_LOOKUP
 
 # The completion marker the v2.6-to-v2.7 `assetLocationIndex` migration step writes last: an SSM
 # String parameter under the deployment's resource-name prefix, so every Lambda can read it with
@@ -1077,6 +1082,48 @@ def find_conflicts(table, bucket: str, location: str, max_descendant_pages: int 
         if entry is not None and entry not in conflicts:
             conflicts.append(entry)
     return conflicts
+
+
+def first_aux_overlap(table, bucket: str, location: str, accept: Callable[[LocationEntry], bool],
+                      max_pages: int = AUX_OVERLAP_MAX_PAGES) -> Optional[LocationEntry]:
+    """The first index row in `bucket` that `accept` admits and whose auxiliary base overlaps that of
+    `location` (`aux_bases_overlap`), or None.
+
+    The base of `location` is `B` = the location without its outer `/`, plus `/`. Two sets of rows overlap it:
+
+    - rows whose base `B` begins with: the location itself and the folders and single files above it. One
+      exact lookup per `candidate_locations(location)`, each read to the end, as `find_conflicts` reads them;
+    - rows whose base begins with `B`: every row whose location starts with `B` (for a single file `S` that
+      is its companion folder `S/` and everything in it), read in key order, AUX_OVERLAP_PAGE_SIZE rows a
+      page, until one is admitted.
+
+    `find_conflicts` reads only the first row under a location, which is enough within one bucket, where
+    every asset there conflicts. This walk reads past the rows `accept` refuses (another database's, an
+    archived one), so they cannot hide a row it admits.
+
+    Raises LocationTooDeepError for a location with more than MAX_CANDIDATE_LOCATIONS candidates, and
+    RuntimeError when `max_pages` pages under it hold no admitted row and more follow. Callers must not act on
+    the answer before `index_ready()` is True.
+    """
+    location = normalize_location(location)
+    base = location.strip('/')
+    if not bucket or not base:
+        return None
+    candidates = candidate_locations(location)
+    if len(candidates) > MAX_CANDIDATE_LOCATIONS:
+        raise LocationTooDeepError(
+            f"Location has {len(candidates)} candidate locations, more than {MAX_CANDIDATE_LOCATIONS}")
+
+    def admitted(entry: LocationEntry) -> bool:
+        return aux_bases_overlap(entry.location, location) and accept(entry)
+
+    lookups = _lookup_all(table, bucket, candidates, use_cache=False)
+    for candidate in candidates:
+        for entry in lookups.get(candidate, ()):
+            if admitted(entry):
+                return entry
+    return _first_under(table.meta.client, table.name, bucket, base + '/', admitted,
+                        page_size=AUX_OVERLAP_PAGE_SIZE, max_pages=max_pages)
 
 
 def live_co_owners(table, bucket: str, location: str, owner: Tuple[str, str]) -> List[LocationEntry]:

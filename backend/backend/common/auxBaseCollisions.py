@@ -11,15 +11,27 @@ other's auxiliary data. Every path that creates an asset location, or makes one 
 lists them and fails when a new location writer does not).
 
 The check reads the location index of every OTHER registered bucket name (assets of one bucket are
-guarded by the in-bucket ownership check), keeps the rows of the same database (archived rows included
-unless the caller says otherwise), and refuses when a row's auxiliary base overlaps the new one
+guarded by the in-bucket ownership check) with ``assetLocations.first_aux_overlap``: the rows at the new
+location and above it, and every row under it, so a row of another database, or an archived row the
+caller does not count, never hides one that it does. It refuses when a row of the same database overlaps
 (``assetLocations.aux_bases_overlap``). The refusal names no other asset; the holder goes to the log.
+
+Archived holders. A create counts an archived asset of the same database: it keeps its auxiliary data and
+can be unarchived. The API unarchive and bucket sync's restore count only live holders: two overlapping
+archived assets can only come from data written before this check, which the upgrade's
+``auxBaseCollisionsReport`` step lists; counting archived holders there would keep both of such a pair
+archived for good, while once one is live, an unarchive of the other is refused. The asset being
+unarchived is never its own holder: its row is in its own bucket, which is not read, and it is archived.
+
+Cost. For each other bucket name: one exact index query per candidate location (about two per folder
+level of the new location), and the walk under it, which is one query when its first
+``AUX_OVERLAP_PAGE_SIZE`` rows settle it and at most ``AUX_OVERLAP_MAX_PAGES`` queries.
 """
 
-from typing import Any, List, Optional
+from typing import Any, Callable, List, Optional
 
 from common.assetLocations import (
-    ARCHIVED_DATABASE_SUFFIX, LocationTooDeepError, aux_bases_overlap, find_conflicts, index_ready,
+    ARCHIVED_DATABASE_SUFFIX, LocationEntry, LocationTooDeepError, first_aux_overlap, index_ready,
 )
 from customLogging.logger import safeLogger
 from models.common import AssetLocationInUseError, VAMSGeneralErrorResponse
@@ -53,6 +65,15 @@ def other_bucket_names(buckets_table: Any, bucket_name: str) -> List[str]:
         scan_kwargs['ExclusiveStartKey'] = response['LastEvaluatedKey']
 
 
+def _holder_of(database_id: str, include_archived: bool) -> Callable[[LocationEntry], bool]:
+    """Whether an index row is a holder: a row of `database_id`, live, or archived when `include_archived`."""
+    def holder(entry: LocationEntry) -> bool:
+        if entry.database_id.replace(ARCHIVED_DATABASE_SUFFIX, '') != database_id:
+            return False
+        return include_archived or not entry.archived
+    return holder
+
+
 def assert_no_cross_bucket_aux_overlap(asset_table: Any, buckets_table: Any, asset_table_name: str,
                                        database_id: str, bucket_name: Optional[str], location: Optional[str], *,
                                        include_archived: bool = True,
@@ -60,8 +81,9 @@ def assert_no_cross_bucket_aux_overlap(asset_table: Any, buckets_table: Any, ass
     """Refuse a location whose auxiliary base overlaps that of an asset of the SAME database in ANOTHER bucket.
 
     An asset of another database does not collide (its auxiliary keys start with its own database id).
-    Before the location index is ready, or for a location it cannot answer for, the check is skipped as
-    the in-bucket ownership check is.
+    `include_archived` is True on a create and False on an unarchive or a restore (module docstring).
+    Before the location index is ready, or for a location it cannot answer for (more candidate locations
+    than it checks, or a walk past its page limit), the check is skipped with a warning.
 
     Raises:
         AssetLocationInUseError: with `message`; `owner` names the holder for logs only, and `reason` is
@@ -69,22 +91,22 @@ def assert_no_cross_bucket_aux_overlap(asset_table: Any, buckets_table: Any, ass
     """
     if not bucket_name or not location or not index_ready(asset_table_name):
         return
+    holder_of_database = _holder_of(database_id, include_archived)
     try:
         for other in other_bucket_names(buckets_table, bucket_name):
-            for entry in find_conflicts(asset_table, other, location):
-                if entry.database_id.replace(ARCHIVED_DATABASE_SUFFIX, '') != database_id:
-                    continue
-                if entry.archived and not include_archived:
-                    continue
-                if not aux_bases_overlap(entry.location, location):
-                    continue
-                holder = f"{entry.database_id}:{entry.asset_id} at {entry.location} in bucket {other}"
-                logger.warning(f"Location {location} overlaps asset {holder} of the same database in another "
-                               "bucket (shared auxiliary data)")
-                raise AssetLocationInUseError(message, owner=holder, reason=SHARED_AUX_REASON)
+            entry = first_aux_overlap(asset_table, other, location, holder_of_database)
+            if entry is None:
+                continue
+            holder = f"{entry.database_id}:{entry.asset_id} at {entry.location} in bucket {other}"
+            logger.warning(f"Location {location} overlaps asset {holder} of the same database in another "
+                           "bucket (shared auxiliary data)")
+            raise AssetLocationInUseError(message, owner=holder, reason=SHARED_AUX_REASON)
     except VAMSGeneralErrorResponse:
         raise
     except (LocationTooDeepError, RuntimeError) as e:
+        # shortcut: past AUX_OVERLAP_MAX_PAGES pages of rows under the location in one other bucket with no
+        # holder among them (5,000 rows), the check is skipped; refuse there, or read the database's own rows
+        # instead, if deployments hold that many assets under one location of another bucket.
         logger.warning(f"Location {location} cannot be checked against the other buckets of the database ({e})")
     except Exception as e:
         logger.exception(f"Error validating the location against the database's other buckets: {e}")
