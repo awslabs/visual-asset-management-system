@@ -60,17 +60,10 @@ const VntanaViewerComponent: React.FC<VntanaViewerProps> = ({
                     setLoadingMessage("Creating viewer...");
                     const viewer = document.createElement("vntana-viewer") as VntanaViewerElement;
 
-                    // Set viewer properties for optimal visibility
-                    // Check file extension to determine which property to use
-                    const fileExtension = assetKey.toLowerCase().split(".").pop();
-                    if (fileExtension === "usdz") {
-                        viewer.usdzSrc = assetUrl;
-                        console.log("VNTANA Viewer: Loading USDZ file using usdzSrc");
-                    } else {
-                        // Default to src for GLB and other formats
-                        viewer.src = assetUrl;
-                        console.log("VNTANA Viewer: Loading file using src (GLB or other format)");
-                    }
+                    // Set viewer properties for optimal visibility. The entry in
+                    // addonViewerConfig.json offers this viewer for .glb only, so the file
+                    // always goes to `src`.
+                    viewer.src = assetUrl;
                     viewer.loading = "eager";
 
                     // Lighting settings

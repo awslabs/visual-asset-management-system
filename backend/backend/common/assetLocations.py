@@ -63,9 +63,11 @@ asset owns a key is decided with ``contains`` above, and which locations conflic
 
 Depth limit. A key has about two candidate locations per folder level (the folder ``X/`` and the
 single file ``X``), plus the key and its preview bases. A key or location with more than
-``MAX_CANDIDATE_LOCATIONS`` (64) candidates, about 31 folder levels, is not looked up:
-``resolve_owner`` answers ``RESOLVED_TOO_DEEP`` and ``find_conflicts`` raises
-``LocationTooDeepError``. A caller keeps the checks that do not use the index for such a key.
+``MAX_CANDIDATE_LOCATIONS`` (64) candidates is not looked up: a folder location more than 32
+folder levels deep, or a file key of more than 32 path segments (fewer when its name holds more
+than one preview base). For such a key ``resolve_owner`` answers ``RESOLVED_TOO_DEEP`` and
+``find_conflicts`` raises ``LocationTooDeepError``, and a caller keeps the checks that do not use
+the index.
 
 The index functions build no AWS client. Index reads take the caller's asset table handle;
 ``index_ready()`` reads the completion marker with ``common.ssmParameters.read_parameter_value()``
@@ -451,9 +453,29 @@ def held_by(location: Optional[str], nested_locations, object_key: Optional[str]
 
 def aux_bucket_file_base(database_id: Optional[str], file_key: Optional[str]) -> str:
     """``{databaseId}/{file key}/``, the auxiliary-bucket base of one file (or of a folder and all beneath it)."""
-    key = (file_key or "").strip("/")
-    base = (database_id or "").strip("/")
-    return f"{base}/{key}/" if key else f"{base}/"
+    key = (file_key or "").lstrip('/')
+    base = (database_id or '').strip('/')
+    if not key:
+        return f"{base}/"
+    # The prefix is the key as stored: trailing slashes are kept
+    return f"{base}/{key}" if key.endswith('/') else f"{base}/{key}/"
+
+
+def aux_bases_overlap(first: Optional[str], second: Optional[str]) -> bool:
+    """Whether two asset locations of one database produce overlapping auxiliary bases.
+
+    The base of a location is the normalized key as stored, with one ``/`` added when it has none at the end
+    (a file ``a/x.glb`` and a folder ``a/x.glb/`` both give ``a/x.glb/``), and two bases overlap when one starts with the other: equal,
+    a folder holding a nested folder or a single file, and a single file against a folder of its own name.
+    ``x/`` and ``x.bak/`` do not overlap. An empty location (the bucket root) overlaps everything.
+    """
+    def base(location: Optional[str]) -> str:
+        key = normalize_location(location)
+        if not key:
+            return ""
+        return key if key.endswith("/") else f"{key}/"
+    a, b = base(first), base(second)
+    return a.startswith(b) or b.startswith(a)
 
 
 def is_location_object(location: Optional[str], object_key: Optional[str]) -> bool:
@@ -590,6 +612,12 @@ MAX_PAGES_PER_LOOKUP = 5
 MAX_CANDIDATE_LOCATIONS = 64
 # Rows read per page while looking for a location among a single file's own previews.
 PREVIEW_LOOKUP_PAGE_SIZE = 25
+# Rows read per page, and pages at most, while looking under a location for a row whose auxiliary base
+# overlaps it (`first_aux_overlap`): AUX_OVERLAP_MAX_PAGES pages of up to AUX_OVERLAP_PAGE_SIZE rows each.
+# DynamoDB also ends a page at 1 MB, so with long location keys a page holds fewer rows and the walk covers
+# fewer than AUX_OVERLAP_PAGE_SIZE * AUX_OVERLAP_MAX_PAGES rows.
+AUX_OVERLAP_PAGE_SIZE = 1000
+AUX_OVERLAP_MAX_PAGES = MAX_PAGES_PER_LOOKUP
 
 # The completion marker the v2.6-to-v2.7 `assetLocationIndex` migration step writes last: an SSM
 # String parameter under the deployment's resource-name prefix, so every Lambda can read it with
@@ -1062,6 +1090,48 @@ def find_conflicts(table, bucket: str, location: str, max_descendant_pages: int 
         if entry is not None and entry not in conflicts:
             conflicts.append(entry)
     return conflicts
+
+
+def first_aux_overlap(table, bucket: str, location: str, accept: Callable[[LocationEntry], bool],
+                      max_pages: int = AUX_OVERLAP_MAX_PAGES) -> Optional[LocationEntry]:
+    """The first index row in `bucket` that `accept` admits and whose auxiliary base overlaps that of
+    `location` (`aux_bases_overlap`), or None.
+
+    The base of `location` is `B` = the location without its outer `/`, plus `/`. Two sets of rows overlap it:
+
+    - rows whose base `B` begins with: the location itself and the folders and single files above it. One
+      exact lookup per `candidate_locations(location)`, each read to the end, as `find_conflicts` reads them;
+    - rows whose base begins with `B`: every row whose location starts with `B` (for a single file `S` that
+      is its companion folder `S/` and everything in it), read in key order, up to AUX_OVERLAP_PAGE_SIZE rows a
+      page (fewer when keys are long), until one is admitted.
+
+    `find_conflicts` reads only the first row under a location, which is enough within one bucket, where
+    every asset there conflicts. This walk reads past the rows `accept` refuses (another database's, an
+    archived one), so they cannot hide a row it admits.
+
+    Raises LocationTooDeepError for a location with more than MAX_CANDIDATE_LOCATIONS candidates, and
+    RuntimeError when `max_pages` pages under it hold no admitted row and more follow. Callers must not act on
+    the answer before `index_ready()` is True.
+    """
+    location = normalize_location(location)
+    base = location.strip('/')
+    if not bucket or not base:
+        return None
+    candidates = candidate_locations(location)
+    if len(candidates) > MAX_CANDIDATE_LOCATIONS:
+        raise LocationTooDeepError(
+            f"Location has {len(candidates)} candidate locations, more than {MAX_CANDIDATE_LOCATIONS}")
+
+    def admitted(entry: LocationEntry) -> bool:
+        return aux_bases_overlap(entry.location, location) and accept(entry)
+
+    lookups = _lookup_all(table, bucket, candidates, use_cache=False)
+    for candidate in candidates:
+        for entry in lookups.get(candidate, ()):
+            if admitted(entry):
+                return entry
+    return _first_under(table.meta.client, table.name, bucket, base + '/', admitted,
+                        page_size=AUX_OVERLAP_PAGE_SIZE, max_pages=max_pages)
 
 
 def live_co_owners(table, bucket: str, location: str, owner: Tuple[str, str]) -> List[LocationEntry]:

@@ -1,10 +1,14 @@
 {
     "_comment": [
         "The asset path rule, stated once for the backend (relative_path_in in",
-        " backend/backend/common/assetLocations.py) and the web (pathInAsset and",
-        " storedKeyPathInAsset in web/src/common/assetPaths.ts). Both test suites",
-        " read this file (#2375), so the two implementations cannot drift apart",
-        " while both of their hand-written tables still pass.",
+        " backend/backend/common/assetLocations.py), the web (pathInAsset and",
+        " storedKeyPathInAsset in web/src/common/assetPaths.ts) and the two",
+        " connector copies (path_in_asset in tools/VamsCLI/vamscli/utils/asset_paths.py",
+        " and stored_key_path_in_asset in the Isaac Sim connector's asset_paths.py).",
+        " The backend and web suites read this file (#2375), and",
+        " backend/tests/common/test_assetPathCopies.py holds both connector copies to",
+        " `path` on every row (#2497), so no copy can drift from the backend's rule",
+        " while its own hand-written table still passes.",
         "",
         " Each case is one stored location and the keys it may or may not hold.",
         " `path` is the path in the asset as the backend states it, with its",
@@ -16,12 +20,9 @@
         " key keeps the path after it. Add a case here when that rule changes, not",
         " in either test file.",
         "",
-        " A row may name a web helper's own answer where it differs from the",
-        " backend's: `webPathInAsset` for pathInAsset, `webStoredPath` for",
-        " storedKeyPathInAsset. `path` stays the backend's answer, which the backend",
-        " test asserts and the web test does not. Two such rows exist today, each",
-        " marked KNOWN DIFFERENCE; they were found by this file and await a",
-        " maintainer's decision (#2375)."
+        " The web helpers give every key the backend's answer in their own shape:",
+        " storedKeyPathInAsset the answer itself, pathInAsset the answer without its",
+        " one leading \"/\" (#2442). No row may name a different web answer."
     ],
     "cases": [
         {
@@ -90,8 +91,7 @@
                 {
                     "key": "projects/model.glb//",
                     "path": "//",
-                    "webStoredPath": "/",
-                    "why": "KNOWN DIFFERENCE, found by this file: the backend keeps the empty segment and says \"//\"; storedKeyPathInAsset reads this key as the companion marker \"/\". The web asserts its own answer here until a maintainer decides"
+                    "why": "the empty segment is kept, so this key is not the companion marker \"/\" (#2442)"
                 },
                 {
                     "key": "projects/model.glb///x",
@@ -175,14 +175,36 @@
             ]
         },
         {
+            "name": "a folder under a base prefix and a database",
+            "location": "fr-t1/db1/x1/",
+            "keys": [
+                { "key": "fr-t1/db1/x1/top.obj", "path": "/top.obj" },
+                { "key": "fr-t1/db1/x1/sub/a.png", "path": "/sub/a.png" },
+                {
+                    "key": "fr-t1/db1/x1/x1",
+                    "path": "/x1",
+                    "why": "a folder location has no chain: an entry named like the folder sits at its own path"
+                },
+                {
+                    "key": "fr-t1/db1/x10/top.obj",
+                    "path": null,
+                    "why": "a sibling folder that shares the location's characters"
+                },
+                {
+                    "key": "db1/x1/top.obj",
+                    "path": null,
+                    "why": "the same asset path without the base prefix is another key"
+                }
+            ]
+        },
+        {
             "name": "a folder location's own marker",
             "location": "projects/building-a/",
             "keys": [
                 {
                     "key": "projects/building-a/",
                     "path": "/",
-                    "webPathInAsset": "",
-                    "why": "KNOWN DIFFERENCE, found by this file: the backend and storedKeyPathInAsset say \"/\", but pathInAsset answers \"\" for a folder's marker (and \"/\" for a single file's). pathInAsset asserts its own answer here until a maintainer decides which is right"
+                    "why": "a location's own marker is \"/\" in the backend's shape, so pathInAsset answers \"\" for it, as for a single file's companion marker (#2442)"
                 }
             ]
         },

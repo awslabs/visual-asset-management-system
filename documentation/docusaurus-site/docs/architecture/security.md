@@ -194,7 +194,7 @@ Authorization decisions do not depend on this context value: `CasbinEnforcer` in
 
 For the full request path from the identity provider through the authorizer to both Casbin tiers, see [Authentication and Authorization Flow](../developer/security.md#authentication-and-authorization-flow) in the developer guide.
 
-The Lambda cross-call format is used for internal Lambda-to-Lambda invocations that carry no API Gateway request context (for example, workflow execution processing and bucket-sync ingestion). The `lambdaCrossCall` object supplies a `userName` claim identifying the acting user; when no user context applies, the reserved system user ID `SYSTEM_USER` is used. Because cross-call events bypass JWT verification, access to direct Lambda invocation is controlled through AWS IAM permissions.
+The Lambda cross-call format is used for internal Lambda-to-Lambda invocations that carry no API Gateway request context (for example, workflow execution processing and bucket-sync ingestion). The `lambdaCrossCall` object supplies a `userName` claim identifying the acting user; when no user context applies, the reserved system user ID `SYSTEM_USER` is used. Because cross-call events bypass JWT verification, access to direct Lambda invocation is controlled through AWS IAM permissions. A request that arrives through the API with `SYSTEM_USER` as its user id is refused at the authorizer.
 
 :::note[GovCloud Token Limitation]
 AWS GovCloud deployments with the GovCloud configuration enabled only support v1 of the Amazon Cognito Lambda triggers. This means only Access tokens (not ID tokens) can be used for VAMS API authentication in GovCloud.
@@ -588,14 +588,7 @@ effect inside the iframe, and none on a VAMS page either, since the hash sources
 keyword. The hash-based protection is identical whether or not the add-on is enabled.
 :::
 
-:::note[The Miris add-on runs its SDK in the VAMS origin]
-Enabling the Miris Spatial Streaming add-on runs the Miris web SDK in the VAMS web application's own
-origin, with the same access to the page as VAMS code. The add-on requires
-`app.webUi.allowUnsafeEvalFeatures`, which adds `'unsafe-eval'` to `script-src` for the whole web
-application, not only the Miris viewer: the SDK's generated WebAssembly bindings compile code with
-`new Function`. It loads its engine from a `blob:` URL, which is why the add-on adds `blob:` to
-`script-src`.
-:::
+An add-on's own pages describe what each of its sources permits and why it needs them; see the [Add-ons Overview](../developer/addons-overview.md).
 
 ### Extensible CSP
 

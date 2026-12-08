@@ -35,8 +35,41 @@ from backend.backend.handlers.addon.miris import (  # noqa: E402
     viewerKeyCleanup,
 )
 
+
+_S3_SOURCE = os.path.join(_BACKEND_SOURCE, "common", "s3.py")
+_CONSTANTS_SOURCE = os.path.join(_BACKEND_SOURCE, "common", "constants.py")
+
+
+def real_blocklist_helper():
+    """validateUnallowedFileExtensionAndContentType from the real source with the real merged lists.
+
+    tests/conftest.py replaces `common.s3` with a stand-in that allows every file and
+    `common.constants` with a MagicMock, so the helper is executed from its own source segment, as
+    tests/handlers/assets/test_assetExportService_blocklist.py loads it."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("constants_for_miris_blocklist", _CONSTANTS_SOURCE)
+    constants = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(constants)
+    with open(_S3_SOURCE, encoding="utf-8") as f:
+        source = f.read()
+    start = source.index("def validateUnallowedFileExtensionAndContentType(")
+    end = source.index("\ndef validateS3AssetExtensionsAndContentType(", start)
+    namespace = {
+        "os": os,
+        "logger": MagicMock(),
+        "UNALLOWED_MIME_LIST": constants.UNALLOWED_MIME_LIST,
+        "UNALLOWED_FILE_EXTENSION_LIST": constants.UNALLOWED_FILE_EXTENSION_LIST,
+    }
+    exec(compile(source[start:end], _S3_SOURCE, "exec"), namespace)
+    return namespace["validateUnallowedFileExtensionAndContentType"]
+
+
 INTEGRATION_KEY = "test-integration-key-do-not-log-7f3a9c"
-SECRET_ARN = "arn:aws:secretsmanager:us-east-1:123456789012:secret:test-miris-api-key-AbCdEf"
+# A test placeholder ARN in the example account; the pragma sits on the value's own line.
+SECRET_ARN = (
+    "arn:aws:secretsmanager:us-east-1:123456789012:secret:test-miris-api-key-AbCdEf"  # pragma: allowlist secret
+)
 BASE_URL = "https://miris.example.test"
 DATABASE_ID = "db-1"
 ASSET_ID = "asset-1"

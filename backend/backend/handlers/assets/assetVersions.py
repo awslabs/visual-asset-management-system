@@ -19,7 +19,7 @@ from common.constants import STANDARD_JSON_RESPONSE
 from common.apiRoutes import (
     API_CREATE_ASSET_VERSION, API_REVERT_ASSET_VERSION,
     API_GET_ASSET_VERSIONS, API_GET_ASSET_VERSION, API_ASSET_VERSION_BY_ID,
-    API_ASSET_VERSION_ARCHIVE, API_ASSET_VERSION_UNARCHIVE,
+    API_ASSET_VERSION_ARCHIVE, API_ASSET_VERSION_UNARCHIVE, API_ASSET_METADATA, API_FILE_METADATA,
 )
 from common.validators import validate, parse_show_archived, SHOW_ARCHIVED_INVALID_MESSAGE
 from handlers.authz import CasbinEnforcer
@@ -32,7 +32,9 @@ from common.bucketRegistrations import require_connected
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, validation_error_message
 from models.common import VAMSAuthorizationDeniedResponse, VAMSAssetNotFoundResponse
 from common.dynamodb import to_update_expr, query_all_items, get_asset_record, asset_authorization_object
-from common.assetProvenance import ASSET_VERSION_STAMPED_FIELDS, stamp_asset_version_provenance
+from common.assetProvenance import (
+    ASSET_VERSION_STAMPED_FIELDS, close_failed_asset_version_revert, mark_asset_version_revert_started, stamp_asset_version_provenance,
+)
 from common.assetLocations import (
     NestedLocations, contains, normalize_base_prefix, normalize_location, object_key_for_path, relative_path_in,
     viewer_data_scope,
@@ -50,6 +52,7 @@ from models.assetsV3 import (
     AssetVersionResponseModel, AssetVersionsListResponseModel, AssetVersionOperationResponseModel,
     AssetVersionListItemModel, AssetVersionMetadataItemModel, UpdateAssetVersionRequestModel
 )
+from common.constants import SYSTEM_USER_ID
 
 # Concurrency for parallel per-file S3 work (e.g. version revert copies). Bounds
 # Lambda thread/memory use; the client connection pool below is sized to match so
@@ -355,9 +358,12 @@ def aux_bucket_asset_file_base(database_id: str, asset_file_key: str) -> str:
     Returns:
         The auxiliary-bucket prefix, with a trailing slash
     """
-    key = (asset_file_key or "").strip('/')
-    base = (database_id or "").strip('/')
-    return f"{base}/{key}/" if key else f"{base}/"
+    key = (asset_file_key or "").lstrip('/')
+    base = (database_id or '').strip('/')
+    if not key:
+        return f"{base}/"
+    # The prefix is the key as stored: trailing slashes are kept
+    return f"{base}/{key}" if key.endswith('/') else f"{base}/{key}/"
 
 def delete_assetAuxiliary_files(prefix, keep=None):
     """Permanently delete the auxiliary files under a prefix, with every version and delete marker
@@ -1919,7 +1925,7 @@ def create_asset_version(databaseId: str, assetId: str, request_model: CreateAss
     bucket, prefix = get_asset_s3_location(asset)
 
     #Get user of request
-    username = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
+    username = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
 
     # Get files based on request
     files_to_version = []
@@ -2012,8 +2018,32 @@ def create_asset_version(databaseId: str, assetId: str, request_model: CreateAss
         skippedFiles=skipped_files if skipped_files else None
     )
 
-def revert_asset_version(databaseId: str, assetId: str, request_model: RevertAssetVersionRequestModel, 
-                        claims_and_roles: Dict) -> AssetVersionOperationResponseModel:
+def metadata_route_event(event: Dict, route, databaseId: str, assetId: str) -> Dict:
+    """The request event with its path set to one of this asset's metadata routes, for that route's
+    check."""
+    path = route.path.replace('{databaseId}', databaseId).replace('{assetId}', assetId)
+    request_context = event.get('requestContext') or {}
+    return {**event, 'requestContext': {
+        **request_context, 'http': {**(request_context.get('http') or {}), 'path': path}}}
+
+
+def revert_asset_version(databaseId: str, assetId: str, request_model: RevertAssetVersionRequestModel,
+                        claims_and_roles: Dict, event: Optional[Dict] = None) -> AssetVersionOperationResponseModel:
+    """Revert to a previous asset version (see `_revert_asset_version`). A revert that fails after it
+    recorded its start closes that record with a best-effort stamp and re-raises its own error, so the
+    compliance trigger evaluates what the revert copied instead of holding it back."""
+    progress = {'marked': False}
+    try:
+        return _revert_asset_version(databaseId, assetId, request_model, claims_and_roles, progress, event)
+    except BaseException:
+        if progress['marked']:
+            close_failed_asset_version_revert(asset_table, databaseId, assetId)
+        raise
+
+
+def _revert_asset_version(databaseId: str, assetId: str, request_model: RevertAssetVersionRequestModel,
+                          claims_and_roles: Dict, progress: Dict,
+                          event: Optional[Dict] = None) -> AssetVersionOperationResponseModel:
     """Revert to a previous asset version
     
     Args:
@@ -2021,12 +2051,20 @@ def revert_asset_version(databaseId: str, assetId: str, request_model: RevertAss
         assetId: The asset ID
         request_model: The request model with version details
         claims_and_roles: The claims and roles from the request
+        event: The request event, for the file metadata route check a revert that restores the
+            metadata of files makes; without it such a revert is refused
         
     Returns:
         AssetVersionOperationResponseModel with the result
     """
     # Get asset and verify permissions
     asset = get_asset_with_permissions(databaseId, assetId, "POST", claims_and_roles)
+
+    # Removing metadata keys is what the metadata routes' DELETE does, so a revert that restores metadata
+    # also needs DELETE on the asset (checked before any write)
+    if request_model.revertMetadata and not CasbinEnforcer(claims_and_roles).enforce(
+            asset_authorization_object(asset, databaseId, assetId), "DELETE"):
+        raise VAMSAuthorizationDeniedResponse()
     
     # Get asset location
     bucket, prefix = get_asset_s3_location(asset)
@@ -2043,9 +2081,21 @@ def revert_asset_version(databaseId: str, assetId: str, request_model: RevertAss
     if not target_version:
         # Create an empty target_version structure if none exists
         target_version = {'files': []}
+
+    # Restoring metadata also replaces the metadata and attributes of every file the version holds (the
+    # files its version list counts), which is what the file metadata route's DELETE does: that route's
+    # check decides it too, before any write
+    if request_model.revertMetadata and count_version_files(
+            f.get('relativeKey') for f in target_version.get('files', [])):
+        file_metadata_delete_allowed = False
+        if event is not None and len(claims_and_roles.get("tokens", [])) > 0:
+            file_metadata_delete_allowed = bool(CasbinEnforcer(claims_and_roles).enforceAPI(
+                metadata_route_event(event, API_FILE_METADATA, databaseId, assetId), 'DELETE'))
+        if not file_metadata_delete_allowed:
+            raise VAMSAuthorizationDeniedResponse()
     
     #Get user of request
-    username = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
+    username = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
 
     # Version comment carries the [REVERTED FROM Vx] prefix
     if request_model.comment:
@@ -2058,6 +2108,10 @@ def revert_asset_version(databaseId: str, assetId: str, request_model: RevertAss
     new_assetVersionId = reserve_next_asset_version(
         databaseId, assetId, asset, comment, username
     )
+
+    # Record that the revert is copying, so the compliance trigger leaves the evaluation to the
+    # closing stamp below instead of judging the part of the version copied so far
+    progress['marked'] = mark_asset_version_revert_started(asset_table, databaseId, assetId)
 
     # Process files. Each file's revert (existence check + version copy + aux
     # cleanup) is an independent, order-independent set of S3 calls, so run them
@@ -2146,8 +2200,10 @@ def revert_asset_version(databaseId: str, assetId: str, request_model: RevertAss
     
     # Make the reserved version the asset's current version. The asset row records it, with the
     # new version as its latest change, in a targeted update.
-    stamp_asset_version_provenance(asset)
+    stamp_asset_version_provenance(asset, revert=True)
     finalize_asset_version(asset, new_assetVersionId, databaseId=databaseId)
+    # The closing stamp is written: a later failure has nothing left to close
+    progress['marked'] = False
 
     #Send email for asset version change
     send_subscription_email(databaseId, assetId)
@@ -2251,7 +2307,7 @@ def get_asset_versions(databaseId: str, assetId: str, query_params: Dict,
                 DateModified=deserialized_item.get('dateCreated', ''),
                 Comment=version_comment,
                 description=deserialized_item.get('description', ''),
-                createdBy=deserialized_item.get('createdBy', 'SYSTEM_USER'),
+                createdBy=deserialized_item.get('createdBy', SYSTEM_USER_ID),
                 isCurrent=deserialized_item.get('isCurrentVersion', False),
                 fileCount=file_count,
                 versionAlias=version_alias if version_alias else None,
@@ -2312,7 +2368,7 @@ def get_asset_version_details(databaseId: str, assetId: str, request_model: GetA
             'DateModified': version_metadata.get('dateCreated', ''),
             'Comment': version_metadata.get('comment', ''),
             'description': version_metadata.get('description', ''),
-            'createdBy': version_metadata.get('createdBy', 'SYSTEM_USER')
+            'createdBy': version_metadata.get('createdBy', SYSTEM_USER_ID)
         }
     
     if not version_info:
@@ -2576,6 +2632,15 @@ def handle_revert_version(event, context) -> APIGatewayProxyResponseV2:
             comment=body.get('comment'),
             revertMetadata=body.get('revertMetadata', False)
         )
+
+        # A revert that restores metadata removes metadata keys: the asset metadata route's DELETE is
+        # needed too. The same route check decides it (and records the denial). The file metadata route's
+        # DELETE is checked once the version's files are read, before any write.
+        if request_model.revertMetadata:
+            metadata_event = metadata_route_event(
+                event, API_ASSET_METADATA, path_params['databaseId'], path_params['assetId'])
+            if not CasbinEnforcer(claims_and_roles).enforceAPI(metadata_event, 'DELETE'):
+                return authorization_error(event=event)
         
         logger.info(f"Parsed request model - revertMetadata: {request_model.revertMetadata}, comment provided: {bool(request_model.comment)}")
         
@@ -2584,7 +2649,8 @@ def handle_revert_version(event, context) -> APIGatewayProxyResponseV2:
             path_params['databaseId'],
             path_params['assetId'],
             request_model,
-            claims_and_roles
+            claims_and_roles,
+            event=event
         )
         
         log_action(event, "assetVersionRevert", database_id=path_params['databaseId'],

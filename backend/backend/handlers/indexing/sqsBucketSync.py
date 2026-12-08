@@ -60,6 +60,7 @@ from common.fileAttribution import (
     RESOLVED_BY_LOCATION_INDEX,
     VAMS_BINDING_FIELD,
 )
+from common.auxBaseCollisions import assert_no_cross_bucket_aux_overlap
 from common.assetLocations import (
     ARCHIVED_DATABASE_SUFFIX,
     RESOLVED_AMBIGUOUS,
@@ -85,6 +86,7 @@ from common.assetLocations import (
     resolve_owner,
     unarchive_conflicts,
 )
+from common.constants import SYSTEM_USER_ID
 
 # The prepared-downloads folder name is a valid asset id, so a key under it would otherwise auto-create
 # an asset over system data; it is skipped with the reserved folders (read at call time, so a test that
@@ -1345,6 +1347,15 @@ def get_or_create_fallback_database(bucket_id: str, bucket_name: str, prefix: st
     return _fallback_database(bucket_id, bucket_name, prefix, cache_key, matching_databases)
 
 
+def _database_assigned_to_registration(database: Optional[Dict], bucket_id: str) -> bool:
+    """Whether a database row is assigned to this registration (its `defaultBucketId` is the bucketId, or the
+    row of the registration this one duplicates). A database of another registration is not used."""
+    assigned_id = str((database or {}).get('defaultBucketId') or '')
+    if not assigned_id:
+        return False
+    return assigned_id == bucket_id or same_registration(registration_row(assigned_id), registration_row(bucket_id))
+
+
 def _fallback_database(bucket_id: str, bucket_name: str, prefix: str, cache_key: str,
                        matching_databases: List[Dict]) -> Optional[str]:
     """The registration's fallback database, given the databases assigned to it (`matching_databases`): the
@@ -1376,6 +1387,9 @@ def _fallback_database(bucket_id: str, bucket_name: str, prefix: str, cache_key:
     db_cache_key = f"database:{unique_db_id}"
     cached_db = database_cache.get(db_cache_key)
     if cached_db is not None:
+        if not _database_assigned_to_registration(cached_db, bucket_id):
+            logger.warning(f"Database {unique_db_id} is not assigned to bucket registration {bucket_id}; not used")
+            return None
         logger.info(f"Cache hit for database {unique_db_id}")
         # Cache the bucket/prefix mapping as well
         database_cache.set(cache_key, unique_db_id)
@@ -1395,6 +1409,9 @@ def _fallback_database(bucket_id: str, bucket_name: str, prefix: str, cache_key:
     
     # If database exists and is active, use it
     if existing_db:
+        if not _database_assigned_to_registration(existing_db, bucket_id):
+            logger.warning(f"Database {unique_db_id} is not assigned to bucket registration {bucket_id}; not used")
+            return None
         logger.info(f"Using existing database {unique_db_id} for bucket {bucket_name} prefix {prefix}")
         # Cache the bucket/prefix mapping
         database_cache.set(cache_key, unique_db_id)
@@ -1422,6 +1439,9 @@ def _fallback_database(bucket_id: str, bucket_name: str, prefix: str, cache_key:
     # dropped (#2211). A read that fails raises RecordRedrive (lookup_database_row).
     live_db, archived = lookup_database_row(unique_db_id)
     if live_db:
+        if not _database_assigned_to_registration(live_db, bucket_id):
+            logger.warning(f"Database {unique_db_id} is not assigned to bucket registration {bucket_id}; not used")
+            return None
         logger.info(f"Using database {unique_db_id}, created by a concurrent write, for bucket {bucket_name} "
                     f"prefix {prefix}")
         database_cache.set(db_cache_key, live_db)
@@ -1499,7 +1519,7 @@ def restore_archived_asset(bucket_id: str, asset_id: str, archived_asset: Dict, 
         fill_location_attributes(restored, bucket_name)
         restored['databaseId'] = live_db_id
         restored['unarchivedAt'] = utc_now().isoformat()
-        restored['unarchivedBy'] = 'SYSTEM_USER'
+        restored['unarchivedBy'] = SYSTEM_USER_ID
         restored['unarchivedReason'] = 'Auto-restored by bucket sync: new file uploaded directly to S3 under archived asset prefix'
 
         try:
@@ -1530,7 +1550,7 @@ def restore_archived_asset(bucket_id: str, asset_id: str, archived_asset: Dict, 
 
         # Record the auto-restore in asset history (best-effort)
         write_asset_history_record(
-            live_db_id, asset_id, CHANGE_SOURCE_UNARCHIVE_DIRECT, 'SYSTEM_USER',
+            live_db_id, asset_id, CHANGE_SOURCE_UNARCHIVE_DIRECT, SYSTEM_USER_ID,
             build_asset_snapshot(restored, unarchived_reason=restored.get('unarchivedReason'))
         )
 
@@ -1628,7 +1648,7 @@ def create_new_asset(bucket_id: str, database_id: str, asset_id: str,
         # Create the asset
         # Note: We're passing an empty dict for claims_and_roles since this is a system operation.
         # AssetLocationInUseError (another asset's location holds the folder) reaches the caller.
-        response = create_asset(request_model, {"tokens": ["SYSTEM_USER"]}, True)
+        response = create_asset(request_model, {"tokens": [SYSTEM_USER_ID]}, True)
         
         # Add the new asset to the cache instead of clearing it
         cache_key = f"{bucket_id}:{asset_id}"
@@ -3016,6 +3036,22 @@ def process_s3_record(record: Dict, binding_out: Optional[Dict] = None,
                         location=asset_location_of(archived_asset, base_prefix, owner_asset_id))
                     return reject_record(record, bucket_name, object_key,
                                          REJECTED_REASON_ARCHIVED_OWNER_LOCATION_IN_USE, [owner_entry] + conflicts)
+                # Nor while a live asset of the database in another bucket holds an overlapping auxiliary base
+                # (shared preview and viewer data): rejected the same way.
+                if index_is_ready:
+                    try:
+                        assert_no_cross_bucket_aux_overlap(
+                            asset_table, dynamodb.Table(s3_asset_buckets_table), asset_table_name,
+                            str(archived_asset.get('databaseId', '')).replace(ARCHIVED_DATABASE_SUFFIX, ''),
+                            bucket_name, asset_location_of(archived_asset, base_prefix, owner_asset_id),
+                            include_archived=False)
+                    except AssetLocationInUseError as e:
+                        logger.info(f"Not restoring archived asset {owner_asset_id} for {object_key}: {e.owner}")
+                        return reject_record(
+                            record, bucket_name, object_key, REJECTED_REASON_ARCHIVED_OWNER_LOCATION_IN_USE,
+                            [LocationEntry(database_id=str(archived_asset.get('databaseId', '')),
+                                           asset_id=owner_asset_id, bucket_id=owner_bucket_id or '',
+                                           location=asset_location_of(archived_asset, base_prefix, owner_asset_id))])
                 restored_database_id = restore_archived_asset(owner_bucket_id, owner_asset_id, archived_asset,
                                                               bucket_name=bucket_name)
                 if restored_database_id is ARCHIVED_RECORD_GONE:
@@ -3129,6 +3165,17 @@ def process_s3_record(record: Dict, binding_out: Optional[Dict] = None,
                         bucket_id, database_id_to_use, asset_id,
                         **({'location': location_for_create} if location_for_create else {}))
                 except AssetIdInUseError as e:
+                    # A live asset of this registration whose own folder holds the key was created a moment
+                    # ago (a concurrent invocation, an index that has not caught up): the record is looked up
+                    # again, as for an asset the lookups above missed, not refused.
+                    if any(not str(row.get('databaseId') or '').endswith(ARCHIVED_DATABASE_SUFFIX)
+                           and str(row.get('bucketId') or '') == bucket_id
+                           and contains(asset_location_of(row, base_prefix, asset_id), object_key)
+                           for row in e.holders):
+                        logger.info(f"Asset {asset_id} holding {object_key} was created concurrently; "
+                                    "looking it up again")
+                        raise RecordRedrive(f"Asset {asset_id} holds {object_key}; looking it up again",
+                                            DEFERRED_AUTO_CREATE_VISIBILITY_SECONDS)
                     # The bucket's database already has an asset with this id stored elsewhere: never a second
                     # asset with it in that database.
                     logger.info(f"Asset id {asset_id} of {object_key}'s first folder is in use in database "
@@ -3139,7 +3186,7 @@ def process_s3_record(record: Dict, binding_out: Optional[Dict] = None,
                     # An expected refusal: createAsset logged it once at WARNING with the asset that
                     # holds the location.
                     logger.info(f"Auto-create of asset {asset_id} for {object_key} refused: {e.owner}")
-                    emit_bucket_sync_count(AUTO_CREATE_REFUSED_METRIC, "locationInUse")
+                    emit_bucket_sync_count(AUTO_CREATE_REFUSED_METRIC, e.reason)
                     return False, True, f"Auto-create of asset {asset_id} refused"
                 if not created_asset_id:
                     logger.error(f"Failed to create asset {asset_id} in database {database_id_to_use}")

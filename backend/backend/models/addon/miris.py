@@ -5,9 +5,13 @@
 
     GET  /addon/miris/asset-status?databaseId=...&assetId=...&filePath=...
     POST /addon/miris/viewer-key   body: {"databaseId": ..., "assetId": ..., "filePath": ...}
+
+and for the upload pipeline's file release call (no API route; the pipeline's job invokes it):
+
+    {"databaseId": ..., "assetId": ..., "bucket": ..., "files": [{"key": ..., "versionId": ...}]}
 """
 
-from typing import Optional
+from typing import List, Optional
 
 from aws_lambda_powertools.utilities.parser import BaseModel, root_validator, validator
 from pydantic import Field
@@ -39,6 +43,8 @@ STATE_INVALID_UUID = "invalidUuid"
 # tags that bind it to the VAMS asset.
 STATE_NOT_BOUND = "notBound"
 STATE_UNKNOWN = "unknown"
+# The viewer key route's answer when the file's current object is archived or absent.
+STATE_FILE_NOT_FOUND = "fileNotFound"
 # A Miris processing state reported for an asset Miris has deleted; reported as `notBound`.
 MIRIS_STATE_DELETED = "deleted"
 
@@ -130,3 +136,43 @@ class MirisViewerKeyResponseModel(BaseModel, extra="ignore"):
     mirisAssetUuid: str
     viewerKey: str
     expiresAt: str
+
+
+# The files one upload run may release: its root and the root's dependency tree. The pipeline's size
+# limit (upload.maxAssetSizeBytes) bounds the tree's bytes, not its file count, so the count is
+# bounded here; each file costs one HeadObject.
+MAX_UPLOAD_RELEASE_FILES = 10000
+# The Amazon S3 object key and version id limits.
+MAX_S3_KEY_LENGTH = 1024
+MAX_S3_VERSION_ID_LENGTH = 1024
+
+
+class MirisUploadReleaseFileModel(BaseModel, extra="ignore"):
+    """One object the upload run read and is about to send: its full key and the version it read."""
+
+    # Not trimmed: a trailing space is a legitimate character in an S3 key.
+    key: str = Field(min_length=1, max_length=MAX_S3_KEY_LENGTH)
+    versionId: Optional[str] = Field(None, max_length=MAX_S3_VERSION_ID_LENGTH)
+
+
+class MirisUploadReleaseRequestModel(BaseModel, extra="ignore"):
+    """The files an upload run asks to release, all of one asset's location in one bucket."""
+
+    databaseId: str = Field(min_length=1, max_length=256)
+    assetId: str = Field(min_length=1, max_length=256)
+    bucket: str = Field(min_length=3, max_length=63)
+    files: List[MirisUploadReleaseFileModel] = Field(min_items=1, max_items=MAX_UPLOAD_RELEASE_FILES)
+
+    _trim_ids = validator("databaseId", "assetId", pre=True, allow_reuse=True)(trim_name)
+
+    @root_validator(skip_on_failure=True)
+    def _validate_fields(cls, values):
+        (valid, message) = validate(
+            {
+                "databaseId": {"value": values.get("databaseId"), "validator": "ID"},
+                "assetId": {"value": values.get("assetId"), "validator": "ASSET_ID"},
+            }
+        )
+        if not valid:
+            raise ValueError(message)
+        return values

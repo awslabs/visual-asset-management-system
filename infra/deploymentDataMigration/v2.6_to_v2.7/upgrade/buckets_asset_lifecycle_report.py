@@ -186,7 +186,7 @@ def run_report(dynamodb_client, s3_client_for: Callable[[str], object], lambda_c
             heads_left -= 1
             try:
                 client = s3_client_for(registration['region'])
-                if (_object_exists(client, registration['bucketName'], location.rstrip('/'))
+                if (_object_exists(client, registration['bucketName'], location[:-1])
                         and _marker_only(client, registration['bucketName'], location)):
                     report.add(KIND_EMPTY_ROOT_FILE, databaseId=database_id, assetId=ascii(asset_id),
                                bucketId=bucket_id, bucketName=registration['bucketName'], location=location)

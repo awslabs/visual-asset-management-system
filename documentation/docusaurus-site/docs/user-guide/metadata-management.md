@@ -64,11 +64,15 @@ To create multiple metadata entries at once:
 
 The bulk operation response indicates how many items succeeded and failed, with detailed error messages for any failures.
 
+**Save All** saves in `REPLACE_ALL` mode, and VAMS decides that mode when you save: it needs permission to create, change and delete metadata on the asset, file or database (the `POST`, `PUT` and `DELETE` actions on it). **Save All** is offered to a role that may change metadata there, so for a role that may change it but not create or delete it, the save is refused.
+
 ![Asset detail page showing metadata section with key-value pairs](/img/view_asset_page_20261109_v2.7.png)
 
 ## Editing metadata
 
 File metadata is read-only (no add, edit, bulk edit or commit) for a role whose permissions do not allow writing file metadata. Switching between the File Metadata and File Attributes tabs while a read is loading shows only the rows of the tab you are on. On a narrow screen the metadata table scrolls sideways inside its panel; it can be reached with the keyboard.
+
+On an asset's or a file's metadata, **Edit** and **Clear** on a stored field and the **Bulk Edit** toggle are offered only to a role that may change metadata there (the `PUT` action on its route), and **Add Row** only to a role that may create it (`POST`). A field you add stays editable until you save it.
 
 VAMS supports two update modes for metadata:
 

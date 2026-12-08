@@ -18,6 +18,8 @@ from botocore.config import Config
 
 from common.notificationRecipients import clear_recipients
 from common.resourceNames import ResourceKeys, get_table_name
+from common.snsSubject import (SNS_SUBJECT_MAX_LENGTH, SUBJECT_ELLIPSIS, clean_subject_text,
+                               cut_subject, subject_length)
 from customLogging.logger import safeLogger
 
 retry_config = Config(retries={"max_attempts": 5, "mode": "adaptive"})
@@ -31,6 +33,22 @@ try:
 except Exception as e:
     logger.exception("Failed loading resource names")
     raise e
+
+
+def build_subject(prefix: str, asset_name: str, suffix: str) -> str:
+    """The subject `<prefix> <asset name> - <suffix>` within the SNS subject rules
+    (`common/snsSubject.py`). The name is kept as stored, with each run of whitespace and control
+    characters made one space. The fixed words are always kept whole: a name that does not fit is
+    cut at the end, on a whole character, and given an ellipsis. The message body carries the full,
+    unaltered name."""
+    name = clean_subject_text(asset_name or "")
+    if not name:
+        return cut_subject(f"{prefix} - {suffix}")
+    room = SNS_SUBJECT_MAX_LENGTH - subject_length(f"{prefix}  - {suffix}")
+    if subject_length(name) > room:
+        keep = max(room - len(SUBJECT_ELLIPSIS), 0)
+        name = cut_subject(name, keep).rstrip() + SUBJECT_ELLIPSIS
+    return cut_subject(f"{prefix} {name} - {suffix}")
 
 
 def notify_quarantine(
@@ -70,7 +88,7 @@ def notify_quarantine(
     _publish(
         topic_arn,
         message,
-        subject=f"[QUARANTINED] {asset_name} — compliance failure",
+        subject=build_subject("[QUARANTINED]", asset_name, "compliance failure"),
         database_id=database_id,
         asset_id=asset_id,
         asset_row=asset_row,
@@ -111,7 +129,7 @@ def notify_cascade_pending(
     _publish(
         topic_arn,
         message,
-        subject=f"[CASCADE PENDING] {asset_name} — approval required",
+        subject=build_subject("[CASCADE PENDING]", asset_name, "approval required"),
         database_id=database_id,
         asset_id=asset_id,
         asset_row=asset_row,
@@ -164,7 +182,7 @@ def notify_cascade_completed(
     _publish(
         topic_arn,
         message,
-        subject=f"[CASCADE COMPLETE] {asset_name} — re-evaluation finished",
+        subject=build_subject("[CASCADE COMPLETE]", asset_name, "re-evaluation finished"),
         database_id=database_id,
         asset_id=asset_id,
         asset_row=asset_row,
@@ -217,7 +235,7 @@ def _publish(topic_arn: str, message: str, subject: str, *, database_id: str, as
         sns_client.publish(
             TopicArn=topic_arn,
             Message=message,
-            Subject=subject[:100],
+            Subject=subject,
         )
         logger.info(f"Published notification to {topic_arn}")
     except Exception as e:

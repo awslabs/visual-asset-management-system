@@ -23,7 +23,7 @@ import { fetchAssetS3Files } from "../../../services/APIService";
 import { AssetVersionList } from "./components/AssetVersionList";
 import { FileVersionsList } from "./components/FileVersionsList";
 import { CreateAssetVersionModal } from "./components/CreateAssetVersionModal";
-import { RevertVersionModal } from "./components/RevertVersionModal";
+import { REVERT_VERSION_ROUTE, RevertVersionModal } from "./components/RevertVersionModal";
 import { EditVersionModal } from "./components/EditVersionModal";
 import { ArchiveVersionModal } from "./components/ArchiveVersionModal";
 import { useAssetVersions } from "./hooks/useAssetVersions";
@@ -155,14 +155,27 @@ interface AssetVersionManagerProps {
 export const AssetVersionManager: React.FC<AssetVersionManagerProps> = ({ onVersionsChanged }) => {
     const { databaseId, assetId } = useParams<{ databaseId: string; assetId: string }>();
     const assetArchived = useAssetArchived();
-    // Create New Version is greyed with its reason unless the role may call the route its dialog
-    // calls; the API still authorizes each request.
-    const { loading: permissionsLoading, failed: permissionsFailed, can } = useAllowedRoutes();
+    // Create New Version and each version's Revert are greyed with their reason unless the role may
+    // call the route their dialog calls; the API still authorizes each request.
+    const {
+        loading: permissionsLoading,
+        failed: permissionsFailed,
+        can,
+    } = useAllowedRoutes({
+        databaseId,
+        assetId,
+    });
     const createVersionDisabledReason = routeDisabledReason(
         permissionsLoading,
         permissionsFailed,
         can("POST", CREATE_VERSION_ROUTE),
         `Your role does not allow creating versions of this ${Synonyms.asset}.`
+    );
+    const revertDisabledReason = routeDisabledReason(
+        permissionsLoading,
+        permissionsFailed,
+        can("POST", REVERT_VERSION_ROUTE),
+        `Your role does not allow reverting this ${Synonyms.asset}.`
     );
 
     // State for modals
@@ -905,6 +918,7 @@ export const AssetVersionManager: React.FC<AssetVersionManagerProps> = ({ onVers
                     {/* Asset Versions List */}
                     <AssetVersionList
                         onRevertVersion={handleRevertVersion}
+                        revertDisabledReason={revertDisabledReason}
                         onVersionSelect={handleCompareSelect}
                         onEditVersion={handleEditVersion}
                         onArchiveVersion={handleArchiveVersion}

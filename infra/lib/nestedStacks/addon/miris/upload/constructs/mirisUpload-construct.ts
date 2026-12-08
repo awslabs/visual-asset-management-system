@@ -9,6 +9,8 @@ import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as events from "aws-cdk-lib/aws-events";
 import * as eventsTargets from "aws-cdk-lib/aws-events-targets";
 import * as iam from "aws-cdk-lib/aws-iam";
+import * as kms from "aws-cdk-lib/aws-kms";
+import * as lambdaDestinations from "aws-cdk-lib/aws-lambda-destinations";
 import * as logs from "aws-cdk-lib/aws-logs";
 import * as sqs from "aws-cdk-lib/aws-sqs";
 import * as sfn from "aws-cdk-lib/aws-stepfunctions";
@@ -34,6 +36,7 @@ import {
     MIRIS_DEPENDENCY_MANIFEST_PREFIX,
     MIRIS_DEPENDENCY_MANIFEST_PREFIX_OBJECT_REGEX,
     buildConstructPipelineFunction,
+    buildMirisUploadFileReleaseFunction,
     buildMirisUploadGateFunction,
     buildOpenPipelineFunction,
     buildPipelineEndFunction,
@@ -268,6 +271,25 @@ export class MirisUploadConstruct extends Construct {
         );
 
         // Lambda functions
+        // The container has it release the files the upload holds before anything is packaged: the
+        // core download checks and the file-download audit records. The job role may invoke this
+        // function and no other.
+        const fileReleaseFunction = buildMirisUploadFileReleaseFunction(
+            this,
+            props.lambdaCommonBaseLayer,
+            props.storageResources,
+            props.config,
+            props.vpc,
+            props.pipelineSubnets
+        );
+        containerJobRole.addToPrincipalPolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: ["lambda:InvokeFunction"],
+                resources: [fileReleaseFunction.functionArn],
+            })
+        );
+
         const constructPipelineFunction = buildConstructPipelineFunction(
             this,
             props.lambdaCommonBaseLayer,
@@ -319,6 +341,7 @@ export class MirisUploadConstruct extends Construct {
                         sfn.JsonPath.stringAt("$$.Execution.StartTime"),
                     MIRIS_UPLOAD_EXECUTION_TIMEOUT_SECONDS: String(executionTimeoutSeconds),
                     MIRIS_UPLOAD_ATTEMPT_DURATION_SECONDS: String(attemptDurationSeconds),
+                    MIRIS_UPLOAD_FILE_RELEASE_FUNCTION_NAME: fileReleaseFunction.functionName,
                 },
             },
             integrationPattern: sfn.IntegrationPattern.RUN_JOB,
@@ -419,10 +442,16 @@ export class MirisUploadConstruct extends Construct {
         // workflow's task token. A FAILED execution whose failure branch already reported meets a
         // closed token, which the Lambda treats as done.
         // What the execution-ended rule cannot deliver to pipelineEnd after its retries.
+        // The CMK imported by ARN: pipelineEnd's failure destination grants it send access on this
+        // queue, and a grant on the Storage stack's key object could add the grantee to that key's
+        // resource policy, a CloudFormation circular dependency between the two stacks.
+        const dlqKmsKey = kmsKey
+            ? kms.Key.fromKeyArn(this, "MirisUploadDlqKmsKeyRef", kmsKey.keyArn)
+            : undefined;
         const executionEndedDlq = new sqs.Queue(this, "MirisUploadExecutionEndedDLQ", {
             retentionPeriod: cdk.Duration.days(14),
-            encryption: kmsKey ? sqs.QueueEncryption.KMS : sqs.QueueEncryption.SQS_MANAGED,
-            encryptionMasterKey: kmsKey,
+            encryption: dlqKmsKey ? sqs.QueueEncryption.KMS : sqs.QueueEncryption.SQS_MANAGED,
+            encryptionMasterKey: dlqKmsKey,
             enforceSSL: true,
         });
         NagSuppressions.addResourceSuppressions(executionEndedDlq, [
@@ -451,12 +480,20 @@ export class MirisUploadConstruct extends Construct {
                 }),
             ],
         });
+        // The rule invokes pipelineEnd asynchronously, so an event Lambda accepted but pipelineEnd failed
+        // to handle (after Lambda's own retries) is sent to the same queue as one EventBridge could not
+        // deliver. The state machine's own pipelineEnd tasks are synchronous and are not affected.
+        pipelineEndFunction.configureAsyncInvoke({
+            retryAttempts: 2,
+            onFailure: new lambdaDestinations.SqsDestination(executionEndedDlq),
+        });
         new cloudwatch.Alarm(this, "MirisUploadEndRuleDLQAlarm", {
             alarmName: `${props.config.name}-${props.config.app.baseStackName}-mirisUploadEndRuleDLQ`,
             alarmDescription:
-                "An ended Miris upload execution could not be reported to pipelineEnd, so its workflow " +
-                "task stays running until its timeout and its claim stays pending until it goes stale. " +
-                "Fix the cause (see the pipelineEnd function's log), then clear the claim as the Miris " +
+                "An ended Miris upload execution could not be reported: EventBridge could not deliver it " +
+                "to pipelineEnd, or pipelineEnd failed to handle it after its retries. Its workflow task " +
+                "stays running until its timeout and its claim stays pending until it goes stale. Fix " +
+                "the cause (see the pipelineEnd function's log), then clear the claim as the Miris " +
                 "upload pipeline page describes.",
             metric: executionEndedDlq.metricApproximateNumberOfMessagesVisible({
                 period: cdk.Duration.minutes(5),

@@ -7,7 +7,8 @@ asset under its resolved root, chooses the root USD file (the selected file on a
 otherwise the asset metadata miris_root_file, else the one layer no other layer in the asset
 references; several such layers fail and are named), checks the root's dependencies, their size,
 that every file it names opens and that it defines geometry, checks the formats of the textures it
-uploads (preflight), writes the dependency manifest of the files the upload holds to the auxiliary
+uploads (preflight), has VAMS release the files the upload holds (the core download checks and the
+file-download audit record; release_files_or_exit), writes the dependency manifest of those files to the auxiliary
 bucket (dependency_manifest), runs the Miris upload flow, writes the Miris stream metadata for that
 root file to the run's metadata output path, and exits 0/non-0. A Miris asset the
 run created is never deleted, whatever the outcome.
@@ -40,7 +41,7 @@ import dependency_manifest
 import memory_budget
 from asset_nesting import held_by_nested, read_nested_locations
 import preflight
-from miris_uploader import MirisClient, MirisError
+from miris_uploader import MirisClient, MirisError, log_field
 from stream_metadata import (
     build_stream_metadata_body,
     metadata_object_key,
@@ -88,6 +89,17 @@ EXIT_ROOT_FILE_INVALID = 16
 EXIT_TEXT_USD_TOO_LARGE = 17
 EXIT_UNSUPPORTED_TEXTURE_WEBP = 18
 EXIT_ASSET_CHANGED_DURING_RUN = 19
+EXIT_FILE_NOT_RELEASED = 20
+
+# The VAMS function that applies the core download checks to the files the upload holds and records
+# their release (backend handlers/addon/miris/uploadFileRelease.py); the state machine sets it.
+FILE_RELEASE_FUNCTION_ENV = "MIRIS_UPLOAD_FILE_RELEASE_FUNCTION_NAME"
+# The release call waits longer than the function can run (its 5-minute timeout,
+# buildMirisUploadFileReleaseFunction) and is never retried: a released invocation writes its audit
+# records, so a client retry after a slow answer would record the same files twice.
+RELEASE_READ_TIMEOUT_SECONDS = 330
+release_client_config = Config(
+    connect_timeout=10, read_timeout=RELEASE_READ_TIMEOUT_SECONDS, retries={"total_max_attempts": 1})
 
 # The asset metadata key naming the root of an automatic run, and how many files a failure's log
 # entry names (tied roots, the largest text layers, WebP textures, unopenable files).
@@ -436,7 +448,7 @@ def run_miris_upload(client, *, name, tags, upload_local, upload_filename, conte
     )
     asset_uuid = _checked_asset_id(start)
     # Named fields only: the response also carries temporary upload credentials.
-    _log("start_upload", asset_uuid=asset_uuid, region=start.get("region"),
+    _log("start_upload", asset_uuid=asset_uuid, region=log_field(start.get("region")),
          endpoint_host=_endpoint_host(start))
     try:
         _check_upload_location(start)
@@ -457,20 +469,73 @@ def run_miris_upload(client, *, name, tags, upload_local, upload_filename, conte
             _log("processing_unfinished", asset_uuid=asset_uuid, error=str(e))
             _log("generate_skipped", reason="processing_unfinished")
             return asset_uuid
-        _log("terminal_state_reached", state=ready.get("state"))
+        _log("terminal_state_reached", state=log_field(ready.get("state")))
 
         # Streamable promotion is best effort; manual promotion in the Miris Portal is the fallback.
         gen = client.trigger_generate_best_effort(asset_uuid)
         if gen is None:
             _log("generate_skipped", reason="endpoint_unavailable_or_failed")
         else:
-            _log("generate_triggered", state=gen.get("state"))
+            _log("generate_triggered", state=log_field(gen.get("state")))
     except BaseException as e:
         # A MirisError's text is the request and status only; another error can carry request details.
         _log("miris_asset_kept", asset_uuid=asset_uuid,
              error=str(e) if isinstance(e, MirisError) else type(e).__name__)
         raise
     return asset_uuid
+
+
+def release_files_or_exit(lambda_client, function_name, *, database_id, asset_id, bucket, keys,
+                          versions, executing_user) -> None:
+    """Ask VAMS to release the files the upload holds, and exit before anything is packaged or sent
+    to Miris unless it does.
+
+    `keys` is {asset-relative path: S3 key} of the root and its dependency tree and `versions` is
+    {asset-relative path: VersionId read}. The VAMS function applies the core download checks to
+    each file at the version read (the asset is distributable and not quarantined, the key is the
+    asset's own, and the extension and content type pass the blocklist), and records one
+    file-download audit entry per file when all pass. One refused file refuses the run, with
+    EXIT_FILE_NOT_RELEASED; a check that cannot run exits with EXIT_UNEXPECTED, so no file is sent
+    unchecked."""
+    if not function_name:
+        _log("file_release_unconfigured", env=FILE_RELEASE_FUNCTION_ENV)
+        sys.exit(EXIT_UNEXPECTED)
+    rel_of = {key: rel for rel, key in keys.items()}
+    cross_call = {"userName": executing_user} if executing_user else {}
+    payload = {
+        "lambdaCrossCall": cross_call,
+        "body": {
+            "databaseId": database_id,
+            "assetId": asset_id,
+            "bucket": bucket,
+            # The version each file was read at, as read: "null" names the object written before
+            # the bucket was versioned, which a newer upload does not replace; "" (none recorded)
+            # checks the current object.
+            "files": [{"key": keys[rel], "versionId": versions.get(rel) or ""}
+                      for rel in sorted(keys)],
+        },
+    }
+    try:
+        response = lambda_client.invoke(
+            FunctionName=function_name,
+            InvocationType="RequestResponse",
+            Payload=json.dumps(payload).encode("utf-8"),
+        )
+        if response.get("FunctionError"):
+            raise RuntimeError(f"the release function failed: {response.get('FunctionError')}")
+        answer = json.loads(response["Payload"].read().decode("utf-8"))
+        if not isinstance(answer, dict):
+            raise ValueError("the release answer is not an object")
+    except Exception as e:
+        _log("file_release_check_failed", error=str(e)[:500])
+        sys.exit(EXIT_UNEXPECTED)
+    if answer.get("released") is not True:
+        refused = [{"file": rel_of.get(item.get("key"), item.get("key")), "reason": item.get("reason")}
+                   for item in answer.get("refused") or [] if isinstance(item, dict)]
+        _log("file_not_released", reason="file_not_released", message=answer.get("message"),
+             count=answer.get("refusedCount"), files=refused[:LOGGED_FILES])
+        sys.exit(EXIT_FILE_NOT_RELEASED)
+    _log("files_released", files=answer.get("fileCount"))
 
 
 def upload_or_exit(client, **upload_args):
@@ -677,6 +742,18 @@ def main():
                  f"{'orientation' if key == 'upAxis' else 'scale'}" for key in unset_metadata]
     log_preflight_warnings(root_rel, warnings)
 
+    # The root and its dependency tree, at the ETags downloaded: the files the upload holds and
+    # the stream is built from. A .usdz root is one file. VAMS checks and records their release
+    # before anything is packaged or reaches Miris.
+    tree = tree_files([root_local] + layers + assets, asset_dir)
+    key_of = {rel: key for key, rel, _ in files}
+    release_files_or_exit(
+        boto3.client("lambda", config=release_client_config),
+        os.environ.get(FILE_RELEASE_FUNCTION_ENV, ""),
+        database_id=database_id, asset_id=asset_id, bucket=asset_bucket,
+        keys={rel: key_of[rel] for rel in tree}, versions=versions,
+        executing_user=stage.get("executingUserName") or "")
+
     # Resolve the single self-contained artifact to upload to Miris.
     if root_extension == ".usdz":
         upload_local = root_local
@@ -703,8 +780,6 @@ def main():
     sha = _sha256_of_file(upload_local)
     _log("artifact_ready", path=upload_local, size=size, sha256=sha[:16])
 
-    # The root and its dependency tree, at the ETags downloaded: what the stream is built from.
-    tree = tree_files([root_local] + layers + assets, asset_dir)
     manifest_sha = write_dependency_manifest_or_exit(
         s3, auxiliary_bucket, database_id, asset_id, root_rel,
         {rel: downloaded_etags[rel] for rel in tree})

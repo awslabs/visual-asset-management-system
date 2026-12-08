@@ -53,7 +53,7 @@ const TemplateEditor: React.FC<TemplateEditorProps> = ({
                 .some((v: string) => String(v).toLowerCase().includes(needle))
         );
     }, [templates, searchText]);
-    const { can } = useAllowedRoutes();
+    const { can } = useAllowedRoutes({ databaseId });
     const { data: pipeline } = usePipeline(databaseId, pipelineId);
     const pipelineLabel = pipelineName || pipeline?.pipelineName || pipelineId;
     // Templates of a system pipeline cannot be added or deleted (the backend answers 400), so those

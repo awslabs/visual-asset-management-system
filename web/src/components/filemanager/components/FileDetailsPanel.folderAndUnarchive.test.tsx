@@ -308,6 +308,24 @@ describe("FileDetailsPanel — folder and unarchive actions, each on its own rou
         expect(screen.getByTestId("delete-modal")).toHaveTextContent("force:true permanent:true");
     });
 
+    it("Delete Folder on an archived folder: greyed for a role with DELETE archiveFile alone (#2473)", async () => {
+        const archivedFolder = { ...folder, isArchived: true };
+        renderAs(only([ARCHIVE_ROUTE, "DELETE"]), [archivedFolder]);
+        await openFolderOperations();
+        expectGreyed("Delete Folder", /does not allow permanently deleting files/);
+        await userEvent.click(item("Delete Folder"));
+        expect(screen.queryByTestId("delete-modal")).toBeNull();
+    });
+
+    it("Delete Folder on an archived folder: allowed with DELETE deleteFile, and the dialog opens on permanent delete (#2473)", async () => {
+        const archivedFolder = { ...folder, isArchived: true };
+        renderAs(only([PERMANENT_DELETE_ROUTE, "DELETE"]), [archivedFolder]);
+        await openFolderOperations();
+        expectEnabled("Delete Folder");
+        await userEvent.click(item("Delete Folder"));
+        expect(screen.getByTestId("delete-modal")).toHaveTextContent("force:true permanent:true");
+    });
+
     it("Delete Folder: refused without DELETE archiveFile and DELETE deleteFile; Create Sub-Folder stays enabled", async () => {
         renderAs(allBut(ARCHIVE_ROUTE, PERMANENT_DELETE_ROUTE), [folder]);
         await openFolderOperations();

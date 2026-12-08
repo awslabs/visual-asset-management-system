@@ -9,7 +9,13 @@ itself, so a caller can only reach a stream that the file references.
 """
 from typing import Optional, Tuple
 
-from common.validators import validate
+from boto3.dynamodb.conditions import Key
+from botocore.exceptions import ClientError
+
+from common.assetLocations import object_key_for_request
+from common.bucketRegistrations import require_connected
+from common.downloadEligibility import is_file_archived
+from common.validators import exceeds_s3_object_key_limit, validate
 from models.common import authorization_error, general_error
 from models.addon.miris import (
     MIRIS_ASSET_UUID_KEY,
@@ -63,6 +69,49 @@ def read_stream_metadata(metadata_table, database_id: str, asset_id: str, file_p
         value = item["metadataValue"]
         values[metadata_key] = value if isinstance(value, str) else str(value)
     return values
+
+
+def asset_bucket_name(buckets_table, asset: dict) -> Optional[str]:
+    """The name of the asset's bucket from the buckets table, or None when the asset records no
+    bucket or the bucket is not registered. Every row of one bucket id names the same bucket, so the
+    first row answers. A registration that is not connected raises `BucketNotConnectedError` (409),
+    as the core stream route answers it (`require_connected`). Call it after authorization."""
+    bucket_id = asset.get("bucketId")
+    if not bucket_id:
+        return None
+    response = buckets_table.query(KeyConditionExpression=Key("bucketId").eq(bucket_id), Limit=1)
+    items = response.get("Items") or []
+    row = require_connected(items[0] if items else None)
+    return (row.get("bucketName") if row else None) or None
+
+
+def current_live_file(s3_client, bucket_name: str, asset: dict, file_path: str) -> Optional[Tuple[str, dict]]:
+    """(S3 key, HeadObject response) of the file's current object when it exists and is not
+    archived, else None: the core stream route's latest-version existence check, one HeadObject of the
+    latest version of the file's key. The key and the head are returned so a caller can apply the core
+    stream route's blocklist to the same object without another S3 call. The core route's nested-asset
+    holder check is not repeated: the binding tags and the per-asset metadata key already keep a
+    nested asset's file from minting a key.
+
+    None when the path names no key of the asset, the key is over the S3 key limit, the current
+    version is a delete marker or absent (404), or the object is archived (`vams-status` archived or
+    deleted, or a GLACIER / DEEP_ARCHIVE storage class). Any other S3 error raises, so a failed check
+    is never read as a live file.
+    """
+    location = asset.get("assetLocation")
+    location_key = location.get("Key") if isinstance(location, dict) else None
+    key = object_key_for_request(location_key, file_path)
+    if not key or key.endswith("/") or exceeds_s3_object_key_limit(key):
+        return None
+    try:
+        head = s3_client.head_object(Bucket=bucket_name, Key=key)
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") in ("404", "NoSuchKey", "NotFound"):
+            return None
+        raise
+    if head.get("DeleteMarker", False) or is_file_archived(head):
+        return None
+    return key, head
 
 
 def stream_uuid(stream_metadata: dict) -> str:

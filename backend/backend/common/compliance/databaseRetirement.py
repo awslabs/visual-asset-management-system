@@ -67,6 +67,7 @@ from boto3.dynamodb.conditions import Attr, Key
 from botocore.exceptions import ClientError
 
 from common.compliance.auditRecord import build_audit_item
+from common.constants import SYSTEM_USER_ID
 
 DELETED_SUFFIX = "#deleted"
 RECORD_PREFIX = "databaseRetirement#"
@@ -110,7 +111,7 @@ CASCADE_PENDING_MARKER_PREFIX = "pendingCascadeMarker:"
 AUDIT_CASCADE_DATABASE_DELETED = "cascade_database_deleted"
 AUDIT_DATABASE_DELETED = "database_deleted"
 AUDIT_DATABASE_COMPLIANCE_MOVED = "database_compliance_moved"
-SYSTEM_ACTOR = "SYSTEM_USER"
+SYSTEM_ACTOR = SYSTEM_USER_ID
 
 PIPELINE_WAIT_INDEX = "PipelineRuleWaitIndex"
 # The audit table's index of one database's entries (partition `databaseId`, sort `timestamp`).

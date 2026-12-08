@@ -117,22 +117,23 @@ Deleting a database moves its VAMS record to an archived partition. The database
 
 **Mapped properties:**
 
-| NGSI-LD Property                  | Type        | VAMS Source                                |
-| --------------------------------- | ----------- | ------------------------------------------ |
-| `databaseId`                      | Property    | Database ID                                |
-| `description`                     | Property    | Database description                       |
-| `defaultBucketId`                 | Property    | Default Amazon S3 bucket ID                |
-| `bucketName`                      | Property    | Amazon S3 bucket name (from bucket lookup) |
-| `baseAssetsPrefix`                | Property    | Amazon S3 base prefix for assets           |
-| `restrictMetadataOutsideSchemas`  | Property    | Schema restriction flag                    |
-| `restrictFileUploadsToExtensions` | Property    | File extension restriction list            |
-| `assetCount`                      | Property    | Number of assets in the database           |
-| `createdBy`                       | Property    | Creator user ID                            |
-| `dateCreated`                     | Property    | Creation timestamp (DateTime)              |
-| `dateModified`                    | Property    | Last modification timestamp (DateTime)     |
-| `isArchived`                      | Property    | Whether the database is archived           |
-| `location`                        | GeoProperty | Geographic location (if set)               |
-| `metadata_*`                      | Varies      | Custom metadata (see metadata mapping)     |
+| NGSI-LD Property                  | Type        | VAMS Source                                                          |
+| --------------------------------- | ----------- | -------------------------------------------------------------------- |
+| `databaseId`                      | Property    | Database ID                                                          |
+| `description`                     | Property    | Database description                                                 |
+| `defaultBucketId`                 | Property    | Default Amazon S3 bucket ID                                          |
+| `bucketName`                      | Property    | Amazon S3 bucket name (from bucket lookup)                           |
+| `baseAssetsPrefix`                | Property    | Amazon S3 base prefix for assets                                     |
+| `assetLayout`                     | Property    | Folder layout of new assets: `{assetId}` or `{databaseId}/{assetId}` |
+| `restrictMetadataOutsideSchemas`  | Property    | Schema restriction flag                                              |
+| `restrictFileUploadsToExtensions` | Property    | File extension restriction list                                      |
+| `assetCount`                      | Property    | Number of assets in the database                                     |
+| `createdBy`                       | Property    | Creator user ID                                                      |
+| `dateCreated`                     | Property    | Creation timestamp (DateTime)                                        |
+| `dateModified`                    | Property    | Last modification timestamp (DateTime)                               |
+| `isArchived`                      | Property    | Whether the database is archived                                     |
+| `location`                        | GeoProperty | Geographic location (if set)                                         |
+| `metadata_*`                      | Varies      | Custom metadata (see metadata mapping)                               |
 
 **Relationships:**
 
@@ -185,28 +186,29 @@ Archiving an asset moves its VAMS record to an archived partition. The asset kee
 
 **Mapped properties:**
 
-| NGSI-LD Property   | Type     | VAMS Source                                |
-| ------------------ | -------- | ------------------------------------------ |
-| `assetName`        | Property | Asset display name                         |
-| `assetType`        | Property | Asset type classification                  |
-| `description`      | Property | Asset description                          |
-| `databaseId`       | Property | Parent database ID                         |
-| `bucketId`         | Property | Amazon S3 bucket ID                        |
-| `bucketName`       | Property | Amazon S3 bucket name (from bucket lookup) |
-| `baseAssetsPrefix` | Property | Amazon S3 base prefix for the bucket       |
-| `isDistributable`  | Property | Distribution flag                          |
-| `tags`             | Property | Tag list                                   |
-| `createdBy`        | Property | Creator user ID                            |
-| `dateCreated`      | Property | Creation timestamp (DateTime)              |
-| `dateModified`     | Property | Last modification timestamp (DateTime)     |
-| `isArchived`       | Property | Whether the asset is archived              |
-| `hasChildren`      | Property | Has child assets (parentChild links)       |
-| `hasParents`       | Property | Has parent assets (parentChild links)      |
-| `hasRelated`       | Property | Has related assets (related links)         |
-| `currentVersionId` | Property | Current version ID                         |
-| `versionCreatedAt` | Property | Current version creation date (DateTime)   |
-| `versionComment`   | Property | Current version comment                    |
-| `metadata_*`       | Varies   | Custom metadata (see metadata mapping)     |
+| NGSI-LD Property   | Type     | VAMS Source                                                                                                                                                                             |
+| ------------------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `assetName`        | Property | Asset display name                                                                                                                                                                      |
+| `assetType`        | Property | Asset type classification                                                                                                                                                               |
+| `description`      | Property | Asset description                                                                                                                                                                       |
+| `databaseId`       | Property | Parent database ID                                                                                                                                                                      |
+| `bucketId`         | Property | Amazon S3 bucket ID                                                                                                                                                                     |
+| `bucketName`       | Property | Amazon S3 bucket name (from bucket lookup)                                                                                                                                              |
+| `baseAssetsPrefix` | Property | Amazon S3 base prefix for the bucket                                                                                                                                                    |
+| `assetLocation`    | Property | The asset's location in its bucket: its stored location (a folder ending in `/`, or a single file's key), or the folder its registration's layout derives for an asset that stores none |
+| `isDistributable`  | Property | Distribution flag                                                                                                                                                                       |
+| `tags`             | Property | Tag list                                                                                                                                                                                |
+| `createdBy`        | Property | Creator user ID                                                                                                                                                                         |
+| `dateCreated`      | Property | Creation timestamp (DateTime)                                                                                                                                                           |
+| `dateModified`     | Property | Last modification timestamp (DateTime)                                                                                                                                                  |
+| `isArchived`       | Property | Whether the asset is archived                                                                                                                                                           |
+| `hasChildren`      | Property | Has child assets (parentChild links)                                                                                                                                                    |
+| `hasParents`       | Property | Has parent assets (parentChild links)                                                                                                                                                   |
+| `hasRelated`       | Property | Has related assets (related links)                                                                                                                                                      |
+| `currentVersionId` | Property | Current version ID                                                                                                                                                                      |
+| `versionCreatedAt` | Property | Current version creation date (DateTime)                                                                                                                                                |
+| `versionComment`   | Property | Current version comment                                                                                                                                                                 |
+| `metadata_*`       | Varies   | Custom metadata (see metadata mapping)                                                                                                                                                  |
 
 **Relationships:**
 
@@ -339,6 +341,10 @@ A dead-letter queue per indexer keeps one indexer's poison records distinguishab
 matches the failure handling of the core VAMS indexers.
 
 ---
+
+## Costs
+
+The add-on has no standing charge of its own; it bills per change it forwards. Each database, asset, asset link and file change invokes its indexer AWS Lambda functions (billed per request and GB-second) and makes a few Amazon SQS requests at $0.40 per million, and a [reindex](#reindexing-existing-data) bills the same per item. The messages it sends to the Garnet ingestion queue, and the Garnet Framework deployment itself, are billed to the account that runs Garnet. Prices are US East (N. Virginia) on-demand prices; see [Cost](../overview/costs.md) for the rest of the deployment.
 
 ## Limitations
 

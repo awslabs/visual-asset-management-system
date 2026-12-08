@@ -36,7 +36,7 @@ def _client_error(code):
 
 def etag_of(body):
     """The quoted ETag the fake reports for `body` (its MD5, as S3 reports a single-part object)."""
-    return f'"{hashlib.md5(body).hexdigest()}"'
+    return f'"{hashlib.md5(body, usedforsecurity=False).hexdigest()}"'
 
 
 class AssetBucketS3:
@@ -48,6 +48,8 @@ that version reports."""
     def __init__(self):
         self.files = {}
         self.unversioned = set()
+        # Keys whose current object is the version written before the bucket was versioned.
+        self.null_versioned = set()
         self.missing_versions = set()
         self.changes_after_listing = {}
         self.version_etags = {}
@@ -99,6 +101,8 @@ that version reports."""
         if VersionId:
             head["VersionId"] = VersionId
             head["ETag"] = self.version_etags.get((Key, VersionId), head["ETag"])
+        elif Key in self.null_versioned:
+            head["VersionId"] = "null"
         elif Key not in self.unversioned:
             head["VersionId"] = f"v-{Key}"
         return head
@@ -115,6 +119,38 @@ that version reports."""
         if IfMatch is not None:
             self.streamed.append((Key, IfMatch))
         return {"Body": io.BytesIO(self._current(Bucket, Key, IfMatch))}
+
+
+RELEASE_FUNCTION_NAME = "vams-miris-upload-file-release"
+
+
+class ReleaseLambda:
+    """The VAMS file release function the container invokes: releases every file by default; set
+    `answer` to the response body, `function_error` to make the invocation report a FunctionError, or
+    `error` to raise from the call. Each request's decoded payload is kept in `requests`."""
+
+    def __init__(self):
+        self.answer = None
+        self.function_error = None
+        self.error = None
+        self.requests = []
+
+    def invoke(self, FunctionName, InvocationType, Payload):
+        assert FunctionName == RELEASE_FUNCTION_NAME and InvocationType == "RequestResponse"
+        request = json.loads(Payload)
+        self.requests.append(request)
+        if self.error is not None:
+            raise self.error
+        answer = self.answer if self.answer is not None else {
+            "released": True, "fileCount": len(request["body"]["files"])}
+        response = {"StatusCode": 200, "Payload": io.BytesIO(json.dumps(answer).encode("utf-8"))}
+        if self.function_error:
+            response["FunctionError"] = self.function_error
+        return response
+
+    def released_keys(self):
+        """The keys of the last request, in the order sent."""
+        return [f["key"] for f in self.requests[-1]["body"]["files"]] if self.requests else []
 
 
 def definition(asset_root="", trigger_rel="model.usdz", **stage_overrides):
@@ -134,7 +170,7 @@ def definition(asset_root="", trigger_rel="model.usdz", **stage_overrides):
         "outputMetadataFiles": {"bucketName": "asset-bucket", "objectDir": METADATA_PREFIX},
         "auxiliaryBucketName": AUX_BUCKET,
         "mirisApiBaseUrl": "https://api.example.test",
-        "mirisApiKeySecretArn": "arn:aws:secretsmanager:::secret:x",
+        "mirisApiKeySecretArn": "arn:aws:secretsmanager:::secret:x",  # pragma: allowlist secret - test placeholder ARN
         "taskTimeoutSeconds": 60,
         "maxAssetSizeBytes": 1_000_000,
     }
@@ -164,9 +200,12 @@ def make_container(monkeypatch, tmp_path):
 
     s3 = AssetBucketS3()
     temp_s3 = MagicMock(name="temp_s3")
+    release = ReleaseLambda()
     fake_boto3 = MagicMock()
-    fake_boto3.client.side_effect = lambda *a, **kw: temp_s3 if "endpoint_url" in kw else s3
+    fake_boto3.client.side_effect = lambda *a, **kw: (
+        temp_s3 if "endpoint_url" in kw else release if (a and a[0] == "lambda") else s3)
     monkeypatch.setattr(main_mod, "boto3", fake_boto3)
+    monkeypatch.setenv(main_mod.FILE_RELEASE_FUNCTION_ENV, RELEASE_FUNCTION_NAME)
 
     miris = MagicMock(name="miris")
     miris.start_upload.return_value = {
@@ -192,5 +231,6 @@ def make_container(monkeypatch, tmp_path):
         main_mod.main()
 
     return types.SimpleNamespace(
-        main=main_mod, s3=s3, temp_s3=temp_s3, miris=miris, miris_cls=miris_cls, run=run,
+        main=main_mod, s3=s3, temp_s3=temp_s3, release=release, miris=miris, miris_cls=miris_cls, run=run,
+        boto3=fake_boto3,
         workdir=tmp_path / "workdir", real_check_geometry=real_check_geometry)

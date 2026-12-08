@@ -265,9 +265,11 @@ class AssetLocationInUseError(VAMSGeneralErrorResponse):
     asset's location. `owner` names the asset that holds it (`databaseId:assetId at location`), for
     logs only; the message the caller sees is unchanged."""
 
-    def __init__(self, message, owner=""):
+    def __init__(self, message, owner="", reason="locationInUse"):
         super().__init__(message)
         self.owner = owner
+        # The bucket-sync AutoCreateRefused metric's Reason for this refusal
+        self.reason = reason
 
 
 class BucketNotConnectedError(VAMSGeneralErrorResponse):
