@@ -146,3 +146,23 @@ python reindex_utility.py --tag-synced \
 -   **Report:** every object it did not tag (or, in a dry run, would tag) is a line in `tagSynced-<dryRun|run>-report.jsonl` (`--report-file` to change it), with the reason: `notAttributed`, `ambiguous` (two assets claim the location), `systemKey`, `tagLimit`, `accessDenied`. An access-denied bucket is reported once and its remaining objects are not attempted; the exit code is then `1`. A second run writes nothing for objects already tagged. `--limit` bounds the number of objects read.
 
 For full documentation, see the [Reindex Utility](https://awslabs.github.io/visual-asset-management-system/developer/utilities/reindex) page in the VAMS documentation.
+
+### Asset Topic Separation Utility (`asset_topic_separation_utility.py`)
+
+Gives each asset whose Amazon SNS notification topic name collides with another asset's a topic of its own. Earlier releases named an asset's topic from the database ID and the asset ID in a way that two different pairs could both produce, and without anything that distinguishes deployments in one account and Region. New topics are named from the deployment, the database ID and the asset ID together and never collide.
+
+```bash
+# Dry run (the default): list the assets that need their own topic, write nothing
+python asset_topic_separation_utility.py --resource-param-prefix /vams-prod-us-east-1/resourceNames --region us-east-1
+
+# Apply, with a report file
+python asset_topic_separation_utility.py --resource-param-prefix /vams-prod-us-east-1/resourceNames --region us-east-1 --execute --report separation-report.jsonl
+```
+
+-   **When to run it:** after upgrading a deployment that has asset subscriptions, and after the `commentSubscriptionKeys` step of the v2.6 to v2.7 migration, which writes the subscription rows the utility reads (it refuses to run while the earlier subscription table holds rows and the current one is empty). Run the dry run first, and tell subscribers to expect confirmation emails before you use `--execute`.
+-   **Which assets:** an asset whose stored topic name is not its new name and whose topic is held by more than one asset, or carries the earlier-format name of another asset. This is decided for each asset on every run, so a run limited with `--limit`, or one where an asset ended `error`, is finished by running the utility again.
+-   **What it does, per asset:** creates the asset's own topic, subscribes to it the addresses named by the asset's own subscription row that hold a subscription (confirmed or pending) on the old topic, then writes the new topic ARN on the asset's row and on its archived row, with a condition that the row still holds the old ARN (a row that changed since the scan is reported `skipped-stale` and left alone). Amazon SNS sends each subscribed address a new confirmation email, and the address receives the asset's notifications after confirming. An asset with no subscription row is left on its topic and reported `skipped-no-subscription-row`.
+-   **What it never does:** delete a topic or unsubscribe anyone. The old topic stays with its subscribers, and an administrator can delete it once the report shows every asset `separated`.
+-   **Inputs:** `--resource-param-prefix` is the core stack output `ResourceNamesSSMParamPrefixOutput`, and is the deployment marker the topic names are built from (`--deployment-marker` overrides it; use the value of the Lambda functions' `VAMS_RESOURCE_PARAM_PREFIX` if it differs). `--user-pool-id` reads the Amazon Cognito email of a subscriber with no profile. `--limit` bounds the number of assets attempted (an asset left as it is for lack of a subscription row is reported but not counted), `--profile` and `--region` pick the AWS credentials and Region. It runs locally with the backend source (`--backend-path`).
+-   **Report:** JSON Lines, one object per asset, with the outcome `separated`, `wouldSeparate` (dry run), `skipped-stale`, `skipped-no-subscription-row` or `error`, the number of subscribers carried over and the number of subscribers with no email address. The exit status is `1` when any asset ended `error` and `2` when the subscription rows have not been migrated. A run after a complete run changes nothing.
+-   **IAM:** see the [utilities overview](https://awslabs.github.io/visual-asset-management-system/developer/utilities/overview) for the policy. It grants no `sns:DeleteTopic` and no `sns:Unsubscribe`.

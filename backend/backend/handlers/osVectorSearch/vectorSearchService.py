@@ -836,7 +836,7 @@ def _read_location_fields(table, key: str, keep_empty: bool, deadline: float) ->
         kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
     metadata = metadata_from_records(items, keep_empty)
     source: Dict[str, Any] = {"MD_": metadata}
-    geo = build_geo_location(metadata)
+    geo = build_geo_location(metadata, key)
     if geo is not None:
         source[GEO_LOCATION_FIELD] = geo
     return _location_fields(source)

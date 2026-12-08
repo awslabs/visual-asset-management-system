@@ -548,11 +548,11 @@ export class StaticWebBuilderNestedStack extends NestedStack {
                 },
                 {
                     id: "AwsSolutions-IAM5",
-                    reason: reason,
+                    reason: "Object ARNs of the web app bucket: the bucket deployment writes every static file under it, and Amazon S3 expresses that only as the bucket ARN plus a key wildcard.",
                     appliesTo: [
                         {
                             // https://github.com/cdklabs/cdk-nag#suppressing-a-rule
-                            regex: "/^Resource::.*/g",
+                            regex: "/^Resource::<.*Bucket.*\\.Arn>\\/\\*$/g",
                         },
                     ],
                 },
