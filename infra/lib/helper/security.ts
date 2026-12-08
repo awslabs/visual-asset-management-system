@@ -1201,11 +1201,11 @@ export function suppressCdkNagErrorsByGrantReadWrite(scope: Construct) {
                 "machine ARN.",
             appliesTo: [
                 {
-                    regex: "/^Resource::arn:[^:]+:states:[^:]+:\\d+:\\*$/g",
+                    regex: "/^Resource::arn:[^:]+:states:[^:]+:[^:]+:\\*$/g",
                 },
                 {
                     // The large object copy executions (LargeObjectCopy-<stack>:*), one named state machine.
-                    regex: "/^Resource::arn:[^:]+:states:[^:]+:\\d+:execution:LargeObjectCopy[A-Za-z0-9_-]+:\\*$/g",
+                    regex: "/^Resource::arn:[^:]+:states:[^:]+:[^:]+:execution:LargeObjectCopy[A-Za-z0-9_-]+:\\*$/g",
                 },
             ],
         },

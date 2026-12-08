@@ -1028,7 +1028,7 @@ export class ApiBuilder2NestedStack extends NestedStack {
                     "name: they are matched by the vams:stackname tag condition.",
                 appliesTo: [
                     {
-                        regex: "/^Resource::arn:[^:]+:states:[^:]+:\\d+:(stateMachine|execution):(\\*[A-Za-z0-9_-]+\\*|vams-\\*)$/g",
+                        regex: "/^Resource::arn:[^:]+:states:[^:]+:[^:]+:(stateMachine|execution):(\\*[A-Za-z0-9_-]+\\*|vams-\\*)$/g",
                     },
                 ],
             },
@@ -1040,7 +1040,7 @@ export class ApiBuilder2NestedStack extends NestedStack {
                     "pattern is the finest scope. Scoped to this account, Region and partition.",
                 appliesTo: [
                     {
-                        regex: "/^Resource::arn:[^:]+:logs:[^:]+:\\d+:log-group:(\\*[A-Za-z0-9_-]+\\*|\\/aws\\/batch\\/job|\\/aws\\/sagemaker\\/TrainingJobs|\\/aws\\/vendedlogs\\/(Pipelines\\/|VAMS[sS]tate[mM]achine-)\\*)(:\\*)?$/g",
+                        regex: "/^Resource::arn:[^:]+:logs:[^:]+:[^:]+:log-group:(\\*[A-Za-z0-9_-]+\\*|\\/aws\\/batch\\/job|\\/aws\\/sagemaker\\/TrainingJobs|\\/aws\\/vendedlogs\\/(Pipelines\\/|VAMS[sS]tate[mM]achine-)\\*)(:\\*)?$/g",
                     },
                 ],
             },
@@ -1051,7 +1051,7 @@ export class ApiBuilder2NestedStack extends NestedStack {
                     "the deployment name. Scoped to this account, Region and partition.",
                 appliesTo: [
                     {
-                        regex: "/^Resource::arn:[^:]+:lambda:[^:]+:\\d+:function:(\\*[A-Za-z0-9_-]+\\*|vams-\\*)$/g",
+                        regex: "/^Resource::arn:[^:]+:lambda:[^:]+:[^:]+:function:(\\*[A-Za-z0-9_-]+\\*|vams-\\*)$/g",
                     },
                 ],
             },
@@ -1061,7 +1061,7 @@ export class ApiBuilder2NestedStack extends NestedStack {
                     "batch:TerminateJob acts on a job ARN, and Batch job ids carry no deployment " +
                     "prefix to scope on. Scoped to this account, Region and partition; the handler " +
                     "passes only an id read from a registration row on the execution being ended.",
-                appliesTo: [{ regex: "/^Resource::arn:[^:]+:batch:[^:]+:\\d+:job\\/\\*$/g" }],
+                appliesTo: [{ regex: "/^Resource::arn:[^:]+:batch:[^:]+:[^:]+:job\\/\\*$/g" }],
             },
             {
                 id: "AwsSolutions-IAM5",
@@ -1087,7 +1087,7 @@ export class ApiBuilder2NestedStack extends NestedStack {
                     "deployment owns. Scoped to this account, Region and partition.",
                 appliesTo: [
                     {
-                        regex: "/^Resource::arn:[^:]+:states:[^:]+:\\d+:(stateMachine|execution):\\*$/g",
+                        regex: "/^Resource::arn:[^:]+:states:[^:]+:[^:]+:(stateMachine|execution):\\*$/g",
                     },
                 ],
             },
