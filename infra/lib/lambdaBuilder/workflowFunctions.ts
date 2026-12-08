@@ -10,7 +10,11 @@ import * as iam from "aws-cdk-lib/aws-iam";
 import * as s3 from "aws-cdk-lib/aws-s3";
 import { Construct } from "constructs";
 import { Duration, Names } from "aws-cdk-lib";
-import { addIamNagSuppressions, suppressCdkNagErrorsByGrantReadWrite } from "../helper/security";
+import {
+    addIamNagSuppressions,
+    suppressCdkNagErrorsByGrantReadWrite,
+    suppressCdkNagUnscopableResourceWildcard,
+} from "../helper/security";
 import {
     storageResources,
     ASSET_LOCATION_INDEX,
@@ -58,6 +62,11 @@ const BACKEND_GENERATED_NAME_PATTERN = "vams-*";
 // it is waiting on — keeps running. IAM offers no name pattern that covers these, so the abort and
 // log-read scope for sub-executions is account/region-wide on Step Functions executions.
 const PIPELINE_SUB_STATE_MACHINE_PATTERN = "*";
+
+/** Every AWS Batch job of this account and Region (job ids carry no deployment prefix). */
+function batchJobArnPattern(config: Config.Config): string {
+    return `arn:${Partition()}:batch:${config.env.region}:${config.env.account}:job/*`;
+}
 
 // One sentence, shared by the abort and failure paths: cdk-nag stamps a reason onto every resource it
 // applies to, so its length is a template-body cost (see infra/CLAUDE.md, API stack ceilings).
@@ -640,10 +649,10 @@ export function buildExecutionServiceFunction(
             // for jobs a pipeline submits ITSELF: a job submitted through the Step Functions `.sync`
             // Batch integration is stopped by StopExecution on its state machine (granted above).
             // AWS Batch generates job ids with no deployment-specific prefix to scope on, so the
-            // resource is a wildcard; the abort path only ever passes an id read from a registration
-            // row on the execution being aborted.
+            // resource is every job of this account and Region; the abort path only ever passes an id
+            // read from a registration row on the execution being aborted.
             actions: ["batch:TerminateJob"],
-            resources: ["*"],
+            resources: [batchJobArnPattern(config)],
         })
     );
     // Gated the same way the createJob grant is: with the execution type disabled no pipeline can be
@@ -705,6 +714,11 @@ function addExecutionReadGrants(fun: lambda.Function, config: Config.Config) {
             actions: ["batch:DescribeJobs"],
             resources: ["*"],
         })
+    );
+    suppressCdkNagUnscopableResourceWildcard(
+        fun,
+        "batch:DescribeJobs is read-only and supports no resource-level permissions, so Resource " +
+            "must be '*'."
     );
     addSageMakerSubProcessGrant(fun, config, false);
 }
@@ -1278,10 +1292,11 @@ export function buildHandleExecutionErrorFunction(
             // Terminate a Batch job a pipeline submitted ITSELF and registered: a job submitted
             // through the Step Functions `.sync` Batch integration is stopped by StopExecution on
             // its state machine (granted above). AWS Batch generates job ids with no
-            // deployment-specific prefix to scope on, so the resource is a wildcard; the handler
-            // only ever passes an id read from a registration row on the failing execution.
+            // deployment-specific prefix to scope on, so the resource is every job of this account and
+            // Region; the handler only ever passes an id read from a registration row on the failing
+            // execution.
             actions: ["batch:TerminateJob"],
-            resources: ["*"],
+            resources: [batchJobArnPattern(config)],
         })
     );
     fun.addToRolePolicy(
