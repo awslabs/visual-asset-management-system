@@ -223,7 +223,7 @@ const ACCEPTED_FIELDS: [string, unknown[]][] = [
     ["upload.maxAssetSizeBytes", [1, 5_000_000_000]],
     ["upload.triggerExtensions", [".usd", ".usdz,.usd"]],
     // Just outside the refused ranges: 100.64.0.0/10 and fe80::/10.
-    ["mirisApiBaseUrl", ["https://100.63.255.254", "https://100.128.0.1", "https://[fec0::1]"]],
+    ["mirisApiBaseUrl", ["https://100.63.255.254", "https://100.128.0.1"]],
 ];
 
 const ACCEPTED: [string, Mutate, string, TemplateName?][] = [
@@ -295,6 +295,13 @@ const REJECTED_FIELDS: [string, string, unknown[], string][] = [
             "https://[64:ff9b::7f00:1]",
             "https://[64:ff9b::127.0.0.1]",
             "https://[64:ff9b:0:0:0:0:cb00:710a]",
+            "https://[64:ff9b:1::1]",
+            "https://[64:ff9b:1:ffff:ffff:ffff:ffff:ffff]",
+            "https://[64:ff9b:1::127.0.0.1]",
+            "https://[fec0::1]",
+            "https://[feff::1]",
+            "https://[100::1]",
+            "https://[100:0:0:0:ffff:ffff:ffff:ffff]",
         ],
         "private",
     ],
@@ -407,7 +414,12 @@ test.each([
     "https://app.miris.com.",
     "https://203.0.113.10",
     "https://[2001:db8::1]",
-    "https://[64:ff9b:1::1]",
+    "https://[64:ff9c::1]",
+    "https://[64:ff9b:2::1]",
+    "https://[100:0:0:1::1]",
+    "https://[101::1]",
+    "https://[2002:cb00:710a::1]",
+    "https://[2001:0:4136:e378:8000:63bf:3fff:fdd2]",
     "https://[::1:0:0:0:2]",
 ])("accepts the external base URL %s in getConfig and the ConfigBuilder", (url) => {
     const mutate = set(enableMiris, "mirisApiBaseUrl", url);

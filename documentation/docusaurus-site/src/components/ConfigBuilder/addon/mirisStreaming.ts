@@ -53,12 +53,21 @@ function ipv6Groups(host: string): number[] | undefined {
     return all.map((g) => parseInt(g, 16));
 }
 
-/** True for the IPv4-compatible range ::/96 and the NAT64 prefix 64:ff9b::/96, whatever the spelling. */
+/**
+ * True for IPv6 ranges that are not globally routable or that embed an IPv4 address the check cannot
+ * see through, whatever the spelling: the IPv4-compatible range ::/96, the NAT64 prefixes 64:ff9b::/96
+ * and 64:ff9b:1::/48, the deprecated site-local range fec0::/10, and the discard prefix 100::/64.
+ * Ranges that embed an IPv4 address are refused only for ::/96 and the NAT64 prefixes; 6to4 (2002::/16)
+ * and Teredo (2001::/32) stay allowed because the check reads the host text and does not resolve DNS.
+ */
 function isEmbeddedIpv4Range(host: string): boolean {
     const g = ipv6Groups(host);
     if (!g) return false;
-    if (!g.slice(2, 6).every((n) => n === 0)) return false;
-    return (g[0] === 0 && g[1] === 0) || (g[0] === 0x64 && g[1] === 0xff9b);
+    const [a, b, c] = g;
+    if (g.slice(0, 6).every((n) => n === 0)) return true; // ::/96
+    if (a === 0x64 && b === 0xff9b) return c === 1 || g.slice(2, 6).every((n) => n === 0);
+    if ((a & 0xffc0) === 0xfec0) return true; // fec0::/10
+    return a === 0x100 && g.slice(1, 4).every((n) => n === 0); // 100::/64
 }
 
 /**
@@ -82,7 +91,7 @@ function isPrivateEndpointHost(endpoint: string): boolean {
         host.endsWith(".internal") ||
         host === "::1" ||
         host === "::" ||
-        isEmbeddedIpv4Range(host) || // ::/96 IPv4-compatible and 64:ff9b::/96 NAT64
+        isEmbeddedIpv4Range(host) || // ::/96, NAT64, fec0::/10, 100::/64
         /^0\./.test(host) ||
         /^127\./.test(host) ||
         /^169\.254\./.test(host) ||
