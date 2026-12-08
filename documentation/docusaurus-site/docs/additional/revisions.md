@@ -311,6 +311,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 
 **Key fixes:**
 
+-   **Sync of a just-created asset's folder** — Bucket sync looks a record up again, instead of refusing it, when the asset of its own folder was created a moment earlier by another invocation. (PR-NUMBER-TBD)
 -   **Sync fallback database check** — Bucket sync's fallback database lookup checks that the database is assigned to the bucket registration. (PR-NUMBER-TBD)
 -   **Version revert metadata permission** — A version revert that restores metadata requires the metadata delete permission. (PR-NUMBER-TBD)
 -   **Workflow shown read-only without the update route** — A workflow opened by a role that may not update it is shown read-only, and the templates of pipelines the role cannot read are not requested. (issue #1176)

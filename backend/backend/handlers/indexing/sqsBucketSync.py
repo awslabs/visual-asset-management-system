@@ -3147,6 +3147,17 @@ def process_s3_record(record: Dict, binding_out: Optional[Dict] = None,
                         bucket_id, database_id_to_use, asset_id,
                         **({'location': location_for_create} if location_for_create else {}))
                 except AssetIdInUseError as e:
+                    # A live asset of this registration whose own folder holds the key was created a moment
+                    # ago (a concurrent invocation, an index that has not caught up): the record is looked up
+                    # again, as for an asset the lookups above missed, not refused.
+                    if any(not str(row.get('databaseId') or '').endswith(ARCHIVED_DATABASE_SUFFIX)
+                           and str(row.get('bucketId') or '') == bucket_id
+                           and contains(asset_location_of(row, base_prefix, asset_id), object_key)
+                           for row in e.holders):
+                        logger.info(f"Asset {asset_id} holding {object_key} was created concurrently; "
+                                    "looking it up again")
+                        raise RecordRedrive(f"Asset {asset_id} holds {object_key}; looking it up again",
+                                            DEFERRED_AUTO_CREATE_VISIBILITY_SECONDS)
                     # The bucket's database already has an asset with this id stored elsewhere: never a second
                     # asset with it in that database.
                     logger.info(f"Asset id {asset_id} of {object_key}'s first folder is in use in database "

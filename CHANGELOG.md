@@ -391,6 +391,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
+-   **Backend** Bucket sync looks a record up again, instead of refusing it, when the asset of its own folder was created a moment earlier by another invocation. (PR-NUMBER-TBD)
 -   **Backend** Bucket sync's fallback database lookup checks that the database is assigned to the bucket registration. (PR-NUMBER-TBD)
 -   **Backend** A version revert that restores metadata requires the metadata delete permission. (PR-NUMBER-TBD)
 -   **Web** On a narrow window, the 3D viewers' wide and fullscreen buttons no longer cover the scene panel's controls. ([#1163](https://github.com/awslabs/visual-asset-management-system/issues/1163))
