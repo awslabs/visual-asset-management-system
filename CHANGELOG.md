@@ -395,7 +395,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
--   **Backend/Web/CLI** A preview file whose name holds `.previewFile.` more than once is checked on the extension after each marker, so its own extension (the text after the last marker) must be an allowed preview image extension. ([PR #2528](https://github.com/awslabs/visual-asset-management-system/pull/2528))
+-   **Backend/Web/CLI** A preview file whose name holds `.previewFile.` more than once is checked on the extension after each marker, so its own extension (the text after the last marker) must be an allowed preview image extension; the search file indexer records a file's preview only when its name passes the same check. ([PR #2528](https://github.com/awslabs/visual-asset-management-system/pull/2528))
 -   **Backend** The auxiliary data prefix of an asset or folder key is the key as stored, and Feature / FeatureCollection location values are unwrapped to a fixed depth limit. (#2494)
 -   **Backend** Per-asset notification topics get collision-free names; an operator utility gives assets that share a topic their own topic. (#2492)
 -   **Backend** Asset notifications check each recipient at send time and honor an unsubscribe that was made while its confirmation was still pending; a subscriber ID that is not an email address is always checked. ([#2484](https://github.com/awslabs/visual-asset-management-system/pull/2484))
