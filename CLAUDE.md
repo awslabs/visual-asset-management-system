@@ -347,7 +347,7 @@ from pydantic import Field
 class AssetRequest(BaseModel, extra='ignore'):
     assetName: str = Field(..., description="Name of the asset")
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         return values
 
