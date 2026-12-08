@@ -313,6 +313,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 
 **Key fixes:**
 
+-   **Backend** Per-asset notification topics get collision-free names; an operator utility gives assets that share a topic their own topic. (#2492)
 -   **Notification recipients checked at send time** — Asset notifications check each recipient at send time and honor an unsubscribe that was made while its confirmation was still pending; a subscriber ID that is not an email address is always checked. (#2484)
 -   **Sync of a just-created asset's folder** — Bucket sync looks a record up again, instead of refusing it, when the asset of its own folder was created a moment earlier by another invocation. (#2486)
 -   **Sync fallback database check** — Bucket sync's fallback database lookup checks that the database is assigned to the bucket registration. (#2486)

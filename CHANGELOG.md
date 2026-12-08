@@ -395,6 +395,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
+-   **Backend** Per-asset notification topics get collision-free names; an operator utility gives assets that share a topic their own topic. (#2492)
 -   **Backend** Asset notifications check each recipient at send time and honor an unsubscribe that was made while its confirmation was still pending; a subscriber ID that is not an email address is always checked. ([#2484](https://github.com/awslabs/visual-asset-management-system/pull/2484))
 -   **Web** The Search map checks stored location coordinates against the valid latitude and longitude ranges, and the Databases page no longer logs the database list to the browser console. ([PR #2482](https://github.com/awslabs/visual-asset-management-system/pull/2482))
 -   **Pipelines** The RapidPipeline EKS pipeline signs its Kubernetes token with the botocore request signer instead of falling back to its manual signing. ([#1645](https://github.com/awslabs/visual-asset-management-system/issues/1645))
