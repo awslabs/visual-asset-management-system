@@ -74,6 +74,8 @@ def _container_config():
 CEILINGS = ("MAX_NUM_ENVS", "MAX_MAX_ITERATIONS", "MAX_NUM_EPISODES", "MAX_STEPS_PER_EPISODE")
 
 
+from isaaclab_manifest_stub import MANIFEST_URI, serving_manifest  # noqa: E402
+
 def _s3_found():
     """An s3 client mock whose head_object succeeds and whose listings are empty."""
     s3 = MagicMock()
@@ -82,7 +84,7 @@ def _s3_found():
     paginator = MagicMock()
     paginator.paginate.return_value = [{"Contents": []}]
     s3.get_paginator.return_value = paginator
-    return s3
+    return serving_manifest(s3)
 
 
 def _s3_head_error(code):
@@ -97,7 +99,7 @@ def _s3_with_input_file(body):
     s3 = _s3_found()
     s3.get_object.side_effect = None
     s3.get_object.return_value = {"Body": MagicMock(read=MagicMock(return_value=body.encode()))}
-    return s3
+    return serving_manifest(s3)
 
 
 def _event(training_config, input_file="model.usd"):
@@ -108,6 +110,7 @@ def _event(training_config, input_file="model.usd"):
         "inputS3AssetFilePath": f"s3://asset-bucket/xid130a6/{input_file}",
         "outputS3AssetFilesPath": "s3://asset-bucket/pipelines/p1/JOB/output/E1/files/",
         "externalSfnTaskToken": "tok-123",
+        "inputManifestS3Location": MANIFEST_URI,
         "trainingConfig": training_config,
     }
 

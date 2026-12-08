@@ -254,7 +254,7 @@ class TestWithoutTheListNothingIsStaged:
 
     @pytest.mark.parametrize("training", [
         {"mode": "train"},
-        {"mode": "evaluate", "checkpointPath": "checkpoints/E1/model_9.pt"},
+        {"mode": "evaluate", "policyS3Uri": f"s3://{BUCKET}/{ROOT}checkpoints/E1/model_9.pt"},
     ])
     def test_a_run_that_stages_nothing_does_not_need_the_list(self, training):
         definition, _, fake = _run(None, manifest=_manifest(nested=None), objects=stage._OBJECTS,

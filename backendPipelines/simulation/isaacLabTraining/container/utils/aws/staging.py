@@ -49,8 +49,15 @@ MAX_STAGED_NAME_BYTES = 246
 # A VAMS file preview (`<file>.previewFile.<ext>`, the backend's `s3PathPatterns`).
 PREVIEW_FILE_PATTERN = ".previewFile."
 
-NESTED_LOCATIONS_UNKNOWN = ("stageAssetPaths cannot be used: the run does not list the locations of the "
-                            "assets stored inside its asset")
+# The reason a setting that reads files of the run's asset by their path in it cannot be used.
+NESTED_LOCATIONS_UNKNOWN = ("{} cannot be used: the run does not list the locations of the assets stored "
+                            "inside its asset")
+
+# Where each job configuration field ``runAssetFiles`` may name holds its S3 URI.
+RUN_ASSET_FILE_FIELDS = {
+    "customEnvironmentS3Uri": lambda job_config: job_config.get("customEnvironmentS3Uri"),
+    "policyS3Uri": lambda job_config: (job_config.get("trainingConfig") or {}).get("policyS3Uri"),
+}
 
 # Free disk kept beyond the staged files, for Isaac Sim's caches, checkpoints, logs and video.
 DISK_HEADROOM_BYTES = 2 * 1024 ** 3
@@ -245,6 +252,39 @@ def read_manifest(s3, manifest_s3_uri):
         raise RuntimeError(f"Could not read the run's manifest: {type(e).__name__}") from e
 
 
+def require_run_asset_files(s3, job_config: dict) -> None:
+    """Fail before anything is downloaded when a file openPipeline resolved by its path in the run's asset
+    (a relative ``customEnvironmentPath`` or ``checkpointPath``, or a discovered checkpoint) is not a file of
+    the asset itself: it lies outside the asset root, one of the assets stored inside the asset holds it, or
+    the step's manifest does not list those assets. ``runAssetFiles`` names the fields to check; a job
+    configuration without it has none."""
+    block = job_config.get("runAssetFiles")
+    if not block:
+        return
+    parsed = urlparse(str(block.get("rootS3Uri") or "") if isinstance(block, dict) else "")
+    bucket, root_prefix = parsed.netloc, parsed.path.lstrip("/")
+    fields = block.get("fields") if isinstance(block, dict) else None
+    if parsed.scheme != "s3" or not bucket or not root_prefix.endswith("/") or not isinstance(fields, list):
+        raise ValueError("runAssetFiles must name the asset root (an s3:// prefix ending in '/') and its fields")
+    nested_locations = None
+    for field in fields:
+        if field not in RUN_ASSET_FILE_FIELDS:
+            raise ValueError(f"runAssetFiles names an unknown field: {_shown(field)}")
+        uri = urlparse(str(RUN_ASSET_FILE_FIELDS[field](job_config) or ""))
+        key = uri.path.lstrip("/")
+        if uri.scheme != "s3" or uri.netloc != bucket or not key.startswith(root_prefix) or key == root_prefix:
+            raise ValueError(f"{field} must name a file of the run's own asset")
+        if nested_locations is None:
+            nested_locations = stage_root_nested_locations(
+                read_manifest(s3, job_config.get("inputManifestS3Location")), bucket, root_prefix)
+            if nested_locations is None:
+                raise ValueError(NESTED_LOCATIONS_UNKNOWN.format(field))
+            nested_locations = frozenset(normalize_location(loc) for loc in nested_locations)
+        if deeper_holder(root_prefix, nested_locations, key):
+            raise ValueError(f"{field} must name a file of the run's own asset, not of an asset stored inside it "
+                             f"(received {_shown(key[len(root_prefix):])})")
+
+
 def list_selected_files(client, bucket: str, root_prefix: str, paths: list, nested_locations=frozenset()) -> dict:
     """``{key: size}`` of the files the paths select, within the file and byte limits.
 
@@ -365,7 +405,7 @@ def stage_asset_files(s3, stage_config: dict, local_root: str = STAGED_ASSET_FIL
     # The nested locations come only from the manifest VAMS wrote for this step.
     nested_locations = stage_root_nested_locations(read_manifest(s3, manifest_s3_uri), bucket, root_prefix)
     if nested_locations is None:
-        raise ValueError(NESTED_LOCATIONS_UNKNOWN)
+        raise ValueError(NESTED_LOCATIONS_UNKNOWN.format("stageAssetPaths"))
     client = s3.client_for_bucket(bucket)
     nested_locations = frozenset(normalize_location(loc) for loc in nested_locations)
     files = list_selected_files(client, bucket, root_prefix, paths, nested_locations)

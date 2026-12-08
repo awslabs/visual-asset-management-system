@@ -18,7 +18,7 @@ import glob
 import traceback
 import boto3
 from utils.aws.s3 import S3Client
-from utils.aws.staging import STAGED_ASSET_FILES_ENV, stage_asset_files
+from utils.aws.staging import STAGED_ASSET_FILES_ENV, require_run_asset_files, stage_asset_files
 from utils.training.config import (
     PipelineConfig, PHYSICS_ENGINES, RL_LIBRARIES, TASK_DEFAULT_PHYSICS)
 from utils.training.checkpoints import find_checkpoints, old_rsl_rl_checkpoint_message
@@ -266,6 +266,9 @@ def run_pipeline():
     s3 = S3Client()
     # Sign each asset bucket's requests for its own Region before any S3 call (see utils/aws/s3.py).
     s3.register_bucket_regions(job_config.get("bucketRegions"))
+
+    # The environment package and checkpoint openPipeline found by their path in the asset are the asset's own
+    require_run_asset_files(s3, job_config)
 
     # Stage the asset files the task reads from disk, before any package code runs in the container
     if config.stage_asset_files:

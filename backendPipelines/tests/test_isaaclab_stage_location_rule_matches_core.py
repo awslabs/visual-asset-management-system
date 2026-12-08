@@ -70,6 +70,11 @@ def test_the_isaaclab_manifest_reader_is_the_cosmos_reader(copy):
     assert _function(copy, "nested_locations_of_root") == _function(_COSMOS_READER, "nested_locations_of_root")
 
 
+def test_both_isaaclab_copies_refuse_an_unknown_list_with_the_same_reason():
+    assert _constant(_COPIES[1], "NESTED_LOCATIONS_UNKNOWN") == _constant(_COPIES[0], "NESTED_LOCATIONS_UNKNOWN")
+    assert "{}" in _constant(_COPIES[0], "NESTED_LOCATIONS_UNKNOWN")
+
+
 def test_both_isaaclab_copies_find_the_staged_assets_record_alike():
     assert _function(_COPIES[1], "stage_root_nested_locations") == _function(
         _COPIES[0], "stage_root_nested_locations")
