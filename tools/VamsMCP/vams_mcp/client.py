@@ -38,6 +38,13 @@ def _ensure_vamscli_importable() -> None:
     candidate = Path(__file__).resolve().parents[2] / "VamsCLI"
     if (candidate / "vamscli").is_dir():
         sys.path.insert(0, str(candidate))
+        return
+
+    raise ImportError(
+        "vams-mcp needs the vamscli package in the same Python environment. Build its wheel from "
+        "tools/VamsCLI in the VAMS repository (python -m build --wheel tools/VamsCLI) and install "
+        "that file (pip install tools/VamsCLI/dist/vamscli-<version>-py3-none-any.whl)."
+    )
 
 
 _ensure_vamscli_importable()

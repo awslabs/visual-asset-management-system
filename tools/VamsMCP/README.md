@@ -49,15 +49,20 @@ documentation site's **MCP Server** page
 
 ## Setup
 
-**1. Create a virtual environment and install vamscli, then the server** (vamscli is not on PyPI,
-so it goes first):
+**1. Create a virtual environment, build the vamscli and server wheels, and install both files**
+(the server reuses vamscli's APIClient and ProfileManager):
 
 ```bash
 # from tools/VamsMCP
 python3.12 -m venv .venv && source .venv/bin/activate
-pip install -e ../VamsCLI     # provides the reused APIClient + ProfileManager
-pip install -e .
+pip install build
+python -m build --wheel ../VamsCLI
+python -m build --wheel .
+pip install ../VamsCLI/dist/vamscli-*-py3-none-any.whl dist/vams_mcp-*-py3-none-any.whl
 ```
+
+Windows PowerShell and the editable development install are on the **MCP Server** page. For
+development, `pip install -e ../VamsCLI` and then `pip install -e '.[dev]'` install both from source.
 
 **2. Point vamscli at your deployment and sign in:**
 
@@ -75,8 +80,9 @@ echo "$VAMS_API_KEY" | vamscli auth login --user-id you@example.com --token-over
 > Cognito user pool federated to SAML or OIDC, the user has no password in the pool. Sign in with a
 > token on stdin the same way, and the MCP server picks it up from the profile like any other login.
 
-**Upgrading from 2.6.x:** `git pull`, then `pip install -e ../VamsCLI` and
-`pip install --upgrade -e .` in the server's virtual environment, and restart the server in the
+**Upgrading:** `git pull`, remove `../VamsCLI/dist` and `dist`, build both wheels again and install
+them with `pip install --upgrade` in the server's virtual environment (an editable install:
+`pip install -e ../VamsCLI` and `pip install --upgrade -e .`), then restart the server in the
 client. A client that caches the tool list needs it refreshed.
 
 ## Run
