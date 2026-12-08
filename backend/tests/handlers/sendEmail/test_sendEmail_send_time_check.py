@@ -217,7 +217,7 @@ class TestAllowedSubscribersAreNotified:
         assert len(sns.published) == 1
         assert sns.published[0]["TopicArn"] == TOPIC_ARN
         assert sns.unsubscribed == []
-        assert sns.list_calls == [], "nothing to remove, so the topic is not listed"
+        assert len(sns.list_calls) == 1, "the topic is read once, to find endpoints no subscriber resolves to"
 
     def test_check_is_the_asset_get_on_the_stored_row_as_the_subscriber(self, monkeypatch):
         dynamo = FakeDynamo(["alice"], profiles={"alice": "alice@example.com"})
@@ -278,7 +278,8 @@ class TestDeniedSubscribersAreRemovedFromTheTopic:
     def test_every_page_of_the_topic_is_read(self, monkeypatch):
         endpoints = [_subscription(n, f"other{n}@example.com") for n in range(1, 6)]
         endpoints.append(_subscription(9, "BOB@example.com"))
-        dynamo = FakeDynamo(["bob", "carol"], profiles={"bob": "bob@example.com", "carol": "c@example.com"})
+        dynamo = FakeDynamo(["bob", "carol"] + [f"other{n}@example.com" for n in range(1, 6)],
+                            profiles={"bob": "bob@example.com", "carol": "c@example.com"})
         sns = FakeSns(endpoints, page_size=2)
         _install(monkeypatch, dynamo, sns, allowed={"carol"})
 
@@ -535,3 +536,27 @@ class TestSharedAddress:
 
         assert sns.unsubscribed == []
         assert len(sns.published) == 1
+
+
+@pytest.mark.unit
+class TestUnlistedAndNonMailboxRecipients:
+    def test_endpoint_confirmed_after_the_subscriber_left_the_row_is_removed(self, monkeypatch):
+        dynamo = FakeDynamo(["alice"], profiles={"alice": "a@example.com"})
+        sns = FakeSns([_subscription(1, "a@example.com"), _subscription(2, "gone@example.com")])
+        _install(monkeypatch, dynamo, sns, allowed={"alice"})
+
+        _send()
+
+        assert sns.unsubscribed == [_sub_arn(2)]
+        assert len(sns.published) == 1
+
+    def test_value_that_is_not_a_mailbox_is_checked_without_a_user_record(self, monkeypatch):
+        dynamo = FakeDynamo(["service-key-user"])
+        sns = FakeSns([_subscription(1, "service-key-user")])
+        checks = _install(monkeypatch, dynamo, sns, allowed=set())
+
+        _send()
+
+        assert [check[0] for check in checks] == ["service-key-user"]
+        assert sns.unsubscribed == [_sub_arn(1)]
+        assert sns.published == []
