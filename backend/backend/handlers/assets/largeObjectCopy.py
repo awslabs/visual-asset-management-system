@@ -73,6 +73,7 @@ from common.s3MetadataKeys import (
 from common.s3PathPatterns import PREVIEW_FILE_PATTERN
 from customLogging.auditLogging import audited_handler, log_file_upload
 from customLogging.logger import safeLogger
+from common.constants import SYSTEM_USER_ID
 
 logger = safeLogger(service_name="LargeObjectCopy")
 
@@ -557,9 +558,9 @@ def _delete_source(source):
 
 
 def _audit_event(job):
-    user_id = job.get("changeUserId") or "SYSTEM_USER"
+    user_id = job.get("changeUserId") or SYSTEM_USER_ID
     cross_call = {"userName": user_id}
-    if user_id != "SYSTEM_USER":
+    if user_id != SYSTEM_USER_ID:
         cross_call["mfaEnabled"] = False
     return {"lambdaCrossCall": cross_call}
 

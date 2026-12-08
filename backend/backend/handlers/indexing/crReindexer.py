@@ -90,6 +90,7 @@ from common.bucketRegistrations import active_registrations, primary_bucket_id, 
 from common.assetLocations import (
     RESOLVED_FOUND,
     index_ready,
+    reset_index_ready_cache,
     layout_of,
     load_bucket_locations,
     names_database,
@@ -1776,7 +1777,13 @@ def lambda_handler(event: Dict, context: Any) -> Dict:
             dry_run = event.get('dry_run', False)
             limit = event.get('limit')
             clear_indexes = event.get('clear_indexes', False)
-            
+            refresh_location_index = event.get('refresh_location_index', False) is True
+            if refresh_location_index:
+                # The migration writes the location index's completion marker and invokes this function seconds
+                # later: a warm container may hold a cached "not ready" answer, which would make the file walk read
+                # the v2.6 layout and skip every file of an asset not stored at {assetId}/ (#2388).
+                reset_index_ready_cache()
+
             logger.info(f"Direct invocation - Operation: {operation}, Dry run: {dry_run}, Limit: {limit}, Clear indexes: {clear_indexes}")
             
             results = {}
@@ -1820,13 +1827,17 @@ def lambda_handler(event: Dict, context: Any) -> Dict:
             if failure_reasons:
                 logger.error("Reindexing did not complete: " + "; ".join(failure_reasons))
 
+            body = {
+                'message': 'Reindexing completed',
+                'failures': failure_reasons,
+                'results': results
+            }
+            if refresh_location_index:
+                # What the file walk used: the migration fails its step when this is false
+                body['locationIndexUsed'] = index_ready(ASSET_STORAGE_TABLE_NAME)
             return {
                 'statusCode': 200,
-                'body': json.dumps({
-                    'message': 'Reindexing completed',
-                    'failures': failure_reasons,
-                    'results': results
-                }, cls=DecimalEncoder)
+                'body': json.dumps(body, cls=DecimalEncoder)
             }
     
     except ReindexIncompleteError:

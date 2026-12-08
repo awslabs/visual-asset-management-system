@@ -455,7 +455,11 @@ chown -R 10000:10000 /mnt/efs/cosmos-models
                 jobRoleArn: containerJobRole.roleArn,
                 executionRoleArn: containerExecutionRole.roleArn,
                 command: ["python", "__main__.py"],
-                privileged: true,
+                // Not privileged, and no device list (#2196, as #1840 for GR00T): the GPU resource
+                // requirement gives a job its cards through the ECS GPU AMI's NVIDIA runtime, which maps
+                // the devices of the cards Batch assigned. A privileged container sees every card of the
+                // host, and a fixed /dev/nvidia0 mapping names the first card whichever one the job was
+                // given, so two jobs on a multi-GPU instance ran on the same card.
                 resourceRequirements: [
                     {
                         type: "GPU",
@@ -464,22 +468,6 @@ chown -R 10000:10000 /mnt/efs/cosmos-models
                 ],
                 linuxParameters: {
                     sharedMemorySize: 32768,
-                    devices: Array.from({ length: gpuCount }, (_, i) => ({
-                        hostPath: `/dev/nvidia${i}`,
-                        containerPath: `/dev/nvidia${i}`,
-                        permissions: ["READ", "WRITE", "MKNOD"],
-                    })).concat([
-                        {
-                            hostPath: "/dev/nvidiactl",
-                            containerPath: "/dev/nvidiactl",
-                            permissions: ["READ", "WRITE", "MKNOD"],
-                        },
-                        {
-                            hostPath: "/dev/nvidia-uvm",
-                            containerPath: "/dev/nvidia-uvm",
-                            permissions: ["READ", "WRITE", "MKNOD"],
-                        },
-                    ]),
                 },
                 environment: [
                     { name: "MODEL_TYPE", value: "transfer" },

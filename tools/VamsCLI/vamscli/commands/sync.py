@@ -230,7 +230,8 @@ def _format_plan_lines(plan_data: Dict[str, Any], direction: str) -> List[str]:
 @click.option('-d', '--database', 'database_id', required=True, help='Database ID')
 @click.option('-a', '--asset', 'asset_id', required=True, help='Asset ID')
 @click.option('--asset-location', default='/',
-              help='Asset directory to sync against (default: "/", the whole asset)')
+              help='Folder INSIDE the asset to sync against (default: "/", the whole asset); '
+                   'not an S3 key (the asset JSON\'s assetLocation.Key is a key from the bucket root)')
 @click.option('--dryrun', is_flag=True,
               help='Report what would change without transferring or deleting anything')
 @click.option('--allow-modify', is_flag=True,
@@ -350,6 +351,8 @@ def push(ctx: click.Context, local_directory, database_id, asset_id, asset_locat
             'databaseId': database_id,
             'assetId': asset_id,
             'assetLocation': normalize_asset_location(asset_location),
+            # Same value under an unambiguous name: a path inside the asset, not a bucket key
+            'assetPath': normalize_asset_location(asset_location),
             'localDirectory': str(directory),
             'dryrun': dryrun,
             'plan': plan_data,
@@ -512,7 +515,8 @@ def push(ctx: click.Context, local_directory, database_id, asset_id, asset_locat
 @click.option('-d', '--database', 'database_id', required=True, help='Database ID')
 @click.option('-a', '--asset', 'asset_id', required=True, help='Asset ID')
 @click.option('--asset-location', default='/',
-              help='Asset directory to sync against (default: "/", the whole asset)')
+              help='Folder INSIDE the asset to sync against (default: "/", the whole asset); '
+                   'not an S3 key (the asset JSON\'s assetLocation.Key is a key from the bucket root)')
 @click.option('--dryrun', is_flag=True,
               help='Report what would change without transferring or deleting anything')
 @click.option('--allow-modify', is_flag=True,
@@ -650,6 +654,8 @@ def pull(ctx: click.Context, local_directory, database_id, asset_id, asset_locat
             'databaseId': database_id,
             'assetId': asset_id,
             'assetLocation': normalize_asset_location(asset_location),
+            # Same value under an unambiguous name: a path inside the asset, not a bucket key
+            'assetPath': normalize_asset_location(asset_location),
             'localDirectory': str(directory),
             'dryrun': dryrun,
             'plan': plan_data,

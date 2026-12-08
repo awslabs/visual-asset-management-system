@@ -44,9 +44,12 @@ jest.mock("../services/APIService", () => ({
     ),
 }));
 
-jest.mock("../features/orchestration/permissions/useAllowedRoutes", () => ({
-    useAllowedRoutes: () => ({ loading: false, can: () => true }),
-}));
+jest.mock("../features/orchestration/permissions/useAllowedRoutes", () =>
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    require("../features/orchestration/permissions/allowedRoutesMock.testdata").allowedRoutesModuleMock(
+        () => ({ loading: false, can: () => true })
+    )
+);
 
 jest.mock("../hooks/useAssetPageAccess", () => ({
     useAssetPageAccess: () => ({ canOpenAsset: false, canOpenDatabaseAssets: false }),

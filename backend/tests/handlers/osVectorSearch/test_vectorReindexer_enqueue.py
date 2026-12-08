@@ -76,6 +76,41 @@ class TestEnvironment:
 
 
 @pytest.mark.unit
+class TestRefreshLocationIndex:
+    """#2388: the migration writes the location index's marker and invokes the reindexer seconds later; a warm
+    container holds a cached "not ready", so the payload can ask for an uncached read."""
+
+    def test_the_flag_clears_the_readiness_cache_before_the_walk_and_reports_what_it_used(self, reindexer):
+        order = []
+        reindexer.reset_index_ready_cache = MagicMock(side_effect=lambda: order.append("reset"))
+        reindexer.index_ready = MagicMock(return_value=True)
+        reindexer.enumerate_latest_live_files.side_effect = lambda **kw: (order.append("walk"), ([], None))[1]
+        body = json.loads(reindexer.lambda_handler(
+            {"operation": "enqueue", "refreshLocationIndex": True}, _context())["body"])
+        assert order == ["reset", "walk"]
+        assert body["locationIndexUsed"] is True
+
+    def test_a_walk_without_the_index_is_reported(self, reindexer):
+        reindexer.reset_index_ready_cache = MagicMock()
+        reindexer.index_ready = MagicMock(return_value=False)
+        body = json.loads(reindexer.lambda_handler(
+            {"operation": "enqueue", "refreshLocationIndex": True}, _context())["body"])
+        assert body["locationIndexUsed"] is False
+
+    def test_a_normal_payload_keeps_the_cache_and_adds_nothing(self, reindexer):
+        reindexer.reset_index_ready_cache = MagicMock()
+        body = json.loads(reindexer.lambda_handler({"operation": "enqueue"}, _context())["body"])
+        reindexer.reset_index_ready_cache.assert_not_called()
+        assert "locationIndexUsed" not in body
+
+    def test_the_flag_must_be_a_boolean_and_survives_a_continuation(self, reindexer):
+        assert reindexer.lambda_handler({"operation": "enqueue", "refreshLocationIndex": "yes"}, _context())[
+            "statusCode"] == 400
+        params, _ = reindexer.validate_payload({"operation": "enqueue", "refreshLocationIndex": True})
+        assert reindexer.continuation_payload(params, {"runId": "r"})["refreshLocationIndex"] is True
+
+
+@pytest.mark.unit
 class TestEnqueue:
     def test_enumerates_with_the_shared_helper_and_the_time_guard(self, reindexer):
         reindexer.lambda_handler({"operation": "enqueue", "databaseId": "db1", "startAfter": "prefix-a/a0/z"}, _context())

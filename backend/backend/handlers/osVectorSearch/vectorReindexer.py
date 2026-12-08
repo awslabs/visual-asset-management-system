@@ -59,6 +59,7 @@ from common.s3 import region_routing_s3_client
 from botocore.config import Config
 
 from common.indexing.documentIds import build_vector_file_version_key
+from common.assetLocations import index_ready, reset_index_ready_cache
 from common.indexing.fileEnumeration import FileRef, encode_continuation, enumerate_latest_live_files
 from common.resourceNames import ResourceKeys, get_table_name
 from common.validators import validate
@@ -80,7 +81,8 @@ lambda_client = boto3.client('lambda', config=invoke_config)
 logger = safeLogger(service_name="VectorReindexer")
 
 OPERATIONS = ('enqueue', 'clear', 'both')
-ALLOWED_KEYS = frozenset({'operation', 'dryRun', 'limit', 'databaseId', 'startAfter', 'continuation', 'skipIndexed'})
+ALLOWED_KEYS = frozenset({'operation', 'dryRun', 'limit', 'databaseId', 'startAfter', 'continuation', 'skipIndexed',
+                          'refreshLocationIndex'})
 CONTINUATION_KEYS = frozenset(
     {'runId', 'phase', 'clearStartKey', 'startAfter', 'chunk', 'enqueued', 'deleted', 'invocations', 'skipped'})
 # Threads of the per-file indexed check of `skipIndexed` (one HEAD and one keys-only read each).
@@ -194,6 +196,9 @@ def validate_payload(event: Any) -> Tuple[Optional[Dict[str, Any]], Optional[str
         return None, "skipIndexed applies to operation 'enqueue' only"
     if skip_indexed and not vector_search_enabled:
         return None, "vector search is not enabled on this deployment, so no file has a vector to skip"
+    refresh_location_index = event.get('refreshLocationIndex', False)
+    if not isinstance(refresh_location_index, bool):
+        return None, "refreshLocationIndex must be a boolean"
     limit = event.get('limit')
     if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 1):
         return None, "limit must be a positive integer"
@@ -212,7 +217,7 @@ def validate_payload(event: Any) -> Tuple[Optional[Dict[str, Any]], Optional[str
     return {
         'operation': operation, 'dryRun': dry_run, 'limit': limit,
         'databaseId': database_id, 'startAfter': start_after, 'continuation': continuation,
-        'skipIndexed': skip_indexed,
+        'skipIndexed': skip_indexed, 'refreshLocationIndex': refresh_location_index,
     }, None
 
 
@@ -349,6 +354,11 @@ def run_enqueue(state: Dict[str, Any], params: Dict[str, Any], time_left: Callab
     filters = _system_workflow_filters()
     if params['limit'] is not None and state['enqueued'] >= params['limit']:
         return True
+    if params.get('refreshLocationIndex'):
+        # The migration writes the location index's completion marker and invokes this function seconds later: a warm
+        # container may hold a cached "not ready" answer (INDEX_READY_CACHE_TTL_SECONDS), which would make the walk
+        # read the v2.6 layout and skip every file of an asset not stored at {assetId}/ (#2388).
+        reset_index_ready_cache()
     refs, token = enumerate_latest_live_files(
         s3_client=s3_client, buckets_table=s3_asset_buckets_table, asset_table=asset_storage_table,
         database_id=params['databaseId'], start_after=state.get('startAfter'),
@@ -383,6 +393,8 @@ def continuation_payload(params: Dict[str, Any], state: Dict[str, Any]) -> Dict[
         payload['databaseId'] = params['databaseId']
     if params.get('skipIndexed'):
         payload['skipIndexed'] = True
+    if params.get('refreshLocationIndex'):
+        payload['refreshLocationIndex'] = True
     return payload
 
 
@@ -465,6 +477,9 @@ def _run_reindex(params: Dict[str, Any], context: Any, raise_on_failure: bool = 
         }
         if 'skipped' in state:
             body['skipped'] = state['skipped']
+        if params.get('refreshLocationIndex'):
+            # What the walk of this invocation used: the migration fails its step when this is false
+            body['locationIndexUsed'] = index_ready(getattr(asset_storage_table, 'name', '') or '')
         # tableEmpty speaks for the whole table, so a databaseId-scoped clear never reports it.
         if params['operation'] in ('clear', 'both') and state['phase'] != PHASE_CLEAR \
                 and params['databaseId'] is None:

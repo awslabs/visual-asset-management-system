@@ -99,3 +99,16 @@ class GetAllowedApiRoutesResponseModel(BaseModel, extra='ignore'):
     """Response model for GET /auth/routes/api/allowed (user-allowed API routes)"""
     routes: List[AllowedApiRouteModel]
     userId: str
+
+
+class AllowedApiRoutesScopeModel(BaseModel, extra='ignore'):
+    """The database, and optionally the asset, a scoped route listing was evaluated for"""
+    databaseId: str
+    assetId: Optional[str] = None
+
+
+class GetScopedAllowedApiRoutesResponseModel(BaseModel, extra='ignore'):
+    """Response model for GET /auth/routes/api/allowed?databaseId=...[&assetId=...]"""
+    routes: List[AllowedApiRouteModel]
+    userId: str
+    scope: AllowedApiRoutesScopeModel
