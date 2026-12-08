@@ -701,6 +701,18 @@ sys.modules['common.ssmParameters'] = _ssmp_module
 _ssmp_spec.loader.exec_module(_ssmp_module)
 sys.modules['common'].ssmParameters = _ssmp_module
 
+# pagingToken seals the continuation tokens of every API listing. Its Secrets Manager client is built
+# on first read of the key, and the autouse fixture below gives each test a fixed key, so the REAL
+# module loads with no AWS access. Loaded after customLogging (it builds a safeLogger at import).
+_pt_spec = _importlib_util.spec_from_file_location(
+    'common.pagingToken',
+    os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', 'pagingToken.py')
+)
+_pt_module = _importlib_util.module_from_spec(_pt_spec)
+sys.modules['common.pagingToken'] = _pt_module
+_pt_spec.loader.exec_module(_pt_module)
+sys.modules['common'].pagingToken = _pt_module
+
 # deployTimeValues resolves the OpenSearch, web URL and map key values from the resource names, and
 # reads the parameters that held them before through ssmParameters when the names do not carry them
 # yet. It builds no client, so the REAL module loads with no AWS access; loaded after both modules it
@@ -862,6 +874,20 @@ def _isolated_location_attribution_caches():
     _clear_location_attribution_caches()
     yield
     _clear_location_attribution_caches()
+
+
+@pytest.fixture(autouse=True)
+def _paging_token_test_key_and_binding():
+    """Listing continuation tokens (common.pagingToken) are sealed with a key read from Secrets
+    Manager and bound to the request a handler records. Each test gets a fixed test key and a
+    default binding, so a test that calls a listing function directly can issue and read tokens; a
+    test that calls lambda_handler gets the binding of its own event. Cleared after each test."""
+    from common import pagingToken
+    pagingToken._state["key"] = b"\x07" * 32
+    pagingToken._state["binding"] = {"u": "test-user", "m": "GET", "p": "/test", "q": {}}
+    yield
+    pagingToken._state["key"] = None
+    pagingToken._state["binding"] = None
 
 
 @pytest.fixture(scope="function")
