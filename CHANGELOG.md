@@ -395,6 +395,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
+-   **Web** The Search map checks stored location coordinates against the valid latitude and longitude ranges, and the Databases page no longer logs the database list to the browser console. ([PR #2482](https://github.com/awslabs/visual-asset-management-system/pull/2482))
 -   **Pipelines** The RapidPipeline EKS pipeline signs its Kubernetes token with the botocore request signer instead of falling back to its manual signing. ([#1645](https://github.com/awslabs/visual-asset-management-system/issues/1645))
 -   **Backend** Bucket sync looks a record up again, instead of refusing it, when the asset of its own folder was created a moment earlier by another invocation. (#2486)
 -   **Backend** Bucket sync's fallback database lookup checks that the database is assigned to the bucket registration. (#2486)
@@ -1016,6 +1017,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Web** The Create and Update Database form no longer writes the loaded asset bucket list, or the bucket it selects when only one is registered, to the browser console. ([#2208](https://github.com/awslabs/visual-asset-management-system/issues/2208))
 -   **Pipelines** A Cosmos 3 control video path is read only within the run's asset, and a Cosmos Transfer control path is read only when the manifest names the asset root. ([PR #2481](https://github.com/awslabs/visual-asset-management-system/pull/2481))
 -   **Pipelines** A Cosmos 3 or Cosmos Transfer control path must be a file of the run's own asset, not a file of an asset stored inside its folder, and no control path is available while the asset location index is not ready. Each step's manifest lists the stored locations of the assets inside its input assets (`assetNestedLocations`). ([PR #2514](https://github.com/awslabs/visual-asset-management-system/pull/2514))
+-   **Backend** The Physna add-on's file sync refuses a file whose asset belongs to a different registration of the same bucket from the one that forwarded the event, as search, vector search, compliance and the Garnet add-on do, so a bucket registered twice (for example at the root and under a prefix) no longer syncs one file from both registrations. A registration row that duplicates another (`duplicateOfBucketId`) still counts as that registration. ([#2395](https://github.com/awslabs/visual-asset-management-system/issues/2395))
 
 ### Chores
 
