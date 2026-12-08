@@ -88,7 +88,7 @@ def test_create_refuses_a_quarantined_asset_and_starts_no_job(env):
     assert_is_the_quarantine_refusal(response)
     assert env.zip.items == {}
     assert env.lam.calls == []
-    table.get_item.assert_called_once_with(Key={"databaseId": "db1", "assetId": "asset1"})
+    table.get_item.assert_called_once_with(Key={"databaseId": "db1", "assetId": "asset1"}, ConsistentRead=True)
 
 
 def test_the_url_refuses_an_asset_quarantined_after_the_job_was_created(env):
