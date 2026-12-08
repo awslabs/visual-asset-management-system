@@ -416,7 +416,7 @@ distributable asset with a top-level file), skipping when the deployment has non
 | `E2E_ZIP_CREATE=1`                            | Creates one zip job on that asset and deletes it again (cancel, then delete)                                                                                                                                                                                                                       |
 | `E2E_SECOND_USERNAME` / `E2E_SECOND_PASSWORD` | A second user for the ownership check (signs in with `signInAs`; never hardcoded): get and delete of the admin's job answer 404, and its URL follows the API's own decision, the all-users list's `canDownload` for that job (200, or 400 when a member is no longer downloadable; 404 without it) |
 
-Admin - Auth specs (`auth.apikeys.spec.ts`, `auth.roles.spec.ts`, `auth.constraints.spec.ts`, `auth.cognitousers.spec.ts`; helpers in `support/authAdminFixtures.ts`).
+Admin - Auth specs (`auth.apikeys.spec.ts`, `auth.roles.spec.ts`, `auth.constraints.spec.ts`, `auth.cognitousers.spec.ts`; helpers in `support/authAdminFixtures.ts`). <!-- pragma: allowlist secret - spec file names, not a credential -->
 Each case that changes data creates its own record with a unique `e2e-...` name (through the UI, or the API when the UI step is not the subject), drives
 edit and delete through the page, and removes the record through the API in `finally`; the seeded `admin` role and `initial_*` constraints are opened
 only to read their "Default" notice and are never saved. A mode, page or action the signed-in role is not allowed (`GET /auth/routes/api/allowed`, the list the app
