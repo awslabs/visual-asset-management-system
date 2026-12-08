@@ -57,6 +57,11 @@
     "buckets_asset_lifecycle_report_output_dir": null,
     "report_orphan_folders": false,
     "buckets_asset_lifecycle_report_max_keys": 100000,
+
+    "_comment_aux_collisions_report_step": "===== STEP: auxBaseCollisionsReport (report only; runs after bucketsAndAssetLifecycleReport) =====",
+    "_comment_aux_collisions_report": "Lists pairs of assets of one database in different bucket registrations whose locations overlap (one location inside the other, or a single file next to a folder of its own name), so they share preview and viewer data in the auxiliary bucket. Changes nothing, in a dry run and with --execute alike. One JSON line per pair goes to auxBaseCollisionsReport-report-<UTC time>.jsonl in aux_base_collisions_report_output_dir (default: the working directory); keep the report off GitHub. aux_base_collisions_report_max_pairs bounds the lines (default 1000). Reads the S3 asset buckets and asset tables (resolved from the prefix).",
+    "aux_base_collisions_report_output_dir": null,
+    "aux_base_collisions_report_max_pairs": 1000,
     "pipeline_storage_table_name_v2": null,
 
     "app_feature_enabled_storage_table_name": null,

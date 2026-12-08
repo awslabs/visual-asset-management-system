@@ -37,6 +37,7 @@ from common.s3MetadataKeys import (
     normalize_history_file_path,
 )
 from common.assetProvenance import asset_edit_provenance
+from common.auxBaseCollisions import assert_no_cross_bucket_aux_overlap
 from common.assetLocations import (
     UNARCHIVE_LOCATION_IN_USE_REFUSAL, NestedLocations, contains, fill_location_attributes, held_objects,
     is_folder_location, normalize_base_prefix, normalize_location, relative_path_in, unarchive_conflicts,
@@ -1741,6 +1742,12 @@ def unarchive_asset(databaseId, assetId, request_model, claims_and_roles):
         logger.info(f"Not unarchiving asset {assetId} in database {original_db_id}: {len(conflicts)} other live "
                     "asset(s) are stored at its location")
         raise VAMSGeneralErrorResponse(UNARCHIVE_LOCATION_IN_USE_REFUSAL)
+
+    # Nor while a live asset of this database in ANOTHER bucket holds an overlapping auxiliary base: the two
+    # would share preview and viewer data. Before anything is written; the response names no other asset.
+    assert_no_cross_bucket_aux_overlap(asset_table, buckets_table, asset_database, original_db_id, bucket_name,
+                                       normalize_location((asset.get('assetLocation') or {}).get('Key')),
+                                       include_archived=False)
 
     # Restoring files reads both stored locations: they are checked before any file is restored, so an
     # invalid one refuses the unarchive with nothing changed
