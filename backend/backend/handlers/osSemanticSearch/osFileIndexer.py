@@ -424,7 +424,7 @@ def resolve_registered_bucket_prefix(
     ``{baseAssetsPrefix}{assetId}/{filePath}`` — the same ``asset_base_key`` shape the
     indexing path builds — so the registered prefix has to be removed before the first
     remaining component is the asset ID. This function reads the key and the registrations
-    only. Its caller, the permanent-delete fallback in ``process_s3_event``, then looks up the
+    only. Its caller, the permanent-delete fallback in ``handle_s3_notification``, then looks up the
     first-folder asset and consults that asset's stored location before deleting a document.
 
     A non-root ``event_prefix`` that fits the key is authoritative and is taken as-is:
