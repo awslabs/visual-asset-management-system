@@ -36,6 +36,7 @@ from common.s3PathPatterns import RESERVED_S3_PREFIX_FOLDERS, EXCLUDED_FILE_PATH
 from common.s3MetadataKeys import VAMS_CHANGE_SOURCE_METADATA_KEY, VAMS_CHANGE_SOURCE_RELOCATION_VALUES
 from common.assetLocations import object_key_for_path
 from common.fileAttribution import AMBIGUOUS, attribute_object, binding_of, stored_location
+from common.indexerEvents import carry_bucket_id_stamp, stamped_bucket_id
 from common.s3 import region_routing_s3_client
 from common.syncTracking import (
     SYNC_ACTION_CREATE,
@@ -155,7 +156,11 @@ def _asset_row_any_state(database_id: str, asset_id: str, include_archived: bool
 
 def _attribute(bucket_name: str, s3_key: str, record: Optional[Dict[str, Any]], include_archived: bool,
                read_stamp=None):
-    """The asset whose stored location holds the key in this bucket (`common.fileAttribution`)."""
+    """The asset whose stored location holds the key in this bucket (`common.fileAttribution`).
+
+    An owner outside the registration that forwarded the record (its `ASSET_BUCKET_ID` stamp) is
+    refused, as in the other consumers of the file-indexer stream, so a bucket registered twice does
+    not sync one key from both registrations."""
     attribution = attribute_object(
         bucket_name, s3_key,
         asset_table=_physna_common.asset_storage_table,
@@ -166,6 +171,7 @@ def _attribute(bucket_name: str, s3_key: str, record: Optional[Dict[str, Any]], 
         asset_table_name=_physna_common._ASSET_STORAGE_TABLE_NAME,
         get_row=lambda database_id, asset_id, archived: _asset_row_any_state(database_id, asset_id, archived),
         get_registration=lambda bucket_id: get_bucket_details(bucket_id),
+        registration_bucket_id=stamped_bucket_id(record),
     )
     if not attribution.attributed:
         logger.warning(
@@ -1535,6 +1541,7 @@ def _walk_records(event: Dict[str, Any]) -> Tuple[int, List[Dict[str, str]]]:
         for inner in sns_message.get("Records", []):
             src = inner.get("eventSource", "")
             if src == "aws:s3":
+                carry_bucket_id_stamp(inner, sns_message)
                 if _safe_handle_s3_record(inner):
                     successful += 1
                 else:
@@ -1560,6 +1567,7 @@ def _walk_records(event: Dict[str, Any]) -> Tuple[int, List[Dict[str, str]]]:
 
                 for s3_rec in nested.get("Records", []):
                     if s3_rec.get("eventSource") == "aws:s3":
+                        carry_bucket_id_stamp(s3_rec, nested, sns_message)
                         if _safe_handle_s3_record(s3_rec):
                             successful += 1
                         else:
