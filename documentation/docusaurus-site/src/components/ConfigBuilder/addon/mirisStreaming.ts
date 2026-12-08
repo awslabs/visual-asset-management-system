@@ -31,7 +31,10 @@ function isCommercialPartition(cfg: ConfigShape): boolean {
 function isPrivateEndpointHost(endpoint: string): boolean {
     let host: string;
     try {
-        host = new URL(endpoint).hostname.toLowerCase().replace(/^\[|\]$/g, "");
+        host = new URL(endpoint).hostname
+            .toLowerCase()
+            .replace(/^\[|\]$/g, "")
+            .replace(/\.+$/, "");
     } catch {
         return false;
     }
@@ -42,6 +45,8 @@ function isPrivateEndpointHost(endpoint: string): boolean {
         host.endsWith(".internal") ||
         host === "::1" ||
         host === "::" ||
+        /^::([0-9a-f]{1,4}(:[0-9a-f]{1,4})?)?$/.test(host) ||
+        /^64:ff9b::([0-9a-f]{1,4}(:[0-9a-f]{1,4})?)?$/.test(host) ||
         /^0\./.test(host) ||
         /^127\./.test(host) ||
         /^169\.254\./.test(host) ||
