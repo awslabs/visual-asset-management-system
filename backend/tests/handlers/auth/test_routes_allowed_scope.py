@@ -583,7 +583,11 @@ class TestScopedCheckTable:
         assert set(ALLOW_ALL_STOPS) <= set(cases) and set(REFUSAL_STATUS) <= set(cases)
         for case_id, stop in ALLOW_ALL_STOPS.items():
             passes = {"live", *cases[case_id].passes}
-            assert isinstance(stop, int) or set(stop) <= passes, (case_id, stop)
-            # 200 is the default, so declaring it would say nothing.
-            assert stop != 200 and (isinstance(stop, int) or 200 not in stop.values()), case_id
-        assert all(status not in (401, 403) for status in REFUSAL_STATUS.values())
+            assert isinstance(stop, tuple) or set(stop) <= passes, (case_id, stop)
+            for status, cause in [stop] if isinstance(stop, tuple) else stop.values():
+                # A plain success is the default, so declaring it would say nothing.
+                assert (status, cause) != (200, ""), case_id
+                # A run that is refused with every check allowed cannot be declared as a stop.
+                assert status not in (401, 403, REFUSAL_STATUS.get(case_id, 403)), (case_id, status)
+        # A refused caller is answered with a 4xx, never a success.
+        assert all(400 <= status < 500 and status not in (401, 403) for status in REFUSAL_STATUS.values())
