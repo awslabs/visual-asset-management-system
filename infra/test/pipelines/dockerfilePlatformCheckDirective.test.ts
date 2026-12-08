@@ -10,8 +10,9 @@
  * The pipeline images pin `--platform=linux/amd64` on purpose: the Lambda and AWS Batch compute that
  * runs them is x86_64 whatever host builds them. BuildKit's build checks warn on a constant platform on
  * every build, so each such file carries `# check=skip=FromPlatformFlagConstDisallowed` as a parser
- * directive. A parser directive only counts at the very top of the file, before any comment, blank line
- * or instruction; written below the copyright header it is an ordinary comment and the warning returns.
+ * directive. Docker documents that a parser directive after a comment, blank line or instruction is
+ * treated as a comment, so the directive goes on line 1, above the copyright header, which works with
+ * every BuildKit version.
  *
  * Tracked files only (`git ls-files`): the splat toolbox Dockerfile is gitignored and arrives from an
  * upstream sync, so a directory walk would pass or fail on a file that is not part of the repository.

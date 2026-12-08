@@ -273,7 +273,7 @@ export class CloudFrontS3WebSiteConstruct extends Construct {
         NagSuppressions.addResourceSuppressions(cloudFrontDistribution, [
             {
                 id: "AwsSolutions-CFR1",
-                reason: "Geo restriction is a deployment policy, not a VAMS default. A deployment that needs it sets it with its own web ACL, for example a geographic match rule in the AWS WAF web ACL attached to this distribution.",
+                reason: "Geo restriction is a deployment policy, not a VAMS default, and VAMS ships no geo restriction setting. A deployment that needs it adds it with its own web ACL policy, for example a geographic match rule in its own WAF configuration or an AWS Firewall Manager policy.",
             },
         ]);
 

@@ -725,16 +725,16 @@ Every CDK Nag suppression must include a detailed justification explaining why t
 
 ### Common Suppressed Rules
 
-| Rule ID             | Reason                                                                                              |
-| ------------------- | --------------------------------------------------------------------------------------------------- |
-| `AwsSolutions-IAM5` | Amazon S3 `grantReadWrite` generates wildcard actions; scoped to VAMS buckets                       |
-| `AwsSolutions-IAM4` | Managed policies (`AWSLambdaBasicExecutionRole`, `AWSLambdaVPCAccessExecutionRole`) used for Lambda |
-| `AwsSolutions-L1`   | Lambda runtimes are explicitly managed (Python 3.12, Node.js 22.x)                                  |
-| `AwsSolutions-COG3` | Amazon Cognito AdvancedSecurityMode not available in AWS GovCloud                                   |
-| `AwsSolutions-COG2` | Amazon Cognito MFA is optional so each deployment chooses its own MFA policy                        |
-| `AwsSolutions-CFR1` | CloudFront geo restriction is a deployment policy, set with the deployment's web ACL                |
-| `AwsSolutions-S1`   | Access logs bucket cannot log to itself                                                             |
-| `AwsSolutions-SQS3` | A dead-letter queue terminates its source queue's redrive chain, so it takes no redrive policy      |
+| Rule ID             | Reason                                                                                                              |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `AwsSolutions-IAM5` | Amazon S3 `grantReadWrite` generates wildcard actions; scoped to VAMS buckets                                       |
+| `AwsSolutions-IAM4` | Managed policies (`AWSLambdaBasicExecutionRole`, `AWSLambdaVPCAccessExecutionRole`) used for Lambda                 |
+| `AwsSolutions-L1`   | Lambda runtimes are explicitly managed (Python 3.12, Node.js 22.x)                                                  |
+| `AwsSolutions-COG3` | Amazon Cognito AdvancedSecurityMode not available in AWS GovCloud                                                   |
+| `AwsSolutions-COG2` | Amazon Cognito MFA is optional so each deployment chooses its own MFA policy                                        |
+| `AwsSolutions-CFR1` | CloudFront geo restriction is a deployment policy; VAMS sets none, a deployment adds it with its own web ACL policy |
+| `AwsSolutions-S1`   | Access logs bucket cannot log to itself                                                                             |
+| `AwsSolutions-SQS3` | A dead-letter queue terminates its source queue's redrive chain, so it takes no redrive policy                      |
 
 ## VPC Isolation
 

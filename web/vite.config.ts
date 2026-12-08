@@ -59,8 +59,7 @@ export default defineConfig({
         }),
     ],
     optimizeDeps: {
-        // Vite 8 pre-bundles dependencies with Rolldown; `optimizeDeps.esbuildOptions` is deprecated
-        // and its `target` is not carried over, so the target is set on the Rolldown transform.
+        // Rolldown pre-bundles the dependencies; the target is set on its transform.
         rolldownOptions: {
             transform: {
                 // es2022 is required for native class-field syntax. Anything

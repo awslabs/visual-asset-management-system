@@ -8,8 +8,8 @@
  * distribution has no geo restriction) are suppressed with a reason on their own resource (#436).
  *
  * Both are deployment policies rather than defects: MFA is optional so each deployment chooses its own
- * policy, and geo restriction is set with the deployment's own web ACL. Neither suppression changes a
- * resource. Each is scoped to the one L1 resource the rule reports, so the same rule still reports any
+ * policy, and geo restriction, which VAMS does not set, is added by a deployment with its own web ACL
+ * policy. Neither suppression changes a resource. Each is scoped to the one L1 resource the rule reports, so the same rule still reports any
  * other user pool or distribution a later change adds.
  *
  * The commercial template has both resources. The GovCloud and EU Sovereign templates serve the web app

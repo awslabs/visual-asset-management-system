@@ -26,9 +26,9 @@ if (occtInstalled) {
     console.log(
         "OCCT not installed (optional dependency) - CAD format support will be unavailable"
     );
-    // Without this, webpack reports "Module not found: Can't resolve 'occt-import-js'" for the
-    // optional require in threejsInstall.js. Ignoring it emits the same missing-module stub, which
-    // throws at runtime and is caught there, so the bundle behaves exactly as before.
+    // The optional require of occt-import-js in threejsInstall.js resolves to webpack's throwing
+    // missing-module stub, which threejsInstall.js catches at runtime; ignoring the module keeps
+    // webpack from reporting it as unresolved.
     plugins.push(new webpack.IgnorePlugin({ resourceRegExp: /^occt-import-js$/ }));
 }
 
