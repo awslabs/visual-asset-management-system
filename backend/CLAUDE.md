@@ -280,6 +280,16 @@ backend/
 │   │   │                                           #   requests write no stamp themselves);
 │   │   │                                           #   completion instants lastUploadAt (user upload) and
 │   │   │                                           #   lastAssetVersionAt (create/revert), moved by no other writer
+│   │   │                                           #   (a revert also writes lastAssetVersionStartedAt and lastAssetVersionRevertEndedAt)
+│   │   │                                           #   mark_asset_version_revert_started: a revert's
+│   │   │                                           #   lastAssetVersionStartedAt, written before its first copy;
+│   │   │                                           #   the trigger evaluates nothing until the closing stamp
+│   │   │                                           #   (written for every revert; close_failed_asset_version_revert
+│   │   │                                           #   closes a failed one best-effort, a crash expires after 20 min)
+│   │   │                                           #   record_indexed_change skips a change whose stream second ended at or
+│   │   │                                           #   before a revert's closing stamp (lastAssetVersionRevertEndedAt ==
+│   │   │                                           #   lastAssetVersionAt marks the stamp as a revert's); the closing
+│   │   │                                           #   stamp's own second is stamped, so no edit is lost)
 │   │   ├── assetUploads.py                         # completion_refusal: record-level checks on a stored upload record
 │   │   │                                           #   (asset/database, upload type, expiry, workflow output), shared by
 │   │   │                                           #   the upload completion and the ingest-asset complete stage, which
