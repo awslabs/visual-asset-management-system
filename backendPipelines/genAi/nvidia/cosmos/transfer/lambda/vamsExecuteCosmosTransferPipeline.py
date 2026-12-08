@@ -39,6 +39,9 @@ CONTROL_PATH_RULE = (
     "characters")
 
 
+NO_ASSET_ROOT_RULE = "A control path is not available on a step whose input file an earlier step produced."
+
+
 def normalize_control_path(value) -> str:
     """The control input path as a file path relative to the asset root (a leading ``/`` names the
     asset root, as asset file paths do), or ``""`` when the run names none. A value that is not such a
@@ -188,6 +191,12 @@ def lambda_handler(event, context):
         logger.info(
             f"Resolved transfer settings: controlType={control_type} "
             f"promptSupplied={bool(cosmos_prompt)} controlPathSupplied={bool(control_path)}")
+
+        # A control path is read within the asset root of the first input's manifest entry; without
+        # one nothing is read, so the run fails here and no GPU job is scheduled.
+        first_input = (resolved['inputFiles'] or [None])[0] or {}
+        if control_path and not (first_input.get('assetRootS3Key') or "").strip("/ "):
+            raise ValueError(NO_ASSET_ROOT_RULE)
 
         # Prompt is optional for Transfer - default to generic prompt
         if not cosmos_prompt:
