@@ -313,6 +313,9 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 
 **Key fixes:**
 
+-   **Sync of a just-created asset's folder** — Bucket sync looks a record up again, instead of refusing it, when the asset of its own folder was created a moment earlier by another invocation. (#2486)
+-   **Sync fallback database check** — Bucket sync's fallback database lookup checks that the database is assigned to the bucket registration. (#2486)
+-   **Version revert metadata permission** — A version revert that restores metadata requires the metadata delete permission. (#2486)
 -   **Workflow shown read-only without the update route** — A workflow opened by a role that may not update it is shown read-only, and the templates of pipelines the role cannot read are not requested. (issue #1176)
 -   **Execute dialog describes whole-asset and folder selections** — The execute dialog describes whole-asset and folder selections correctly and shows a loading state, with Retry on failure, for the workflow list. (issue #1144)
 -   **Pipeline form fields announce hints and errors** — Pipeline form fields announce their hint and validation message to screen readers. (issue #1142)
@@ -811,6 +814,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Web actions for roles scoped to one database or asset** — The asset page and its tabs, a database's assets list, the database compliance page, and the pipeline, template, workflow and trigger pages read the route listing for the database or asset they act on, and the Databases, Pipelines, Workflows and Quarantine lists one per row database (up to 25), so a role whose permissions name one database or asset is offered the actions the API allows there. A database-user role no longer sees Create Template, or Create Pipeline and Create Workflow on a list opened for one database, which the API refused. (issue #2454)
 -   **NVIDIA Cosmos jobs use their own GPUs** — Cosmos 3, Predict, Reason and Transfer jobs on a multi-GPU instance each use the GPUs Batch assigned, where concurrent jobs shared the same first cards of the instance. (issue #2196)
 -   **Bucket list kept out of the console** — The Create and Update Database form does not write the loaded asset bucket list, or the bucket it selects when only one is registered, to the browser console. (issue #2208)
+-   **Cosmos control paths stay in the run's asset** — A Cosmos 3 control video path is read only within the run's asset, and a Cosmos Transfer control path is read only when the manifest names the asset root; a step whose input file an earlier step produced has no control path available. (PR #2481)
 -   **Physna Sync endpoint host check** — The Physna Sync `apiBaseEndpoint` and `authTokenEndpoint` share the Miris API base URL's host check: trailing dots are removed from the host name, and names with no dot, `.localdomain` names and unspecified, shared, IPv6 link-local, IPv4-mapped, IPv4-compatible and NAT64 addresses are refused as well. The EDH Workstations API endpoint check uses the same host name normalization and refuses unspecified addresses and every IPv6 spelling of a loopback or link-local address, and still accepts private addresses. (PR #2498)
 
 **Documentation:**
