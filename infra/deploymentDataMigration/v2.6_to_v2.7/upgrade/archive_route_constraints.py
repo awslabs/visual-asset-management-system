@@ -19,13 +19,17 @@ the ones whose shape it can decide:
 * For each such role it first writes the anchored constraint the v2.7 template carries, with the suffix
   of each word the role's items named, under an id derived from the role name (one conditional
   ``PutItem``). A role that already holds the template's anchored constraint covering those words (for
-  example from re-importing the v2.7 template) gets none. A role that holds an anchored archive
-  constraint with criteria beyond the template's, and not the template's own, is reported instead and
-  left as it is, so no role ends up with less archive access than the template gives.
+  example from re-importing the v2.7 template) gets none. When an earlier run wrote that constraint for
+  the role and it lacks a word the role's items now name, the step adds the word's suffix to it instead
+  (one ``UpdateItem``, conditional on the criteria and permissions it read). A role that holds an anchored
+  archive constraint with criteria beyond the template's, and not the template's own, or whose
+  constraint from an earlier run has been edited since, is reported instead and left as it is, so no
+  role ends up with less archive access than the template gives.
 * Only then does it remove the two criteria from each of the role's items (one conditional ``UpdateItem``
   each, on the ``criteriaOr`` it read), keeping every other criterion, and replaces the item's description
   when it is still one a v2.5, v2.6 or pre-release v2.7 template stored. An item left with no criterion
-  grants nothing, and is deleted (one conditional ``DeleteItem``).
+  grants nothing, and is deleted (one conditional ``DeleteItem``). When the anchored write fails, or finds
+  the anchored item changed since the read, the role's items are left as they are.
 
 Everything else is reported and left as it is: a user-level grant, the words in ``criteriaAnd`` or in a
 list value, an item that also grants another action or a deny or grants users as well as the role, the
@@ -112,7 +116,8 @@ _ID_NAMESPACE = uuid.UUID('6f1c3d7e-2b8a-4e59-9d41-a7c0e5b3f912')
 OUTCOME_WOULD_ADD = 'wouldAddAnchored'
 OUTCOME_ADDED = 'addedAnchored'
 OUTCOME_ALREADY_ANCHORED = 'alreadyAnchored'
-OUTCOME_ALREADY_ADDED = 'anchoredWrittenEarlier'
+OUTCOME_WOULD_EXTEND = 'wouldExtendAnchored'
+OUTCOME_EXTENDED = 'extendedAnchored'
 OUTCOME_WOULD_NARROW = 'wouldNarrow'
 OUTCOME_NARROWED = 'narrowed'
 OUTCOME_WOULD_REMOVE = 'wouldRemove'
@@ -122,8 +127,8 @@ OUTCOME_NOT_CHANGED = 'notChangedAnchoredFailed'
 OUTCOME_FAILED = 'failed'
 OUTCOME_REVIEW = 'reviewByHand'
 OUTCOME_UNREADABLE = 'unreadable'
-COUNTED_OUTCOMES = (OUTCOME_WOULD_ADD, OUTCOME_ADDED, OUTCOME_ALREADY_ANCHORED, OUTCOME_ALREADY_ADDED,
-                    OUTCOME_WOULD_NARROW, OUTCOME_NARROWED, OUTCOME_WOULD_REMOVE, OUTCOME_REMOVED,
+COUNTED_OUTCOMES = (OUTCOME_WOULD_ADD, OUTCOME_ADDED, OUTCOME_ALREADY_ANCHORED, OUTCOME_WOULD_EXTEND,
+                    OUTCOME_EXTENDED, OUTCOME_WOULD_NARROW, OUTCOME_NARROWED, OUTCOME_WOULD_REMOVE, OUTCOME_REMOVED,
                     OUTCOME_CHANGED, OUTCOME_NOT_CHANGED, OUTCOME_FAILED, OUTCOME_REVIEW, OUTCOME_UNREADABLE)
 
 
@@ -199,6 +204,24 @@ def _anchored_words(criteria_and: list, criteria_or: list) -> Tuple[List[str], b
     return words, len(criteria_and) == len(ANCHORED_AND)
 
 
+def _step_written_words(item: Dict) -> List[str]:
+    """The archive words of an item in the form this step writes (the template's criteriaAnd, only archive
+    suffixes in criteriaOr, only the role's DELETE allows), and none for an item holding anything else."""
+    role = _s(item, 'groupId')
+    try:
+        criteria_or = _json_list(item, 'criteriaOr')
+        words, exact = _anchored_words(_json_list(item, 'criteriaAnd'), criteria_or)
+        groups, users = _entries(item)
+    except UnreadableConstraint:
+        return []
+    suffixes = set(WORD_SUFFIX.values())
+    only_suffixes = all(isinstance(c, dict) and c.get('field') == ROUTE_FIELD and c.get('operator') == 'ends_with'
+                        and isinstance(c.get('value'), str) and c['value'] in suffixes for c in criteria_or)
+    only_role_deletes = bool(groups) and not users and all(
+        _is_delete_allow(entry) and entry.get('groupId') == role for entry in groups)
+    return words if exact and only_suffixes and only_role_deletes else []
+
+
 class Scan:
     """The stored api constraint items, sorted into what the step rewrites and what it only reports."""
 
@@ -209,6 +232,8 @@ class Scan:
         self.anchored: Dict[str, set] = {}
         # role -> archive words its own DELETE allow items grant in the anchored form narrowed by more criteria
         self.narrower: Dict[str, set] = {}
+        # role -> the item stored under the constraint id this step writes for the role (an earlier run's)
+        self.written: Dict[str, Dict] = {}
         # (item, reason) for the items the step reports and leaves as they are
         self.review: List[Tuple[Dict, str]] = []
         self.unreadable: List[Tuple[Dict, str]] = []
@@ -217,22 +242,31 @@ class Scan:
                 self._sort(item)
             except UnreadableConstraint as e:
                 self.unreadable.append((item, str(e)))
-        # A role whose archive grant, after the step, would rest on a narrower anchored item is left as it is.
+        # A role whose archive grant, after the step, would rest on a narrower anchored item, or on an earlier
+        # run's anchored item that has been edited since, is left as it is.
         for role in sorted(self.wide):
             words = {word for _, _, item_words in self.wide[role] for word in item_words}
-            if role in self.narrower and not words <= self.anchored.get(role, set()):
-                for item, _, _ in self.wide.pop(role):
-                    self.review.append((item, 'the role also holds an archive constraint with criteria beyond '
-                                              "the template's; its archive grant is left for review"))
+            if words <= self.anchored.get(role, set()):
+                continue
+            if role in self.narrower:
+                reason = "the role also holds an archive constraint with criteria beyond the template's"
+            elif role in self.written and not _step_written_words(self.written[role]):
+                reason = "the archive constraint an earlier run of this step wrote for the role has been edited"
+            else:
+                continue
+            for item, _, _ in self.wide.pop(role):
+                self.review.append((item, reason + '; its archive grant is left for review'))
 
     def _sort(self, item: Dict):
+        role = _s(item, 'groupId')
+        if role and _s(item, 'constraintId') == f'{anchored_constraint_id(role)}#group#{role}':
+            self.written[role] = item
         criteria_and = _json_list(item, 'criteriaAnd')
         criteria_or = _json_list(item, 'criteriaOr')
         groups, users = _entries(item)
         allows = [entry for entry in groups + users if (entry.get('permissionType') or 'allow') == 'allow']
         if not allows:
             return  # a deny-only item: a wide deny withholds more, never grants
-        role = _s(item, 'groupId')
         allows_delete = any(_is_delete_allow(entry) for entry in allows)
         anchored, exact = _anchored_words(criteria_and, criteria_or)
         if anchored and role and any(_is_delete_allow(e) and e.get('groupId') == role for e in groups):
@@ -345,6 +379,54 @@ def _narrow(dynamodb_client, table: str, item: Dict, criteria_or: list, role: st
         return _write_failure(e, line)
 
 
+def _add_anchored(dynamodb_client, table: str, role: str, missing: List[str], dry_run: bool, stamp: str,
+                  line: Dict) -> str:
+    """Write the anchored constraint for ``role`` with the suffixes of ``missing``; returns the outcome. An
+    item stored under its id after the read is not one the step has checked, so it counts as changed."""
+    item = build_anchored_item(role, missing, stamp)
+    line['constraintId'] = item['constraintId']['S']
+    if dry_run:
+        return OUTCOME_WOULD_ADD
+    try:
+        dynamodb_client.put_item(TableName=table, Item=item, ConditionExpression='attribute_not_exists(constraintId)')
+        return OUTCOME_ADDED
+    except ClientError as e:
+        return _write_failure(e, line)
+
+
+def _extend_anchored(dynamodb_client, table: str, item: Dict, role: str, missing: List[str], dry_run: bool,
+                     stamp: str, line: Dict) -> str:
+    """Add the suffixes of ``missing`` to the anchored constraint an earlier run wrote for ``role``, so the role
+    keeps one archive constraint for every archive route it held; returns the outcome."""
+    covered = _step_written_words(item)
+    words = [word for word in ARCHIVE_WORDS if word in covered or word in missing]
+    line['constraintId'] = _s(item, 'constraintId')
+    if dry_run:
+        return OUTCOME_WOULD_EXTEND
+    criteria_or = [{'field': ROUTE_FIELD, 'operator': 'ends_with', 'value': WORD_SUFFIX[word]} for word in words]
+    values = {':new': {'S': json.dumps(criteria_or)}, ':now': {'S': stamp}, ':by': {'S': SYSTEM_USER}}
+    update = 'SET criteriaOr = :new, dateModified = :now, modifiedBy = :by'
+    if _s(item, 'description') == ANCHORED_DESCRIPTIONS[tuple(covered)].replace(ROLE_NAME_VARIABLE, role):
+        update += ', description = :description'
+        values[':description'] = {'S': ANCHORED_DESCRIPTIONS[tuple(words)].replace(ROLE_NAME_VARIABLE, role)}
+    # Conditional on every attribute the decision read, so an edit made since leaves the item as it is.
+    conditions = []
+    for attribute, placeholder in (('criteriaOr', ':read'), ('criteriaAnd', ':readAnd'),
+                                   ('groupPermissions', ':readGroups'), ('userPermissions', ':readUsers')):
+        if attribute in item:
+            conditions.append(f'{attribute} = {placeholder}')
+            values[placeholder] = item[attribute]
+        else:
+            conditions.append(f'attribute_not_exists({attribute})')
+    try:
+        dynamodb_client.update_item(TableName=table, Key={'constraintId': item['constraintId']},
+                                    UpdateExpression=update, ConditionExpression=' AND '.join(conditions),
+                                    ExpressionAttributeValues=values)
+        return OUTCOME_EXTENDED
+    except ClientError as e:
+        return _write_failure(e, line)
+
+
 def _write_failure(error: ClientError, line: Dict) -> str:
     code = _code(error)
     if code == 'ConditionalCheckFailedException':
@@ -392,28 +474,18 @@ def _apply(dynamodb_client, constraints_table: str, dry_run: bool, mode: str, st
         if not missing:
             anchored = OUTCOME_ALREADY_ANCHORED
         else:
-            item = build_anchored_item(role, missing, stamp)
-            line['constraintId'] = item['constraintId']['S']
             line['suffixes'] = [WORD_SUFFIX[word] for word in missing]
-            if dry_run:
-                anchored = OUTCOME_WOULD_ADD
+            if role in found.written:
+                anchored = _extend_anchored(dynamodb_client, constraints_table, found.written[role], role, missing,
+                                            dry_run, stamp, line)
             else:
-                try:
-                    dynamodb_client.put_item(TableName=constraints_table, Item=item,
-                                             ConditionExpression='attribute_not_exists(constraintId)')
-                    anchored = OUTCOME_ADDED
-                except ClientError as e:
-                    if _code(e) == 'ConditionalCheckFailedException':
-                        anchored = OUTCOME_ALREADY_ADDED
-                    else:
-                        anchored = OUTCOME_FAILED
-                        line['error'] = _code(e) or str(e)
+                anchored = _add_anchored(dynamodb_client, constraints_table, role, missing, dry_run, stamp, line)
         record(line, anchored)
         log(f"  {role}: {anchored}")
         for item, criteria_or, item_words in entries:
             item_line = {'step': STEP, 'mode': mode, 'kind': 'earlierForm', 'role': role,
                          'constraintId': _s(item, 'constraintId'), 'name': _s(item, 'name'), 'words': item_words}
-            if anchored == OUTCOME_FAILED:
+            if anchored in (OUTCOME_FAILED, OUTCOME_CHANGED):
                 # The archive grant is moved, never dropped: without the anchored constraint the item stays.
                 outcome = OUTCOME_NOT_CHANGED
             else:
@@ -438,13 +510,14 @@ def _apply(dynamodb_client, constraints_table: str, dry_run: bool, mode: str, st
 def summary_lines(result: Dict, dry_run: bool) -> List[str]:
     """The step's closing summary, one count per line."""
     counts = result['counts']
-    added, narrowed, removed = ((OUTCOME_WOULD_ADD, OUTCOME_WOULD_NARROW, OUTCOME_WOULD_REMOVE) if dry_run
-                                else (OUTCOME_ADDED, OUTCOME_NARROWED, OUTCOME_REMOVED))
+    added, extended, narrowed, removed = (
+        (OUTCOME_WOULD_ADD, OUTCOME_WOULD_EXTEND, OUTCOME_WOULD_NARROW, OUTCOME_WOULD_REMOVE) if dry_run
+        else (OUTCOME_ADDED, OUTCOME_EXTENDED, OUTCOME_NARROWED, OUTCOME_REMOVED))
     rows = [
         ('Roles holding the pre-v2.7 archive criteria', counts['rolesWithEarlierForm']),
         (f'  anchored archive constraint {"to add" if dry_run else "added"} ({added})', counts[added]),
         (f'  already holding one ({OUTCOME_ALREADY_ANCHORED})', counts[OUTCOME_ALREADY_ANCHORED]),
-        (f'  written by an earlier run ({OUTCOME_ALREADY_ADDED})', counts[OUTCOME_ALREADY_ADDED]),
+        (f'  written by an earlier run, {"to extend" if dry_run else "extended"} ({extended})', counts[extended]),
         (f'Items {"to narrow" if dry_run else "narrowed"} ({narrowed})', counts[narrowed]),
         (f'Items {"to delete" if dry_run else "deleted"}, no criterion left ({removed})', counts[removed]),
         (f'Items changed since read, left as they are ({OUTCOME_CHANGED})', counts[OUTCOME_CHANGED]),
