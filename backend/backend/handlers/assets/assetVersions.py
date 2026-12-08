@@ -32,7 +32,9 @@ from common.bucketRegistrations import require_connected
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, validation_error_message
 from models.common import VAMSAuthorizationDeniedResponse, VAMSAssetNotFoundResponse
 from common.dynamodb import to_update_expr, query_all_items, get_asset_record, asset_authorization_object
-from common.assetProvenance import ASSET_VERSION_STAMPED_FIELDS, stamp_asset_version_provenance
+from common.assetProvenance import (
+    ASSET_VERSION_STAMPED_FIELDS, mark_asset_version_revert_started, stamp_asset_version_provenance,
+)
 from common.assetLocations import (
     NestedLocations, contains, normalize_base_prefix, normalize_location, object_key_for_path, relative_path_in,
     viewer_data_scope,
@@ -2032,6 +2034,10 @@ def revert_asset_version(databaseId: str, assetId: str, request_model: RevertAss
     new_assetVersionId = reserve_next_asset_version(
         databaseId, assetId, asset, comment, username
     )
+
+    # Record that the revert is copying, so the compliance trigger leaves the evaluation to the
+    # closing stamp below instead of judging the part of the version copied so far
+    mark_asset_version_revert_started(asset_table, databaseId, assetId)
 
     # Process files. Each file's revert (existence check + version copy + aux
     # cleanup) is an independent, order-independent set of S3 calls, so run them

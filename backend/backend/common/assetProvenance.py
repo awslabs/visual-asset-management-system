@@ -198,6 +198,47 @@ def stamp_asset_version_provenance(asset):
     return asset
 
 
+# The asset-row attribute a revert writes before it copies the first object: the instant the revert
+# began. While it is later than `lastAssetVersionAt` (the revert's closing stamp, which is later than
+# every copy) and recent, the revert is in progress and the compliance trigger leaves the evaluation
+# to that closing stamp.
+ASSET_VERSION_REVERT_STARTED_ATTRIBUTE = "lastAssetVersionStartedAt"
+
+# How long a revert counts as in progress. It is longer than the longest API Lambda run, so a revert
+# that never wrote its closing stamp stops holding back evaluations after that.
+ASSET_VERSION_REVERT_MAX_SECONDS = 1200
+
+
+def mark_asset_version_revert_started(table, database_id, asset_id):
+    """Record on the asset row that an asset-version revert is about to copy objects
+    (`ASSET_VERSION_REVERT_STARTED_ATTRIBUTE`, now), as a targeted conditional update that touches no
+    other attribute. Best effort: a failed write only means the revert's copies are judged as they
+    were before the mark existed. Returns True when the mark was written."""
+    try:
+        table.update_item(
+            Key={"databaseId": database_id, "assetId": asset_id},
+            UpdateExpression="SET #s = :now",
+            ConditionExpression="attribute_exists(assetId)",
+            ExpressionAttributeNames={"#s": ASSET_VERSION_REVERT_STARTED_ATTRIBUTE},
+            ExpressionAttributeValues={":now": datetime.now(timezone.utc).isoformat()},
+        )
+        return True
+    except Exception:
+        return False
+
+
+def revert_in_progress(started_at, closed_at, now):
+    """Whether an asset-version revert that began at `started_at` is still copying: it has not been
+    closed by a `lastAssetVersionAt` at or after its start and began less than
+    ASSET_VERSION_REVERT_MAX_SECONDS before `now`. All three are datetimes; `started_at` None (no
+    revert recorded) or `closed_at` at or after it reads as not in progress."""
+    if started_at is None:
+        return False
+    if closed_at is not None and closed_at >= started_at:
+        return False
+    return (now - started_at).total_seconds() < ASSET_VERSION_REVERT_MAX_SECONDS
+
+
 def asset_edit_provenance(stored_asset, edited_attributes):
     """The change-provenance update an asset edit makes beside the attributes it edits, as the
     attributes to SET and the attribute names to REMOVE: `lastChangeSource` `assetEdit`,
