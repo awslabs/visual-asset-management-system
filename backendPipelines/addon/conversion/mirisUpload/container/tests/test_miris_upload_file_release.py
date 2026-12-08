@@ -162,3 +162,66 @@ def test_the_release_runs_before_the_dependency_manifest_and_the_upload(containe
     container.run(definition(trigger_rel="scene.usda"))
 
     assert order[:3] == ["release", "manifest", "miris"]
+
+
+def _versions_sent(container):
+    return {f["key"]: f["versionId"] for f in container.release.requests[-1]["body"]["files"]}
+
+
+def test_a_null_launch_version_is_released_as_null(container, monkeypatch):
+    """A manual run reads the selected file at its launch version; "null" is the object written before
+    the bucket was versioned, so the release must check that version, not the current one."""
+    _scene_with_texture(container, monkeypatch)
+    trigger = {"bucketName": "asset-bucket", "objectKey": f"{ROOT}scene.usda", "fileExtension": ".usda",
+               "versionId": "null"}
+
+    container.run(definition(trigger_rel="scene.usda", manualRun=True, triggerInput=trigger))
+
+    sent = _versions_sent(container)
+    assert sent[f"{ROOT}scene.usda"] == "null"
+    # The other files are released at the version their listing head named.
+    assert sent[f"{ROOT}dep.usda"] == f"v-{ROOT}dep.usda"
+
+
+def test_a_file_whose_current_object_has_the_null_version_is_released_as_null(container, monkeypatch):
+    _scene_with_texture(container, monkeypatch)
+    container.s3.null_versioned.add(f"{ROOT}textures/wood.png")
+
+    container.run(definition(trigger_rel="scene.usda"))
+
+    assert _versions_sent(container)[f"{ROOT}textures/wood.png"] == "null"
+
+
+def test_an_unversioned_file_is_released_without_a_version(container, monkeypatch):
+    _scene_with_texture(container, monkeypatch)
+    container.s3.unversioned.add(f"{ROOT}textures/wood.png")
+
+    container.run(definition(trigger_rel="scene.usda"))
+
+    assert _versions_sent(container)[f"{ROOT}textures/wood.png"] == ""
+
+
+def test_a_file_with_no_recorded_version_is_released_without_one(container, capsys):
+    """Every downloaded file has an entry; one without (none recorded) checks the current object."""
+    container.main.release_files_or_exit(
+        container.release, "vams-miris-upload-file-release", database_id="db1", asset_id=ASSET_ID,
+        bucket="asset-bucket", keys={"a.usda": f"{ROOT}a.usda", "b.png": f"{ROOT}b.png"},
+        versions={"a.usda": "v1"}, executing_user="")
+
+    assert _versions_sent(container) == {f"{ROOT}a.usda": "v1", f"{ROOT}b.png": ""}
+
+
+def test_the_release_is_called_once_with_a_read_timeout_above_the_function_timeout(container, monkeypatch):
+    """A slow release is never sent a second time: each released invocation writes its audit records."""
+    _scene_with_texture(container, monkeypatch)
+
+    container.run(definition(trigger_rel="scene.usda"))
+
+    lambda_clients = [c for c in container.boto3.client.call_args_list if c.args and c.args[0] == "lambda"]
+    assert len(lambda_clients) == 1
+    config = lambda_clients[0].kwargs["config"]
+    assert config is container.main.release_client_config
+    # The function's timeout is 5 minutes (buildMirisUploadFileReleaseFunction).
+    assert config.read_timeout == container.main.RELEASE_READ_TIMEOUT_SECONDS > 300
+    assert config.retries == {"total_max_attempts": 1}
+    assert len(container.release.requests) == 1

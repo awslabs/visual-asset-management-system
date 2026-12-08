@@ -679,10 +679,11 @@ class TestCoreStreamControls:
     @staticmethod
     def _invoke_with_controls(miris_api, file_s3, file_path="/scene.usd", metadata_table=None,
                               key_table=None):
-        from .test_mirisUploadFileRelease import REAL_IS_ALLOWED
+        from .conftest import real_blocklist_helper
 
         streamed = MagicMock()
-        with patch.object(mintViewerKey, "validateUnallowedFileExtensionAndContentType", REAL_IS_ALLOWED), \
+        with patch.object(mintViewerKey, "validateUnallowedFileExtensionAndContentType",
+                          real_blocklist_helper()), \
              patch.object(mintViewerKey, "log_file_download_streamed", streamed):
             response, body = _invoke(_event(file_path=file_path), miris_api, file_s3=file_s3,
                                      metadata_table=metadata_table,

@@ -94,6 +94,12 @@ EXIT_FILE_NOT_RELEASED = 20
 # The VAMS function that applies the core download checks to the files the upload holds and records
 # their release (backend handlers/addon/miris/uploadFileRelease.py); the state machine sets it.
 FILE_RELEASE_FUNCTION_ENV = "MIRIS_UPLOAD_FILE_RELEASE_FUNCTION_NAME"
+# The release call waits longer than the function can run (its 5-minute timeout,
+# buildMirisUploadFileReleaseFunction) and is never retried: a released invocation writes its audit
+# records, so a client retry after a slow answer would record the same files twice.
+RELEASE_READ_TIMEOUT_SECONDS = 330
+release_client_config = Config(
+    connect_timeout=10, read_timeout=RELEASE_READ_TIMEOUT_SECONDS, retries={"total_max_attempts": 1})
 
 # The asset metadata key naming the root of an automatic run, and how many files a failure's log
 # entry names (tied roots, the largest text layers, WebP textures, unopenable files).
@@ -479,11 +485,6 @@ def run_miris_upload(client, *, name, tags, upload_local, upload_filename, conte
     return asset_uuid
 
 
-def _released_version(version_id) -> str:
-    """The S3 version a file was read at, as the release check heads it ('' for none)."""
-    return version_id if version_id and version_id != "null" else ""
-
-
 def release_files_or_exit(lambda_client, function_name, *, database_id, asset_id, bucket, keys,
                           versions, executing_user) -> None:
     """Ask VAMS to release the files the upload holds, and exit before anything is packaged or sent
@@ -507,7 +508,10 @@ def release_files_or_exit(lambda_client, function_name, *, database_id, asset_id
             "databaseId": database_id,
             "assetId": asset_id,
             "bucket": bucket,
-            "files": [{"key": keys[rel], "versionId": _released_version(versions.get(rel))}
+            # The version each file was read at, as read: "null" names the object written before
+            # the bucket was versioned, which a newer upload does not replace; "" (none recorded)
+            # checks the current object.
+            "files": [{"key": keys[rel], "versionId": versions.get(rel) or ""}
                       for rel in sorted(keys)],
         },
     }
@@ -744,7 +748,8 @@ def main():
     tree = tree_files([root_local] + layers + assets, asset_dir)
     key_of = {rel: key for key, rel, _ in files}
     release_files_or_exit(
-        boto3.client("lambda", config=retry_config), os.environ.get(FILE_RELEASE_FUNCTION_ENV, ""),
+        boto3.client("lambda", config=release_client_config),
+        os.environ.get(FILE_RELEASE_FUNCTION_ENV, ""),
         database_id=database_id, asset_id=asset_id, bucket=asset_bucket,
         keys={rel: key_of[rel] for rel in tree}, versions=versions,
         executing_user=stage.get("executingUserName") or "")

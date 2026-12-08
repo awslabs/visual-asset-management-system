@@ -6,9 +6,7 @@ checks (distributable asset, the asset's own keys, the version read exists, the 
 content-type blocklist), one refused file refuses the run, and a released run writes one
 file-download audit record per file. Nothing is recorded for a refused run."""
 
-import importlib.util
 import json
-import os
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -16,6 +14,8 @@ from botocore.exceptions import ClientError
 
 from backend.backend.handlers.addon.miris import uploadFileRelease
 from models.common import VAMSGeneralErrorResponse
+
+from .conftest import real_blocklist_helper
 
 pytestmark = pytest.mark.unit
 
@@ -25,35 +25,7 @@ BUCKET = "vams-asset-bucket"
 ROOT = f"{ASSET_ID}/"
 USER = "alice@example.com"
 
-_REPO_BACKEND = os.path.join(os.path.dirname(__file__), "..", "..", "..", "..", "backend")
-_S3_SOURCE = os.path.join(_REPO_BACKEND, "common", "s3.py")
-_CONSTANTS_SOURCE = os.path.join(_REPO_BACKEND, "common", "constants.py")
-
-
-def _real_blocklist_helper():
-    """validateUnallowedFileExtensionAndContentType from the real source with the real merged lists.
-
-    tests/conftest.py replaces `common.s3` with a stand-in that allows every file and
-    `common.constants` with a MagicMock, so the helper is executed from its own source segment, as
-    tests/handlers/assets/test_assetExportService_blocklist.py loads it."""
-    spec = importlib.util.spec_from_file_location("constants_for_miris_release", _CONSTANTS_SOURCE)
-    constants = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(constants)
-    with open(_S3_SOURCE, encoding="utf-8") as f:
-        source = f.read()
-    start = source.index("def validateUnallowedFileExtensionAndContentType(")
-    end = source.index("\ndef validateS3AssetExtensionsAndContentType(", start)
-    namespace = {
-        "os": os,
-        "logger": MagicMock(),
-        "UNALLOWED_MIME_LIST": constants.UNALLOWED_MIME_LIST,
-        "UNALLOWED_FILE_EXTENSION_LIST": constants.UNALLOWED_FILE_EXTENSION_LIST,
-    }
-    exec(compile(source[start:end], _S3_SOURCE, "exec"), namespace)
-    return namespace["validateUnallowedFileExtensionAndContentType"]
-
-
-REAL_IS_ALLOWED = _real_blocklist_helper()
+REAL_IS_ALLOWED = real_blocklist_helper()
 
 
 class FakeS3:
@@ -93,18 +65,26 @@ CLEAN_OBJECTS = {(f"{ROOT}scene.usda", "v-scene"): "model/vnd.usda",
                  (f"{ROOT}tex/albedo.png", "v-tex"): "image/png"}
 
 
-def _run(event, objects=None, asset=None, bucket_name=BUCKET, quarantine=None):
+def _run(event, objects=None, asset=None, bucket_name=BUCKET, quarantine=None, failing=None):
+    """Invoke the handler over fakes; `failing` names a read (a module attribute) that raises."""
     s3 = FakeS3(CLEAN_OBJECTS if objects is None else objects)
     audit = MagicMock()
+    reads = {
+        "get_asset_record": MagicMock(return_value=_asset() if asset is None else asset),
+        "asset_bucket_name": MagicMock(return_value=bucket_name),
+        "nested_locations_of_asset": MagicMock(return_value=None),
+    }
+    if failing:
+        reads[failing] = MagicMock(side_effect=RuntimeError("ProvisionedThroughputExceeded"))
     with patch.object(uploadFileRelease, "s3", s3), \
-            patch.object(uploadFileRelease, "get_asset_record",
-                         return_value=_asset() if asset is None else asset), \
-            patch.object(uploadFileRelease, "asset_bucket_name", return_value=bucket_name), \
-            patch.object(uploadFileRelease, "nested_locations_of_asset", return_value=None), \
+            patch.multiple(uploadFileRelease, **reads), \
             patch.object(uploadFileRelease, "check_quarantine_block", quarantine or MagicMock()), \
             patch.object(uploadFileRelease, "validateUnallowedFileExtensionAndContentType", REAL_IS_ALLOWED), \
             patch.object(uploadFileRelease, "log_file_download_bulk", audit):
-        answer = uploadFileRelease.lambda_handler(event, None)
+        try:
+            answer = uploadFileRelease.lambda_handler(event, None)
+        finally:
+            _run.last_audit = audit
     return answer, s3, audit
 
 
@@ -207,15 +187,77 @@ def test_files_in_another_bucket_are_refused():
     audit.assert_not_called()
 
 
-def test_a_missing_version_or_a_failed_head_refuses_the_run():
+def test_a_failed_head_is_a_check_that_cannot_run_and_raises():
+    """An S3 error other than a missing file or version answers nothing about the file, so the function
+    raises: the container reads the FunctionError and exits 1, never 20 (a refused file)."""
     objects = {(f"{ROOT}scene.usda", "v-scene"): "model/vnd.usda",
                (f"{ROOT}tex/albedo.png", "v-tex"): "error:InternalError"}
+
+    with pytest.raises(Exception, match="1 of 2 files could not be checked") as raised:
+        _run(_event(TREE), objects)
+    assert raised.type.__name__ == "ReleaseCheckFailed"
+
+
+def test_a_failed_head_raises_even_when_another_file_is_refused():
+    objects = {(f"{ROOT}scene.usda", "v-scene"): "application/x-sh",
+               (f"{ROOT}tex/albedo.png", "v-tex"): "error:SlowDown"}
+
+    with pytest.raises(Exception, match="1 of 2 files could not be checked"):
+        _run(_event(TREE), objects)
+
+
+@pytest.mark.parametrize("failing", ["get_asset_record", "asset_bucket_name", "nested_locations_of_asset"])
+def test_a_table_or_index_read_that_fails_raises_and_records_nothing(failing):
+    with pytest.raises(RuntimeError, match="ProvisionedThroughputExceeded"):
+        _run(_event(TREE), failing=failing)
+    _run.last_audit.assert_not_called()
+
+
+def test_a_missing_version_is_a_refused_file_not_a_failed_check():
+    objects = {(f"{ROOT}scene.usda", "v-scene"): "model/vnd.usda"}
 
     answer, _, audit = _run(_event(TREE), objects)
 
     assert answer["released"] is False
-    assert answer["refused"] == [{"key": f"{ROOT}tex/albedo.png", "reason": "Error checking file in S3"}]
+    assert answer["refused"] == [{"key": f"{ROOT}tex/albedo.png", "reason": "File not found in S3"}]
     audit.assert_not_called()
+
+
+def test_a_delete_marker_version_is_refused():
+    objects = {**CLEAN_OBJECTS, (f"{ROOT}tex/albedo.png", "v-tex"): "error:405"}
+
+    answer, _, audit = _run(_event(TREE), objects)
+
+    assert answer["released"] is False
+    assert answer["refused"] == [{"key": f"{ROOT}tex/albedo.png",
+                                  "reason": "File version has been archived and cannot be downloaded"}]
+    audit.assert_not_called()
+
+
+def test_the_null_version_is_checked_as_sent_and_refused_when_blocked():
+    """The object written before the bucket was versioned keeps the version "null"; a newer upload does
+    not replace it. Its content type, not the current version's, decides."""
+    files = [{"key": f"{ROOT}scene.usda", "versionId": "null"}]
+    objects = {(f"{ROOT}scene.usda", "null"): "application/x-msdownload",
+               (f"{ROOT}scene.usda", None): "model/vnd.usda"}
+
+    answer, s3, audit = _run(_event(files), objects)
+
+    assert s3.heads == [(BUCKET, f"{ROOT}scene.usda", "null")]
+    assert answer["released"] is False and answer["refused"][0]["key"] == f"{ROOT}scene.usda"
+    audit.assert_not_called()
+
+
+def test_an_allowed_null_version_is_released_and_recorded_as_null():
+    files = [{"key": f"{ROOT}scene.usda", "versionId": "null"}]
+    objects = {(f"{ROOT}scene.usda", "null"): "model/vnd.usda",
+               (f"{ROOT}scene.usda", None): "application/x-msdownload"}
+
+    answer, s3, audit = _run(_event(files), objects)
+
+    assert answer == {"released": True, "fileCount": 1}
+    assert s3.heads == [(BUCKET, f"{ROOT}scene.usda", "null")]
+    assert audit.call_args.args[3] == [{"filePath": "/scene.usda", "versionId": "null"}]
 
 
 def test_an_event_that_is_not_a_cross_call_is_refused():

@@ -86,11 +86,18 @@ def asset_bucket_name(buckets_table, asset: dict) -> Optional[str]:
 
 
 def current_live_file(s3_client, bucket_name: str, asset: dict, file_path: str) -> Optional[Tuple[str, dict]]:
-    """(S3 key, HeadObject response) of the file's current object when it is live, else None.
+    """(S3 key, HeadObject response) of the file's current object when it exists and is not
+    archived, else None: the core stream route's latest-version existence check, one HeadObject of the
+    latest version of the file's key. The key and the head are returned so a caller can apply the core
+    stream route's blocklist to the same object without another S3 call. The core route's nested-asset
+    holder check is not repeated: the binding tags and the per-asset metadata key already keep a
+    nested asset's file from minting a key.
 
-    The check `current_file_is_live` describes, keeping the key and the head so a caller can apply the
-    core stream route's blocklist to the same object without another S3 call. Any S3 error other
-    than a missing object raises."""
+    None when the path names no key of the asset, the key is over the S3 key limit, the current
+    version is a delete marker or absent (404), or the object is archived (`vams-status` archived or
+    deleted, or a GLACIER / DEEP_ARCHIVE storage class). Any other S3 error raises, so a failed check
+    is never read as a live file.
+    """
     location = asset.get("assetLocation")
     location_key = location.get("Key") if isinstance(location, dict) else None
     key = object_key_for_request(location_key, file_path)
@@ -105,20 +112,6 @@ def current_live_file(s3_client, bucket_name: str, asset: dict, file_path: str) 
     if head.get("DeleteMarker", False) or is_file_archived(head):
         return None
     return key, head
-
-
-def current_file_is_live(s3_client, bucket_name: str, asset: dict, file_path: str) -> bool:
-    """Whether the file's current object exists and is not archived: the core stream route's
-    latest-version existence check, one HeadObject of the latest version of the file's key. The
-    core route's nested-asset holder check is not repeated: the binding tags and the per-asset
-    metadata key already keep a nested asset's file from minting a key.
-
-    False when the path names no key of the asset, the key is over the S3 key limit, the current
-    version is a delete marker or absent (404), or the object is archived (`vams-status` archived or
-    deleted, or a GLACIER / DEEP_ARCHIVE storage class). Any other S3 error raises, so a failed check
-    is never read as a live file.
-    """
-    return current_live_file(s3_client, bucket_name, asset, file_path) is not None
 
 
 def stream_uuid(stream_metadata: dict) -> str:

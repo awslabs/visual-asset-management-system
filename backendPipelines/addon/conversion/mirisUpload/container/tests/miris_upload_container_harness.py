@@ -48,6 +48,8 @@ that version reports."""
     def __init__(self):
         self.files = {}
         self.unversioned = set()
+        # Keys whose current object is the version written before the bucket was versioned.
+        self.null_versioned = set()
         self.missing_versions = set()
         self.changes_after_listing = {}
         self.version_etags = {}
@@ -99,6 +101,8 @@ that version reports."""
         if VersionId:
             head["VersionId"] = VersionId
             head["ETag"] = self.version_etags.get((Key, VersionId), head["ETag"])
+        elif Key in self.null_versioned:
+            head["VersionId"] = "null"
         elif Key not in self.unversioned:
             head["VersionId"] = f"v-{Key}"
         return head
@@ -228,4 +232,5 @@ def make_container(monkeypatch, tmp_path):
 
     return types.SimpleNamespace(
         main=main_mod, s3=s3, temp_s3=temp_s3, release=release, miris=miris, miris_cls=miris_cls, run=run,
+        boto3=fake_boto3,
         workdir=tmp_path / "workdir", real_check_geometry=real_check_geometry)

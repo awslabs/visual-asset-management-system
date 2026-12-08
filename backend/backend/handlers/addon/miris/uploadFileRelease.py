@@ -17,7 +17,9 @@ The files pass the checks the core download routes apply before they hand out fi
   (``check_file_eligibility`` with ``validateUnallowedFileExtensionAndContentType``).
 
 One refused file refuses the whole run: the upload is a single package, and a partial one would
-stream an incomplete asset. When every file passes, one ``fileDownload`` record per file is written
+stream an incomplete asset. A check that cannot run (a table or S3 read that fails, other than a
+missing file or version) raises instead of refusing, so the invocation reports a FunctionError and the
+container exits as for any release it cannot read, not as for a refused file. When every file passes, one ``fileDownload`` record per file is written
 to the file-download audit log (``log_file_download_bulk``, the core bulk download's record, with
 ``downloadType`` ``mirisUpload``) before the answer, as the core download records a URL when it is
 issued. Nothing is recorded for a refused run.
@@ -32,6 +34,7 @@ from botocore.config import Config
 
 from common.compliance.quarantineGuard import check_quarantine_block
 from common.downloadEligibility import (
+    MSG_FILE_CHECK_FAILED,
     MSG_KEY_OUTSIDE_ASSET,
     asset_relative_key,
     check_file_eligibility,
@@ -63,7 +66,10 @@ MAX_REPORTED_REFUSALS = 10
 MSG_CROSS_CALL_ONLY = "This function serves only the Miris upload pipeline."
 MSG_BUCKET_MISMATCH = "The files are not in the asset's bucket."
 MSG_BAD_REQUEST = "The release request is not valid."
-MSG_RELEASE_FAILED = "The files could not be checked."
+
+
+class ReleaseCheckFailed(Exception):
+    """A check of the release could not run, so no answer about the files is given."""
 
 try:
     asset_storage_table_name = get_table_name(ResourceKeys.ASSET_STORAGE_TABLE)
@@ -132,6 +138,10 @@ def check_files(request, asset):
 
     with ThreadPoolExecutor(max_workers=MAX_PARALLEL_S3_WORKERS) as pool:
         results = list(pool.map(check_one, request.files))
+    # The core check answers this for an S3 error other than a missing file or version.
+    unchecked = sum(1 for _, _, reason in results if reason == MSG_FILE_CHECK_FAILED)
+    if unchecked:
+        raise ReleaseCheckFailed(f"{unchecked} of {len(results)} files could not be checked")
     released = [entry for _, entry, reason in results if reason is None]
     refusals = [(key, reason) for key, _, reason in results if reason is not None]
     return released, refusals
@@ -155,8 +165,9 @@ def lambda_handler(event, context):
         logger.info(f"Refused the upload of asset {request.assetId}: {e}")
         return refused(_message(e), count=len(request.files))
     except Exception as e:
+        # Raised, not refused: the run fails as a release that cannot be read, never as a blocked file.
         logger.exception(f"Error checking the upload files of asset {request.assetId}: {e}")
-        return refused(MSG_RELEASE_FAILED, count=len(request.files))
+        raise
 
     if refusals:
         logger.info(f"Refused the upload of asset {request.assetId}: {len(refusals)} of "

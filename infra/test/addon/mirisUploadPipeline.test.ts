@@ -455,6 +455,17 @@ describe("Miris upload IAM", () => {
     test("the file release function runs the backend code, reads assets and writes audit records only", () => {
         const [, fn] = functionOf("handlers.addon.miris.uploadFileRelease.lambda_handler");
         expect(fn.Properties.Timeout).toBe(300);
+        // The container waits longer than the function can run, so a slow release is answered, never
+        // invoked a second time (each released invocation writes its audit records).
+        const container = fs.readFileSync(
+            path.join(
+                __dirname,
+                "../../../backendPipelines/addon/conversion/mirisUpload/container/__main__.py"
+            ),
+            "utf8"
+        );
+        const readTimeout = Number(/^RELEASE_READ_TIMEOUT_SECONDS = (\d+)$/m.exec(container)?.[1]);
+        expect(readTimeout).toBeGreaterThan(fn.Properties.Timeout);
         const actions = new Set(
             statementsOf(
                 lambdaRoleId("handlers.addon.miris.uploadFileRelease.lambda_handler")
