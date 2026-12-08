@@ -473,7 +473,7 @@ def build_manifest_outputs(bucket="", files="", previews="", metadata="", result
 def build_manifest_envelope(input_files, input_metadata_s3_location, outputs,
                             aux_bucket, aux_temp_prefix,
                             system_config=None, output_target=None,
-                            aux_preview_pipeline_suffix=""):
+                            aux_preview_pipeline_suffix="", asset_nested_locations=None):
     """The per-pipeline manifest envelope (schemaVersion-stamped): resolved input files plus
     the metadata, output, and auxiliary-bucket locations, the output-target identity, and the
     systemConfig block.
@@ -482,8 +482,12 @@ def build_manifest_envelope(input_files, input_metadata_s3_location, outputs,
     `auxBucket` is the auxiliary bucket NAME only, and `auxTempPrefix` is a bucket-relative
     temporary working prefix. Per-input-file aux preview locations live on each input file entry
     (`auxPreviewPrefix`); `auxPreviewPipelineSuffix` is a per-pipeline viewer subfolder (e.g.
-    '/PotreeViewer', empty by default) a pipeline appends to its input file's preview prefix."""
-    return {
+    '/PotreeViewer', empty by default) a pipeline appends to its input file's preview prefix.
+    `assetNestedLocations` (`fileAttribution.manifest_asset_nested_locations`, written only when given)
+    names, per input asset root, the stored locations of other assets nested in it; a pipeline that reads
+    a file of the run's asset named by a run setting refuses one they hold, and refuses any such file when
+    the key is absent."""
+    envelope = {
         "schemaVersion": MANIFEST_SCHEMA_VERSION,
         "inputFiles": input_files or [],
         "inputMetadataS3Location": input_metadata_s3_location or "",
@@ -501,6 +505,9 @@ def build_manifest_envelope(input_files, input_metadata_s3_location, outputs,
         "auxPreviewPipelineSuffix": aux_preview_pipeline_suffix or "",
         "systemConfig": system_config or {},
     }
+    if asset_nested_locations is not None:
+        envelope["assetNestedLocations"] = asset_nested_locations
+    return envelope
 
 
 def build_manifest_system_config(orchestration_bus_arn="", orchestration_event_prefix=""):

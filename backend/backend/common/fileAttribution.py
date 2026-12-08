@@ -48,6 +48,7 @@ from common.assetLocations import (
     derive_location,
     index_ready,
     names_database,
+    nested_locations_in_index,
     nested_locations_of,
     normalize_base_prefix,
     normalize_location,
@@ -565,6 +566,53 @@ def folder_input_exclude_locations(asset_table, bucket_name: str, asset_root: Op
         return []
     nested = nested_locations_of(asset_table, bucket_name, asset_root, asset_table_name=asset_table_name)
     return sorted(location for location in nested.locations if location.startswith(key))
+
+
+# The nested locations one manifest lists across its `assetNestedLocations`. Every pipeline function and
+# container of the step reads the manifest whole, so the list is bounded; an asset root whose locations
+# would pass the bound gets `locations` None, as a root that cannot be read does.
+MAX_MANIFEST_NESTED_LOCATIONS = 2000
+
+
+def manifest_asset_nested_locations(asset_table, input_files, *,
+                                    asset_table_name: Optional[str] = None) -> List[Dict[str, Any]]:
+    """The manifest's `assetNestedLocations`: one record per distinct asset root among `input_files` (the
+    manifest entries' `assetRootBucket` and `assetRootS3Key`) in which other assets, live or archived, are
+    stored, `{"bucket", "assetRootS3Key", "locations"}`, `locations` sorted. The keys those locations hold are
+    the nested assets' files, not the input asset's, so a pipeline that reads a file of the run's asset named
+    by a run setting refuses one they hold.
+
+    A root with none nested has no record. `locations` is None when the answer is not known: the location
+    index is not ready (or its marker cannot be read), the index cannot be read for the root, or the manifest
+    would list more than MAX_MANIFEST_NESTED_LOCATIONS; a pipeline then refuses every such file of that asset.
+    Entries without an asset root (an earlier step's output that shadows no input) name none."""
+    table_name = asset_table_name or getattr(asset_table, 'name', '')
+    roots = []
+    for entry in input_files or ():
+        bucket = (entry or {}).get('assetRootBucket') or ''
+        root = normalize_location((entry or {}).get('assetRootS3Key'))
+        if bucket and root and (bucket, root) not in roots:
+            roots.append((bucket, root))
+    if not roots:
+        return []
+    ready = index_ready(table_name)
+    records, listed = [], 0
+    for bucket, root in roots:
+        locations = None
+        if ready:
+            try:
+                locations = sorted(nested_locations_in_index(asset_table, bucket, root).locations)
+            except Exception as e:
+                logger.warning(f"The locations nested in {root} could not be read for the manifest: "
+                               f"{type(e).__name__}")
+        if locations is not None and listed + len(locations) > MAX_MANIFEST_NESTED_LOCATIONS:
+            logger.warning(f"{len(locations)} locations are nested in {root}, more than the manifest lists")
+            locations = None
+        if locations == []:
+            continue
+        listed += len(locations or ())
+        records.append({"bucket": bucket, "assetRootS3Key": root, "locations": locations})
+    return records
 
 
 def nested_locations_for_asset_type(asset_table, asset: Optional[Dict[str, Any]], bucket_name: str,
