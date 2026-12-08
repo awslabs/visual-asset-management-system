@@ -202,6 +202,15 @@ class TestAnIdTheTargetDatabaseHolds:
         assert (body["reason"], body["candidateAssets"]) == ("assetIdInUse", [_held("db1")])
         assert _history_rows(m) == [] and _sns_records(m) == []
 
+    def test_a_create_that_finds_the_asset_of_its_own_folder_looks_it_up_again(self):
+        m = _load()
+        _wire_rows(m, [])
+        own_folder = asset_row("db1", ID, "bucket-1", f"{ID}/", BUCKET)
+        m.create_new_asset = MagicMock(side_effect=m.AssetIdInUseError(ID, [own_folder]))
+        response = _handle(m, f"{ID}/late.txt")
+        assert response["batchItemFailures"] == [{"itemIdentifier": "msg-1"}]
+        assert _rejections(m) == []
+
     def test_an_id_lookup_that_fails_returns_the_record_to_its_queue(self):
         m = _load()
         table = _wire_rows(m, [])

@@ -251,7 +251,7 @@ def convert_database_to_ngsi_ld(database_data: Dict[str, Any], bucket_details: O
                     "type": "Property",
                     "value": bucket_details['baseAssetsPrefix']
                 }
-            
+
             if bucket_details.get('assetLayout'):
                 ngsi_ld_entity["assetLayout"] = {
                     "type": "Property",

@@ -262,6 +262,18 @@ describe.each([
         expectCacheSweepAge(template);
     });
 
+    test("gives a job the GPUs Batch assigned: one GPU requirement, not privileged, no device mapping (#2196)", () => {
+        const properties = onlyJobDefinition(template);
+        const container = properties.ContainerProperties;
+        expect(container.ResourceRequirements).toHaveLength(1);
+        expect(container.ResourceRequirements[0].Type).toEqual("GPU");
+        expect(Number(container.ResourceRequirements[0].Value)).toBeGreaterThanOrEqual(1);
+        expect(container.Privileged).toBeUndefined();
+        expect(container.LinuxParameters.Devices).toBeUndefined();
+        expect(container.LinuxParameters.SharedMemorySize).toBeGreaterThan(0);
+        expect(jobEnvironment(properties).NVIDIA_DRIVER_CAPABILITIES).toBeDefined();
+    });
+
     test("names the model's Batch state, which is a state of the machine", () => {
         // The producer reads the stage name from this env var (no literal to read off the source),
         // so the env value itself is joined to the ASL.

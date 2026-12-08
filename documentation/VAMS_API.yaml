@@ -189,7 +189,7 @@ paths:
                             schema:
                                 $ref: "#/components/schemas/createAssetResponse"
                 "400":
-                    description: Invalid parameters or validation error, including a bucketExistingKey inside a folder VAMS reserves for system use (a message that contains "The specified bucketExistingKey is inside a folder VAMS reserves for system use. Choose another location."), a bucketExistingKey that names a file (a message that contains "The specified bucketExistingKey names a file. It must name a folder (a key ending in /) that holds the asset's files."), a bucketExistingKey that shares a key with another asset of the same database in a different bucket (a message that contains "The specified bucketExistingKey is already in use by another asset of this database in a different bucket."), a bucketExistingKey outside the database's own folder on a {databaseId}/{assetId} registration (a message that contains "The specified bucketExistingKey must name a folder inside this database's own folder (the folder named after the database ID) in the database default S3 bucket location."), an assetId equal to the name of such a folder (a message that contains "The specified assetId is the name of a folder VAMS reserves for system use. Choose another asset ID.") and an assetId with two dots in a row (a message that contains "Asset identifier cannot contain two dots in a row ('..')").
+                    description: Invalid parameters or validation error, including a bucketExistingKey inside a folder VAMS reserves for system use (a message that contains "The specified bucketExistingKey is inside a folder VAMS reserves for system use. Choose another location."), a bucketExistingKey that names a file (a message that contains "The specified bucketExistingKey names a file. It must name a folder (a key ending in /) that holds the asset's files."), a bucketExistingKey whose location equals, contains or lies inside the location of another asset of the same database (live or archived) in a different bucket (a message that contains "The specified bucketExistingKey is already in use by another asset of this database in a different bucket."), a derived asset folder that overlaps such a location (a message that contains "This storage location is already in use by another asset of this database in a different bucket."), a bucketExistingKey outside the database's own folder on a {databaseId}/{assetId} registration (a message that contains "The specified bucketExistingKey must name a folder inside this database's own folder (the folder named after the database ID) in the database default S3 bucket location."), an assetId equal to the name of such a folder (a message that contains "The specified assetId is the name of a folder VAMS reserves for system use. Choose another asset ID.") and an assetId with two dots in a row (a message that contains "Asset identifier cannot contain two dots in a row ('..')").
                     content:
                         application/json:
                             schema:
@@ -1063,7 +1063,20 @@ paths:
     /auth/routes/api/allowed:
         get:
             summary: "List the API routes the current user is authorized to call."
-            description: "Retrieve the API routes (and the HTTP methods on each) that the requesting user is authorized to call based on their authorization constraints. Routes with no allowed methods are omitted, and the routes of an add-on the deployment has not enabled, or of a core feature it has turned off (audit log search, natural-language search), are not evaluated. Each {param} path segment is evaluated with the placeholder value 'vams:any', so a route__path criterion that names a concrete value in a parameter position (for example starts_with '/database/projA/') never matches a templated route on this check: under an allow with a positive operator, or a deny with does_not_contain or is_not_one_of, the route is left out although calls on the matching concrete paths are allowed; under a deny with a positive operator, or an allow with does_not_contain or is_not_one_of, the route is listed although those calls are refused with 403. Constraints whose values name only literal segments (for example starts_with '/database/') are reflected exactly."
+            description: "Retrieve the API routes (and the HTTP methods on each) that the requesting user is authorized to call based on their authorization constraints. Routes with no allowed methods are omitted, and the routes of an add-on the deployment has not enabled, or of a core feature it has turned off (audit log search, natural-language search), are not evaluated. Each {param} path segment is evaluated with the placeholder value 'vams:any', so a route__path criterion that names a concrete value in a parameter position (for example starts_with '/database/projA/') never matches a templated route on this check: under an allow with a positive operator, or a deny with does_not_contain or is_not_one_of, the route is left out although calls on the matching concrete paths are allowed; under a deny with a positive operator, or an allow with does_not_contain or is_not_one_of, the route is listed although those calls are refused with 403. Constraints whose values name only literal segments (for example starts_with '/database/') are reflected exactly. With databaseId (and optionally assetId), every route with a {databaseId} segment is decided for those ids instead: the route's path with {databaseId} (and {assetId}) filled in (the asset id in the form the web interface sends it on that route), and the authorization checks the route's handler runs on that database or asset, evaluated from the ids alone (no record is read). A check that depends on more than the database id (a rule on an asset's name, type or tags, or on a record the request does not name) leaves that route with its unscoped answer unless the path check for the scope refuses it. {workflowDatabaseId} and {pipelineDatabaseId} are not filled in: they name a workflow's or pipeline's own database. Without a parameter the response is unchanged."
+            parameters:
+                - name: databaseId
+                  in: query
+                  description: "Decide each route with a {databaseId} segment for this database. GLOBAL is accepted when assetId is not given."
+                  required: false
+                  schema:
+                      $ref: "#/components/schemas/id_regex"
+                - name: assetId
+                  in: query
+                  description: "Also decide {assetId} segments for this asset of the database. Requires databaseId."
+                  required: false
+                  schema:
+                      $ref: "#/components/schemas/asset_id_regex"
             responses:
                 "200":
                     description: Allowed API routes retrieved successfully.
@@ -1071,6 +1084,12 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/allowedApiRoutesResponse'
+                "400":
+                    description: Invalid databaseId or assetId, or assetId without databaseId.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
                 "403":
                     description: Not authorized to list allowed API routes.
                     content:
@@ -4056,7 +4075,7 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/error'
                 "403":
-                    description: Not authorized to revert this asset.
+                    description: Not authorized to revert this asset. A request with revertMetadata set also needs the metadata delete permission.
                     content:
                         application/json:
                             schema:
@@ -4544,7 +4563,7 @@ paths:
                                     - operation
                                     - timestamp
                 "400":
-                    description: Invalid parameters, asset not found, asset not archived, confirmation not provided, the asset's database has been deleted, or unarchiveFiles is true and the asset's stored location is not valid (a message that contains "The asset's storage location is not valid, so its files cannot be changed. Nothing was changed."); nothing is restored.
+                    description: Invalid parameters, asset not found, asset not archived, confirmation not provided, the asset's database has been deleted, unarchiveFiles is true and the asset's stored location is not valid (a message that contains "The asset's storage location is not valid, so its files cannot be changed. Nothing was changed."), or another live asset of the same database in a different bucket holds an overlapping location (a message that contains "This storage location is already in use by another asset of this database in a different bucket."); nothing is restored.
                     content:
                         application/json:
                             schema:
@@ -9991,7 +10010,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: '#/components/schemas/mirisViewerKeyResponse'
                 "400":
-                    description: "Invalid request body, the asset does not exist, the asset is not distributable (`Asset not distributable`) or is quarantined (`Asset is quarantined and cannot be downloaded`), or `miris_asset_uuid` is not a UUID (`state: invalidUuid`)."
+                    description: "Invalid request body, the asset does not exist, the asset's storage bucket is not registered (`Asset location not found`), the asset is not distributable (`Asset not distributable`) or is quarantined (`Asset is quarantined and cannot be downloaded`), or `miris_asset_uuid` is not a UUID (`state: invalidUuid`)."
                     content:
                         application/json:
                             schema:
@@ -10003,13 +10022,19 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: '#/components/schemas/mirisStreamError'
                 "404":
-                    description: "The file records no Miris stream (`state: notStreamed`)."
+                    description: "The file is archived or no longer exists (`state: fileNotFound`), or it records no Miris stream (`state: notStreamed`)."
                     content:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/mirisStreamError'
+                "409":
+                    description: "The asset's storage bucket registration is not connected to this deployment, as the core stream route answers it."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
                 "500":
-                    description: "A minted key could not be recorded (VAMS attempts to delete it from Miris), or the key lifetime is invalid."
+                    description: "The file check could not be completed (an Amazon S3 error other than not found; the file is never read as live), a minted key could not be recorded (VAMS attempts to delete it from Miris), or the key lifetime is invalid."
                     content:
                         application/json:
                             schema:
@@ -13641,6 +13666,14 @@ components:
                         userId:
                             type: string
                             description: "The user the allowed routes were evaluated for"
+                        scope:
+                            type: object
+                            description: "Present only when the request named databaseId: the database, and the asset when assetId was given, the routes were decided for"
+                            properties:
+                                databaseId:
+                                    type: string
+                                assetId:
+                                    type: string
         checkSubscription:
             type: object
             properties:
@@ -16242,6 +16275,7 @@ components:
                         - notStreamed
                         - invalidUuid
                         - notBound
+                        - fileNotFound
             required:
                 - message
         mirisViewerKeyRequest:
@@ -19706,7 +19740,7 @@ components:
                 revertMetadata:
                     type: boolean
                     default: false
-                    description: "Whether to revert metadata and attributes to the target version state. When true, replaces the asset-level metadata and the metadata/attributes of the files the revert restores with the target version's; other files keep theirs."
+                    description: "Whether to revert metadata and attributes to the target version state. When true, replaces the asset-level metadata and the metadata/attributes of the files the revert restores with the target version's; other files keep theirs. Requires the metadata delete permission: the DELETE method on the asset's metadata route and delete access to the asset. Without it the request is refused with 403 before anything is written."
         
         bucket:
             type: object

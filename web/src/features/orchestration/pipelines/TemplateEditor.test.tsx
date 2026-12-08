@@ -254,3 +254,17 @@ describe("TemplateEditor search box", () => {
         );
     });
 });
+
+describe("TemplateEditor route listing scope", () => {
+    it("decides its controls on the listing for the pipeline's database", () => {
+        const { useAllowedRoutes } = require("../permissions/useAllowedRoutes");
+        useAllowedRoutes.mockImplementation((scope?: { databaseId?: string }) => ({
+            loading: false,
+            can: () => scope?.databaseId === "db1",
+        }));
+        setup([T_FREE]);
+        expect(useAllowedRoutes).toHaveBeenCalledWith({ databaseId: "db1" });
+        expect(screen.getByRole("button", { name: "Create Template" })).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Delete" })).toBeInTheDocument();
+    });
+});

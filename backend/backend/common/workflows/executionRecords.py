@@ -17,6 +17,7 @@ import math
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
+from common.constants import SYSTEM_USER_ID
 
 # DynamoDB rejects an item over 400 KB, so every variable-size field of one item — free-form text
 # bodies, tag lists, config snapshots, entity lists — shares ONE byte budget, with a reserve left
@@ -976,7 +977,7 @@ def build_workflow_execution_record(
         # SYSTEM_USER is the reserved identity for a system-initiated action, and the only value the
         # user/user-roles tables and the triggeredByUserId filter resolve; a variant such as
         # "system" matches no user and no filter.
-        "triggeredByUserId": triggered_by_user_id or "SYSTEM_USER",
+        "triggeredByUserId": triggered_by_user_id or SYSTEM_USER_ID,
         "triggerType": trigger_type,
         "executionLogGroupArn": execution_log_group_arn or "",
         # Timestamp of the last Step Functions describe_execution poll for this
@@ -1072,7 +1073,7 @@ def build_skip_record_update(execution_id, workflow_database_id, workflow_id, wo
     base = build_workflow_execution_record(
         execution_id=execution_id, workflow_database_id=workflow_database_id, workflow_id=workflow_id,
         workflow_arn=workflow_arn or "", workflow_execution_arn="", execution_start_date=first_skipped_at,
-        execution_status=EXECUTION_STATUS_SKIPPED, triggered_by_user_id="SYSTEM_USER",
+        execution_status=EXECUTION_STATUS_SKIPPED, triggered_by_user_id=SYSTEM_USER_ID,
         trigger_type="File-Upload", execution_log_group_arn="", is_system=is_system)
     # Terminal from the first write: the stop date is the first skip, like the start date.
     base["executionStopDate"] = first_skipped_at

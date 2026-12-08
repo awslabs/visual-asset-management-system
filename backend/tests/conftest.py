@@ -114,6 +114,10 @@ def _mock_get_asset_object_from_id(database_id=None, asset_id=None, include_arch
 
 sys.modules['common.dynamodb'].get_asset_object_from_id = _mock_get_asset_object_from_id
 sys.modules['common.constants'] = MagicMock()
+# The reserved system identity is compared and written by value, and common.validators reads it when
+# it loads below; a mock attribute would never equal a user id. Pinned to the real constant's value
+# (tests/handlers/auth/test_systemIdentity_reserved.py asserts they match).
+sys.modules['common.constants'].SYSTEM_USER_ID = "SYSTEM_USER"
 sys.modules['common.constants'].STANDARD_JSON_RESPONSE = {
     "statusCode": 200,
     "headers": {
@@ -179,6 +183,17 @@ _fat_module = _s3mk_importlib_util.module_from_spec(_fat_spec)
 _fat_spec.loader.exec_module(_fat_module)
 sys.modules['common.fileAttribution'] = _fat_module
 sys.modules['common'].fileAttribution = _fat_module
+# auxBaseCollisions refuses a location whose auxiliary base overlaps that of an asset of the same database in
+# another bucket. It builds no client (callers pass their table handles), so load the REAL module by path,
+# after assetLocations, which it imports.
+_abc_spec = _s3mk_importlib_util.spec_from_file_location(
+    'common.auxBaseCollisions',
+    os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', 'auxBaseCollisions.py')
+)
+_abc_module = _s3mk_importlib_util.module_from_spec(_abc_spec)
+_abc_spec.loader.exec_module(_abc_module)
+sys.modules['common.auxBaseCollisions'] = _abc_module
+sys.modules['common'].auxBaseCollisions = _abc_module
 # assetLocationConversion reads a v2.6 to v2.7 move's record from the asset row and deletes the old versions
 # it left through the S3 client its caller passes; it builds no client, so load the REAL module by path,
 # after assetLocations and s3MetadataKeys, which it imports.
