@@ -545,7 +545,8 @@ Five behaviors are worth knowing:
     every step's manifest when the step starts: one record per input asset root in which other assets are
     stored, `{"bucket", "assetRootS3Key", "locations"}`, matching an entry's `assetRootBucket` and
     `assetRootS3Key`. A root with no record has none. `locations` is `null` when VAMS cannot list them
-    (the asset location index is not ready or cannot be read, or the manifest would list more than 2,000).
+    (the asset location index is not ready or cannot be read, or the manifest would list more than 2,000,
+    in which case the root that passes the bound and every later root are `null`).
     The field is optional and most pipelines ignore it. A pipeline that reads a file of the run's asset
     named by a run setting, rather than by an input, uses it to accept only the asset's own files: it
     refuses a key one of the locations holds, and refuses every such file when the field, the root's

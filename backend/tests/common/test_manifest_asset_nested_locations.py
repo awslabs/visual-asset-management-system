@@ -12,6 +12,8 @@ than MAX_MANIFEST_NESTED_LOCATIONS.
 """
 
 import sys
+import threading
+import time
 
 import pytest
 
@@ -98,6 +100,59 @@ class TestAnUnknownAnswerIsNone:
                                                      [_entry("q/outer/"), _entry("p/outer/")])
         assert records == [{"bucket": BUCKET, "assetRootS3Key": "q/outer/", "locations": ["q/outer/x/"]},
                            {"bucket": BUCKET, "assetRootS3Key": "p/outer/", "locations": None}]
+
+
+@pytest.mark.unit
+class TestManyRoots:
+    """A cross-asset run names up to MAX_INPUT_FILES_PER_EXECUTION asset roots, read inside the launch request."""
+
+    def _table(self, count):
+        rows = []
+        for i in range(count):
+            rows += [asset_row("db-a", f"r{i:02d}", "reg-1", f"m/r{i:02d}/", BUCKET),
+                     asset_row("db-b", f"n{i:02d}", "reg-1", f"m/r{i:02d}/in/", BUCKET)]
+        table = AttributionAssetTable(rows)
+        index_query = table.meta.client.query.side_effect
+        state = {"now": 0, "most": 0}
+        lock = threading.Lock()
+
+        def slow_query(**kwargs):
+            with lock:
+                state["now"] += 1
+                state["most"] = max(state["most"], state["now"])
+            time.sleep(0.02)
+            try:
+                return index_query(**kwargs)
+            finally:
+                with lock:
+                    state["now"] -= 1
+        table.meta.client.query.side_effect = slow_query
+        return table, state
+
+    @staticmethod
+    def _roots_read(table):
+        prefixes = [kwargs["ExpressionAttributeValues"][":p"] for _, _, kwargs in table.reads]
+        return sorted({prefix.split("/")[1] for prefix in prefixes})
+
+    def test_reads_run_in_parallel_within_the_pool_bound_and_keep_the_roots_order(self):
+        table, state = self._table(20)
+        roots = [f"m/r{i:02d}/" for i in range(20)]
+        records = fa.manifest_asset_nested_locations(table, [_entry(root) for root in roots])
+        assert [r["assetRootS3Key"] for r in records] == roots
+        assert [r["locations"] for r in records] == [[f"{root}in/"] for root in roots]
+        assert 1 < state["most"] <= al.LOOKUP_POOL_SIZE
+
+    def test_no_root_is_read_after_the_batch_that_passes_the_bound(self, monkeypatch):
+        monkeypatch.setattr(fa, "MAX_MANIFEST_NESTED_LOCATIONS", 10)
+        table, _ = self._table(30)
+        roots = [f"m/r{i:02d}/" for i in range(30)]
+        records = fa.manifest_asset_nested_locations(table, [_entry(root) for root in roots])
+        assert [r["assetRootS3Key"] for r in records] == roots
+        assert [r["locations"] for r in records[:10]] == [[f"{root}in/"] for root in roots[:10]]
+        assert all(r["locations"] is None for r in records[10:])
+        # Root 11 passes the bound in the second batch; no later batch is read.
+        batches_read = -(-11 // al.LOOKUP_POOL_SIZE)
+        assert self._roots_read(table) == [f"r{i:02d}" for i in range(batches_read * al.LOOKUP_POOL_SIZE)]
 
 
 @pytest.mark.unit
