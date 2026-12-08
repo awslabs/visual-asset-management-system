@@ -35,6 +35,7 @@ from models.roleConstraints import (
     ImportConstraintsTemplateRequestModel,
     ImportConstraintsTemplateResponseModel
 )
+from common.constants import SYSTEM_USER_ID
 
 # Configure AWS clients with retry configuration
 retry_config = Config(
@@ -229,8 +230,8 @@ def _transform_to_denormalized_format(constraint_data):
         # Metadata
         'dateCreated': constraint_data.get('dateCreated', utc_now().isoformat()),
         'dateModified': utc_now().isoformat(),
-        'createdBy': constraint_data.get('createdBy', 'SYSTEM_USER'),
-        'modifiedBy': constraint_data.get('modifiedBy', 'SYSTEM_USER'),
+        'createdBy': constraint_data.get('createdBy', SYSTEM_USER_ID),
+        'modifiedBy': constraint_data.get('modifiedBy', SYSTEM_USER_ID),
     }
 
     # Create one item per UNIQUE groupId (not per permission)
@@ -282,7 +283,7 @@ def build_constraint_data(constraint, role_name, claims_and_roles):
     """
     constraint_id = str(uuid.uuid4())
     now = utc_now().isoformat()
-    username = claims_and_roles["tokens"][0] if claims_and_roles.get("tokens") else "SYSTEM_USER"
+    username = claims_and_roles["tokens"][0] if claims_and_roles.get("tokens") else SYSTEM_USER_ID
 
     # Map template groupPermissions to API format
     group_permissions = []

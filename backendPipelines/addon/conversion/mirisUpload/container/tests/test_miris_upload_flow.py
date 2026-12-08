@@ -34,7 +34,7 @@ def _start_response():
         "endpoint_url": "https://s3.example.test",
         "region": "us-west-1",
         "access_key_id": "AK",
-        "secret_key": "SK",
+        "secret_key": "SK",  # pragma: allowlist secret - stub credential in a test fake
         "session_token": "ST",
     }
 

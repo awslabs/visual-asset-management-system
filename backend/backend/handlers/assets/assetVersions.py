@@ -19,7 +19,7 @@ from common.constants import STANDARD_JSON_RESPONSE
 from common.apiRoutes import (
     API_CREATE_ASSET_VERSION, API_REVERT_ASSET_VERSION,
     API_GET_ASSET_VERSIONS, API_GET_ASSET_VERSION, API_ASSET_VERSION_BY_ID,
-    API_ASSET_VERSION_ARCHIVE, API_ASSET_VERSION_UNARCHIVE,
+    API_ASSET_VERSION_ARCHIVE, API_ASSET_VERSION_UNARCHIVE, API_ASSET_METADATA,
 )
 from common.validators import validate, parse_show_archived, SHOW_ARCHIVED_INVALID_MESSAGE
 from handlers.authz import CasbinEnforcer
@@ -45,6 +45,7 @@ from models.assetsV3 import (
     AssetVersionResponseModel, AssetVersionsListResponseModel, AssetVersionOperationResponseModel,
     AssetVersionListItemModel, AssetVersionMetadataItemModel, UpdateAssetVersionRequestModel
 )
+from common.constants import SYSTEM_USER_ID
 
 # Concurrency for parallel per-file S3 work (e.g. version revert copies). Bounds
 # Lambda thread/memory use; the client connection pool below is sized to match so
@@ -1893,7 +1894,7 @@ def create_asset_version(databaseId: str, assetId: str, request_model: CreateAss
     bucket, prefix = get_asset_s3_location(asset)
 
     #Get user of request
-    username = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
+    username = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
 
     # Get files based on request
     files_to_version = []
@@ -2001,6 +2002,12 @@ def revert_asset_version(databaseId: str, assetId: str, request_model: RevertAss
     """
     # Get asset and verify permissions
     asset = get_asset_with_permissions(databaseId, assetId, "POST", claims_and_roles)
+
+    # Removing metadata keys is what the metadata routes' DELETE does, so a revert that restores metadata
+    # also needs DELETE on the asset (checked before any write)
+    if request_model.revertMetadata and not CasbinEnforcer(claims_and_roles).enforce(
+            asset_authorization_object(asset, databaseId, assetId), "DELETE"):
+        raise VAMSAuthorizationDeniedResponse()
     
     # Get asset location
     bucket, prefix = get_asset_s3_location(asset)
@@ -2019,7 +2026,7 @@ def revert_asset_version(databaseId: str, assetId: str, request_model: RevertAss
         target_version = {'files': []}
     
     #Get user of request
-    username = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
+    username = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
 
     # Version comment carries the [REVERTED FROM Vx] prefix
     if request_model.comment:
@@ -2225,7 +2232,7 @@ def get_asset_versions(databaseId: str, assetId: str, query_params: Dict,
                 DateModified=deserialized_item.get('dateCreated', ''),
                 Comment=version_comment,
                 description=deserialized_item.get('description', ''),
-                createdBy=deserialized_item.get('createdBy', 'SYSTEM_USER'),
+                createdBy=deserialized_item.get('createdBy', SYSTEM_USER_ID),
                 isCurrent=deserialized_item.get('isCurrentVersion', False),
                 fileCount=file_count,
                 versionAlias=version_alias if version_alias else None,
@@ -2286,7 +2293,7 @@ def get_asset_version_details(databaseId: str, assetId: str, request_model: GetA
             'DateModified': version_metadata.get('dateCreated', ''),
             'Comment': version_metadata.get('comment', ''),
             'description': version_metadata.get('description', ''),
-            'createdBy': version_metadata.get('createdBy', 'SYSTEM_USER')
+            'createdBy': version_metadata.get('createdBy', SYSTEM_USER_ID)
         }
     
     if not version_info:
@@ -2550,6 +2557,17 @@ def handle_revert_version(event, context) -> APIGatewayProxyResponseV2:
             comment=body.get('comment'),
             revertMetadata=body.get('revertMetadata', False)
         )
+
+        # A revert that restores metadata removes metadata keys: the metadata route's DELETE is needed too.
+        # The same route check decides it (and records the denial).
+        if request_model.revertMetadata:
+            metadata_path = API_ASSET_METADATA.path.replace(
+                '{databaseId}', path_params['databaseId']).replace('{assetId}', path_params['assetId'])
+            request_context = event.get('requestContext') or {}
+            metadata_event = {**event, 'requestContext': {
+                **request_context, 'http': {**(request_context.get('http') or {}), 'path': metadata_path}}}
+            if not CasbinEnforcer(claims_and_roles).enforceAPI(metadata_event, 'DELETE'):
+                return authorization_error(event=event)
         
         logger.info(f"Parsed request model - revertMetadata: {request_model.revertMetadata}, comment provided: {bool(request_model.comment)}")
         

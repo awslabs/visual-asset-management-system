@@ -147,6 +147,8 @@ if [ "$MIGRATION_STATUS" -eq 0 ]; then
         echo "  8. Read the bucketRegistrationLayouts report: each registration is listed with its layout; a row listed"
         echo "     'unknownLayout' stores a value this release does not write and is read as {assetId}"
         echo "  9. Read the workflowStateMachineLogging report: a workflow listed 'failed' or 'deferred' needs the step run again"
+        echo "  10. Read the auxBaseCollisionsReport report: each pair lists two assets of one database in different buckets"
+        echo "     that share preview and viewer data; archive one or give it a location the other does not overlap"
     else
         echo "This was a dry run: no rows were deleted and no executions were launched."
         echo "Review the summaries above, then set \"dry_run\": false in the config and re-run with --execute to apply them."
