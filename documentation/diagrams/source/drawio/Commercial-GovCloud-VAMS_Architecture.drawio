@@ -119,6 +119,14 @@
             <mxPoint x="0" y="0" as="offset" />
           </mxGeometry>
         </mxCell>
+        <mxCell id="c-e-fn-aux" value="previews and&lt;br&gt;downloads" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;jumpStyle=arc;jumpSize=10;strokeColor=#545B64;strokeWidth=1.5;endArrow=block;endFill=1;endSize=7;fontSize=14;fontColor=#232F3E;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="c-fn" target="c-aux">
+          <mxGeometry x="0.72" relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="680" y="670" />
+            </Array>
+            <mxPoint x="0" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
         <mxCell id="c-e-assets-sns" value="object&lt;br&gt;events" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;jumpStyle=arc;jumpSize=10;strokeColor=#545B64;strokeWidth=1.5;endArrow=block;endFill=1;endSize=7;fontSize=14;fontColor=#232F3E;labelBackgroundColor=#ffffff;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="c-assets" target="c-sns">
           <mxGeometry x="0.0" relative="1" as="geometry">
             <mxPoint x="0" y="0" as="offset" />
@@ -247,6 +255,14 @@
           <mxGeometry x="0.55" relative="1" as="geometry">
             <Array as="points">
               <mxPoint x="680" y="1575" />
+            </Array>
+            <mxPoint x="0" y="0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="g-e-fn-aux" value="previews and&lt;br&gt;downloads" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;jumpStyle=arc;jumpSize=10;strokeColor=#545B64;strokeWidth=1.5;endArrow=block;endFill=1;endSize=7;fontSize=14;fontColor=#232F3E;labelBackgroundColor=#ffffff;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" edge="1" parent="1" source="g-fn" target="g-aux">
+          <mxGeometry x="0.72" relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="680" y="1740" />
             </Array>
             <mxPoint x="0" y="0" as="offset" />
           </mxGeometry>
