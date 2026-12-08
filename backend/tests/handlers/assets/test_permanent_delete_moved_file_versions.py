@@ -95,10 +95,16 @@ def _record(mode="move", state="complete", source=FILE_KEY, target=TARGET):
 
 
 class _Faulty(_FaultyS3):
-    """The failure harness's client, which can also refuse every HeadObject."""
+    """The failure harness's client, which can also refuse every HeadObject.
+
+    The HeadObject and DeleteObject calls the old-version pool makes from its threads reach moto one at a time.
+    moto deletes a version by reading the key's version list and writing back a filtered copy without a lock, so
+    two deletes of one key's versions at once can put back the version the other removed. The pool still runs
+    its calls together; only moto's part of each call waits for the lock."""
 
     def __init__(self, client):
         super().__init__(client)
+        self._moto = threading.Lock()
         self.deny_heads = False
         # The prefixes listed with a '/' delimiter: the old-key reads; the location delete lists without one
         self.delimited = []
@@ -115,7 +121,12 @@ class _Faulty(_FaultyS3):
     def head_object(self, **kwargs):
         if self.deny_heads:
             raise _access_denied("HeadObject")
-        return self._client.head_object(**kwargs)
+        with self._moto:
+            return self._client.head_object(**kwargs)
+
+    def delete_object(self, **kwargs):
+        with self._moto:
+            return super().delete_object(**kwargs)
 
     def lift(self):
         super().lift()
