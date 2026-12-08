@@ -176,16 +176,45 @@ def is_viewer_supported_file(file_path: str) -> bool:
     return ext is not None and ext in VIEWER_SUPPORTED_EXTENSIONS
 
 
+# Physna folder name standing for an empty path segment. A file's path in its asset keeps its empty segments
+# (``//x.glb`` and ``/x.glb`` are two files, #1977), and Physna names a copy by path, so an empty segment gets
+# a folder of its own here rather than being dropped or merged by Physna.
+EMPTY_SEGMENT_FOLDER = "%2F"
+
+
 def _normalize_relative(relative_path: str) -> str:
-    """Strip leading slashes. Internal helper."""
-    return relative_path.lstrip("/") if relative_path else ""
+    """Drop the one leading ``/`` that marks a path in the asset, and name each empty segment.
+
+    ``/x`` and ``x`` are the same file and give ``x``; ``//x`` is another file and gives ``%2F/x``.
+    """
+    if not relative_path:
+        return ""
+    path = relative_path[1:] if relative_path.startswith("/") else relative_path
+    segments = path.split("/")
+    last = len(segments) - 1
+    return "/".join(
+        EMPTY_SEGMENT_FOLDER if (not segment and index < last) else segment
+        for index, segment in enumerate(segments)
+    )
+
+
+def relative_path_from_physna(path_below_asset: str) -> str:
+    """Inverse of ``build_physna_path`` below the asset folder: the file's path in the asset, with its ``/``.
+
+    ``x.glb`` gives ``/x.glb`` and ``%2F/x.glb`` gives ``//x.glb``.
+    """
+    return "/" + "/".join(
+        "" if segment == EMPTY_SEGMENT_FOLDER else segment
+        for segment in path_below_asset.split("/")
+    )
 
 
 def build_physna_path(database_id: str, asset_id: str, relative_path: str) -> str:
     """Build the Physna asset path: '{databaseId}/{assetId}/{relativePath}'.
 
-    Leading slashes on the relative path are stripped so the result never has
-    a doubled slash.
+    The relative path loses only its one leading slash; every empty segment is named
+    (``EMPTY_SEGMENT_FOLDER``), so distinct files never share a Physna path and the result never has a
+    doubled slash.
     """
     return f"{database_id}/{asset_id}/{_normalize_relative(relative_path)}"
 
