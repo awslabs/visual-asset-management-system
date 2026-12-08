@@ -281,6 +281,7 @@ backend/
 │   │   │                                           #   the trigger evaluates nothing until the closing stamp
 │   │   │                                           #   (written for every revert; close_failed_asset_version_revert
 │   │   │                                           #   closes a failed one best-effort, a crash expires after 20 min)
+│   │   │                                           #   record_indexed_change skips a change inside a finished revert's window)
 │   │   ├── assetUploads.py                         # completion_refusal: record-level checks on a stored upload record
 │   │   │                                           #   (asset/database, upload type, expiry, workflow output), shared by
 │   │   │                                           #   the upload completion and the ingest-asset complete stage, which
