@@ -606,8 +606,9 @@ MAX_CANDIDATE_LOCATIONS = 64
 # Rows read per page while looking for a location among a single file's own previews.
 PREVIEW_LOOKUP_PAGE_SIZE = 25
 # Rows read per page, and pages at most, while looking under a location for a row whose auxiliary base
-# overlaps it (`first_aux_overlap`). The index projects only the keys and bucketId, so a page stays under
-# DynamoDB's 1 MB page limit; the walk covers at most AUX_OVERLAP_PAGE_SIZE * AUX_OVERLAP_MAX_PAGES rows.
+# overlaps it (`first_aux_overlap`): AUX_OVERLAP_MAX_PAGES pages of up to AUX_OVERLAP_PAGE_SIZE rows each.
+# DynamoDB also ends a page at 1 MB, so with long location keys a page holds fewer rows and the walk covers
+# fewer than AUX_OVERLAP_PAGE_SIZE * AUX_OVERLAP_MAX_PAGES rows.
 AUX_OVERLAP_PAGE_SIZE = 1000
 AUX_OVERLAP_MAX_PAGES = MAX_PAGES_PER_LOOKUP
 
@@ -1094,8 +1095,8 @@ def first_aux_overlap(table, bucket: str, location: str, accept: Callable[[Locat
     - rows whose base `B` begins with: the location itself and the folders and single files above it. One
       exact lookup per `candidate_locations(location)`, each read to the end, as `find_conflicts` reads them;
     - rows whose base begins with `B`: every row whose location starts with `B` (for a single file `S` that
-      is its companion folder `S/` and everything in it), read in key order, AUX_OVERLAP_PAGE_SIZE rows a
-      page, until one is admitted.
+      is its companion folder `S/` and everything in it), read in key order, up to AUX_OVERLAP_PAGE_SIZE rows a
+      page (fewer when keys are long), until one is admitted.
 
     `find_conflicts` reads only the first row under a location, which is enough within one bucket, where
     every asset there conflicts. This walk reads past the rows `accept` refuses (another database's, an

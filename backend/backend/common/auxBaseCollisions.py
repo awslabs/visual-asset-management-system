@@ -24,8 +24,16 @@ archived for good, while once one is live, an unarchive of the other is refused.
 unarchived is never its own holder: its row is in its own bucket, which is not read, and it is archived.
 
 Cost. For each other bucket name: one exact index query per candidate location (about two per folder
-level of the new location), and the walk under it, which is one query when its first
-``AUX_OVERLAP_PAGE_SIZE`` rows settle it and at most ``AUX_OVERLAP_MAX_PAGES`` queries.
+level of the new location), and the walk under it, which is one query when its first page settles it and
+at most ``AUX_OVERLAP_MAX_PAGES`` queries of up to ``AUX_OVERLAP_PAGE_SIZE`` rows each (fewer rows when
+keys are long).
+
+A bucket the index cannot answer for. When the walk under the location in one other bucket reaches its
+page bound with no holder and more rows follow, or the location has more candidate locations than the
+index checks, that bucket cannot be checked. A create is then refused (``AUX_OVERLAP_UNCHECKED_MESSAGE``):
+new pairs form only on a create, so it fails closed. The API unarchive and bucket sync's restore skip that
+bucket with a warning and check the others: they meet only pairs older than the check, which
+``auxBaseCollisionsReport`` lists, and archived holders do not count there either.
 """
 
 from typing import Any, Callable, List, Optional
@@ -47,6 +55,9 @@ AUX_OVERLAP_EXISTING_KEY_MESSAGE = ("The specified bucketExistingKey is already 
 # The answer to a create on the location a registration derives, and to an unarchive.
 AUX_OVERLAP_MESSAGE = ("This storage location is already in use by another asset of this database in a "
                        "different bucket.")
+# The answer to a create whose location the index cannot check against one of the other buckets.
+AUX_OVERLAP_UNCHECKED_MESSAGE = ("This storage location cannot be checked against the other buckets of this "
+                                 "database. Choose a narrower location.")
 
 
 def other_bucket_names(buckets_table: Any, bucket_name: str) -> List[str]:
@@ -82,19 +93,34 @@ def assert_no_cross_bucket_aux_overlap(asset_table: Any, buckets_table: Any, ass
 
     An asset of another database does not collide (its auxiliary keys start with its own database id).
     `include_archived` is True on a create and False on an unarchive or a restore (module docstring).
-    Before the location index is ready, or for a location it cannot answer for (more candidate locations
-    than it checks, or a walk past its page limit), the check is skipped with a warning.
+    Before the location index is ready the check is skipped. A bucket the index cannot answer for (a walk
+    past its page bound, or a location with more candidate locations than it checks) refuses a create with
+    AUX_OVERLAP_UNCHECKED_MESSAGE; an unarchive or a restore skips that bucket with a warning and checks the
+    rest.
 
     Raises:
-        AssetLocationInUseError: with `message`; `owner` names the holder for logs only, and `reason` is
-            SHARED_AUX_REASON.
+        AssetLocationInUseError: with `message` for a holder, or AUX_OVERLAP_UNCHECKED_MESSAGE for a create
+            that cannot be checked; `owner` names the holder or the unchecked bucket for logs only, and
+            `reason` is SHARED_AUX_REASON.
     """
     if not bucket_name or not location or not index_ready(asset_table_name):
         return
     holder_of_database = _holder_of(database_id, include_archived)
     try:
         for other in other_bucket_names(buckets_table, bucket_name):
-            entry = first_aux_overlap(asset_table, other, location, holder_of_database)
+            try:
+                entry = first_aux_overlap(asset_table, other, location, holder_of_database)
+            except (LocationTooDeepError, RuntimeError) as e:
+                # shortcut: past AUX_OVERLAP_MAX_PAGES pages (up to AUX_OVERLAP_PAGE_SIZE rows each, fewer when
+                # keys are long) under the location in one other bucket with no holder, that bucket is not
+                # checked: a create is refused, an unarchive or restore skips the bucket. Read the database's
+                # own rows instead if deployments hold that many assets under one location of another bucket.
+                logger.warning(f"Location {location} cannot be checked against bucket {other} of the database "
+                               f"({e})")
+                if include_archived:
+                    raise AssetLocationInUseError(AUX_OVERLAP_UNCHECKED_MESSAGE, owner=f"not checked: bucket "
+                                                  f"{other} ({e})", reason=SHARED_AUX_REASON)
+                continue
             if entry is None:
                 continue
             holder = f"{entry.database_id}:{entry.asset_id} at {entry.location} in bucket {other}"
@@ -103,11 +129,6 @@ def assert_no_cross_bucket_aux_overlap(asset_table: Any, buckets_table: Any, ass
             raise AssetLocationInUseError(message, owner=holder, reason=SHARED_AUX_REASON)
     except VAMSGeneralErrorResponse:
         raise
-    except (LocationTooDeepError, RuntimeError) as e:
-        # shortcut: past AUX_OVERLAP_MAX_PAGES pages of rows under the location in one other bucket with no
-        # holder among them (5,000 rows), the check is skipped; refuse there, or read the database's own rows
-        # instead, if deployments hold that many assets under one location of another bucket.
-        logger.warning(f"Location {location} cannot be checked against the other buckets of the database ({e})")
     except Exception as e:
         logger.exception(f"Error validating the location against the database's other buckets: {e}")
         raise VAMSGeneralErrorResponse("Error validating S3 location")

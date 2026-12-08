@@ -116,6 +116,24 @@ class TestTheApiUnarchive:
                 _holder(LOCATION + "b/", archived=True, asset_id="h-archived"))
         assert _unarchive(m).success is True
 
+    def test_a_bucket_past_the_bound_is_skipped_and_the_next_buckets_holder_refuses_it(self, svc, monkeypatch):
+        monkeypatch.setattr(al, "AUX_OVERLAP_PAGE_SIZE", 2, raising=False)
+        crowd = [asset_row("db2", f"o-{i}", "b3", f"{LOCATION}{i}/", "a-other") for i in range(10, 22)]
+        m = svc(*crowd, _holder(LOCATION))
+        m.buckets_table.scan.return_value = {"Items": [{"bucketName": n} for n in (BUCKET, "a-other", OTHER_BUCKET)]}
+        with pytest.raises(m.VAMSGeneralErrorResponse) as refused:
+            _unarchive(m)
+        assert str(refused.value).endswith(": " + aux.AUX_OVERLAP_MESSAGE)
+        m.asset_table.put_item.assert_not_called()
+        m.unarchive_multi_assetFiles.assert_not_called()
+
+    def test_a_bucket_past_the_bound_alone_does_not_refuse_it(self, svc, monkeypatch):
+        monkeypatch.setattr(al, "AUX_OVERLAP_PAGE_SIZE", 2, raising=False)
+        crowd = [asset_row("db2", f"o-{i}", "b3", f"{LOCATION}{i}/", "a-other") for i in range(10, 22)]
+        m = svc(*crowd)
+        m.buckets_table.scan.return_value = {"Items": [{"bucketName": n} for n in (BUCKET, "a-other", OTHER_BUCKET)]}
+        assert _unarchive(m).success is True
+
     def test_before_the_index_is_ready_it_unarchives_as_before(self, svc, monkeypatch):
         monkeypatch.setattr(aux, "index_ready", lambda name: False)
         m = svc(_holder(LOCATION))
@@ -139,13 +157,13 @@ def _rejected(m):
 class TestBucketSyncDoesNotRestoreIt:
     ARCHIVED_ENTRY = bs._entry(database_id="db1#deleted", asset_id="owner-1", location="projects/alpha/")
 
-    def _run(self, rows):
+    def _run(self, rows, buckets=(OTHER_BUCKET,)):
         m = bs._load()
         bs._wire(m, resolve=[bs._found(self.ARCHIVED_ENTRY)], ready=True)
         m.dynamodb.Table.return_value = _SyncTable(
             [asset_row("db1", "owner-1", "bucket-1", "projects/alpha/", bs.BUCKET, archived=True), *rows])
         m.dynamodb.Table.return_value.scan = MagicMock(
-            return_value={"Items": [{"bucketName": bs.BUCKET}, {"bucketName": OTHER_BUCKET}]})
+            return_value={"Items": [{"bucketName": n} for n in (bs.BUCKET, *buckets)]})
         aux_calls = MagicMock()
         real = aux.assert_no_cross_bucket_aux_overlap
         aux_calls.side_effect = lambda table, buckets, *a, **k: real(table, buckets, *a, **k)
@@ -178,6 +196,23 @@ class TestBucketSyncDoesNotRestoreIt:
         rows = [asset_row("db2", "first-1", "b2", "projects/alpha/a/", OTHER_BUCKET),
                 asset_row("db1", "gone-1", "b2", "projects/alpha/b/", OTHER_BUCKET, archived=True)]
         m, _ = self._run(rows)
+        assert m.restore_archived_asset.call_args.args[:2] == ("bucket-1", "owner-1")
+        assert _rejected(m) == []
+
+    def test_a_bucket_past_the_bound_is_skipped_and_the_next_buckets_holder_stops_the_restore(self, monkeypatch):
+        monkeypatch.setattr(al, "AUX_OVERLAP_PAGE_SIZE", 2, raising=False)
+        crowd = [asset_row("db2", f"o-{i}", "b3", f"projects/alpha/{i}/", "a-other") for i in range(10, 22)]
+        holder = asset_row("db1", "holder-1", "b2", "projects/alpha/", OTHER_BUCKET)
+        m, response = self._run([*crowd, holder], buckets=("a-other", OTHER_BUCKET))
+        assert response["batchItemFailures"] == []
+        m.restore_archived_asset.assert_not_called()
+        [message] = _rejected(m)
+        assert message["reason"] == "archivedOwnerLocationInUse" and message["key"] == "projects/alpha/x.glb"
+
+    def test_control_a_bucket_past_the_bound_alone_does_not_stop_the_restore(self, monkeypatch):
+        monkeypatch.setattr(al, "AUX_OVERLAP_PAGE_SIZE", 2, raising=False)
+        crowd = [asset_row("db2", f"o-{i}", "b3", f"projects/alpha/{i}/", "a-other") for i in range(10, 22)]
+        m, _ = self._run(crowd, buckets=("a-other", OTHER_BUCKET))
         assert m.restore_archived_asset.call_args.args[:2] == ("bucket-1", "owner-1")
         assert _rejected(m) == []
 

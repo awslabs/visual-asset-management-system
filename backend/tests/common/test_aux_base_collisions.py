@@ -168,10 +168,14 @@ class TestSharedCheck:
         wire.check(location="")
         assert wire.index_reads() == []
 
-    def test_a_location_the_index_cannot_answer_for_is_skipped_with_a_warning(self, monkeypatch):
+    def test_a_location_too_deep_for_the_index_refuses_a_create_and_is_skipped_on_an_unarchive(self, monkeypatch):
         too_deep = "/".join(["d"] * 40) + "/"
         wire = _Wire(monkeypatch, [_row(too_deep)])
-        wire.check(location=too_deep)
+        with pytest.raises(aux.AssetLocationInUseError) as raised:
+            wire.check(location=too_deep)
+        assert raised.value.user_message == aux.AUX_OVERLAP_UNCHECKED_MESSAGE
+        assert raised.value.reason == aux.SHARED_AUX_REASON
+        wire.check(location=too_deep, include_archived=False)
         assert wire.index_reads() == []
 
     def test_an_unreadable_index_is_a_generic_error_that_writes_nothing(self, monkeypatch):
@@ -233,17 +237,41 @@ class TestEveryRowUnderTheLocationIsRead:
         wire = _Wire(monkeypatch, rows)
         wire.check(**{"location": "shared/", **kwargs})
 
-    def test_the_reads_per_other_bucket_are_bounded_and_past_the_bound_the_check_is_skipped(self, monkeypatch):
+    def test_past_the_bound_a_create_is_refused_and_an_unarchive_skips_the_bucket(self, monkeypatch):
         """Per other bucket name: one exact query per candidate location (`p/q/`, `p/q`, `p/`, `p`) and at most
-        AUX_OVERLAP_MAX_PAGES pages of the walk under it. Past that, with no holder in the pages read, the index
-        cannot answer and the check is skipped with a warning (the documented limit)."""
+        AUX_OVERLAP_MAX_PAGES pages of the walk under it. Past that, with no holder in the pages read, the bucket
+        cannot be checked: a create is refused with the unchecked text, an unarchive skips the bucket."""
         monkeypatch.setattr(al, "AUX_OVERLAP_PAGE_SIZE", 2, raising=False)
         others = [_row(f"p/q/{i}/", database="db2", asset_id=f"other-{i}") for i in range(10, 30)]
         wire = _Wire(monkeypatch, others + [_row("p/q/zz/")])
-        wire.check(location="p/q/")
+        with pytest.raises(aux.AssetLocationInUseError) as raised:
+            wire.check(location="p/q/")
+        assert raised.value.user_message == aux.AUX_OVERLAP_UNCHECKED_MESSAGE
+        assert raised.value.reason == aux.SHARED_AUX_REASON
+        for secret in (OTHER, "db1", "db2", "other-"):
+            assert secret not in raised.value.user_message
+        assert raised.value.owner.startswith(f"not checked: bucket {OTHER} ")
         walk = wire.walk_reads()
         assert 1 < len(walk) <= al.AUX_OVERLAP_MAX_PAGES
         assert len(wire.index_reads(OTHER)) - len(walk) == 4
+        wire.check(location="p/q/", include_archived=False)
+
+    def test_a_bucket_past_the_bound_does_not_stop_the_check_of_the_next_bucket(self, monkeypatch):
+        """Two other buckets: the first (by name) past the bound, an exact holder in the second. The create is
+        refused, and the unarchive still reads the second bucket and is refused for its holder."""
+        monkeypatch.setattr(al, "AUX_OVERLAP_PAGE_SIZE", 2, raising=False)
+        first = [_row(f"shared/{i}/", database="db2", asset_id=f"other-{i}", bucket="a-other")
+                 for i in range(10, 22)]
+        wire = _Wire(monkeypatch, first + [_row("shared/", asset_id="exact-holder")],
+                     buckets=(MAIN, "a-other", OTHER))
+        with pytest.raises(aux.AssetLocationInUseError) as raised:
+            wire.check(location="shared/")
+        assert raised.value.user_message == aux.AUX_OVERLAP_UNCHECKED_MESSAGE
+        with pytest.raises(aux.AssetLocationInUseError) as raised:
+            wire.check(location="shared/", include_archived=False)
+        assert raised.value.user_message == aux.AUX_OVERLAP_MESSAGE
+        assert raised.value.owner == f"db1:exact-holder at shared/ in bucket {OTHER}"
+        assert wire.index_reads(OTHER)
 
     def test_one_page_settles_a_location_with_few_rows_under_it(self, monkeypatch):
         wire = _Wire(monkeypatch, [_row("p/q/a/", database="db2")])

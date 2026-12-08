@@ -4,6 +4,7 @@
 """createAsset: the ownership check reads the location index once it is ready, and a
 bucketExistingKey may name a folder that has objects but no folder-marker object."""
 
+import json
 import sys
 from unittest.mock import MagicMock
 
@@ -258,6 +259,20 @@ class TestAuxiliaryBaseOverlapInAnotherBucketOfTheDatabase:
         m.assert_location_unique_in_database("db1", "vams-assets", "shared/x/")
         assert table.reads == []
 
+    def test_a_location_one_bucket_cannot_settle_is_refused_with_the_unchecked_text(self, monkeypatch):
+        """More rows of other databases under the location than the walk reads, then an exact holder in the next
+        bucket: the bucketExistingKey create is refused with the unchecked text, not the in-use text."""
+        aux = sys.modules['common.auxBaseCollisions']
+        monkeypatch.setattr(al, "AUX_OVERLAP_PAGE_SIZE", 2, raising=False)
+        m = _load_create_asset(fresh=True)
+        self._wire(m, monkeypatch, buckets=("vams-assets", "a-other", "other-bucket"), conflicts_by_bucket={
+            "a-other": [_entry(database_id="db2", asset_id=f"o-{i}", location=f"shared/{i}/") for i in range(10, 22)],
+            "other-bucket": [_entry(database_id="db1", location="shared/")]})
+        with pytest.raises(m.AssetLocationInUseError) as raised:
+            m.assert_location_unique_in_database("db1", "vams-assets", "shared/", m.AUX_OVERLAP_EXISTING_KEY_MESSAGE)
+        assert raised.value.user_message == aux.AUX_OVERLAP_UNCHECKED_MESSAGE
+        assert raised.value.status_code == 400 and raised.value.reason == "sharedAuxiliaryData"
+
 
 @pytest.mark.unit
 class TestBothCreateBranchesRunTheAuxiliaryBaseCheck:
@@ -310,3 +325,29 @@ class TestBothCreateBranchesRunTheAuxiliaryBaseCheck:
         self._create(m, "projects/synced/")
         m.assert_location_unique_in_database.assert_called_once_with(
             "testdb1", "vams-assets", "assets/projects/synced/", m.AUX_OVERLAP_EXISTING_KEY_MESSAGE)
+
+    def test_an_unchecked_location_is_a_400_through_post_assets_and_writes_nothing(self, monkeypatch):
+        aux = sys.modules['common.auxBaseCollisions']
+        m = _load_create_asset(fresh=True)
+        real_check = m.assert_location_unique_in_database
+        self._wire(m, refuse=False)
+        m.assert_location_unique_in_database = real_check
+        m.buckets_table = MagicMock()
+        m.buckets_table.scan.return_value = {"Items": [{"bucketName": "vams-assets"}, {"bucketName": "other-bucket"}]}
+        monkeypatch.setattr(aux, "index_ready", MagicMock(return_value=True))
+        monkeypatch.setattr(aux, "first_aux_overlap", MagicMock(side_effect=RuntimeError("page limit")))
+        enforcer = MagicMock()
+        enforcer.enforceAPI.return_value = True
+        enforcer.enforce.return_value = True
+        m.CasbinEnforcer = MagicMock(return_value=enforcer)
+        m.request_to_claims = lambda event: {"tokens": ["user1"], "roles": []}
+        body = {"databaseId": "testdb1", "assetId": "asset-1", "assetName": "asset-1",
+                "description": "derived create", "isDistributable": True, "tags": []}
+        event = {"requestContext": {"http": {"method": "POST", "path": "/assets"}}, "body": json.dumps(body)}
+
+        response = m.lambda_handler(event, None)
+
+        assert response["statusCode"] == 400, response["body"]
+        assert json.loads(response["body"])["message"].endswith(aux.AUX_OVERLAP_UNCHECKED_MESSAGE)
+        m.create_prefix_folder.assert_not_called()
+        m.asset_table.put_item.assert_not_called()
