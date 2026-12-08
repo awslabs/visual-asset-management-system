@@ -138,6 +138,7 @@ class TestManyRoots:
         table, state = self._table(20)
         roots = [f"m/r{i:02d}/" for i in range(20)]
         records = fa.manifest_asset_nested_locations(table, [_entry(root) for root in roots])
+        assert len(records) == 20
         assert [r["assetRootS3Key"] for r in records] == roots
         assert [r["locations"] for r in records] == [[f"{root}in/"] for root in roots]
         assert 1 < state["most"] <= al.LOOKUP_POOL_SIZE
@@ -147,6 +148,7 @@ class TestManyRoots:
         table, _ = self._table(30)
         roots = [f"m/r{i:02d}/" for i in range(30)]
         records = fa.manifest_asset_nested_locations(table, [_entry(root) for root in roots])
+        assert len(records) == 30
         assert [r["assetRootS3Key"] for r in records] == roots
         assert [r["locations"] for r in records[:10]] == [[f"{root}in/"] for root in roots[:10]]
         assert all(r["locations"] is None for r in records[10:])
