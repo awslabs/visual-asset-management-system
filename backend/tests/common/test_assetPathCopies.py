@@ -8,8 +8,9 @@ The backend's ``relative_path_in`` (common/assetLocations.py) is the rule. The V
 (``stored_key_path_in_asset`` in its asset_paths.py) copy it to show an execution's stored input key as
 its path in the asset, since neither can import the backend. Each row of
 web/src/common/assetPathCases.testdata.json, the table the backend and web suites already read, is
-asked of all three. The connector copies get the key as the API stores it, with a leading "/", and as an
-S3 key, without one; the backend gets the S3 key. A copy that answers a row differently fails here, named.
+asked of all three, and so is each row of ``FOLDER_NAME_ROWS`` below. The connector copies get the key as
+the API stores it, with a leading "/", and as an S3 key, without one; the backend gets the S3 key. A copy
+that answers a row differently fails here, named.
 """
 
 import importlib.util
@@ -60,6 +61,15 @@ def _rows():
 
 ROWS = _rows()
 
+# A folder location's own name without its trailing "/": not held by the location in the backend and both
+# connector copies. The web's storedKeyPathInAsset answers "/" for it, and every row of the shared table is
+# one the web answers as the backend does (#2442), so these rows are asked of the three Python copies only.
+FOLDER_NAME_ROWS = [
+    pytest.param("projects/building-a/", "projects/building-a", None,
+                 id="folder name without its / | projects/building-a"),
+    pytest.param("fr-t1/db1/x1/", "fr-t1/db1/x1", None, id="folder name without its / | fr-t1/db1/x1"),
+]
+
 
 @pytest.mark.unit
 class TestThreeCopiesAgree:
@@ -69,8 +79,9 @@ class TestThreeCopiesAgree:
 
         - No location: nothing is held.
         - A folder location: its marker; an entry named like the folder, at its own path (a folder has no
-          chain); its name without the trailing "/", not held; a sibling folder that shares its characters, not
-          held; and the same path without the location's first segment (a base prefix), not held.
+          chain); its name without the trailing "/", not held (a row of ``FOLDER_NAME_ROWS``); a sibling
+          folder that shares its characters, not held; and the same path without the location's first segment
+          (a base prefix), not held.
         - A single-file location: its own object; its own preview; a preview marker with no extension, not
           held; a sibling that shares its characters, not held; its companion folder's marker; a file in the
           companion folder whose first segment is not named after the file; a companion entry whose name
@@ -82,6 +93,7 @@ class TestThreeCopiesAgree:
         """
         rows = [tuple(row.values) for row in ROWS]
         folder = [(loc, key, path) for loc, key, path in rows if loc.endswith("/")]
+        folder_names = [tuple(row.values) for row in FOLDER_NAME_ROWS]
         single = [(loc, key, path) for loc, key, path in rows if loc and not loc.endswith("/")]
 
         def name(loc):
@@ -112,7 +124,8 @@ class TestThreeCopiesAgree:
             "no location": any(not loc for loc, _, _ in rows),
             "a folder's marker": any(key == loc and path == "/" for loc, key, path in folder),
             "an entry named like the folder": any(key == loc + name(loc) and path for loc, key, path in folder),
-            "a folder's name without its /": any(key == loc[:-1] and path is None for loc, key, path in folder),
+            "a folder's name without its /": any(
+                loc.endswith("/") and key == loc[:-1] and path is None for loc, key, path in folder_names),
             "a sibling folder sharing the location's characters": any(
                 path is None and key.startswith(loc[:-1]) and not key.startswith(loc) and key != loc[:-1]
                 for loc, key, path in folder),
@@ -151,7 +164,7 @@ class TestThreeCopiesAgree:
         }
         assert [rule for rule, held in rules.items() if not held] == []
 
-    @pytest.mark.parametrize("location,key,path", ROWS)
+    @pytest.mark.parametrize("location,key,path", ROWS + FOLDER_NAME_ROWS)
     def test_every_copy_answers_the_row(self, location, key, path):
         answers = _answers(location, key)
         assert answers == {copy: path for copy in answers}
