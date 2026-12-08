@@ -25,7 +25,7 @@ import ReasonModal from "../components/compliance/ReasonModal";
 import ComplianceAssetCell from "../components/compliance/ComplianceAssetCell";
 import ExecutionFailureReasons from "../components/compliance/ExecutionFailureReasons";
 import { useAssetPageAccess } from "../hooks/useAssetPageAccess";
-import { useAllowedRoutes } from "../features/orchestration/permissions/useAllowedRoutes";
+import { useAllowedRoutesByDatabase } from "../features/orchestration/permissions/useAllowedRoutes";
 import {
     ROW_ACTIONS_STICKY_COLUMNS,
     TIMESTAMP_COLUMN_MIN_WIDTH,
@@ -73,10 +73,19 @@ const assetLabel = (item: QuarantinedAsset): string => item.assetName || item.as
 const ComplianceQuarantine: React.FC = () => {
     // Asset names link to the asset page only when the caller may open it.
     const { canOpenAsset } = useAssetPageAccess();
-    const { can: canCallRoute } = useAllowedRoutes();
-    const canRelease = canCallRoute("POST", QUARANTINE_RELEASE_API_ROUTE);
-    const canGrantException = canCallRoute("POST", QUARANTINE_EXCEPTION_API_ROUTE);
     const [items, setItems] = useState<QuarantinedAsset[]>([]);
+    // Release and Exception are decided for each row's own database: one scoped listing per
+    // distinct database among the rows shown (useAllowedRoutesByDatabase).
+    const routeAccess = useAllowedRoutesByDatabase(items.map((item) => item.databaseId));
+    const canReleaseRow = (item: QuarantinedAsset) =>
+        routeAccess.canFor(item.databaseId, "POST", QUARANTINE_RELEASE_API_ROUTE);
+    const canGrantExceptionRow = (item: QuarantinedAsset) =>
+        routeAccess.canFor(item.databaseId, "POST", QUARANTINE_EXCEPTION_API_ROUTE);
+    // The Actions column is shown when the unscoped listing allows an action, or any row's does.
+    const canRelease =
+        routeAccess.can("POST", QUARANTINE_RELEASE_API_ROUTE) || items.some(canReleaseRow);
+    const canGrantException =
+        routeAccess.can("POST", QUARANTINE_EXCEPTION_API_ROUTE) || items.some(canGrantExceptionRow);
     const [loading, setLoading] = useState(true);
     // Why the last listing load failed.
     const [error, setError] = useState<string | null>(null);
@@ -396,16 +405,17 @@ const ComplianceQuarantine: React.FC = () => {
                                           <SpaceBetween direction="horizontal" size="s">
                                               {/* Per row: the service computes whether the
                                                   caller may act in the row's database. */}
-                                              {canRelease && itemAllows(item, "release") && (
-                                                  <Button
-                                                      variant="inline-link"
-                                                      ariaLabel={`Release ${assetLabel(item)}`}
-                                                      onClick={() => setReleaseTarget(item)}
-                                                  >
-                                                      Release
-                                                  </Button>
-                                              )}
-                                              {canGrantException &&
+                                              {canReleaseRow(item) &&
+                                                  itemAllows(item, "release") && (
+                                                      <Button
+                                                          variant="inline-link"
+                                                          ariaLabel={`Release ${assetLabel(item)}`}
+                                                          onClick={() => setReleaseTarget(item)}
+                                                      >
+                                                          Release
+                                                      </Button>
+                                                  )}
+                                              {canGrantExceptionRow(item) &&
                                                   itemAllows(item, "exception") && (
                                                       <Button
                                                           variant="inline-link"

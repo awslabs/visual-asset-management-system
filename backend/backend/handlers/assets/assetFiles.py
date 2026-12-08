@@ -90,6 +90,7 @@ from handlers.assets.assetVersions import validate_asset_version_exists, get_all
 from common.compliance.quarantineGuard import (
     QUARANTINE_COPY_BLOCK_MESSAGE, QuarantineBlockedResponse, check_quarantine_block, quarantine_refusal,
 )
+from common.constants import SYSTEM_USER_ID
 
 # Configure AWS clients with retry configuration
 region = os.environ.get('AWS_REGION', 'us-east-1')
@@ -737,7 +738,7 @@ def build_change_metadata(change_source, user_id, from_db=None, from_asset=None,
     normalized_from_path = normalize_history_file_path(from_path) if from_path else ""
     return {
         VAMS_CHANGE_SOURCE_METADATA_KEY: change_source,
-        VAMS_CHANGE_USER_ID_METADATA_KEY: user_id or "SYSTEM_USER",
+        VAMS_CHANGE_USER_ID_METADATA_KEY: user_id or SYSTEM_USER_ID,
         VAMS_CHANGE_WORKFLOW_ID_METADATA_KEY: "",
         VAMS_CHANGE_WORKFLOW_EXECUTION_ID_METADATA_KEY: "",
         VAMS_CHANGE_ASSET_ID_FROM_METADATA_KEY: from_asset or "",
@@ -3061,7 +3062,7 @@ def build_archive_history_record(database_id, asset_id, relative_file_path, vers
         "assetId": asset_id,
         "filePath": relative_file_path,
         "changeSource": change_source,
-        "changeUserId": user_id or "SYSTEM_USER",
+        "changeUserId": user_id or SYSTEM_USER_ID,
         "recordCreated": utc_now().isoformat() + "Z",
         "s3LastModified": "",
     }
@@ -3160,7 +3161,7 @@ def archive_file(databaseId: str, assetId: str, file_path: str, is_prefix: bool,
         raise VAMSGeneralErrorResponse(f"Error checking file.")
     
     # Acting user for change-history provenance
-    acting_user = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
+    acting_user = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
 
     # Archive file(s)
     affected_files = []
@@ -3307,7 +3308,7 @@ def unarchive_file(databaseId: str, assetId: str, file_path: str, claims_and_rol
         metadata = version_head.get('Metadata', {}).copy()
 
         # Extract acting user for provenance tracking
-        acting_user = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
+        acting_user = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
 
         # Overlay unarchive provenance (no from-fields for unarchive)
         provenance = build_change_metadata(
@@ -3538,7 +3539,7 @@ def copy_file(databaseId: str, assetId: str, source_path: str, dest_path: str, d
         raise VAMSGeneralErrorResponse(f"Destination file already exists.")
 
     # Extract acting user for provenance tracking
-    acting_user = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
+    acting_user = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
 
     # Copy the file with change provenance
     success = copy_s3_object(
@@ -3718,7 +3719,7 @@ def move_file(databaseId: str, assetId: str, source_path: str, dest_path: str, c
         raise VAMSGeneralErrorResponse("Error checking destination file.")
 
     # Extract acting user for provenance tracking
-    acting_user = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
+    acting_user = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
 
     # Classify the change source (move vs rename)
     change_source = classify_move_change_source(source_path, dest_path)
@@ -3849,7 +3850,7 @@ def revert_file_version(databaseId: str, assetId: str, file_path: str, version_i
         # provenance so the new current version reflects the revert action.
         source_head = s3_client.head_object(Bucket=bucket, Key=full_key, VersionId=version_id)
         new_metadata = source_head.get('Metadata', {}).copy()
-        acting_user = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
+        acting_user = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
         new_metadata.update(build_change_metadata(VAMS_CHANGE_SOURCE_FILE_REVERT, acting_user, from_version=version_id))
 
         # Use copy() which automatically handles multipart for large files
@@ -4236,7 +4237,7 @@ def set_primary_file(databaseId: str, assetId: str, file_path: str, primary_type
         
         # Record the new version as a metadata-only change by the acting user, copied from the
         # current version whose content it keeps
-        acting_user = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
+        acting_user = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
         new_metadata.update(build_change_metadata(
             VAMS_CHANGE_SOURCE_FILE_METADATA_UPDATE,
             acting_user,

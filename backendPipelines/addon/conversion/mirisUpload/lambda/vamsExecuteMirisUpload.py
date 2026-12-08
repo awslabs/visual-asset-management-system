@@ -33,7 +33,9 @@ COMPLIANCE_ASSET_STATE_STORAGE_TABLE_NAME = os.environ.get(
 
 # The stored trigger type of a user-launched run, rendered into the configuration as {{triggerType}}.
 MANUAL_TRIGGER_TYPE = "Manual"
-# The identity a trigger-launched run executes as.
+# The identity a trigger-launched run executes as. A separate artefact from the backend, so it keeps its
+# own copy of SYSTEM_USER_ID (backend/backend/common/constants.py); tests/test_miris_upload_system_identity.py
+# holds the two equal.
 SYSTEM_USER = "SYSTEM_USER"
 # The asset metadata key naming the root file of an automatic run.
 ROOT_FILE_METADATA_KEY = "miris_root_file"

@@ -22,9 +22,10 @@ jest.mock("../api/queries", () => ({
 }));
 
 // Mock the useAllowedRoutes hook
-jest.mock("../permissions/useAllowedRoutes", () => ({
-    useAllowedRoutes: jest.fn(),
-}));
+jest.mock("../permissions/useAllowedRoutes", () =>
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    require("../permissions/allowedRoutesMock.testdata").allowedRoutesModuleMock(jest.fn())
+);
 
 // Mock appCache
 jest.mock("../../../services/appCache", () => ({
