@@ -46,10 +46,10 @@ jest.mock("../services/ComplianceService", () => ({
 }));
 
 const service = () =>
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     require("../services/ComplianceService");
 const api = () =>
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     require("../services/APIService");
 
 const body = { schemaFormat: "vams-rules-v1", rules: {} };

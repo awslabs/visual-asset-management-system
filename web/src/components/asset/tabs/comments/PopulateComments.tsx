@@ -30,7 +30,7 @@ interface CommentType {
 
 interface AssetType {
     assetId: string;
-    assetLocation: Object;
+    assetLocation: object;
     assetName: string;
     assetType: string;
     currentVersion: {

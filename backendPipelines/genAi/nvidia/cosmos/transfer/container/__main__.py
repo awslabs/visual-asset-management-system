@@ -206,6 +206,86 @@ CONTROL_PATH_RULE = (
 
 
 NO_ASSET_ROOT_RULE = "A control path is not available on a step whose input file an earlier step produced."
+NESTED_CONTROL_PATH_RULE = ("The control path must name a file of the run's asset, not of an asset stored "
+                            "inside its folder.")
+NESTED_LOCATIONS_UNKNOWN = ("A control path is not available: VAMS could not list the assets stored inside the "
+                            "run's asset. The asset location index may not be ready (run the assetLocationIndex "
+                            "migration step), the read failed (run again), or more than 2,000 are stored there.")
+
+
+# The preview file marker, `{file}.previewFile.{ext}` (the backend's `s3PathPatterns`).
+PREVIEW_FILE_PATTERN = ".previewFile."
+
+
+# `normalize_location`, `_is_preview_of` and `contains` repeat the backend's location rule
+# (`common/assetLocations.py`), because pipeline code cannot import `backend/`;
+# `backendPipelines/tests/test_cosmos_control_location_rule_matches_core.py` holds them to it.
+def normalize_location(key: Optional[str]) -> str:
+    """The location key in its stored S3 form: no leading ``/``; empty for no location."""
+    return (key or "").lstrip("/")
+
+
+def _is_preview_of(base_key: str, object_key: str) -> bool:
+    """Whether ``object_key`` is ``{base_key}.previewFile.{ext}``, a preview directly beside the base key."""
+    stem = base_key + PREVIEW_FILE_PATTERN
+    if not object_key.startswith(stem):
+        return False
+    extension = object_key[len(stem):]
+    return bool(extension) and "/" not in extension
+
+
+def contains(location: Optional[str], object_key: Optional[str]) -> bool:
+    """Whether an S3 object key belongs to an asset location.
+
+    A folder location contains every key that starts with it, the folder marker
+    itself included. A single-file location contains its own key, every key under
+    ``{file key}/`` and its own previews. An empty location contains nothing.
+    """
+    loc = normalize_location(location)
+    if not loc or not object_key:
+        return False
+    if loc.endswith("/"):
+        return object_key.startswith(loc)
+    return object_key == loc or object_key.startswith(loc + "/") or _is_preview_of(loc, object_key)
+
+
+def nested_locations_of_root(manifest, bucket, root):
+    """The stored locations of other assets nested in the run asset's location (``root`` in ``bucket``),
+    from the manifest's ``assetNestedLocations``, which VAMS writes when the execution starts: ``[]`` when
+    none are. None when the manifest does not say (no such field, or a record VAMS could not complete), so
+    a file of the asset named by a run setting cannot be shown to be the asset's own."""
+    records = manifest.get("assetNestedLocations") if isinstance(manifest, dict) else None
+    if not isinstance(records, list) or not bucket or not normalize_location(root):
+        return None
+    root = normalize_location(root)
+    for record in records:
+        if (isinstance(record, dict) and record.get("bucket") == bucket
+                and normalize_location(record.get("assetRootS3Key")) == root):
+            locations = record.get("locations")
+            if not isinstance(locations, list) or not all(isinstance(loc, str) for loc in locations):
+                return None
+            return locations
+    return []
+
+
+def held_by_nested(nested_locations, object_key) -> bool:
+    """Whether a location of another asset nested in the run asset's holds ``object_key``: the key is
+    that asset's file."""
+    return any(contains(location, object_key) for location in nested_locations or ())
+
+
+def run_nested_locations(definition: Dict):
+    """The stored locations of other assets nested in the run's asset root, from the step's manifest
+    (``inputManifestS3Location``, an ``s3://`` location VAMS wrote): ``[]`` when none are, None when the
+    manifest cannot be read or does not list them. Never read from the definition itself."""
+    location = definition.get("inputManifestS3Location") or ""
+    if not isinstance(location, str) or not location.startswith("s3://"):
+        return None
+    # The root's bucket as control_input_s3_uri takes it: the input's bucket when none is named.
+    bucket = definition.get("inputAssetRootBucket") or parse_s3_uri(definition.get("inputS3AssetFilePath") or "")[0]
+    return nested_locations_of_root(
+        manifest_io._get_json(location), (bucket or "").strip(),
+        (definition.get("inputAssetRootS3Key") or "").strip())
 
 
 def normalize_control_path(value) -> str:
@@ -225,12 +305,15 @@ def normalize_control_path(value) -> str:
     return "/".join(segments)
 
 
-def control_input_s3_uri(control_path: str, definition: Dict, input_s3_path: str, asset_id: str) -> str:
+def control_input_s3_uri(control_path: str, definition: Dict, input_s3_path: str, asset_id: str,
+                         nested_locations=None) -> str:
     """The ``s3://`` URI of the control input: ``control_path`` under the asset root.
 
     The asset root is the manifest's ``inputAssetRootS3Key`` in ``inputAssetRootBucket`` (the input's
     bucket when the definition names no root bucket). A definition that names no asset root has no control
-    input available and raises ``ValueError``, as does a path that is not a file within the root."""
+    input available and raises ``ValueError``, as does a path that is not a file within the root, or one
+    that a location of another asset stored inside the root holds (``nested_locations``, from the step's
+    manifest; None when the run does not list them, and then no control input is available)."""
     relative = normalize_control_path(control_path)
     if not relative:
         raise ValueError(CONTROL_PATH_RULE)
@@ -243,6 +326,10 @@ def control_input_s3_uri(control_path: str, definition: Dict, input_s3_path: str
     key = posixpath.normpath(root + relative)
     if not key.startswith(root) or key == root.rstrip("/"):
         raise ValueError(CONTROL_PATH_RULE)
+    if nested_locations is None:
+        raise ValueError(NESTED_LOCATIONS_UNKNOWN)
+    if held_by_nested(nested_locations, key):
+        raise ValueError(NESTED_CONTROL_PATH_RULE)
     return f"s3://{bucket}/{key}"
 
 
@@ -411,7 +498,8 @@ def main():
 
         # A control input the run names is located, and its path checked, before any model or file
         # is fetched.
-        control_s3_uri = (control_input_s3_uri(control_path, definition, input_s3_asset_file_path, asset_id)
+        control_s3_uri = (control_input_s3_uri(control_path, definition, input_s3_asset_file_path, asset_id,
+                                               run_nested_locations(definition))
                           if normalize_control_path(control_path) else "")
 
         # Determine prompt (cosmosPrompt takes precedence)

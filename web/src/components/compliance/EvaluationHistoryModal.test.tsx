@@ -31,7 +31,7 @@ jest.mock("../../services/ComplianceService", () => ({
 }));
 
 const service = () =>
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     require("../../services/ComplianceService");
 
 const lastTable = () => mockTableProps[mockTableProps.length - 1];

@@ -16,7 +16,7 @@ _VAMS is categorized as an AWS Spatial Data Plane solution._
 
 ## Introduction
 
-**Visual Asset Management System (VAMS)** is a purpose-built, AWS-native solution for managing, visualizing, and processing specialized visual assets — including 3D models, point clouds, CAD files, geospatial data, and simulation environments — used in Physical AI and Spatial Computing.
+**Visual Asset Management System (VAMS)** is a purpose-built, AWS-native solution for managing, visualizing, and processing traditional files to specialized visual assets — including media, 3D models, point clouds, CAD files, geospatial data, IoT, and simulation environments — used in Physical AI and Spatial Computing.
 
 Organizations working with 3D data face a common set of challenges: spatial assets are large and diverse in format, siloed across local systems and specialized tools, difficult to version or track lineage, and inaccessible to non-engineering teams that need them. VAMS solves the challenge of **spatial data sovereignty and access democratization** by providing a single pane of glass for an organization's spatial data source of truth.
 
@@ -78,7 +78,7 @@ VAMS deploys as a serverless architecture using AWS CDK with 16 core nested Clou
 
 ### Prerequisites
 
--   Python 3.12+, Docker (or a Docker-compatible CLI such as [Finch](https://aws.github.io/finch/) or [Podman](https://podman.io/)), Node.js 22+, npm 11 (11.10.0 or later; npm 12 is not supported), AWS CLI
+-   Python 3.12+, Docker (or a Docker-compatible CLI such as [Finch](https://runfinch.com/) or [Podman](https://podman.io/)), Node.js 22+, npm 11 (11.10.0 or later; npm 12 is not supported), AWS CLI
 -   The AWS CDK CLI is pinned in `infra/package.json` and installed with the `infra/` dependencies; the commands below run it as `npx cdk`
 
 ### Deploy

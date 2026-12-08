@@ -45,7 +45,7 @@ jest.mock("../services/FileOperationsService", () => ({
     generateBulkDownloadUrlMap: jest.fn().mockResolvedValue({}),
 }));
 
-// eslint-disable-next-line @typescript-eslint/no-var-requires
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const AssetDownloadsPage = require("./AssetDownload").default;
 
 const renderPage = () =>

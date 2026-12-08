@@ -73,6 +73,8 @@ def lambda_handler(event, context):
         "inputRelativePath": event.get("inputRelativePath") or "",
         "inputAssetRootS3Key": event.get("inputAssetRootS3Key") or "",
         "inputAssetRootBucket": event.get("inputAssetRootBucket") or "",
+        # The step's manifest; the container reads the run asset's nested locations from it.
+        "inputManifestS3Location": event.get("inputManifestS3Location") or "",
         "inputMetadataS3Location": input_metadata_s3_location,
         "inputConfigurationS3Location": input_configuration_s3_location,
         "externalSfnTaskToken": external_sfn_task_token

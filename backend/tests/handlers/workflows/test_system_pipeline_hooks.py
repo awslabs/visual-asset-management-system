@@ -321,7 +321,7 @@ class TestExecuteHandlerSystemTrigger:
         assert response["statusCode"] == 200
         assert set(manifest) == {"schemaVersion", "inputFiles", "inputMetadataS3Location", "outputs",
                                  "outputTarget", "auxBucket", "auxTempPrefix",
-                                 "auxPreviewPipelineSuffix", "systemConfig"}
+                                 "auxPreviewPipelineSuffix", "systemConfig", "assetNestedLocations"}
         assert "systemExecutionContext" not in main
         assert main["triggerType"] == "Manual"
 
