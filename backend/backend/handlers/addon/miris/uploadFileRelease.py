@@ -65,7 +65,6 @@ MAX_REPORTED_REFUSALS = 10
 
 MSG_CROSS_CALL_ONLY = "This function serves only the Miris upload pipeline."
 MSG_BUCKET_MISMATCH = "The files are not in the asset's bucket."
-MSG_BAD_REQUEST = "The release request is not valid."
 
 
 class ReleaseCheckFailed(Exception):
@@ -155,8 +154,10 @@ def lambda_handler(event, context):
     try:
         request = parse(_parse_body(event), model=MirisUploadReleaseRequestModel)
     except (ValidationError, ValueError) as e:
-        logger.warning(f"Refused a release request that does not parse: {type(e).__name__}")
-        return refused(MSG_BAD_REQUEST)
+        logger.warning(f"The release request does not parse: {type(e).__name__}")
+        # Raised, not refused: a request the pipeline cannot form (such as a tree over the file limit)
+        # fails the run as a release that cannot be checked, never as a refused file.
+        raise
 
     try:
         asset = get_asset_record(asset_table, request.databaseId, request.assetId)

@@ -271,8 +271,18 @@ def test_an_event_that_is_not_a_cross_call_is_refused():
                                  json.dumps({"databaseId": DATABASE_ID, "assetId": ASSET_ID,
                                              "bucket": BUCKET, "files": []})],
                          ids=["not-json", "missing-fields", "no-files"])
-def test_a_request_that_does_not_parse_is_refused(raw):
-    answer, s3, audit = _run(_event(TREE, raw=raw))
+def test_a_request_that_does_not_parse_raises(raw):
+    """A request the model refuses (for example a tree over the file limit) is a release that cannot
+    be checked: the function raises, so the run exits 1, not 20."""
+    with pytest.raises(Exception):
+        _run(_event(TREE, raw=raw))
+    _run.last_audit.assert_not_called()
 
-    assert answer["released"] is False and s3.heads == []
-    audit.assert_not_called()
+
+def test_a_tree_over_the_file_limit_raises():
+    from models.addon.miris import MAX_UPLOAD_RELEASE_FILES
+
+    files = [{"key": f"{ROOT}f{i}.png", "versionId": "v"} for i in range(MAX_UPLOAD_RELEASE_FILES + 1)]
+    with pytest.raises(Exception):
+        _run(_event(files))
+    _run.last_audit.assert_not_called()

@@ -97,6 +97,7 @@ from . import mirisIntegration
 from .streamMetadata import (
     asset_bucket_name,
     current_live_file,
+    file_version_head,
     file_path_for_asset,
     load_readable_asset,
     read_stream_metadata,
@@ -248,7 +249,7 @@ def _handle_post(event, context):
         return refused
 
     file_path = file_path_for_asset(asset, asset_id, request_model.filePath)
-    missing, object_key = _file_check_refusal(asset, file_path, event)
+    missing, live_file = _file_check_refusal(asset, file_path, event)
     if missing:
         return missing
 
@@ -271,6 +272,12 @@ def _handle_post(event, context):
             event=event,
         )
 
+    source_version_id = _source_version_id(stream_metadata)
+    object_key = live_file[1]
+    blocked = _streamed_version_refusal(live_file, source_version_id, event)
+    if blocked:
+        return blocked
+
     try:
         ttl_minutes = _viewer_key_ttl_minutes()
     except ValueError:
@@ -283,7 +290,7 @@ def _handle_post(event, context):
         return unbound
 
     return _mint_key(event, context, deadline, ttl_minutes, database_id, asset_id, file_path,
-                     miris_asset_uuid, object_key, stream_metadata.get(MIRIS_SOURCE_VERSION_ID_KEY))
+                     miris_asset_uuid, object_key, source_version_id)
 
 
 def _distribution_refusal(asset, database_id, asset_id, event):
@@ -302,13 +309,12 @@ def _distribution_refusal(asset, database_id, asset_id, event):
 
 def _file_check_refusal(asset, file_path, event):
     """The core stream route's checks of the asset's bucket and of a file's latest version: the
-    bucket registration is connected (409 otherwise, as `require_connected` answers it), the
-    file's current object exists and is not archived, and its key and content type pass the
-    extension and content-type blocklist (`validateUnallowedFileExtensionAndContentType`, 400 with
-    the stream route's message otherwise). A file archived or removed keeps its `miris_*` metadata,
-    so without this check its Miris copy would still stream. Returns (None, the file's S3 key) for a
-    live file that passes, else (the refusal, None). A failed S3 call raises, so the request fails
-    rather than reading the file as live."""
+    bucket registration is connected (409 otherwise, as `require_connected` answers it), and the
+    file's current object exists and is not archived. A file archived or removed keeps its
+    `miris_*` metadata, so without this check its Miris copy would still stream. Returns (None,
+    (bucket name, the file's S3 key, the current object's HeadObject response)) for a live file, else
+    (the refusal, None). A failed S3 call raises, so the request fails rather than reading the file
+    as live."""
     try:
         bucket_name = asset_bucket_name(buckets_table, asset)
     except BucketNotConnectedError as refusal:
@@ -317,17 +323,43 @@ def _file_check_refusal(asset, file_path, event):
         return general_error(body={"message": "Asset location not found"}, event=event), None
     live = current_live_file(s3, bucket_name, asset, file_path)
     if live is None:
-        return general_error(
-            status_code=404,
-            body={"message": "File not found", "state": STATE_FILE_NOT_FOUND},
-            event=event,
-        ), None
+        return _file_not_found(event), None
     object_key, head = live
-    # The stream route reads a missing ContentType as application/octet-stream.
+    return None, (bucket_name, object_key, head)
+
+
+def _file_not_found(event):
+    return general_error(
+        status_code=404,
+        body={"message": "File not found", "state": STATE_FILE_NOT_FOUND},
+        event=event,
+    )
+
+
+def _source_version_id(stream_metadata: dict) -> str:
+    """The S3 version the file's Miris asset was built from (`miris_source_version_id`), or '' when
+    the stream metadata records none."""
+    value = stream_metadata.get(MIRIS_SOURCE_VERSION_ID_KEY)
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _streamed_version_refusal(live_file, source_version_id, event):
+    """The core stream route's extension and content-type blocklist, applied to the version the key
+    streams. The Miris asset was built from the source version, so its HeadObject decides when the
+    stream metadata names one, as the stream route heads a version it is asked for; a source version
+    that no longer exists or is a delete marker answers 404 `state: fileNotFound`. Without one, the
+    current object's head decides. A missing ContentType is read as application/octet-stream, as
+    the stream route reads it. Returns None when the version passes, else the refusal (400 with the
+    stream route's message). A failed S3 call raises."""
+    bucket_name, object_key, head = live_file
+    if source_version_id:
+        head = file_version_head(s3, bucket_name, object_key, source_version_id)
+        if head is None:
+            return _file_not_found(event)
     if not validateUnallowedFileExtensionAndContentType(
             object_key, head.get("ContentType", "application/octet-stream")):
-        return validation_error(body={"message": MSG_FILE_TYPE_NOT_ALLOWED}, event=event), None
-    return None, object_key
+        return validation_error(body={"message": MSG_FILE_TYPE_NOT_ALLOWED}, event=event)
+    return None
 
 
 def _binding_failure(miris_asset_uuid, database_id, asset_id, deadline, event):

@@ -114,6 +114,23 @@ def current_live_file(s3_client, bucket_name: str, asset: dict, file_path: str) 
     return key, head
 
 
+# A version that does not exist (404, NoSuchKey, NoSuchVersion) or is a delete marker (405).
+_ABSENT_VERSION_CODES = ("404", "NoSuchKey", "NoSuchVersion", "NotFound", "405", "MethodNotAllowed")
+
+
+def file_version_head(s3_client, bucket_name: str, key: str, version_id: str) -> Optional[dict]:
+    """The HeadObject response of one version of the file's key, or None when that version does not
+    exist or is a delete marker (404 / 405). `null` names the version a bucket keeps for an object
+    written while it was unversioned. Any other S3 error raises, so a failed check is never read as
+    a version that passes."""
+    try:
+        return s3_client.head_object(Bucket=bucket_name, Key=key, VersionId=version_id)
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") in _ABSENT_VERSION_CODES:
+            return None
+        raise
+
+
 def stream_uuid(stream_metadata: dict) -> str:
     """The stored `miris_asset_uuid`, trimmed, or "" when it is absent."""
     return (stream_metadata.get(MIRIS_ASSET_UUID_KEY) or "").strip()
