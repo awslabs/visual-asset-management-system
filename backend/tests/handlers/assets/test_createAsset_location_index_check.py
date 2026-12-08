@@ -4,12 +4,14 @@
 """createAsset: the ownership check reads the location index once it is ready, and a
 bucketExistingKey may name a folder that has objects but no folder-marker object."""
 
+import json
 import sys
 from unittest.mock import MagicMock
 
 import pytest
 from botocore.exceptions import ClientError
 
+from tests.common.fileAttributionFakes import AttributionAssetTable
 from tests.handlers.assets.test_createAsset_conditional_put import _load as _load_create_asset
 
 al = sys.modules['common.assetLocations']
@@ -171,26 +173,44 @@ class TestAuxiliaryBaseOverlapInAnotherBucketOfTheDatabase:
     bucket in the key, so one database cannot hold overlapping auxiliary bases in two buckets (#2355)."""
 
     def _wire(self, m, monkeypatch, ready=True, conflicts_by_bucket=None, buckets=("vams-assets", "other-bucket")):
+        """The check over the real index reads: each entry of `conflicts_by_bucket` becomes an asset row in that
+        bucket's location index. Returns the fake asset table, whose `reads` record every index query."""
         aux = sys.modules['common.auxBaseCollisions']
         monkeypatch.setattr(aux, 'index_ready', MagicMock(return_value=ready))
         m.buckets_table = MagicMock()
         m.buckets_table.scan.return_value = {"Items": [{"bucketName": name} for name in buckets]}
-        m.asset_table = MagicMock()
-        by_bucket = conflicts_by_bucket or {}
-        finder = MagicMock(side_effect=lambda table, bucket, key: list(by_bucket.get(bucket, [])))
-        monkeypatch.setattr(aux, 'find_conflicts', finder)
-        return finder
+        rows = [{"databaseId": e.database_id, "assetId": e.asset_id, "bucketId": e.bucket_id,
+                 "assetLocation": {"Key": e.location}, **al.location_attributes(bucket, e.location)}
+                for bucket, entries in (conflicts_by_bucket or {}).items() for e in entries]
+        m.asset_table = AttributionAssetTable(rows)
+        return m.asset_table
+
+    @staticmethod
+    def _buckets_read(table):
+        return {kwargs["ExpressionAttributeValues"][":b"] for kind, _, kwargs in table.reads if kind == "index"}
 
     def test_same_database_holder_in_another_bucket_is_refused(self, monkeypatch):
         m = _load_create_asset(fresh=True)
-        finder = self._wire(m, monkeypatch, conflicts_by_bucket={
+        table = self._wire(m, monkeypatch, conflicts_by_bucket={
             "other-bucket": [_entry(database_id="db1", location="shared/x/")]})
         with pytest.raises(m.VAMSGeneralErrorResponse) as raised:
             m.assert_location_unique_in_database("db1", "vams-assets", "shared/x/", m.AUX_OVERLAP_EXISTING_KEY_MESSAGE)
         assert IN_USE in str(raised.value)
         assert "in a different bucket" in str(raised.value)
         assert "owner-1" not in str(raised.value) and "other-bucket" not in str(raised.value)
-        finder.assert_called_once_with(m.asset_table, "other-bucket", "shared/x/")
+        assert self._buckets_read(table) == {"other-bucket"}
+
+    @pytest.mark.parametrize("first", [
+        _entry(database_id="db2", asset_id="other-db", location="shared/a/"),
+        _entry(database_id="db2", asset_id="other-db", location="shared/"),
+    ], ids=["another-database-nested-first", "another-database-at-the-location"])
+    def test_a_row_of_another_database_that_sorts_first_does_not_hide_a_holder(self, monkeypatch, first):
+        m = _load_create_asset(fresh=True)
+        self._wire(m, monkeypatch, conflicts_by_bucket={
+            "other-bucket": [first, _entry(database_id="db1", location="shared/b/")]})
+        with pytest.raises(m.AssetLocationInUseError) as raised:
+            m.assert_location_unique_in_database("db1", "vams-assets", "shared/", m.AUX_OVERLAP_EXISTING_KEY_MESSAGE)
+        assert raised.value.owner.startswith("db1:owner-1 at shared/b/")
 
     @pytest.mark.parametrize("holder, new", [
         ("shared/", "shared/x/"),          # a folder holding a nested folder
@@ -229,15 +249,29 @@ class TestAuxiliaryBaseOverlapInAnotherBucketOfTheDatabase:
 
     def test_the_new_buckets_own_holders_are_left_to_the_ownership_check(self, monkeypatch):
         m = _load_create_asset(fresh=True)
-        finder = self._wire(m, monkeypatch, conflicts_by_bucket={"vams-assets": [_entry(database_id="db1")]})
+        table = self._wire(m, monkeypatch, conflicts_by_bucket={"vams-assets": [_entry(database_id="db1")]})
         m.assert_location_unique_in_database("db1", "vams-assets", "shared/x/")
-        assert [c.args[1] for c in finder.call_args_list] == ["other-bucket"]
+        assert self._buckets_read(table) == {"other-bucket"}
 
     def test_index_not_ready_skips_the_check(self, monkeypatch):
         m = _load_create_asset(fresh=True)
-        finder = self._wire(m, monkeypatch, ready=False)
+        table = self._wire(m, monkeypatch, ready=False)
         m.assert_location_unique_in_database("db1", "vams-assets", "shared/x/")
-        finder.assert_not_called()
+        assert table.reads == []
+
+    def test_a_location_one_bucket_cannot_settle_is_refused_with_the_unchecked_text(self, monkeypatch):
+        """More rows of other databases under the location than the walk reads, then an exact holder in the next
+        bucket: the bucketExistingKey create is refused with the unchecked text, not the in-use text."""
+        aux = sys.modules['common.auxBaseCollisions']
+        monkeypatch.setattr(al, "AUX_OVERLAP_PAGE_SIZE", 2, raising=False)
+        m = _load_create_asset(fresh=True)
+        self._wire(m, monkeypatch, buckets=("vams-assets", "a-other", "other-bucket"), conflicts_by_bucket={
+            "a-other": [_entry(database_id="db2", asset_id=f"o-{i}", location=f"shared/{i}/") for i in range(10, 22)],
+            "other-bucket": [_entry(database_id="db1", location="shared/")]})
+        with pytest.raises(m.AssetLocationInUseError) as raised:
+            m.assert_location_unique_in_database("db1", "vams-assets", "shared/", m.AUX_OVERLAP_EXISTING_KEY_MESSAGE)
+        assert raised.value.user_message == aux.AUX_OVERLAP_UNCHECKED_MESSAGE
+        assert raised.value.status_code == 400 and raised.value.reason == "sharedAuxiliaryData"
 
 
 @pytest.mark.unit
@@ -291,3 +325,29 @@ class TestBothCreateBranchesRunTheAuxiliaryBaseCheck:
         self._create(m, "projects/synced/")
         m.assert_location_unique_in_database.assert_called_once_with(
             "testdb1", "vams-assets", "assets/projects/synced/", m.AUX_OVERLAP_EXISTING_KEY_MESSAGE)
+
+    def test_an_unchecked_location_is_a_400_through_post_assets_and_writes_nothing(self, monkeypatch):
+        aux = sys.modules['common.auxBaseCollisions']
+        m = _load_create_asset(fresh=True)
+        real_check = m.assert_location_unique_in_database
+        self._wire(m, refuse=False)
+        m.assert_location_unique_in_database = real_check
+        m.buckets_table = MagicMock()
+        m.buckets_table.scan.return_value = {"Items": [{"bucketName": "vams-assets"}, {"bucketName": "other-bucket"}]}
+        monkeypatch.setattr(aux, "index_ready", MagicMock(return_value=True))
+        monkeypatch.setattr(aux, "first_aux_overlap", MagicMock(side_effect=RuntimeError("page limit")))
+        enforcer = MagicMock()
+        enforcer.enforceAPI.return_value = True
+        enforcer.enforce.return_value = True
+        m.CasbinEnforcer = MagicMock(return_value=enforcer)
+        m.request_to_claims = lambda event: {"tokens": ["user1"], "roles": []}
+        body = {"databaseId": "testdb1", "assetId": "asset-1", "assetName": "asset-1",
+                "description": "derived create", "isDistributable": True, "tags": []}
+        event = {"requestContext": {"http": {"method": "POST", "path": "/assets"}}, "body": json.dumps(body)}
+
+        response = m.lambda_handler(event, None)
+
+        assert response["statusCode"] == 400, response["body"]
+        assert json.loads(response["body"])["message"].endswith(aux.AUX_OVERLAP_UNCHECKED_MESSAGE)
+        m.create_prefix_folder.assert_not_called()
+        m.asset_table.put_item.assert_not_called()

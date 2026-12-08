@@ -16,12 +16,9 @@
         " key keeps the path after it. Add a case here when that rule changes, not",
         " in either test file.",
         "",
-        " A row may name a web helper's own answer where it differs from the",
-        " backend's: `webPathInAsset` for pathInAsset, `webStoredPath` for",
-        " storedKeyPathInAsset. `path` stays the backend's answer, which the backend",
-        " test asserts and the web test does not. Two such rows exist today, each",
-        " marked KNOWN DIFFERENCE; they were found by this file and await a",
-        " maintainer's decision (#2375)."
+        " The web helpers give every key the backend's answer in their own shape:",
+        " storedKeyPathInAsset the answer itself, pathInAsset the answer without its",
+        " one leading \"/\" (#2442). No row may name a different web answer."
     ],
     "cases": [
         {
@@ -90,8 +87,7 @@
                 {
                     "key": "projects/model.glb//",
                     "path": "//",
-                    "webStoredPath": "/",
-                    "why": "KNOWN DIFFERENCE, found by this file: the backend keeps the empty segment and says \"//\"; storedKeyPathInAsset reads this key as the companion marker \"/\". The web asserts its own answer here until a maintainer decides"
+                    "why": "the empty segment is kept, so this key is not the companion marker \"/\" (#2442)"
                 },
                 {
                     "key": "projects/model.glb///x",
@@ -181,8 +177,7 @@
                 {
                     "key": "projects/building-a/",
                     "path": "/",
-                    "webPathInAsset": "",
-                    "why": "KNOWN DIFFERENCE, found by this file: the backend and storedKeyPathInAsset say \"/\", but pathInAsset answers \"\" for a folder's marker (and \"/\" for a single file's). pathInAsset asserts its own answer here until a maintainer decides which is right"
+                    "why": "a location's own marker is \"/\" in the backend's shape, so pathInAsset answers \"\" for it, as for a single file's companion marker (#2442)"
                 }
             ]
         },

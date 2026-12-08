@@ -118,6 +118,7 @@ class TestAuthorizerRefusesTheIdentity:
             _authorize("Bearer a.b.c", jwt_claims={"username": RESERVED})
 
     def test_a_key_tied_to_the_identity_is_refused_like_a_key_with_no_user(self):
+        # pragma: allowlist nextline secret - test fixture, "k1" is a fake key record's id, not a key
         record = {"apiKeyId": "k1", "isActive": "true", "userId": RESERVED, "expiresAt": "2999-12-31T23:59:59Z"}
         with pytest.raises(Exception, match="^Unauthorized$"):
             _authorize("vams_x", record=record)
@@ -125,6 +126,7 @@ class TestAuthorizerRefusesTheIdentity:
     def test_control_an_ordinary_token_and_key_still_authorize(self):
         policy, _ = _authorize("Bearer a.b.c", jwt_claims={"cognito:username": "alice"})
         assert policy["policyDocument"]["Statement"][0]["Effect"] == "Allow"
+        # pragma: allowlist nextline secret - test fixture, "k1" is a fake key record's id, not a key
         record = {"apiKeyId": "k1", "isActive": "true", "userId": "alice", "expiresAt": "2999-12-31T23:59:59Z"}
         policy, _ = _authorize("vams_x", record=record)
         assert policy["policyDocument"]["Statement"][0]["Effect"] == "Allow"
