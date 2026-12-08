@@ -500,7 +500,8 @@ describe("S-10: the run's own key, no KMS key", () => {
 });
 
 /** Every AWS::Lambda::LayerVersion of the add-on's nested template. */
-const addonLayers = (s: SynthResult): Resource[] => s.where("AWS::Lambda::LayerVersion", inEdhStack);
+const addonLayers = (s: SynthResult): Resource[] =>
+    s.where("AWS::Lambda::LayerVersion", inEdhStack);
 const layerRefsOf = (fn: Resource): string[] =>
     (fn.properties.Layers ?? []).map((l: unknown) => JSON.stringify(l));
 /** `[[package]]` names and versions of a uv.lock. The lock lists the project itself, which is dropped. */
@@ -527,7 +528,10 @@ describe("R3-1, R3-2: the sync's cryptography is the base layer's, one copy on i
         const on = onSynth();
         // Control: the deployment's own layers are in the synth the query reads.
         expect(
-            on.where("AWS::Lambda::LayerVersion", (r) => r.properties.LayerName === "vams_layer_base")
+            on.where(
+                "AWS::Lambda::LayerVersion",
+                (r) => r.properties.LayerName === "vams_layer_base"
+            )
         ).toHaveLength(1);
         expect(addonLayers(on).map((r) => r.logicalId)).toEqual([]);
         expect(addonLayers(offSynth()).map((r) => r.logicalId)).toEqual([]);
@@ -537,7 +541,9 @@ describe("R3-1, R3-2: the sync's cryptography is the base layer's, one copy on i
         const base = lockedPackages(path.join(BASE_LAYER_PROJECT, "uv.lock"));
         // Control: the parser reads the base lock.
         expect(base.length).toBeGreaterThan(10);
-        const crypto = base.filter(([name]) => ["cryptography", "cffi", "pycparser"].includes(name));
+        const crypto = base.filter(([name]) =>
+            ["cryptography", "cffi", "pycparser"].includes(name)
+        );
         expect(crypto.sort()).toEqual([
             ["cffi", "2.0.0"],
             ["cryptography", "50.0.2"],
