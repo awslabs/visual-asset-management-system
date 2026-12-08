@@ -41,22 +41,29 @@ import { fetchAsset } from "../services/APIService";
 const PREVIEW_FILE_PATTERN = ".previewFile.";
 const fileName = (key: string): string => key.split("/").pop() || key;
 
+/**
+ * Each `[base, ".previewFile.{ext}"]` reading of a key as a preview, shortest base first, as the backend's
+ * `_preview_splits`: one per ".previewFile." marker, overlapping ones included, that leaves a non-empty base
+ * and an extension without "/". `m.glb.previewFile.png.previewFile.webp` is the preview of `m.glb` (extension
+ * `png.previewFile.webp`) and of `m.glb.previewFile.png` (extension `webp`).
+ */
+const previewSplits = (key: string): Array<[string, string]> => {
+    const splits: Array<[string, string]> = [];
+    let index = key.indexOf(PREVIEW_FILE_PATTERN, 1);
+    while (index > 0) {
+        const extension = key.slice(index + PREVIEW_FILE_PATTERN.length);
+        if (extension && !extension.includes("/"))
+            splits.push([key.slice(0, index), key.slice(index)]);
+        index = key.indexOf(PREVIEW_FILE_PATTERN, index + 1);
+    }
+    return splits;
+};
+
 /** Whether a single-file location holds a key: the file itself, a preview beside it, or a key under it. */
 const heldBySingleFile = (fileKey: string, location: string): boolean =>
     fileKey === location ||
     fileKey.startsWith(`${location}/`) ||
-    splitPreview(fileKey)[0] === location;
-
-/** `(base, ".previewFile.{ext}")` for a preview key, else `(key, "")`; as the backend's `_split_preview`. */
-const splitPreview = (key: string): [string, string] => {
-    const index = key.lastIndexOf(PREVIEW_FILE_PATTERN);
-    if (index > 0) {
-        const base = key.slice(0, index);
-        const extension = key.slice(index + PREVIEW_FILE_PATTERN.length);
-        if (extension && !extension.includes("/")) return [base, key.slice(index)];
-    }
-    return [key, ""];
-};
+    previewSplits(fileKey).some(([base]) => base === location);
 
 /** The number of `{file name}` segments after the file key, when every segment is the file name; else -1. */
 const chainDepth = (location: string, key: string): number => {
@@ -77,9 +84,11 @@ const singleFileBackendPath = (fileKey: string, location: string): string => {
     // The whole key first: a file named like a preview (`x.previewFile.png`) is a chain key itself.
     const depth = chainDepth(location, fileKey);
     if (depth >= 0) return `/${new Array(depth + 1).fill(name).join("/")}`;
-    const [body, preview] = splitPreview(fileKey);
-    const bodyDepth = chainDepth(location, body);
-    if (bodyDepth >= 0) return `/${new Array(bodyDepth + 1).fill(name).join("/")}${preview}`;
+    // A preview of a chain key, whichever marker its name extends that key at (at most one does).
+    for (const [body, preview] of previewSplits(fileKey)) {
+        const bodyDepth = chainDepth(location, body);
+        if (bodyDepth >= 0) return `/${new Array(bodyDepth + 1).fill(name).join("/")}${preview}`;
+    }
     // Every other key under the file key keeps the path after it.
     return fileKey.slice(location.length);
 };
@@ -133,12 +142,13 @@ export const storedKeyPathInAsset = (
  */
 export const previewPathInAsset = (filePath: string, previewKey: string): string | null => {
     if (!filePath.startsWith("/") || filePath.endsWith("/")) return null;
-    const marker = previewKey.lastIndexOf(".previewFile.");
-    if (marker <= 0) return null;
-    const fileKey = previewKey.slice(0, marker);
     const path = filePath.slice(1);
-    if (!path || (fileKey !== path && !fileKey.endsWith(`/${path}`))) return null;
-    return `${filePath}${previewKey.slice(marker)}`;
+    if (!path) return null;
+    // The reading whose base is the file at that path: its extension may itself hold ".previewFile."
+    const split = previewSplits(previewKey).find(
+        ([fileKey]) => fileKey === path || fileKey.endsWith(`/${path}`)
+    );
+    return split ? `${filePath}${split[1]}` : null;
 };
 
 /**

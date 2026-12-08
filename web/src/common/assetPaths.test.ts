@@ -120,10 +120,17 @@ describe("previewPathInAsset", () => {
         );
         // A key with an empty segment right after the location ("A1//x") keeps it
         expect(previewPathInAsset("//x", "A1//x.previewFile.png")).toBe("//x.previewFile.png");
-        // The last marker is the preview's: a file named like a preview has one of its own
+        // A file named like a preview has previews of its own
         expect(
             previewPathInAsset("/a.previewFile.b.glb", "A1/a.previewFile.b.glb.previewFile.png")
         ).toBe("/a.previewFile.b.glb.previewFile.png");
+        // A preview's extension may itself hold the marker: the marker after the file's key decides (#2504)
+        expect(
+            previewPathInAsset("/sub/x.glb", "db1/a1/sub/x.glb.previewFile.png.previewFile.webp")
+        ).toBe("/sub/x.glb.previewFile.png.previewFile.webp");
+        expect(previewPathInAsset("/x.glb", "A1/x.glb.previewFile.previewFile.z")).toBe(
+            "/x.glb.previewFile.previewFile.z"
+        );
     });
 
     it("keeps a preview path that is already one", () => {
