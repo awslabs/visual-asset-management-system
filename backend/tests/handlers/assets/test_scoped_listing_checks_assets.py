@@ -12,14 +12,19 @@ import pytest
 
 from backend.backend.handlers.assets import assetFiles
 from tests.handlers.assets.test_assetService_update_tag_scope import _load_asset_service
-from tests.handlers.auth.scopedChecksHarness import assert_case, cases_for
+from tests.handlers.auth.scopedChecksHarness import assert_case, cases_for, stored_record
 
 
-def _modules():
-    return {"assetFiles": assetFiles, "assetService": _load_asset_service()}
+def _modules(monkeypatch):
+    service = _load_asset_service()
+    # The loaded assetService is one copy shared by this directory's tests, several of which replace
+    # its record reader; read the stored record for the ids the handler asks for.
+    monkeypatch.setattr(service, "get_asset_details", lambda databaseId, assetId, showArchived=False: {
+        **stored_record(), "databaseId": databaseId, "assetId": assetId})
+    return {"assetFiles": assetFiles, "assetService": service}
 
 
 @pytest.mark.unit
 @pytest.mark.parametrize("case", cases_for("assets"), ids=lambda case: case.id)
 def test_the_first_tier_two_check_is_the_scoped_listing_tables(monkeypatch, case):
-    assert_case(monkeypatch, _modules()[case.module.split(".")[1]], case)
+    assert_case(monkeypatch, _modules(monkeypatch)[case.module.split(".")[1]], case)

@@ -49,7 +49,7 @@ class _Recorder:
         return False
 
 
-def _record():
+def stored_record():
     return {"databaseId": DATABASE_ID, "assetId": ASSET_ID, "assetName": ASSET_ID,
             "pipelineId": PIPELINE_ID, "workflowId": WORKFLOW_ID, "pipelineName": PIPELINE_ID,
             "workflowName": WORKFLOW_ID, "assetType": "folder", "tags": [], "description": "d",
@@ -200,7 +200,7 @@ def cases_for(directory):
 
 def first_check(monkeypatch, module, case):
     """Runs the case's request through ``module.lambda_handler``; returns the recorded checks."""
-    _isolate(monkeypatch, module, _record())
+    _isolate(monkeypatch, module, stored_record())
     _Recorder.calls = []
     module.lambda_handler(_event(case.method, case.template, case.body, case.query), None)
     return list(_Recorder.calls)
