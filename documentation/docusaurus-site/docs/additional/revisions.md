@@ -891,6 +891,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Refreshed base images for the on-by-default pipelines** — The 3D Basic Conversion and SYSTEM GenAI metadata images move to the current Lambda Python 3.12 base and take the later Amazon Linux package updates from one named Amazon Linux release; the media extractor runs a static FFmpeg 9.1 release build through `imageio-ffmpeg` 0.8.2, and the Blender renderer installs Blender 5.2.5 LTS with newer `urllib3` and `setuptools` in Blender's bundled Python. For a rotated video, `sys_media.streamTags` now records the rotation under `display matrix` (was `displaymatrix`) and no longer records `vendor_id`. (PR #2345)
 -   **Shared asset path cases** — The backend and web tests of the single-file asset path rule read one table of cases, so the two copies of the rule cannot drift apart while each suite still passes. Only the test harness changes. (issue #2375)
 -   **Named-release dnf guard reads more forms** — The test that holds the Lambda images' `dnf` upgrades to one dated release also reads exec-form `RUN` instructions and wrapped commands, refuses a floating `--releasever` on any command, and fails on an option it does not know, instead of passing those forms unchecked. (issue #2349)
+-   **Add-on feature names in the web** — The web's add-on feature switch names include the Physna switch, checked against the infrastructure's list in both directions, and the licensed VNTANA viewer drops an unreachable `.usdz` branch. (issue #2402)
 
 **Known issues:**
 
