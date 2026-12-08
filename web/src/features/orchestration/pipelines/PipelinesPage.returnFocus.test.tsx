@@ -25,7 +25,7 @@ jest.mock("../api/queries", () => ({
     useDatabases: jest.fn(() => ({ data: [], isLoading: false, error: null })),
 }));
 jest.mock("../permissions/useAllowedRoutes", () =>
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     require("../permissions/allowedRoutesMock.testdata").allowedRoutesModuleMock(jest.fn())
 );
 jest.mock("../../../services/appCache", () => ({

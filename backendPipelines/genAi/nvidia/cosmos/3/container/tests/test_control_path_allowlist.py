@@ -217,7 +217,7 @@ class TestAllowlistComposition:
         re-based form."""
         uri = f"s3://{ASSET_BUCKET}/{ASSET_ID}/controls/edge.mp4"
         assert container.validate_control_s3_uri(
-            uri, {ASSET_BUCKET}, root_bucket=ASSET_BUCKET, root_key=f"{ASSET_ID}/") == uri
+            uri, {ASSET_BUCKET}, root_bucket=ASSET_BUCKET, root_key=f"{ASSET_ID}/", nested_locations=[]) == uri
 
 
 # ============================ the control video lies inside the run's asset ============================

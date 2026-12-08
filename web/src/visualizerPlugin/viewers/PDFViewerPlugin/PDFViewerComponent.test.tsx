@@ -38,7 +38,7 @@ jest.mock("react-pdf", () => ({
 // moved out of the component.
 jest.mock("./pdfWorker", () => ({}));
 
-// eslint-disable-next-line @typescript-eslint/no-var-requires
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const PDFViewerComponent = require("./PDFViewerComponent").default;
 
 const props = {

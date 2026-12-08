@@ -599,11 +599,12 @@ export class RapidPipelineEKSConstruct extends Construct {
         });
         pipelineJobRoleBinding.node.addDependency(pipelineJobRole);
 
-        consolidatedHandler.role &&
+        if (consolidatedHandler.role) {
             cluster.awsAuth.addRoleMapping(consolidatedHandler.role, {
                 groups: [pipelineKubernetesGroup],
                 username: "pipeline-lambda",
             });
+        }
 
         // Ordering matters on an UPGRADE, where the aws-auth mapping is being narrowed rather than
         // created. If the ConfigMap were patched first, the Lambda would hold a group that grants

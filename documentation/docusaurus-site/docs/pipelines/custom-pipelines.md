@@ -502,7 +502,7 @@ resolved["inputOutputS3AssetAuxiliaryFilesPath"]    # temporary working files
 resolved["inputVersionId"]                          # S3 version of the first input file ("" for none)
 ```
 
-Four behaviors are worth knowing:
+Five behaviors are worth knowing:
 
 -   **Read the input at its recorded version.** Each manifest input file carries the S3 `versionId` the
     run reads it at: the version selected at launch, or the one current when the run started.
@@ -541,6 +541,17 @@ Four behaviors are worth knowing:
     downstream of the pipeline that must resolve the registered bucket row itself -- the vector
     indexer does, from the embedding event a pipeline publishes -- and is `""` only on an entry no
     asset row produced.
+-   **`assetNestedLocations` lists the assets stored inside each input asset.** VAMS writes it into
+    every step's manifest when the step starts: one record per input asset root in which other assets are
+    stored, `{"bucket", "assetRootS3Key", "locations"}`, matching an entry's `assetRootBucket` and
+    `assetRootS3Key`. A root with no record has none. `locations` is `null` when VAMS cannot list them
+    (the asset location index is not ready or cannot be read, or the manifest would list more than 2,000,
+    in which case the root that passes the bound and every later root are `null`).
+    The field is optional and most pipelines ignore it. A pipeline that reads a file of the run's asset
+    named by a run setting, rather than by an input, uses it to accept only the asset's own files: it
+    refuses a key one of the locations holds, and refuses every such file when the field, the root's
+    record or its `locations` cannot be read. The NVIDIA Cosmos control paths work this way. Read it
+    from the manifest only, never from the run's settings.
 
 ### The metadata envelope
 
@@ -978,6 +989,8 @@ environment values itself and needs `events:PutEvents` on the orchestration bus.
 | A nested Step Functions execution         | Aborting the VAMS execution stops it, its state history appears in the execution's logs, and the execution view reports each of its stages with a status derived from that history. |
 | A log group the pipeline writes to        | It is listed as a log source of the step, labelled and tied to its stage, and its events appear under the step's logs without an operator needing to know where the pipeline logs.  |
 | A compute job the pipeline submits itself | Aborting terminates the job rather than leaving it running and billing, and its status and container log stream are resolved from the job itself.                                   |
+
+Pipelines and their state machines built for VAMS should carry the tag `vams:stackname`, with the deployment's core stack name as the value. The state machines VAMS deploys with CDK carry it. The workflow state machines the workflow service creates at run time do not carry it today. A pipeline you deploy yourself, such as an external bridge stack, should add the tag. The abort and stop permissions of the API are account-wide today. A future version may restrict them to tagged state machines, and would first tag the run-time state machines when they are created.
 
 `resourceType` is what keeps this open-ended: the registration path validates and stores whichever locator
 keys are reported (`executionArn`, `jobId`, `jobArn`, `taskArn`, `clusterArn`, `farmId`, `queueId`,

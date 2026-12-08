@@ -22,6 +22,8 @@ Physna treats all content as a path-based tree of folders and assets within a te
 | Asset (`assetId`)    | Folder         | `{dbId}/{assetId}/`               |
 | File (relative path) | Asset (file)   | `{dbId}/{assetId}/{relativePath}` |
 
+A file's path keeps its empty segments, because `/x.glb` and `//x.glb` are two files in a VAMS asset: the one leading `/` is dropped, and each empty segment becomes a folder named `%2F` (`//x.glb` is `{dbId}/{assetId}/%2F/x.glb`), so no two files share a Physna path.
+
 Folders are created implicitly when VAMS uploads the first file into each path via the `createMissingFolders=true` parameter on the Physna asset upload endpoint.
 
 ---
@@ -247,6 +249,12 @@ The `GET /addon/physna/viewer` endpoint is documented alongside every other VAMS
 ### Viewer plugin listing
 
 The Physna Viewer plugin is listed in the master viewer table in [File Viewers](../concepts/viewers.md) under the add-on viewers section. Its `featuresEnabledRestriction` value is `PHYSNA_ADDON`, which is also the feature flag that will gate any future Physna add-on frontend features.
+
+---
+
+## Costs
+
+The add-on's only standing charge is the credentials secret: $0.40 per month for the AWS Secrets Manager secret, whether VAMS creates it from inline credentials or the operator creates it for `credentialsSecretArn`, plus $0.05 per 10,000 API calls (the functions cache the credentials for up to an hour). Everything else bills per use: the sync and viewer AWS Lambda functions, Amazon SQS requests at $0.40 per million, and data transfer out to the internet for every file uploaded to the Physna tenant, $0.09 per GB for the first 10 TB a month. The Physna subscription is billed by Physna. Prices are US East (N. Virginia) on-demand prices; see [Cost](../overview/costs.md) for the rest of the deployment.
 
 ---
 

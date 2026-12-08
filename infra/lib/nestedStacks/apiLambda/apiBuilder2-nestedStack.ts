@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unused-vars */
 /*
  * Copyright 2023 Amazon.com, Inc. or its affiliates. All Rights Reserved.
  * SPDX-License-Identifier: Apache-2.0
@@ -16,6 +15,7 @@ import * as ssm from "aws-cdk-lib/aws-ssm";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
 import { storageResources } from "../storage/storageBuilder-nestedStack";
 import { addIamNagSuppressions, generateUniqueNameHash } from "../../helper/security";
+import { NagPackSuppression } from "cdk-nag";
 import { buildTagService, buildCreateTagFunction } from "../../lambdaBuilder/tagFunctions";
 import {
     buildTagTypeService,
@@ -1003,21 +1003,96 @@ export class ApiBuilder2NestedStack extends NestedStack {
             });
         }
 
-        // Nag suppressions. Scoped with appliesTo so this does NOT blanket-waive every IAM5 wildcard
-        // in the stack: it only covers the constraint/auth-table read wildcards and the CDK-generated
-        // BucketNotifications/LogRetention custom-resource roles. Per-function log/S3 wildcards are
-        // suppressed at their own builder (suppressCdkNagErrorsByGrantReadWrite(fun)).
+        // Nag suppressions. Each entry names the one wildcard shape it covers, anchored to the
+        // partition, account and Region of this deployment; none is a catch-all over `Resource::`
+        // (test/security/nagSuppressionScope.test.ts). Per-function bucket, table and function-version
+        // wildcards are suppressed at their own builder (suppressCdkNagErrorsByGrantReadWrite(fun)).
         addIamNagSuppressions(this, [
             {
                 id: "AwsSolutions-IAM5",
-                reason:
-                    "Auth/constraint-table reads and CDK-generated custom-resource roles use " +
-                    "action/resource wildcards scoped to VAMS resources.",
-                appliesTo: [
-                    { regex: "/Action::(dynamodb|logs|s3):.*/g" },
-                    { regex: "/^Resource::.*/g" },
-                ],
+                reason: "Action wildcards on VAMS tables, log groups and buckets.",
+                appliesTo: [{ regex: "/Action::(dynamodb|logs|s3):.*/g" }],
             },
         ]);
+
+        // The wildcard shapes below are applied to the functions that hold them, not to the whole
+        // stack: a stack-wide copy lands on every role and policy and grows this template by ~0.14 MB.
+        const wildcardShapeSuppressions: NagPackSuppression[] = [
+            {
+                id: "AwsSolutions-IAM5",
+                reason:
+                    "Workflow state machines and executions are named at run time (a vams- prefix or " +
+                    "the deployment name), so only a name pattern is possible. Scoped to this " +
+                    "account, Region and partition.",
+                appliesTo: [
+                    {
+                        regex: "/^Resource::arn:[A-Za-z0-9-]+:states:[A-Za-z0-9-]+:[A-Za-z0-9-]+:(stateMachine|execution):(\\*[A-Za-z0-9_-]+\\*|vams-\\*)$/g",
+                    },
+                ],
+            },
+            {
+                id: "AwsSolutions-IAM5",
+                reason:
+                    "Execution log reads: log groups are named by deployment or by the AWS service " +
+                    "that writes them (Batch, SageMaker, Step Functions vended logs), so a name " +
+                    "pattern is the finest scope. Scoped to this account, Region and partition.",
+                appliesTo: [
+                    {
+                        regex: "/^Resource::arn:[A-Za-z0-9-]+:logs:[A-Za-z0-9-]+:[A-Za-z0-9-]+:log-group:(\\*[A-Za-z0-9_-]+\\*|\\/aws\\/batch\\/job|\\/aws\\/sagemaker\\/TrainingJobs|\\/aws\\/vendedlogs\\/(Pipelines\\/|VAMS[sS]tate[mM]achine-)\\*)(:\\*)?$/g",
+                    },
+                ],
+            },
+            {
+                id: "AwsSolutions-IAM5",
+                reason:
+                    "Auto-provisioned pipeline Lambdas are named at run time with a vams- prefix or " +
+                    "the deployment name. Scoped to this account, Region and partition.",
+                appliesTo: [
+                    {
+                        regex: "/^Resource::arn:[A-Za-z0-9-]+:lambda:[A-Za-z0-9-]+:[A-Za-z0-9-]+:function:(\\*[A-Za-z0-9_-]+\\*|vams-\\*)$/g",
+                    },
+                ],
+            },
+            {
+                id: "AwsSolutions-IAM5",
+                reason:
+                    "batch:TerminateJob acts on a job ARN, and Batch job ids carry no deployment " +
+                    "prefix to scope on. Scoped to this account, Region and partition; the handler " +
+                    "passes only an id read from a registration row on the execution being ended.",
+                appliesTo: [
+                    {
+                        regex: "/^Resource::arn:[A-Za-z0-9-]+:batch:[A-Za-z0-9-]+:[A-Za-z0-9-]+:job\\/\\*$/g",
+                    },
+                ],
+            },
+            {
+                id: "AwsSolutions-IAM5",
+                reason:
+                    "The prepared-downloads prefix of the auxiliary bucket: the zip download " +
+                    "service reads and writes archives under it. Object ARNs of one bucket and " +
+                    "one fixed prefix.",
+                appliesTo: [
+                    { regex: "/^Resource::<.*Bucket.*\\.Arn>\\/vams\\.preparedDownloads\\/\\*$/g" },
+                ],
+            },
+        ];
+        for (const id of [
+            "executeWorkflow",
+            "executionService",
+            "executionDetails",
+            "executionLogs",
+            "executionPermanentDelete",
+            "handleExecutionError",
+            "pipelineService",
+            "processWorkflowExecutionOutput",
+            "workflowService",
+            "largeObjectCopy",
+            "zipDownloadService",
+        ]) {
+            const fun = this.node.tryFindChild(id);
+            if (fun) {
+                addIamNagSuppressions(fun, wildcardShapeSuppressions);
+            }
+        }
     }
 }

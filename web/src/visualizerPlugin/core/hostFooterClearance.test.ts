@@ -11,7 +11,7 @@
  */
 import fs from "fs";
 import path from "path";
-import { HOST_FOOTER_TOP_PX, aboveHostFooter } from "./viewerLayers";
+import { HOST_FOOTER_TOP_PX, aboveHostFooter, clearOfHostFooter } from "./viewerLayers";
 
 const SRC = path.resolve(__dirname, "../..");
 const scss = fs.readFileSync(path.join(SRC, "styles", "index.scss"), "utf8");
@@ -61,6 +61,24 @@ describe("bottom-right viewer boxes clear the host footer (#2344)", () => {
         expect(aboveHostFooter(0)).toBe(`${HOST_FOOTER_TOP_PX}px`);
         expect(aboveHostFooter(10)).toBe("69px");
         expect(aboveHostFooter(70)).toBe("129px");
+    });
+
+    it("clearOfHostFooter keeps a bottom-left box's right end off the footer's buttons (#2476)", () => {
+        expect(clearOfHostFooter(560, 8)).toBe("min(560px, calc(100% - 109px))");
+        // At 600px wide the box is 491px: its right end is at 8 + 491 = 499, the buttons start at 507.
+        expect(8 + (600 - 109) + 93).toBeLessThanOrEqual(600 - 8 + 8);
+    });
+
+    it("the referenced-files notice uses clearOfHostFooter, not a fixed max width (#2476)", () => {
+        const source = fs.readFileSync(
+            path.join(__dirname, "../viewers/ThreeJSViewerPlugin/ThreeJSViewerComponent.tsx"),
+            "utf8"
+        );
+        const notice = /data-testid="threejs-unloaded-references"/.exec(source);
+        expect(notice).not.toBeNull();
+        const block = source.slice(Math.max(0, notice!.index - 500), notice!.index);
+        expect(block).toContain("clearOfHostFooter(");
+        expect(block).not.toMatch(/maxWidth:\s*"min\(560px/);
     });
 
     it("finds the viewer sources", () => {

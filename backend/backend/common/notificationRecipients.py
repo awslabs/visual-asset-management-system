@@ -20,8 +20,10 @@ For each value on the asset's subscription row (`Asset Version Change`, `Asset:<
   the stored value or the profile email, matched without regard to case, across every page of
   `ListSubscriptionsByTopic`. The subscription row is not changed. An address another subscriber
   shares is removed too.
-- A value with neither a user record nor a role assignment is an address-only recipient (a shared
-  mailbox) and is not checked.
+- A mailbox-shaped value with neither a user record nor a role assignment is an address-only
+  recipient (a shared mailbox) and is not checked. A value of any other shape is always checked.
+- A confirmed endpoint that no listed value resolves to (for example one confirmed after its
+  subscriber unsubscribed) is removed.
 
 Any failure raises: a read, an SNS call, or a subscriber whose policy could not be read or built (a
 denial that is not the policy's answer). Nothing is removed for that subscriber, and the caller does not
@@ -33,7 +35,8 @@ the subscriber, with `recipientCheck` naming this check, so it can be told from 
 subscriber made. The checks themselves write no other record.
 """
 
-from typing import Any, Dict, Iterable, List, Set
+import re
+from typing import Any, Dict, Iterable, List, Optional, Set
 
 import boto3
 from boto3.dynamodb.types import TypeSerializer
@@ -68,6 +71,15 @@ SUBSCRIBER_CHECK_MFA_ENABLED = True
 # The value of the `recipientCheck` key on the audit record of a refused subscriber.
 RECIPIENT_CHECK_AUDIT_VALUE = 'assetNotification'
 
+# The most pages of ListSubscriptionsByTopic (100 subscriptions each) one send reads. A topic holds one
+# endpoint per subscriber of one asset, so the cap is never reached in normal use; when it is, the
+# endpoints past it are not checked (see clear_recipients).
+MAX_TOPIC_PAGES = 50
+
+# The protocol the subscribe path creates, and the email protocols the unlisted-endpoint sweep covers.
+SUBSCRIBE_PROTOCOL = 'email'
+EMAIL_PROTOCOLS = frozenset({'email', 'email-json'})
+
 # The SNS error code of an Unsubscribe for a subscription that no longer exists.
 SNS_NOT_FOUND = 'NotFound'
 
@@ -80,6 +92,16 @@ try:
 except Exception as e:
     logger.exception("Failed loading resource names")
     raise e
+
+
+# The shape of a mailbox. A value of any other shape (an API key's user ID, a service name) is not
+# a mailbox and always goes through the checks.
+_ADDRESS_SHAPE = re.compile(r'^[^@\s]+@[^@\s]+\.[^@\s]+$')
+
+
+def _is_address_only(user_id: str, profile, has_role) -> bool:
+    """A value that is a mailbox with no user record and no role assignment (a shared mailbox)."""
+    return profile is None and bool(_ADDRESS_SHAPE.match(user_id)) and not has_role()
 
 
 class RecipientCheckError(Exception):
@@ -138,6 +160,17 @@ def asset_route_object(database_id: str, asset_id: str) -> Dict[str, str]:
     }
 
 
+def _address_known(user_id: str, profile, address_only: bool) -> bool:
+    """Whether the endpoint the subscribe path put on the topic for this subscriber is known here.
+
+    The subscribe path (subscriptionService.get_userProfile_Email) uses the profile email, else the
+    email of the subscriber's Amazon Cognito user, else the stored value. This module reads the
+    first and the last: a subscriber with a profile email, or an address-only value, is known; any
+    other subscriber may sit on the topic under an address read only from Amazon Cognito, so it is
+    not known and the unlisted-endpoint sweep does not run."""
+    return address_only or bool(((profile or {}).get('email') or {}).get('S', ''))
+
+
 def _may_view_asset(user_id: str, checks: Iterable) -> bool:
     """Both tiers of the asset GET, decided as the subscriber. A refusal writes one audit record,
     marked as this check.
@@ -163,22 +196,42 @@ def _may_view_asset(user_id: str, checks: Iterable) -> bool:
     return True
 
 
-def _confirmed_subscription_arns(topic_arn: str, addresses: Set[str]) -> List[str]:
-    """The confirmed subscriptions of the topic whose endpoint is one of `addresses`, ignoring case.
+def _confirmed_subscription_arns(topic_arn: str, addresses: Set[str],
+                                 keep_only: Optional[Set[str]] = None):
+    """The confirmed email subscriptions of the topic to remove, ignoring case: those whose endpoint
+    is one of `addresses` (protocol `email`, as the subscribe path creates), and, when `keep_only` is
+    given, those of the email protocols (`email`, `email-json`) whose endpoint is not in it. A
+    subscription of any other protocol is never returned.
 
     Every page is read before anything is removed. A subscription still pending confirmation has
-    no ARN to remove and receives nothing until it is confirmed; the next notification checks it."""
+    no ARN to remove and receives nothing until it is confirmed; the next notification checks it
+    again, so one confirmed after its subscriber left the row is removed then.
+
+    Returns (arns, complete); `complete` is False when the topic has more than MAX_TOPIC_PAGES pages
+    and the pages past the cap were not read."""
     arns = []
     request = {'TopicArn': topic_arn}
+    pages = 0
     while True:
         page = sns_client.list_subscriptions_by_topic(**request)
         for subscription in page.get('Subscriptions', []):
             arn = subscription.get('SubscriptionArn', '')
-            if arn.startswith('arn:') and str(subscription.get('Endpoint', '')).lower() in addresses:
+            if not arn.startswith('arn:'):
+                continue
+            protocol = str(subscription.get('Protocol', '')).lower()
+            endpoint = str(subscription.get('Endpoint', '')).lower()
+            # Only the email endpoints of the subscription flow are considered; an endpoint of any
+            # other protocol (SQS, Lambda, HTTPS, application) belongs to its operator and stays.
+            if protocol == SUBSCRIBE_PROTOCOL and endpoint in addresses:
                 arns.append(arn)
+            elif keep_only is not None and protocol in EMAIL_PROTOCOLS and endpoint not in keep_only:
+                arns.append(arn)
+        pages += 1
         next_token = page.get('NextToken')
         if not next_token:
-            return arns
+            return arns, True
+        if pages >= MAX_TOPIC_PAGES:
+            return arns, False
         request['NextToken'] = next_token
 
 
@@ -202,16 +255,33 @@ def clear_recipients(topic_arn: str, asset_row: Dict[str, Any], database_id: str
     address-only recipient, and an endpoint stored under an earlier profile email is not matched;
     both are covered when delivery is decided per recipient instead of per topic.
 
+    A value that is not mailbox-shaped is always checked, with or without a user record. A confirmed
+    endpoint on the topic that no listed subscriber resolves to (one confirmed after its subscriber
+    left the row) is removed with the denied ones, unless some listed subscriber has no known
+    address (see _address_known), in which case only the denied ones are removed. At most
+    MAX_TOPIC_PAGES pages of the topic are read; past the cap the send is refused when a subscriber
+    was denied and goes on otherwise.
+
+    A failed or throttled topic listing raises (after the client's adaptive retries), so the send is
+    refused rather than made unchecked. sendEmail answers 500 and the caller may retry; the compliance
+    notice is logged and not sent.
+
     Any error propagates, so the caller does not send the notification."""
     checks = (
         (asset_route_object(database_id, asset_id), GET),
         (asset_authorization_object(asset_row, database_id, asset_id), GET),
     )
     denied_addresses: Set[str] = set()
+    listed_addresses: Set[str] = set()
+    sweep_unlisted = True
     notified = 0
     for user_id in dict.fromkeys(_subscribers(database_id, asset_id)):
         profile = _user_profile(user_id)
-        if profile is None and not _has_role_assignment(user_id):
+        listed_addresses |= _topic_addresses(user_id, profile)
+        address_only = _is_address_only(user_id, profile, lambda: _has_role_assignment(user_id))
+        if not _address_known(user_id, profile, address_only):
+            sweep_unlisted = False
+        if address_only:
             notified += 1
             continue
         if _may_view_asset(user_id, checks):
@@ -220,10 +290,19 @@ def clear_recipients(topic_arn: str, asset_row: Dict[str, Any], database_id: str
             # An endpoint another subscriber shares is removed as well.
             denied_addresses |= _topic_addresses(user_id, profile)
 
-    if denied_addresses:
-        arns = _confirmed_subscription_arns(topic_arn, denied_addresses)
-        for arn in arns:
-            _unsubscribe(arn)
+    if denied_addresses or sweep_unlisted:
+        arns, complete = _confirmed_subscription_arns(
+            topic_arn, denied_addresses, keep_only=listed_addresses if sweep_unlisted else None)
+        if not complete:
+            if denied_addresses:
+                raise RecipientCheckError("The topic has more subscriptions than one check reads")
+            logger.warning(f"Asset {asset_id} has more topic subscriptions than one check reads; "
+                           "the endpoints past the cap were not checked")
+    else:
+        arns = []
+    for arn in arns:
+        _unsubscribe(arn)
+    if arns:
         logger.info(f"Removed {len(arns)} topic subscriptions of asset {asset_id} whose subscriber "
-                    "may no longer view it")
+                    "may no longer receive it")
     return notified

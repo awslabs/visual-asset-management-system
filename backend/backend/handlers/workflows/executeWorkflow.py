@@ -45,7 +45,8 @@ from common.assetLocations import (
     derive_location, folder_listing_prefix, in_folder, is_folder_location, layout_fields,
     normalize_base_prefix, normalize_location, object_key_for_request, relative_path_in,
 )
-from common.fileAttribution import folder_input_exclude_locations, nested_locations_of_asset
+from common.fileAttribution import (
+    folder_input_exclude_locations, manifest_asset_nested_locations, nested_locations_of_asset)
 from common.resourceNames import get_table_name, get_bucket_name, ResourceKeys
 from common.apiRoutes import (
     API_ASSET_METADATA,
@@ -2426,6 +2427,9 @@ def _launch_workflow(workflow, pipeline_records, resolved_configs, selected_inpu
             database_id=output_database_id,
             file_base_execution_path_extension=output_extension,
             asset_root_s3_key=output_asset_root_s3_key),
+        # Read here from the location index for this run's input assets; nothing a caller sends reaches it.
+        asset_nested_locations=manifest_asset_nested_locations(
+            _asset_table(), input_entries, asset_table_name=asset_table_name),
     )
     # A system-pipeline run hands its pipeline the server-only context in a reserved manifest key of its
     # own, never inside systemConfig. Every other run's manifest is unchanged (no key at all).
