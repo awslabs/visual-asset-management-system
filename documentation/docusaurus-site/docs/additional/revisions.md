@@ -834,6 +834,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **MCP `list_executions` statuses** — The `list_executions` tool description names all seven statuses its `status` filter takes, adding `NEW` and `TIMED_OUT`. (issue #2361)
 -   **Garnet entities say where an asset's files are** — The Garnet Framework add-on's `VAMSAsset` entity carries `assetLocation` (the stored location, or the folder the registration's layout derives) and `VAMSDatabase` carries `assetLayout`, so a consumer can find an asset's files on a `{databaseId}/{assetId}` registration or an existing bucket folder. (issue #2398)
 -   **Metadata edits follow the PUT grant** — The asset and file metadata editors offer the controls that change or clear a stored field, and Bulk Edit, only to a role allowed PUT on the metadata route, and Add Row only to a role allowed POST, so a role with POST and no PUT is not offered a save the API refuses. (issue #2495)
+-   **Asset link metadata follows the role's grants** — The asset-link metadata editor offers Add Row only to a role allowed POST on its route, Edit, Clear and Bulk Edit only to one allowed PUT, and row delete only to one allowed DELETE, and is read-only for a role allowed none of them, instead of offering a save the API refuses. (issue #2510)
 
 **Documentation:**
 
