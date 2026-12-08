@@ -44,7 +44,6 @@ from common.s3MetadataKeys import (
 )
 from common.s3PathPatterns import (
     PREVIEW_FILE_PATTERN,
-    ALLOWED_PREVIEW_FILE_EXTENSIONS,
     preview_file_has_allowed_extension,
     select_newest_preview_file,
 )
@@ -144,9 +143,6 @@ asset_version_files_table = dynamodb.Table(asset_version_files_table_name)
 asset_file_metadata_table = dynamodb.Table(asset_file_metadata_table_name) if asset_file_metadata_table_name else None
 file_attribute_table = dynamodb.Table(file_attribute_table_name) if file_attribute_table_name else None
 asset_file_version_history_table = dynamodb.Table(asset_file_version_history_table_name) if asset_file_version_history_table_name else None
-
-# Define allowed extensions
-allowed_previewFile_extensions = ALLOWED_PREVIEW_FILE_EXTENSIONS
 
 # Per-page S3 list batch size used when paging a version snapshot to exhaustion.
 # This is a round-trip batch size, not a result cap — the version listing loops

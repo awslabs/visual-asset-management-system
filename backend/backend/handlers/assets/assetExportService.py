@@ -19,7 +19,6 @@ from common.constants import STANDARD_JSON_RESPONSE
 from common.s3MetadataKeys import VAMS_PRIMARY_TYPE_METADATA_KEY
 from common.s3PathPatterns import (
     PREVIEW_FILE_PATTERN,
-    ALLOWED_PREVIEW_FILE_EXTENSIONS,
     preview_file_has_allowed_extension,
     select_newest_preview_file,
 )
@@ -116,7 +115,6 @@ INLINE_RESPONSE_MAX_BYTES = 102400  # 100KB
 # bucket's preview and viewer data sits under {databaseId}/, and the dot is a character no database
 # ID can contain, so the expiry on this prefix never reaches a database's auxiliary data.
 EXPORT_STAGING_PREFIX = "vams.assetExports/"
-ALLOWED_PREVIEW_EXTENSIONS = ALLOWED_PREVIEW_FILE_EXTENSIONS
 # Concurrency cap for parallel per-asset export work. Bounds Lambda memory; not a data cap.
 MAX_PARALLEL_EXPORT_WORKERS = 10
 # Concurrency cap for the per-file S3 calls within one asset. The two pools multiply, so an
