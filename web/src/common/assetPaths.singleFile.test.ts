@@ -16,7 +16,7 @@ import cases from "./assetPathCases.testdata.json";
 // "/", and leaves a key the location does not hold whole; storedKeyPathInAsset keeps the leading "/"
 // and answers null for a key the location does not hold, as the backend's relative_path_in answers None.
 //
-// Two rows carry a `webPathInAsset` or `webStoredPath`: a web helper's answer where it differs from the
+// A row may carry a `webPathInAsset` or `webStoredPath`: a web helper's answer where it differs from the
 // backend's. Each is marked KNOWN DIFFERENCE in the file with its evidence, and asserted as the web's own
 // answer, so the difference stays visible until a maintainer decides which side is right (#2375).
 
@@ -71,8 +71,8 @@ describe.each(unheldRows)("a key the location does not hold: %s", (_id, c, k) =>
         expect(pathInAsset(k.key, c.location)).toBe(k.key);
     });
 
-    it("storedKeyPathInAsset is null, as the backend answers None", () => {
-        expect(storedPath(k.key, c.location)).toBeNull();
+    it("storedKeyPathInAsset is null, as the backend answers None, unless the row names its own answer", () => {
+        expect(storedPath(k.key, c.location)).toBe(k.webStoredPath ?? null);
     });
 });
 
