@@ -51,7 +51,7 @@ When multiple viewers support the same file extension, `getCompatibleViewers()` 
 :::
 
 :::info[Automatic selection]
-When several viewers match, `DynamicViewer` waits for the user to choose one, unless the first viewer in priority order sets `autoSelect: true` and no other match shares its priority; that viewer then opens automatically in visualize mode. Only an add-on viewer sets it ([Add-on viewers](../concepts/viewers.md#add-on-viewers)).
+When several viewers match, `DynamicViewer` waits for the user to choose one, unless the first viewer in priority order sets `autoSelect: true` and no other match shares its priority; that viewer then opens automatically in visualize mode. A viewer of any tier (core, add-on or custom) can set it; of the shipped viewers, only an add-on viewer does ([Add-on viewers](../concepts/viewers.md#add-on-viewers)).
 :::
 
 ## Creating a New Viewer Plugin
@@ -236,7 +236,7 @@ If your viewer requires build-time dependency installation beyond standard npm p
 3. Add the script to the `postinstall` chain in `web/package.json`
 
 :::tip[Existing Install Scripts]
-Review existing custom install scripts in `web/customInstalls/` for patterns. Viewers like Three.js, CesiumJS, and Potree all have custom install directories. The VNTANA and VEERUM scripts install their packages only when the viewer's entry is enabled, using `web/customInstalls/utility/checkViewerEnabled.js`. An add-on viewer's script can also read the deployment configuration and install only when its add-on is enabled; the add-on's own pages describe it.
+Review existing custom install scripts in `web/customInstalls/` for patterns. Viewers like Three.js, CesiumJS, and Potree all have custom install directories. The VNTANA and VEERUM scripts install their packages only when the viewer's entry is enabled, using `web/customInstalls/utility/checkViewerEnabled.js`. An add-on viewer's script can also read the deployment configuration and install only when its add-on and its viewer entry are both enabled; the add-on's own pages describe it.
 :::
 
 ## Plugin Configuration Fields

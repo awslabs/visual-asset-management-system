@@ -80,7 +80,7 @@ This table is the definitive reference for all built-in viewer plugins. The [SYS
 
 ## File extension to viewer mapping
 
-This table provides a quick lookup from file extension to the viewer(s) that handle it. When more than one viewer is available for an extension, VAMS does not open the file automatically: the viewer dropdown lists the viewers with the lowest priority number first, and the file opens once you choose one. You can switch to any other listed viewer from the same dropdown. The exception is a viewer that sets `autoSelect`: as the only match at the lowest priority, it opens the file outside compare mode and the other matches stay in the dropdown. Only an [add-on viewer](#add-on-viewers) sets it.
+This table provides a quick lookup from file extension to the viewer(s) that handle it. When more than one viewer is available for an extension, VAMS does not open the file automatically: the viewer dropdown lists the viewers with the lowest priority number first, and the file opens once you choose one. You can switch to any other listed viewer from the same dropdown. The exception is a viewer that sets `autoSelect`: as the only match at the lowest priority, it opens the file outside compare mode and the other matches stay in the dropdown. Of the shipped viewers, only an [add-on viewer](#add-on-viewers) sets it.
 
 ### 3D model extensions
 
