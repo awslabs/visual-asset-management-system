@@ -128,7 +128,7 @@ skips that case with the reason without it (see "Running the suite"). The Admin 
 unique `e2e-` names, edit and delete them through the page, and remove them through the API in `finally`;
 they never edit or delete a record they did not create. Creating a Cognito user sends an invitation
 e-mail, so that case stays behind `E2E_COGNITO_CREATE_EMAIL`. `compliance.lifecycle.spec.ts` builds its
-own scratch database, asset and schema from unique `e2e-cmp-*` names and deletes them in `afterAll`
+own scratch database, assets and schema from unique `e2e-cmp-*` names and deletes them in `afterAll`
 (see "Compliance specs"); `compliance.spec.ts` beside it mutates nothing.
 
 ---
@@ -325,15 +325,20 @@ Two core specs cover the compliance UI. Neither names a seeded database, asset o
 | `compliance.lifecycle.spec.ts` | Own data, removed | Serial flow on a scratch database and one-byte asset made through the API: create a schema in the JSON editor, refuse invalid JSON without sending, edit it (version 2), bind it through the confirmation dialogs, Evaluate Now quarantines the asset (badge, status, history row, evaluation history dialog), Quarantine page, grant and revoke an exception, release, audit log, remove the binding  |
 
 `compliance.lifecycle.spec.ts` skips the whole file with the reason when the role may not create schemas or
-bind them, may not create a database or asset, or sees no bucket. `afterAll` unbinds, deletes the asset,
+bind them, may not create a database or asset, or sees no bucket. `afterAll` unbinds, deletes the assets,
 the database and the schema, and fails the run if a leftover remains. The limited-role case reads
 `E2E_SECOND_USERNAME` / `E2E_SECOND_PASSWORD` (see "Running the suite"), or `E2E_READONLY_USERNAME` / `E2E_READONLY_PASSWORD`, skips without them, and also skips
 when that user is allowed every compliance write. It asserts the control is absent exactly where
 `GET /auth/routes/api/allowed` omits the route, and that the API still answers 403 (or 404) to the call.
+For the Release check it quarantines an asset of its own (`createScratchAsset`, bound to the schema on
+its own), because an earlier case released the shared one. When the second user may read that asset's
+compliance state, its Quarantine row must be shown with no Release; otherwise the case records a note
+that the page shows no row to inspect.
 The web app never decides a permission: every gate is the API's own answer.
 
 Helpers shared by both sit in `support/complianceFixtures.ts` (`apiCaller`, `createScratch`,
-`removeScratch`, `watchComplianceApi`, `quarantineByNameBody`, `openAssetComplianceTab`).
+`createScratchAsset`, `removeScratch`, `watchComplianceApi`, `quarantineByNameBody`,
+`openAssetComplianceTab`).
 
 ---
 

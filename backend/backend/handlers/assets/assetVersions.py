@@ -32,7 +32,9 @@ from common.bucketRegistrations import require_connected
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, validation_error_message
 from models.common import VAMSAuthorizationDeniedResponse, VAMSAssetNotFoundResponse
 from common.dynamodb import to_update_expr, query_all_items, get_asset_record, asset_authorization_object
-from common.assetProvenance import ASSET_VERSION_STAMPED_FIELDS, stamp_asset_version_provenance
+from common.assetProvenance import (
+    ASSET_VERSION_STAMPED_FIELDS, close_failed_asset_version_revert, mark_asset_version_revert_started, stamp_asset_version_provenance,
+)
 from common.assetLocations import (
     NestedLocations, contains, normalize_base_prefix, normalize_location, object_key_for_path, relative_path_in,
     viewer_data_scope,
@@ -1990,8 +1992,22 @@ def create_asset_version(databaseId: str, assetId: str, request_model: CreateAss
         skippedFiles=skipped_files if skipped_files else None
     )
 
-def revert_asset_version(databaseId: str, assetId: str, request_model: RevertAssetVersionRequestModel, 
+def revert_asset_version(databaseId: str, assetId: str, request_model: RevertAssetVersionRequestModel,
                         claims_and_roles: Dict) -> AssetVersionOperationResponseModel:
+    """Revert to a previous asset version (see `_revert_asset_version`). A revert that fails after it
+    recorded its start closes that record with a best-effort stamp and re-raises its own error, so the
+    compliance trigger evaluates what the revert copied instead of holding it back."""
+    progress = {'marked': False}
+    try:
+        return _revert_asset_version(databaseId, assetId, request_model, claims_and_roles, progress)
+    except BaseException:
+        if progress['marked']:
+            close_failed_asset_version_revert(asset_table, databaseId, assetId)
+        raise
+
+
+def _revert_asset_version(databaseId: str, assetId: str, request_model: RevertAssetVersionRequestModel,
+                          claims_and_roles: Dict, progress: Dict) -> AssetVersionOperationResponseModel:
     """Revert to a previous asset version
     
     Args:
@@ -2042,6 +2058,10 @@ def revert_asset_version(databaseId: str, assetId: str, request_model: RevertAss
     new_assetVersionId = reserve_next_asset_version(
         databaseId, assetId, asset, comment, username
     )
+
+    # Record that the revert is copying, so the compliance trigger leaves the evaluation to the
+    # closing stamp below instead of judging the part of the version copied so far
+    progress['marked'] = mark_asset_version_revert_started(asset_table, databaseId, assetId)
 
     # Process files. Each file's revert (existence check + version copy + aux
     # cleanup) is an independent, order-independent set of S3 calls, so run them
@@ -2130,8 +2150,10 @@ def revert_asset_version(databaseId: str, assetId: str, request_model: RevertAss
     
     # Make the reserved version the asset's current version. The asset row records it, with the
     # new version as its latest change, in a targeted update.
-    stamp_asset_version_provenance(asset)
+    stamp_asset_version_provenance(asset, revert=True)
     finalize_asset_version(asset, new_assetVersionId, databaseId=databaseId)
+    # The closing stamp is written: a later failure has nothing left to close
+    progress['marked'] = False
 
     #Send email for asset version change
     send_subscription_email(databaseId, assetId)

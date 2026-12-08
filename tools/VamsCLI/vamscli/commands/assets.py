@@ -2005,8 +2005,14 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
                     verified_files = [d['local_path'] for d in result.get('successful_downloads', [])]
 
                 for file_info in ([] if streamed_download_done else files_to_download):
-                    if file_info.local_path.exists():
-                        actual_size = file_info.local_path.stat().st_size
+                    # A local name the file system cannot represent (for example over 255 bytes) makes
+                    # exists()/stat() raise OSError (Errno 36) instead of answering. Treat it as "not
+                    # saved" so that one file is reported on its own and the rest of the batch result survives.
+                    try:
+                        actual_size = file_info.local_path.stat().st_size if file_info.local_path.exists() else None
+                    except OSError:
+                        actual_size = None
+                    if actual_size is not None:
                         expected_size = file_info.file_size
                         
                         if expected_size is None or actual_size == expected_size:

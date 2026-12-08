@@ -124,6 +124,9 @@ export interface Scratch {
     assetId: string;
     assetName: string;
     schemaName: string;
+    /** Further assets a case made in the scratch database (`createScratchAsset`), each bound to
+     * the schema on its own; `removeScratch` unbinds and deletes them. */
+    extraAssetIds?: string[];
 }
 
 export const SCHEMA_REGEX = "^zz-never-matches-[0-9]+$";
@@ -179,61 +182,72 @@ export async function createScratch(
         schemaName: names.schema,
     };
     try {
-        const relativeKey = `${assetId}/e2e.txt`;
-        const init = await api.post("/ingest-asset", {
-            databaseId: names.database,
-            assetId,
-            assetName,
-            description: "Compliance e2e scratch asset",
-            isDistributable: true,
-            files: [{ relativeKey, file_size: 1, num_parts: 1 }],
-        });
-        if (init.status === 403) {
+        if (!(await createScratchAsset(api, names.database, assetId, assetName))) {
             await removeScratch(api, made);
             return { skip: "The role may not create assets" };
         }
-        expect(init.status, JSON.stringify(init.body)).toBe(200);
-        const initBody = unwrap(init.body);
-        // One byte, one part: the ingest completion refuses a file with no part.
-        const completed: any[] = [];
-        for (const f of initBody.files ?? []) {
-            const part = (f.partUploadUrls ?? [])[0];
-            expect(part?.UploadUrl, "a presigned part URL").toBeTruthy();
-            const put = await api.putRaw(part.UploadUrl, Buffer.from("e"));
-            expect(put.status).toBe(200);
-            completed.push({
-                relativeKey: f.relativeKey,
-                uploadIdS3: f.uploadIdS3,
-                parts: [{ PartNumber: part.PartNumber, ETag: put.etag }],
-            });
-        }
-        const done = await api.post("/ingest-asset", {
-            databaseId: names.database,
-            assetId,
-            assetName,
-            description: "Compliance e2e scratch asset",
-            isDistributable: true,
-            uploadId: initBody.uploadId,
-            files: completed,
-        });
-        expect(done.status, JSON.stringify(done.body)).toBe(200);
-
-        // The completion can run in the background; wait for the asset record.
-        await expect
-            .poll(
-                async () => (await api.get(`/database/${names.database}/assets/${assetId}`)).status,
-                {
-                    timeout: 120_000,
-                    intervals: [1000, 2000, 5000],
-                }
-            )
-            .toBe(200);
     } catch (error) {
         // Nothing is left behind when the scratch data could not be completed.
         await removeScratch(api, made);
         throw error;
     }
     return { scratch: made };
+}
+
+/**
+ * Creates one one-byte-file asset in a database through the API and waits for its record. Returns
+ * false when the role may not create assets.
+ */
+export async function createScratchAsset(
+    api: ApiCaller,
+    databaseId: string,
+    assetId: string,
+    assetName: string
+): Promise<boolean> {
+    const relativeKey = `${assetId}/e2e.txt`;
+    const init = await api.post("/ingest-asset", {
+        databaseId,
+        assetId,
+        assetName,
+        description: "Compliance e2e scratch asset",
+        isDistributable: true,
+        files: [{ relativeKey, file_size: 1, num_parts: 1 }],
+    });
+    if (init.status === 403) return false;
+    expect(init.status, JSON.stringify(init.body)).toBe(200);
+    const initBody = unwrap(init.body);
+    // One byte, one part: the ingest completion refuses a file with no part.
+    const completed: any[] = [];
+    for (const f of initBody.files ?? []) {
+        const part = (f.partUploadUrls ?? [])[0];
+        expect(part?.UploadUrl, "a presigned part URL").toBeTruthy();
+        const put = await api.putRaw(part.UploadUrl, Buffer.from("e"));
+        expect(put.status).toBe(200);
+        completed.push({
+            relativeKey: f.relativeKey,
+            uploadIdS3: f.uploadIdS3,
+            parts: [{ PartNumber: part.PartNumber, ETag: put.etag }],
+        });
+    }
+    const done = await api.post("/ingest-asset", {
+        databaseId,
+        assetId,
+        assetName,
+        description: "Compliance e2e scratch asset",
+        isDistributable: true,
+        uploadId: initBody.uploadId,
+        files: completed,
+    });
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+
+    // The completion can run in the background; wait for the asset record.
+    await expect
+        .poll(async () => (await api.get(`/database/${databaseId}/assets/${assetId}`)).status, {
+            timeout: 120_000,
+            intervals: [1000, 2000, 5000],
+        })
+        .toBe(200);
+    return true;
 }
 
 /** Removes what `createScratch` and the lifecycle case made, tolerating what is already gone. */
@@ -270,6 +284,24 @@ export async function removeScratch(api: ApiCaller, scratch: Scratch): Promise<s
         .catch((error) => ({ status: 0, body: String(error) }));
     if (![200, 202, 204, 400, 404].includes(unbind.status)) {
         problems.push(`unbind: ${unbind.status} ${JSON.stringify(unbind.body).slice(0, 200)}`);
+    }
+    for (const assetId of scratch.extraAssetIds ?? []) {
+        const unbindAsset = await api
+            .del(`/compliance/bind/${scratch.databaseId}/${assetId}`)
+            .catch((error) => ({ status: 0, body: String(error) }));
+        if (![200, 202, 204, 400, 404].includes(unbindAsset.status)) {
+            const detail = JSON.stringify(unbindAsset.body).slice(0, 200);
+            problems.push(`unbind ${assetId}: ${unbindAsset.status} ${detail}`);
+        }
+        await until(
+            `delete asset ${assetId}`,
+            () =>
+                api.del(`/database/${scratch.databaseId}/assets/${assetId}/deleteAsset`, {
+                    confirmPermanentDelete: true,
+                    reason: "compliance e2e cleanup",
+                }),
+            [200, 404]
+        );
     }
     await until(
         "delete asset",
