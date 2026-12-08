@@ -1076,6 +1076,25 @@ export function suppressCdkNagDynamoStreamListWildcard(lambdaFunction: lambda.IF
 }
 
 /**
+ * Suppresses the `Resource::*` finding of read-only actions that publish no resource type, for one
+ * function. Opt-in per function with the reason stated by the caller, because a bare `Resource::*`
+ * covers every action on every resource: a handler that acquires an unrelated wildcard later
+ * surfaces at synth instead of inheriting this one.
+ *
+ * @param scope The function whose `Resource::*` finding is justified
+ * @param reason Which actions need `*` and why no narrower scope exists
+ */
+export function suppressCdkNagUnscopableResourceWildcard(scope: Construct, reason: string) {
+    addIamNagSuppressions(scope, [
+        {
+            id: "AwsSolutions-IAM5",
+            reason: reason,
+            appliesTo: [{ regex: "/^Resource::\\*$/g" }],
+        },
+    ]);
+}
+
+/**
  * Suppresses the `Resource::*` finding for `ecr:GetAuthorizationToken`.
  *
  * The action exchanges the caller's IAM identity for a registry credential. It acts on the account's
