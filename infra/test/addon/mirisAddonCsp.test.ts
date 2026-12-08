@@ -11,7 +11,7 @@ import * as Config from "../../config/config";
 import * as Service from "../../lib/helper/service-helper";
 import { generateContentSecurityPolicy } from "../../lib/helper/security";
 
-const SECRET_ARN = "arn:aws:secretsmanager:us-east-1:123456789012:secret:test-miris-api-key-AbCdEf";
+const SECRET_ARN = "arn:aws:secretsmanager:us-east-1:123456789012:secret:test-miris-api-key-AbCdEf"; // pragma: allowlist secret - test placeholder ARN in the example account
 
 function enableMiris(c: any, mirisApiBaseUrl = "https://app.miris.com") {
     c.app.webUi.allowUnsafeEvalFeatures = true;

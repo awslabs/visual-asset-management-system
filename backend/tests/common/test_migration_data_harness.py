@@ -158,7 +158,8 @@ class Deployment:
                "asset_location_output_dir": out, "asset_location_pace_seconds": 0,
                "file_version_history_output_dir": out, "bucket_registration_layouts_output_dir": out,
                "bucket_read_constraints_output_dir": out, "workflow_state_machine_logging_output_dir": out,
-               "buckets_asset_lifecycle_report_output_dir": out, "comment_subscription_output_dir": out,
+               "buckets_asset_lifecycle_report_output_dir": out, "aux_base_collisions_report_output_dir": out,
+               "comment_subscription_output_dir": out,
                "asset_location_checkpoint_file": out + "/chk.json", "asset_location_report_file": out + "/rep.json",
                "asset_location_writes_per_second": 0}
         cfg.update(config or {})
@@ -316,3 +317,40 @@ class TestVectorReindexerFlag:
         import inspect
         source = inspect.getsource(M.run_vector_backfill_step)
         assert source.count("reindexer_walked_without_index(") == 1
+
+
+@pytest.mark.unit
+class TestAuxBaseCollisionsReportStep:
+    """#2355: `--steps auxBaseCollisionsReport` reads the tables through the real entry point, reports the pair
+    of one database whose locations overlap in two buckets, writes nothing to the tables, and repeats."""
+
+    def _seed(self, d):
+        d.register_bucket("/")
+        d.put(K.S3_ASSET_BUCKETS_STORAGE_TABLE, {
+            "bucketId": "B2", "bucketName:baseAssetsPrefix": "other-bucket:/", "bucketName": "other-bucket",
+            "baseAssetsPrefix": "/"})
+        d.put(K.ASSET_STORAGE_TABLE, {"databaseId": "db1", "assetId": "a1", "bucketId": "B1",
+                                      "assetLocation": {"Key": "shared/x/"}})
+        d.put(K.ASSET_STORAGE_TABLE, {"databaseId": "db1", "assetId": "a2", "bucketId": "B2",
+                                      "assetLocation": {"Key": "shared/x/inner/"}})
+        d.put(K.ASSET_STORAGE_TABLE, {"databaseId": "db2", "assetId": "c1", "bucketId": "B2",
+                                      "assetLocation": {"Key": "shared/x/"}})
+
+    def test_it_reports_the_seeded_pair_changes_nothing_and_repeats(self, deployment):
+        self._seed(deployment)
+        before = sorted(map(str, deployment.rows(K.ASSET_STORAGE_TABLE)))
+        for _ in range(2):
+            assert deployment.run("auxBaseCollisionsReport", execute=False) == 0
+        assert sorted(map(str, deployment.rows(K.ASSET_STORAGE_TABLE))) == before
+        reports = sorted(deployment.tmp_path.glob("auxBaseCollisionsReport-report-*.jsonl"))
+        assert reports
+        lines = [json.loads(line) for line in reports[-1].read_text().splitlines()]
+        assert len(lines) == 1 and lines[0]["databaseId"] == "db1"
+        assert {lines[0]["first"]["assetId"], lines[0]["second"]["assetId"]} == {"a1", "a2"}
+
+    def test_a_real_run_on_a_clean_deployment_reports_nothing(self, deployment):
+        deployment.register_bucket("/")
+        deployment.asset("db1", "a1", "one/")
+        assert deployment.run("auxBaseCollisionsReport", execute=True) == 0
+        [report] = deployment.tmp_path.glob("auxBaseCollisionsReport-report-*.jsonl")
+        assert report.read_text() == ""

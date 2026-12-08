@@ -4,8 +4,12 @@
  */
 
 import { apiClient, isRequestBlocked } from "../apiClient";
+import { isNetworkFailure, requestFailureMessage } from "../networkFailure";
 import { unwrapMessage } from "../../features/orchestration/api/client";
-import { getExecutionDetails } from "../../features/orchestration/api/executions";
+import {
+    getExecutionDetails,
+    LAUNCH_OUTCOME_UNKNOWN_MESSAGE,
+} from "../../features/orchestration/api/executions";
 import type {
     ExecuteRequest,
     ExecuteResponse,
@@ -43,9 +47,19 @@ export interface MirisViewerKey {
 /** `state` reported for a request the deployment's AWS WAF web ACL blocked. */
 export const MIRIS_REQUEST_BLOCKED = "requestBlocked";
 
+/**
+ * `state` of the viewer key route's 404 for a file that is archived or no longer exists. Its other
+ * 404, for a file that records no stream, carries `notStreamed`.
+ */
+export const MIRIS_FILE_NOT_FOUND = "fileNotFound";
+
 /** The GLOBAL workflow the Miris Upload pipeline registers, which uploads one USD file to Miris. */
 export const MIRIS_UPLOAD_WORKFLOW_DATABASE_ID = "GLOBAL";
 export const MIRIS_UPLOAD_WORKFLOW_ID = "miris-upload";
+
+/** Tier-1 routes the viewer calls for a file's stream status and for a viewer key. */
+export const MIRIS_ASSET_STATUS_API_ROUTE = "/addon/miris/asset-status";
+export const MIRIS_VIEWER_KEY_API_ROUTE = "/addon/miris/viewer-key";
 
 /** Tier-1 route a caller must be allowed to call to start the upload workflow. */
 export const EXECUTE_WORKFLOW_API_ROUTE = "/workflows/{workflowDatabaseId}/{workflowId}/execute";
@@ -76,16 +90,19 @@ export function isExecutionInProgress(execution: Partial<Execution>): boolean {
     return !TERMINAL_EXECUTION_STATUSES.has(String(execution.executionStatus || ""));
 }
 
+/** Longest run failure reason the viewer shows, as core cuts an execution's failure reason. */
+export const MAX_UPLOAD_FAILURE_REASON_LENGTH = 1000;
+
 /**
  * Failure tuple for a request that threw: the message, the HTTP status when the request reached
  * the API, and the error body's `state`. A WAF-blocked request carries no status, so it is not
- * read as a permission denial.
+ * read as a permission denial. A request that got no reply says so (`NETWORK_FAILURE_MESSAGE`).
  */
 function requestFailure(
     error: any,
     fallbackMessage: string
 ): [false, string, number | undefined, string | undefined] {
-    const message = error?.message || fallbackMessage;
+    const message = requestFailureMessage(error, fallbackMessage);
     if (isRequestBlocked(error)) {
         return [false, message, undefined, MIRIS_REQUEST_BLOCKED];
     }
@@ -142,11 +159,13 @@ export const getMirisStreamStatus = async ({
  * where `status` is the HTTP status when the request reached the API (400 for an asset that is not
  * distributable, or is quarantined while the deployment's quarantine block is on, with the API's
  * reason as the message; 403 for a permission denial or an unbound Miris asset, 404 when the file
- * records no stream, 502 when Miris could not be
+ * is archived or no longer exists or records no stream, 409 when the asset's storage bucket is not
+ * connected, 502 when Miris could not be
  * read or did not issue a key, 503 when the add-on is not configured, 504 when Miris did not
  * answer in time) and undefined otherwise, and `state` is the error body's `state` (`notBound`
- * when the Miris asset lacks the `vams-asset-{assetId}` or `vams-database-{databaseId}` tag), when
- * it reports one. A request the AWS WAF web ACL blocked is not a permission denial: it reports an
+ * when the Miris asset lacks the `vams-asset-{assetId}` or `vams-database-{databaseId}` tag,
+ * `fileNotFound` (`MIRIS_FILE_NOT_FOUND`) for an archived or missing file, `notStreamed` for a
+ * file with no stream), when it reports one. A request the AWS WAF web ACL blocked is not a permission denial: it reports an
  * undefined status and the state `requestBlocked`.
  */
 export const mintMirisViewerKey = async ({
@@ -208,6 +227,11 @@ export const startMirisUpload = async ({
         return [true, result && typeof result === "object" ? (result as ExecuteResponse) : {}];
     } catch (error: any) {
         console.log(error?.message);
+        // A launch that got no reply may have started the run, so the user is told to check
+        // before launching again.
+        if (isNetworkFailure(error)) {
+            return [false, LAUNCH_OUTCOME_UNKNOWN_MESSAGE, undefined, undefined];
+        }
         return requestFailure(error, "Failed to start the Miris upload");
     }
 };
@@ -302,14 +326,32 @@ export const getMirisUploadRun = async (
 };
 
 /**
+ * The failure reason the viewer shows for a run's `executionError` (the workflow's `Error: Cause`
+ * text): its last non-blank line, as core condenses it, cut to `MAX_UPLOAD_FAILURE_REASON_LENGTH`
+ * characters with an ellipsis. Empty when the text has no non-blank line.
+ */
+export function uploadFailureReason(executionError: string): string {
+    const lines = executionError.split(/\r?\n/).filter((line) => line.trim() !== "");
+    const reason = (lines[lines.length - 1] || "").trim();
+    return reason.length > MAX_UPLOAD_FAILURE_REASON_LENGTH
+        ? reason.slice(0, MAX_UPLOAD_FAILURE_REASON_LENGTH - 1).trimEnd() + "\u2026"
+        : reason;
+}
+
+/**
  * The run an execution record describes: unfinished, or finished with its status and the error the
- * workflow recorded (`executionError`), or its status when it recorded none (null when it succeeded).
+ * workflow recorded (`executionError`, condensed by `uploadFailureReason`), or its status when it
+ * recorded none (null when it succeeded).
  */
 export function mirisUploadRunOf(execution: Partial<Execution>): MirisUploadRun {
     if (isExecutionInProgress(execution)) return { finished: false };
     const status = String(execution.executionStatus || "");
+    const reason =
+        typeof execution.executionError === "string"
+            ? uploadFailureReason(execution.executionError)
+            : "";
     const failure = SUCCEEDED_EXECUTION_STATUSES.has(status)
         ? null
-        : execution.executionError || `The run ended with status ${status}.`;
+        : reason || `The run ended with status ${status}.`;
     return { finished: true, status, failure };
 }

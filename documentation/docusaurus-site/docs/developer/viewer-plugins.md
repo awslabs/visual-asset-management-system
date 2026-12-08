@@ -236,7 +236,7 @@ If your viewer requires build-time dependency installation beyond standard npm p
 3. Add the script to the `postinstall` chain in `web/package.json`
 
 :::tip[Existing Install Scripts]
-Review existing custom install scripts in `web/customInstalls/` for patterns. Viewers like Three.js, CesiumJS, and Potree all have custom install directories. The VNTANA, VEERUM, and Miris Spatial Streaming scripts install their packages only when the viewer's entry is enabled, using `web/customInstalls/utility/checkViewerEnabled.js`.
+Review existing custom install scripts in `web/customInstalls/` for patterns. Viewers like Three.js, CesiumJS, and Potree all have custom install directories. The VNTANA and VEERUM scripts install their packages only when the viewer's entry is enabled, using `web/customInstalls/utility/checkViewerEnabled.js`. The Miris Spatial Streaming script installs its packages only when the deployment configuration (the file `VAMS_CONFIG_PATH` names, else `infra/config/config.json`) enables that add-on and the viewer's entry is enabled, as it ships.
 :::
 
 ## Plugin Configuration Fields
