@@ -8,11 +8,15 @@ import {
     getMirisStreamStatus,
     getMirisUploadRun,
     isExecutionInProgress,
+    MAX_UPLOAD_FAILURE_REASON_LENGTH,
     MIRIS_REQUEST_BLOCKED,
     mintMirisViewerKey,
     startMirisUpload,
+    uploadFailureReason,
 } from "./mirisAPIService";
 import { ApiError, apiClient } from "../apiClient";
+import { NETWORK_FAILURE_MESSAGE } from "../networkFailure";
+import { LAUNCH_OUTCOME_UNKNOWN_MESSAGE } from "../../features/orchestration/api/executions";
 
 jest.mock("../apiClient", () => {
     const actual = jest.requireActual("../apiClient");
@@ -163,11 +167,16 @@ describe("request failures", () => {
         }
     );
 
-    it.each(CALLS)(
-        "%s returns an undefined status when the request did not reach the API",
-        async (_name, mock, call) => {
+    it.each([
+        [CALLS[0][0], CALLS[0][1], CALLS[0][2], NETWORK_FAILURE_MESSAGE],
+        [CALLS[1][0], CALLS[1][1], CALLS[1][2], NETWORK_FAILURE_MESSAGE],
+        // The launch may have started the run, so the message does not invite a second launch.
+        [CALLS[2][0], CALLS[2][1], CALLS[2][2], LAUNCH_OUTCOME_UNKNOWN_MESSAGE],
+    ] as const)(
+        "%s returns an undefined status and says what happened when the request got no reply",
+        async (_name, mock, call, message) => {
             mock.mockRejectedValue(new TypeError("Failed to fetch"));
-            expect(await call()).toEqual(failure("Failed to fetch"));
+            expect(await call()).toEqual(failure(message));
         }
     );
 
@@ -300,6 +309,19 @@ describe("findRunningMirisUpload", () => {
     });
 });
 
+describe("uploadFailureReason", () => {
+    it("cuts a long reason to the limit and marks the cut", () => {
+        const reason = uploadFailureReason("x".repeat(MAX_UPLOAD_FAILURE_REASON_LENGTH + 50));
+        expect(reason).toHaveLength(MAX_UPLOAD_FAILURE_REASON_LENGTH);
+        expect(reason.endsWith("\u2026")).toBe(true);
+    });
+
+    it("[control] keeps a reason at the limit whole", () => {
+        const text = "y".repeat(MAX_UPLOAD_FAILURE_REASON_LENGTH);
+        expect(uploadFailureReason(text)).toBe(text);
+    });
+});
+
 describe("isExecutionInProgress", () => {
     it.each([
         [{ executionStatus: "RUNNING" }, true],
@@ -330,6 +352,20 @@ describe("getMirisUploadRun", () => {
             "a run that ended without an error",
             { executionStatus: "ABORTED" },
             { finished: true, status: "ABORTED", failure: "The run ended with status ABORTED." },
+        ],
+        [
+            "a multi-line recorded error as its last non-blank line",
+            {
+                executionStatus: "FAILED",
+                executionError:
+                    'Traceback (most recent call last):\n  File "x.py"\n\nValueError: bad root\n\n',
+            },
+            { finished: true, status: "FAILED", failure: "ValueError: bad root" },
+        ],
+        [
+            "a blank recorded error as the run's status",
+            { executionStatus: "FAILED", executionError: " \n " },
+            { finished: true, status: "FAILED", failure: "The run ended with status FAILED." },
         ],
     ])("reads %s from the execution details", async (_label, execution, run) => {
         mockGet.mockResolvedValueOnce({ message: { workflowExecutionId: "exec-1", ...execution } });

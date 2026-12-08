@@ -2140,6 +2140,12 @@ global_settings:
         # Documentation and steering text: field names, placeholders, example ARNs (example account) and
         # name prefixes.
         - rule_id: SECRET-SECRET-KEYWORD
+          path: documentation/docusaurus-site/docs/developer/addon/miris-spatial-streaming/enable.md
+          line_start: 20
+          line_end: 20
+          value_sha1_prefix: "fe1ccba1"
+          reason: documentation example, a Secrets Manager ARN with the example account
+        - rule_id: SECRET-SECRET-KEYWORD
           path: documentation/docusaurus-site/docs/developer/audit-logging.md
           line_start: 159
           line_end: 159
@@ -2165,20 +2171,20 @@ global_settings:
           reason: documentation example, a Secrets Manager ARN with the example account
         - rule_id: SECRET-SECRET-KEYWORD
           path: documentation/docusaurus-site/docs/developer/edh-workstations/overview.md
-          line_start: 90
-          line_end: 90
+          line_start: 92
+          line_end: 92
           value_sha1_prefix: "8df157cc"
           reason: documentation example, a placeholder, example ARN or name prefix
         - rule_id: SECRET-SECRET-KEYWORD
           path: documentation/docusaurus-site/docs/developer/edh-workstations/overview.md
-          line_start: 110
-          line_end: 110
+          line_start: 112
+          line_end: 112
           value_sha1_prefix: "b079b589"
           reason: documentation example, a placeholder, example ARN or name prefix
         - rule_id: SECRET-SECRET-KEYWORD
           path: documentation/docusaurus-site/docs/developer/edh-workstations/overview.md
-          line_start: 721
-          line_end: 721
+          line_start: 723
+          line_end: 723
           value_sha1_prefix: "a3c98af4"
           reason: documentation example, a placeholder, example ARN or name prefix
         - rule_id: SECRET-SECRET-KEYWORD
@@ -2254,20 +2260,20 @@ global_settings:
         # Documentation code samples (request and response examples).
         - rule_id: SECRET-SECRET-KEYWORD
           path: documentation/docusaurus-site/docs/api/auth.md
-          line_start: 879
-          line_end: 879
+          line_start: 906
+          line_end: 906
           value_sha1_prefix: "b8b773be"
           reason: apiKeyName field holding a display name in a request example, not a secret
         - rule_id: SECRET-SECRET-KEYWORD
           path: documentation/docusaurus-site/docs/api/auth.md
-          line_start: 959
-          line_end: 959
+          line_start: 986
+          line_end: 986
           value_sha1_prefix: "7f232284"
           reason: masked API key placeholder (vams_ followed by x characters) in a response example
         - rule_id: SECRET-SECRET-KEYWORD
           path: documentation/docusaurus-site/docs/api/auth.md
-          line_start: 1079
-          line_end: 1079
+          line_start: 1106
+          line_end: 1106
           value_sha1_prefix: "11200972"
           reason: apiKeyName field holding a display name in a request example, not a secret
         - rule_id: SECRET-HEX-HIGH-ENTROPY-STRING

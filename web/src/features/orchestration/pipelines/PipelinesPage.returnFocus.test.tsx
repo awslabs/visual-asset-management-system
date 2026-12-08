@@ -24,7 +24,10 @@ jest.mock("../api/queries", () => ({
     useArchivePipeline: jest.fn(),
     useDatabases: jest.fn(() => ({ data: [], isLoading: false, error: null })),
 }));
-jest.mock("../permissions/useAllowedRoutes", () => ({ useAllowedRoutes: jest.fn() }));
+jest.mock("../permissions/useAllowedRoutes", () =>
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    require("../permissions/allowedRoutesMock.testdata").allowedRoutesModuleMock(jest.fn())
+);
 jest.mock("../../../services/appCache", () => ({
     appCache: { getItem: jest.fn(() => ({ featuresEnabled: [] })) },
 }));

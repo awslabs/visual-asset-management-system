@@ -25,6 +25,7 @@ import { LayerVersion } from "aws-cdk-lib/aws-lambda";
 import { NagSuppressions } from "cdk-nag";
 import { kmsKeyPolicyStatementGenerator } from "../../../helper/security";
 import { addonAdminDefaultConstraints } from "../../addon/addonDefaultConstraints";
+import { SYSTEM_USER_ID } from "../../../../common/systemIdentity";
 
 export interface DynamoDbAuthDefaultsAdminConstructStackProps extends cdk.StackProps {
     customResourceRole: iam.Role;
@@ -140,10 +141,10 @@ function convertConstraintToNewFormat(constraint: any): any[] {
             S: AUTH_DEFAULTS_SEED_TIMESTAMP,
         },
         createdBy: {
-            S: "SYSTEM_USER",
+            S: SYSTEM_USER_ID,
         },
         modifiedBy: {
-            S: "SYSTEM_USER",
+            S: SYSTEM_USER_ID,
         },
     };
 
@@ -296,7 +297,7 @@ export class DynamoDbAuthDefaultsAdminConstructStack extends Construct {
                 TableName: props.storageResources.dynamo.userRolesStorageTable.tableName,
                 Item: {
                     userId: {
-                        S: "SYSTEM_USER",
+                        S: SYSTEM_USER_ID,
                     },
                     roleName: {
                         S: roleNameAdmin,

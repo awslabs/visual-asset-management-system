@@ -129,15 +129,15 @@ The `.ply` extension is used for both point cloud data and Gaussian splat data. 
 
 ### USD extensions
 
-| Extension | Default Viewer  | Other Available Viewers                                  |
-| --------- | --------------- | -------------------------------------------------------- |
-| `.usd`    | Three.js Viewer | Needle USD Viewer (Experimental), with `ALLOWUNSAFEEVAL` |
-| `.usda`   | Three.js Viewer | Needle USD Viewer (Experimental), with `ALLOWUNSAFEEVAL` |
-| `.usdc`   | Three.js Viewer | Needle USD Viewer (Experimental), with `ALLOWUNSAFEEVAL` |
-| `.usdz`   | Three.js Viewer | Needle USD Viewer (Experimental), with `ALLOWUNSAFEEVAL` |
+| Extension | Default Viewer  | Other Available Viewers                                                                                       |
+| --------- | --------------- | ------------------------------------------------------------------------------------------------------------- |
+| `.usd`    | Three.js Viewer | Needle USD Viewer (Experimental), with `ALLOWUNSAFEEVAL`; the Miris Spatial Streaming viewer, with its add-on |
+| `.usda`   | Three.js Viewer | Needle USD Viewer (Experimental), with `ALLOWUNSAFEEVAL`; the Miris Spatial Streaming viewer, with its add-on |
+| `.usdc`   | Three.js Viewer | Needle USD Viewer (Experimental), with `ALLOWUNSAFEEVAL`; the Miris Spatial Streaming viewer, with its add-on |
+| `.usdz`   | Three.js Viewer | Needle USD Viewer (Experimental), with `ALLOWUNSAFEEVAL`; the Miris Spatial Streaming viewer, with its add-on |
 
-:::info[USD files and two viewers]
-Without `ALLOWUNSAFEEVAL`, the Three.js Viewer is the only USD viewer and opens USD files directly. With `ALLOWUNSAFEEVAL` enabled, the Needle USD Viewer and the Three.js Viewer both match at priority 1, so VAMS lists both and you choose one. An operator who wants only Needle for USD removes the four USD extensions from the `threejs-viewer` entry in `viewerConfig.json`.
+:::info[USD files and several viewers]
+Without `ALLOWUNSAFEEVAL`, the Three.js Viewer is the only USD viewer and opens USD files directly. With `ALLOWUNSAFEEVAL` enabled, the Needle USD Viewer and the Three.js Viewer both match at priority 1, so VAMS lists both and you choose one. An operator who wants only Needle for USD removes the four USD extensions from the `threejs-viewer` entry in `viewerConfig.json`. When the Miris Spatial Streaming add-on is enabled (it requires `ALLOWUNSAFEEVAL`), its viewer matches USD files at priority 0 and opens them automatically, and the other USD viewers stay available in the viewer selector; see [Add-on viewers](#add-on-viewers).
 :::
 
 :::warning[Needle USD Viewer -- Experimental]

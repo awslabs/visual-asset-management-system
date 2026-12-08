@@ -18,6 +18,13 @@ from custom.customConstants import (
     CUSTOM_UNALLOWED_MIME_TYPES,
 )
 
+# The reserved system identity. Internal Lambda cross-calls, system pipelines and seeded records act
+# as this user id; the deployment seeds a user-role row for it (infra/lib/nestedStacks/auth/constructs
+# dynamodb-authdefaults-*-construct.ts, SYSTEM_USER_ID). Import this constant; never repeat the
+# literal in code. common/validators.py (is_reserved_system_identity) refuses it, and its spelling
+# variants, as an identity a person or an API key can take.
+SYSTEM_USER_ID = "SYSTEM_USER"
+
 # ---------------------------------------------------------------------------
 # Extension lanes
 #

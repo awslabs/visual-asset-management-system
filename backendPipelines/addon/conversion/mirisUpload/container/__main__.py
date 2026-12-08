@@ -40,7 +40,7 @@ import dependency_manifest
 import memory_budget
 from asset_nesting import held_by_nested, read_nested_locations
 import preflight
-from miris_uploader import MirisClient, MirisError
+from miris_uploader import MirisClient, MirisError, log_field
 from stream_metadata import (
     build_stream_metadata_body,
     metadata_object_key,
@@ -436,7 +436,7 @@ def run_miris_upload(client, *, name, tags, upload_local, upload_filename, conte
     )
     asset_uuid = _checked_asset_id(start)
     # Named fields only: the response also carries temporary upload credentials.
-    _log("start_upload", asset_uuid=asset_uuid, region=start.get("region"),
+    _log("start_upload", asset_uuid=asset_uuid, region=log_field(start.get("region")),
          endpoint_host=_endpoint_host(start))
     try:
         _check_upload_location(start)
@@ -457,14 +457,14 @@ def run_miris_upload(client, *, name, tags, upload_local, upload_filename, conte
             _log("processing_unfinished", asset_uuid=asset_uuid, error=str(e))
             _log("generate_skipped", reason="processing_unfinished")
             return asset_uuid
-        _log("terminal_state_reached", state=ready.get("state"))
+        _log("terminal_state_reached", state=log_field(ready.get("state")))
 
         # Streamable promotion is best effort; manual promotion in the Miris Portal is the fallback.
         gen = client.trigger_generate_best_effort(asset_uuid)
         if gen is None:
             _log("generate_skipped", reason="endpoint_unavailable_or_failed")
         else:
-            _log("generate_triggered", state=gen.get("state"))
+            _log("generate_triggered", state=log_field(gen.get("state")))
     except BaseException as e:
         # A MirisError's text is the request and status only; another error can carry request details.
         _log("miris_asset_kept", asset_uuid=asset_uuid,

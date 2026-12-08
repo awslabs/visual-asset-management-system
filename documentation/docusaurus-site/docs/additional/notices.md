@@ -171,7 +171,7 @@ Some viewer plugins and processing pipelines require separate commercial license
 
 ### Miris Spatial Streaming Notice
 
-Miris Spatial Streaming is a commercial service on the public internet. Enabling the optional [Miris Spatial Streaming add-on](../developer/addon/miris-spatial-streaming/overview.md) or its [Miris Upload pipeline](../developer/addon/miris-spatial-streaming/upload-pipeline.md) sends data to Miris and requires a Miris account subject to the Miris terms of service. The viewer uses the Miris web SDK (`@miris-inc/components`, `@miris-inc/three`, `@miris-inc/core`, Apache-2.0) with Three.js (MIT), which `web/customInstalls/miris/` bundles only when the viewer is enabled. The upload pipeline container is built on the `python:3.12-slim` image and installs `usd-core` (OpenUSD, TOST-1.0, which is Apache-2.0 with a different Section 6), `requests`, `boto3`, and `botocore` (Apache-2.0); the exact versions are in the repository's `NOTICE.md`.
+Miris Spatial Streaming is a commercial service on the public internet. Enabling the optional [Miris Spatial Streaming add-on](../developer/addon/miris-spatial-streaming/overview.md) or its [Miris Upload pipeline](../developer/addon/miris-spatial-streaming/upload-pipeline.md) sends data to Miris and requires a Miris account subject to the Miris terms of service. The viewer uses the Miris web SDK (`@miris-inc/components`, `@miris-inc/three`, `@miris-inc/core`, Apache-2.0) with Three.js (MIT), which `web/customInstalls/miris/` bundles only when the deployment configuration enables `app.addons.useMirisStreaming`. The upload pipeline container is built on the `python:3.12-slim` image and installs `usd-core` (OpenUSD, TOST-1.0, which is Apache-2.0 with a different Section 6), `requests`, `boto3`, and `botocore` (Apache-2.0); the exact versions are in the repository's `NOTICE.md`.
 
 ### EDH Workstations Add-on Notice
 
@@ -298,6 +298,8 @@ The screenshots in this documentation use sample 3D models from the [Khronos glT
 | [IridescenceLamp](https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/IridescenceLamp) | Eric Chadwick, Wayfair LLC | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)     |
 
 The USDZ model shown in the file viewer screenshots was created for this documentation. The models appear only in the screenshots; they are not distributed with VAMS.
+
+The Isaac Sim screenshots show NVIDIA Isaac Sim and sample assets from NVIDIA's Isaac Sim asset library: the Simple Warehouse environment, the Nova Carter robot, forklifts, pallets and KLT bins. Isaac Sim and these assets are NVIDIA's and are subject to NVIDIA's license terms (see [NVIDIA License Notices](#nvidia-license-notices)). They appear only in the screenshots; VAMS does not distribute them.
 
 ---
 
