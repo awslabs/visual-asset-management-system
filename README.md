@@ -64,9 +64,9 @@ _Use cases include:_
 | :---------------------------------------------------------------------------------------------------: | :---------------------------------------------------------------------------------------------------------------: | :--------------------------------------------------------------------------------------------------------------: |
 | ![File viewer page](./documentation/docusaurus-site/static/img/view_file_page_usdz_20261109_v2.7.png) | ![Asset search map view](./documentation/docusaurus-site/static/img/asset_search_mapView__dark_20261110_v2.7.png) | ![Natural-language search results](./documentation/docusaurus-site/static/img/search_nlp_mode_20261110_v2.7.png) |
 
-|                                                                         Isaac Sim Workstation                                                                         |                                               Audit Log Search                                                |
-| :-------------------------------------------------------------------------------------------------------------------------------------------------------------------: | :-----------------------------------------------------------------------------------------------------------: |
-| ![A simulation playing in Isaac Sim on an EDH workstation desktop](./documentation/docusaurus-site/static/img/edh_workstation_isaacsim_simulation_20261112_v2.7.webp) | ![Audit log search results](./documentation/docusaurus-site/static/img/audit_log_search_results_20261117.png) |
+|                                                                         Isaac Sim Workstation                                                                         |                                                  Audit Log Search                                                  |
+| :-------------------------------------------------------------------------------------------------------------------------------------------------------------------: | :----------------------------------------------------------------------------------------------------------------: |
+| ![A simulation playing in Isaac Sim on an EDH workstation desktop](./documentation/docusaurus-site/static/img/edh_workstation_isaacsim_simulation_20261112_v2.7.webp) | ![Audit log search results](./documentation/docusaurus-site/static/img/audit_log_search_results_20261208_v2.7.png) |
 
 ## Architecture
 
