@@ -132,7 +132,7 @@ Each version requires a `comment` (1-256 characters) and supports an optional `v
 
 ### Reverting to a previous version
 
-You can revert an asset to a previous version by specifying the target `assetVersionId`. This creates a **new** version (not an in-place modification) that restores the file state from the target version. The `revertMetadata` flag controls whether metadata and attributes are also reverted.
+You can revert an asset to a previous version by specifying the target `assetVersionId`. This creates a **new** version (not an in-place modification) that restores the file state from the target version. The `revertMetadata` flag controls whether metadata and attributes are also reverted. A revert with `revertMetadata` also requires the metadata delete permission; without it the request is refused with 403.
 
 ```json
 {
