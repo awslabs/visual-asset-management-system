@@ -44,6 +44,7 @@ from common.s3 import region_routing_s3_client
 from customLogging.logger import safeLogger
 from customLogging.auditLogging import audited_handler
 from models.common import APIGatewayProxyResponseV2, success
+from common.constants import SYSTEM_USER_ID
 
 retry_config = Config(retries={"max_attempts": 5, "mode": "adaptive"})
 
@@ -277,7 +278,7 @@ def _invoke_execute(workflow_database_id, workflow_id, body):
             "pathParameters": {"workflowDatabaseId": workflow_database_id, "workflowId": workflow_id},
             "queryStringParameters": {},
             "body": json.dumps(body),
-            "lambdaCrossCall": {"userName": "SYSTEM_USER"},
+            "lambdaCrossCall": {"userName": SYSTEM_USER_ID},
         }
         # A connection that failed before delivery is tried again at once (common/workflows/
         # executeWorkflowInvoke.py, shared with the system-pipeline launchers); its last failure, like any other,

@@ -42,6 +42,7 @@ from common.workflows import executionOutputs as eo
 from common.workflows import executionLocks as el
 from common import largeObjectCopy as loc
 from common.s3 import region_routing_s3_client
+from common.constants import SYSTEM_USER_ID
 
 logger = safeLogger(service="HandleExecutionError")
 
@@ -486,7 +487,7 @@ def _log_failed_end(event, body, reconciled):
                database_id=database_id, asset_id=asset_id,
                workflowId=body.get('workflowId') or None, executionId=execution_id,
                duration_ms=_duration_ms(reconciled.get('executionStartDate')),
-               on_behalf_of=user if user and user != "SYSTEM_USER" else None,
+               on_behalf_of=user if user and user != SYSTEM_USER_ID else None,
                details={"workflowDatabaseId": body.get('workflowDatabaseId')})
 
 

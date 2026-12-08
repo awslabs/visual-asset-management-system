@@ -11,7 +11,7 @@ import { MouseControls } from "./MouseControls";
 import NeedleUSDPanel from "./NeedleUSDPanel";
 import LoadingSpinner from "../../components/LoadingSpinner";
 import { useKeptSceneTreeHeight } from "../../components/useKeptSceneTreeHeight";
-import { VIEWER_LAYER } from "../../core/viewerLayers";
+import { VIEWER_LAYER, aboveHostFooter } from "../../core/viewerLayers";
 import { useInfoBoxClearOfPanel } from "../../core/useOverlap";
 import { MaterialLibraryItem } from "./NeedleUSDMaterialLibrary";
 import {
@@ -2671,7 +2671,7 @@ const NeedleUSDViewerComponent: React.FC<ViewerPluginProps> = ({
                     style={{
                         position: "absolute",
                         top: fileErrors.length > 0 ? "auto" : "10px",
-                        bottom: fileErrors.length > 0 ? "10px" : "auto",
+                        bottom: fileErrors.length > 0 ? aboveHostFooter(10) : "auto",
                         right: "10px",
                         color: "white",
                         fontSize: "12px",

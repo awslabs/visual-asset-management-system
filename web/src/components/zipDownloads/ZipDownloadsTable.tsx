@@ -161,7 +161,7 @@ export const ZipDownloadsTable: React.FC<ZipDownloadsTableProps> = ({
         failed: permissionsFailed,
         retry: retryPermissions,
         can,
-    } = useAllowedRoutes();
+    } = useAllowedRoutes(assetScoped ? { databaseId, assetId } : undefined);
 
     const canList = can("GET", assetScoped ? ZIP_ROUTES.asset : ZIP_ROUTES.global);
     // "Show all users" is offered only when the API's route listing allows the all-users route; the

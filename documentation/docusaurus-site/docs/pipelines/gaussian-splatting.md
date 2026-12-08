@@ -132,6 +132,11 @@ Clearing `RUN_RECON` reuses camera poses from an earlier run, and clearing `RUN_
 already-trained model. Both read that run's archive from the input, so neither applies to a fresh
 capture.
 
+A run with both cleared only exports, and it needs `FILTER_BLURRY_IMAGES` set to `False` in the
+configuration body. With the blur filter on (its default) and neither pose prior
+(`USE_POSE_PRIOR_TRANSFORM_JSON`, `USE_POSE_PRIOR_COLMAP_MODEL_FILES`) on, a run with both cleared fails
+before the job starts any processing, with a message that names the three settings.
+
 ### Template configuration body
 
 The **Objects (standard capture)** template's body. Each placeholder is resolved from its form field at

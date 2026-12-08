@@ -114,6 +114,10 @@ def _mock_get_asset_object_from_id(database_id=None, asset_id=None, include_arch
 
 sys.modules['common.dynamodb'].get_asset_object_from_id = _mock_get_asset_object_from_id
 sys.modules['common.constants'] = MagicMock()
+# The reserved system identity is compared and written by value, and common.validators reads it when
+# it loads below; a mock attribute would never equal a user id. Pinned to the real constant's value
+# (tests/handlers/auth/test_systemIdentity_reserved.py asserts they match).
+sys.modules['common.constants'].SYSTEM_USER_ID = "SYSTEM_USER"
 sys.modules['common.constants'].STANDARD_JSON_RESPONSE = {
     "statusCode": 200,
     "headers": {
@@ -179,6 +183,17 @@ _fat_module = _s3mk_importlib_util.module_from_spec(_fat_spec)
 _fat_spec.loader.exec_module(_fat_module)
 sys.modules['common.fileAttribution'] = _fat_module
 sys.modules['common'].fileAttribution = _fat_module
+# auxBaseCollisions refuses a location whose auxiliary base overlaps that of an asset of the same database in
+# another bucket. It builds no client (callers pass their table handles), so load the REAL module by path,
+# after assetLocations, which it imports.
+_abc_spec = _s3mk_importlib_util.spec_from_file_location(
+    'common.auxBaseCollisions',
+    os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', 'auxBaseCollisions.py')
+)
+_abc_module = _s3mk_importlib_util.module_from_spec(_abc_spec)
+_abc_spec.loader.exec_module(_abc_module)
+sys.modules['common.auxBaseCollisions'] = _abc_module
+sys.modules['common'].auxBaseCollisions = _abc_module
 # assetLocationConversion reads a v2.6 to v2.7 move's record from the asset row and deletes the old versions
 # it left through the S3 client its caller passes; it builds no client, so load the REAL module by path,
 # after assetLocations and s3MetadataKeys, which it imports.
@@ -589,6 +604,15 @@ _sns_module = _s3mk_importlib_util.module_from_spec(_sns_spec)
 _sns_spec.loader.exec_module(_sns_module)
 sys.modules['common.snsTopicNames'] = _sns_module
 sys.modules['common'].snsTopicNames = _sns_module
+# The add-on resource-name keys (common/addonResourceNames.py, pure data over ResourceParamKey) are
+# imported by add-on handlers at module load; `common` is a MagicMock, so register the real module.
+_addon_rn_spec = _s3mk_importlib_util.spec_from_file_location(
+    'common.addonResourceNames',
+    os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', 'addonResourceNames.py')
+)
+_addon_rn_module = _s3mk_importlib_util.module_from_spec(_addon_rn_spec)
+_addon_rn_spec.loader.exec_module(_addon_rn_module)
+sys.modules['common.addonResourceNames'] = _addon_rn_module
 # handlers.assets.assetVersions is imported by assetFiles and metadataService at module load.
 # Create a minimal mock package hierarchy: handlers → handlers.assets → handlers.assets.assetVersions
 if 'handlers' not in sys.modules:
@@ -791,6 +815,8 @@ os.environ.setdefault("ZIP_DOWNLOAD_REQUESTS_STORAGE_TABLE_NAME", "zipDownloadRe
 # Vector search + workflow coordination tables
 os.environ["VECTOR_EMBEDDINGS_STORAGE_TABLE_NAME"] = "vectorEmbeddingsStorageTable"
 os.environ["WORKFLOW_EXECUTION_LOCKS_STORAGE_TABLE_NAME"] = "workflowExecutionLocksStorageTable"
+# Miris add-on viewer key table (mintViewerKey resolves it at module load)
+os.environ["MIRIS_VIEWER_KEY_STORAGE_TABLE_NAME"] = "mirisViewerKeyTable"
 
 # The module the assetFiles and assetService handlers record their Lambda context in
 # (assetFiles.record_invocation_context). Tests import it under this name only.

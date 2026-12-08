@@ -415,6 +415,62 @@ def gaussian_cap_cause(value):
     return f"NUM_GAUSSIANS must be a positive whole number of Gaussians, not {text[:40]!r}"
 
 
+# The settings that decide whether upstream `main.py` can finish with both steps off, with the default
+# each has in the pinned upstream `config.json`. The default is used for a key that file does not carry.
+LOOP_SETTING_DEFAULTS = {
+    'RUN_RECON': 'True',
+    'RUN_TRAIN': 'True',
+    'FILTER_BLURRY_IMAGES': 'True',
+    'USE_POSE_PRIOR_TRANSFORM_JSON': 'False',
+    'USE_POSE_PRIOR_COLMAP_MODEL_FILES': 'False',
+}
+
+
+def config_defaults() -> dict:
+    """The defaults in the runtime `config.json`, or an empty dict when it cannot be read."""
+    try:
+        with open(os.path.abspath('config.json'), 'r') as f:
+            loaded = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def loop_settings(environ, defaults=None) -> dict:
+    """Each `LOOP_SETTING_DEFAULTS` key as upstream `load_config` reads it.
+
+    `load_config` takes the environment variable when it is set and the `config.json` default when it
+    is not, and lower-cases and strips either one. `main.py` then compares the result with 'true' or
+    'false'.
+    """
+    defaults = defaults if isinstance(defaults, dict) else {}
+    settings = {}
+    for key, pinned_default in LOOP_SETTING_DEFAULTS.items():
+        value = environ[key] if key in environ else defaults.get(key, pinned_default)
+        settings[key] = str(value).lower().strip()
+    return settings
+
+
+def both_steps_off_cause(settings: dict):
+    """Why a run with camera reconstruction and splat training both off cannot run, or None when it can.
+
+    `main.py` creates its `VideoToImages` step when the blur filter is on and neither pose prior is
+    used. With both steps off that step's branch continues without advancing the component loop, so
+    the job repeats it until the job timeout, whatever the input holds. With the blur filter off, or
+    with a pose prior on, the step is not created and the run exports.
+    """
+    if settings['RUN_RECON'] != 'false' or settings['RUN_TRAIN'] != 'false':
+        return None
+    if settings['FILTER_BLURRY_IMAGES'] != 'true':
+        return None
+    if (settings['USE_POSE_PRIOR_TRANSFORM_JSON'] != 'false'
+            or settings['USE_POSE_PRIOR_COLMAP_MODEL_FILES'] != 'false'):
+        return None
+    return ("RUN_RECON and RUN_TRAIN are both off while FILTER_BLURRY_IMAGES is on, and a run with these "
+            "settings never finishes. Turn on RUN_RECON or RUN_TRAIN, or set FILTER_BLURRY_IMAGES to "
+            "false to only export from an earlier run's archive.")
+
+
 # `main.py` extracts the input archive through `zipfile.ZipFile.extractall`, at more than one site and
 # entirely inside the upstream-synced source tree. It runs as a child process, so the child installs
 # the limits around that method before executing the script: the wrapper is what applies
@@ -706,6 +762,18 @@ def main():
             sfn_client.send_task_failure(taskToken=pipeline_def['externalSfnTaskToken'],
                                          error='Pipeline Failure',
                                          cause=missing_version_cause[:FAILURE_CAUSE_MAX_LENGTH])
+        sys.exit(1)
+
+    # With both steps off and the blur filter on, main.py would loop until the job timeout.
+    steps_off_failure = both_steps_off_cause(loop_settings(os.environ, config_defaults()))
+    if steps_off_failure:
+        print(steps_off_failure)
+        if pipeline_def.get('externalSfnTaskToken'):
+            sfn_client = boto3.client('stepfunctions', region_name=os.environ['AWS_REGION'],
+                                      config=retry_config)
+            sfn_client.send_task_failure(taskToken=pipeline_def['externalSfnTaskToken'],
+                                         error='Pipeline Failure',
+                                         cause=steps_off_failure[:FAILURE_CAUSE_MAX_LENGTH])
         sys.exit(1)
 
     # Set environment variables that main.py expects

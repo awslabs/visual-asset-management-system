@@ -28,6 +28,7 @@ from models.metadataSchema import (
     MetadataSchemaOperationResponseModel, GetMetadataSchemasResponseModel,
     MetadataSchemaEntityType, MetadataSchemaFieldsModel
 )
+from common.constants import SYSTEM_USER_ID
 
 # Configure AWS clients with retry configuration
 retry_config = Config(
@@ -423,7 +424,7 @@ def create_metadata_schema(schema_data, claims_and_roles):
         
         # Add metadata
         now = utc_now().isoformat()
-        username = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
+        username = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
         
         # Convert fields to JSON string for storage
         fields_json = json.dumps(schema_data['fields'])
@@ -552,7 +553,7 @@ def update_metadata_schema(metadataSchemaId, update_data, claims_and_roles):
         
         # Update metadata
         now = utc_now().isoformat()
-        username = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
+        username = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
         updates['dateModified'] = now
         updates['modifiedBy'] = username
         
