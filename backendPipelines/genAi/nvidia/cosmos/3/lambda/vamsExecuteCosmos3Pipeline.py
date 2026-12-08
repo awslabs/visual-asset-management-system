@@ -7,6 +7,7 @@ Note: Lambda function name must start with "vams" to allow invoke permissioning 
 Extracts COSMOS3_* metadata and MODEL_VARIANT/TASK_MODE inputParameters, then invokes openPipeline.
 """
 import os
+import re
 import boto3
 import json
 from customLogging.logger import safeLogger
@@ -44,6 +45,45 @@ def _extract_metadata_value(input_metadata, key, scopes):
     except Exception as e:
         logger.warning(f"Failed to extract {key} from metadata: {e}")
     return ""
+
+
+_ENCODED_PATH_SYNTAX = re.compile(r"%(2e|2f|5c)", re.IGNORECASE)
+
+
+def control_path_root_error(raw, root_bucket, root_key):
+    """The reason a control video path cannot be read within the run's asset, or None.
+
+    Each non-blank entry of the comma-aligned ``COSMOS3_CONTROL_PATH`` is an ``s3://bucket/key`` URI
+    that must name the root's bucket and a key under the root (manifest entry 0). A run whose entry
+    names no asset root has no control path available. The container checks again before any model
+    fetch.
+    """
+    entries = raw.split(",") if isinstance(raw, str) else [raw]
+    values = [str(entry or "").strip() for entry in entries]
+    if not any(values):
+        return None
+    root_bucket = (root_bucket or "").strip()
+    root = (root_key or "").strip().lstrip("/")
+    if not root_bucket or not root.strip("/"):
+        return "A control path is not available on a step whose input file has no asset root."
+    root = root.rstrip("/") + "/"
+    if "//" in root or any(part in (".", "..") for part in root.split("/")[:-1]):
+        return "A control path is not available on a step whose input file has no asset root."
+    for index, value in enumerate(values):
+        if not value:
+            continue
+        label = f"cosmosControlPath (entry {index + 1})"
+        message = f"{label} must name a file within the run's asset"
+        if not value.startswith("s3://") or any(ord(c) < 0x20 or ord(c) == 0x7F for c in value):
+            return message
+        bucket, _, key = value[len("s3://"):].partition("/")
+        if "?" in key or "#" in key or "\\" in key or _ENCODED_PATH_SYNTAX.search(key):
+            return message
+        if key.startswith("/") or "//" in key or any(part in (".", "..") for part in key.split("/")):
+            return message
+        if bucket != root_bucket or not key.startswith(root) or len(key) == len(root):
+            return message
+    return None
 
 
 def execute_pipeline(payload):
@@ -194,6 +234,12 @@ def lambda_handler(event, context):
             "cosmosControlWeight": cosmos_control_weight,
             "cosmosControlGuidance": cosmos_control_guidance,
         }
+
+        if task_mode == "transfer" and model_variant in TRANSFER_CAPABLE_VARIANTS:
+            control_error = control_path_root_error(
+                cosmos_control_path, payload["inputAssetRootBucket"], payload["inputAssetRootS3Key"])
+            if control_error:
+                raise ValueError(control_error)
 
         execute_pipeline(payload)
         return {'statusCode': 200, 'body': 'Success'}
