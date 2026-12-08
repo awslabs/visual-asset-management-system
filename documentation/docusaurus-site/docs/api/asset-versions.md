@@ -316,9 +316,9 @@ POST /database/{databaseId}/assets/{assetId}/revertAssetVersion/{assetVersionId}
 
 ### Request body
 
-| Field            | Type    | Required | Description                                                                                                                                                   |
-| ---------------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `comment`        | string  | Yes      | Comment for the new version created by the revert (1-256 characters).                                                                                         |
+| Field            | Type    | Required | Description                                                                                                                                                                                                                                                                               |
+| ---------------- | ------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `comment`        | string  | Yes      | Comment for the new version created by the revert (1-256 characters).                                                                                                                                                                                                                     |
 | `revertMetadata` | boolean | No       | When `true`, also revert the asset's metadata and the metadata and attributes of the files the revert restores; other files keep theirs. Requires the metadata delete permission (the `DELETE` method on the asset's metadata route and delete access to the asset). Defaults to `false`. |
 
 ### Request body example
