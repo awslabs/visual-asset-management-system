@@ -179,12 +179,26 @@ class _Resource:
         return MagicMock(name=f"resource.{name}")
 
 
-def _refuse_aws_call(self, operation_name, api_params):
-    # A CloudWatch Logs write comes from the audit and error logging (customLogging/auditLogging.py),
-    # not a handler step, and runs only when an earlier test in the process left the audit log group
-    # names resolvable; it is refused like any other call but not recorded as a cause.
-    service = getattr(getattr(getattr(self, "meta", None), "service_model", None), "service_name", None)
+def _from_the_audit_logger(client):
+    """Whether a call on ``client`` is a CloudWatch Logs call made by the audit logger's own code
+    (customLogging/auditLogging.py, in whichever copy of it the handler loaded)."""
+    service = getattr(getattr(getattr(client, "meta", None), "service_model", None), "service_name", None)
     if service != "logs":
+        return False
+    frame = sys._getframe(2)
+    while frame is not None:
+        if frame.f_globals.get("__name__", "").endswith("customLogging.auditLogging"):
+            return True
+        frame = frame.f_back
+    return False
+
+
+def _refuse_aws_call(self, operation_name, api_params):
+    # The audit logger writes to CloudWatch Logs only when the AUDIT_LOG_* names resolve, which the
+    # tests/common audit tests set at import and never restore: in a full run every worker has them, in
+    # a run of the tie modules alone none does. Its writes are refused like every call but not recorded
+    # as a cause; any other call, a CloudWatch Logs call from other code included, is recorded.
+    if not _from_the_audit_logger(self):
         _Recorder.aws_calls.append(operation_name)
     raise AssertionError(f"a real AWS call: {operation_name}")
 
