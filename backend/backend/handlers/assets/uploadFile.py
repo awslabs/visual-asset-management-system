@@ -86,6 +86,7 @@ from models.assetsV3 import (
     MAX_UPLOAD_INITIALIZE_RESPONSE_BYTES, UPLOAD_PART_URL_FIXED_OVERHEAD_BYTES,
     UPLOAD_RESPONSE_FILE_OVERHEAD_BYTES, UPLOAD_RESPONSE_BASE_OVERHEAD_BYTES,
 )
+from common.constants import SYSTEM_USER_ID
 
 # Configure AWS clients with retry configuration
 region = os.environ['AWS_REGION']
@@ -892,7 +893,7 @@ def build_upload_change_metadata(user_id):
     """
     return {
         VAMS_CHANGE_SOURCE_METADATA_KEY: VAMS_CHANGE_SOURCE_UPLOAD,
-        VAMS_CHANGE_USER_ID_METADATA_KEY: user_id or "SYSTEM_USER",
+        VAMS_CHANGE_USER_ID_METADATA_KEY: user_id or SYSTEM_USER_ID,
     }
 
 def build_workflow_change_metadata(change_user_id, workflow_id, execution_id):
@@ -905,7 +906,7 @@ def build_workflow_change_metadata(change_user_id, workflow_id, execution_id):
         return {}
     return {
         VAMS_CHANGE_SOURCE_METADATA_KEY: VAMS_CHANGE_SOURCE_WORKFLOW_EXECUTION,
-        VAMS_CHANGE_USER_ID_METADATA_KEY: change_user_id or "SYSTEM_USER",
+        VAMS_CHANGE_USER_ID_METADATA_KEY: change_user_id or SYSTEM_USER_ID,
         VAMS_CHANGE_WORKFLOW_ID_METADATA_KEY: workflow_id or "",
         VAMS_CHANGE_WORKFLOW_EXECUTION_ID_METADATA_KEY: execution_id or "",
     }
@@ -1571,7 +1572,7 @@ def initialize_upload(request_model: InitializeUploadRequestModel, claims_and_ro
     uploadType = request_model.uploadType
     
     # Extract user ID and check rate limit
-    user_id = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
+    user_id = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
     
     if not check_user_rate_limit(user_id):
         # Return 429 Too Many Requests
@@ -1777,7 +1778,7 @@ def complete_external_upload(uploadId: str, request_model: CompleteExternalUploa
     uploadType = request_model.uploadType
 
     # Extract user ID for provenance
-    user_id = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
+    user_id = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
 
     # Extract validated workflow provenance fields from request model
     workflow_id = request_model.workflowId
@@ -2429,7 +2430,7 @@ def complete_upload(uploadId: str, request_model: CompleteUploadRequestModel, ev
     uploadType = request_model.uploadType
 
     # Extract user ID for provenance
-    user_id = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
+    user_id = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
 
     # Get upload details from DynamoDB (just for basic validation)
     upload_details = get_upload_details(uploadId, assetId)

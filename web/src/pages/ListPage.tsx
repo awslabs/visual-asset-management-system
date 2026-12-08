@@ -47,6 +47,10 @@ function ListPageBody(props: any) {
         onCreateCallback,
         editEnabled,
         hideDeleteButton = false,
+        deleteEnabled,
+        // Receives the rows the table shows (the current page), so a page can decide its row
+        // actions for each row.
+        onItemsChange,
         customFilterControls,
         customHeaderActions,
         onSelectionChange,
@@ -187,6 +191,8 @@ function ListPageBody(props: any) {
                         setReload={setReload}
                         UpdateSelectedElement={CreateNewElement}
                         hideDeleteButton={hideDeleteButton}
+                        deleteEnabled={deleteEnabled}
+                        onItemsChange={onItemsChange}
                         customFilterControls={customFilterControls}
                         customHeaderActions={customHeaderActions}
                         onSelectionChange={onSelectionChange}
@@ -232,8 +238,10 @@ ListPage.propTypes = {
     fetchElements: PropTypes.func.isRequired,
     fetchAllElements: PropTypes.func,
     onCreateCallback: PropTypes.func,
-    editEnabled: PropTypes.bool,
+    editEnabled: PropTypes.oneOfType([PropTypes.bool, PropTypes.func]),
     hideDeleteButton: PropTypes.bool,
+    deleteEnabled: PropTypes.func,
+    onItemsChange: PropTypes.func,
     customFilterControls: PropTypes.element,
     customHeaderActions: PropTypes.node,
     onSelectionChange: PropTypes.func,

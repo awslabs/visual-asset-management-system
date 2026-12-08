@@ -44,6 +44,7 @@ from models.roleConstraints import (
     GetConstraintPermissionObjectsResponseModel,
     MAX_CONSTRAINT_LIST_PAGE_SIZE, MAX_LIST_MAX_ITEMS,
 )
+from common.constants import SYSTEM_USER_ID
 
 # Configure AWS clients with retry configuration
 retry_config = Config(
@@ -146,8 +147,8 @@ def _transform_to_denormalized_format(constraint_data):
         # Metadata
         'dateCreated': constraint_data.get('dateCreated', utc_now().isoformat()),
         'dateModified': utc_now().isoformat(),
-        'createdBy': constraint_data.get('createdBy', 'SYSTEM_USER'),
-        'modifiedBy': constraint_data.get('modifiedBy', 'SYSTEM_USER'),
+        'createdBy': constraint_data.get('createdBy', SYSTEM_USER_ID),
+        'modifiedBy': constraint_data.get('modifiedBy', SYSTEM_USER_ID),
     }
     
     # Create one item per UNIQUE groupId (not per permission)
@@ -426,7 +427,7 @@ def create_or_update_constraint(constraint_data, claims_and_roles):
         
         # Add metadata
         now = utc_now().isoformat()
-        username = claims_and_roles["tokens"][0] if claims_and_roles.get("tokens") else "SYSTEM_USER"
+        username = claims_and_roles["tokens"][0] if claims_and_roles.get("tokens") else SYSTEM_USER_ID
         constraint_data['dateModified'] = now
         constraint_data['modifiedBy'] = username
         if 'dateCreated' not in constraint_data:
