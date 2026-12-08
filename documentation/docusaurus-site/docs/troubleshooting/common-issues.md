@@ -351,9 +351,9 @@ The Three.js Viewer reads `.stp`, `.step`, `.iges`, `.igs` and `.brep` files wit
 -   The viewer leaves out the parts that have no geometry and draws the rest. When no part has geometry, it shows the message instead of an empty scene ([#1734](https://github.com/awslabs/visual-asset-management-system/issues/1734)).
 -   Convert the file to GLB and open the converted file. For STEP, the [3D Basic Conversion pipeline](../pipelines/3d-conversion.md) does this when `app.pipelines.useConversion3dBasic.enableStepInput` is `true`. For IGES and BREP, export GLB from a CAD application.
 
-### BabylonJS Gaussian Splat Viewer Reports SPZ Format Version 4
+### Gaussian Splat Viewer (BabylonJS) Reports SPZ Format Version 4
 
-The BabylonJS Gaussian Splat viewer opens SPZ versions 2 and 3. Babylon.js reads SPZ version 4 only through the `@adobe/spz` WebAssembly module, which the VAMS Content Security Policy does not allow to load.
+The Gaussian Splat Viewer (BabylonJS) opens SPZ versions 2 and 3. Babylon.js reads SPZ version 4 only through the `@adobe/spz` WebAssembly module, which the VAMS Content Security Policy does not allow to load.
 
 **Symptoms:**
 
@@ -371,7 +371,7 @@ The SuperSplat Editor renders through WebGPU and has no WebGL fallback.
 **Symptoms:**
 
 -   Opening a `.ksplat`, `.lcc`, `.ply`, `.sog`, `.splat`, or `.spz` file in the SuperSplat Editor shows the message "SuperSplat requires WebGPU, which this browser does not support" instead of the editor
--   The BabylonJS and PlayCanvas Gaussian Splat viewers render the same `.ply` and `.sog` files, and the BabylonJS viewer renders the same `.splat` files and SPZ version 2 and 3 `.spz` files
+-   The Gaussian Splat Viewer (BabylonJS) and the Gaussian Splat Viewer (PlayCanvas) render the same `.ply` and `.sog` files, and the BabylonJS viewer renders the same `.splat` files and SPZ version 2 and 3 `.spz` files
 
 **Resolution:**
 

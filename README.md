@@ -145,13 +145,13 @@ Then open `http://localhost:3000/visual-asset-management-system/` in your browse
 
 ## Access methods
 
-|                      | Web Interface                  | CLI (`vamscli`)          | REST API                  |
-| -------------------- | ------------------------------ | ------------------------ | ------------------------- |
-| **Best for**         | Interactive use, visualization | Automation, scripting    | Custom integrations       |
-| **Asset management** | Visual interface               | Programmatic control     | Full programmatic control |
-| **3D viewing**       | 26 interactive viewers         | N/A                      | N/A                       |
-| **Automation**       | Manual                         | Full automation          | Complete control          |
-| **CI/CD**            | Not suitable                   | Designed for integration | Full flexibility          |
+|                      | Web Interface                  | CLI (`vamscli`)          | REST API                  | MCP server (`vams-mcp`)                     |
+| -------------------- | ------------------------------ | ------------------------ | ------------------------- | ------------------------------------------- |
+| **Best for**         | Interactive use, visualization | Automation, scripting    | Custom integrations       | AI agents, local or remote                  |
+| **Asset management** | Visual interface               | Programmatic control     | Full programmatic control | Agent tools; write and delete tools opt-in  |
+| **3D viewing**       | 26 interactive viewers         | N/A                      | N/A                       | N/A                                         |
+| **Automation**       | Manual                         | Full automation          | Complete control          | Agent-driven, on the user's own permissions |
+| **CI/CD**            | Not suitable                   | Designed for integration | Full flexibility          | Not suitable                                |
 
 ## Partner integrations
 
