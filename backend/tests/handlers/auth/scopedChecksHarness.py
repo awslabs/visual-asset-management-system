@@ -204,7 +204,9 @@ def _replace_aws_objects(monkeypatch, module, record):
         type_name = type(value).__name__
         cls_module = type(value).__module__ or ""
         stand_in = isinstance(value, MagicMock)  # a module loaded with boto3 stubbed
-        if type_name == "dynamodb.Table" or (stand_in and attr.endswith("_table")):
+        # A table another test left on a shared handler copy (a fake with get_item) is replaced too.
+        if type_name == "dynamodb.Table" or (
+                attr.endswith("_table") and (stand_in or hasattr(value, "get_item"))):
             monkeypatch.setattr(module, attr, _Table(record))
         elif type_name == "dynamodb.ServiceResource" or (stand_in and attr == "dynamodb"):
             monkeypatch.setattr(module, attr, _Resource(record))
@@ -314,7 +316,8 @@ CASES = [
          proxy="f1.txt/preview/p.png"),
     Case("assets.assetExportService", _A + "/export", "POST", {}),
     Case("assets.assetHistory", _A + "/assetHistory", "GET"),
-    Case("zipDownloads.zipDownloadService", _A + "/download/zip", "GET"),
+    # The zip listing decides each listed request's asset on its own (a refused row is left out).
+    Case("zipDownloads.zipDownloadService", _A + "/download/zip", "GET", per_item=(("asset", "GET"),)),
     Case("zipDownloads.zipDownloadService", _A + "/download/zip", "POST",
          {"selection": [{"type": "asset", "relativePath": "/"}]}),
     Case("zipDownloads.zipDownloadService", _A + "/download/zip/{requestId}", "GET"),
