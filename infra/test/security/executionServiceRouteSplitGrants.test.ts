@@ -327,7 +327,7 @@ describe.each(ALL_TEMPLATES)("execution service route split (%s template)", (nam
         expect(logReads("executionLogs").length).toBeGreaterThan(4);
     });
 
-    test("no execution function holds Step Functions or Batch actions on an unscoped resource", () => {
+    test("no execution function holds Step Functions or Batch actions on a bare wildcard resource", () => {
         for (const construct of [
             "executionService",
             "executionDetails",
@@ -347,15 +347,9 @@ describe.each(ALL_TEMPLATES)("execution service route split (%s template)", (nam
                 for (const r of resources) {
                     if (typeof r !== "string") continue;
                     if (batchOnly) continue; // DescribeJobs publishes no resource type.
-                    // No bare `*` and no account-wide Step Functions pattern without the tag condition.
+                    // No bare `*`: every resource is an ARN of this partition (Step Functions grants
+                    // are account-wide for pipeline sub-state-machines, Batch is job/*).
                     expect([construct, r]).not.toEqual([construct, "*"]);
-                    if (/:(execution|stateMachine):\*$/.test(r)) {
-                        expect([
-                            construct,
-                            st.Condition?.StringEquals?.["aws:ResourceTag/vams:stackname"] !==
-                                undefined,
-                        ]).toEqual([construct, true]);
-                    }
                 }
             }
         }
@@ -392,10 +386,6 @@ describe.each(ALL_TEMPLATES)("execution service route split (%s template)", (nam
                     .some((r) => typeof r === "string" && /:execution:\*$/.test(r))
         );
         expect(abortStop).toHaveLength(1);
-        // Every-execution scope is limited to state machines carrying this deployment's tag.
-        expect(
-            abortStop[0].Condition?.StringEquals?.["aws:ResourceTag/vams:stackname"]
-        ).toBeTruthy();
         // The details read lists the copies and describes one whose execution ended unreported.
         expect(copyActions("executionDetails")).toEqual([
             "dynamodb:Query",

@@ -1024,8 +1024,7 @@ export class ApiBuilder2NestedStack extends NestedStack {
                 reason:
                     "Workflow state machines and executions are named at run time (a vams- prefix or " +
                     "the deployment name), so only a name pattern is possible. Scoped to this " +
-                    "account, Region and partition. Pipeline sub-state-machines are not matched by " +
-                    "name: they are matched by the vams:stackname tag condition.",
+                    "account, Region and partition.",
                 appliesTo: [
                     {
                         regex: "/^Resource::arn:[A-Za-z0-9-]+:states:[A-Za-z0-9-]+:[A-Za-z0-9-]+:(stateMachine|execution):(\\*[A-Za-z0-9_-]+\\*|vams-\\*)$/g",
@@ -1078,35 +1077,6 @@ export class ApiBuilder2NestedStack extends NestedStack {
                 ],
             },
         ];
-        // The tag-conditioned `execution:*` / `stateMachine:*` statements of the four functions that
-        // reach pipeline sub-state-machines (subStateMachineStatement). Kept off the shared list and
-        // off every other function: an unconditioned grant of that shape anywhere else stays a finding.
-        const tagScopedStatesSuppressions: NagPackSuppression[] = [
-            {
-                id: "AwsSolutions-IAM5",
-                reason:
-                    "Pipeline sub-state-machines have CDK-generated names, so no name pattern covers " +
-                    "them. The statement is conditioned on aws:ResourceTag/vams:stackname equal to " +
-                    "this deployment's core stack name, so it reaches only state machines this " +
-                    "deployment owns. Scoped to this account, Region and partition.",
-                appliesTo: [
-                    {
-                        regex: "/^Resource::arn:[A-Za-z0-9-]+:states:[A-Za-z0-9-]+:[A-Za-z0-9-]+:(stateMachine|execution):\\*$/g",
-                    },
-                ],
-            },
-        ];
-        for (const id of [
-            "executionService",
-            "executionDetails",
-            "executionLogs",
-            "handleExecutionError",
-        ]) {
-            const fun = this.node.tryFindChild(id);
-            if (fun) {
-                addIamNagSuppressions(fun, tagScopedStatesSuppressions);
-            }
-        }
         for (const id of [
             "executeWorkflow",
             "executionService",

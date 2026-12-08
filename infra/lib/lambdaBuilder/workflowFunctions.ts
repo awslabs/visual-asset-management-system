@@ -59,43 +59,13 @@ const BACKEND_GENERATED_NAME_PATTERN = "vams-*";
 // 'PcPotreeViewerProcessingStateMachine92DD7A15-90NUO0WAz4Ct'), so they carry neither the config
 // name nor the 'vams-' prefix. Aborting a workflow execution has to stop the registered sub-execution
 // as well, or the parent is marked ABORTED while the pipeline state machine — and the AWS Batch job
-// it is waiting on — keeps running. IAM offers no name pattern that covers these, so they are matched
-// by the `vams:stackname` tag the core stack puts on every state machine it creates (see
-// subStateMachineStatement): a state machine of another deployment, or one this deployment does not
-// own, is out of scope.
+// it is waiting on — keeps running. IAM offers no name pattern that covers these, so the abort and
+// log-read scope for sub-executions is account/region-wide on Step Functions executions.
 const PIPELINE_SUB_STATE_MACHINE_PATTERN = "*";
 
 /** Every AWS Batch job of this account and Region (job ids carry no deployment prefix). */
 function batchJobArnPattern(config: Config.Config): string {
     return `arn:${Partition()}:batch:${config.env.region}:${config.env.account}:job/*`;
-}
-
-/** The tag the core stack puts on each resource it owns, the deployment's own core stack name. */
-const DEPLOYMENT_TAG_KEY = "vams:stackname";
-
-/**
- * Statement for Step Functions actions on the pipeline sub-state-machines this deployment owns: any
- * state machine or execution name, but only where the state machine carries this deployment's
- * `vams:stackname` tag. Step Functions evaluates `aws:ResourceTag` on an execution against its state
- * machine's tags. Account, Region and partition come from the service helper.
- */
-function subStateMachineStatement(
-    config: Config.Config,
-    actions: string[],
-    kinds: ("statemachine" | "execution")[]
-): iam.PolicyStatement {
-    return new iam.PolicyStatement({
-        effect: iam.Effect.ALLOW,
-        actions: actions,
-        resources: kinds.map((kind) =>
-            kind === "statemachine"
-                ? IAMArn(PIPELINE_SUB_STATE_MACHINE_PATTERN).statemachine
-                : IAMArn(PIPELINE_SUB_STATE_MACHINE_PATTERN).statemachineExecution
-        ),
-        conditions: {
-            StringEquals: { ["aws:ResourceTag/" + DEPLOYMENT_TAG_KEY]: config.env.coreStackName },
-        },
-    });
 }
 
 // One sentence, shared by the abort and failure paths: cdk-nag stamps a reason onto every resource it
@@ -530,7 +500,11 @@ function addCompletionEventPublish(fun: lambda.Function, storageResources: stora
 /** Every Step Functions state machine and execution ARN pattern a VAMS run and its registered pipeline
  * sub-executions run under (CDK-generated sub-state-machine names, see the constant above). */
 function executionStateMachineArns(config: Config.Config, kind: "statemachine" | "execution") {
-    return ["*" + config.name + "*", BACKEND_GENERATED_NAME_PATTERN]
+    return [
+        "*" + config.name + "*",
+        BACKEND_GENERATED_NAME_PATTERN,
+        PIPELINE_SUB_STATE_MACHINE_PATTERN,
+    ]
         .map((pattern) => IAMArn(pattern))
         .map((arn) => (kind === "statemachine" ? arn.statemachine : arn.statemachineExecution));
 }
@@ -669,13 +643,6 @@ export function buildExecutionServiceFunction(
         })
     );
     fun.addToRolePolicy(
-        subStateMachineStatement(
-            config,
-            ["states:DescribeExecution", "states:StopExecution"],
-            ["execution"]
-        )
-    );
-    fun.addToRolePolicy(
         new iam.PolicyStatement({
             effect: iam.Effect.ALLOW,
             // Terminate a Batch job a pipeline registered as an abortable sub-process. Needed only
@@ -738,17 +705,6 @@ function addExecutionReadGrants(fun: lambda.Function, config: Config.Config) {
                 ...executionStateMachineArns(config, "execution"),
             ],
         })
-    );
-    fun.addToRolePolicy(
-        subStateMachineStatement(
-            config,
-            [
-                "states:DescribeExecution",
-                "states:GetExecutionHistory",
-                "states:DescribeStateMachine",
-            ],
-            ["statemachine", "execution"]
-        )
     );
     fun.addToRolePolicy(
         new iam.PolicyStatement({
@@ -1324,12 +1280,11 @@ export function buildHandleExecutionErrorFunction(
                 IAMArn("*" + config.name + "*").statemachineExecution,
                 IAMArn(BACKEND_GENERATED_NAME_PATTERN).statemachine,
                 IAMArn(BACKEND_GENERATED_NAME_PATTERN).statemachineExecution,
+                // Registered pipeline sub-executions (CDK-generated names — see the constant above).
+                IAMArn(PIPELINE_SUB_STATE_MACHINE_PATTERN).statemachine,
+                IAMArn(PIPELINE_SUB_STATE_MACHINE_PATTERN).statemachineExecution,
             ],
         })
-    );
-    // Registered pipeline sub-executions (CDK-generated names, matched by tag — see the constant above).
-    fun.addToRolePolicy(
-        subStateMachineStatement(config, ["states:StopExecution"], ["statemachine", "execution"])
     );
     fun.addToRolePolicy(
         new iam.PolicyStatement({

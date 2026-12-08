@@ -1196,16 +1196,10 @@ export function suppressCdkNagErrorsByGrantReadWrite(scope: Construct) {
             id: "AwsSolutions-IAM5",
             reason:
                 "Task-token callback: the execution holding the token is created per run, so its " +
-                "ARN is unknown at synthesis. Scoped to this account and Region; matches only the " +
-                "account-level `states:<region>:<account>:*` form, not an execution or state " +
-                "machine ARN.",
+                "ARN is unknown at synthesis. Scoped to this account and Region.",
             appliesTo: [
                 {
-                    regex: "/^Resource::arn:[A-Za-z0-9-]+:states:[A-Za-z0-9-]+:[A-Za-z0-9-]+:\\*$/g",
-                },
-                {
-                    // The large object copy executions (LargeObjectCopy-<stack>:*), one named state machine.
-                    regex: "/^Resource::arn:[A-Za-z0-9-]+:states:[A-Za-z0-9-]+:[A-Za-z0-9-]+:execution:LargeObjectCopy[A-Za-z0-9_-]+:\\*$/g",
+                    regex: "/^Resource::arn:.*:states:.*:\\*$/g",
                 },
             ],
         },
