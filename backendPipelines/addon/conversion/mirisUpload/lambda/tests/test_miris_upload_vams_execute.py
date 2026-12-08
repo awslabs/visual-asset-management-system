@@ -270,6 +270,37 @@ def test_the_manual_flag_and_miris_root_file_reach_the_pipeline(handler, trigger
     assert (open_payload["manualRun"], open_payload["mirisRootFile"]) == expected
 
 
+@pytest.mark.parametrize("root_file, fails", [
+    ("/" + "r" * 1019 + ".usd", False),
+    ("/" + "r" * 1020 + ".usd", True),
+], ids=["at-the-key-limit", "over-the-key-limit"])
+def test_a_miris_root_file_over_the_s3_key_limit_fails_before_the_gate(handler, root_file, fails):
+    # The value rides the state machine input and the Batch job command, which allow a few kilobytes;
+    # past the key limit it names no file, so the run fails with the root_file_invalid reason.
+    bodies = {"cfg.json": {"triggerType": "File-Upload"}, "metadata.json": _metadata_envelope(root_file)}
+    s3 = MagicMock()
+    s3.get_object.side_effect = lambda Bucket, Key: {"Body": io.BytesIO(json.dumps(bodies[Key]).encode())}
+    resolved = _resolved(inputConfigurationS3Location="s3://b/cfg.json",
+                         inputMetadataS3Location="s3://b/metadata.json")
+    with patch.object(handler.manifestHelper, "resolve_pipeline_inputs", return_value=resolved), \
+         patch.object(handler, "_asset_table", return_value=_asset_table_mock()), \
+         patch.object(handler, "s3_client", s3), \
+         patch.object(handler, "sfn_client") as sfn, \
+         patch.object(handler, "lambda_client") as lc:
+        lc.invoke.side_effect = [_gate_says(), {"StatusCode": 200}]
+        resp = handler.lambda_handler({"body": json.dumps({"TaskToken": "tok-1"})}, None)
+
+    if fails:
+        assert resp["statusCode"] == 500
+        lc.invoke.assert_not_called()
+        cause = sfn.send_task_failure.call_args.kwargs["cause"]
+        assert "root_file_invalid" in cause and len(cause) <= 256
+    else:
+        assert resp["statusCode"] == 200
+        open_payload = json.loads(lc.invoke.call_args_list[1].kwargs["Payload"].decode())
+        assert open_payload["mirisRootFile"] == root_file
+
+
 def test_the_bundle_gives_the_step_the_asset_metadata():
     schema_dir = os.path.join(os.path.dirname(__file__), "..", "..", "vamsSchema")
     for name in ("pipeline.json", "workflow.json"):
