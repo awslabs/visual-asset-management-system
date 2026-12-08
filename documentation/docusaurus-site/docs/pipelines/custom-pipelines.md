@@ -979,7 +979,7 @@ environment values itself and needs `events:PutEvents` on the orchestration bus.
 | A log group the pipeline writes to        | It is listed as a log source of the step, labelled and tied to its stage, and its events appear under the step's logs without an operator needing to know where the pipeline logs.  |
 | A compute job the pipeline submits itself | Aborting terminates the job rather than leaving it running and billing, and its status and container log stream are resolved from the job itself.                                   |
 
-Pipelines and their state machines built for VAMS should carry the tag `vams:stackname`, with the deployment's core stack name as the value. Every state machine VAMS builds already does. The abort and stop permissions of the API are account-wide today. A future version may restrict them to tagged state machines, so a pipeline deployed as its own stack, or an externally owned pipeline bridge, should add the tag now.
+Pipelines and their state machines built for VAMS should carry the tag `vams:stackname`, with the deployment's core stack name as the value. The state machines VAMS deploys with CDK carry it. The workflow state machines the workflow service creates at run time do not carry it today. A pipeline you deploy yourself, such as an external bridge stack, should add the tag. The abort and stop permissions of the API are account-wide today. A future version may restrict them to tagged state machines, and would first tag the run-time state machines when they are created.
 
 `resourceType` is what keeps this open-ended: the registration path validates and stores whichever locator
 keys are reported (`executionArn`, `jobId`, `jobArn`, `taskArn`, `clusterArn`, `farmId`, `queueId`,
