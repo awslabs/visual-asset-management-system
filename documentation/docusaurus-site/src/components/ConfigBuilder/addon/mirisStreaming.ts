@@ -14,7 +14,15 @@
  */
 
 import type { ConfigShape, FieldMeta, Rule } from "../types";
-import { g, isAbsent, isUnset, isValidUrl, PARTITION_DNS_SUFFIXES } from "../ruleHelpers";
+import {
+    g,
+    INTERNAL_ENDPOINT_HOST_MESSAGE,
+    isAbsent,
+    isInternalEndpointHost,
+    isUnset,
+    isValidUrl,
+    PARTITION_DNS_SUFFIXES,
+} from "../ruleHelpers";
 import type { VpcRequiringFeature } from "../ruleHelpers";
 
 /** The deployment Region is in the commercial partition (an unset Region counts as commercial). */
@@ -22,42 +30,6 @@ function isCommercialPartition(cfg: ConfigShape): boolean {
     const region = g(cfg, "env.region");
     if (isUnset(region) || typeof region !== "string") return true;
     return !PARTITION_DNS_SUFFIXES.some((entry) => region.startsWith(entry.prefix));
-}
-
-/**
- * True when an endpoint's host is loopback, link-local, or private (mirisStreamingConfig.ts:
- * `validateOutboundHttpsEndpoint`). False for an unparseable URL, which a parseability rule reports.
- */
-function isPrivateEndpointHost(endpoint: string): boolean {
-    let host: string;
-    try {
-        host = new URL(endpoint).hostname
-            .toLowerCase()
-            .replace(/^\[|\]$/g, "")
-            .replace(/\.+$/, "");
-    } catch {
-        return false;
-    }
-    return (
-        host === "localhost" ||
-        host.endsWith(".localhost") ||
-        host.endsWith(".local") ||
-        host.endsWith(".internal") ||
-        host === "::1" ||
-        host === "::" ||
-        /^::([0-9a-f]{1,4}(:[0-9a-f]{1,4})?)?$/.test(host) ||
-        /^64:ff9b::([0-9a-f]{1,4}(:[0-9a-f]{1,4})?)?$/.test(host) ||
-        /^0\./.test(host) ||
-        /^127\./.test(host) ||
-        /^169\.254\./.test(host) ||
-        /^10\./.test(host) ||
-        /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
-        /^192\.168\./.test(host) ||
-        /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
-        /^::ffff:/.test(host) ||
-        /^fe[89ab][0-9a-f]:/.test(host) ||
-        /^(fc|fd)[0-9a-f]{2}:/.test(host)
-    );
 }
 
 /**
@@ -422,10 +394,9 @@ export const MIRIS_RULES: Rule[] = [
             const url = g(c, "app.addons.useMirisStreaming.mirisApiBaseUrl");
             if (!g(c, "app.addons.useMirisStreaming.enabled") || isUnset(url)) return false;
             if (hasSurroundingWhitespace(url)) return false; // covered by miris-baseurl-whitespace
-            return isPrivateEndpointHost(String(url));
+            return isInternalEndpointHost(String(url));
         },
-        message:
-            "addons.useMirisStreaming.mirisApiBaseUrl points at a loopback, link-local, or private address. VAMS Lambdas send the Miris Integration Key to it, so it must name an external service.",
+        message: `addons.useMirisStreaming.mirisApiBaseUrl ${INTERNAL_ENDPOINT_HOST_MESSAGE} VAMS sends the Miris Integration Key to it.`,
     },
     {
         id: "miris-secret-required",

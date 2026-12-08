@@ -24,6 +24,8 @@ infra/
 │   ├── configFile.ts         # resolveConfigFilePath(): CDK context `configFile` names the file (default config.json;
 │   │                         #   a name or relative path resolves relative to config/, an absolute path is used as given;
 │   │                         #   config.<name>.json files other than config.template.*.json are gitignored)
+│   ├── outboundEndpoint.ts   # validateOutboundHttpsEndpoint(): https + external-host check for endpoints VAMS
+│   │                         #   sends credentials to (Physna, Miris); ConfigBuilder mirror: ruleHelpers.ts
 │   ├── config.json           # Deployment-specific configuration; the tracked copy equals
 │   │                         #   config.template.commercial.json (test/config/configJsonTemplateParity.test.ts)
 │   ├── saml-config.ts        # SAML authentication configuration

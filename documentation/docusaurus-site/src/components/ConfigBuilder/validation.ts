@@ -43,8 +43,10 @@ import {
 } from "./fields/bedrockModelFormats";
 import {
     g,
+    INTERNAL_ENDPOINT_HOST_MESSAGE,
     isAbsent,
     isBlank,
+    isInternalEndpointHost,
     isUnset,
     isValidUrl,
     PARTITION_DNS_SUFFIXES,
@@ -4827,7 +4829,7 @@ const CORE_RULES: Rule[] = [
             "useGenAiCadStepAgent.maxRunSeconds cannot exceed agentCore.maxLifetimeSeconds when the runtime is agentcore.",
     },
 
-    // ----- Physna outbound endpoints (config.ts: "must use https, or the credentials VAMS sends to it travel in cleartext") -----
+    // ----- Physna outbound endpoints (outboundEndpoint.ts: "must use https, or the credentials VAMS sends to it travel in cleartext", "must name an external service") -----
     ...(
         [
             ["api-base", "app.addons.usePhysnaSync.apiBaseEndpoint", "apiBaseEndpoint"],
@@ -4862,27 +4864,9 @@ const CORE_RULES: Rule[] = [
             if (!g(c, "app.addons.usePhysnaSync.enabled")) return false;
             const value = String(g(c, path) ?? "");
             if (isBlank(value)) return false;
-            let host: string;
-            try {
-                host = new URL(value).hostname.toLowerCase().replace(/^\[|\]$/g, "");
-            } catch {
-                return false;
-            }
-            return (
-                host === "localhost" ||
-                host.endsWith(".localhost") ||
-                host.endsWith(".local") ||
-                host.endsWith(".internal") ||
-                host === "::1" ||
-                /^127\./.test(host) ||
-                /^169\.254\./.test(host) ||
-                /^10\./.test(host) ||
-                /^192\.168\./.test(host) ||
-                /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
-                /^(fc|fd)[0-9a-f]{2}:/.test(host)
-            );
+            return isInternalEndpointHost(value);
         },
-        message: `usePhysnaSync.${label} points at a loopback, link-local, or private address. It is called by a Lambda that can read the VAMS asset buckets, so it must name an external service.`,
+        message: `usePhysnaSync.${label} ${INTERNAL_ENDPOINT_HOST_MESSAGE}`,
     })),
 
     // ----- Download as Zip
