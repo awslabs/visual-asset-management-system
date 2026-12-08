@@ -19,7 +19,7 @@ from common.constants import STANDARD_JSON_RESPONSE
 from common.apiRoutes import (
     API_CREATE_ASSET_VERSION, API_REVERT_ASSET_VERSION,
     API_GET_ASSET_VERSIONS, API_GET_ASSET_VERSION, API_ASSET_VERSION_BY_ID,
-    API_ASSET_VERSION_ARCHIVE, API_ASSET_VERSION_UNARCHIVE,
+    API_ASSET_VERSION_ARCHIVE, API_ASSET_VERSION_UNARCHIVE, API_ASSET_METADATA,
 )
 from common.validators import validate, parse_show_archived, SHOW_ARCHIVED_INVALID_MESSAGE
 from handlers.authz import CasbinEnforcer
@@ -2018,6 +2018,12 @@ def _revert_asset_version(databaseId: str, assetId: str, request_model: RevertAs
     """
     # Get asset and verify permissions
     asset = get_asset_with_permissions(databaseId, assetId, "POST", claims_and_roles)
+
+    # Removing metadata keys is what the metadata routes' DELETE does, so a revert that restores metadata
+    # also needs DELETE on the asset (checked before any write)
+    if request_model.revertMetadata and not CasbinEnforcer(claims_and_roles).enforce(
+            asset_authorization_object(asset, databaseId, assetId), "DELETE"):
+        raise VAMSAuthorizationDeniedResponse()
     
     # Get asset location
     bucket, prefix = get_asset_s3_location(asset)
@@ -2573,6 +2579,17 @@ def handle_revert_version(event, context) -> APIGatewayProxyResponseV2:
             comment=body.get('comment'),
             revertMetadata=body.get('revertMetadata', False)
         )
+
+        # A revert that restores metadata removes metadata keys: the metadata route's DELETE is needed too.
+        # The same route check decides it (and records the denial).
+        if request_model.revertMetadata:
+            metadata_path = API_ASSET_METADATA.path.replace(
+                '{databaseId}', path_params['databaseId']).replace('{assetId}', path_params['assetId'])
+            request_context = event.get('requestContext') or {}
+            metadata_event = {**event, 'requestContext': {
+                **request_context, 'http': {**(request_context.get('http') or {}), 'path': metadata_path}}}
+            if not CasbinEnforcer(claims_and_roles).enforceAPI(metadata_event, 'DELETE'):
+                return authorization_error(event=event)
         
         logger.info(f"Parsed request model - revertMetadata: {request_model.revertMetadata}, comment provided: {bool(request_model.comment)}")
         
