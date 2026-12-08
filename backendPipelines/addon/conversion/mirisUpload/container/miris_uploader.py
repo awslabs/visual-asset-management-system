@@ -45,6 +45,20 @@ NON_TRANSIENT_REQUEST_ERRORS = (
 DEFAULT_MAX_ATTEMPTS = 5
 BACKOFF_BASE_SECONDS = 2
 BACKOFF_CAP_SECONDS = 30
+# The least timeout an attempt made under a deadline gets. A request's first attempt always runs, so
+# a poll made with no time left still reads the state once, ending a few seconds past the deadline at
+# most, well inside the run's end reserve (time_budget.END_RESERVE_SECONDS).
+MIN_DEADLINE_ATTEMPT_TIMEOUT_SECONDS = 5
+
+# The most of a short field Miris controls (a state, a Region) that reaches a log line or an error.
+MAX_LOGGED_FIELD_CHARS = 64
+
+
+def log_field(value):
+    """A short Miris response field as it may be logged: a string cut to MAX_LOGGED_FIELD_CHARS, or
+    None for anything else, so a field Miris fills with something long or structured stays bounded."""
+    return value[:MAX_LOGGED_FIELD_CHARS] if isinstance(value, str) else None
+
 
 class MirisError(Exception):
     """Raised on any non-2xx Miris API response from a required call."""
@@ -58,11 +72,13 @@ class MirisClient:
         timeout_seconds: int = 60,
         max_attempts: int = DEFAULT_MAX_ATTEMPTS,
         sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
     ):
         self.base_url = base_url.rstrip("/")
         self._timeout = timeout_seconds
         self._max_attempts = max(1, max_attempts)
         self._sleep = sleep
+        self._clock = clock
         self._session = requests.Session()
         self._session.headers["Miris-API-Key"] = integration_key
         self._session.headers["Content-Type"] = "application/json"
@@ -73,14 +89,29 @@ class MirisClient:
         step = min(BACKOFF_CAP_SECONDS, BACKOFF_BASE_SECONDS * (2 ** (attempt - 1)))
         return step / 2 + random.uniform(0, step / 2)  # nosec B311 - jitter, not security
 
-    def _request(self, method: str, url: str, **kwargs) -> requests.Response:
+    def _attempt_timeout(self, deadline: Optional[float]) -> float:
+        """The timeout of the next attempt. With a deadline it is cut so the attempt's connect and
+        read together end by it (requests applies it to the connect and to each read, so half of what
+        is left), but not below MIN_DEADLINE_ATTEMPT_TIMEOUT_SECONDS."""
+        if deadline is None:
+            return self._timeout
+        remaining = deadline - self._clock()
+        return min(self._timeout, max(MIN_DEADLINE_ATTEMPT_TIMEOUT_SECONDS, remaining / 2))
+
+    def _request(self, method: str, url: str, deadline: Optional[float] = None,
+                 **kwargs) -> requests.Response:
         """Send an idempotent request, retrying transient failures. Returns the last response, or
-        raises MirisError when the last attempt failed in transit or the request is malformed."""
+        raises MirisError when the last attempt failed in transit or the request is malformed.
+
+        With a `deadline` (on the client's clock), each attempt's timeout is cut to fit it and no retry
+        starts past it: a retry the deadline leaves no room for raises TimeoutError instead, so a
+        caller waiting for Miris stops on time rather than when its attempts run out."""
         attempt = 1
         while True:
+            timeout = self._attempt_timeout(deadline)
             try:
                 r = self._session.request(
-                    method, url, timeout=self._timeout, allow_redirects=False, **kwargs
+                    method, url, timeout=timeout, allow_redirects=False, **kwargs
                 )
             except NON_TRANSIENT_REQUEST_ERRORS as e:
                 raise MirisError(f"{method} {url} request failed: {e}") from e
@@ -90,7 +121,10 @@ class MirisClient:
             else:
                 if r.status_code not in RETRYABLE_STATUS_CODES or attempt >= self._max_attempts:
                     return r
-            self._sleep(self._backoff(attempt))
+            backoff = self._backoff(attempt)
+            if deadline is not None and self._clock() + backoff >= deadline:
+                raise TimeoutError(f"{method} {url} was not answered before the wait's deadline")
+            self._sleep(backoff)
             attempt += 1
 
     @staticmethod
@@ -133,8 +167,8 @@ class MirisClient:
         return r.json() if r.text else None
 
     # 4. GET /v1/asset/{id}
-    def get_asset(self, asset_id: str) -> dict:
-        r = self._request("GET", f"{self.base_url}/v1/asset/{asset_id}")
+    def get_asset(self, asset_id: str, deadline: Optional[float] = None) -> dict:
+        r = self._request("GET", f"{self.base_url}/v1/asset/{asset_id}", deadline=deadline)
         self._raise_for_status(r, f"GET /v1/asset/{asset_id}")
         try:
             return r.json()
@@ -147,10 +181,12 @@ class MirisClient:
         timeout_seconds: int,
         poll_interval_seconds: int = 10,
     ) -> dict:
-        deadline = time.monotonic() + timeout_seconds
+        """Poll the asset until Miris reports a terminal state. TimeoutError once `timeout_seconds`
+        have passed, including while a poll is retried: no request or backoff runs past that point."""
+        deadline = self._clock() + timeout_seconds
         last: dict = {}
         while True:
-            last = self.get_asset(asset_id)
+            last = self.get_asset(asset_id, deadline=deadline)
             state = last.get("state", "")
             if state in TERMINAL_SUCCESS_STATES:
                 return last
@@ -158,10 +194,10 @@ class MirisClient:
                 raise MirisError(
                     f"Asset {asset_id} reached terminal error state {state!r}"
                 )
-            if time.monotonic() >= deadline:
+            if self._clock() >= deadline:
                 raise TimeoutError(
                     f"Asset {asset_id} did not reach a terminal state within "
-                    f"{timeout_seconds}s; last state {state!r}"
+                    f"{timeout_seconds}s; last state {log_field(state)!r}"
                 )
             if poll_interval_seconds > 0:
                 self._sleep(poll_interval_seconds)

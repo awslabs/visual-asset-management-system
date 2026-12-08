@@ -1290,18 +1290,22 @@ The key material is never stored, logged, or audited. Responses carry `Cache-Con
 
 #### Errors (body: `message`, and `state` when the error concerns the file's stream)
 
-| HTTP  | `state`       | Cause                                                                                                           |
-| ----- | ------------- | --------------------------------------------------------------------------------------------------------------- |
-| `400` | `invalidUuid` | `miris_asset_uuid` is not a UUID.                                                                               |
-| `400` | --            | Invalid request body, or the asset does not exist.                                                              |
-| `400` | --            | `Asset not distributable`, or `Asset is quarantined and cannot be downloaded` while the quarantine block is on. |
-| `403` | `notBound`    | The Miris asset is missing or lacks a binding tag. The message names both tags.                                 |
-| `403` | --            | Tier 1 or Tier 2 authorization denied.                                                                          |
-| `404` | `notStreamed` | The file records no Miris stream.                                                                               |
-| `500` | --            | A minted key could not be recorded (VAMS attempts to delete it from Miris), or the key lifetime is invalid.     |
-| `502` | --            | Miris could not be reached, or did not create the key.                                                          |
-| `503` | --            | The Integration Key secret or the Miris API base URL is not configured.                                         |
-| `504` | --            | The request deadline passed before Miris answered.                                                              |
+| HTTP  | `state`        | Cause                                                                                                           |
+| ----- | -------------- | --------------------------------------------------------------------------------------------------------------- |
+| `400` | `invalidUuid`  | `miris_asset_uuid` is not a UUID.                                                                               |
+| `400` | --             | Invalid request body, or the asset does not exist.                                                              |
+| `400` | --             | `Asset not distributable`, or `Asset is quarantined and cannot be downloaded` while the quarantine block is on. |
+| `400` | --             | `Asset location not found`: the asset's storage bucket is not registered.                                       |
+| `403` | `notBound`     | The Miris asset is missing or lacks a binding tag. The message names both tags.                                 |
+| `403` | --             | Tier 1 or Tier 2 authorization denied.                                                                          |
+| `404` | `fileNotFound` | `File not found`: the file is archived or no longer exists. Checked before its metadata or Miris is read.       |
+| `404` | `notStreamed`  | The file records no Miris stream.                                                                               |
+| `409` | --             | The asset's storage bucket registration is not connected to this deployment, as the core stream route answers.  |
+| `500` | --             | The file check could not be completed: an Amazon S3 error other than not found. The file is never read as live. |
+| `500` | --             | A minted key could not be recorded (VAMS attempts to delete it from Miris), or the key lifetime is invalid.     |
+| `502` | --             | Miris could not be reached, or did not create the key.                                                          |
+| `503` | --             | The Integration Key secret or the Miris API base URL is not configured.                                         |
+| `504` | --             | The request deadline passed before Miris answered.                                                              |
 
 ### Authorization
 

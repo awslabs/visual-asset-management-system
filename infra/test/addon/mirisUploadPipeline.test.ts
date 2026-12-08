@@ -506,6 +506,31 @@ describe("Miris upload execution-ended rule", () => {
         expect(alarm.Properties.AlarmName).toMatch(/-mirisUploadEndRuleDLQ$/);
         expect(alarm.Properties.AlarmActions).toBeUndefined();
     });
+
+    test("an event pipelineEnd fails to handle reaches the same dead-letter queue", () => {
+        // EventBridge invokes pipelineEnd asynchronously, so its DeadLetterConfig covers only events it
+        // could not deliver; a delivered event that pipelineEnd fails on goes to the async failure
+        // destination, which must be the queue the alarm watches.
+        const rules = byType("AWS::Events::Rule").filter(([id]) =>
+            id.startsWith("MirisUploadPipelineMirisUploadExecutionEndedRule")
+        );
+        const [queueId] = rules[0][1].Properties.Targets[0].DeadLetterConfig.Arn["Fn::GetAtt"];
+        const [endId] = functionOf("pipelineEnd.lambda_handler");
+        const configs = byType("AWS::Lambda::EventInvokeConfig").filter(
+            ([, c]) => c.Properties.FunctionName?.Ref === endId
+        );
+        expect(configs).toHaveLength(1);
+        const [, config] = configs[0];
+        expect(config.Properties.MaximumRetryAttempts).toBe(2);
+        expect(config.Properties.DestinationConfig.OnFailure.Destination["Fn::GetAtt"]).toEqual([
+            queueId,
+            "Arn",
+        ]);
+        const sends = statementsOf(lambdaRoleId("pipelineEnd.lambda_handler")).filter((s) =>
+            actionsOf(s).includes("sqs:SendMessage")
+        );
+        expect(JSON.stringify(sends)).toContain(queueId);
+    });
 });
 
 describe("Miris upload auxiliary-bucket grants", () => {
@@ -669,7 +694,7 @@ describe("Miris upload registration", () => {
             workflowId: "miris-upload",
         });
         expect(props.triggerEnabled).toBe("false");
-        // The workflow task times out with the claim's stale window, not the bundle's 48 hours.
+        // The workflow task times out with the claim's stale window, which the override follows.
         const executionSeconds = parseAsl(singleStateMachine(template)).TimeoutSeconds;
         expect(JSON.parse(props.executionConfigOverrides)).toEqual({
             taskTimeout: String(executionSeconds + MIRIS_UPLOAD_END_REPORT_MARGIN_SECONDS),
@@ -682,5 +707,29 @@ describe("Miris upload registration", () => {
             Object.keys(t.defaultTemplateIds ?? {})
         );
         expect(composites).toContain("GLOBAL:miris-upload");
+    });
+
+    test("the bundle's own task timeout is the window of the default configuration", () => {
+        // A registration made without CDK's override (by hand, or from a copy of the bundle) keeps the
+        // bundle value, so it is the default configuration's window rather than a much longer wait.
+        const commercial = JSON.parse(
+            fs.readFileSync(
+                path.join(__dirname, "../../config/config.template.commercial.json"),
+                "utf-8"
+            )
+        );
+        const defaultTaskTimeout =
+            commercial.app.addons.useMirisStreaming.upload.taskTimeoutSeconds;
+        const pipeline = JSON.parse(
+            fs.readFileSync(path.join(PIPELINE_DIR, "vamsSchema", "pipeline.json"), "utf-8")
+        );
+        expect(pipeline.executionConfig.taskTimeout).toBe(
+            String(
+                defaultTaskTimeout +
+                    MIRIS_UPLOAD_CONTAINER_OVERHEAD_SECONDS +
+                    MIRIS_UPLOAD_ORCHESTRATION_MARGIN_SECONDS +
+                    MIRIS_UPLOAD_END_REPORT_MARGIN_SECONDS
+            )
+        );
     });
 });

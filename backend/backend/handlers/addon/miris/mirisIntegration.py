@@ -75,7 +75,7 @@ _CLEANUP_MARGIN_SECONDS = 0.5
 # How long the Integration Key read from Secrets Manager is reused before it is fetched again.
 _SECRET_CACHE_TTL_SECONDS = 3600
 
-_API_KEY_HEADER = "Miris-API-Key"
+_API_KEY_HEADER = "Miris-API-Key"  # pragma: allowlist secret - an HTTP header name, not a key
 
 
 # Longest viewer key name `viewer_key_name` produces.

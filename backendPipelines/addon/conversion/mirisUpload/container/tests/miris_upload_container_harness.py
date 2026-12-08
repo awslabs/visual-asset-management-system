@@ -36,7 +36,7 @@ def _client_error(code):
 
 def etag_of(body):
     """The quoted ETag the fake reports for `body` (its MD5, as S3 reports a single-part object)."""
-    return f'"{hashlib.md5(body).hexdigest()}"'
+    return f'"{hashlib.md5(body, usedforsecurity=False).hexdigest()}"'
 
 
 class AssetBucketS3:
@@ -134,7 +134,7 @@ def definition(asset_root="", trigger_rel="model.usdz", **stage_overrides):
         "outputMetadataFiles": {"bucketName": "asset-bucket", "objectDir": METADATA_PREFIX},
         "auxiliaryBucketName": AUX_BUCKET,
         "mirisApiBaseUrl": "https://api.example.test",
-        "mirisApiKeySecretArn": "arn:aws:secretsmanager:::secret:x",
+        "mirisApiKeySecretArn": "arn:aws:secretsmanager:::secret:x",  # pragma: allowlist secret - test placeholder ARN
         "taskTimeoutSeconds": 60,
         "maxAssetSizeBytes": 1_000_000,
     }
