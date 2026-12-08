@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { validPoint } from "./coordinates";
+
 export interface LocationData {
     type: "point" | "geojson";
     // For points
@@ -27,16 +29,10 @@ export const extractLocationData = (item: any): LocationData | null => {
         if (geoLoc && typeof geoLoc === "object") {
             if (geoLoc.type === "Point" && Array.isArray(geoLoc.coordinates)) {
                 const [lon, lat] = geoLoc.coordinates;
-                if (
-                    typeof lat === "number" &&
-                    typeof lon === "number" &&
-                    !isNaN(lat) &&
-                    !isNaN(lon)
-                ) {
-                    return { type: "point", latitude: lat, longitude: lon };
-                }
+                const point = validPoint(lat, lon);
+                if (point) return { type: "point", ...point };
             }
-            if (geoLoc.type) {
+            if (geoLoc.type && geoLoc.type !== "Point") {
                 return {
                     type: "geojson",
                     geoJson:
@@ -83,19 +79,11 @@ export const extractLocationData = (item: any): LocationData | null => {
                     });
 
                     if (lon !== undefined && lat !== undefined) {
-                        const longitude = typeof lon === "number" ? lon : parseFloat(lon);
-                        const latitude = typeof lat === "number" ? lat : parseFloat(lat);
-
-                        if (
-                            !isNaN(latitude) &&
-                            !isNaN(longitude) &&
-                            latitude >= -90 &&
-                            latitude <= 90 &&
-                            longitude >= -180 &&
-                            longitude <= 180
-                        ) {
-                            return { type: "point", latitude, longitude };
-                        }
+                        const point = validPoint(
+                            typeof lat === "number" ? lat : parseFloat(lat),
+                            typeof lon === "number" ? lon : parseFloat(lon)
+                        );
+                        if (point) return { type: "point", ...point };
                     }
 
                     // Check if location is GeoJSON
@@ -106,14 +94,8 @@ export const extractLocationData = (item: any): LocationData | null => {
                             Array.isArray(locationData.coordinates)
                         ) {
                             const [lon, lat] = locationData.coordinates;
-                            if (
-                                typeof lat === "number" &&
-                                typeof lon === "number" &&
-                                !isNaN(lat) &&
-                                !isNaN(lon)
-                            ) {
-                                return { type: "point", latitude: lat, longitude: lon };
-                            }
+                            const point = validPoint(lat, lon);
+                            if (point) return { type: "point", ...point };
                         }
 
                         // If it's a Feature with Point geometry
@@ -122,19 +104,15 @@ export const extractLocationData = (item: any): LocationData | null => {
                             locationData.geometry?.type === "Point"
                         ) {
                             const [lon, lat] = locationData.geometry.coordinates;
-                            if (
-                                typeof lat === "number" &&
-                                typeof lon === "number" &&
-                                !isNaN(lat) &&
-                                !isNaN(lon)
-                            ) {
-                                return { type: "point", latitude: lat, longitude: lon };
-                            }
+                            const point = validPoint(lat, lon);
+                            if (point) return { type: "point", ...point };
                         }
 
                         // For any other GeoJSON (Polygon, MultiPolygon, etc.), pass it through
+                        // (a Point or a Feature holding a Point was handled above and is dropped when invalid)
                         if (
-                            locationData.type === "Feature" ||
+                            (locationData.type === "Feature" &&
+                                locationData.geometry?.type !== "Point") ||
                             locationData.type === "Polygon" ||
                             locationData.type === "MultiPolygon"
                         ) {
@@ -159,19 +137,11 @@ export const extractLocationData = (item: any): LocationData | null => {
             });
 
             if (latValue !== undefined && lonValue !== undefined) {
-                const lat = typeof latValue === "number" ? latValue : parseFloat(latValue);
-                const lon = typeof lonValue === "number" ? lonValue : parseFloat(lonValue);
-
-                if (
-                    !isNaN(lat) &&
-                    !isNaN(lon) &&
-                    lat >= -90 &&
-                    lat <= 90 &&
-                    lon >= -180 &&
-                    lon <= 180
-                ) {
-                    return { type: "point", latitude: lat, longitude: lon };
-                }
+                const point = validPoint(
+                    typeof latValue === "number" ? latValue : parseFloat(latValue),
+                    typeof lonValue === "number" ? lonValue : parseFloat(lonValue)
+                );
+                if (point) return { type: "point", ...point };
             }
         }
 
