@@ -1031,7 +1031,7 @@ def build_file_document(request: FileIndexRequest, asset_details: Dict[str, Any]
 
     # Derive geo_MD_location from metadata (location key takes priority over lat/lon/alt).
     # File metadata wins over file attributes when both contain location data.
-    geo_shape = build_geo_location(file_metadata) or build_geo_location(file_attributes)
+    geo_shape = build_geo_location(file_metadata, request.assetId) or build_geo_location(file_attributes, request.assetId)
     if geo_shape is not None:
         doc.geo_MD_location = geo_shape
 

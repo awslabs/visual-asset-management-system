@@ -314,6 +314,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 
 **Key fixes:**
 
+-   **Auxiliary prefix as stored and location unwrapping depth limit** — The auxiliary data prefix of an asset or folder key is the key as stored, and Feature / FeatureCollection location values are unwrapped to a fixed depth limit. (#2494)
 -   **Backend** Per-asset notification topics get collision-free names; an operator utility gives assets that share a topic their own topic. (#2492)
 -   **Notification recipients checked at send time** — Asset notifications check each recipient at send time and honor an unsubscribe that was made while its confirmation was still pending; a subscriber ID that is not an email address is always checked. (#2484)
 -   **Sync of a just-created asset's folder** — Bucket sync looks a record up again, instead of refusing it, when the asset of its own folder was created a moment earlier by another invocation. (#2486)
@@ -856,6 +857,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Documentation** — Corrections to the steering guides (the docs workflow actions, the Radix import example and the Cloudscape subpath-import rule) and to the infrastructure comments on the SuperSplat CSP block and the static web stack. (issues #579, #657, #665, #666, #670, #677)
 -   **Code cleanup** — Unused shell code, the `web-vitals` dependency and the Content Security Policy meta fallback are removed; the sign-in code's comments and types match how its values are used; the local development server's allowed-routes mock matches its other mock; the change notification email reads "has occurred". (issues #655, #676, #679, #696, #713)
 -   **Dependency security update: dompurify** — `dompurify` 3.5.0 resolves security advisories (GHSA-hrxw-jjj6-2g2j, GHSA-qm7q-q8h9-jg8q) in `web/`, the Cesium 3D Tileset viewer install in `web/customInstalls/cesium`, and the documentation site. (issue #2318)
+-   **Dependency security update: terser** — `terser` 5.51.4 resolves a security advisory (GHSA-6jpm-p5cq-9q44) in the Miris viewer install bundle build in `web/customInstalls/miris`. (issue #2506)
 -   **Dependency security update: ws, http-proxy-middleware, terser, fast-xml-parser** — `ws` 8.23.0 and 7.5.14, `http-proxy-middleware` 2.0.12, `terser` 5.51.4 and `fast-xml-parser` 5.12.1 resolve security advisories. (issue #2179)
 -   **Cognito app client update scoped to the user pool** — The deploy-time Cognito app client update that registers the sign-in URLs is granted on the user pool it updates, not on every pool. (issue #2363)
 -   **Execution function IAM scope** — The workflow execution functions end Batch jobs on job ARNs of the deployment's account and Region. (PR #2493)
