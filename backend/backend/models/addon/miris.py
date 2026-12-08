@@ -39,6 +39,8 @@ STATE_INVALID_UUID = "invalidUuid"
 # tags that bind it to the VAMS asset.
 STATE_NOT_BOUND = "notBound"
 STATE_UNKNOWN = "unknown"
+# The viewer key route's answer when the file's current object is archived or absent.
+STATE_FILE_NOT_FOUND = "fileNotFound"
 # A Miris processing state reported for an asset Miris has deleted; reported as `notBound`.
 MIRIS_STATE_DELETED = "deleted"
 

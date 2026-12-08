@@ -33,6 +33,15 @@ import {
 
 const BACKEND_CODE_PATH = path.join(__dirname, "../../../../../../backend/backend");
 
+/**
+ * IAM5 `appliesTo` pattern for the viewer key function's object read on an imported external asset
+ * bucket registered under a base prefix: the literal bucket ARN, one or more prefix segments, then the
+ * key wildcard. A bucket this deployment creates, and an external bucket at the root prefix, render as
+ * `<bucket>/*`, which the core object-ARN entry covers.
+ */
+export const MIRIS_VIEWER_KEY_PREFIX_OBJECT_REGEX =
+    "/^Resource::arn:(<AWS::Partition>|aws[a-z-]*):s3:::[a-z0-9][a-z0-9.-]*/([^*?/]+/)+\\*$/g";
+
 /** Read access to exactly the configured Miris Integration Key secret. */
 function mirisIntegrationKeyReadStatement(config: Config.Config): iam.PolicyStatement {
     return new iam.PolicyStatement({
@@ -194,6 +203,53 @@ export function buildMintMirisViewerKeyFunction(
 
     // Put-only: one row per minted key. The table has no index.
     viewerKeyTable.grant(fun, "dynamodb:PutItem");
+
+    // The file check before a key is minted: the asset's bucket from the buckets table, and one
+    // HeadObject of the file (s3:GetObject) under each asset bucket's base prefix, on the asset
+    // buckets the status function lists. Without s3:ListBucket, S3 answers a HeadObject of a
+    // missing key or a delete marker with 403 instead of 404, so the function holds the status
+    // function's listing grant on the same buckets.
+    storageResources.dynamo.s3AssetBucketsStorageTable.grantReadData(fun);
+    const assetBucketRecords = s3AssetBuckets.getS3AssetBucketRecords();
+    if (assetBucketRecords.length > 0) {
+        fun.addToRolePolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: ["s3:ListBucket"],
+                resources: assetBucketRecords.map((record) => record.bucket.bucketArn),
+            })
+        );
+        fun.addToRolePolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: ["s3:GetObject"],
+                resources: assetBucketRecords.map((record) => {
+                    // {bucketArn}/{prefix}*, as the upload pipeline's job role reads the asset: the
+                    // leading slash is stripped, so the root prefix yields {bucketArn}/*.
+                    const prefix = record.prefix || "/";
+                    const objectPrefix = (prefix.endsWith("/") ? prefix : prefix + "/").replace(
+                        /^\/+/,
+                        ""
+                    );
+                    return `${record.bucket.bucketArn}/${objectPrefix}*`;
+                }),
+            })
+        );
+        NagSuppressions.addResourceSuppressions(
+            fun,
+            [
+                {
+                    id: "AwsSolutions-IAM5",
+                    reason:
+                        "One HeadObject of the viewed file, whose key is known only at run time, under the " +
+                        "base prefix an external asset bucket is registered with; narrower than the core " +
+                        "functions' read of the whole bucket.",
+                    appliesTo: [{ regex: MIRIS_VIEWER_KEY_PREFIX_OBJECT_REGEX }],
+                },
+            ],
+            true
+        );
+    }
 
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
