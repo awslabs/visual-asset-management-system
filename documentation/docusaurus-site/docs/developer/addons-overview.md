@@ -49,7 +49,7 @@ A deployment that has not enabled an add-on shows nothing of it. Its API routes 
 
 The VNTANA and VEERUM viewers run entirely inside the VAMS web application and call no separately deployed service. What they need from the vendor is a license and the vendor's viewer package, which the install script fetches and bundles when the viewer is enabled. Both ship disabled. See [Partner Integrations](../additional/partner-integrations.md) for licensing.
 
-An add-on that sends asset files to an external system is outside the core download controls by design: the `isDistributable` flag, the blocked file type lists, the quarantine block and the download audit record apply to the VAMS download, stream, export and Download as Zip paths only. The Physna sync and the Physna viewer follow this rule. See [Physna Integration](physna-integration.md#download-controls-do-not-apply-to-the-sync).
+The core download controls (the `isDistributable` flag, the blocked file type lists, the quarantine block and the download audit record) apply to the VAMS download, stream, export and Download as Zip paths. The Physna sync and the Physna viewer are outside them by design; see [Physna Integration](physna-integration.md#download-controls-do-not-apply-to-the-sync). A new add-on that sends asset files to an external system applies these controls unless a maintainer decision exempts it.
 
 ## Adding an add-on to upstream VAMS
 

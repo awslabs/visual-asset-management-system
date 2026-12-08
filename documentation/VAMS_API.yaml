@@ -9995,7 +9995,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
     /addon/miris/viewer-key:
         post:
             summary: "Get a Miris viewer key that can stream an asset file's Miris asset."
-            description: "Returns a viewer key for the Miris asset recorded in the file's `miris_asset_uuid` metadata, after the asset distribution rule of the core download routes (distributable, and not quarantined while `app.compliance.quarantineBlocksDownload` is on) and the binding tag check the status route makes. VAMS creates a key for the one Miris asset that expires after `viewerKeyTtlMinutes` and records its key ID in the add-on's viewer key table. The key material is never stored, logged, or audited; each mint writes an `AUTHOTHER` audit record (`mirisViewerKeyMint`). Responses carry `Cache-Control: no-cache, no-store`. Enforces Tier 1 `POST` on the route and Tier 2 `GET` on the asset. Deployed only when `app.addons.useMirisStreaming.enabled` is true."
+            description: "Returns a viewer key for the Miris asset recorded in the file's `miris_asset_uuid` metadata, after the asset distribution rule of the core download routes (distributable, and not quarantined while `app.compliance.quarantineBlocksDownload` is on) and the binding tag check the status route makes. VAMS creates a key for the one Miris asset that expires after `viewerKeyTtlMinutes` and records its key ID in the add-on's viewer key table. The file's current object must pass the extension and content-type blocklist of the core stream route. The key material is never stored, logged, or audited; each mint writes an `AUTHOTHER` audit record (`mirisViewerKeyMint`) and a `FILEDOWNLOAD-STREAMED` record (`fileStream`, `streamType` `mirisViewerKey`) for the file, as the core stream route records a file it serves. Responses carry `Cache-Control: no-cache, no-store`. Enforces Tier 1 `POST` on the route and Tier 2 `GET` on the asset. Deployed only when `app.addons.useMirisStreaming.enabled` is true."
             requestBody:
                 required: true
                 content:
@@ -10010,7 +10010,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                             schema:
                                 $ref: '#/components/schemas/mirisViewerKeyResponse'
                 "400":
-                    description: "Invalid request body, the asset does not exist, the asset's storage bucket is not registered (`Asset location not found`), the asset is not distributable (`Asset not distributable`) or is quarantined (`Asset is quarantined and cannot be downloaded`), or `miris_asset_uuid` is not a UUID (`state: invalidUuid`)."
+                    description: "Invalid request body, the asset does not exist, the asset's storage bucket is not registered (`Asset location not found`), the asset is not distributable (`Asset not distributable`) or is quarantined (`Asset is quarantined and cannot be downloaded`), the file's extension or content type is on the blocklist (`Unallowed file extension or content type in asset file`), or `miris_asset_uuid` is not a UUID (`state: invalidUuid`)."
                     content:
                         application/json:
                             schema:
@@ -19740,7 +19740,7 @@ components:
                 revertMetadata:
                     type: boolean
                     default: false
-                    description: "Whether to revert metadata and attributes to the target version state. When true, replaces the asset-level metadata and the metadata/attributes of the files the revert restores with the target version's; other files keep theirs. Requires the metadata delete permission: the DELETE method on the asset's metadata route and delete access to the asset. Without it the request is refused with 403 before anything is written."
+                    description: "Whether to revert metadata and attributes to the target version state. When true, replaces the asset-level metadata and the metadata/attributes of the files the revert restores with the target version's; other files keep theirs. Requires the metadata delete permission: the DELETE method on the asset's metadata route, and on its file metadata route when the version holds files, and delete access to the asset. Without it the request is refused with 403 before anything is written."
         
         bucket:
             type: object

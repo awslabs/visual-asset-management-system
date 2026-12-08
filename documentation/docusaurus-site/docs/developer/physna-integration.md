@@ -252,6 +252,12 @@ The Physna Viewer plugin is listed in the master viewer table in [File Viewers](
 
 ---
 
+## Costs
+
+The add-on's only standing charge is the credentials secret: $0.40 per month for the AWS Secrets Manager secret, whether VAMS creates it from inline credentials or the operator creates it for `credentialsSecretArn`, plus $0.05 per 10,000 API calls (the functions cache the credentials for up to an hour). Everything else bills per use: the sync and viewer AWS Lambda functions, Amazon SQS requests at $0.40 per million, and data transfer out to the internet for every file uploaded to the Physna tenant, $0.09 per GB for the first 10 TB a month. The Physna subscription is billed by Physna. Prices are US East (N. Virginia) on-demand prices; see [Cost](../overview/costs.md) for the rest of the deployment.
+
+---
+
 ## Current limitations
 
 The following behaviors are **not yet implemented** in the Physna sync. They are safe to ship without — the integration works end to end — but they are planned gaps worth knowing about when reading logs or the Physna tenant.

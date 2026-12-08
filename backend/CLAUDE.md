@@ -254,6 +254,8 @@ backend/
 │   │   │                                           #   every publish to an asset topic (sendEmail, compliance notices);
 │   │   │                                           #   refused ones leave the topic, on an error nothing is sent
 │   │   │                                           #   (non-mailbox values always checked; unlisted email endpoints swept when every address is known; other protocols never touched; page cap)
+│   │   ├── snsSubject.py                           # SNS Subject rules for every publisher: whitespace/control runs
+│   │   │                                           #   fold to one space, 99 UTF-16 units, cut on whole characters
 │   │   ├── indexing/documentIds.py                 # OpenSearch doc ids + vector fileVersionKey / segment keys
 │   │   ├── indexing/fileEnumeration.py             # enumerate_latest_live_files (reindexers)
 │   │   ├── vectorsearch/embeddings.py              # Bedrock embedding adapters; vendored byte-identical into the system pipeline
