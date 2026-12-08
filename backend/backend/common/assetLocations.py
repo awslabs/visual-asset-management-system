@@ -63,9 +63,11 @@ asset owns a key is decided with ``contains`` above, and which locations conflic
 
 Depth limit. A key has about two candidate locations per folder level (the folder ``X/`` and the
 single file ``X``), plus the key and its preview bases. A key or location with more than
-``MAX_CANDIDATE_LOCATIONS`` (64) candidates, about 31 folder levels, is not looked up:
-``resolve_owner`` answers ``RESOLVED_TOO_DEEP`` and ``find_conflicts`` raises
-``LocationTooDeepError``. A caller keeps the checks that do not use the index for such a key.
+``MAX_CANDIDATE_LOCATIONS`` (64) candidates is not looked up: a folder location more than 32
+folder levels deep, or a file key of more than 32 path segments (fewer when its name holds more
+than one preview base). For such a key ``resolve_owner`` answers ``RESOLVED_TOO_DEEP`` and
+``find_conflicts`` raises ``LocationTooDeepError``, and a caller keeps the checks that do not use
+the index.
 
 The index functions build no AWS client. Index reads take the caller's asset table handle;
 ``index_ready()`` reads the completion marker with ``common.ssmParameters.read_parameter_value()``

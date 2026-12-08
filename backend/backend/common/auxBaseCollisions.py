@@ -56,8 +56,8 @@ AUX_OVERLAP_EXISTING_KEY_MESSAGE = ("The specified bucketExistingKey is already 
 AUX_OVERLAP_MESSAGE = ("This storage location is already in use by another asset of this database in a "
                        "different bucket.")
 # The answer to a create whose location the index cannot check against one of the other buckets.
-AUX_OVERLAP_UNCHECKED_MESSAGE = ("This storage location cannot be checked against the other buckets of this "
-                                 "database. Choose a narrower location.")
+AUX_OVERLAP_UNCHECKED_MESSAGE = ("This storage location cannot be checked against the other storage buckets. "
+                                 "Choose a narrower or shallower location.")
 
 
 def other_bucket_names(buckets_table: Any, bucket_name: str) -> List[str]:
@@ -115,8 +115,7 @@ def assert_no_cross_bucket_aux_overlap(asset_table: Any, buckets_table: Any, ass
                 # keys are long) under the location in one other bucket with no holder, that bucket is not
                 # checked: a create is refused, an unarchive or restore skips the bucket. Read the database's
                 # own rows instead if deployments hold that many assets under one location of another bucket.
-                logger.warning(f"Location {location} cannot be checked against bucket {other} of the database "
-                               f"({e})")
+                logger.warning(f"Location {location} cannot be checked against storage bucket {other} ({e})")
                 if include_archived:
                     raise AssetLocationInUseError(AUX_OVERLAP_UNCHECKED_MESSAGE, owner=f"not checked: bucket "
                                                   f"{other} ({e})", reason=SHARED_AUX_REASON)
