@@ -26,7 +26,6 @@ import * as iam from "aws-cdk-lib/aws-iam";
 import { storageResources } from "../../storage/storageBuilder-nestedStack";
 import * as njslambda from "aws-cdk-lib/aws-lambda-nodejs";
 
-/* eslint-disable @typescript-eslint/no-empty-interface */
 export interface OpensearchProvisionedConstructProps {
     storageResources: storageResources;
     config: Config.Config;

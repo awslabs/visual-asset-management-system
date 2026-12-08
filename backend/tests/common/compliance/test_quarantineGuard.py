@@ -74,7 +74,7 @@ class TestCheckQuarantineBlock:
         table = _state_table(None)
         with _enabled(table):
             guard.check_quarantine_block(_DB, _ASSET)
-        table.get_item.assert_called_once_with(Key={"databaseId": _DB, "assetId": _ASSET})
+        table.get_item.assert_called_once_with(Key={"databaseId": _DB, "assetId": _ASSET}, ConsistentRead=True)
 
     @pytest.mark.parametrize("state", ["compliant", "warning", "pending_pipeline", "unknown"])
     def test_non_quarantined_state_passes(self, state):
@@ -127,9 +127,18 @@ class TestCheckQuarantineBlock:
         with _enabled(table):
             with pytest.raises(VAMSGeneralErrorResponse):
                 guard.check_quarantine_block(_DB, _ASSET)
-        table.get_item.assert_called_once_with(Key={"databaseId": _DB, "assetId": _ASSET})
+        table.get_item.assert_called_once_with(Key={"databaseId": _DB, "assetId": _ASSET}, ConsistentRead=True)
         table.query.assert_not_called()
         table.scan.assert_not_called()
+
+    def test_the_read_is_strongly_consistent(self):
+        """Compliance writes the state row with consistent reads; a download just after a verdict must
+        not pass or be refused on a stale eventually consistent read (#2367)."""
+        table = _state_table(_row())
+        with _enabled(table):
+            with pytest.raises(VAMSGeneralErrorResponse):
+                guard.check_quarantine_block(_DB, _ASSET)
+        assert table.get_item.call_args.kwargs.get("ConsistentRead") is True
 
 
 @pytest.mark.unit

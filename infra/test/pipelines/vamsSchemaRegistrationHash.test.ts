@@ -48,11 +48,13 @@ function synthHash(bundleDir: string, fillerFunctions: number): string {
     // Consuming a filler function's name advances the global token counter, standing in for an
     // unrelated construct added elsewhere in the app between two deploys.
     for (let i = 0; i < fillerFunctions; i++) {
-        new lambda.Function(stack, `Filler${i}`, {
-            runtime: lambda.Runtime.PYTHON_3_12,
-            handler: "index.handler",
-            code: lambda.Code.fromInline("x=1"),
-        }).functionName;
+        String(
+            new lambda.Function(stack, `Filler${i}`, {
+                runtime: lambda.Runtime.PYTHON_3_12,
+                handler: "index.handler",
+                code: lambda.Code.fromInline("x=1"),
+            }).functionName
+        );
     }
 
     const target = new lambda.Function(stack, "Target", {
@@ -99,11 +101,13 @@ describe("VamsSchemaRegistration schemaHash", () => {
             const app = newTestApp();
             const stack = new cdk.Stack(app, "C");
             for (let i = 0; i < fillers; i++) {
-                new lambda.Function(stack, `F${i}`, {
-                    runtime: lambda.Runtime.PYTHON_3_12,
-                    handler: "index.handler",
-                    code: lambda.Code.fromInline("x=1"),
-                }).functionName;
+                String(
+                    new lambda.Function(stack, `F${i}`, {
+                        runtime: lambda.Runtime.PYTHON_3_12,
+                        handler: "index.handler",
+                        code: lambda.Code.fromInline("x=1"),
+                    }).functionName
+                );
             }
             return new lambda.Function(stack, "T", {
                 runtime: lambda.Runtime.PYTHON_3_12,

@@ -19,7 +19,7 @@ from common.constants import STANDARD_JSON_RESPONSE
 from common.s3MetadataKeys import VAMS_PRIMARY_TYPE_METADATA_KEY
 from common.s3PathPatterns import (
     PREVIEW_FILE_PATTERN,
-    ALLOWED_PREVIEW_FILE_EXTENSIONS,
+    preview_file_has_allowed_extension,
     select_newest_preview_file,
 )
 from common.apiRoutes import API_ASSET_EXPORT
@@ -115,7 +115,6 @@ INLINE_RESPONSE_MAX_BYTES = 102400  # 100KB
 # bucket's preview and viewer data sits under {databaseId}/, and the dot is a character no database
 # ID can contain, so the expiry on this prefix never reaches a database's auxiliary data.
 EXPORT_STAGING_PREFIX = "vams.assetExports/"
-ALLOWED_PREVIEW_EXTENSIONS = ALLOWED_PREVIEW_FILE_EXTENSIONS
 # Concurrency cap for parallel per-asset export work. Bounds Lambda memory; not a data cap.
 MAX_PARALLEL_EXPORT_WORKERS = 10
 # Concurrency cap for the per-file S3 calls within one asset. The two pools multiply, so an
@@ -1157,11 +1156,8 @@ def get_base_file_for_preview(preview_file_path: str) -> str:
     return preview_file_path.split(PREVIEW_FILE_PATTERN)[0]
 
 def is_allowed_preview_extension(file_path: str) -> bool:
-    """Check if a preview file has an allowed extension"""
-    if PREVIEW_FILE_PATTERN in file_path:
-        extension = '.' + file_path.split(PREVIEW_FILE_PATTERN)[1]
-        return extension.lower() in ALLOWED_PREVIEW_EXTENSIONS
-    return False
+    """Check if a preview file has an allowed extension (after each .previewFile. marker)"""
+    return preview_file_has_allowed_extension(file_path)
 
 def spends_file_budget(file: Dict, include_folders: bool = False) -> bool:
     """Whether a listed row costs the caller one unit of `maxFiles`.

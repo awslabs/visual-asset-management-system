@@ -42,6 +42,7 @@ from common.s3PathPatterns import (
     ALLOWED_PREVIEW_FILE_EXTENSIONS,
     PREVIEW_FILE_SIZE_LIMIT_BYTES,
     PREVIEW_PREFIX,
+    preview_file_has_allowed_extension,
     legacy_staged_upload_key,
     UPLOAD_STAGING_LAYOUT_PER_UPLOAD,
     max_uploaded_file_key_bytes,
@@ -1087,10 +1088,9 @@ def validate_preview_file_extension(file_path: str) -> bool:
         True if the file has an allowed extension, False otherwise
     """
     
-    # Extract the extension after .previewFile.
+    # The extension after each .previewFile. marker, the last one included
     if PREVIEW_FILE_PATTERN in file_path:
-        extension = '.' + file_path.split(PREVIEW_FILE_PATTERN)[1].lower()
-        return extension in allowed_preview_extensions
+        return preview_file_has_allowed_extension(file_path)
 
     # For direct assetPreview uploads, check the file extension
     file_extension = os.path.splitext(file_path)[1].lower()

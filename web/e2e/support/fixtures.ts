@@ -720,7 +720,7 @@ export function compareSeed(): CompareSeed | null {
     const path = process.env.E2E_COMPARE_SEED;
     if (!path) return null;
     try {
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
         const fs = require("fs") as typeof import("fs");
         return JSON.parse(fs.readFileSync(path, "utf8")) as CompareSeed;
     } catch {
@@ -758,7 +758,7 @@ export function viewerSamples(): ViewerSamples | null {
     const path = process.env.E2E_VIEWER_SAMPLES;
     if (!path) return null;
     try {
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
         const fs = require("fs") as typeof import("fs");
         return JSON.parse(fs.readFileSync(path, "utf8")) as ViewerSamples;
     } catch {

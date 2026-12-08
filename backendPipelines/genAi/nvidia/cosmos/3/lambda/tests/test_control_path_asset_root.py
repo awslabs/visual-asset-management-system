@@ -168,10 +168,11 @@ class TestLaunchCheckAgreesWithTheContainer:
         base = refactor.TestVamsExecuteCosmos3Pipeline()
         mod = base._load()
         container = _container_entrypoint()
-        launch_ok = mod.control_path_root_error(value, "abkt", AGREEMENT_ROOT_KEY) is None
+        launch_ok = mod.control_path_root_error(value, "abkt", AGREEMENT_ROOT_KEY, []) is None
         try:
             container.validate_control_s3_uri(
-                value, {"abkt", "abkt2", "ABKT", "abkt."}, root_bucket="abkt", root_key=AGREEMENT_ROOT_KEY)
+                value, {"abkt", "abkt2", "ABKT", "abkt."}, root_bucket="abkt", root_key=AGREEMENT_ROOT_KEY,
+                nested_locations=[])
             container_ok = True
         except ValueError:
             container_ok = False

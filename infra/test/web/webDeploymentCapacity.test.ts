@@ -283,7 +283,7 @@ describe("the web bundle uploader gets more /tmp than the Lambda default", () =>
         // chosen against today's footprint, rather than letting the next viewer plugin fail a deployment.
         const distMiB = webDistBytes() / MIB;
         const tmpMiB = tmpBudget(webDeployment(S.cloudFront()));
-        // eslint-disable-next-line no-console
+
         console.log(
             `[T1 web deploy] web/dist ${distMiB.toFixed(0)} MiB, uploader /tmp ${tmpMiB} MiB`
         );

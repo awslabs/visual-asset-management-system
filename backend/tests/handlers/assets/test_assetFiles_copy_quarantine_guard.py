@@ -88,7 +88,7 @@ class TestCopyToAnotherAssetIsQuarantineGuarded:
 
         assert str(refused.value) == COPY_MESSAGE
         assert refused.value.status_code == 400
-        table.get_item.assert_called_once_with(Key={"databaseId": "db1", "assetId": "a1"})
+        table.get_item.assert_called_once_with(Key={"databaseId": "db1", "assetId": "a1"}, ConsistentRead=True)
         af.s3_client.head_object.assert_not_called()
         af.copy_s3_object.assert_not_called()
 

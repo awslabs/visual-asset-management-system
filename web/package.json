@@ -131,7 +131,6 @@
         "autoprefixer": "^10.6.2",
         "babel-jest": "^30.5.2",
         "esbuild": "^0.28.2",
-        "eslint-plugin-react-hooks": "^5.2.0",
         "fs-extra": "^11.4.1",
         "jest": "^30.5.2",
         "jest-environment-jsdom": "^30.5.2",

@@ -73,12 +73,6 @@ jobs:
             - name: Prettier Check
               run: npm run prettier-check
 
-            # web/.eslintrc.cjs loads eslint-plugin-react-hooks, which only web/ installs. The viewer
-            # postinstall builds are skipped: ESLint does not load them.
-            - name: Npm ci web directory
-              working-directory: web
-              run: npm ci --ignore-scripts
-
             - name: eslint
               run: npm run lint
 
