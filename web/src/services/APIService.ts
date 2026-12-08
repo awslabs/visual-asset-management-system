@@ -188,11 +188,22 @@ export const fetchConstraintPermissionObjects = async () => {
  * On failure a third element carries the HTTP status when the request reached the
  * backend, so a caller can tell an absent endpoint (404) from a call that failed and
  * gate accordingly instead of treating both as "unknown".
+ * @param {Object} [scope] - Optional scope: with `databaseId` (and optionally `assetId`) the API
+ *   decides each route with a `{databaseId}` segment for those ids. Only the unscoped listing is
+ *   cached by the auth flow.
  * @returns {Promise<[boolean, any, number|undefined]>}
  */
-export const fetchAllowedApiRoutes = async () => {
+export const fetchAllowedApiRoutes = async (scope?: { databaseId?: string; assetId?: string }) => {
     try {
-        const response: any = await apiClient.get(`auth/routes/api/allowed`, {});
+        const queryStringParameters: Record<string, string> = {};
+        if (scope?.databaseId) {
+            queryStringParameters.databaseId = scope.databaseId;
+            if (scope.assetId) queryStringParameters.assetId = scope.assetId;
+        }
+        const response: any = await apiClient.get(
+            `auth/routes/api/allowed`,
+            Object.keys(queryStringParameters).length ? { queryStringParameters } : {}
+        );
         if (response.message) {
             return [true, response.message];
         }

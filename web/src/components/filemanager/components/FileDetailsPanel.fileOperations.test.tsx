@@ -159,9 +159,16 @@ function stateFor(selected: FileTree[]): FileManagerState {
     };
 }
 
-function renderAs(routes: any[] | Promise<any>, selected: FileTree[]) {
-    const listing = (APIService.fetchAllowedApiRoutes as jest.Mock).mockImplementation(() =>
-        Array.isArray(routes) ? Promise.resolve(allowedRoutesResponse(routes)) : routes
+function renderAs(
+    routes: any[] | Promise<any> | ((scope?: { databaseId?: string; assetId?: string }) => any[]),
+    selected: FileTree[]
+) {
+    const listing = (APIService.fetchAllowedApiRoutes as jest.Mock).mockImplementation((scope) =>
+        typeof routes === "function"
+            ? Promise.resolve(allowedRoutesResponse(routes(scope)))
+            : Array.isArray(routes)
+            ? Promise.resolve(allowedRoutesResponse(routes))
+            : routes
     );
     render(
         <MemoryRouter initialEntries={["/databases/db1/assets/a1"]}>
@@ -481,6 +488,57 @@ describe("FileDetailsPanel — each File Operations action on its own route", ()
         await openFileOperations();
 
         expectEnabled("Set Primary Type");
+        expectGreyed("Rename File", /does not allow renaming files/);
+        expectGreyed("Move/Copy File", /does not allow moving or copying files/);
+        expectGreyed("Delete File", /does not allow deleting files/);
+    });
+});
+
+// A custom role whose policies name one asset: only the listing for that asset holds its file
+// routes; the unscoped listing, and any other asset's, leave them out.
+describe("FileDetailsPanel — File Operations for a role scoped to one asset", () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+        __resetCache();
+        jest.spyOn(console, "log").mockImplementation(() => undefined);
+        jest.spyOn(console, "error").mockImplementation(() => undefined);
+        (APIService.fetchAsset as jest.Mock).mockResolvedValue({
+            assetId: "a1",
+            isDistributable: true,
+        });
+        (APIService.fetchFileInfo as jest.Mock).mockResolvedValue([false, null]);
+    });
+
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+
+    const renderScopedTo = (assetId: string) =>
+        renderAs(
+            (scope) =>
+                scope?.databaseId === "db1" && scope?.assetId === assetId
+                    ? DATABASE_USER_ROUTES
+                    : DATABASE_READONLY_ROUTES,
+            [fileA]
+        );
+
+    it("offers Rename, Move/Copy and Delete on that asset, read from its scoped listing", async () => {
+        renderScopedTo("a1");
+        await openFileOperations();
+
+        expect(APIService.fetchAllowedApiRoutes).toHaveBeenCalledWith({
+            databaseId: "db1",
+            assetId: "a1",
+        });
+        expectEnabled("Rename File");
+        expectEnabled("Move/Copy File");
+        expectEnabled("Delete File");
+    });
+
+    it("[control] greys them when only another asset's listing holds the routes", async () => {
+        renderScopedTo("a2");
+        await openFileOperations();
+
         expectGreyed("Rename File", /does not allow renaming files/);
         expectGreyed("Move/Copy File", /does not allow moving or copying files/);
         expectGreyed("Delete File", /does not allow deleting files/);

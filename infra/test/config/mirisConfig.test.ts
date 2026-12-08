@@ -28,7 +28,7 @@ jest.mock("fs", () => {
     return { ...actual, readFileSync: jest.fn(actual.readFileSync) };
 });
 
-const SECRET_ARN = "arn:aws:secretsmanager:us-east-1:123456789012:secret:test-miris-api-key-AbCdEf";
+const SECRET_ARN = "arn:aws:secretsmanager:us-east-1:123456789012:secret:test-miris-api-key-AbCdEf"; // pragma: allowlist secret - test placeholder ARN in the example account
 
 const TEMPLATES = {
     commercial: { template: commercialTemplate, region: "us-east-1" },
@@ -195,7 +195,7 @@ describe("defaults", () => {
             c.app.addons.useMirisStreaming = {
                 enabled: false,
                 viewerKeyTtlMinutes: 0,
-                apiKeySecretArn: "not-an-arn",
+                apiKeySecretArn: "not-an-arn", // pragma: allowlist secret - an invalid value the test rejects
                 mirisApiBaseUrl: "http://169.254.169.254",
                 upload: {
                     enabled: false,
@@ -222,6 +222,22 @@ const ACCEPTED_FIELDS: [string, unknown[]][] = [
     ["upload.taskTimeoutSeconds", [1, 5_000_000_000]],
     ["upload.maxAssetSizeBytes", [1, 5_000_000_000]],
     ["upload.triggerExtensions", [".usd", ".usdz,.usd"]],
+    // Just outside the refused ranges: 100.64.0.0/10, fe80::/10, ::/96 and 64:ff9b::/96. An external
+    // host name keeps passing with a trailing dot, in upper case, or with a port.
+    [
+        "mirisApiBaseUrl",
+        [
+            "https://100.63.0.1",
+            "https://100.63.255.254",
+            "https://100.128.0.1",
+            "https://[fec0::1]",
+            "https://[::1:0:0:1]",
+            "https://[1::a00:1]",
+            "https://[64:ff9c::a00:1]",
+            "https://app.miris.com.",
+            "https://APP.MIRIS.COM:8443/v1",
+        ],
+    ],
 ];
 
 const ACCEPTED: [string, Mutate, string, TemplateName?][] = [
@@ -266,9 +282,48 @@ const REJECTED_FIELDS: [string, string, unknown[], string][] = [
     ],
     ["miris-baseurl-required", "mirisApiBaseUrl", ["", "UNDEFINED"], "requires mirisApiBaseUrl"],
     ["miris-baseurl-whitespace", "mirisApiBaseUrl", [" https://app.miris.com"], "whitespace"],
-    ["miris-baseurl-url", "mirisApiBaseUrl", ["app.miris.com"], "must be a valid URL"],
+    [
+        "miris-baseurl-url",
+        "mirisApiBaseUrl",
+        ["app.miris.com", "https://::7f00:1/"],
+        "must be a valid URL",
+    ],
     ["miris-baseurl-https", "mirisApiBaseUrl", ["http://app.miris.com"], "must use https"],
-    ["miris-baseurl-private-host", "mirisApiBaseUrl", ["https://169.254.169.254"], "private"],
+    [
+        "miris-baseurl-private-host",
+        "mirisApiBaseUrl",
+        [
+            "https://169.254.169.254",
+            "https://0.0.0.0",
+            "https://0/",
+            "https://[::]",
+            "https://[::ffff:127.0.0.1]",
+            "https://[::ffff:203.0.113.10]",
+            "https://[fe80::1]",
+            "https://[febf::1]",
+            "https://100.64.0.1",
+            "https://100.127.255.254",
+            // A trailing dot names the same host, whatever the case, the count of dots or a port.
+            "https://localhost./",
+            "https://LOCALHOST../",
+            "https://localhost.:8443/",
+            "https://localhost%2e/",
+            "https://dev.localhost./",
+            "https://ip-10-0-0-1.ec2.internal./",
+            "https://printer.local../",
+            "https://10.0.0.1../",
+            // ::/96 and 64:ff9b::/96, written with an IPv4 address or in hex.
+            "https://[::127.0.0.1]",
+            "https://[0:0:0:0:0:0:a9fe:a9fe]",
+            "https://[::7f00:1]:443/",
+            "https://[::203.0.113.10]",
+            "https://[64:ff9b::10.0.0.1]",
+            "https://[64:FF9B::7F00:1]:8443/",
+            "https://[64:ff9b::]",
+            "https://[64:ff9b::a00:0]",
+        ],
+        "private",
+    ],
     ["miris-upload-task-timeout", "upload.taskTimeoutSeconds", [0, 1.5, "1800", true], "whole"],
     ["miris-upload-max-asset-size", "upload.maxAssetSizeBytes", [-1, 1.5], "positive whole"],
     [
@@ -371,4 +426,17 @@ test.each([
         expect.stringContaining(fragment)
     );
     expect(builderRules(mutate, rule.split("-")[0] + "-")).toEqual([rule]);
+});
+
+test("an armed upload trigger with autoRegisterWithVAMS omitted takes its default and warns nowhere", () => {
+    const mutate = set(
+        setField("upload.autoRegisterAutoTriggerOnFileUpload", true),
+        "upload.autoRegisterWithVAMS",
+        undefined
+    );
+    expect(resolve(mutate)().app.addons.useMirisStreaming.upload.autoRegisterWithVAMS).toBe(true);
+    expect(warn.mock.calls.map((args) => String(args[0]))).not.toContainEqual(
+        expect.stringContaining("autoRegisterWithVAMS is not")
+    );
+    expect(builderRules(mutate, "miris-upload-armed-")).toEqual([]);
 });
