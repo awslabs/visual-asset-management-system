@@ -30,6 +30,7 @@ from common.dynamodb import (
     MAX_PAGINATION_MAX_ITEMS,
     MAX_PAGINATION_PAGE_SIZE,
 )
+from common.constants import SYSTEM_USER_ID
 
 claims_and_roles = {}
 
@@ -298,7 +299,7 @@ def delete_handler(response: dict, pathParameters: dict, event: dict) -> dict:
         return response
 
     # Get user ID of person making request
-    userId = claims_and_roles.get("tokens", ["SYSTEM_USER"])[0]
+    userId = claims_and_roles.get("tokens", [SYSTEM_USER_ID])[0]
 
     logger.info(f"Deleting comment {commentId} of asset {assetId}")
     result = delete_comment(databaseId, assetId, commentId, userId)

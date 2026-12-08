@@ -72,6 +72,7 @@ from common.workflows.systemRecords import (
     SYSTEM_UPDATE_ALLOWED_FIELDS,
     SYSTEM_WORKFLOW_ARCHIVE_MESSAGE,
 )
+from common.constants import SYSTEM_USER_ID
 
 logger = safeLogger(service_name="WorkflowService")
 
@@ -128,7 +129,7 @@ MAX_ID_LOOKUP_PAGES = 50
 INTERNAL_ACTION_KEY = wr.INTERNAL_ACTION_KEY
 INTERNAL_ACTION_REFRESH_PIPELINE_REFERENCES = wr.INTERNAL_ACTION_REFRESH_PIPELINE_REFERENCES
 INTERNAL_ACTION_REDEPLOY_WORKFLOW = wr.INTERNAL_ACTION_REDEPLOY_WORKFLOW
-SYSTEM_USER = "SYSTEM_USER"
+SYSTEM_USER = SYSTEM_USER_ID
 
 # Page size for the referencing-workflow walk behind refreshPipelineReferences. The walk itself is
 # not capped: every workflow that references the changed pipeline is redeployed.

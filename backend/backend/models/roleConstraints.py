@@ -908,7 +908,7 @@ class CreateUserRolesRequestModel(BaseModel, extra='ignore'):
         (valid, message) = validate({
             'userId': {
                 'value': values.get('userId'),
-                'validator': 'USERID'
+                'validator': 'IDENTITY_USERID'
             }
         })
         if not valid:
@@ -954,7 +954,7 @@ class UpdateUserRolesRequestModel(BaseModel, extra='ignore'):
         (valid, message) = validate({
             'userId': {
                 'value': values.get('userId'),
-                'validator': 'USERID'
+                'validator': 'IDENTITY_USERID'
             }
         })
         if not valid:
@@ -998,7 +998,7 @@ class DeleteUserRolesRequestModel(BaseModel, extra='ignore'):
         (valid, message) = validate({
             'userId': {
                 'value': values.get('userId'),
-                'validator': 'USERID'
+                'validator': 'IDENTITY_USERID'
             }
         })
         if not valid:

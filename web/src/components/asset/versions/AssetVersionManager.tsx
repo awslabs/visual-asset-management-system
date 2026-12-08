@@ -157,7 +157,14 @@ export const AssetVersionManager: React.FC<AssetVersionManagerProps> = ({ onVers
     const assetArchived = useAssetArchived();
     // Create New Version is greyed with its reason unless the role may call the route its dialog
     // calls; the API still authorizes each request.
-    const { loading: permissionsLoading, failed: permissionsFailed, can } = useAllowedRoutes();
+    const {
+        loading: permissionsLoading,
+        failed: permissionsFailed,
+        can,
+    } = useAllowedRoutes({
+        databaseId,
+        assetId,
+    });
     const createVersionDisabledReason = routeDisabledReason(
         permissionsLoading,
         permissionsFailed,

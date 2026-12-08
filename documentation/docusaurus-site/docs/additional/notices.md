@@ -299,6 +299,8 @@ The screenshots in this documentation use sample 3D models from the [Khronos glT
 
 The USDZ model shown in the file viewer screenshots was created for this documentation. The models appear only in the screenshots; they are not distributed with VAMS.
 
+The Isaac Sim screenshots show NVIDIA Isaac Sim and sample assets from NVIDIA's Isaac Sim asset library: the Simple Warehouse environment, the Nova Carter robot, forklifts, pallets and KLT bins. Isaac Sim and these assets are NVIDIA's and are subject to NVIDIA's license terms (see [NVIDIA License Notices](#nvidia-license-notices)). They appear only in the screenshots; VAMS does not distribute them.
+
 ---
 
 ## Operational Metrics Collection

@@ -41,6 +41,7 @@ from models.common import VAMSGeneralErrorResponse
 from common import largeObjectCopy as loc
 from common import uploadStatus
 from common.resourceNames import ResourceKeys, get_table_name
+from common.constants import SYSTEM_USER_ID
 
 # Configure AWS clients with retry configuration
 retry_config = Config(
@@ -116,7 +117,7 @@ def build_upload_change_metadata(user_id):
     """Build change-provenance metadata for an uploaded file version."""
     return {
         VAMS_CHANGE_SOURCE_METADATA_KEY: VAMS_CHANGE_SOURCE_UPLOAD,
-        VAMS_CHANGE_USER_ID_METADATA_KEY: user_id or "SYSTEM_USER",
+        VAMS_CHANGE_USER_ID_METADATA_KEY: user_id or SYSTEM_USER_ID,
     }
 
 
@@ -130,7 +131,7 @@ def build_workflow_change_metadata(user_id, workflow_id, execution_id):
         return {}
     return {
         VAMS_CHANGE_SOURCE_METADATA_KEY: VAMS_CHANGE_SOURCE_WORKFLOW_EXECUTION,
-        VAMS_CHANGE_USER_ID_METADATA_KEY: user_id or "SYSTEM_USER",
+        VAMS_CHANGE_USER_ID_METADATA_KEY: user_id or SYSTEM_USER_ID,
         VAMS_CHANGE_WORKFLOW_ID_METADATA_KEY: workflow_id or "",
         VAMS_CHANGE_WORKFLOW_EXECUTION_ID_METADATA_KEY: execution_id or "",
     }
@@ -1339,9 +1340,9 @@ def build_async_audit_event(file_info: Dict[str, Any]) -> Dict[str, Any]:
     carries no MFA state, so an end-user actor is recorded as not MFA-satisfied rather
     than taking the system cross-call default.
     """
-    audit_user_id = file_info.get('changeUserId') or 'SYSTEM_USER'
+    audit_user_id = file_info.get('changeUserId') or SYSTEM_USER_ID
     cross_call = {'userName': audit_user_id}
-    if audit_user_id != 'SYSTEM_USER':
+    if audit_user_id != SYSTEM_USER_ID:
         cross_call['mfaEnabled'] = False
     return {'lambdaCrossCall': cross_call}
 

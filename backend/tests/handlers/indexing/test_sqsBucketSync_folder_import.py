@@ -283,6 +283,31 @@ class TestARefusedAutoCreateIsNotAnError:
         assert [(x["Reason"], x["AutoCreateRefused"]) for x in metrics] == [("locationInUse", 1)]
         assert metrics[0]["_aws"]["CloudWatchMetrics"][0]["Namespace"] == "VAMS/BucketSync"
 
+    def test_a_shared_auxiliary_data_refusal_has_its_own_reason_and_forwards_the_record(
+            self, capsys, _restore_module_attrs):  # noqa: F811
+        """An auto-create refused because an asset of the database in another bucket holds an overlapping
+        auxiliary base (#2355) is counted with Reason=sharedAuxiliaryData: INFO only, no error, the record
+        forwarded, nothing sent to the rejected-record queue."""
+        m = _load()
+        _wire(m)
+        m.logger = MagicMock()
+        m.create_new_asset = _restore_module_attrs["create_new_asset"]
+        m.get_or_create_database_for_bucket = MagicMock(return_value="testdb1")
+        m.dynamodb.Table.return_value.get_item.return_value = {}
+        m.resolve_owner = MagicMock(return_value=NOT_FOUND)
+        m.create_asset = MagicMock(side_effect=m.AssetLocationInUseError(
+            "This storage location is already in use by another asset of this database in a different bucket.",
+            owner="testdb1:o1 at a1/ in bucket other", reason="sharedAuxiliaryData"))
+        m.sqs_client.send_message.reset_mock()
+        capsys.readouterr()
+        result = m.process_s3_record(_record("a1/model.glb"))
+        assert result == (False, True, "Auto-create of asset a1 refused")
+        m.logger.error.assert_not_called()
+        m.logger.exception.assert_not_called()
+        metrics = self._metric_lines(capsys.readouterr().out)
+        assert [(x["Reason"], x["AutoCreateRefused"]) for x in metrics] == [("sharedAuxiliaryData", 1)]
+        m.sqs_client.send_message.assert_not_called()
+
     def test_a_refusal_by_the_ready_index_is_one_warning(self, capsys):
         m = _load()
         owner = al.LocationEntry(database_id="db2", asset_id="o1", bucket_id="bucket-1", location="a1/sub/")
