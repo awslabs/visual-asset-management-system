@@ -206,6 +206,11 @@ def _isolate(monkeypatch, module, record):
     monkeypatch.setattr(module, "request_to_claims", lambda event: dict(CLAIMS))
     if callable(getattr(module, "internal_error", None)):
         monkeypatch.setattr(module, "internal_error", _recording_internal_error(module.internal_error))
+    # The asset history helper writes through its own table, which another test may have left unset
+    # or mocked on its module; stand it in, so the history write is the same in every test order.
+    for value in list(vars(module).values()):
+        if getattr(value, "__module__", None) == "common.assetHistory" and hasattr(value, "__globals__"):
+            monkeypatch.setitem(value.__globals__, "asset_history_table", _Table(record))
     for name in ("log_action", "log_authorization", "log_authorization_api"):
         if hasattr(module, name):
             monkeypatch.setattr(module, name, MagicMock())
@@ -467,13 +472,8 @@ def cases_for(directory):
 # anywhere else, or at the same status for another cause, fails; a check the handler makes only after a
 # declared stop is not compared with the entry.
 ALLOW_ALL_STOPS = {
-    # Successes with something to declare: a database binding is accepted and applied to its assets
-    # afterwards; the asset history write (common/assetHistory.py, its own boto3 resource) is refused and
-    # the helper's best-effort try/except carries on.
+    # A success that is not 200: a database binding is accepted and applied to its assets afterwards.
     "PUT /compliance/bind/{databaseId}": (202, ""),
-    "PUT /database/{databaseId}/assets/{assetId}": (200, "PutItem"),
-    "DELETE /database/{databaseId}/assets/{assetId}/archiveAsset": (200, "PutItem"),
-    "DELETE /database/{databaseId}/assets/{assetId}/deleteAsset": (200, "PutItem"),
     # A real read the harness refuses (a client it does not stand in): the database-wide evaluation's
     # asset row check (complianceTrigger.asset_row_exists) and a comment's own read
     # (commentService.get_single_comment).
