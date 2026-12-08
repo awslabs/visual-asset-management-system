@@ -1935,9 +1935,9 @@ def list_executions(
     """Use to find workflow runs across every workflow and asset, newest first. For ONE asset's runs
     use list_workflow_executions().
 
-    Equality filters: status (RUNNING, SUCCEEDED, FAILED, ABORTED, SKIPPED), workflow_id,
+    Equality filters: status (NEW, RUNNING, SUCCEEDED, FAILED, ABORTED, TIMED_OUT, SKIPPED), workflow_id,
     workflow_database_id, trigger_type ('manual', 'fileUpload', or a system value such as
-    'System-Reindex'), group_id, triggered_by_user_id; exclude_status drops statuses (e.g. "SKIPPED").
+    'System-Reindex'), group_id, triggered_by_user_id; exclude_status drops statuses.
     A SKIPPED row is not a run: do not count it. System runs are hidden unless include_system=true,
     both workflow ids name one, or a system trigger_type or group_id is given (`includeSystem`,
     `systemRunsHint`; `isSystem`).
@@ -1994,7 +1994,8 @@ def get_execution_details(execution_id: str, include_sub_executions: bool = Fals
     inputs, outputs, config and `availableLogs` (a `logId` for get_execution_logs).
 
     It can be PARTIAL: `truncatedCollections` names each cut collection. Check it before reporting a
-    count or an absence; read the rest with page_execution_detail_metadata/_files or get_execution_results.
+    count or an absence; read the rest with page_execution_detail_metadata, page_execution_detail_files
+    or get_execution_results.
 
     `inputMetadata` (asset/file rows), `inputDatabaseMetadata` (database rows) carry `metadata`, `attributes`; `expanded` true: context, not an input file. `metadataSourceDatabases`: databases read. `renderedConfig` is the PRE-system-tag copy (`renderedConfigTruncated`);
     `renderedConfigLocation` (NOT only on truncation): the FULLY substituted body; `bucketId`: run bucket.

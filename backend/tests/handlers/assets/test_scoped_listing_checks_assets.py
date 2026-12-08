@@ -19,11 +19,8 @@ from tests.handlers.assets import (
 from tests.handlers.assets.test_assetExportService_authz_fail_closed import _load_asset_export_service
 from tests.handlers.assets.test_assetHistory_handler import _load as _load_asset_history
 from tests.handlers.assets.test_assetService_update_tag_scope import _load_asset_service
-from tests.handlers.auth.scopedChecksHarness import assert_case, cases_for, stored_record
-
-
-def _stored(databaseId, assetId, *args, **kwargs):
-    return {**stored_record(), "databaseId": databaseId, "assetId": assetId}
+from tests.handlers.auth.scopedChecksHarness import (
+    ALLOW_ALL, DATABASE_ID, Case, assert_case, cases_for, run, sc, stored_reader)
 
 
 def _modules(monkeypatch, name):
@@ -40,9 +37,9 @@ def _modules(monkeypatch, name):
     # Each loaded module is one copy shared by this directory's tests (and, under pytest-xdist, by
     # whichever tests ran before this one on the worker), several of which assign their own record
     # reader (for example ``db1``/``asset1``) on it without restoring it. Read the stored record for the
-    # ids the handler asks for, whatever ran before.
+    # ids the handler asks for, whatever ran before, in the pass's record form.
     if hasattr(module, "get_asset_details"):
-        monkeypatch.setattr(module, "get_asset_details", _stored)
+        monkeypatch.setattr(module, "get_asset_details", stored_reader)
     return module
 
 
@@ -71,3 +68,20 @@ def test_the_cases_pass_in_any_order_after_a_test_leaves_its_own_reader_on_a_mod
     for case in ordered:
         with monkeypatch.context() as scope:
             assert_case(scope, _modules(scope, case.module.split(".")[1]), case)
+
+
+_REVERT = ("/database/{databaseId}/assets/{assetId}/revertAssetVersion/{assetVersionId}", "POST")
+_METADATA_DELETE = ("/database/{databaseId}/assets/{assetId}/metadata", "DELETE")
+
+
+@pytest.mark.unit
+def test_a_revert_that_restores_metadata_adds_the_metadata_delete_entrys_checks(monkeypatch):
+    """With ``revertMetadata`` the revert's Tier 2 checks are its own entry followed by the metadata
+    route's DELETE entry, so the listing's answer for that route decides the option."""
+    case = Case("assets.assetVersions", *_REVERT, {"comment": "c", "revertMetadata": True})
+    calls, response = run(monkeypatch, _modules(monkeypatch, "assetVersions"), case, allow=ALLOW_ALL)
+    expected = sc.SCOPED_TIER_TWO_CHECKS[_REVERT] + sc.SCOPED_TIER_TWO_CHECKS[_METADATA_DELETE]
+    made = [(obj.get("object__type"), action, obj.get("databaseId")) for obj, action in calls
+            if obj.get("object__type") != "api"]
+    assert made == [(check.object_type, check.action, DATABASE_ID) for check in expected], (made, response)
+    assert all(check.record == sc.RECORD_LIVE and check.when == sc.WHEN_ALWAYS for check in expected)

@@ -6,19 +6,21 @@
 ``backend/common/auth/scopedListingChecks.py`` names, per route and method, the object type and
 action of each check the handler passes to ``CasbinEnforcer.enforce``. ``run`` calls a handler's
 ``lambda_handler`` with Tier 1 allowed, the first ``allow`` Tier 2 checks allowed and the rest refused
-and recorded, and the tables answering one live stored record for the requested ids (no AWS call is
-let through). ``assert_case`` refuses every check and compares the first with the entry's first, then
-allows the checks one at a time to reach each later one; a route whose entry is empty (a list the
-handler filters per item) must answer no refusal. There is one case per table entry, listed here once
-so ``test_routes_allowed_scope.py`` can check that; each handler directory's test module runs its own
-cases, under the conftest that lets its handlers import.
+and recorded, and the tables answering one stored record for the requested ids (no AWS call is let
+through). ``assert_case`` refuses every check and compares the first with the entry's first; then it
+allows every check and requires the handler's whole sequence of checks to be the entry's, in order,
+with nothing missing at the end, apart from the checks the case names as checks on a body-named
+object or per item of the answer. A case can add an archived-record pass and a GLOBAL pass. A route
+whose entry is empty (a list the handler filters per item) must answer no refusal. There is one case
+per table entry, listed here once so ``test_routes_allowed_scope.py`` can check that; each handler
+directory's test module runs its own cases, under the conftest that lets its handlers import.
 """
 
 import importlib.util
 import json
 import os
 import types
-from typing import NamedTuple, Optional
+from typing import NamedTuple, Optional, Tuple
 from unittest.mock import MagicMock
 
 _CHECKS_PATH = os.path.join(os.path.dirname(__file__), "..", "..", "..", "backend", "common", "auth",
@@ -64,8 +66,37 @@ class _Recorder:
         return set(fields)
 
 
+# The pass a case runs in: the scope's database (GLOBAL for an entry with a GLOBAL-only check) and
+# whether the stored record is live or archived (for an entry that acts on either).
+_PASS = {"database": DATABASE_ID, "archived": False}
+
+
+def _scope_database():
+    return _PASS["database"]
+
+
+def _stored_database():
+    database = _PASS["database"]
+    return database + sc.ARCHIVED_DATABASE_ID_SUFFIX if _PASS["archived"] else database
+
+
+def _is_archived_id(database_id):
+    return str(database_id or "").endswith(sc.ARCHIVED_DATABASE_ID_SUFFIX)
+
+
+def stored_reader(databaseId, assetId, showArchived=False, *args, **kwargs):
+    """A record reader for a handler's own asset lookup: the live record in a live pass; in an
+    archived pass nothing unless the archive is asked for, then the archived record."""
+    if not _PASS["archived"]:
+        return {**stored_record(), "databaseId": databaseId, "assetId": assetId}
+    if not (showArchived or _is_archived_id(databaseId)):
+        return None
+    archived = databaseId if _is_archived_id(databaseId) else databaseId + sc.ARCHIVED_DATABASE_ID_SUFFIX
+    return {**stored_record(), "databaseId": archived, "assetId": assetId}
+
+
 def stored_record():
-    return {"databaseId": DATABASE_ID, "assetId": ASSET_ID, "assetName": ASSET_ID,
+    return {"databaseId": _stored_database(), "assetId": ASSET_ID, "assetName": ASSET_ID,
             "pipelineId": PIPELINE_ID, "workflowId": WORKFLOW_ID, "pipelineName": PIPELINE_ID,
             "workflowName": WORKFLOW_ID, "assetType": "folder", "tags": [], "description": "d",
             "isDistributable": True, "bucketId": "b", "triggerType": "fileUpload",
@@ -85,19 +116,20 @@ def _names_archived(condition):
 
 
 class _Table:
-    """Answers the stored record, with the requested key's values, for any live key (an archived
-    partition holds nothing); refuses any write."""
+    """Answers the stored record, with the requested key's values, for a key of the pass's record
+    form (live, or archived in an archived pass; the other partition holds nothing); refuses any
+    write."""
 
     def __init__(self, record):
         self.record = record
 
     def get_item(self, Key=None, **kwargs):
-        if str((Key or {}).get("databaseId", "")).endswith(sc.ARCHIVED_DATABASE_ID_SUFFIX):
+        if "databaseId" in (Key or {}) and _is_archived_id(Key["databaseId"]) != _PASS["archived"]:
             return {}
         return {"Item": {**self.record, **(Key or {})}}
 
     def query(self, **kwargs):
-        if _names_archived(kwargs.get("KeyConditionExpression")):
+        if _names_archived(kwargs.get("KeyConditionExpression")) != _PASS["archived"]:
             return {"Items": [], "Count": 0}
         return {"Items": [dict(self.record)], "Count": 1}
 
@@ -167,7 +199,11 @@ _PATH_VALUES = {
 def _event(method, template, body=None, query=None, proxy=None):
     path = template
     params = {}
-    for key, value in {**_PATH_VALUES, **({"{proxy+}": proxy} if proxy else {})}.items():
+    values = {**_PATH_VALUES, "{databaseId}": _scope_database(), **({"{proxy+}": proxy} if proxy else {})}
+    if body is not None:
+        # A body that names the scope's database names the pass's.
+        body = {key: (_scope_database() if value == DATABASE_ID else value) for key, value in body.items()}
+    for key, value in values.items():
         if key in template:
             path = path.replace(key, value)
             params[key.strip("{}").rstrip("+")] = value
@@ -193,6 +229,14 @@ class Case(NamedTuple):
     body: Optional[dict] = None
     query: Optional[dict] = None
     proxy: Optional[str] = None  # the {proxy+} file key, when the route needs a particular form
+    # (object type, action) of the handler's checks on an object the request body names, which the
+    # table leaves out; every other check the handler makes must be the entry's, in order.
+    skip: Tuple[Tuple[str, str], ...] = ()
+    # (object type, action) of the checks the handler makes per item of what it returns: refusing one
+    # leaves the item out and does not refuse the request.
+    per_item: Tuple[Tuple[str, str], ...] = ()
+    # The passes beyond the live scope's database: "archived" (an archived stored record) and "global".
+    passes: Tuple[str, ...] = ()
 
     @property
     def id(self):
@@ -227,7 +271,7 @@ CASES = [
     # the archived forms: unarchive decides the archived record, delete the live and the archived
     Case("assets.assetService", _A + "/unarchiveAsset", "PUT", {"confirmUnarchive": True}),
     Case("assets.assetService", _A + "/deleteAsset", "DELETE",
-         {"confirmPermanentDelete": True, "reason": "r"}),
+         {"confirmPermanentDelete": True, "reason": "r"}, passes=("archived",)),
     # assets/downloadAsset.py, streamAsset.py, streamAuxiliaryPreviewAsset.py, assetExportService.py,
     # assetHistory.py, zipDownloadService.py
     Case("assets.downloadAsset", _A + "/download", "POST", {"downloadType": "assetFile", "key": "/f1.txt"}),
@@ -298,16 +342,17 @@ CASES = [
     Case("pipelines.pipelineService", "/database/{databaseId}/pipelines", "POST",
          {"databaseId": DATABASE_ID, "pipelineId": PIPELINE_ID, "pipelineName": PIPELINE_ID,
           "pipelineType": "standardFile",
-          "executionType": "Lambda", "description": "d"}),
+          "executionType": "Lambda", "description": "d"}, passes=("global",)),
     Case("pipelines.pipelineService", _P, "GET"),
-    Case("pipelines.pipelineService", _P, "PUT", {"description": "after"}),
+    # The second PUT is on the pipeline as the body leaves it.
+    Case("pipelines.pipelineService", _P, "PUT", {"description": "after"}, skip=(("pipeline", "PUT"),)),
     Case("pipelines.pipelineService", _P, "DELETE"),
     Case("pipelines.pipelineTemplateService", _P + "/templates", "GET"),
     Case("pipelines.pipelineTemplateService", _P + "/templates", "POST",
-         {"templateId": "scope-template", "configFormat": "json", "configBody": "{}"}),
+         {"templateId": "scope-template", "configFormat": "json", "configBody": "{}"}, passes=("global",)),
     Case("pipelines.pipelineTemplateService", _P + "/templates/{templateId}", "GET"),
     Case("pipelines.pipelineTemplateService", _P + "/templates/{templateId}", "PUT", {"description": "after"}),
-    Case("pipelines.pipelineTemplateService", _P + "/templates/{templateId}", "DELETE"),
+    Case("pipelines.pipelineTemplateService", _P + "/templates/{templateId}", "DELETE", passes=("global",)),
     Case("pipelines.pipelineTemplateService", _P + "/templates/{templateId}/tagSchema", "GET"),
     Case("pipelines.pipelineTemplateService", _P + "/templates/{templateId}/tagSchema", "PUT",
          {"tagSchema": []}),
@@ -317,7 +362,8 @@ CASES = [
          {"databaseId": DATABASE_ID, "workflowId": WORKFLOW_ID, "workflowName": WORKFLOW_ID,
           "specifiedPipelines": [{"pipelineId": PIPELINE_ID}]}),
     Case("workflows.workflowService", _W, "GET"),
-    Case("workflows.workflowService", _W, "PUT", {"description": "after"}),
+    # The second PUT is on the workflow as the body leaves it.
+    Case("workflows.workflowService", _W, "PUT", {"description": "after"}, skip=(("workflow", "PUT"),)),
     Case("workflows.workflowService", _W, "DELETE"),
     Case("workflows.workflowTriggerService", _W + "/triggers", "GET"),
     Case("workflows.workflowTriggerService", _W + "/triggers/{triggerType}", "GET"),
@@ -326,18 +372,25 @@ CASES = [
     Case("workflows.executionService", _A + "/workflows/executions", "GET"),
     Case("workflows.executionService", _A + "/workflows/executions/{workflowId}", "GET"),
     # compliance/complianceSchemaBindingService.py
-    Case("compliance.complianceSchemaBindingService", "/compliance/bind/{databaseId}", "GET"),
-    Case("compliance.complianceSchemaBindingService", "/compliance/bind/{databaseId}", "PUT", _SCHEMA),
+    # The database's binding answer lists its assets' bindings, each decided on its asset.
+    Case("compliance.complianceSchemaBindingService", "/compliance/bind/{databaseId}", "GET",
+         per_item=(("asset", "GET"),)),
+    # A binding PUT also reads the schema its body names.
+    Case("compliance.complianceSchemaBindingService", "/compliance/bind/{databaseId}", "PUT", _SCHEMA,
+         skip=(("complianceSchema", "GET"),)),
     Case("compliance.complianceSchemaBindingService", "/compliance/bind/{databaseId}", "DELETE"),
     Case("compliance.complianceSchemaBindingService", "/compliance/bind/{databaseId}/{assetId}", "PUT",
-         _SCHEMA),
+         _SCHEMA, skip=(("complianceSchema", "GET"),)),
     Case("compliance.complianceSchemaBindingService", "/compliance/bind/{databaseId}/{assetId}", "DELETE"),
     # compliance/complianceEvaluateService.py, complianceQuarantineService.py, complianceAuditService.py
     Case("compliance.complianceEvaluateService", "/compliance/evaluate/{databaseId}/{assetId}", "POST", {}),
-    Case("compliance.complianceEvaluateService", "/compliance/evaluate/{databaseId}", "POST", {}),
+    # A database-wide evaluation and state listing decide each asset on its own.
+    Case("compliance.complianceEvaluateService", "/compliance/evaluate/{databaseId}", "POST", {},
+         per_item=(("asset", "GET"),)),
     Case("compliance.complianceEvaluateService", "/compliance/evaluations/{databaseId}/{assetId}", "GET"),
     Case("compliance.complianceEvaluateService", "/compliance/state/{databaseId}/{assetId}", "GET"),
-    Case("compliance.complianceEvaluateService", "/compliance/state/{databaseId}", "GET"),
+    Case("compliance.complianceEvaluateService", "/compliance/state/{databaseId}", "GET",
+         per_item=(("asset", "GET"),)),
     Case("compliance.complianceQuarantineService",
          "/compliance/quarantine/{databaseId}/{assetId}/release", "POST", _REASON),
     Case("compliance.complianceQuarantineService",
@@ -352,14 +405,23 @@ def cases_for(directory):
     return [case for case in CASES if case.module.split(".")[0] == directory]
 
 
-def run(monkeypatch, module, case, allow=0):
+ALLOW_ALL = 1000
+
+
+def run(monkeypatch, module, case, allow=0, database=DATABASE_ID, archived=False):
     """Runs the case's request through ``module.lambda_handler`` with its first ``allow`` Tier 2 checks
-    allowed; returns the recorded checks and the response."""
+    allowed, for the scope ``database`` and a live or archived stored record; returns the recorded
+    checks and the response."""
+    monkeypatch.setitem(_PASS, "database", database)
+    monkeypatch.setitem(_PASS, "archived", archived)
     _isolate(monkeypatch, module, stored_record())
     _Recorder.calls = []
     _Recorder.allow = allow
-    response = module.lambda_handler(
-        _event(case.method, case.template, case.body, case.query, case.proxy), None)
+    try:
+        response = module.lambda_handler(
+            _event(case.method, case.template, case.body, case.query, case.proxy), None)
+    finally:
+        _PASS.update(database=DATABASE_ID, archived=False)
     return list(_Recorder.calls), response
 
 
@@ -368,25 +430,46 @@ def first_check(monkeypatch, module, case):
     return run(monkeypatch, module, case)[0]
 
 
-_ARCHIVED = DATABASE_ID + sc.ARCHIVED_DATABASE_ID_SUFFIX
-# The database id a check's object carries, per record form: the live-and-archived form passes
-# whichever record it finds, and the enforcer decides an archived one on both ids. An object a stored
-# record decides carries that record's database, here the scope's.
-_DATABASE_IDS = {sc.RECORD_LIVE: {DATABASE_ID}, sc.RECORD_ARCHIVED: {_ARCHIVED},
-                 sc.RECORD_LIVE_AND_ARCHIVED: {DATABASE_ID, _ARCHIVED}, sc.RECORD_UNKNOWN: {DATABASE_ID}}
+def _database_ids(record, database, archived):
+    """The database id a check's object carries, per record form, in a pass for ``database`` with a
+    live or an archived stored record. The live-and-archived form passes the record it finds; an
+    object a stored record decides carries that record's database, here the scope's."""
+    stored = database + sc.ARCHIVED_DATABASE_ID_SUFFIX
+    return {sc.RECORD_LIVE: {database}, sc.RECORD_ARCHIVED: {stored},
+            sc.RECORD_LIVE_AND_ARCHIVED: {stored if archived else database},
+            sc.RECORD_UNKNOWN: {database}}[record]
 
 
 def _status(response):
     return response.get("statusCode") if isinstance(response, dict) else None
 
 
-def assert_case(monkeypatch, module, case):
-    """The handler's Tier 2 checks are the table's entry for the route, in order.
+def _passes(case, entry):
+    """The passes a case is driven in: the scope's database with a live record, and those the case
+    names: an archived stored record ("archived") and the GLOBAL database ("global"). The case, not
+    the entry, names them, so an entry that loses its archived form or its GLOBAL-only check still
+    gets the pass that shows it; an entry with either must have its case name the pass."""
+    if any(check.record == sc.RECORD_LIVE_AND_ARCHIVED for check in entry):
+        assert "archived" in case.passes, f"{case.id}: the entry acts on either record, so name 'archived'"
+    if any(check.when == sc.WHEN_GLOBAL_DATABASE for check in entry):
+        assert "global" in case.passes, f"{case.id}: the entry has a GLOBAL-only check, so name 'global'"
+    passes = [(DATABASE_ID, False)]
+    if "archived" in case.passes:
+        passes.append((DATABASE_ID, True))
+    if "global" in case.passes:
+        passes.append(("GLOBAL", False))
+    return passes
 
-    Each check the scope reaches (a GLOBAL-only check does not apply to the scope's database) is
-    matched by running the request with the checks before it allowed and it refused. A route with
-    checks answers a refusal when its first check is refused; a route without (a list the handler
-    filters per item) answers no refusal with every check refused.
+
+def assert_case(monkeypatch, module, case):
+    """The handler's Tier 2 checks are the table's entry for the route, in order, and no more.
+
+    With every check refused, the first check is the entry's first and the request is refused (a route
+    whose entry is empty, a list the handler filters per item, answers no refusal instead). With every
+    check allowed, the handler's whole sequence of checks, less those the case names as checks on a
+    body-named object, is the entry's checks that apply to the pass, one for one, each with its object
+    type, action, database id form and fixed field. A dropped, added, reordered or changed check,
+    trailing ones included, therefore fails. Each entry is driven in every pass ``_passes`` names.
     """
     entry = sc.SCOPED_TIER_TWO_CHECKS[(case.template, case.method)]
     calls, response = run(monkeypatch, module, case)
@@ -396,28 +479,46 @@ def assert_case(monkeypatch, module, case):
     assert calls, f"{case.id} reached no Tier 2 check: {response}"
     assert _status(response) in (403, 404), (response, calls)
     reached = [check for check in entry if check.when != sc.WHEN_GLOBAL_DATABASE]
-    _assert_check(case, calls[0], reached[0], calls)
-    # A later check is the next one the handler makes once the earlier ones pass, skipping the checks
-    # on an object the request body names, which the table leaves out.
-    index = 0
-    for expected in reached[1:]:
-        while True:
-            index += 1
-            assert index < 8, f"{case.id} reached no {expected} in its first 8 checks: {calls}"
-            calls, response = run(monkeypatch, module, case, allow=index)
-            assert len(calls) > index, f"{case.id} reached no {expected}: {response} {calls}"
-            if _matches(calls[index], expected):
-                break
+    _assert_check(case, calls[0], reached[0], DATABASE_ID, False, calls)
+    for database, archived in _passes(case, entry):
+        expected = [check for check in entry
+                    if check.when != sc.WHEN_GLOBAL_DATABASE or database == "GLOBAL"]
+        calls, response = run(monkeypatch, module, case, allow=ALLOW_ALL, database=database,
+                              archived=archived)
+        where = f"{case.id} ({database}, {'archived' if archived else 'live'} record)"
+        remaining = list(expected)
+        for position, call in enumerate(calls):
+            if remaining and _matches(call, remaining[0], database, archived):
+                remaining.pop(0)
+                continue
+            kind = (call[0].get("object__type"), call[1])
+            if kind in case.per_item:
+                # Refusing a per-item check leaves the item out; it does not refuse the request.
+                _, refused = run(monkeypatch, module, case, allow=position, database=database,
+                                 archived=archived)
+                assert _status(refused) not in (401, 403), (where, kind, refused)
+                continue
+            # An "api" object is a Tier 1 decision on another route (the zip list's per-row flags),
+            # outside the Tier 2 table.
+            assert kind[0] == "api" or kind in case.skip, (
+                f"{where}: check {position + 1} {call} is not the entry's next check "
+                f"{remaining[:1]} and the case does not name it as a body-named or per-item check: {calls}")
+        assert not remaining, f"{where}: the handler never made {remaining}: {calls} (response {response})"
     return calls
 
 
-def _matches(call, expected):
+def _matches(call, expected, database, archived):
     obj, action = call
+    fixed = expected.fixed_field
     return ((obj.get("object__type"), action) == (expected.object_type, expected.action)
-            and obj.get("databaseId") in _DATABASE_IDS[expected.record])
+            and obj.get("databaseId") in _database_ids(expected.record, database, archived)
+            and (fixed is None or obj.get(fixed[0]) == fixed[1]))
 
 
-def _assert_check(case, call, expected, calls):
+def _assert_check(case, call, expected, database, archived, calls):
     obj, action = call
     assert (obj.get("object__type"), action) == (expected.object_type, expected.action), (case.id, calls)
-    assert obj.get("databaseId") in _DATABASE_IDS[expected.record], (case.id, calls)
+    assert obj.get("databaseId") in _database_ids(expected.record, database, archived), (case.id, calls)
+    if expected.fixed_field is not None:
+        name, value = expected.fixed_field
+        assert obj.get(name) == value, (case.id, name, calls)
