@@ -279,6 +279,7 @@ backend/
 │   │   │                                           #   requests write no stamp themselves);
 │   │   │                                           #   completion instants lastUploadAt (user upload) and
 │   │   │                                           #   lastAssetVersionAt (create/revert), moved by no other writer
+│   │   │                                           #   (a revert also writes lastAssetVersionStartedAt and lastAssetVersionRevertEndedAt)
 │   │   │                                           #   mark_asset_version_revert_started: a revert's
 │   │   │                                           #   lastAssetVersionStartedAt, written before its first copy;
 │   │   │                                           #   the trigger evaluates nothing until the closing stamp
