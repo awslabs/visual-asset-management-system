@@ -391,32 +391,35 @@ your_table.update_item(
 
 ### Pagination Pattern
 
-VAMS uses Base64-encoded `NextToken` pagination:
+VAMS listings return an opaque `NextToken` built by `common.pagingToken`, which every listing uses. The token is sealed (AES-256-GCM, per-deployment key), tied to the caller and the request, and expires after 24 hours:
 
 ```python
-import base64
+from common.pagingToken import bind_request, issue_token, read_token
 
-def get_paginated_items(event, query_params):
+# In lambda_handler, right after request_to_claims:
+#     bind_request(event, claims_and_roles)
+
+def get_paginated_items(query_params):
     max_items = int(query_params.get('maxItems', '100'))
-    next_token = query_params.get('NextToken')
+    starting_token = query_params.get('startingToken')
 
     scan_kwargs = {'Limit': max_items}
 
-    if next_token:
-        decoded = json.loads(base64.b64decode(next_token).decode('utf-8'))
-        scan_kwargs['ExclusiveStartKey'] = decoded
+    if starting_token:
+        # Any token this deployment did not issue for this caller and request is a 400
+        scan_kwargs['ExclusiveStartKey'] = read_token(starting_token)
 
     response = your_table.scan(**scan_kwargs)
     items = response.get('Items', [])
 
     result = {'Items': items}
     if 'LastEvaluatedKey' in response:
-        result['NextToken'] = base64.b64encode(
-            json.dumps(response['LastEvaluatedKey']).encode('utf-8')
-        ).decode('utf-8')
+        result['NextToken'] = issue_token(response['LastEvaluatedKey'])
 
     return success(body=result)
 ```
+
+The Lambda that serves the listing also needs `grantPagingTokenSecretRead(fun, storageResources)` in its CDK builder, which gives it `PAGING_TOKEN_SECRET_ARN` and read access to that one secret.
 
 ## Input Validation
 

@@ -1363,36 +1363,52 @@ Three details that decide whether this loop is correct:
 -   **Rule 15 still applies to the response.** Reading to exhaustion internally is fine;
     returning that set to the caller is not. Enrich the full set, then slice to the page.
 
-**B. External paging — the caller needs every row.** Return one page plus an opaque
-Base64 `NextToken` wrapping `LastEvaluatedKey`:
+**B. External paging — the caller needs every row.** Return one page plus a `NextToken`
+built by `common.pagingToken`, the one encoder every API listing uses:
 
 ```python
-import base64, json
 from common.dynamodb import validate_pagination_info
+from common.pagingToken import bind_request, issue_token, read_token
 
+# In lambda_handler, straight after request_to_claims and before any code edits the event:
+bind_request(event, claims_and_roles)
+
+# In the listing:
 max_items = int(query_params.get('maxItems', '100'))
 starting_token = query_params.get('startingToken')
 
 scan_kwargs = {'Limit': max_items}
 if starting_token:
-    scan_kwargs['ExclusiveStartKey'] = json.loads(base64.b64decode(starting_token).decode('utf-8'))
+    scan_kwargs['ExclusiveStartKey'] = read_token(starting_token)  # 400 for any other token
 
 response = your_table.scan(**scan_kwargs)
 result = {'Items': response.get('Items', [])}
 if 'LastEvaluatedKey' in response:
-    result['NextToken'] = base64.b64encode(
-        json.dumps(response['LastEvaluatedKey']).encode('utf-8')
-    ).decode('utf-8')
+    result['NextToken'] = issue_token(response['LastEvaluatedKey'])
 return success(body=result)
 ```
+
+`issue_token` seals whatever cursor the listing resumes from (a `LastEvaluatedKey`, a boto3
+paginator's own `NextToken` string, a resume dict) with AES-256-GCM under a per-deployment key
+(the storage stack's `PagingTokenSecret`, read through `PAGING_TOKEN_SECRET_ARN`). The token is
+opaque, tied to the caller, the method and path and the non-paging query parameters
+(`startingToken`, `pageSize` and `maxItems` may change between pages), and expires after
+`TOKEN_TTL_SECONDS` (24 hours). `read_token` raises `InvalidPagingTokenError` (400 "Invalid
+pagination token") for a token issued to another caller or request, an edited or hand-made one,
+or an expired one; re-raise it ahead of a listing's broad `except Exception`, and let
+`PagingTokenUnavailableError` (no binding, key unreadable) reach the handler's 500. Never encode
+a cursor by hand. The Lambda that serves the listing needs `grantPagingTokenSecretRead(fun,
+storageResources)` (`infra/lib/helper/security.ts`). In tests, the root conftest gives every test
+a fixed key and a default binding; `tests/pagingTokenAssertions.py` has `token_for`, `cursor_of`,
+`legacy_token` and `assert_token_reveals_nothing`.
 
 **The token must round-trip, and nothing checks that for you.** The value the handler emits
 has to be something the request model accepts back on the parameter the handler actually
 reads. Emitting the raw `LastEvaluatedKey` **dict** as `NextToken` while the request model
 declares `startingToken: Optional[str]` yields a token no client can return: page one looks
-perfect, every later page is unreachable, and no error is raised anywhere. The Base64 wrap
-above exists for exactly that reason — it makes the key a string, and opaque, so clients
-cannot come to depend on its interior. Pin it with a test that takes the token from page one,
+perfect, every later page is unreachable, and no error is raised anywhere. `issue_token`
+returns a string the request model accepts back, and an opaque one, so clients cannot come to
+depend on its interior. Pin it with a test that takes the token from page one,
 feeds it back, and asserts page two begins where page one stopped; asserting only that
 `NextToken` is present passes on a token that cannot be used.
 

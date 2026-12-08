@@ -409,9 +409,11 @@ retrieve the complete set.
 has to be something the request model accepts back, on the parameter the handler actually
 reads. Emitting the raw `LastEvaluatedKey` **dict** as `NextToken` while the request model
 declares `startingToken: Optional[str]` yields a token no client can return: page one looks
-correct, every later page is unreachable, and no error is raised anywhere. Base64-encode the
-key so it is a string and opaque (clients then cannot depend on its interior), and pin it
-with a test that takes the token from page one, feeds it back, and asserts page two begins
+correct, every later page is unreachable, and no error is raised anywhere. Build the token with
+`common.pagingToken.issue_token` and read it with `read_token` (after `bind_request(event,
+claims_and_roles)` in the handler): the token is a string, opaque, tied to the caller and the
+request, and expires after 24 hours, so clients cannot depend on its interior. Never encode a
+cursor by hand. Pin it with a test that takes the token from page one, feeds it back, and asserts page two begins
 where page one stopped — asserting only that `NextToken` is present passes on a token that
 cannot be used.
 
@@ -3040,14 +3042,9 @@ query_params_dict = {
     'Limit': int(query_params['pageSize'])
 }
 
-# Add ExclusiveStartKey if startingToken provided (decode base64)
+# Add ExclusiveStartKey if startingToken provided (common.pagingToken; any other token is a 400)
 if query_params.get('startingToken'):
-    try:
-        decoded_token = base64.b64decode(query_params['startingToken']).decode('utf-8')
-        query_params_dict['ExclusiveStartKey'] = json.loads(decoded_token)
-    except (json.JSONDecodeError, base64.binascii.Error, UnicodeDecodeError) as e:
-        logger.exception(f"Invalid startingToken format: {e}")
-        raise VAMSGeneralErrorResponse("Invalid pagination token")
+    query_params_dict['ExclusiveStartKey'] = read_token(query_params['startingToken'])
 
 # Single query call with pagination
 response = dynamodb_client.query(**query_params_dict)
@@ -3070,10 +3067,9 @@ for item in response.get('Items', []):
 # Build response with nextToken
 result = {"Items": authorized_items}
 
-# Return LastEvaluatedKey as nextToken if present (base64 encoded)
+# Return LastEvaluatedKey as nextToken if present (common.pagingToken)
 if 'LastEvaluatedKey' in response:
-    json_str = json.dumps(response['LastEvaluatedKey'])
-    result["NextToken"] = base64.b64encode(json_str.encode('utf-8')).decode('utf-8')
+    result["NextToken"] = issue_token(response['LastEvaluatedKey'])
 ```
 
 ### **DynamoDB Scan Pattern (for API responses)**
@@ -3093,14 +3089,9 @@ scan_params = {
 if filter_expression:
     scan_params['ScanFilter'] = filter_expression
 
-# Add ExclusiveStartKey if startingToken provided (decode base64)
+# Add ExclusiveStartKey if startingToken provided (common.pagingToken; any other token is a 400)
 if query_params.get('startingToken'):
-    try:
-        decoded_token = base64.b64decode(query_params['startingToken']).decode('utf-8')
-        scan_params['ExclusiveStartKey'] = json.loads(decoded_token)
-    except (json.JSONDecodeError, base64.binascii.Error, UnicodeDecodeError) as e:
-        logger.exception(f"Invalid startingToken format: {e}")
-        raise VAMSGeneralErrorResponse("Invalid pagination token")
+    scan_params['ExclusiveStartKey'] = read_token(query_params['startingToken'])
 
 # Single scan call with pagination
 response = dynamodb_client.scan(**scan_params)
@@ -3123,10 +3114,9 @@ for item in response.get('Items', []):
 # Build response with nextToken
 result = {"Items": authorized_items}
 
-# Return LastEvaluatedKey as nextToken if present (base64 encoded)
+# Return LastEvaluatedKey as nextToken if present (common.pagingToken)
 if 'LastEvaluatedKey' in response:
-    json_str = json.dumps(response['LastEvaluatedKey'])
-    result["NextToken"] = base64.b64encode(json_str.encode('utf-8')).decode('utf-8')
+    result["NextToken"] = issue_token(response['LastEvaluatedKey'])
 ```
 
 ### **Internal Data Fetching Pattern (for constructing larger datasets)**

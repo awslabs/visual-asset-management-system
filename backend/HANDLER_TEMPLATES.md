@@ -108,9 +108,10 @@ def handle_get(event):
 def handle_list(event):
     """External paging: one page plus an opaque NextToken (see backend/CLAUDE.md Rule 15).
 
-    The token is Base64 so it is a string the request model can accept back, and opaque so
-    callers cannot depend on its interior. Returning the raw LastEvaluatedKey dict here caps
-    the listing at page one with no error anywhere.
+    The token comes from common.pagingToken: a string the request model can accept back,
+    opaque, tied to the caller and the request, and short-lived. Returning the raw
+    LastEvaluatedKey dict here caps the listing at page one with no error anywhere. The
+    handler calls bind_request(event, claims_and_roles) right after request_to_claims.
     """
     query_params = event.get('queryStringParameters', {}) or {}
     max_items = int(query_params.get('maxItems', str(DEFAULT_PAGE_SIZE)))
@@ -121,9 +122,7 @@ def handle_list(event):
         'Limit': max_items,
     }
     if starting_token:
-        query_kwargs['ExclusiveStartKey'] = json.loads(
-            base64.b64decode(starting_token).decode('utf-8')
-        )
+        query_kwargs['ExclusiveStartKey'] = read_token(starting_token)
 
     response = table.query(**query_kwargs)
 
@@ -137,9 +136,7 @@ def handle_list(event):
 
     result = {'Items': allowed}
     if 'LastEvaluatedKey' in response:
-        result['NextToken'] = base64.b64encode(
-            json.dumps(response['LastEvaluatedKey']).encode('utf-8')
-        ).decode('utf-8')
+        result['NextToken'] = issue_token(response['LastEvaluatedKey'])
     return success(body=result)
 
 
@@ -175,7 +172,8 @@ def handle_delete(event):
 ```
 
 The `handle_list` and `_all_rows_for_database` helpers above need these imports added to the
-header block: `import base64`, `import json`, `from boto3.dynamodb.conditions import Key`, and a
+header block: `import json`, `from boto3.dynamodb.conditions import Key`,
+`from common.pagingToken import bind_request, issue_token, read_token`, and a
 `DEFAULT_PAGE_SIZE` module constant.
 
 ---
