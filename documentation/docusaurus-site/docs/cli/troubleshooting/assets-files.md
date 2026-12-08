@@ -94,7 +94,7 @@ The database is configured with `restrictFileUploadsToExtensions`, which limits 
     ```
 
 :::note
-Asset preview uploads (`--asset-preview`) and preview auxiliary files (those containing `.previewFile.` in the name) skip the database's restriction list, but are validated against the allowed preview image extensions (`.png`, `.jpg`, `.jpeg`, `.svg`, `.gif`, `.webp`, `.bmp`) instead. For a `.previewFile.` name the extension is everything after the marker, so `model.gltf.previewFile.p.png` is read as `.p.png` and refused. A database with no restriction configured accepts all other file types.
+Asset preview uploads (`--asset-preview`) and preview auxiliary files (those containing `.previewFile.` in the name) skip the database's restriction list, but are validated against the allowed preview image extensions (`.png`, `.jpg`, `.jpeg`, `.svg`, `.gif`, `.webp`, `.bmp`) instead. For a `.previewFile.` name each extension is the text after a marker, up to the next marker, and every one must be allowed: `model.gltf.previewFile.p.png` is read as `.p.png` and refused, and `m.glb.previewFile.png.previewFile.webp` is read as `.png` and `.webp` and accepted. A database with no restriction configured accepts all other file types.
 :::
 
 ### Preview File Rejected

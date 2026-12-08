@@ -236,7 +236,7 @@ const table: string[] = [];
 
 afterAll(() => {
     // One table for the whole file, printed once, so a failing run names the cell and the template.
-    // eslint-disable-next-line no-console
+
     console.log(
         `Template body sizes against the ${CFN_HARD_LIMIT_BYTES.toLocaleString()} byte CloudFormation ` +
             `limit (guarded thresholds ${STANDARD_THRESHOLD_BYTES.toLocaleString()} standard, ${LONG_NAME_THRESHOLD_BYTES.toLocaleString()} long base name):\n` +

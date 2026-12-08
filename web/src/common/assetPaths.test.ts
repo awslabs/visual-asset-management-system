@@ -67,7 +67,6 @@ describe("storedKeyPathInAsset", () => {
 
     it("gives the asset's folder itself as /", () => {
         expect(storedKeyPathInAsset("/fr-t1/db1/x1/", "fr-t1/db1/x1/")).toBe("/");
-        expect(storedKeyPathInAsset("/fr-t1/db1/x1", "fr-t1/db1/x1/")).toBe("/");
     });
 
     it("reads a single-file asset's object and its companion files", () => {
@@ -84,6 +83,8 @@ describe("storedKeyPathInAsset", () => {
         expect(storedKeyPathInAsset("/fr-t1/x1/top.obj", "")).toBeNull();
         expect(storedKeyPathInAsset("/fr-t1/x10/top.obj", "fr-t1/x1/")).toBeNull();
         expect(storedKeyPathInAsset("/x1/top.obj", "fr-t1/x1/")).toBeNull();
+        // The folder's name without its trailing "/" is another key, as the backend answers.
+        expect(storedKeyPathInAsset("/fr-t1/db1/x1", "fr-t1/db1/x1/")).toBeNull();
     });
 });
 

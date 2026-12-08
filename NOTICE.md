@@ -12,16 +12,19 @@ This software includes third party software subject to the following copyrights:
 
 **Development Dependencies (NPM)**
 
-| Package                          | Version | License      |
-| :------------------------------- | :------ | :----------- |
-| @typescript-eslint/eslint-plugin | ^5.57.0 | MIT          |
-| @typescript-eslint/parser        | ^5.57.0 | BSD-2-Clause |
-| eslint                           | ^8.37.0 | MIT          |
-| eslint-plugin-react              | ^7.32.2 | MIT          |
-| prettier                         | ^2.8.7  | MIT          |
-| standard-version                 | ^9.3.2  | ISC          |
-| @types/sanitize-html             | ^2.16.2 | MIT          |
-| minimist                         | ^1.2.7  | MIT          |
+| Package                   | Version  | License    |
+| :------------------------ | :------- | :--------- |
+| @eslint/js                | ^9.39.5  | MIT        |
+| eslint                    | ^9.39.5  | MIT        |
+| eslint-plugin-react       | ^7.37.5  | MIT        |
+| eslint-plugin-react-hooks | ^7.1.1   | MIT        |
+| globals                   | ^17.14.0 | MIT        |
+| typescript                | ~5.9.3   | Apache-2.0 |
+| typescript-eslint         | ^8.74.0  | MIT        |
+| prettier                  | ^2.8.7   | MIT        |
+| standard-version          | ^9.3.2   | ISC        |
+| @types/sanitize-html      | ^2.16.2  | MIT        |
+| minimist                  | ^1.2.7   | MIT        |
 
 ---
 

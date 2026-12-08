@@ -51,6 +51,10 @@ interface MetadataTableProps {
     refreshing?: boolean;
     restrictMetadata?: boolean;
     canDelete?: boolean;
+    /** Whether the role may add fields; Add Row saves with POST. */
+    canAdd?: boolean;
+    /** Whether the role may change or clear stored fields; those saves, and Bulk Edit, use PUT. */
+    canEdit?: boolean;
 }
 
 export const MetadataTable: React.FC<MetadataTableProps> = React.memo(
@@ -78,6 +82,8 @@ export const MetadataTable: React.FC<MetadataTableProps> = React.memo(
         refreshing = false,
         restrictMetadata = false,
         canDelete = true,
+        canAdd = true,
+        canEdit = true,
     }) => {
         // Search and filter state
         const [searchTerm, setSearchTerm] = useState("");
@@ -226,7 +232,7 @@ export const MetadataTable: React.FC<MetadataTableProps> = React.memo(
                                 />
 
                                 {/* Bulk edit toggle */}
-                                {editMode === "normal" && !readOnly && (
+                                {editMode === "normal" && !readOnly && canEdit && (
                                     <Button
                                         onClick={onToggleEditMode}
                                         disabled={loading || nonDeletedRows.length === 0}
@@ -237,7 +243,7 @@ export const MetadataTable: React.FC<MetadataTableProps> = React.memo(
                                 )}
 
                                 {/* Add new button */}
-                                {editMode === "normal" && !readOnly && (
+                                {editMode === "normal" && !readOnly && canAdd && (
                                     <Button
                                         iconName="add-plus"
                                         onClick={onAddNew}
@@ -360,7 +366,7 @@ export const MetadataTable: React.FC<MetadataTableProps> = React.memo(
                                     Add {terminology.toLowerCase()} to provide additional
                                     information.
                                 </Box>
-                                {!readOnly && !restrictMetadata && (
+                                {!readOnly && canAdd && !restrictMetadata && (
                                     <Button
                                         iconName="add-plus"
                                         variant="primary"
@@ -471,6 +477,7 @@ export const MetadataTable: React.FC<MetadataTableProps> = React.memo(
                                                 readOnly={readOnly}
                                                 isFileAttribute={isFileAttribute}
                                                 canDelete={canDelete}
+                                                canEdit={canEdit}
                                             />
                                         );
                                     })}

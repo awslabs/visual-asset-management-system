@@ -23,7 +23,7 @@ jest.mock("../core/SearchProviderRegistry", () => {
                 assetActionDisabledReasons,
                 titleSlots,
             }: any) => {
-                // eslint-disable-next-line @typescript-eslint/no-var-requires
+                // eslint-disable-next-line @typescript-eslint/no-require-imports
                 const { createPortal } = require("react-dom");
                 return (
                     <div
@@ -51,7 +51,7 @@ jest.mock("../core/SearchProviderRegistry", () => {
 });
 
 const registry = () =>
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     require("../core/SearchProviderRegistry").SearchProviderRegistry.getInstance();
 
 const unified: SearchProviderConfig = {

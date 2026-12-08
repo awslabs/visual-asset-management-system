@@ -44,6 +44,8 @@ export const MetadataContainer: React.FC<MetadataContainerProps> = ({
     showBulkEdit = true,
     restrictMetadataOutsideSchemas = false,
     canDelete = true,
+    canAdd = true,
+    canEdit = true,
 }) => {
     // A specific version, and everything on an archived asset's page, is read-only
     const assetArchived = useAssetArchived();
@@ -749,6 +751,8 @@ export const MetadataContainer: React.FC<MetadataContainerProps> = ({
                                             refreshing={refreshing}
                                             restrictMetadata={restrictMetadata && hasSchemas}
                                             canDelete={canDelete}
+                                            canAdd={canAdd}
+                                            canEdit={canEdit}
                                         />
                                     ),
                             },
@@ -793,6 +797,8 @@ export const MetadataContainer: React.FC<MetadataContainerProps> = ({
                                             refreshing={refreshing}
                                             restrictMetadata={restrictMetadata && hasSchemas}
                                             canDelete={canDelete}
+                                            canAdd={canAdd}
+                                            canEdit={canEdit}
                                         />
                                     ),
                             },
@@ -871,6 +877,8 @@ export const MetadataContainer: React.FC<MetadataContainerProps> = ({
                         refreshing={refreshing}
                         restrictMetadata={restrictMetadata && hasSchemas}
                         canDelete={canDelete}
+                        canAdd={canAdd}
+                        canEdit={canEdit}
                     />
                 )}
             </SpaceBetween>

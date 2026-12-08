@@ -77,7 +77,7 @@ let bundle = makeBundle();
 jest.mock("./dependencies", () => ({
     ThatOpenWebIfcDependencyManager: {
         loadThatOpenWebIfc: () => Promise.resolve(),
-        // eslint-disable-next-line @typescript-eslint/no-use-before-define
+
         getBundle: () => currentBundle(),
         cleanup: jest.fn(),
     },
