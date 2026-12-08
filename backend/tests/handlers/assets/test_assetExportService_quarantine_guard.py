@@ -229,7 +229,7 @@ class TestProcessAssetBatchQuarantineChokePoint:
         assert str(raised.value) == guard.QUARANTINE_BLOCK_MESSAGE
         # Tier 2 ran first; the state read is keyed on the asset it authorized.
         enforcer.return_value.enforce.assert_called_once()
-        table.get_item.assert_called_once_with(Key={"databaseId": _DB, "assetId": _ASSET})
+        table.get_item.assert_called_once_with(Key={"databaseId": _DB, "assetId": _ASSET}, ConsistentRead=True)
 
     def test_quarantined_asset_signs_and_lists_nothing(self):
         m = _load()
@@ -339,7 +339,7 @@ class TestProcessAssetBatchQuarantineChokePoint:
 
         result, _ = _run_batch(identifiers, {"tokens": ["alice"]}, enforcer, request, table)
 
-        table.get_item.assert_called_once_with(Key={"databaseId": _DB, "assetId": _OTHER_ASSET})
+        table.get_item.assert_called_once_with(Key={"databaseId": _DB, "assetId": _OTHER_ASSET}, ConsistentRead=True)
         by_id = {entry.get("assetid", entry.get("assetId")): entry for entry in result}
         assert by_id[_ASSET]["unauthorizedAsset"] is True
         assert "unauthorizedAsset" not in by_id[_OTHER_ASSET]
@@ -403,7 +403,7 @@ class TestExportRouteQuarantineBlock:
         assert_is_the_quarantine_refusal(response)
         assert _SIGNED_URL not in response["body"]
         spies["sign"].assert_not_called()
-        table.get_item.assert_called_once_with(Key={"databaseId": _DB, "assetId": _ASSET})
+        table.get_item.assert_called_once_with(Key={"databaseId": _DB, "assetId": _ASSET}, ConsistentRead=True)
 
     def test_tier2_denied_export_is_403_without_a_state_table_read(self):
         """The root-asset Tier-2 gate denies with the route's generic 403 before the batch runs, so

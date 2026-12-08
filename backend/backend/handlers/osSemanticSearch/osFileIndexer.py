@@ -420,9 +420,11 @@ def resolve_registered_bucket_prefix(
     """Resolve which registered prefix an object key sits under, normalized to the form
     stored on a file document (``prefix-a/``, or ``''`` for a bucket rooted at ``/``).
 
-    Object keys are ``{baseAssetsPrefix}{assetId}/{filePath}`` — the same
-    ``asset_base_key`` shape the indexing path builds — so the registered prefix has to
-    be removed before the first remaining component is the asset ID.
+    For an asset whose folder is its own id, object keys are
+    ``{baseAssetsPrefix}{assetId}/{filePath}`` — the same ``asset_base_key`` shape the
+    indexing path builds — so the registered prefix has to be removed before the first
+    remaining component is the asset ID. The caller reads the key alone and does not use
+    the asset's stored location.
 
     A non-root ``event_prefix`` that fits the key is authoritative and is taken as-is:
     each bucket registration gets its own sync Lambda carrying that one prefix in its
@@ -1633,7 +1635,8 @@ def handle_s3_notification(event_record: Dict[str, Any]) -> IndexOperationRespon
             logger.info(f"Processing delete event for file: {s3_key}")
             
             # For delete events, we need to parse asset ID from S3 key path
-            # Typical structure: {basePrefix}{assetId}/{filePath}
+            # The asset ID is derived from the key alone, which holds for the layout
+            # {basePrefix}{assetId}/{filePath}; the stored location is not read here.
             # We'll try to extract the asset ID from the path
             
             # Check versioning to determine if archived or permanently deleted
@@ -1828,12 +1831,14 @@ def handle_s3_notification(event_record: Dict[str, Any]) -> IndexOperationRespon
                     if attribution.status == AMBIGUOUS:
                         return _not_attributed_response(attribution, s3_key, "Permanently deleted file")
 
-                    # Object keys are {baseAssetsPrefix}{assetId}/{filePath}, the same
-                    # asset_base_key shape the indexing path builds, so the registered
-                    # prefix comes off before the first remaining component is the asset
-                    # ID. Splitting the raw key reads a non-root bucket's prefix segment
+                    # This path derives the asset from the key alone: for a key shaped
+                    # {baseAssetsPrefix}{assetId}/{filePath} (the shape the indexing path
+                    # builds when the asset's folder is its own id) the registered prefix
+                    # comes off before the first remaining component is the asset ID.
+                    # Splitting the raw key reads a non-root bucket's prefix segment
                     # as the asset ID and leaves the asset ID inside the relative path,
-                    # matching no document.
+                    # matching no document. It does not read the asset's stored location,
+                    # so an asset created on an existing folder is not resolved here.
                     event_bucket_name = event_record.get('ASSET_BUCKET_NAME') or bucket_name
                     layout_response = permanent_delete_by_layout(event_bucket_name, s3_key)
                     if layout_response is not None:

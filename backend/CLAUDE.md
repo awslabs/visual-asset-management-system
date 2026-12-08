@@ -196,6 +196,7 @@ backend/
 │   │   │                                           #   SYSTEM_USER cross-call, so pipeline rules run);
 │   │   │                                           #   resolves the asset-state
 │   │   │                                           #   table only when COMPLIANCE_QUARANTINE_BLOCKS_DOWNLOAD=true;
+│   │   │                                           #   reads the row with one strongly consistent GetItem per request and asset (#2367);
 │   │   │                                           #   refuses with QuarantineBlockedResponse (400, body
 │   │   │                                           #   exactly its message: QUARANTINE_BLOCK_MESSAGE, or the
 │   │   │                                           #   copy / workflow-input message, no "VAMS General

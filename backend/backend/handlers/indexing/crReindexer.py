@@ -1306,6 +1306,10 @@ class ReindexUtility:
                             continue
 
                         if file_path is None:
+                            # Fallback used until the location index is ready: the path is the key
+                            # minus the base prefix and the asset id (its first segment), without
+                            # the asset's stored location. Once the index is ready the stored
+                            # location decides the path.
                             file_path = relative_file_key(obj['Key'], base_prefix, asset_id)
 
                         files_batch.append({
