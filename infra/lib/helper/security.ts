@@ -1297,7 +1297,7 @@ export function grantReadWritePermissionsToAllAssetBuckets(lambdaFunction: lambd
  *
  * The two grant helpers above grant on every registered asset bucket. For the bucket this deployment
  * creates, the object ARN is a stack reference (`<...Bucket...Arn>/*`); for an imported external bucket
- * it is the configured literal, `arn:<partition>:s3:::<bucket>/*` (#2537). Each entry is one such ARN,
+ * it is the configured literal, `arn:<partition>:s3:::<bucket>/*`. Each entry is one such ARN,
  * matched exactly, so a grant on any other bucket, or on a bucket wildcard, stays a finding. The
  * partition comes from the configured ARN, so the same entry holds in every partition. No-op when no
  * external bucket is configured.

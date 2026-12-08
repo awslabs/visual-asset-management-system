@@ -808,7 +808,7 @@ export class RapidPipelineConstruct extends NestedStack {
             true
         );
         // The functions' asset bucket grants on an external bucket name it by its configured ARN, which
-        // the stack-reference entry above does not match (#2537).
+        // the stack-reference entry above does not match.
         suppressCdkNagExternalAssetBucketObjects(this);
 
         NagSuppressions.addResourceSuppressions(
