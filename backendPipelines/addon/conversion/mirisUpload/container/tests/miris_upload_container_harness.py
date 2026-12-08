@@ -117,6 +117,38 @@ that version reports."""
         return {"Body": io.BytesIO(self._current(Bucket, Key, IfMatch))}
 
 
+RELEASE_FUNCTION_NAME = "vams-miris-upload-file-release"
+
+
+class ReleaseLambda:
+    """The VAMS file release function the container invokes: releases every file by default; set
+    `answer` to the response body, `function_error` to make the invocation report a FunctionError, or
+    `error` to raise from the call. Each request's decoded payload is kept in `requests`."""
+
+    def __init__(self):
+        self.answer = None
+        self.function_error = None
+        self.error = None
+        self.requests = []
+
+    def invoke(self, FunctionName, InvocationType, Payload):
+        assert FunctionName == RELEASE_FUNCTION_NAME and InvocationType == "RequestResponse"
+        request = json.loads(Payload)
+        self.requests.append(request)
+        if self.error is not None:
+            raise self.error
+        answer = self.answer if self.answer is not None else {
+            "released": True, "fileCount": len(request["body"]["files"])}
+        response = {"StatusCode": 200, "Payload": io.BytesIO(json.dumps(answer).encode("utf-8"))}
+        if self.function_error:
+            response["FunctionError"] = self.function_error
+        return response
+
+    def released_keys(self):
+        """The keys of the last request, in the order sent."""
+        return [f["key"] for f in self.requests[-1]["body"]["files"]] if self.requests else []
+
+
 def definition(asset_root="", trigger_rel="model.usdz", **stage_overrides):
     """A pipeline definition for asset ASSET_ID rooted at `asset_root` (default '{ASSET_ID}/')."""
     root = asset_root or f"{ASSET_ID}/"
@@ -164,9 +196,12 @@ def make_container(monkeypatch, tmp_path):
 
     s3 = AssetBucketS3()
     temp_s3 = MagicMock(name="temp_s3")
+    release = ReleaseLambda()
     fake_boto3 = MagicMock()
-    fake_boto3.client.side_effect = lambda *a, **kw: temp_s3 if "endpoint_url" in kw else s3
+    fake_boto3.client.side_effect = lambda *a, **kw: (
+        temp_s3 if "endpoint_url" in kw else release if (a and a[0] == "lambda") else s3)
     monkeypatch.setattr(main_mod, "boto3", fake_boto3)
+    monkeypatch.setenv(main_mod.FILE_RELEASE_FUNCTION_ENV, RELEASE_FUNCTION_NAME)
 
     miris = MagicMock(name="miris")
     miris.start_upload.return_value = {
@@ -192,5 +227,5 @@ def make_container(monkeypatch, tmp_path):
         main_mod.main()
 
     return types.SimpleNamespace(
-        main=main_mod, s3=s3, temp_s3=temp_s3, miris=miris, miris_cls=miris_cls, run=run,
+        main=main_mod, s3=s3, temp_s3=temp_s3, release=release, miris=miris, miris_cls=miris_cls, run=run,
         workdir=tmp_path / "workdir", real_check_geometry=real_check_geometry)
