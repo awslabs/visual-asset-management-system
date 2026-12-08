@@ -3,7 +3,7 @@
 
 """The shared Amazon SNS subject rules (`common/snsSubject.py`): whitespace, line breaks and control
 characters fold to one ASCII space, every other character is kept, and the 99-unit bound is counted
-in UTF-16 code units, the unit SNS counts, without cutting a character in half."""
+in UTF-16 code units without cutting a character in half."""
 
 import re
 import sys
@@ -25,7 +25,7 @@ def _utf16_units(text):
 
 
 def _sns_valid(subject):
-    """The subject rules as SNS enforces them: no line break or control character, and the length
+    """The subject rules the helper enforces: no line break or control character, and the length
     in UTF-16 code units within the 99-unit bound."""
     return (subject_length(subject) <= SNS_SUBJECT_MAX_LENGTH
             and _utf16_units(subject) <= SNS_SUBJECT_MAX_LENGTH

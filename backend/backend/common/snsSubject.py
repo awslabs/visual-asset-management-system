@@ -4,9 +4,9 @@
 """The Amazon SNS Publish subject rules, shared by every handler that sets a Subject.
 
 SNS takes a subject of UTF-8 text with no line breaks or control characters, shorter than 100
-characters (Publish API reference). SNS measures that length in UTF-16 code units, so a character
-outside the Basic Multilingual Plane, such as an emoji, counts as two. Subjects are kept to 99
-units, the documented bound.
+characters (Publish API reference). Subjects are kept to 99 characters counted in UTF-16 code
+units, where a character outside the Basic Multilingual Plane, such as an emoji, counts as two;
+that is at most 99 code points and 297 UTF-8 bytes.
 """
 
 import unicodedata
@@ -32,7 +32,7 @@ def clean_subject_text(text: str) -> str:
 
 
 def subject_length(text: str) -> int:
-    """The length SNS bounds a subject by, in UTF-16 code units."""
+    """The length a subject is bounded by, in UTF-16 code units."""
     return sum(2 if ord(ch) > 0xFFFF else 1 for ch in text)
 
 

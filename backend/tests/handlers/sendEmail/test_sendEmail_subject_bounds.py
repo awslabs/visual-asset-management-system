@@ -191,8 +191,8 @@ class TestSanitizeSnsSubject:
         assert sendEmail.sanitize_sns_subject(subject) == subject
 
     def test_the_bound_counts_utf16_code_units_and_keeps_characters_whole(self):
-        # SNS counts the subject in UTF-16 code units: an emoji counts twice, so 99 emoji
-        # (198 units) is refused, and a cut never leaves half of one.
+        # The bound is counted in UTF-16 code units: an emoji counts twice, so 99 emoji
+        # (198 units) are cut to 49, and a cut never leaves half of one.
         trimmed = sendEmail.sanitize_sns_subject("\U0001F600" * 99)
         assert trimmed == "\U0001F600" * 49
         assert sendEmail.sanitize_sns_subject("x" * 98 + "\U0001F600") == "x" * 98

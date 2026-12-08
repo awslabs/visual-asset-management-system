@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """Compliance notification subjects fit the SNS subject rules (UTF-8 text, no line breaks or control
-characters, under 100 UTF-16 code units) without cutting the fixed words or an asset name without an
+characters, within 99 UTF-16 code units) without cutting the fixed words or an asset name without an
 ellipsis, and keep the name as stored with its whitespace folded. The message body carries the full
 asset name (#2467)."""
 
@@ -80,7 +80,7 @@ class TestBuildSubject:
                                       "\U0001F1E9\U0001F1EA" * 60, "a" * 70 + "\U0001F600" * 30])
     def test_a_long_name_is_cut_on_a_whole_character_within_the_sns_unit_count(
             self, prefix, suffix, name):
-        """SNS counts the subject in UTF-16 code units, so an emoji counts twice."""
+        """The bound is counted in UTF-16 code units, so an emoji counts twice."""
         subject = notifications.build_subject(prefix, name, suffix)
         assert len(subject.encode("utf-16-le")) // 2 <= notifications.SNS_SUBJECT_MAX_LENGTH
         assert subject.startswith(prefix + " ") and subject.endswith("... - " + suffix)
