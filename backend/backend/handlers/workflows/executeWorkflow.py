@@ -105,6 +105,7 @@ from models.executions import (
     MAX_INPUT_FILES_PER_EXECUTION,
     TRIGGER_TYPE_TO_STORED,
 )
+from common.constants import SYSTEM_USER_ID
 
 logger = safeLogger(service="ExecuteWorkflow")
 
@@ -117,7 +118,7 @@ _bucket_details_cache = {}
 
 GLOBAL_DATABASE = "GLOBAL"
 # The identity workflowTriggerDispatch launches fired triggers as (lambdaCrossCall userName).
-SYSTEM_USER = "SYSTEM_USER"
+SYSTEM_USER = SYSTEM_USER_ID
 # The answer to a request that names a trigger type other than "manual" without being a system launch.
 SYSTEM_TRIGGER_TYPE_MESSAGE = "triggerType must be 'manual' or omitted."
 OBJECT_TYPE_WORKFLOW = "workflow"

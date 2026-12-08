@@ -47,11 +47,17 @@ class TestSystemIdentityLiteral:
         return found
 
     def test_the_walk_finds_the_sites(self):
-        """Non-vacuous: SYSTEM_USER is written across the asset, metadata, workflow and
-        auth modules. A count this far below the real one means the walk found the wrong
-        tree or the pattern stopped matching."""
+        """Non-vacuous: the one literal is the constant's definition (common/constants.py), and the
+        asset, metadata, workflow and auth modules use it by name. A count this far below the real
+        one means the walk found the wrong tree or the pattern stopped matching."""
         literals = self._system_literals()
-        assert len(literals) >= 40, f"expected the SYSTEM_USER sites, found {len(literals)}"
+        # Comments and docstrings still quote the id; the code literal is only in constants.py
+        # (tests/handlers/auth/test_systemIdentity_reserved.py tokenizes to prove that).
+        assert any(site.startswith('common/constants.py:') for site, _ in literals)
+        uses = sum(
+            len(re.findall(r'\bSYSTEM_USER_ID\b', path.read_text(encoding='utf-8')))
+            for path in BACKEND_ROOT.rglob('*.py'))
+        assert uses >= 40, f"expected the SYSTEM_USER_ID sites, found {uses}"
 
     def test_the_walk_reports_a_second_spelling(self, tmp_path):
         """Positive control: the walk over a tree that DOES carry another spelling reports it,

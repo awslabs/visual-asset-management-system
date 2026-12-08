@@ -670,6 +670,7 @@ raise VAMSGeneralErrorResponse(f"S3 bucket {bucket_name} access denied: {str(e)}
 'UUID'                  # Standard UUID format
 'EMAIL'                 # Email address format
 'USERID'                # User identifier format
+'IDENTITY_USERID'       # USERID that also refuses the reserved SYSTEM_USER identity (people, role assignments, API keys)
 
 # String Length Validators
 'STRING_30'             # Max 30 characters
@@ -1386,6 +1387,8 @@ Mirrors `backend/CLAUDE.md` "Workflow Execution Input Metadata: Opt-in Sections"
 -   **Identity comparisons**: e.g. `skip_schema_validation = (username == "SYSTEM_USER")` in `metadataService.py`, and the pipeline-execution bypass in `processWorkflowExecutionOutput.py`
 
 Because handlers compare against this exact string, a mismatched variant silently fails the comparison (or attributes records to a user ID that has no admin role). IAM permissions on direct Lambda invocation are the security boundary for who can inject a `lambdaCrossCall` event.
+
+**Reserved identity.** The id is the constant `SYSTEM_USER_ID` in `common/constants.py` (mirrored by `SYSTEM_USER_ID` in `infra/common/systemIdentity.ts`, checked by `infra/test/platform/systemIdentity.test.ts`); import it, never repeat the literal (`tests/handlers/auth/test_systemIdentity_reserved.py` fails on a code string literal). Only an internal `lambdaCrossCall` may act as it. `authorizerCore.authenticate_request` refuses a token or API key whose user id is the identity, or reads as it (`common.validators.is_reserved_system_identity`: NFKC, whitespace and format characters removed, Cyrillic/Greek lookalikes folded, case ignored), with the answer a token that names no user gets (`401`, reason `Token names no user`, audited by `log_authorization_gateway`); `request_to_claims` marks an API request that carries it like a failed claims check (`CLAIMS_CHECK_FAILED`, every check denies). Creating a Cognito user, an API key or a user-role assignment under it is a `400` through the `IDENTITY_USERID` validator; `USERID` is unchanged because `changeUserId` and `executingUserName` legitimately carry the identity. The seeded user-role row needs no migration.
 
 #### **Constraint Fields (`PERMISSION_CONSTRAINT_FIELDS`)**
 

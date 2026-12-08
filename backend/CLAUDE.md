@@ -983,6 +983,8 @@ return success(body=item)
 
 Handlers compare against this exact string, so a mismatched variant silently fails the comparison (or attributes records to a user ID with no admin role). IAM permissions on direct Lambda invocation are the security boundary for who can inject a `lambdaCrossCall` event.
 
+**Reserved identity.** The id is the constant `SYSTEM_USER_ID` in `common/constants.py` (mirrored by `SYSTEM_USER_ID` in `infra/common/systemIdentity.ts`, checked by `infra/test/platform/systemIdentity.test.ts`); import it, never repeat the literal (`tests/handlers/auth/test_systemIdentity_reserved.py` fails on a code string literal). Only an internal `lambdaCrossCall` may act as it. `authorizerCore.authenticate_request` refuses a token or API key whose user id is the identity, or reads as it (`common.validators.is_reserved_system_identity`: NFKC, whitespace and format characters removed, Cyrillic/Greek lookalikes folded, case ignored), with the answer a token that names no user gets (`401`, reason `Token names no user`, audited by `log_authorization_gateway`); `request_to_claims` marks an API request that carries it like a failed claims check (`CLAIMS_CHECK_FAILED`, every check denies). Creating a Cognito user, an API key or a user-role assignment under it is a `400` through the `IDENTITY_USERID` validator; `USERID` is unchanged because `changeUserId` and `executingUserName` legitimately carry the identity. The seeded user-role row needs no migration.
+
 ### Internal Actions (Direct Invokes No API Route Reaches)
 
 A handler that serves another VAMS Lambda an operation with no API route dispatches it from a top-level event key before any API handling: `workflowService` serves `vamsInternalAction` (`refreshPipelineReferences`, `redeployWorkflow`; names and the event builder in `common/workflows/workflowRecords.py`). The action runs only when the event is a `SYSTEM_USER` `lambdaCrossCall` with **no** `requestContext` — API Gateway builds every proxy event with a `requestContext` and cannot add top-level keys, so no route reaches it — and its payload ids pass the `ID` validator. Derive the targets server-side from the payload's own entity (the refresh takes a pipeline and finds its workflows) rather than accepting a target list, and grant callers `lambda:InvokeFunction` on the handler's function ARN only.
@@ -1168,7 +1170,7 @@ because a few checks read another key off it (`ASSET_PATH` reads `isFolder`).
 Scalar validators: `ID` (`^[-_a-zA-Z0-9]{3,63}$` — databaseId, pipelineId, etc.),
 `ASSET_ID` (filename pattern, max 256 chars), `UUID`, `FILE_NAME`,
 `OBJECT_NAME` (`^[a-zA-Z0-9\-._\s]{1,256}$` — assetName, dbName, etc.),
-`EMAIL`, `USERID` (`^[\w\-\.\+\@]{3,256}$`), `REGEX`, `NUMBER`, `BOOL`,
+`EMAIL`, `USERID` (`^[\w\-\.\+\@]{3,256}$`), `IDENTITY_USERID` (`USERID` that also refuses the reserved `SYSTEM_USER` identity, for people, role assignments and API keys), `REGEX`, `NUMBER`, `BOOL`,
 `RELATIVE_FILE_PATH` (`^\/.*$`), `ASSET_PATH` (`^.+\/.+$`),
 `ASSET_PATH_PIPELINE` (`^pipelines\/.+\/.+\/output\/.+\/$`),
 `STRING_30`, `STRING_256`, `STRING_16384` (free-form caller text, e.g. `commentBody`), `STRING_JSON`,
