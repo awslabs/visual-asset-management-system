@@ -121,7 +121,7 @@ Every handler calls `request_to_claims(event)` (`handlers/auth/__init__.py`) as 
 
 It then calls the customizable `customAuthClaimsCheckOverride` hook. If that hook raises, VAMS fails closed: the error is logged, the claims are marked `claimsCheckFailed` with `roles` emptied, and a `CasbinEnforcer` built from marked claims refuses every Tier 1 and Tier 2 check, so the request is answered `403`.
 
-Internal Lambda-to-Lambda invocations carry no authorizer context. These pass `{'lambdaCrossCall': {'userName': ...}}` and short-circuit to a claims structure with the supplied user (defaulting to the reserved `SYSTEM_USER`), empty roles, and `mfaEnabled` defaulting to `True`. Because cross-call events bypass JWT verification, IAM permissions on direct Lambda invocation are the security boundary for who can construct one.
+Internal Lambda-to-Lambda invocations carry no authorizer context. These pass `{'lambdaCrossCall': {'userName': ...}}` and short-circuit to a claims structure with the supplied user (defaulting to the reserved `SYSTEM_USER`), empty roles, and `mfaEnabled` defaulting to `True`. Because cross-call events bypass JWT verification, IAM permissions on direct Lambda invocation are the security boundary for who can construct one. The reserved `SYSTEM_USER` id is for cross-calls only: the authorizer refuses a token or API key naming it, `request_to_claims` denies an API request that carries it, and user, role-assignment and API-key creation reject it (`IDENTITY_USERID`). Backend code imports `SYSTEM_USER_ID` from `common/constants.py`.
 
 ### Stage 4: Casbin evaluates two tiers
 

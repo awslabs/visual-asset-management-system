@@ -29,9 +29,12 @@ jest.mock("../api/queries", () => ({
     useDatabases: jest.fn(() => ({ data: [], isLoading: false, error: null })),
 }));
 
-jest.mock("../permissions/useAllowedRoutes", () => ({
-    useAllowedRoutes: jest.fn(() => ({ loading: false, can: () => true })),
-}));
+jest.mock("../permissions/useAllowedRoutes", () =>
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    require("../permissions/allowedRoutesMock.testdata").allowedRoutesModuleMock(
+        jest.fn(() => ({ loading: false, can: () => true }))
+    )
+);
 
 jest.mock("react-router-dom", () => ({
     ...jest.requireActual("react-router-dom"),

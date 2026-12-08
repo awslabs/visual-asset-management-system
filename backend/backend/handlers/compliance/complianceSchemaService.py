@@ -59,6 +59,7 @@ from models.compliance import (
     UpdateSchemaRequestModel,
     VamsRulesV1Schema,
 )
+from common.constants import SYSTEM_USER_ID
 
 retry_config = Config(retries={"max_attempts": 5, "mode": "adaptive"})
 dynamodb = boto3.resource("dynamodb", config=retry_config)
@@ -71,7 +72,7 @@ COMPLIANCE_BINDING_OBJECT_TYPE = "complianceBinding"
 # What the database service appends to the id of a soft-deleted database (`<id>#deleted`).
 DELETED_DATABASE_MARKER = "#deleted"
 # The system actor: the only identity that registers or modifies system schemas.
-SYSTEM_USER = "SYSTEM_USER"
+SYSTEM_USER = SYSTEM_USER_ID
 
 # Only a schema's latest version row carries `latestVersion` (always LATEST_VERSION_MARKER), so the
 # listing reads one row per schema from LatestVersionIndex (partition `latestVersion`, sort

@@ -88,7 +88,7 @@ const TriggersEditor: React.FC<TriggersEditorProps> = ({
     const { data: triggers = NO_TRIGGERS, isLoading } = useTriggers(databaseId, workflowId);
     // The route check comes first: a trigger action the role may not call is hidden, on a system
     // workflow as on any other; only a callable one is then graded on the record.
-    const { can } = useAllowedRoutes();
+    const { can } = useAllowedRoutes({ databaseId });
     const canSet = can("PUT", TRIGGER_ROUTE);
     const canDelete = can("DELETE", TRIGGER_ROUTE);
 

@@ -108,6 +108,7 @@ from models.compliance import (
     PipelineRule,
     RuleResult,
 )
+from common.constants import SYSTEM_USER_ID
 
 retry_config = Config(retries={"max_attempts": 5, "mode": "adaptive"})
 dynamodb = boto3.resource("dynamodb", config=retry_config)
@@ -117,7 +118,7 @@ s3_client = region_routing_s3_client()
 logger = safeLogger(service_name="ComplianceEvaluationStore")
 
 # Actor recorded on system-initiated evaluations and audit entries.
-SYSTEM_ACTOR = "SYSTEM_USER"
+SYSTEM_ACTOR = SYSTEM_USER_ID
 
 # Tracking rows for pipeline-rule executions are keyed under the parent evaluation id.
 PIPELINE_EXECUTION_RECORD_TYPE = "pipelineExecution"
