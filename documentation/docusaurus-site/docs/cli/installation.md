@@ -56,7 +56,7 @@ VamsCLI is installed from the wheel built from this repository.
     pip install (Get-ChildItem dist\vamscli-*-py3-none-any.whl).FullName
     ```
 
-    `dist/` then holds `vamscli-<version>-py3-none-any.whl`. Remove `dist/` before building again, so the install command matches one file.
+    `dist/` then holds `vamscli-<version>-py3-none-any.whl`. Before building again, remove `build/` and `dist/`, so the install command matches one file and the wheel holds only the current source (see [Updating VamsCLI](#updating-vamscli)).
 
 3. Verify the installation:
 
@@ -117,16 +117,27 @@ To remove configuration files as well, delete the configuration directory for yo
 
 ### Updating VamsCLI
 
-To update a wheel install after pulling new changes from the repository, build the wheel again and install it with `--upgrade`:
+To update a wheel install after pulling new changes from the repository, remove the previous build output, build the wheel again and install it:
+
+macOS and Linux:
 
 ```bash
 cd tools/VamsCLI
-rm -rf dist
+rm -rf build dist
 python -m build --wheel
-pip install --upgrade dist/vamscli-*-py3-none-any.whl
+pip install --upgrade --force-reinstall dist/vamscli-*-py3-none-any.whl
 ```
 
-On Windows PowerShell, remove `dist` with `Remove-Item -Recurse -Force dist` and install with `pip install --upgrade (Get-ChildItem dist\vamscli-*-py3-none-any.whl).FullName`. When the version has not changed, for example between two commits of one release, add `--force-reinstall`.
+Windows PowerShell:
+
+```powershell
+cd tools\VamsCLI
+Remove-Item -Recurse -Force build, dist -ErrorAction SilentlyContinue
+python -m build --wheel
+pip install --upgrade --force-reinstall (Get-ChildItem dist\vamscli-*-py3-none-any.whl).FullName
+```
+
+Removing `build/` keeps files deleted from the source out of the new wheel. `--force-reinstall` replaces the installed CLI even when the version has not changed, for example between two commits of one release.
 
 An editable install (`pip install -e .`) links to the source directory, so pulling new code updates the CLI. Re-run the install command to pick up new dependencies.
 

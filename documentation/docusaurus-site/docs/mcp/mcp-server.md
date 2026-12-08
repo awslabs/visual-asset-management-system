@@ -314,18 +314,31 @@ The server starts even when the profile is not set up or nobody is signed in. Ev
 
 ### Upgrade steps
 
-From the repository checkout, with the server's virtual environment active:
+From the repository checkout, with the server's virtual environment active.
+
+macOS and Linux:
 
 ```bash
 git pull
 cd tools/VamsMCP
-rm -rf ../VamsCLI/dist dist
+rm -rf ../VamsCLI/build ../VamsCLI/dist build dist
 python -m build --wheel ../VamsCLI
 python -m build --wheel .
-pip install --upgrade ../VamsCLI/dist/vamscli-*-py3-none-any.whl dist/vams_mcp-*-py3-none-any.whl
+pip install --upgrade --force-reinstall ../VamsCLI/dist/vamscli-*-py3-none-any.whl dist/vams_mcp-*-py3-none-any.whl
 ```
 
-On Windows PowerShell, remove the two `dist` folders with `Remove-Item -Recurse -Force ..\VamsCLI\dist, dist` and run the `Get-ChildItem` form of the install command above with `--upgrade`. The install also brings in the new minimum versions of `mcp` and `pydantic`. An editable install is upgraded with `pip install -e ../VamsCLI` and `pip install --upgrade -e .` instead. Then:
+Windows PowerShell:
+
+```powershell
+git pull
+cd tools\VamsMCP
+Remove-Item -Recurse -Force ..\VamsCLI\build, ..\VamsCLI\dist, build, dist -ErrorAction SilentlyContinue
+python -m build --wheel ..\VamsCLI
+python -m build --wheel .
+pip install --upgrade --force-reinstall (Get-ChildItem ..\VamsCLI\dist\vamscli-*-py3-none-any.whl).FullName (Get-ChildItem dist\vams_mcp-*-py3-none-any.whl).FullName
+```
+
+Removing `build` keeps files deleted from the source out of the new wheels. `--force-reinstall` replaces both packages even when their version has not changed, for example between two commits of one release. The install also brings in the new minimum versions of `mcp` and `pydantic`. An editable install is upgraded with `pip install -e ../VamsCLI` and `pip install --upgrade -e .` instead. Then:
 
 1. Update the client's approval list if you use one (see [Auto-approval](#auto-approval)).
 2. Restart the server in the client: reload or restart its entry in Kiro, run `/mcp` in Claude Code, or restart Claude Desktop. A client keeps the tool list it read when it connected.

@@ -80,9 +80,19 @@ echo "$VAMS_API_KEY" | vamscli auth login --user-id you@example.com --token-over
 > Cognito user pool federated to SAML or OIDC, the user has no password in the pool. Sign in with a
 > token on stdin the same way, and the MCP server picks it up from the profile like any other login.
 
-**Upgrading:** `git pull`, remove `../VamsCLI/dist` and `dist`, build both wheels again and install
-them with `pip install --upgrade` in the server's virtual environment (an editable install:
-`pip install -e ../VamsCLI` and `pip install --upgrade -e .`), then restart the server in the
+**Upgrading:** in the server's virtual environment, from `tools/VamsMCP`:
+
+```bash
+git pull
+rm -rf ../VamsCLI/build ../VamsCLI/dist build dist
+python -m build --wheel ../VamsCLI
+python -m build --wheel .
+pip install --upgrade --force-reinstall ../VamsCLI/dist/vamscli-*-py3-none-any.whl dist/vams_mcp-*-py3-none-any.whl
+```
+
+Removing `build` keeps deleted files out of the new wheels, and `--force-reinstall` replaces both
+packages when the version has not changed. An editable install is upgraded with
+`pip install -e ../VamsCLI` and `pip install --upgrade -e .`. Then restart the server in the
 client. A client that caches the tool list needs it refreshed.
 
 ## Run

@@ -237,8 +237,16 @@ If VamsCLI is in an unrecoverable state, reinstall and reconfigure:
 3. Reinstall from the wheel built from the repository ([Installation and Profile Management](../installation.md#install-from-the-repository)), then re-run setup and login:
 
     ```bash
-    cd tools/VamsCLI && rm -rf dist && python -m build --wheel
+    # macOS / Linux
+    cd tools/VamsCLI && rm -rf build dist && python -m build --wheel
     pip install dist/vamscli-*-py3-none-any.whl
+
+    # Windows PowerShell
+    cd tools\VamsCLI
+    Remove-Item -Recurse -Force build, dist -ErrorAction SilentlyContinue
+    python -m build --wheel
+    pip install (Get-ChildItem dist\vamscli-*-py3-none-any.whl).FullName
+
     vamscli setup <your-api-gateway-url>
     vamscli auth login -u <username>
     ```
