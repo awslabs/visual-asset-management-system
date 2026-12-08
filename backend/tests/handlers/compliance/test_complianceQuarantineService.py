@@ -17,8 +17,8 @@ from moto import mock_aws
 
 from backend.tests.handlers.compliance._harness import (
     ASSET, COMPLIANCE_ASSET_STATE_TABLE_DEFINITION, DB, SCHEMA, USER, body_of, claims_for,
-    decode_token, encode_token, enforcer, live_only_asset_table, rest_event, schema_row,
-    stored_id_checks,
+    encode_token, enforcer, live_only_asset_table, rest_event, schema_row, stored_id_checks,
+    token_cursor, with_starting_token,
 )
 from common.compliance import listing
 from handlers.compliance import complianceQuarantineService as svc
@@ -225,12 +225,13 @@ class TestAuthorization:
         """The Casbin filter applies to the page after the read, so a page the caller may see
         nothing of is empty while NextToken says more rows exist."""
         last_key = {"complianceState": "quarantined", "databaseId": "hidden-db", "assetId": "z"}
-        response, _ = _run(rest_event("GET", LIST_PATH), obj=False,
+        event = rest_event("GET", LIST_PATH)
+        response, _ = _run(event, obj=False,
                            quarantined_rows=[dict(QUARANTINED, databaseId="hidden-db")],
                            last_evaluated_key=last_key)
         body = body_of(response)
         assert body["quarantinedAssets"] == []
-        assert decode_token(body["NextToken"]) == last_key
+        assert token_cursor(body["NextToken"], event) == last_key
 
     def test_release_checks_a_quarantined_evaluation_object_for_the_database(self):
         instance = enforcer()
@@ -307,14 +308,23 @@ class TestValidation:
         mocks["state"].query.assert_not_called()
 
     @pytest.mark.parametrize("token", [
-        "!!not-base64!!", encode_token([1]), encode_token("key"), encode_token({}),
-        encode_token({"complianceState": "quarantined"}),
-        encode_token({"databaseId:assetId": "x:y", "evaluatedAt": "t"}),
-        encode_token({"complianceState": "quarantined", "databaseId": DB, "assetId": 7}),
-    ], ids=["not-base64", "list", "string", "empty-object", "partial-key", "other-listings-key",
-            "non-string-attribute"])
-    def test_a_malformed_pagination_token_is_rejected_before_any_read(self, token):
+        "!!not-base64!!",
+        encode_token({"complianceState": "quarantined", "databaseId": DB, "assetId": "a"}),
+    ], ids=["not-base64", "earlier-plain-form"])
+    def test_a_token_that_is_not_one_the_listing_issued_is_rejected_before_any_read(self, token):
         response, mocks = _run(rest_event("GET", LIST_PATH, query_params={"startingToken": token}))
+        assert response["statusCode"] == 400
+        assert body_of(response)["message"] == "Invalid pagination token"
+        mocks["state"].query.assert_not_called()
+
+    @pytest.mark.parametrize("cursor", [
+        [1], "key", {}, {"complianceState": "quarantined"},
+        {"databaseId:assetId": "x:y", "evaluatedAt": "t"},
+        {"complianceState": "quarantined", "databaseId": DB, "assetId": 7},
+    ], ids=["list", "string", "empty-object", "partial-key", "other-listings-key",
+            "non-string-attribute"])
+    def test_a_malformed_pagination_token_is_rejected_before_any_read(self, cursor):
+        response, mocks = _run(with_starting_token(rest_event("GET", LIST_PATH), cursor))
         assert response["statusCode"] == 400
         assert body_of(response)["message"] == "Invalid pagination token"
         mocks["state"].query.assert_not_called()
@@ -583,11 +593,11 @@ class TestListingPaging:
 
     def test_the_token_round_trips(self):
         last_key = {"complianceState": "quarantined", "databaseId": DB, "assetId": "a"}
-        response, mocks = _run(rest_event("GET", LIST_PATH, query_params={"maxItems": "1"}),
-                               quarantined_rows=[dict(QUARANTINED, assetId="a")],
+        event = rest_event("GET", LIST_PATH, query_params={"maxItems": "1"})
+        response, mocks = _run(event, quarantined_rows=[dict(QUARANTINED, assetId="a")],
                                last_evaluated_key=last_key)
         token = body_of(response)["NextToken"]
-        assert decode_token(token) == last_key
+        assert token_cursor(token, event) == last_key
         # Rows the caller may not GET are skipped, so a read evaluates more than a page.
         assert 1 < mocks["state"].query.call_args.kwargs["Limit"] <= listing.FILTERED_READ_LIMIT
 
