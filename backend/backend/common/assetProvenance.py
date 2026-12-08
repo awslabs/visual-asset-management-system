@@ -201,7 +201,7 @@ def stamp_asset_version_provenance(asset):
 # The asset-row attribute a revert writes before it copies the first object: the instant the revert
 # began. While it is later than `lastAssetVersionAt` (the revert's closing stamp, which is later than
 # every copy) and recent, the revert is in progress and the compliance trigger leaves the evaluation
-# to that closing stamp.
+# to that closing stamp (written by the revert, or by `close_failed_asset_version_revert` when it fails).
 ASSET_VERSION_REVERT_STARTED_ATTRIBUTE = "lastAssetVersionStartedAt"
 
 # How long a revert counts as in progress. It is longer than the longest API Lambda run, so a revert
@@ -221,6 +221,31 @@ def mark_asset_version_revert_started(table, database_id, asset_id):
             ConditionExpression="attribute_exists(assetId)",
             ExpressionAttributeNames={"#s": ASSET_VERSION_REVERT_STARTED_ATTRIBUTE},
             ExpressionAttributeValues={":now": datetime.now(timezone.utc).isoformat()},
+        )
+        return True
+    except Exception:
+        return False
+
+
+def close_failed_asset_version_revert(table, database_id, asset_id):
+    """Close a revert that failed after `mark_asset_version_revert_started`: one targeted conditional
+    update that records the instant (`lastChangeSource` `assetVersion`, `lastChangeAt` and
+    `lastAssetVersionAt`, no `lastChangeWorkflowExecutionId`) and removes the start mark. It makes
+    no version current and sets no `currentVersionId`: it only ends the hold-back, and its stream
+    MODIFY evaluates the asset once over the files the revert copied before it failed. Best effort:
+    returns False when the write fails (the caller re-raises the revert's own error either way)."""
+    try:
+        now = datetime.now(timezone.utc).isoformat()
+        table.update_item(
+            Key={"databaseId": database_id, "assetId": asset_id},
+            UpdateExpression=("SET #src = :src, #at = :now, #ver = :now "
+                              "REMOVE #wf, #started"),
+            ConditionExpression="attribute_exists(assetId)",
+            ExpressionAttributeNames={
+                "#src": "lastChangeSource", "#at": "lastChangeAt", "#ver": "lastAssetVersionAt",
+                "#wf": "lastChangeWorkflowExecutionId",
+                "#started": ASSET_VERSION_REVERT_STARTED_ATTRIBUTE},
+            ExpressionAttributeValues={":src": ASSET_CHANGE_SOURCE_ASSET_VERSION, ":now": now},
         )
         return True
     except Exception:
