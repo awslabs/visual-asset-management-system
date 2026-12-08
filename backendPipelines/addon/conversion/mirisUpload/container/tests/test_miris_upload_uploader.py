@@ -142,6 +142,72 @@ def test_a_permanent_failure_or_a_create_is_not_retried(method, url, call, failu
     assert sleeps == []
 
 
+class _FakeClock:
+    """A monotonic clock that moves only when the client sleeps."""
+
+    def __init__(self):
+        self.now = 1000.0
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+@responses.activate
+def test_a_failing_poll_stops_at_its_deadline_instead_of_after_its_attempts():
+    # Miris answers 503 throughout. Five attempts with backoff would run past the wait's deadline and
+    # into the run's end reserve; the poll must stop by the deadline and report a timeout.
+    responses.add(responses.GET, ASSET_URL, json={}, status=503)
+    clock = _FakeClock()
+    client = MirisClient(BASE, KEY, sleep=clock.sleep, clock=clock)
+    start = clock.now
+
+    with pytest.raises(TimeoutError):
+        client.poll_until_terminal(UUID, timeout_seconds=5, poll_interval_seconds=0)
+
+    assert clock.now - start <= 5
+    assert 2 <= len(responses.calls) < 5
+    # Each attempt's timeout is cut to fit what was left (never below the minimum), not the full 60 s.
+    for call in responses.calls:
+        assert call.request.req_kwargs["timeout"] == 5
+
+
+@responses.activate
+def test_a_long_state_from_miris_is_cut_in_the_timeout_message():
+    long_state = "processing_" + "x" * 5000
+    responses.add(responses.GET, ASSET_URL, json={"id": UUID, "state": long_state})
+    clock = _FakeClock()
+    client = MirisClient(BASE, KEY, sleep=clock.sleep, clock=clock)
+    with pytest.raises(TimeoutError) as raised:
+        client.poll_until_terminal(UUID, timeout_seconds=0, poll_interval_seconds=0)
+    assert long_state[:64] in str(raised.value)
+    assert long_state[:65] not in str(raised.value)
+
+
+@pytest.mark.parametrize("value, logged", [
+    ("us-east-1", "us-east-1"),
+    ("r" * 100, "r" * 64),
+    ({"nested": "x"}, None),
+    (None, None),
+])
+def test_log_field_keeps_only_a_short_string(value, logged):
+    from miris_uploader import log_field
+    assert log_field(value) == logged
+
+
+@responses.activate
+def test_a_request_without_a_deadline_keeps_its_full_timeout_and_attempts():
+    responses.add(responses.GET, ASSET_URL, json={}, status=503)
+    clock = _FakeClock()
+    client = MirisClient(BASE, KEY, sleep=clock.sleep, clock=clock, max_attempts=3)
+    with pytest.raises(MirisError, match="503"):
+        client.get_asset(UUID)
+    assert len(responses.calls) == 3
+    assert {call.request.req_kwargs["timeout"] for call in responses.calls} == {60}
+
+
 @responses.activate
 def test_poll_survives_a_transient_error_between_polls():
     responses.add(responses.GET, ASSET_URL, json={"state": "processing_preview"})

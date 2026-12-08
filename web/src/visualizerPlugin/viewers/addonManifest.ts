@@ -4,7 +4,8 @@
  */
 
 // Viewer manifest for the add-on viewers: the optional add-ons' viewers (Physna, and Miris Spatial
-// Streaming, which ships disabled) and the licensed viewers (VNTANA, VEERUM), which ship disabled.
+// Streaming, offered with MIRIS_ADDON and ALLOWUNSAFEEVAL) and the licensed viewers (VNTANA,
+// VEERUM), which ship disabled.
 // Same shape as manifest.ts; PluginRegistry merges both, and config/addonViewerConfig.json holds
 // the matching viewer entries.
 
