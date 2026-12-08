@@ -814,6 +814,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Web actions for roles scoped to one database or asset** — The asset page and its tabs, a database's assets list, the database compliance page, and the pipeline, template, workflow and trigger pages read the route listing for the database or asset they act on, and the Databases, Pipelines, Workflows and Quarantine lists one per row database (up to 25), so a role whose permissions name one database or asset is offered the actions the API allows there. A database-user role no longer sees Create Template, or Create Pipeline and Create Workflow on a list opened for one database, which the API refused. (issue #2454)
 -   **NVIDIA Cosmos jobs use their own GPUs** — Cosmos 3, Predict, Reason and Transfer jobs on a multi-GPU instance each use the GPUs Batch assigned, where concurrent jobs shared the same first cards of the instance. (issue #2196)
 -   **Bucket list kept out of the console** — The Create and Update Database form does not write the loaded asset bucket list, or the bucket it selects when only one is registered, to the browser console. (issue #2208)
+-   **Cosmos control paths stay in the run's asset** — A Cosmos 3 control video path is read only within the run's asset, and a Cosmos Transfer control path is read only when the manifest names the asset root; a step whose input file an earlier step produced has no control path available. (PR #2481)
 
 **Documentation:**
 
