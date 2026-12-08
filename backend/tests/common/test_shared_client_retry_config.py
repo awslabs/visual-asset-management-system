@@ -146,6 +146,9 @@ DELIBERATE_DEPARTURES = {
     # The Miris viewer-key route answers inside API Gateway's 29 s limit: its key-table write and
     # Integration Key read take short timeouts and two attempts so the request deadline holds.
     ("handlers/addon/miris/mintViewerKey.py", "key_table_config"),
+    # Its file check (buckets table, one HeadObject of the file) runs before any Miris call, with the
+    # same short timeouts and two attempts.
+    ("handlers/addon/miris/mintViewerKey.py", "file_check_config"),
     ("handlers/addon/miris/mirisIntegration.py", "_secrets_config"),
     # The Miris status route's staleness reads (buckets table, manifest, listing) take the same short
     # timeouts and two attempts, through a Region-routing S3 client built with that override.

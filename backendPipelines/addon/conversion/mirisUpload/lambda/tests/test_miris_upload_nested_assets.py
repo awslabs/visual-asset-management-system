@@ -326,10 +326,10 @@ def _construct(monkeypatch, **overrides):
     construct = importlib.reload(constructPipeline)
     # Made-up names of the same length as a deployment's, so the size test measures the real bound.
     bucket = "vams-core-demo-us-east-1-stora-assetbucket0a1b2c3d-abcdefghij12"
-    run = "pipelines/miris-upload/0123456789abcdef0123456789abcdef"
+    run = "pipelines/miris-upload/0123456789abcdef0123456789abcdef"  # pragma: allowlist secret - example S3 key
     event = {
         "jobName": "miris-upload-a1b2c3d4", "inputS3AssetFilePath": f"s3://{bucket}/{ROOT}scene.usda",
-        "inputVersionId": "ExampleVersionId0123456789abcdef",
+        "inputVersionId": "ExampleVersionId0123456789abcdef",  # pragma: allowlist secret - example S3 version id
         "inputOutputS3AssetAuxiliaryFilesPath": f"s3://vams-core-demo-us-east-1--assetauxiliarybucket0a1b-abcdefghij12/{run}/",
         "outputS3AssetFilesPath": f"s3://{bucket}/{run}/output/files/",
         "outputS3AssetMetadataPath": f"s3://{bucket}/{run}/output/metadata/",
