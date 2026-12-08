@@ -331,6 +331,21 @@ class TestRerun:
         assert len(records) == 1
         assert world.topic_of("abc", "d-x") != world.legacy and world.topic_of("abc-d", "x") != world.legacy
 
+    def test_limit_counts_only_assets_attempted_not_assets_left_as_they_are(self, world):
+        world.add_asset("abc", "a-first", ["ann"], topic=world.legacy)
+        world.subs.delete_item(Key={"eventName": "Asset Version Change", "entityName:databaseId:entityId": "Asset:abc:a-first"})
+
+        outcomes = []
+        for _ in range(3):
+            counts, _ = world.run(execute=True, limit=1)
+            outcomes.append(counts)
+
+        assert outcomes[0] == {"skipped-no-subscription-row": 1, "separated": 1}
+        assert outcomes[1] == {"skipped-no-subscription-row": 1, "separated": 1}
+        assert outcomes[2] == {"skipped-no-subscription-row": 1}
+        assert world.topic_of("abc", "d-x") != world.legacy and world.topic_of("abc-d", "x") != world.legacy
+        assert world.topic_of("abc", "a-first") == world.legacy
+
     def test_a_row_already_on_its_new_topic_is_untouched(self, world):
         world.run(execute=True)
         before = world.all_topics()

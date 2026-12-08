@@ -261,7 +261,6 @@ def run(*, asset_table, subscription_table, sns, resolve_email, topic_names, mar
         for (database_id, asset_id), rows in sorted(pairs.items()):
             if limit is not None and processed >= limit:
                 return counts
-            processed += 1
             try:
                 record = separate_pair(
                     asset_table=asset_table, subscription_table=subscription_table, sns=sns,
@@ -273,6 +272,8 @@ def run(*, asset_table, subscription_table, sns, resolve_email, topic_names, mar
                 record = {"databaseId": database_id, "assetId": asset_id, "legacyTopicArn": legacy_arn,
                           "outcome": OUTCOME_ERROR, "error": f"{type(e).__name__}: {e}"}
             counts[record["outcome"]] = counts.get(record["outcome"], 0) + 1
+            if record["outcome"] != OUTCOME_NO_ROW:
+                processed += 1  # --limit counts the assets attempted, not the ones left as they are
             if report:
                 report(record)
     return counts
@@ -290,7 +291,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                         help="Amazon Cognito user pool ID, to read the email of a subscriber with no profile.")
     parser.add_argument("--execute", action="store_true", help="Apply the changes (default: dry run).")
     parser.add_argument("--report", default=None, help="Write the JSON Lines report to this file.")
-    parser.add_argument("--limit", type=int, default=None, help="Process at most this many asset pairs.")
+    parser.add_argument("--limit", type=int, default=None, help="Attempt at most this many assets (assets left as they are, with no subscription row, are not counted).")
     parser.add_argument("--profile", default=None)
     parser.add_argument("--region", default=None)
     parser.add_argument("--backend-path", default=DEFAULT_BACKEND_PATH)
