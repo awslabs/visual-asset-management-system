@@ -39,7 +39,6 @@ if (!bundleInstalled) {
             );
         });
     } else {
-        // eslint-disable-next-line no-console
         console.warn(
             `SKIPPED: real-Cesium hook tests, no bundle at ${BUNDLE} (set REQUIRE_CESIUM_BUNDLE=1 to fail)`
         );
@@ -147,7 +146,7 @@ describeIfBundle("installPresignedStreamReads with the real Cesium build", () =>
             (globalThis as any)[name] ??= streams[name];
         }
         // The bundle is a classic script that sets the global `Cesium`.
-        // eslint-disable-next-line no-eval
+
         (0, eval)(fs.readFileSync(BUNDLE, "utf8"));
         Cesium = (globalThis as any).Cesium;
     });

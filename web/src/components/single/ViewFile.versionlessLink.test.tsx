@@ -68,7 +68,6 @@ jest.mock("../filemanager/components/FileVersionsTable", () => {
             ReactInMock.useEffect(() => {
                 mockTableMounts.push(props.filePath);
                 // Mount-only: counts table instances
-                // eslint-disable-next-line react-hooks/exhaustive-deps
             }, []);
             ReactInMock.useEffect(() => {
                 mockTableLoads.push(props.filePath);

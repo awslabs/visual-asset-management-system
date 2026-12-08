@@ -71,7 +71,6 @@ jest.mock("../../visualizerPlugin/components/DynamicViewer", () => {
         ReactInMock.useEffect(() => {
             mockMounts.push(firstKey);
             // Mount-only: the effect records which file each viewer instance was mounted for
-            // eslint-disable-next-line react-hooks/exhaustive-deps
         }, []);
         return <div data-testid="viewer">{firstKey}</div>;
     };

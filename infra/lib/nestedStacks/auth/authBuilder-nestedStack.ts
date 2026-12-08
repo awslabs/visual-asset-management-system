@@ -49,7 +49,6 @@ export interface authResources {
     };
 }
 
-/* eslint-disable @typescript-eslint/no-empty-interface */
 export interface AuthBuilderNestedStackProps {
     config: Config.Config;
     storageResources: storageResources;
