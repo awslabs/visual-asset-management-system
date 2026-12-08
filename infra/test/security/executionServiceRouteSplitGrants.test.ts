@@ -327,6 +327,34 @@ describe.each(ALL_TEMPLATES)("execution service route split (%s template)", (nam
         expect(logReads("executionLogs").length).toBeGreaterThan(4);
     });
 
+    test("no execution function holds Step Functions or Batch actions on a bare wildcard resource", () => {
+        for (const construct of [
+            "executionService",
+            "executionDetails",
+            "executionLogs",
+            "handleExecutionError",
+        ]) {
+            const statements = roleDocs(synth, roleId(synth, stack, construct), stack).flatMap(
+                ([, doc]) => (doc?.Statement ?? []) as any[]
+            );
+            for (const st of statements) {
+                const actions = ([] as string[]).concat(st.Action ?? []);
+                const resources = ([] as any[]).concat(st.Resource ?? []);
+                if (!actions.some((a) => /^(states|batch):(Stop|Terminate|Describe|Get)/.test(a))) {
+                    continue;
+                }
+                const batchOnly = actions.every((a) => a === "batch:DescribeJobs");
+                for (const r of resources) {
+                    if (typeof r !== "string") continue;
+                    if (batchOnly) continue; // DescribeJobs publishes no resource type.
+                    // No bare `*`: every resource is an ARN of this partition (Step Functions grants
+                    // are account-wide for pipeline sub-state-machines, Batch is job/*).
+                    expect([construct, r]).not.toEqual([construct, "*"]);
+                }
+            }
+        }
+    });
+
     test("the large object copy grants land on the function whose routes use them", () => {
         const statementsOf = (construct: string) =>
             roleDocs(synth, roleId(synth, stack, construct), stack).flatMap(

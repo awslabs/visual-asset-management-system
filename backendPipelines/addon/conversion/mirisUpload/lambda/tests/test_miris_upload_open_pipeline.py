@@ -249,3 +249,21 @@ def test_the_nested_locations_uri_is_on_the_state_machine_input(open_pipeline, o
     sfn_input = json.loads(sfn.start_execution.call_args.kwargs["input"])
     assert sfn_input["nestedLocationsS3Uri"] == expected
     assert "nestedLocations" not in sfn_input
+
+
+@pytest.mark.parametrize("overrides, expected", [
+    ({"executingUserName": "alice@example.com"}, "alice@example.com"),
+    ({"executingUserName": None}, ""),
+    ({}, ""),
+], ids=["user", "none", "absent"])
+def test_the_executing_user_is_on_the_state_machine_input(open_pipeline, overrides, expected):
+    import datetime
+
+    with patch.object(open_pipeline, "sfn") as sfn, patch.object(open_pipeline, "s3_client"):
+        sfn.start_execution.return_value = {
+            "executionArn": "arn:aws:states:us-east-1:123456789012:execution:x:y",
+            "startDate": datetime.datetime(2026, 8, 14),
+        }
+        open_pipeline.lambda_handler(_execute_event(**overrides), None)
+
+    assert json.loads(sfn.start_execution.call_args.kwargs["input"])["executingUserName"] == expected
