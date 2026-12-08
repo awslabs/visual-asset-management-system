@@ -73,9 +73,11 @@ class TestThreeCopiesAgree:
           held; and the same path without the location's first segment (a base prefix), not held.
         - A single-file location: its own object; its own preview; a preview marker with no extension, not
           held; a sibling that shares its characters, not held; its companion folder's marker; a file in the
-          companion folder; a key in the chain named only after the file; a chain key's preview; a key under a
-          chain link that keeps the path after the file key; and, for a file named like a preview, its chain key
-          and its own preview.
+          companion folder whose first segment is not named after the file; a companion entry whose name
+          begins with the file's name but is not it; the chain named only after the file, one link deep and
+          two or more links deep; a chain key's preview, one link deep and two or more links deep; a key under
+          a chain link that keeps the path after the file key; and, for a file named like a preview, its chain
+          key and its own preview.
         - An empty segment in a held key.
         """
         rows = [tuple(row.values) for row in ROWS]
@@ -88,12 +90,20 @@ class TestThreeCopiesAgree:
         def link(loc, depth=1):
             return loc + f"/{name(loc)}" * depth
 
-        def is_chain(loc, key):
-            return any(key == link(loc, depth) for depth in range(1, key.count("/") + 1))
+        def chain_depth(loc, key):
+            """``n`` when ``key`` is the file key followed by ``n`` segments named like the file, else 0."""
+            segments = key[len(loc) + 1:].split("/") if key and key.startswith(loc + "/") else []
+            return len(segments) if segments and all(segment == name(loc) for segment in segments) else 0
 
-        def is_chain_preview(loc, key):
+        def preview_base(key):
             base, marker, extension = key.rpartition(".previewFile.")
-            return bool(marker and extension) and "/" not in extension and is_chain(loc, base)
+            return base if marker and extension and "/" not in extension else None
+
+        def chain_preview_depth(loc, key):
+            return chain_depth(loc, preview_base(key))
+
+        def first_segment(loc, key):
+            return key[len(loc) + 1:].split("/")[0] if key.startswith(loc + "/") else None
 
         def named_like_preview(loc):
             return ".previewFile." in name(loc)
@@ -119,14 +129,23 @@ class TestThreeCopiesAgree:
                 for loc, key, path in single),
             "the companion folder's marker": any(key == loc + "/" and path == "/" for loc, key, path in single),
             "a file in the companion folder": any(
-                key.startswith(loc + "/") and path and key[len(loc) + 1:].split("/")[0] not in ("", name(loc))
+                path and first_segment(loc, key) and not first_segment(loc, key).startswith(name(loc))
                 for loc, key, path in single),
-            "the chain": any(is_chain(loc, key) and path for loc, key, path in single),
-            "a chain key's preview": any(is_chain_preview(loc, key) and path for loc, key, path in single),
+            "a companion entry whose name begins with the file's name": any(
+                path and first_segment(loc, key) not in (None, name(loc))
+                and first_segment(loc, key).startswith(name(loc)) and not chain_preview_depth(loc, key)
+                for loc, key, path in single),
+            "the chain, one link deep": any(chain_depth(loc, key) == 1 and path for loc, key, path in single),
+            "the chain, two or more links deep": any(
+                chain_depth(loc, key) >= 2 and path for loc, key, path in single),
+            "a chain key's preview, one link deep": any(
+                chain_preview_depth(loc, key) == 1 and path for loc, key, path in single),
+            "a chain key's preview, two or more links deep": any(
+                chain_preview_depth(loc, key) >= 2 and path for loc, key, path in single),
             "a key under a chain link that keeps the path after the file key": any(
                 key.startswith(link(loc) + "/") and path == key[len(loc):] for loc, key, path in single),
             "a file named like a preview: its chain key and its own preview": any(
-                named_like_preview(loc) and is_chain(loc, key) for loc, key, _ in single) and any(
+                named_like_preview(loc) and chain_depth(loc, key) for loc, key, _ in single) and any(
                 named_like_preview(loc) and key.startswith(loc + ".previewFile.") for loc, key, _ in single),
             "an empty segment in a held key": any("//" in key and path for _, key, path in rows),
         }
