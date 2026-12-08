@@ -2165,20 +2165,20 @@ global_settings:
           reason: documentation example, a Secrets Manager ARN with the example account
         - rule_id: SECRET-SECRET-KEYWORD
           path: documentation/docusaurus-site/docs/developer/edh-workstations/overview.md
-          line_start: 90
-          line_end: 90
+          line_start: 92
+          line_end: 92
           value_sha1_prefix: "8df157cc"
           reason: documentation example, a placeholder, example ARN or name prefix
         - rule_id: SECRET-SECRET-KEYWORD
           path: documentation/docusaurus-site/docs/developer/edh-workstations/overview.md
-          line_start: 110
-          line_end: 110
+          line_start: 112
+          line_end: 112
           value_sha1_prefix: "b079b589"
           reason: documentation example, a placeholder, example ARN or name prefix
         - rule_id: SECRET-SECRET-KEYWORD
           path: documentation/docusaurus-site/docs/developer/edh-workstations/overview.md
-          line_start: 721
-          line_end: 721
+          line_start: 723
+          line_end: 723
           value_sha1_prefix: "a3c98af4"
           reason: documentation example, a placeholder, example ARN or name prefix
         - rule_id: SECRET-SECRET-KEYWORD
