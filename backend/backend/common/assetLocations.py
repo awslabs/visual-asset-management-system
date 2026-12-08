@@ -460,6 +460,21 @@ def aux_bucket_file_base(database_id: Optional[str], file_key: Optional[str]) ->
     return f"{base}/{key}" if key.endswith('/') else f"{base}/{key}/"
 
 
+def aux_bases_overlap(first: Optional[str], second: Optional[str]) -> bool:
+    """Whether two asset locations of one database produce overlapping auxiliary bases.
+
+    The base of a location is ``normalize(location).strip('/') + '/'`` (a file ``a/x.glb`` and a folder
+    ``a/x.glb/`` both give ``a/x.glb/``), and two bases overlap when one starts with the other: equal,
+    a folder holding a nested folder or a single file, and a single file against a folder of its own name.
+    ``x/`` and ``x.bak/`` do not overlap. An empty location (the bucket root) overlaps everything.
+    """
+    def base(location: Optional[str]) -> str:
+        key = normalize_location(location).strip("/")
+        return f"{key}/" if key else ""
+    a, b = base(first), base(second)
+    return a.startswith(b) or b.startswith(a)
+
+
 def is_location_object(location: Optional[str], object_key: Optional[str]) -> bool:
     """Whether a key is the object of a single-file location (the location key itself)."""
     loc = normalize_location(location)
