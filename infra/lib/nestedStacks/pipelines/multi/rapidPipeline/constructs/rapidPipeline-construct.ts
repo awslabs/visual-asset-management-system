@@ -786,7 +786,11 @@ export class RapidPipelineConstruct extends NestedStack {
                 {
                     id: "AwsSolutions-IAM5",
                     reason: "states:SendTaskSuccess and SendTaskFailure take a task token and support no resource-level scoping; the executions holding the tokens are created per run. Scoped to this account and Region.",
-                    appliesTo: [{ regex: "/^Resource::arn:[^:]+:states:[^:]+:[^:]+:\\*$/g" }],
+                    appliesTo: [
+                        {
+                            regex: "/^Resource::arn:[A-Za-z0-9-]+:states:[A-Za-z0-9-]+:[A-Za-z0-9-]+:\\*$/g",
+                        },
+                    ],
                 },
                 {
                     id: "AwsSolutions-IAM5",
