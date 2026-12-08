@@ -76,6 +76,10 @@ RECIPIENT_CHECK_AUDIT_VALUE = 'assetNotification'
 # endpoints past it are not checked (see clear_recipients).
 MAX_TOPIC_PAGES = 50
 
+# The protocol the subscribe path creates, and the email protocols the unlisted-endpoint sweep covers.
+SUBSCRIBE_PROTOCOL = 'email'
+EMAIL_PROTOCOLS = frozenset({'email', 'email-json'})
+
 # The SNS error code of an Unsubscribe for a subscription that no longer exists.
 SNS_NOT_FOUND = 'NotFound'
 
@@ -194,8 +198,10 @@ def _may_view_asset(user_id: str, checks: Iterable) -> bool:
 
 def _confirmed_subscription_arns(topic_arn: str, addresses: Set[str],
                                  keep_only: Optional[Set[str]] = None):
-    """The confirmed subscriptions of the topic to remove, ignoring case: those whose endpoint is
-    one of `addresses`, and, when `keep_only` is given, those whose endpoint is not in it.
+    """The confirmed email subscriptions of the topic to remove, ignoring case: those whose endpoint
+    is one of `addresses` (protocol `email`, as the subscribe path creates), and, when `keep_only` is
+    given, those of the email protocols (`email`, `email-json`) whose endpoint is not in it. A
+    subscription of any other protocol is never returned.
 
     Every page is read before anything is removed. A subscription still pending confirmation has
     no ARN to remove and receives nothing until it is confirmed; the next notification checks it
@@ -212,8 +218,13 @@ def _confirmed_subscription_arns(topic_arn: str, addresses: Set[str],
             arn = subscription.get('SubscriptionArn', '')
             if not arn.startswith('arn:'):
                 continue
+            protocol = str(subscription.get('Protocol', '')).lower()
             endpoint = str(subscription.get('Endpoint', '')).lower()
-            if endpoint in addresses or (keep_only is not None and endpoint not in keep_only):
+            # Only the email endpoints of the subscription flow are considered; an endpoint of any
+            # other protocol (SQS, Lambda, HTTPS, application) belongs to its operator and stays.
+            if protocol == SUBSCRIBE_PROTOCOL and endpoint in addresses:
+                arns.append(arn)
+            elif keep_only is not None and protocol in EMAIL_PROTOCOLS and endpoint not in keep_only:
                 arns.append(arn)
         pages += 1
         next_token = page.get('NextToken')
