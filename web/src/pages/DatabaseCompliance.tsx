@@ -281,7 +281,11 @@ const DatabaseCompliancePage: React.FC = () => {
 
     // The database's schema binding. The control is offered to a caller who may list schemas and
     // bind or unbind one; asset-level bindings are set in the asset editor.
-    const { can: canCallRoute, loading: routesLoading, failed: routesFailed } = useAllowedRoutes();
+    const {
+        can: canCallRoute,
+        loading: routesLoading,
+        failed: routesFailed,
+    } = useAllowedRoutes({ databaseId });
     // The decision comes from the API's route listing. Nothing is read while it loads; when the
     // listing itself cannot be fetched the page reads as before and the API answers each call.
     const routesDecided = !routesLoading;
@@ -299,7 +303,7 @@ const DatabaseCompliancePage: React.FC = () => {
     const [revoking, setRevoking] = useState(false);
     // The breadcrumb and asset names link to the assets and asset pages only when the caller may
     // open them.
-    const { canOpenDatabaseAssets, canOpenAsset } = useAssetPageAccess();
+    const { canOpenDatabaseAssets, canOpenAsset } = useAssetPageAccess({ databaseId });
     const [schemaOptions, setSchemaOptions] = useState<SelectProps.Option[]>([]);
     const [loadingSchemas, setLoadingSchemas] = useState(false);
     const [selectedSchema, setSelectedSchema] = useState<SelectProps.Option | null>(null);

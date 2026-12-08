@@ -199,8 +199,9 @@ test.describe("Compliance pages", () => {
         const binding = page.getByText(/^(Schema: .+|No compliance schema bound)$/);
         await expect(binding.or(noAccess).first()).toBeVisible({ timeout: 60_000 });
         if (await noAccess.isVisible()) {
-            // A role the API refuses the overview sees the explanation, never a partial page.
-            const routes = await allowedApiRoutes(page);
+            // A role the API refuses the overview sees the explanation, never a partial page. The page
+            // reads the listing for its database.
+            const routes = await allowedApiRoutes(page, { databaseId });
             if (routes) {
                 expect(routeAllowed(routes, "GET", "/compliance/state/{databaseId}")).toBe(false);
             }

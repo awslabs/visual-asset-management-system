@@ -9,8 +9,8 @@
  *
  * Every allow or deny the page shows comes from `GET /auth/routes/api/allowed` through
  * `useAllowedRoutes`; the API still authorizes each call. A gated case withdraws one route from the
- * answer (`denyApiRoutes`) and expects the control disabled with its reason. Edit is not gated: a
- * role may hold PUT on the asset route for one database only, which the listing cannot report, so the
+ * answer (`denyApiRoutes`) and expects the control disabled with its reason. Edit stays ungated by the
+ * owner's choice for #2451 (the unscoped listing cannot report a PUT granted for one database), so the
  * Edit case expects the button enabled for every role, also with the route withdrawn. Run the suite as
  * the administrator, a `database-readonly` role and a `database-user` role.
  *

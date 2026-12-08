@@ -58,11 +58,15 @@ const VIEWER_KEY_ROUTE = "/addon/miris/viewer-key";
 const STREAM_ROUTES = [STATUS_ROUTE, VIEWER_KEY_ROUTE];
 const mockCan = jest.fn();
 const mockRoutesState = { loading: false, failed: false };
+const mockRoutesScope = jest.fn();
 jest.mock("../../../features/orchestration/permissions/useAllowedRoutes", () => ({
-    useAllowedRoutes: () => ({
-        ...mockRoutesState,
-        can: (...args: unknown[]) => mockCan(...args),
-    }),
+    useAllowedRoutes: (scope?: unknown) => {
+        mockRoutesScope(scope);
+        return {
+            ...mockRoutesState,
+            can: (...args: unknown[]) => mockCan(...args),
+        };
+    },
 }));
 // Every role in these tests may read the stream status and mint a viewer key unless a test says
 // otherwise; `allowRoutes` adds the routes a test needs on top of those two.
@@ -881,6 +885,16 @@ describe("MirisStreamViewerComponent", () => {
             expect(mockMintMirisViewerKey).not.toHaveBeenCalled();
             expect(mockLoadMirisStream).not.toHaveBeenCalled();
             expect(sceneElement()).toBeNull();
+        });
+
+        it("reads the route listing for the file's database and asset", async () => {
+            renderViewer();
+            await waitForScene();
+            expect(mockRoutesScope).toHaveBeenCalledWith({
+                databaseId: baseProps.databaseId,
+                assetId: baseProps.assetId,
+            });
+            expect(mockRoutesScope).not.toHaveBeenCalledWith(undefined);
         });
 
         it("waits for the route listing before calling either route", async () => {

@@ -6,6 +6,7 @@
 import { test, expect, Page } from "@playwright/test";
 import {
     allowedApiRoutes,
+    cardDatabaseId,
     AllowedApiRoute,
     collectPageErrors,
     expectNoPageOverflowX,
@@ -92,7 +93,9 @@ test.describe("Workflows page", () => {
     }) => {
         const name = await firstCardName(page, { system: false });
         test.skip(!name, "No workflow other than the system records in this environment");
-        const routes = await allowedApiRoutes(page);
+        const routes = await allowedApiRoutes(page, {
+            databaseId: await cardDatabaseId(page, name!),
+        });
         test.skip(!routes, "The role's allowed API routes could not be read (no API context)");
         const actions = Object.keys(LABELS) as (keyof typeof LABELS)[];
         test.skip(
@@ -125,7 +128,9 @@ test.describe("Workflows page", () => {
     }) => {
         const name = await firstCardName(page, { system: true });
         test.skip(!name, "No system workflow in this environment");
-        const routes = await allowedApiRoutes(page);
+        const routes = await allowedApiRoutes(page, {
+            databaseId: await cardDatabaseId(page, name!),
+        });
         test.skip(!routes, "The role's allowed API routes could not be read (no API context)");
         await openCardMenu(page, name!);
         await expect(menuItem(page, "View")).toBeVisible();

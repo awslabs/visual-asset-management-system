@@ -443,11 +443,14 @@ test("a permission-limited role gets no write controls where the API refuses, an
         expect(second, "API context for the second user").toBeTruthy();
         const routes = await allowedApiRoutes(page);
         expect(routes, "allowed routes for the second user").toBeTruthy();
+        // The database's compliance page and its Quarantine rows read the listing for that database.
+        const databaseRoutes = await allowedApiRoutes(page, { databaseId: scratch.databaseId });
+        expect(databaseRoutes, "allowed routes for the second user on the database").toBeTruthy();
 
         const mayCreate = routeAllowed(routes!, "POST", "/compliance/schemas");
-        const mayBind = routeAllowed(routes!, "PUT", "/compliance/bind/{databaseId}");
+        const mayBind = routeAllowed(databaseRoutes!, "PUT", "/compliance/bind/{databaseId}");
         const mayRelease = routeAllowed(
-            routes!,
+            databaseRoutes!,
             "POST",
             "/compliance/quarantine/{databaseId}/{assetId}/release"
         );
@@ -499,8 +502,18 @@ test("a permission-limited role gets no write controls where the API refuses, an
             );
             expect([403, 404], JSON.stringify(refused.body)).toContain(refused.status);
             await gotoFresh(page, "/#/compliance/quarantine/");
+            const quarantined = page.getByRole("heading", { name: /^Quarantined / });
+            await expect(
+                quarantined.or(page.getByText("You do not have access to this page")).first()
+            ).toBeVisible({ timeout: 45_000 });
             await page.waitForLoadState("networkidle").catch(() => undefined);
-            await expect(page.getByRole("button", { name: /^Release / })).toHaveCount(0);
+            // Each row is decided for its own database, so only the scratch asset's row is checked:
+            // the role may release in another database.
+            if (await quarantined.isVisible()) {
+                await page.getByPlaceholder(/^Search .* name or ID$/).fill(scratch.assetId);
+            }
+            const row = rowWith(page, scratch.assetId);
+            await expect(row.getByRole("button", { name: /^Release / })).toHaveCount(0);
         }
     } finally {
         await other.close();
