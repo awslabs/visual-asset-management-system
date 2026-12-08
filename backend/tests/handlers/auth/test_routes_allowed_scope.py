@@ -15,6 +15,7 @@ with the template service's own substitution and conversion):
 
 import json
 import os
+import pathlib
 import re
 from unittest.mock import MagicMock, patch
 
@@ -558,16 +559,16 @@ class TestScopedCheckTable:
     def test_the_archived_suffix_is_the_enforcers(self):
         assert sc.ARCHIVED_DATABASE_ID_SUFFIX == authz_module.ARCHIVED_DATABASE_ID_SUFFIX
 
-    def test_the_handler_cases_cover_every_object_type_and_action_the_table_decides(self):
-        """Each pair is driven through a handler by a test_scoped_listing_checks_*.py module."""
-        decided = {(check.object_type, check.action)
-                   for checks in sc.SCOPED_TIER_TWO_CHECKS.values() for check in checks
-                   if check.record != sc.RECORD_UNKNOWN}
-        covered = set()
-        for case in HANDLER_CASES:
-            first = sc.SCOPED_TIER_TWO_CHECKS[(case.template, case.method)][0]
-            covered.add((first.object_type, first.action))
-        assert decided - covered == set()
+    def test_the_handler_cases_are_one_per_table_entry(self):
+        """Each entry is driven through its handler by a test_scoped_listing_checks_*.py module."""
+        routes = [(case.template, case.method) for case in HANDLER_CASES]
+        assert len(routes) == len(set(routes))
+        assert set(routes) == set(sc.SCOPED_TIER_TWO_CHECKS)
+
+    def test_every_handler_case_directory_has_its_test_module(self):
+        handlers_dir = pathlib.Path(__file__).resolve().parent.parent
+        for directory in {case.module.split(".")[0] for case in HANDLER_CASES}:
+            assert (handlers_dir / directory / f"test_scoped_listing_checks_{directory}.py").is_file()
 
     def test_the_handler_cases_cover_every_archived_form(self):
         archived = {route for route, checks in sc.SCOPED_TIER_TWO_CHECKS.items()
