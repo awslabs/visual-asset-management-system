@@ -24,6 +24,9 @@ from common.dynamodb import (
     MAX_PAGINATION_PAGE_SIZE,
 )
 from common.constants import STANDARD_JSON_RESPONSE
+from common.pagingToken import (
+    bind_request, issue_token, read_optional_token, PagingTokenUnavailableError,
+)
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, validation_error_message
 from models.tag import (
     GetTagsRequestModel, TagResponseModel, TagOperationResponseModel
@@ -162,12 +165,13 @@ def get_tags(query_params):
             # build_full_result() accumulates pages until MaxItems is reached, so the budget is
             # bounded at the shared ceiling here as well as by the caller's validation -- the list
             # handler falls back to raw query parameters when the request model rejects them.
+            # The startingToken carries the paginator's own NextToken, sealed (common.pagingToken).
             page_iterator_tags = paginator.paginate(
                 TableName=tag_db_table_name,
                 PaginationConfig={
                     'MaxItems': min(int(query_params['maxItems']), MAX_PAGINATION_MAX_ITEMS),
                     'PageSize': min(int(query_params['pageSize']), MAX_PAGINATION_PAGE_SIZE),
-                    'StartingToken': query_params.get('startingToken')
+                    'StartingToken': read_optional_token(query_params.get('startingToken'))
                 }
             ).build_full_result()
             raw_tags = [
@@ -175,7 +179,7 @@ def get_tags(query_params):
                 for tag in page_iterator_tags["Items"]
             ]
             if 'NextToken' in page_iterator_tags:
-                next_token = page_iterator_tags['NextToken']
+                next_token = issue_token(page_iterator_tags['NextToken'])
 
         authorized_tags = []
 
@@ -207,7 +211,9 @@ def get_tags(query_params):
 
         return result
         
-    except VAMSGeneralErrorResponse:
+    except (VAMSGeneralErrorResponse, PagingTokenUnavailableError):
+        # A refused pagination token carries its own caller-facing message, and a token that cannot
+        # be issued or read is a server error; the catch-all below would replace either.
         raise
     except Exception as e:
         logger.exception(f"Error getting tags: {e}")
@@ -386,6 +392,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     """Lambda handler for tag service APIs"""
     global claims_and_roles
     claims_and_roles = request_to_claims(event)
+    bind_request(event, claims_and_roles)
     
     try:
         # Parse request

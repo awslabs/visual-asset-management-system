@@ -16,6 +16,10 @@ from handlers.authz import CasbinEnforcer
 from customLogging.logger import safeLogger
 from customLogging.auditLogging import audited_handler, log_action
 from common.dynamodb import validate_pagination_info
+from common.pagingToken import (
+    bind_request, issue_token, read_optional_token, InvalidPagingTokenError,
+    PagingTokenUnavailableError,
+)
 from common.tagScope import GLOBAL_SCOPE, normalize_scope
 
 # GSI on the tag-type table's name attribute, used for cross-scope name lookups.
@@ -109,12 +113,13 @@ def get_tag_types(query_params: dict, claims_and_roles: dict) -> dict:
         elif scope == 'global':
             raw_tag_type_items = _query_all_in_partition(tag_type_table, GLOBAL_SCOPE)
         else:
+            # The startingToken carries the paginator's own NextToken, sealed (common.pagingToken).
             page_iterator_tag_types = paginator.paginate(
                 TableName=tag_type_table_name,
                 PaginationConfig={
                     'MaxItems': int(query_params['maxItems']),
                     'PageSize': int(query_params['pageSize']),
-                    'StartingToken': query_params.get('startingToken')
+                    'StartingToken': read_optional_token(query_params.get('startingToken'))
                 }
             ).build_full_result()
             raw_tag_type_items = [
@@ -122,7 +127,7 @@ def get_tag_types(query_params: dict, claims_and_roles: dict) -> dict:
                 for tt in page_iterator_tag_types.get("Items", [])
             ]
             if 'NextToken' in page_iterator_tag_types:
-                tag_type_next_token = page_iterator_tag_types['NextToken']
+                tag_type_next_token = issue_token(page_iterator_tag_types['NextToken'])
 
         # Get all tags (no pagination needed for tags lookup)
         raw_tag_items = []
@@ -197,6 +202,10 @@ def get_tag_types(query_params: dict, claims_and_roles: dict) -> dict:
 
         return result
         
+    except (InvalidPagingTokenError, PagingTokenUnavailableError):
+        # A refused pagination token carries its own caller-facing message, and a token that cannot
+        # be issued or read is a server error; the catch-all below would replace either.
+        raise
     except Exception as e:
         logger.exception(f"Error getting tag types: {e}")
         raise VAMSGeneralErrorResponse("Error retrieving tag types")
@@ -430,6 +439,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
     """Lambda handler for tag type service operations (GET, DELETE)"""
     global claims_and_roles
     claims_and_roles = request_to_claims(event)
+    bind_request(event, claims_and_roles)
     
     try:
         # Parse request

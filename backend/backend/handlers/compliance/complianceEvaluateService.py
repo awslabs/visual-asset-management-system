@@ -41,6 +41,7 @@ from common.compliance.assetAccess import (
 )
 from common.compliance import knownDatabase
 from common.compliance.knownDatabase import database_not_found
+from common.pagingToken import bind_request
 from common.validators import validate
 from common.compliance.routeAudit import (
     audit_outcome, created_value, failure_outcome, request_parameters, response_count,
@@ -136,6 +137,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
 def _handle_request(event) -> APIGatewayProxyResponseV2:
     global claims_and_roles
     claims_and_roles = request_to_claims(event)
+    bind_request(event, claims_and_roles)
 
     try:
         method = event["requestContext"]["http"]["method"]
@@ -981,7 +983,7 @@ def get_evaluations(event, database_id, asset_id, query_params):
     }
     starting_token = query_params.get("startingToken")
     if starting_token:
-        exclusive_start_key = _decode_key_token(starting_token, EVALUATION_ASSET_INDEX_KEY_ATTRIBUTES)
+        exclusive_start_key = listing.decode_token(starting_token, EVALUATION_ASSET_INDEX_KEY_ATTRIBUTES)
         # A token of another asset's history names another partition of the index, which DynamoDB
         # refuses as a start key.
         if exclusive_start_key is None or \
@@ -994,8 +996,7 @@ def get_evaluations(event, database_id, asset_id, query_params):
     result = {"evaluations": [failure_access.evaluation_for_caller(reads, evaluation)
                               for evaluation in response.get("Items", [])]}
     if "LastEvaluatedKey" in response:
-        result["NextToken"] = base64.b64encode(
-            json.dumps(response["LastEvaluatedKey"], default=str).encode("utf-8")).decode("utf-8")
+        result["NextToken"] = listing.encode_token(response["LastEvaluatedKey"])
     return success(body=result)
 
 
@@ -1348,20 +1349,3 @@ def _index_backfilling(error):
     details = error.response.get("Error", {}) if hasattr(error, "response") else {}
     return (details.get("Code") == "ValidationException"
             and "backfilling" in str(details.get("Message", "")).lower())
-
-
-def _decode_key_token(token, key_attributes):
-    """The index key a Base64 JSON token carries, or None when the token is malformed — not Base64
-    JSON, not an object, or missing a string value for one of `key_attributes` (a key from another
-    listing would otherwise reach DynamoDB and fail the request as an internal error)."""
-    try:
-        decoded = json.loads(base64.b64decode(token, validate=True).decode("utf-8"))
-    except (ValueError, TypeError):
-        return None
-    if not isinstance(decoded, dict):
-        return None
-    if any(not isinstance(decoded.get(name), str) for name in key_attributes):
-        return None
-    return {name: decoded[name] for name in key_attributes}
-
-
