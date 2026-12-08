@@ -59,3 +59,17 @@ export const HOST_FOOTER_TOP_PX = 59;
  * viewer never writes a literal `bottom` for a box on the right side.
  */
 export const aboveHostFooter = (gap: number): string => `${HOST_FOOTER_TOP_PX + gap}px`;
+
+/**
+ * How far in from the viewer's right edge the host's wide and fullscreen buttons reach (15px from the
+ * edge, 10px of padding on each side and two 24px buttons with 10px between them).
+ */
+export const HOST_FOOTER_REACH_PX = 93;
+
+/**
+ * Max width of a box anchored in the bottom-left corner at `leftInset` pixels from the left edge, so its
+ * right end stays clear of the host's buttons (`gap` pixels) at any viewer width (#2476). A viewer never
+ * gives a bottom-left box a width that can reach the footer's corner.
+ */
+export const clearOfHostFooter = (preferredPx: number, leftInset: number, gap = 8): string =>
+    `min(${preferredPx}px, calc(100% - ${leftInset + HOST_FOOTER_REACH_PX + gap}px))`;
