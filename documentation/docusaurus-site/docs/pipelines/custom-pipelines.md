@@ -979,6 +979,8 @@ environment values itself and needs `events:PutEvents` on the orchestration bus.
 | A log group the pipeline writes to        | It is listed as a log source of the step, labelled and tied to its stage, and its events appear under the step's logs without an operator needing to know where the pipeline logs.  |
 | A compute job the pipeline submits itself | Aborting terminates the job rather than leaving it running and billing, and its status and container log stream are resolved from the job itself.                                   |
 
+The execution functions stop and read a nested Step Functions execution only when its state machine is named with the deployment name or a `vams-` prefix, or carries the tag `vams:stackname` with the value of the core stack name. A state machine in a pipeline deployed as its own stack, or in an externally owned pipeline bridge, needs that tag for an abort to stop its sub-execution.
+
 `resourceType` is what keeps this open-ended: the registration path validates and stores whichever locator
 keys are reported (`executionArn`, `jobId`, `jobArn`, `taskArn`, `clusterArn`, `farmId`, `queueId`,
 `trainingJobArn`, `pipelineExecutionArn`, or a generic `arn`). A type VAMS cannot stop is still recorded with

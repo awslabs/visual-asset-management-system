@@ -10,7 +10,11 @@ import * as iam from "aws-cdk-lib/aws-iam";
 import * as s3 from "aws-cdk-lib/aws-s3";
 import { Construct } from "constructs";
 import { Duration, Names } from "aws-cdk-lib";
-import { addIamNagSuppressions, suppressCdkNagErrorsByGrantReadWrite } from "../helper/security";
+import {
+    addIamNagSuppressions,
+    suppressCdkNagErrorsByGrantReadWrite,
+    suppressCdkNagUnscopableResourceWildcard,
+} from "../helper/security";
 import {
     storageResources,
     ASSET_LOCATION_INDEX,
@@ -55,9 +59,44 @@ const BACKEND_GENERATED_NAME_PATTERN = "vams-*";
 // 'PcPotreeViewerProcessingStateMachine92DD7A15-90NUO0WAz4Ct'), so they carry neither the config
 // name nor the 'vams-' prefix. Aborting a workflow execution has to stop the registered sub-execution
 // as well, or the parent is marked ABORTED while the pipeline state machine — and the AWS Batch job
-// it is waiting on — keeps running. IAM offers no name pattern that covers these, so the abort and
-// log-read scope for sub-executions is account/region-wide on Step Functions executions.
+// it is waiting on — keeps running. IAM offers no name pattern that covers these, so they are matched
+// by the `vams:stackname` tag the core stack puts on every state machine it creates (see
+// subStateMachineStatement): a state machine of another deployment, or one this deployment does not
+// own, is out of scope.
 const PIPELINE_SUB_STATE_MACHINE_PATTERN = "*";
+
+/** Every AWS Batch job of this account and Region (job ids carry no deployment prefix). */
+function batchJobArnPattern(config: Config.Config): string {
+    return `arn:${Partition()}:batch:${config.env.region}:${config.env.account}:job/*`;
+}
+
+/** The tag the core stack puts on each resource it owns, the deployment's own core stack name. */
+const DEPLOYMENT_TAG_KEY = "vams:stackname";
+
+/**
+ * Statement for Step Functions actions on the pipeline sub-state-machines this deployment owns: any
+ * state machine or execution name, but only where the state machine carries this deployment's
+ * `vams:stackname` tag. Step Functions evaluates `aws:ResourceTag` on an execution against its state
+ * machine's tags. Account, Region and partition come from the service helper.
+ */
+function subStateMachineStatement(
+    config: Config.Config,
+    actions: string[],
+    kinds: ("statemachine" | "execution")[]
+): iam.PolicyStatement {
+    return new iam.PolicyStatement({
+        effect: iam.Effect.ALLOW,
+        actions: actions,
+        resources: kinds.map((kind) =>
+            kind === "statemachine"
+                ? IAMArn(PIPELINE_SUB_STATE_MACHINE_PATTERN).statemachine
+                : IAMArn(PIPELINE_SUB_STATE_MACHINE_PATTERN).statemachineExecution
+        ),
+        conditions: {
+            StringEquals: { ["aws:ResourceTag/" + DEPLOYMENT_TAG_KEY]: config.env.coreStackName },
+        },
+    });
+}
 
 // One sentence, shared by the abort and failure paths: cdk-nag stamps a reason onto every resource it
 // applies to, so its length is a template-body cost (see infra/CLAUDE.md, API stack ceilings).
@@ -491,11 +530,7 @@ function addCompletionEventPublish(fun: lambda.Function, storageResources: stora
 /** Every Step Functions state machine and execution ARN pattern a VAMS run and its registered pipeline
  * sub-executions run under (CDK-generated sub-state-machine names, see the constant above). */
 function executionStateMachineArns(config: Config.Config, kind: "statemachine" | "execution") {
-    return [
-        "*" + config.name + "*",
-        BACKEND_GENERATED_NAME_PATTERN,
-        PIPELINE_SUB_STATE_MACHINE_PATTERN,
-    ]
+    return ["*" + config.name + "*", BACKEND_GENERATED_NAME_PATTERN]
         .map((pattern) => IAMArn(pattern))
         .map((arn) => (kind === "statemachine" ? arn.statemachine : arn.statemachineExecution));
 }
@@ -634,16 +669,23 @@ export function buildExecutionServiceFunction(
         })
     );
     fun.addToRolePolicy(
+        subStateMachineStatement(
+            config,
+            ["states:DescribeExecution", "states:StopExecution"],
+            ["execution"]
+        )
+    );
+    fun.addToRolePolicy(
         new iam.PolicyStatement({
             effect: iam.Effect.ALLOW,
             // Terminate a Batch job a pipeline registered as an abortable sub-process. Needed only
             // for jobs a pipeline submits ITSELF: a job submitted through the Step Functions `.sync`
             // Batch integration is stopped by StopExecution on its state machine (granted above).
             // AWS Batch generates job ids with no deployment-specific prefix to scope on, so the
-            // resource is a wildcard; the abort path only ever passes an id read from a registration
-            // row on the execution being aborted.
+            // resource is every job of this account and Region; the abort path only ever passes an id
+            // read from a registration row on the execution being aborted.
             actions: ["batch:TerminateJob"],
-            resources: ["*"],
+            resources: [batchJobArnPattern(config)],
         })
     );
     // Gated the same way the createJob grant is: with the execution type disabled no pipeline can be
@@ -698,6 +740,17 @@ function addExecutionReadGrants(fun: lambda.Function, config: Config.Config) {
         })
     );
     fun.addToRolePolicy(
+        subStateMachineStatement(
+            config,
+            [
+                "states:DescribeExecution",
+                "states:GetExecutionHistory",
+                "states:DescribeStateMachine",
+            ],
+            ["statemachine", "execution"]
+        )
+    );
+    fun.addToRolePolicy(
         new iam.PolicyStatement({
             effect: iam.Effect.ALLOW,
             // DescribeJobs supports no resource-level scoping (its only resource type is `*`); the
@@ -705,6 +758,11 @@ function addExecutionReadGrants(fun: lambda.Function, config: Config.Config) {
             actions: ["batch:DescribeJobs"],
             resources: ["*"],
         })
+    );
+    suppressCdkNagUnscopableResourceWildcard(
+        fun,
+        "batch:DescribeJobs is read-only and supports no resource-level permissions, so Resource " +
+            "must be '*'."
     );
     addSageMakerSubProcessGrant(fun, config, false);
 }
@@ -1266,11 +1324,12 @@ export function buildHandleExecutionErrorFunction(
                 IAMArn("*" + config.name + "*").statemachineExecution,
                 IAMArn(BACKEND_GENERATED_NAME_PATTERN).statemachine,
                 IAMArn(BACKEND_GENERATED_NAME_PATTERN).statemachineExecution,
-                // Registered pipeline sub-executions (CDK-generated names — see the constant above).
-                IAMArn(PIPELINE_SUB_STATE_MACHINE_PATTERN).statemachine,
-                IAMArn(PIPELINE_SUB_STATE_MACHINE_PATTERN).statemachineExecution,
             ],
         })
+    );
+    // Registered pipeline sub-executions (CDK-generated names, matched by tag — see the constant above).
+    fun.addToRolePolicy(
+        subStateMachineStatement(config, ["states:StopExecution"], ["statemachine", "execution"])
     );
     fun.addToRolePolicy(
         new iam.PolicyStatement({
@@ -1278,10 +1337,11 @@ export function buildHandleExecutionErrorFunction(
             // Terminate a Batch job a pipeline submitted ITSELF and registered: a job submitted
             // through the Step Functions `.sync` Batch integration is stopped by StopExecution on
             // its state machine (granted above). AWS Batch generates job ids with no
-            // deployment-specific prefix to scope on, so the resource is a wildcard; the handler
-            // only ever passes an id read from a registration row on the failing execution.
+            // deployment-specific prefix to scope on, so the resource is every job of this account and
+            // Region; the handler only ever passes an id read from a registration row on the failing
+            // execution.
             actions: ["batch:TerminateJob"],
-            resources: ["*"],
+            resources: [batchJobArnPattern(config)],
         })
     );
     fun.addToRolePolicy(

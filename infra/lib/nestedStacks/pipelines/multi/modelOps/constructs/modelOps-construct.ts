@@ -496,13 +496,28 @@ export class ModelOpsConstruct extends NestedStack {
                 },
                 {
                     id: "AwsSolutions-IAM5",
-                    reason: reason,
+                    reason: "Object ARNs of the named asset and auxiliary buckets: a bucket grant covers its objects, and Amazon S3 expresses that only as the bucket ARN plus a key wildcard.",
                     appliesTo: [
                         {
                             // https://github.com/cdklabs/cdk-nag#suppressing-a-rule
-                            regex: "/^Resource::.*/g",
+                            regex: "/^Resource::<.*Bucket.*\\.Arn>\\/(\\*|pipelines\\/modelops\\.staged-inputs\\/\\*)$/g",
                         },
                     ],
+                },
+                {
+                    id: "AwsSolutions-IAM5",
+                    reason: "Qualifier ARNs of one named function: grantInvoke covers its versions and aliases, which reaches no other function.",
+                    appliesTo: [{ regex: "/^Resource::<.*\\.Arn>:\\*$/g" }],
+                },
+                {
+                    id: "AwsSolutions-IAM5",
+                    reason: "states:SendTaskSuccess and SendTaskFailure take a task token and support no resource-level scoping; the executions holding the tokens are created per run. Scoped to this account and Region.",
+                    appliesTo: [{ regex: "/^Resource::arn:[^:]+:states:[^:]+:\\d+:\\*$/g" }],
+                },
+                {
+                    id: "AwsSolutions-IAM5",
+                    reason: "All revisions of this pipeline's one ECS task definition: the Step Functions ECS RunTask integration grants the task definition family with a revision wildcard.",
+                    appliesTo: [{ regex: "/^Resource::arn:.*Ref.*TaskDefinition.*:\\*$/g" }],
                 },
             ],
             true

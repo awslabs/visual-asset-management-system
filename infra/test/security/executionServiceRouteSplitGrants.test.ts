@@ -327,6 +327,40 @@ describe.each(ALL_TEMPLATES)("execution service route split (%s template)", (nam
         expect(logReads("executionLogs").length).toBeGreaterThan(4);
     });
 
+    test("no execution function holds Step Functions or Batch actions on an unscoped resource", () => {
+        for (const construct of [
+            "executionService",
+            "executionDetails",
+            "executionLogs",
+            "handleExecutionError",
+        ]) {
+            const statements = roleDocs(synth, roleId(synth, stack, construct), stack).flatMap(
+                ([, doc]) => (doc?.Statement ?? []) as any[]
+            );
+            for (const st of statements) {
+                const actions = ([] as string[]).concat(st.Action ?? []);
+                const resources = ([] as any[]).concat(st.Resource ?? []);
+                if (!actions.some((a) => /^(states|batch):(Stop|Terminate|Describe|Get)/.test(a))) {
+                    continue;
+                }
+                const batchOnly = actions.every((a) => a === "batch:DescribeJobs");
+                for (const r of resources) {
+                    if (typeof r !== "string") continue;
+                    if (batchOnly) continue; // DescribeJobs publishes no resource type.
+                    // No bare `*` and no account-wide Step Functions pattern without the tag condition.
+                    expect([construct, r]).not.toEqual([construct, "*"]);
+                    if (/:(execution|stateMachine):\*$/.test(r)) {
+                        expect([
+                            construct,
+                            st.Condition?.StringEquals?.["aws:ResourceTag/vams:stackname"] !==
+                                undefined,
+                        ]).toEqual([construct, true]);
+                    }
+                }
+            }
+        }
+    });
+
     test("the large object copy grants land on the function whose routes use them", () => {
         const statementsOf = (construct: string) =>
             roleDocs(synth, roleId(synth, stack, construct), stack).flatMap(
@@ -358,6 +392,10 @@ describe.each(ALL_TEMPLATES)("execution service route split (%s template)", (nam
                     .some((r) => typeof r === "string" && /:execution:\*$/.test(r))
         );
         expect(abortStop).toHaveLength(1);
+        // Every-execution scope is limited to state machines carrying this deployment's tag.
+        expect(
+            abortStop[0].Condition?.StringEquals?.["aws:ResourceTag/vams:stackname"]
+        ).toBeTruthy();
         // The details read lists the copies and describes one whose execution ended unreported.
         expect(copyActions("executionDetails")).toEqual([
             "dynamodb:Query",
