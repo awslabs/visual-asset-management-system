@@ -1,10 +1,10 @@
 {
-    "comments": "Configuration for the VAMS v2.6 to v2.7 migration (asset location folder keys + asset location file to folder + orphaned workflow-trigger cleanup + bucket read constraints + vector index backfill + system-pipeline retirement report + comment and subscription keys + asset location index backfill). The single script v2.6_to_v2.7_migration.py runs all steps; select one with --steps. commentSubscriptionKeys runs first, then assetLocationFolderKeys, first of the location steps, then assetLocationFileToFolder; assetLocationIndex runs last: the index is built from the fixed keys.",
+    "comments": "Configuration for the VAMS v2.6 to v2.7 migration (asset location folder keys + asset location file to folder + orphaned workflow-trigger cleanup + bucket read constraints + vector index backfill + system-pipeline retirement report + comment and subscription keys + asset location index backfill). The single script v2.6_to_v2.7_migration.py runs all steps; select one with --steps. commentSubscriptionKeys runs first, then assetLocationFolderKeys, first of the location steps, then assetLocationFileToFolder; assetLocationIndex follows fileVersionHistoryBackfill and runs before searchValueCopies, vectorBackfill and metadataBackfill: the index is built from the fixed keys.",
 
     "_comment_prefix": "Required: SSM resource-name base prefix from the CDK core stack output 'ResourceNamesSSMParamPrefixOutput' (format: /{configName}-{baseStackName}-{region}/resourceNames). Every table and function name below is resolved from it; the explicit overrides are only needed when the prefix is not filled in.",
     "resource_names_ssm_param_prefix": "<RESOURCE_NAMES_SSM_PARAM_PREFIX>",
 
-    "_comment_location_tables": "Both location steps, assetLocationFolderKeys and assetLocationIndex, read these two tables. Each is resolved from the prefix; set it only to override that name.",
+    "_comment_location_tables": "The location steps, assetLocationFolderKeys and assetLocationIndex, read these two tables. Each is resolved from the prefix; set it only to override that name.",
     "asset_storage_table_name": null,
     "s3_asset_buckets_storage_table_name": null,
 
@@ -52,14 +52,21 @@
     "_comment_workflow_logging": "From v2.7 no state machine writes execution data (state input and output) to CloudWatch Logs. CloudFormation updates the machines the stacks define; the workflow state machines VAMS builds at run time are updated by this step: it turns the setting off on each workflow's state machine and on the published version its executions start on, and points the workflow record's workflowVersionArn at that version (conditional on the record still naming the version it read). The definition, role and tracing are not sent. A repeat changes nothing. At most 1000 machines are changed per run; re-run to resume (limit lowers it). The report goes to the output directory below (the current directory when null). Uses workflow_storage_table_name_v2 above.",
     "workflow_state_machine_logging_output_dir": null,
 
-    "_comment_lifecycle_report_step": "===== STEP: bucketsAndAssetLifecycleReport (report only; runs last, after workflowStateMachineLogging) =====",
+    "_comment_lifecycle_report_step": "===== STEP: bucketsAndAssetLifecycleReport (report only; runs after workflowStateMachineLogging, before searchValueCopies) =====",
     "_comment_lifecycle_report": "Lists records that need an administrator's decision after the upgrade and changes nothing, in a dry run and with --execute alike: bucket registrations that left the configuration (stored retired, reported as disconnected) with their databases and live and archived asset counts; the Lambda functions VAMS created for pipelines (whether the pipeline is archived, whether the function exists, whether it is tagged); empty assets that bucket sync created for a file placed directly under a base prefix; asset IDs with control characters; and, with report_orphan_folders true (or --report-orphan-folders), first-level folders under each active registration that hold only a folder marker and that no asset names. One JSON line per finding goes to bucketsAndAssetLifecycleReport-report-<UTC time>.jsonl in buckets_asset_lifecycle_report_output_dir (default: the working directory). report_orphan_folders lists each registration once, up to buckets_asset_lifecycle_report_max_keys keys (default 100000). Reads the S3 asset buckets, database, asset and pipeline tables (resolved from the prefix), Amazon S3 and AWS Lambda.",
     "buckets_asset_lifecycle_report_output_dir": null,
     "report_orphan_folders": false,
     "buckets_asset_lifecycle_report_max_keys": 100000,
+
+    "_comment_aux_collisions_report_step": "===== STEP: auxBaseCollisionsReport (report only; runs after bucketsAndAssetLifecycleReport) =====",
+    "_comment_aux_collisions_report": "Lists pairs of assets of one database in different bucket registrations whose locations overlap (one location inside the other, or a single file next to a folder of its own name), so they share preview and viewer data in the auxiliary bucket. Changes nothing, in a dry run and with --execute alike. One JSON line per pair goes to auxBaseCollisionsReport-report-<UTC time>.jsonl in aux_base_collisions_report_output_dir (default: the working directory); keep the report off GitHub. aux_base_collisions_report_max_pairs bounds the lines (default 1000). Reads the S3 asset buckets and asset tables (resolved from the prefix).",
+    "aux_base_collisions_report_output_dir": null,
+    "aux_base_collisions_report_max_pairs": 1000,
     "pipeline_storage_table_name_v2": null,
 
-    "_comment_search_value_copies_step": "===== STEP: searchValueCopies (runs before the backfills) =====",
+    "app_feature_enabled_storage_table_name": null,
+
+    "_comment_search_value_copies_step": "===== STEP: searchValueCopies (runs after assetLocationIndex, before the backfills) =====",
     "_comment_search_value_copies": "Re-sends every asset and file document to the OpenSearch indexes through the deployed OpenSearch reindexer (SSM key lambdaFunctions/crOsReindexer), so each document carries the lower-cased metadata and attribute value copies (txt_md_values, txt_ab_values) that keyword search matches ignoring letter case (#1302). The fields themselves are added to the existing indexes by the v2.7 deploy. Documents are overwritten in place (no clear), so search keeps answering. Skipped with exit 0 when OpenSearch is not enabled (no reindexer is published). A dry run asks the reindexer to count. It is idempotent. For an index too large for the Lambda's 15 minutes, use --async, or tools/reindex_utility.py --mode direct. os_reindexer_function_name overrides the published name.",
     "os_reindexer_function_name": null,
 
@@ -88,7 +95,7 @@
     "comment_subscription_writes_per_second": 25,
     "comment_subscription_resolution_file": null,
 
-    "_comment_index_step": "===== STEP: assetLocationIndex (required once after the v2.7 deploy) =====",
+    "_comment_index_step": "===== STEP: assetLocationIndex (required once after the v2.7 deploy; runs right after fileVersionHistoryBackfill and before searchValueCopies, vectorBackfill and metadataBackfill) =====",
     "_comment_index": "Writes locationBucket and locationKey on every asset row whose attributes are missing or differ from the row's location (one conditional UpdateItem per row, paced to asset_location_writes_per_second), verifies every row with strongly consistent scans, writes a report of the rows it could not index to asset_location_report_file, and writes the completion marker (SSM String parameter <prefix>/dataMigrations/assetLocationIndex) last. An interrupted run resumes from asset_location_checkpoint_file; a second run writes no row. A run stopped by limit never writes the marker. Makes no S3 call. It reads the asset and bucket registration tables named at the top of this file. Writes every asset row, so the account-id confirmation applies.",
     "asset_location_writes_per_second": 25,
     "asset_location_checkpoint_file": "asset_location_index_checkpoint.json",
@@ -188,7 +195,9 @@
         "  a repeat copies only what earlier runs left and never undoes a user's change; never writes a v2.6 row.",
         "assetLocationIndex: writes locationBucket and locationKey on every asset row, verifies them, writes a report",
         "  of the rows it could not index, then writes the completion marker the backend reads before any decision",
-        "  uses the location index. Required once after the v2.7 deploy; resumable and safe to repeat.",
+        "  uses the location index. Required once after the v2.7 deploy; resumable and safe to repeat. Under",
+        "  --steps all it runs before searchValueCopies, vectorBackfill and metadataBackfill, and a real run of",
+        "  those three is refused until the marker exists.",
         "",
         "=== SAFETY ===",
         "- Every run is a dry run unless --execute is given AND dry_run above is false. Dry run: orphanedTriggers",

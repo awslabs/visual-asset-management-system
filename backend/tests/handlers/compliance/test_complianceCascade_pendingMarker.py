@@ -61,13 +61,42 @@ def _marker(holder=OLD_ID):
             "triggeredByAssetId": PARENT, "claimedAt": "2026-10-25T10:00:00+00:00"}
 
 
+class _Call:
+    def __init__(self, kwargs):
+        self.kwargs = kwargs
+
+
+class _AuditRecorder:
+    """`write_audit` as a plain recorder. The threads of the race tests call it at the same time,
+    and a `MagicMock` builds its child mocks on first use, which is not thread-safe (#2469): a
+    thread can read a half-built child. A list append is atomic, and nothing is built lazily."""
+
+    def __init__(self):
+        self.call_args_list = []
+
+    def __call__(self, *args, **kwargs):
+        self.call_args_list.append(_Call(kwargs))
+
+
+class _AssetTable:
+    """The asset table of the trigger as a plain object: no archived row and no live row for any
+    asset, answered the same to every thread."""
+
+    def get_item(self, **kwargs):
+        return {}
+
+
+def _no_notification(*args, **kwargs):
+    return None
+
+
 class Deployment:
     """The cascade table, the cascade service and the trigger's open, sharing one resource."""
 
     def __init__(self, resource, table):
         self.resource = resource
         self.table = table
-        self.audit = MagicMock(name="write_audit")
+        self.audit = _AuditRecorder()
         self.invoke = MagicMock(name="invoke")
 
     def rows(self):
@@ -114,18 +143,18 @@ def deployment(*rows, invoke_raises=False):
             env.invoke.side_effect = RuntimeError("invoke failed")
         with patch.object(DynamoDBBackend, "transact_write_items", atomic), \
                 patch.object(trigger, "cascade_table", table), \
-                patch.object(trigger, "asset_table", MagicMock(name="asset_table")), \
-                patch(f"{STORE}.get_child_links", return_value=CHILDREN), \
+                patch.object(trigger, "asset_table", _AssetTable()), \
+                patch(f"{STORE}.get_child_links", new=lambda *a, **k: list(CHILDREN)), \
                 patch(f"{STORE}.write_audit", env.audit), \
-                patch(f"{STORE}.all_database_ids", return_value=[DB]), \
-                patch(NOTIFY), \
+                patch(f"{STORE}.all_database_ids", new=lambda *a, **k: [DB]), \
+                patch(NOTIFY, new=_no_notification), \
                 patch(f"{SVC}.request_to_claims", claims_for(USER)), \
                 patch(f"{SVC}.CasbinEnforcer", return_value=enforcer()), \
                 patch(f"{SVC}.dynamodb", resource), \
                 patch(f"{SVC}.cascade_table", table), \
                 patch(f"{SVC}.lambda_client", lambda_client), \
                 patch(f"{SVC}.cascade_executor_function_name", "vams-complianceCascadeExecutor"), \
-                patch(f"{STORE}.get_asset_item", return_value={"assetId": PARENT}):
+                patch(f"{STORE}.get_asset_item", new=lambda *a, **k: {"assetId": PARENT}):
             yield env
 
 

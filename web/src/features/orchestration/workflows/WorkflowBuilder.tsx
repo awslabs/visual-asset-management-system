@@ -252,7 +252,13 @@ const WorkflowBuilder: React.FC<WorkflowBuilderProps> = ({ mode, databaseId, wor
     const queryClient = useQueryClient();
     // Trigger writes go to their own endpoint with their own Tier-1 grant, so a role may create a
     // workflow yet be unable to set a trigger on it.
-    const { loading: permissionsLoading, failed: permissionsFailed, can } = useAllowedRoutes();
+    const {
+        loading: permissionsLoading,
+        failed: permissionsFailed,
+        can,
+    } = useAllowedRoutes({
+        databaseId,
+    });
     const canSetTriggers = can("PUT", TRIGGER_ROUTE);
     // The page is open to every role that may read the workflow; Enabled and Save change it, so they
     // follow the role's update route (web/CLAUDE.md 6.4: the route check runs first). A system

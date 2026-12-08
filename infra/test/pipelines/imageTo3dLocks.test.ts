@@ -564,6 +564,30 @@ describe("the dependency maintenance of #2108", () => {
     });
 });
 
+describe("the filelock 4.3.0 bump", () => {
+    const pinOf = (model: string) =>
+        new Map(
+            ["requirements-build.lock", "requirements.lock", "requirements-gpl.lock"].flatMap(
+                (file) =>
+                    exportPins(
+                        fs.readFileSync(path.join(CONTAINER_DIR, "locks", model, file), "utf-8")
+                    ).map((p) => [normalize(p.name), p.version] as [string, string])
+            )
+        ).get("filelock");
+
+    it.each(["hunyuan3d", "stable3dgen", "step1x3d", "triposr", "sam3d"])(
+        "locks filelock 4.3.0, the release that fixes the filelock advisories, in the %s image",
+        (model) => {
+            expect(pinOf(model)).toBe("4.3.0");
+            const frozen = fs.readFileSync(
+                path.join(CONTAINER_DIR, "locks", model, "frozen-set.txt"),
+                "utf-8"
+            );
+            expect(frozen).toMatch(/^filelock==4\.3\.0$/m);
+        }
+    );
+});
+
 describe("the shared requirement files", () => {
     const root = path.join(__dirname, "..", "..", "..");
     const exemptions = (): string[] =>

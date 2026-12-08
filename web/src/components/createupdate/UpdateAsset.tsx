@@ -99,11 +99,16 @@ const update = async (
             updateData: updateAssetData,
         });
         if (!Array.isArray(result) || result[0] !== true) {
+            const reason =
+                (Array.isArray(result) && result[1]) ||
+                "An error occurred during the update process";
+            // A 403 is the API refusing the role; lead with what that means, then the API's text.
             setError({
                 isError: true,
                 message:
-                    (Array.isArray(result) && result[1]) ||
-                    "An error occurred during the update process",
+                    Array.isArray(result) && result[2] === 403
+                        ? `Your role does not allow editing this ${Synonyms.asset}. ${reason}`
+                        : reason,
             });
             return false;
         }
@@ -141,7 +146,10 @@ export const UpdateAsset = ({ asset, ...props }: UpdateAssetProps) => {
     // Compliance schema binding: the field is shown only when the caller may list schemas and
     // bind one to the asset. The asset-level override is loaded first so an untouched field
     // leaves the existing binding alone.
-    const { can: canCallRoute } = useAllowedRoutes();
+    const { can: canCallRoute } = useAllowedRoutes({
+        databaseId: complianceDatabaseId,
+        assetId: asset?.assetId,
+    });
     const canBindComplianceSchema =
         canCallRoute("GET", COMPLIANCE_SCHEMAS_API_ROUTE) &&
         canCallRoute("PUT", COMPLIANCE_BIND_ASSET_API_ROUTE) &&

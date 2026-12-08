@@ -16,6 +16,8 @@ The add-on's other pages cover the rest: the [EDH Workstations User Guide](./use
 -   **Robotics and physical AI.** Engineers launch NVIDIA Isaac Sim desktops built from the `isaacsim` AMI recipe, which ships the VAMS Isaac Sim connector pre-installed and, with session bootstrap enabled, signed in as the launching user, so simulation assets move between VAMS and the Isaac Sim stage without a second sign-in. With containers enabled, the same add-on runs containerized simulation jobs on the EDH cluster from the **Simulations** tab.
 -   **Digital twins.** Teams that keep their as-built models in VAMS launch Amazon DCV desktops next to those models, optionally with the VAMS CLI signed in on the desktop.
 
+![A simulation playing in Isaac Sim on a desktop built from the isaacsim recipe: the Nova Carter robot drives between pallets in a warehouse, with the scene's props and navigation goals listed in the Stage panel](/img/edh_workstation_isaacsim_simulation_20261112_v2.7.webp)
+
 ---
 
 ## How VAMS integrates with EDH
@@ -1174,6 +1176,8 @@ The build reaches the Amazon Linux 2023 package repositories for the `update-lin
 ### Isaac Sim recipe
 
 The shipped `isaacsim` recipe builds an Ubuntu 24.04 virtual desktop carrying NVIDIA Isaac Sim, the VAMS CLI and the VAMS Isaac Sim connector. It is seeded with the other shipped recipes and built on demand from the **AMI Recipes** tab or `vamscli edh admin ami-recipe build isaacsim`; `buildOnDeploy` is off, so turning `amiBuilds.enabled` on does not start a 45-minute pipeline run by itself.
+
+![The Ubuntu desktop of a workstation built from the isaacsim recipe: Isaac Sim with a warehouse scene opened from VAMS, and the VAMS Connector window listing the asset's files with the Open Stage, Add USD Reference and Download Only actions](/img/edh_workstation_isaacsim_desktop_20261112_v2.7.webp)
 
 Isaac Sim and the Omniverse Kit it bundles are proprietary NVIDIA software, and VAMS redistributes none of it: the build downloads the archive from the URL the recipe names. An operator who builds the recipe accepts the NVIDIA Software License Agreement, and the image exports `OMNI_KIT_ACCEPT_EULA=Y` and `ACCEPT_EULA=Y` from `/etc/profile.d/vams-isaacsim.sh` for every user of every desktop launched from it, so no desktop user is shown the license prompt. The image declines NVIDIA data collection by default; an operator opts in for every desktop user with the recipe's `isaacSimDataCollectionConsent` parameter, as [NVIDIA data collection](#nvidia-data-collection) describes. EDH installs the NVIDIA GPU driver when the desktop first boots, which is subject to NVIDIA license terms as well. See [EDH Workstations Add-on Notice](../../additional/notices.md#edh-workstations-add-on-notice) for the licenses that apply.
 

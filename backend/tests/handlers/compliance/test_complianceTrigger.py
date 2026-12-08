@@ -1007,6 +1007,27 @@ class TestAnInsertCarriesNoCompletion:
         mocks["run_evaluation"].assert_not_called()
 
 
+@pytest.mark.unit
+class TestFlaggedProvenanceOnlyModify:
+    """The stream relay flags a provenance-only MODIFY (`vamsProvenanceOnly`) for the asset indexers
+    to skip; the stamp's MODIFY is what starts a compliance evaluation, so it is handled exactly
+    like the unflagged record."""
+
+    def _flagged(self):
+        message = _stream_message(event_name="MODIFY", change_source="metadataEdit",
+                                  change_at="2026-03-01T12:00:00+00:00")
+        message["vamsProvenanceOnly"] = True
+        return message
+
+    def test_a_flagged_modify_still_evaluates_a_bound_asset(self):
+        mocks = _run(_sns_event(self._flagged()), database_item=AUTO_EVAL_DB)
+        mocks["run_evaluation"].assert_called_once_with(DB, ASSET, SCHEMA, "SYSTEM_USER")
+
+    def test_a_flagged_modify_evaluates_nothing_without_a_binding(self):
+        mocks = _run(_sns_event(self._flagged()))
+        mocks["run_evaluation"].assert_not_called()
+
+
 # The instant an upload landed (S3 `eventTime` on the file path, the asset row's `lastChangeAt` on the
 # stream path) and the state row of an asset whose last evaluation started at a chosen offset from it.
 CHANGE_TIME_S3 = "2026-03-01T12:00:00.000Z"

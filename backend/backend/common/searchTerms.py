@@ -43,6 +43,85 @@ TOO_MANY_TERMS_MESSAGE = (
     f"use {MAX_SEARCH_TERMS} or fewer."
 )
 
+# OpenSearch counts the clauses of the whole query tree against max_clause_count (1,024 by default), so the
+# per-field cap above is not enough on its own: a keyword text, a metadata value or metadata query, tags, field
+# filters and the caller's permission filter add up (#2362). The finished query of each index is counted, and a
+# request over the budget is a 400 before the engine sees it. The budget is the engine limit less a reserve for
+# clauses the engine adds itself. 40 keyword terms alone (about 962 clauses on the file index) stay inside it.
+MAX_QUERY_CLAUSES = 1000
+
+TOO_MANY_CLAUSES_MESSAGE = (
+    "The search is too large for the search engine: {fields} {verb} too many words, phrases, tags "
+    "or filters. Use fewer of them, or search in separate requests."
+)
+
+# Leaf query types: one clause each
+_LEAF_QUERY_TYPES = {
+    "term", "terms", "wildcard", "regexp", "prefix", "exists", "match", "match_phrase", "range", "ids",
+    "match_all", "match_none", "geo_bounding_box", "geo_shape", "geo_distance", "fuzzy",
+}
+
+
+def count_query_string_terms(text: str) -> int:
+    """Terms of a query_string text, as the engine reads them: the text is split at whitespace that is not
+    escaped with a backslash and not inside a double-quoted phrase, so ``*p0\\ x0*`` and ``"p0 x0"`` are one term
+    each."""
+    terms = 0
+    in_term = False
+    in_quotes = False
+    escaped = False
+    for char in text:
+        if not escaped and not in_quotes and char.isspace():
+            in_term = False
+            continue
+        if not in_term:
+            terms += 1
+            in_term = True
+        if escaped:
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif char == '"':
+            in_quotes = not in_quotes
+    return terms
+
+
+def count_query_clauses(node: Any) -> int:
+    """Clauses OpenSearch counts for a query tree: one per leaf query, and one per field and term of a
+    ``query_string`` (the engine expands the text over each field)."""
+    if isinstance(node, list):
+        return sum(count_query_clauses(item) for item in node)
+    if not isinstance(node, dict):
+        return 0
+    total = 0
+    for key, value in node.items():
+        if key == "query_string" and isinstance(value, dict):
+            fields = value.get("fields") or [None]
+            terms = max(1, count_query_string_terms(str(value.get("query", ""))))
+            total += len(fields) * terms
+        elif key in _LEAF_QUERY_TYPES:
+            total += 1
+        else:
+            total += count_query_clauses(value)
+    return total
+
+
+def request_fields_sent(request: Any, names: Iterable[str]) -> str:
+    """The request fields that carry content, as a readable list for the message."""
+    sent = [name for name in names if getattr(request, name, None)]
+    if not sent:
+        return "the request"
+    return "`" + "`, `".join(sent) + "`" if len(sent) == 1 else "`" + "`, `".join(sent[:-1]) + "` and `" + sent[-1] + "`"
+
+
+def validate_query_clauses(queries: Iterable[Dict[str, Any]], sent_fields: str = "the request") -> None:
+    """Raise ValueError when any finished index query is over ``MAX_QUERY_CLAUSES``."""
+    for query in queries:
+        if count_query_clauses((query or {}).get("query")) > MAX_QUERY_CLAUSES:
+            verb = "together hold" if sent_fields.count("`") > 2 else "holds"
+            raise ValueError(TOO_MANY_CLAUSES_MESSAGE.format(fields=sent_fields, verb=verb))
+
+
 KEYWORD_CASE_WILDCARD = "wildcard"
 KEYWORD_CASE_REGEXP = "regexp"
 

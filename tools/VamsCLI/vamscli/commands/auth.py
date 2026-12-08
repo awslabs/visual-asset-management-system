@@ -1380,20 +1380,30 @@ def list_routes(ctx: click.Context, json_output: bool):
 
 
 @routes.command(name='allowed')
+@click.option('-d', '--database-id',
+              help='Decide each route with a {databaseId} segment for this database (may be GLOBAL)')
+@click.option('-a', '--asset-id',
+              help='Also decide {assetId} segments for this asset in the database (requires --database-id)')
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
 @click.pass_context
 @requires_setup_and_auth
-def allowed_routes(ctx: click.Context, json_output: bool):
+def allowed_routes(ctx: click.Context, database_id: str, asset_id: str, json_output: bool):
     """
     List the VAMS API routes the current user is authorized to call.
 
     Returns the API routes (and the HTTP methods on each) permitted by the
-    current user's authorization constraints.
+    current user's authorization constraints. Without options each {param}
+    path segment is checked as a placeholder; with --database-id (and
+    --asset-id) routes that name a database are decided for those ids.
 
     Examples:
         vamscli auth routes allowed
         vamscli auth routes allowed --json-output
+        vamscli auth routes allowed -d my-database
+        vamscli auth routes allowed -d my-database -a my-asset --json-output
     """
+    if asset_id and not database_id:
+        raise click.UsageError("--asset-id requires --database-id")
     # Setup/auth already validated by decorator
     profile_manager = get_profile_manager_from_context(ctx)
     config = profile_manager.load_config()
@@ -1402,7 +1412,7 @@ def allowed_routes(ctx: click.Context, json_output: bool):
     output_status("Retrieving allowed API routes...", json_output)
 
     try:
-        result = api_client.list_allowed_api_routes()
+        result = api_client.list_allowed_api_routes(database_id=database_id, asset_id=asset_id)
         route_list = result.get('routes', [])
         output_result(
             result,
@@ -1426,6 +1436,12 @@ def format_api_routes_output(result):
         by_category.setdefault(route.get('category', 'other'), []).append(route)
 
     lines = []
+    scope = result.get('scope')
+    if isinstance(scope, dict) and scope.get('databaseId'):
+        scoped_to = f"database {scope['databaseId']}"
+        if scope.get('assetId'):
+            scoped_to += f", asset {scope['assetId']}"
+        lines.append(f"  Decided for {scoped_to}")
     for category in sorted(by_category):
         lines.append(f"  {category}:")
         for route in sorted(by_category[category], key=lambda r: r.get('path', '')):

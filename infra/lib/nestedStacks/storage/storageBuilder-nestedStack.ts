@@ -1358,7 +1358,9 @@ export function storageResourcesBuilder(
             name: "assetId",
             type: dynamodb.AttributeType.STRING,
         },
-        stream: dynamodb.StreamViewType.NEW_IMAGE,
+        // Both images: the stream relay (handlers/indexing/snsQueuing.py) flags a MODIFY that changed only the
+        // compliance provenance stamp so the asset indexers skip it (common/assetProvenance.py).
+        stream: dynamodb.StreamViewType.NEW_AND_OLD_IMAGES,
     });
 
     assetStorageTable.addGlobalSecondaryIndex({

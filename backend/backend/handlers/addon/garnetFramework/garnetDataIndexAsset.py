@@ -20,7 +20,8 @@ from botocore.exceptions import ClientError
 from botocore.config import Config
 from aws_lambda_powertools.utilities.typing import LambdaContext
 from aws_lambda_powertools.utilities.parser import parse, ValidationError
-from common.assetLocations import normalize_base_prefix
+from common.assetLocations import layout_fields, normalize_base_prefix
+from common.assetProvenance import PROVENANCE_ONLY_FLAG
 from common.resourceNames import get_table_name, ResourceKeys
 from customLogging.logger import safeLogger
 from customLogging.auditLogging import audited_handler, current_audit_context, log_action
@@ -708,7 +709,8 @@ def get_bucket_details(bucket_id: str) -> Optional[Dict[str, Any]]:
         return {
             'bucketId': bucket_id,
             'bucketName': bucket_name,
-            'baseAssetsPrefix': base_assets_prefix
+            'baseAssetsPrefix': base_assets_prefix,
+            **layout_fields(bucket)
         }
     except Exception as e:
         logger.exception(f"Error getting bucket details for {bucket_id}: {e}")
@@ -912,7 +914,13 @@ def handle_asset_stream(event_record: Dict[str, Any]) -> bool:
     try:
         event_name = event_record.get('eventName', '')
         dynamodb_data = event_record.get('dynamodb', {})
-        
+
+        # A MODIFY the stream relay flagged as a compliance provenance stamp changes no attribute
+        # of the entity, so it is not re-sent.
+        if event_record.get(PROVENANCE_ONLY_FLAG) is True:
+            logger.info("Skipping provenance-only MODIFY event for asset")
+            return True  # Skip, not an error
+
         # For REMOVE events, extract IDs from Keys
         if event_name == 'REMOVE':
             keys = dynamodb_data.get('Keys', {})

@@ -23,6 +23,7 @@ from typing import Dict, List, Any
 from aws_lambda_powertools.utilities.typing import LambdaContext
 from customLogging.logger import safeLogger
 from customLogging.auditLogging import audited_handler
+from common.assetProvenance import PROVENANCE_ONLY_FLAG, is_provenance_only_change
 from common.batchItemFailures import all_batch_item_failures, with_batch_item_failures
 
 # Initialize AWS clients
@@ -51,12 +52,29 @@ def relayed_record(record: Dict[str, Any]) -> Dict[str, Any]:
     consumer reads the old image of an INSERT or MODIFY, and keeping it would double the message
     size of every metadata update toward the SNS size limit, so it is dropped there. A record without
     an `OldImage` (a table that streams the new image only) is published unchanged.
+
+    The asset table streams both images too. Before the old image is dropped, a MODIFY that changed
+    nothing but the compliance provenance stamp (`is_provenance_only_change`) gets the top-level
+    flag `vamsProvenanceOnly: true`; the search and Garnet asset indexers skip a flagged record,
+    since the stamp changes nothing they store, and the compliance trigger still evaluates it. A
+    REMOVE whose keys are exactly the asset table's (`databaseId`, `assetId`) loses its old image
+    as well, so a deleted asset's whole row never travels toward the SNS size limit; no consumer
+    reads it (they use the keys).
     """
     dynamodb_data = record.get('dynamodb') if isinstance(record, dict) else None
-    if (not isinstance(dynamodb_data, dict) or 'OldImage' not in dynamodb_data
-            or record.get('eventName') == 'REMOVE'):
+    if not isinstance(dynamodb_data, dict) or 'OldImage' not in dynamodb_data:
         return record
-    return {**record, 'dynamodb': {k: v for k, v in dynamodb_data.items() if k != 'OldImage'}}
+    event_name = record.get('eventName')
+    if event_name == 'REMOVE':
+        keys = dynamodb_data.get('Keys')
+        if isinstance(keys, dict) and set(keys) == {'databaseId', 'assetId'}:
+            return {**record, 'dynamodb': {k: v for k, v in dynamodb_data.items() if k != 'OldImage'}}
+        return record
+    relayed = {**record, 'dynamodb': {k: v for k, v in dynamodb_data.items() if k != 'OldImage'}}
+    if event_name == 'MODIFY' and is_provenance_only_change(
+            dynamodb_data.get('OldImage'), dynamodb_data.get('NewImage')):
+        relayed[PROVENANCE_ONLY_FLAG] = True
+    return relayed
 
 
 def publish_to_sns(records: List[Dict[str, Any]]) -> Dict[str, Any]:
