@@ -38,7 +38,7 @@ _VALID_GEOJSON_TYPES = {
     "Polygon", "MultiPolygon", "GeometryCollection",
 }
 
-# A Feature or FeatureCollection wraps one geometry; more wrapper levels than this are not read
+# Depth limit for unwrapping Feature / FeatureCollection levels
 MAX_GEOJSON_WRAPPER_DEPTH = 8
 
 _LAT_KEYS = ("latitude", "lat")
@@ -345,11 +345,32 @@ def _build_geo_location(metadata: Optional[Dict[str, Any]]) -> Optional[Dict[str
     return _point_from_lla(metadata)
 
 
-def build_geo_location(metadata: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    """Derive the geo_MD_location shape (see ``_build_geo_location``); a value that cannot be read
-    yields None so the one document is indexed without a location and other documents are unaffected."""
+def _describe_location(metadata: Any) -> str:
+    """A bounded description of the top-level shape of the location value, for the warning log."""
+    try:
+        if not isinstance(metadata, dict):
+            return f"metadata={type(metadata).__name__}"
+        value = _ci_lookup(metadata, _LOCATION_KEYS)
+        if isinstance(value, dict):
+            return f"location=dict(type={str(value.get('type'))[:32]!r}, keys={len(value)})"
+        if isinstance(value, str):
+            return f"location=str(len={len(value)}, head={value[:40]!r})"
+        return f"location={type(value).__name__}"
+    except Exception:  # describing must never raise
+        return "location=unavailable"
+
+
+def build_geo_location(metadata: Optional[Dict[str, Any]],
+                       document_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """Derive the geo_MD_location shape (see ``_build_geo_location``). A location value that cannot be read
+    yields None, so that document is indexed without a location. The warning names the exception type, the
+    shape of the value and ``document_id`` (when given) and carries the traceback."""
     try:
         return _build_geo_location(metadata)
     except (RecursionError, ValueError, TypeError, KeyError, AttributeError) as e:
-        logger.warning("geo_MD_location: skipping document — location value could not be read (%s)", type(e).__name__)
+        logger.warning(
+            "geo_MD_location: skipping document %s — location value could not be read (%s; %s)",
+            document_id or "(unknown)", type(e).__name__, _describe_location(metadata),
+            exc_info=not isinstance(e, RecursionError),
+        )
         return None

@@ -65,10 +65,12 @@ def normalize_location(key: Optional[str]) -> str:
 
 
 def aux_base(location: Optional[str]) -> str:
-    """The auxiliary base of a location within its database: ``normalize(location).strip('/') + '/'``, empty
-    for the bucket root."""
-    key = normalize_location(location).strip("/")
-    return f"{key}/" if key else ""
+    """The auxiliary base of a location within its database: the normalized key as stored, with one ``/`` added
+    when it has none at the end; empty for the bucket root."""
+    key = normalize_location(location)
+    if not key:
+        return ""
+    return key if key.endswith("/") else f"{key}/"
 
 
 def aux_bases_overlap(first: Optional[str], second: Optional[str]) -> bool:

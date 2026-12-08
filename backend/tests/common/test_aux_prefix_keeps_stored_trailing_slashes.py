@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The auxiliary base prefix of a key is bounded to that key: trailing slashes are kept literally."""
+"""The auxiliary base prefix of a key is the key as stored: trailing slashes are kept."""
 
 import os
 
@@ -31,20 +31,20 @@ BUILDERS = [
     ("a", "db1/a/"),
     ("a//b", "db1/a//b/"),
 ])
-def test_base_is_literal(build, key, expected):
+def test_base_keeps_trailing_slashes(build, key, expected):
     assert build("db1", key) == expected
 
 
 @pytest.mark.unit
 @pytest.mark.parametrize("build", BUILDERS)
 @pytest.mark.parametrize("key", ["a//", "a//b//"])
-def test_base_never_reaches_the_shorter_sibling_base(build, key):
-    """A key ending in '//' must not produce the prefix of the same key with one slash."""
+def test_base_differs_from_the_single_slash_form(build, key):
+    """A key ending in several slashes keeps them, so its base differs from the one-slash form."""
     base = build("db1", key)
-    sibling = build("db1", key.rstrip("/") + "/")
-    assert base != sibling
-    assert base.startswith(sibling)
-    assert not sibling.startswith(base)
+    single_slash_form = build("db1", key.rstrip("/") + "/")
+    assert base != single_slash_form
+    assert base.startswith(single_slash_form)
+    assert not single_slash_form.startswith(base)
 
 
 @pytest.mark.unit

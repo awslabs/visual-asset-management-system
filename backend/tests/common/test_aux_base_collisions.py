@@ -59,6 +59,11 @@ class TestAuxBasesOverlap:
         ("a//b/", "a//b/", True),                     # literal keys: the equal pair overlaps
         ("a//b/", "a/b/c/", False),                   # repeated slashes are not collapsed, the aux keys differ
         ("a//b/", "a/b/", False),
+        ("a//", "a/b/", False),                       # a base keeps its stored trailing slashes
+        ("a//", "a/", True),                          # the longer base starts with the shorter one
+        ("a//", "a//", True),
+        ("a//", "a", True),
+        ("//", "a/", True),                           # only slashes is the bucket root
     ])
     def test_truth_table(self, first, second, expected):
         assert backend.aux_bases_overlap(first, second) is expected
@@ -72,8 +77,8 @@ class TestAuxBasesOverlap:
         for _ in range(4000):
             first = "".join(rng.choice(pieces) for _ in range(rng.randint(1, 6)))
             second = "".join(rng.choice(pieces) for _ in range(rng.randint(1, 6)))
-            # A key with `//` is its own S3 prefix that the auxiliary key builders (`strip('/')`) merge with the
-            # single-slash form; the index does not return it for that form, and no API path stores one.
+            # A key with `//` is compared as stored; the location index does not return it for the
+            # single-slash form, and no API path stores one.
             if "//" in first or "//" in second:
                 continue
             if backend.aux_bases_overlap(first, second) and backend.normalize_location(first).strip("/") \
@@ -91,7 +96,8 @@ def test_the_migration_report_copy_of_the_predicate_equals_the_backend():
                  != backend.aux_bases_overlap(a, b)]
     assert not differing, differing[:5]
     assert [REPORT.aux_base(v) for v in values] == [
-        (backend.normalize_location(v).strip("/") + "/") if backend.normalize_location(v).strip("/") else ""
+        ((backend.normalize_location(v) if backend.normalize_location(v).endswith("/")
+          else backend.normalize_location(v) + "/") if backend.normalize_location(v) else "")
         for v in values]
 
 
@@ -245,6 +251,11 @@ class TestAuxBaseCollisionsReport:
         assert result["counts"] == {"auxBaseCollision": 0} and lines == []
         # no database spans a bucket pair with overlap; the second asset scan still ran only because db1 spans two
         assert sum(1 for t, p, _ in dynamo.scans if t == "A" and "assetLocation" in p) >= 1
+
+    def test_a_location_ending_in_repeated_slashes_is_compared_as_stored(self, tmp_path):
+        assets = [_asset("db1", "a1", "id-a", "a//"), _asset("db1", "a2", "id-b", "a/b/")]
+        result, lines, _ = _run(tmp_path, assets)
+        assert result["counts"]["auxBaseCollision"] == 0
 
     def test_a_stored_location_with_repeated_slashes_is_compared_literally(self, tmp_path):
         assets = [_asset("db1", "a1", "id-a", "a//b/"), _asset("db1", "a2", "id-b", "a/b/c/")]

@@ -311,7 +311,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 
 **Key fixes:**
 
--   **Bounded auxiliary prefixes and location unwrapping** — The auxiliary data prefix of an asset or folder key is bounded to that key, and a location value that is nested too deeply is skipped for that one search document. (#2494)
+-   **Auxiliary prefix as stored and location unwrapping depth limit** — The auxiliary data prefix of an asset or folder key is the key as stored, and Feature / FeatureCollection location values are unwrapped to a fixed depth limit. (#2494)
 -   **Workflow shown read-only without the update route** — A workflow opened by a role that may not update it is shown read-only, and the templates of pipelines the role cannot read are not requested. (issue #1176)
 -   **Execute dialog describes whole-asset and folder selections** — The execute dialog describes whole-asset and folder selections correctly and shows a loading state, with Retry on failure, for the workflow list. (issue #1144)
 -   **Pipeline form fields announce hints and errors** — Pipeline form fields announce their hint and validation message to screen readers. (issue #1142)
