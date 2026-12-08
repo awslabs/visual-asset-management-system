@@ -2,15 +2,16 @@
 # SPDX-License-Identifier: Apache-2.0
 """Continuation tokens for API listings: opaque, tied to the caller and the request, short-lived.
 
-Every API listing that returns ``NextToken`` builds it with ``issue_token`` and reads the
-``startingToken`` it is given with ``read_token``. The cursor inside (a DynamoDB key, a boto3
-paginator token, a compliance listing position, an export batch) is whatever the listing resumes
+Every API listing that returns ``NextToken``, and the compliance sweep and Evaluate All, build it
+with ``issue_token`` and read the ``startingToken`` they are given with ``read_token``. The
+cursor inside (a DynamoDB key, a boto3 paginator token, a compliance listing position, an export batch) is whatever the listing resumes
 from, unchanged, so pages and their order are the same as with a plain cursor.
 
 Format (version 1)::
 
     "v1." + base64url( nonce(12) || AES-256-GCM(key, nonce, plaintext, aad) )
-    plaintext = JSON {"c": cursor, "x": expiry (unix seconds)}
+    plaintext = JSON {"c": cursor, "p": spaces, "x": expiry (unix seconds)}, padded with "p" to a
+                multiple of _PAD_BYTES, so the token length shows only the band of the cursor length
     aad       = label || JSON {"u": user, "m": method, "p": path, "q": query, "k": purpose}
 
 The client cannot read the cursor. The binding (aad) is not carried in the token: the server
@@ -60,8 +61,11 @@ _NONCE_BYTES = 12
 _TAG_BYTES = 16
 # Tokens larger than any a listing issues are refused before any work is done. The largest is the
 # asset export's, which carries the export's asset tree; its request model caps it at 400,000
-# characters (models/assetExport.py MAX_EXPORT_TOKEN_LENGTH), and sealing adds about 70.
+# characters (models/assetExport.py MAX_EXPORT_TOKEN_LENGTH), and sealing adds about 70, padding
+# up to 85 more.
 _MAX_TOKEN_CHARS = 512 * 1024
+# The plaintext is padded to a multiple of this many bytes (_padded_plaintext).
+_PAD_BYTES = 64
 
 # Per-process state. "key" is the derived AES key and "aead" the AESGCM built from it, both made
 # once on the first token issued or read in the process; "client" is the Secrets Manager client.
@@ -183,10 +187,17 @@ def _aesgcm():
     return aead
 
 
+def _padded_plaintext(cursor: Any, expiry: int) -> bytes:
+    """The token's plaintext with "p" filled with spaces to the next multiple of _PAD_BYTES, so a
+    token's length tells only which band of _PAD_BYTES its cursor's length falls in."""
+    plaintext = _canonical({"c": cursor, "p": "", "x": expiry})
+    return _canonical({"c": cursor, "p": " " * (-len(plaintext) % _PAD_BYTES), "x": expiry})
+
+
 def issue_token(cursor: Any, purpose: str = "list") -> str:
     """The NextToken for ``cursor``, sealed to this request. Raises PagingTokenUnavailableError."""
     aad = _aad(purpose)
-    plaintext = _canonical({"c": cursor, "x": int(time.time()) + TOKEN_TTL_SECONDS})
+    plaintext = _padded_plaintext(cursor, int(time.time()) + TOKEN_TTL_SECONDS)
     nonce = os.urandom(_NONCE_BYTES)
     sealed = _aesgcm().encrypt(nonce, plaintext, aad)
     return TOKEN_VERSION_PREFIX + base64.urlsafe_b64encode(nonce + sealed).decode("ascii").rstrip("=")

@@ -15,7 +15,6 @@ Evaluation runs through `handlers/compliance/complianceEvaluationStore.run_evalu
 synchronously; pipeline rules launch workflow executions that the workflow callback finalizes).
 """
 
-import base64
 import json
 import time
 from datetime import datetime, timedelta, timezone
@@ -41,7 +40,7 @@ from common.compliance.assetAccess import (
 )
 from common.compliance import knownDatabase
 from common.compliance.knownDatabase import database_not_found
-from common.pagingToken import bind_request
+from common.pagingToken import InvalidPagingTokenError, bind_request, issue_token, read_token
 from common.validators import validate
 from common.compliance.routeAudit import (
     audit_outcome, created_value, failure_outcome, request_parameters, response_count,
@@ -843,6 +842,8 @@ class _SweepWalk:
 
 # The field of a sweep's continuation token: the instant its first call started.
 SWEEP_TOKEN_FIELD = "sweepStartedAt"
+# The purpose a sweep's or Evaluate All's token is sealed for, so a listing token is never one.
+SWEEP_TOKEN_PURPOSE = "complianceSweep"
 
 
 def _parse_instant(value):
@@ -878,23 +879,24 @@ def _string_key(value, keys):
 
 def _sweep_position(starting_token, cursor_keys, cursor_matches):
     """The walk a token continues, or the start of a new walk (no token, now); None for a token
-    that is not one of this walk: malformed, naming a future instant, an unknown phase, or a cursor
-    that is not a key of the table or index the phase reads (`cursor_keys` for the records,
-    `listing.BASE_STATE_KEYS` for the asset rows) or not of this request (`cursor_matches`). A
-    token of the earlier form (the start instant alone) goes on from the start of the walk."""
+    that is not one of this walk: not one this deployment sealed for this caller and request
+    (`common.pagingToken`, which also refuses an expired one), naming a future instant, an unknown
+    phase, or a cursor that is not a key of the table or index the phase reads (`cursor_keys` for
+    the records, `listing.BASE_STATE_KEYS` for the asset rows) or not of this request
+    (`cursor_matches`)."""
     now = datetime.now(timezone.utc)
     if not starting_token:
         return _SweepPosition(now, SWEEP_PHASE_REGISTER)
     try:
-        decoded = json.loads(base64.b64decode(starting_token, validate=True).decode("utf-8"))
-    except (ValueError, TypeError):
+        decoded = read_token(starting_token, purpose=SWEEP_TOKEN_PURPOSE)
+    except InvalidPagingTokenError:
         return None
     if not isinstance(decoded, dict):
         return None
     started_at = _parse_instant(decoded.get(SWEEP_TOKEN_FIELD))
     if started_at is None or started_at > now + timedelta(minutes=5):
         return None
-    phase = decoded.get("phase", SWEEP_PHASE_REGISTER)
+    phase = decoded.get("phase")
     database_id = decoded.get("databaseId")
     cursor = decoded.get("cursor")
     if phase == SWEEP_PHASE_REGISTER:
@@ -914,13 +916,14 @@ def _sweep_position(starting_token, cursor_keys, cursor_matches):
 
 
 def _sweep_token(started_at, phase, database_id, cursor):
-    """The continuation token of a walk: its start, its phase, and where it goes on."""
+    """The continuation token of a walk: its start, its phase, and where it goes on, sealed to
+    this caller and request (`common.pagingToken`), so it names no row and cannot be made by hand."""
     token = {SWEEP_TOKEN_FIELD: started_at.isoformat(), "phase": phase}
     if database_id:
         token["databaseId"] = database_id
     if cursor:
         token["cursor"] = cursor
-    return base64.b64encode(json.dumps(token).encode("utf-8")).decode("utf-8")
+    return issue_token(token, purpose=SWEEP_TOKEN_PURPOSE)
 
 
 def _sweep_candidates(rows, started_at, key):

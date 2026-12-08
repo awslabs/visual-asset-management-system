@@ -128,6 +128,55 @@ class TestRefusedTokens:
         with pytest.raises(pagingToken.InvalidPagingTokenError):
             _read(token)
 
+    def test_a_token_longer_than_the_cap_is_refused_before_any_key_read_or_decrypt(self, monkeypatch):
+        client = _secret_client(monkeypatch)
+        from cryptography.hazmat.primitives.ciphers import aead as aead_module
+        real = aead_module.AESGCM
+        prefix = pagingToken.TOKEN_VERSION_PREFIX
+        # Well formed: the prefix and whole base64url quanta that decode to more than a nonce and a tag.
+        room = pagingToken._MAX_TOKEN_CHARS - len(prefix)
+        oversized = prefix + "A" * (room + 4 - room % 4)
+        at_cap = prefix + "A" * (room - room % 4)
+        assert len(oversized) > pagingToken._MAX_TOKEN_CHARS >= len(at_cap)
+        with patch("boto3.client", return_value=client), \
+                patch.object(aead_module, "AESGCM", side_effect=real) as make_aead:
+            with bound_as():
+                with pytest.raises(pagingToken.InvalidPagingTokenError) as refused:
+                    pagingToken.read_token(oversized)
+                assert refused.value.status_code == 400
+                client.get_secret_value.assert_not_called()
+                make_aead.assert_not_called()
+                # Control: a token of the cap's length goes on to the key read and the tag check.
+                with pytest.raises(pagingToken.InvalidPagingTokenError):
+                    pagingToken.read_token(at_cap)
+        client.get_secret_value.assert_called()
+        make_aead.assert_called()
+
+
+class TestPaddedLength:
+    """The plaintext is padded to a multiple of _PAD_BYTES, so the length of a token tells only which
+    band of that size its cursor's length falls in."""
+
+    def test_tokens_for_cursors_of_different_lengths_within_one_band_are_equally_long(self):
+        with bound_as():
+            lengths = {len(pagingToken.issue_token({"k": "a" * n})) for n in range(1, 21)}
+            longer = pagingToken.issue_token({"k": "a" * 200})
+        assert len(lengths) == 1
+        # Control: a cursor in a later band gives a longer token.
+        assert len(longer) > lengths.pop()
+
+    def test_the_length_changes_only_from_one_band_to_the_next(self):
+        with bound_as():
+            lengths = [len(pagingToken.issue_token({"k": "a" * n})) for n in range(300)]
+        assert len(set(lengths)) <= 300 // pagingToken._PAD_BYTES + 2
+        assert lengths == sorted(lengths)
+
+    @pytest.mark.parametrize("size", [0, 1, 27, 28, 29, 63, 64, 65, 500])
+    def test_a_padded_token_reads_back_its_cursor(self, size):
+        cursor = {"k": "a" * size, "n": size}
+        with bound_as():
+            assert pagingToken.read_token(pagingToken.issue_token(cursor)) == cursor
+
 
 class TestBindingFromTheRequest:
     def test_bind_request_binds_user_method_path_and_scope_parameters(self):
