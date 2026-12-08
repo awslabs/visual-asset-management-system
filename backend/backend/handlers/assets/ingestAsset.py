@@ -15,7 +15,7 @@ from customLogging.auditLogging import (
 )
 from common.apiRoutes import API_ASSETS, API_UPLOADS, API_UPLOAD_COMPLETE
 from common.assetUploads import UPLOAD_RECORD_NOT_FOUND, completion_refusal, validate_file_extension_against_database
-from common.s3PathPatterns import ALLOWED_PREVIEW_FILE_EXTENSIONS, PREVIEW_FILE_PATTERN
+from common.s3PathPatterns import PREVIEW_FILE_PATTERN, preview_file_has_allowed_extension
 from aws_lambda_powertools.utilities.typing import LambdaContext
 from aws_lambda_powertools.utilities.parser import parse, ValidationError
 from models.common import BucketNotConnectedError, bucket_not_connected_error
@@ -158,8 +158,7 @@ def verify_files_can_initialize(database, files):
         if not validateUnallowedFileExtensionAndContentType(file.relativeKey, ""):
             raise VAMSGeneralErrorResponse("Error initializing upload: Files contain an unsupported file extension")
         if PREVIEW_FILE_PATTERN in file.relativeKey:
-            extension = '.' + file.relativeKey.split(PREVIEW_FILE_PATTERN)[1].lower()
-            if extension not in ALLOWED_PREVIEW_FILE_EXTENSIONS:
+            if not preview_file_has_allowed_extension(file.relativeKey):
                 raise VAMSGeneralErrorResponse(
                     "Error initializing upload: Preview files must have one of the allowed extensions: "
                     ".png, .jpg, .jpeg, .svg, .gif, .webp, .bmp")

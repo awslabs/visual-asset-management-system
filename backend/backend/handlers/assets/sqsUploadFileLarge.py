@@ -36,6 +36,7 @@ from common.s3PathPatterns import (
     PREVIEW_FILE_PATTERN,
     ALLOWED_PREVIEW_FILE_EXTENSIONS,
     PREVIEW_FILE_SIZE_LIMIT_BYTES,
+    preview_file_has_allowed_extension,
 )
 from models.common import VAMSGeneralErrorResponse
 from common import largeObjectCopy as loc
@@ -439,10 +440,9 @@ def validate_preview_file_extension(file_path: str) -> bool:
     """
     import os
 
-    # Extract the extension after .previewFile.
+    # The extension after each .previewFile. marker, the last one included
     if PREVIEW_FILE_PATTERN in file_path:
-        extension = '.' + file_path.split(PREVIEW_FILE_PATTERN)[1].lower()
-        return extension in allowed_preview_extensions
+        return preview_file_has_allowed_extension(file_path)
 
     # For direct assetPreview uploads, check the file extension
     file_extension = os.path.splitext(file_path)[1].lower()
