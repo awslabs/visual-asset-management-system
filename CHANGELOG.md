@@ -396,6 +396,9 @@ All notable changes to this project will be documented in this file. See [standa
 ### Bug Fixes
 
 -   **Web** The Search map checks stored location coordinates against the valid latitude and longitude ranges, and the Databases page no longer logs the database list to the browser console. ([PR #2482](https://github.com/awslabs/visual-asset-management-system/pull/2482))
+-   **Backend** Bucket sync looks a record up again, instead of refusing it, when the asset of its own folder was created a moment earlier by another invocation. (#2486)
+-   **Backend** Bucket sync's fallback database lookup checks that the database is assigned to the bucket registration. (#2486)
+-   **Backend** A version revert that restores metadata requires the metadata delete permission. (#2486)
 -   **Web** On a narrow window, the 3D viewers' wide and fullscreen buttons no longer cover the scene panel's controls. ([#1163](https://github.com/awslabs/visual-asset-management-system/issues/1163))
 -   **Web** A workflow opened by a role that may not update it is shown read-only, and the templates of pipelines the role cannot read are not requested. ([#1176](https://github.com/awslabs/visual-asset-management-system/issues/1176))
 -   **Web** The execute dialog describes whole-asset and folder selections correctly and shows a loading state, with Retry on failure, for the workflow list. ([#1144](https://github.com/awslabs/visual-asset-management-system/issues/1144))
@@ -1008,6 +1011,7 @@ All notable changes to this project will be documented in this file. See [standa
     -   Note: a database-user role no longer sees Create Template, or Create Pipeline and Create Workflow on a list opened for one database; the API refused each of them. The template, trigger and pipeline form gates and the Pipelines and Workflows row actions also affect v2.6.8. ([#2454](https://github.com/awslabs/visual-asset-management-system/issues/2454))
 -   **Pipelines** NVIDIA Cosmos jobs (Cosmos 3, Predict, Reason, Transfer) on a multi-GPU instance each use the GPUs Batch assigned, where concurrent jobs shared the same first cards of the instance. The job definitions no longer run the container privileged or map `/dev/nvidia*` devices by name. ([#2196](https://github.com/awslabs/visual-asset-management-system/issues/2196))
 -   **Web** The Create and Update Database form no longer writes the loaded asset bucket list, or the bucket it selects when only one is registered, to the browser console. ([#2208](https://github.com/awslabs/visual-asset-management-system/issues/2208))
+-   **Pipelines** A Cosmos 3 control video path is read only within the run's asset, and a Cosmos Transfer control path is read only when the manifest names the asset root. ([PR #2481](https://github.com/awslabs/visual-asset-management-system/pull/2481))
 
 ### Chores
 

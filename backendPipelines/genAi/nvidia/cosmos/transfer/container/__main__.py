@@ -205,6 +205,9 @@ CONTROL_PATH_RULE = (
     "characters")
 
 
+NO_ASSET_ROOT_RULE = "A control path is not available on a step whose input file an earlier step produced."
+
+
 def normalize_control_path(value) -> str:
     """The control input path as a file path relative to the asset root (a leading ``/`` names the
     asset root), or ``""`` when the definition names none. Any other value raises ``ValueError``."""
@@ -226,20 +229,16 @@ def control_input_s3_uri(control_path: str, definition: Dict, input_s3_path: str
     """The ``s3://`` URI of the control input: ``control_path`` under the asset root.
 
     The asset root is the manifest's ``inputAssetRootS3Key`` in ``inputAssetRootBucket`` (the input's
-    bucket when the definition names no root bucket). A definition that names no asset root (a launch
-    without a manifest entry) takes the input key up to its asset ID segment, and fails when the key
-    has none. A path that is not a file within that root raises ``ValueError``."""
+    bucket when the definition names no root bucket). A definition that names no asset root has no control
+    input available and raises ``ValueError``, as does a path that is not a file within the root."""
     relative = normalize_control_path(control_path)
     if not relative:
         raise ValueError(CONTROL_PATH_RULE)
     input_bucket, input_key = parse_s3_uri(input_s3_path)
     root = (definition.get("inputAssetRootS3Key") or "").lstrip("/")
     bucket = definition.get("inputAssetRootBucket") or input_bucket
-    if not root:
-        parts = input_key.split("/")
-        if not asset_id or asset_id not in parts[:-1]:
-            raise ValueError("The control input cannot be located: the run names no asset root")
-        root = "/".join(parts[:parts.index(asset_id) + 1])
+    if not root.strip("/"):
+        raise ValueError(NO_ASSET_ROOT_RULE)
     root = root if root.endswith("/") else root + "/"
     key = posixpath.normpath(root + relative)
     if not key.startswith(root) or key == root.rstrip("/"):

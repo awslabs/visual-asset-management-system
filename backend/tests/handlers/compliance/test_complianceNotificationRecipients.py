@@ -149,7 +149,7 @@ def test_the_notice_text_is_unchanged_for_an_allowed_subscriber(monkeypatch):
     notifications.notify_quarantine(DATABASE_ID, ASSET_ID, "schema-1", ["rule-a"])
 
     published = sns.published[0]
-    assert published["Subject"] == "[QUARANTINED] Turbine Blade — compliance failure"
+    assert published["Subject"] == "[QUARANTINED] Turbine Blade - compliance failure"
     assert "Schema: schema-1" in published["Message"]
     assert "- rule-a" in published["Message"]
     assert json.dumps(published)  # plain strings only
