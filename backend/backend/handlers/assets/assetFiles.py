@@ -45,6 +45,7 @@ from common.s3MetadataKeys import (
 from common.s3PathPatterns import (
     PREVIEW_FILE_PATTERN,
     ALLOWED_PREVIEW_FILE_EXTENSIONS,
+    preview_file_has_allowed_extension,
     select_newest_preview_file,
 )
 from common.assetLocations import (
@@ -2108,12 +2109,8 @@ def is_allowed_preview_extension(file_path: str) -> bool:
         True if the file has an allowed extension, False otherwise
     """
     
-    # Extract the extension after .previewFile.
-    if PREVIEW_FILE_PATTERN in file_path:
-        extension = '.' + file_path.split(PREVIEW_FILE_PATTERN)[1]
-        return extension.lower() in allowed_previewFile_extensions
-    
-    return False
+    # The extension after each .previewFile. marker, the last one included
+    return preview_file_has_allowed_extension(file_path)
 
 def find_preview_files_for_base(bucket: str, base_key: str) -> List[str]:
     """Find preview files for a base file; a listing error is logged and gives an empty list

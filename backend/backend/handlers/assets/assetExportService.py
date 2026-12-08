@@ -20,6 +20,7 @@ from common.s3MetadataKeys import VAMS_PRIMARY_TYPE_METADATA_KEY
 from common.s3PathPatterns import (
     PREVIEW_FILE_PATTERN,
     ALLOWED_PREVIEW_FILE_EXTENSIONS,
+    preview_file_has_allowed_extension,
     select_newest_preview_file,
 )
 from common.apiRoutes import API_ASSET_EXPORT
@@ -1157,11 +1158,8 @@ def get_base_file_for_preview(preview_file_path: str) -> str:
     return preview_file_path.split(PREVIEW_FILE_PATTERN)[0]
 
 def is_allowed_preview_extension(file_path: str) -> bool:
-    """Check if a preview file has an allowed extension"""
-    if PREVIEW_FILE_PATTERN in file_path:
-        extension = '.' + file_path.split(PREVIEW_FILE_PATTERN)[1]
-        return extension.lower() in ALLOWED_PREVIEW_EXTENSIONS
-    return False
+    """Check if a preview file has an allowed extension (after each .previewFile. marker)"""
+    return preview_file_has_allowed_extension(file_path)
 
 def spends_file_budget(file: Dict, include_folders: bool = False) -> bool:
     """Whether a listed row costs the caller one unit of `maxFiles`.
