@@ -166,6 +166,11 @@
                     "path": "/building-a",
                     "why": "a folder location has no chain: an entry named like the folder sits at its own path"
                 },
+                {
+                    "key": "projects/building-a",
+                    "path": null,
+                    "why": "the folder's name without its trailing \"/\" is another key, not the folder"
+                },
                 { "key": "projects/building-ab/m.glb", "path": null },
                 {
                     "key": "projects/building-a//x",
@@ -194,6 +199,11 @@
                     "key": "db1/x1/top.obj",
                     "path": null,
                     "why": "the same asset path without the base prefix is another key"
+                },
+                {
+                    "key": "fr-t1/db1/x1",
+                    "path": null,
+                    "why": "the folder's name without its trailing \"/\" is another key, not the folder"
                 }
             ]
         },
