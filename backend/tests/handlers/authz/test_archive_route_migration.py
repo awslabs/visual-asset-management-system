@@ -69,7 +69,10 @@ def _template(template_name, role=ROLE):
     return shipped_constraints.template_constraints(template_name, role, TEMPLATE_VALUES)
 
 
-def _pre_v27_database_user(role=ROLE):
+V27_PRERELEASE_DESCRIPTION = next(d for d in step.DELETE_DESCRIPTIONS if "database metadata removal" in d)
+
+
+def _pre_v27_database_user(role=ROLE, description=V27_PRERELEASE_DESCRIPTION):
     """A database-user role as an import before v2.7 stored it: the archive words in the delete constraint,
     and no anchored archive constraint."""
     constraints = []
@@ -78,7 +81,7 @@ def _pre_v27_database_user(role=ROLE):
             continue
         if constraint["name"] == f"{role}-api-routes-delete":
             constraint = copy.deepcopy(constraint)
-            constraint["description"] = step.PRE_V27_DELETE_DESCRIPTION.replace("{{ROLE_NAME}}", role)
+            constraint["description"] = description.replace("{{ROLE_NAME}}", role)
             constraint["criteriaOr"] = [_route("contains", "archiveAsset"),
                                         _route("contains", "archiveFile")] + constraint["criteriaOr"]
         constraints.append(constraint)
@@ -270,6 +273,21 @@ class TestTheEarlierFormIsMoved:
         assert json.loads(stored["criteriaOr"]["S"]) == expected["criteriaOr"]
         assert stored["description"]["S"] == expected["description"]
         assert stored["modifiedBy"]["S"] == "SYSTEM_USER"
+
+    @pytest.mark.parametrize("earlier", sorted(step.DELETE_DESCRIPTIONS))
+    def test_each_released_description_is_replaced_without_the_archive_grant(self, tmp_path, earlier):
+        table = _Table(_stored_items(_pre_v27_database_user(description=earlier)))
+        _run(table, tmp_path)
+        stored = next(i for i in table.stored() if i["name"]["S"] == f"{ROLE}-api-routes-delete")
+        expected = step.DELETE_DESCRIPTIONS[earlier].replace("{{ROLE_NAME}}", ROLE)
+        assert stored["description"]["S"] == expected
+        assert "archive operations" not in expected and expected.endswith("-api-routes-delete-archive.")
+
+    def test_a_description_an_administrator_wrote_is_kept(self, tmp_path):
+        table = _Table(_stored_items(_pre_v27_database_user(description="our own words")))
+        _run(table, tmp_path)
+        stored = next(i for i in table.stored() if i["name"]["S"] == f"{ROLE}-api-routes-delete")
+        assert stored["description"]["S"] == "our own words"
 
     def test_the_written_constraint_is_the_v27_template_constraint(self, tmp_path):
         table = _Table(_stored_items(_pre_v27_database_user()))

@@ -23,8 +23,8 @@ the ones whose shape it can decide:
   re-importing the v2.7 template) gets none.
 * Only then does it remove the two criteria from each of the role's items (one conditional ``UpdateItem``
   each, on the ``criteriaOr`` it read), keeping every other criterion, and replaces the item's description
-  when it is still the pre-v2.7 template's. An item left with no criterion grants nothing, and is deleted
-  (one conditional ``DeleteItem``).
+  when it is still one a v2.5, v2.6 or pre-release v2.7 template stored. An item left with no criterion
+  grants nothing, and is deleted (one conditional ``DeleteItem``).
 
 Everything else is reported and left as it is: a user-level grant, the words in ``criteriaAnd`` or in a
 list value, an item that also grants another action or a deny, and any other ``api`` allow criterion on
@@ -73,12 +73,21 @@ TEMPLATE_ANCHORED_CONSTRAINT = {
                     "match the route's own last segment, so the rule names only these two routes."),
     'objectType': API_OBJECT_TYPE,
 }
-# <role>-api-routes-delete's description before and after v2.7; the step replaces the first with the second.
-PRE_V27_DELETE_DESCRIPTION = ('Allow DELETE API access for archive operations, database metadata removal, and '
-                              'workflow-execution abort for {{ROLE_NAME}}')
-V27_DELETE_DESCRIPTION = ('Allow DELETE API access for database metadata removal, subscriptions, asset links, '
-                          'comments and workflow-execution abort for {{ROLE_NAME}}. Archiving an asset or a file '
-                          'is granted by {{ROLE_NAME}}-api-routes-delete-archive.')
+# <role>-api-routes-delete's description in each release before v2.7, and the one the step writes in its
+# place: the same sentence without the archive grant, which the anchored constraint now carries.
+_ARCHIVE_NOTE = ' Archiving an asset or a file is granted by {{ROLE_NAME}}-api-routes-delete-archive.'
+_V25_DELETE = 'Allow DELETE API access for archive operations only for {{ROLE_NAME}}'
+_V26_DELETE = 'Allow DELETE API access for archive operations and workflow-execution abort for {{ROLE_NAME}}'
+_V27_PRERELEASE_DELETE = ('Allow DELETE API access for archive operations, database metadata removal, and '
+                          'workflow-execution abort for {{ROLE_NAME}}')
+DELETE_DESCRIPTIONS = {
+    _V25_DELETE: ('Allow DELETE API access for subscriptions, asset links and comments for {{ROLE_NAME}}.'
+                  + _ARCHIVE_NOTE),
+    _V26_DELETE: ('Allow DELETE API access for subscriptions, asset links, comments and workflow-execution abort '
+                  'for {{ROLE_NAME}}.' + _ARCHIVE_NOTE),
+    _V27_PRERELEASE_DELETE: ('Allow DELETE API access for database metadata removal, subscriptions, asset links, '
+                             'comments and workflow-execution abort for {{ROLE_NAME}}.' + _ARCHIVE_NOTE),
+}
 UNANCHORED_OPERATORS = ('contains', 'ends_with')
 MATCH_ALL = '.*'
 
@@ -283,9 +292,11 @@ def _narrow(dynamodb_client, table: str, item: Dict, criteria_or: list, role: st
     values = {':read': read, ':new': {'S': json.dumps(remaining)}, ':now': {'S': stamp},
               ':by': {'S': SYSTEM_USER}}
     update = 'SET criteriaOr = :new, dateModified = :now, modifiedBy = :by'
-    if _s(item, 'description') == PRE_V27_DELETE_DESCRIPTION.replace(ROLE_NAME_VARIABLE, role):
-        update += ', description = :description'
-        values[':description'] = {'S': V27_DELETE_DESCRIPTION.replace(ROLE_NAME_VARIABLE, role)}
+    for earlier, replacement in DELETE_DESCRIPTIONS.items():
+        if _s(item, 'description') == earlier.replace(ROLE_NAME_VARIABLE, role):
+            update += ', description = :description'
+            values[':description'] = {'S': replacement.replace(ROLE_NAME_VARIABLE, role)}
+            break
     try:
         dynamodb_client.update_item(TableName=table, Key=key, UpdateExpression=update,
                                     ConditionExpression='criteriaOr = :read', ExpressionAttributeValues=values)
