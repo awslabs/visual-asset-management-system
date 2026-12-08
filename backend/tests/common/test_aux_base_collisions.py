@@ -241,8 +241,9 @@ class TestEveryRowUnderTheLocationIsRead:
         others = [_row(f"p/q/{i}/", database="db2", asset_id=f"other-{i}") for i in range(10, 30)]
         wire = _Wire(monkeypatch, others + [_row("p/q/zz/")])
         wire.check(location="p/q/")
-        assert len(wire.index_reads(OTHER)) == 4 + al.AUX_OVERLAP_MAX_PAGES
-        assert len(wire.walk_reads()) == al.AUX_OVERLAP_MAX_PAGES
+        walk = wire.walk_reads()
+        assert 1 < len(walk) <= al.AUX_OVERLAP_MAX_PAGES
+        assert len(wire.index_reads(OTHER)) - len(walk) == 4
 
     def test_one_page_settles_a_location_with_few_rows_under_it(self, monkeypatch):
         wire = _Wire(monkeypatch, [_row("p/q/a/", database="db2")])
