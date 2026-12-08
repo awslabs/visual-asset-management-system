@@ -113,6 +113,12 @@ class TestBatchWalkCarriesTheStamp:
         physnaFileSync._walk_records({"Records": [_sqs(outer)]})
         assert [rec.get("ASSET_BUCKET_ID") for rec in handled] == ["reg-b"]
 
+    def test_a_nested_s3_record_takes_the_outer_stamp_when_only_the_outer_message_has_one(self, handled):
+        nested = {"Records": [_s3_record()]}
+        outer = {"ASSET_BUCKET_ID": "reg-a", "Records": [_sqs(nested)]}
+        physnaFileSync._walk_records({"Records": [_sqs(outer)]})
+        assert [rec.get("ASSET_BUCKET_ID") for rec in handled] == ["reg-a"]
+
     def test_a_message_without_a_stamp_leaves_the_record_unstamped(self, handled):
         physnaFileSync._walk_records({"Records": [_sqs({"Records": [_s3_record()]})]})
         assert [rec.get("ASSET_BUCKET_ID") for rec in handled] == [None]
