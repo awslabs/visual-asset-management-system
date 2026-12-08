@@ -1,0 +1,275 @@
+#!/usr/bin/env python3
+# Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""
+Give each asset that shares a notification topic with another asset its own topic.
+
+Earlier releases named an asset's Amazon SNS topic from the database ID and the asset ID with a
+separator that two different pairs could both produce, and without anything that tells deployments in
+one account and Region apart. Assets whose pairs produced the same name share one topic ARN. The current
+naming (``common/snsTopicNames.py`` in the backend source) makes every (deployment, database, asset)
+triple its own name. New topics already use it. This utility moves the assets that still share a topic
+onto topics named the same way.
+
+For every asset topic held by more than one (database ID, asset ID) pair, and for each of those pairs:
+
+1. the pair's own topic is created (``CreateTopic`` is idempotent);
+2. the addresses the pair's own subscription row names are resolved the way the subscription handler does
+   (the user's profile email, then the Amazon Cognito email when ``--user-pool-id`` is given, then the user
+   ID when it is an email address), and each of them that holds a subscription on the shared topic,
+   confirmed or pending, is subscribed to the pair's own topic. Amazon SNS sends each of them a new
+   confirmation email. No address that is not in the pair's own subscription row is carried over, so
+   one asset's subscribers never reach another asset's topic;
+3. last, ``snsTopic`` is written on the asset's row (and on its archived row, held under the database ID
+   plus ``#deleted``) with a condition that it still holds the shared ARN. A row that changed since the scan
+   is reported ``skipped-stale`` and left alone. The write comes last, so a failure never leaves an asset
+   pointing at a topic with no subscribers.
+
+It never deletes a topic and never unsubscribes anyone. The shared topic stays, with its subscribers; no
+asset publishes to it afterwards, so an operator can delete it once the report shows every pair separated.
+A dry run, the default, reads and reports and writes nothing. Run it again after an ``--execute`` run: an
+asset already on its own topic is not listed, so the second run changes nothing.
+
+The report is JSON Lines, one object per pair. The exit status is non-zero when any pair ended ``error``.
+"""
+
+import argparse
+import json
+import logging
+import os
+import sys
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+
+import boto3
+from botocore.config import Config
+from botocore.exceptions import ClientError
+
+try:
+    from ssm_resource_lookup import ResourceParamKeys, SsmResourceLookup
+except ImportError:  # imported as a package member
+    from .ssm_resource_lookup import ResourceParamKeys, SsmResourceLookup
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_BACKEND_PATH = os.path.normpath(
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "backend", "backend")
+)
+DELETED_SUFFIX = "#deleted"
+SUBSCRIPTION_EVENT_NAME = "Asset Version Change"
+SUBSCRIPTION_ENTITY_NAME = "Asset"
+_RETRY = Config(retries={"max_attempts": 8, "mode": "adaptive"})
+
+OUTCOME_SEPARATED = "separated"
+OUTCOME_WOULD_SEPARATE = "wouldSeparate"
+OUTCOME_STALE = "skipped-stale"
+OUTCOME_ERROR = "error"
+
+
+def load_topic_names(backend_path: str):
+    """The backend's topic naming module, imported from the backend source."""
+    if backend_path not in sys.path:
+        sys.path.insert(0, backend_path)
+    from common import snsTopicNames  # noqa: E402
+    return snsTopicNames
+
+
+def _scan_all(table, **kwargs) -> Iterable[Dict[str, Any]]:
+    while True:
+        response = table.scan(**kwargs)
+        yield from response.get("Items", [])
+        if "LastEvaluatedKey" not in response:
+            return
+        kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
+
+
+def _logical_pair(row: Dict[str, Any]) -> Tuple[str, str]:
+    database_id = row["databaseId"]
+    if database_id.endswith(DELETED_SUFFIX):
+        database_id = database_id[: -len(DELETED_SUFFIX)]
+    return database_id, row["assetId"]
+
+
+def find_shared_topics(asset_table) -> Dict[str, Dict[Tuple[str, str], List[Dict[str, Any]]]]:
+    """{topic ARN: {(databaseId, assetId): [asset rows]}} for each topic held by more than one pair.
+
+    Archived rows are read; a live row and the archived row of the same asset are one pair."""
+    by_topic: Dict[str, Dict[Tuple[str, str], List[Dict[str, Any]]]] = {}
+    for row in _scan_all(asset_table, ProjectionExpression="databaseId, assetId, snsTopic"):
+        topic = row.get("snsTopic")
+        if not topic:
+            continue
+        by_topic.setdefault(topic, {}).setdefault(_logical_pair(row), []).append(row)
+    return {topic: pairs for topic, pairs in by_topic.items() if len(pairs) > 1}
+
+
+def make_email_resolver(user_table, cognito_client=None, user_pool_id: str = "") -> Callable[[str], Optional[str]]:
+    """Resolve a subscriber's user ID to an email address as the subscription handler does."""
+    def resolve(user_id: str) -> Optional[str]:
+        item = user_table.get_item(Key={"userId": user_id}).get("Item") or {}
+        email = item.get("email")
+        if not email and cognito_client is not None and user_pool_id:
+            try:
+                user = cognito_client.admin_get_user(UserPoolId=user_pool_id, Username=user_id)
+                for attribute in user.get("UserAttributes", []):
+                    if attribute.get("Name") == "email":
+                        email = attribute.get("Value")
+            except ClientError as e:
+                if e.response.get("Error", {}).get("Code") != "UserNotFoundException":
+                    raise
+        if not email and "@" in user_id:
+            email = user_id
+        return email or None
+    return resolve
+
+
+def _subscribers_of(subscription_table, database_id: str, asset_id: str) -> List[str]:
+    item = subscription_table.get_item(Key={
+        "eventName": SUBSCRIPTION_EVENT_NAME,
+        "entityName:databaseId:entityId": f"{SUBSCRIPTION_ENTITY_NAME}:{database_id}:{asset_id}",
+    }).get("Item") or {}
+    return list(item.get("subscribers") or [])
+
+
+def _legacy_subscription_endpoints(sns, topic_arn: str) -> Dict[str, str]:
+    """{lower-cased email endpoint: subscription ARN or 'PendingConfirmation'} on a topic."""
+    endpoints: Dict[str, str] = {}
+    for page in sns.get_paginator("list_subscriptions_by_topic").paginate(TopicArn=topic_arn):
+        for subscription in page.get("Subscriptions", []):
+            if subscription.get("Protocol") == "email":
+                endpoints[subscription["Endpoint"].lower()] = subscription["SubscriptionArn"]
+    return endpoints
+
+
+def separate_pair(*, asset_table, subscription_table, sns, resolve_email, topic_names, marker: str,
+                  legacy_arn: str, legacy_endpoints: Dict[str, str], database_id: str, asset_id: str,
+                  rows: List[Dict[str, Any]], execute: bool) -> Dict[str, Any]:
+    """Give one pair its own topic. Returns the report record."""
+    new_name = topic_names.asset_sns_topic_name(database_id, asset_id, marker)
+    record: Dict[str, Any] = {
+        "databaseId": database_id, "assetId": asset_id, "legacyTopicArn": legacy_arn, "newTopicName": new_name,
+        "rows": len(rows),
+    }
+    subscribers = _subscribers_of(subscription_table, database_id, asset_id)
+    addresses, unresolved = [], 0
+    for user_id in subscribers:
+        email = resolve_email(user_id)
+        if email:
+            addresses.append(email)
+        else:
+            unresolved += 1
+    carry = sorted({a for a in addresses if a.lower() in legacy_endpoints}, key=str.lower)
+    record["subscribersCarried"] = len(carry)
+    record["subscribersUnresolved"] = unresolved
+    if not execute:
+        record["outcome"] = OUTCOME_WOULD_SEPARATE
+        return record
+
+    new_arn = sns.create_topic(Name=new_name)["TopicArn"]
+    record["newTopicArn"] = new_arn
+    for address in carry:
+        sns.subscribe(TopicArn=new_arn, Protocol="email", Endpoint=address)
+
+    written = 0
+    for row in rows:
+        try:
+            asset_table.update_item(
+                Key={"databaseId": row["databaseId"], "assetId": row["assetId"]},
+                UpdateExpression="SET snsTopic = :new",
+                ConditionExpression="snsTopic = :old",
+                ExpressionAttributeValues={":new": new_arn, ":old": legacy_arn},
+            )
+            written += 1
+        except ClientError as e:
+            if e.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+                raise
+    record["rowsWritten"] = written
+    record["outcome"] = OUTCOME_SEPARATED if written == len(rows) else OUTCOME_STALE
+    return record
+
+
+def run(*, asset_table, subscription_table, sns, resolve_email, topic_names, marker: str, execute: bool,
+        limit: Optional[int] = None, report: Optional[Callable[[Dict[str, Any]], None]] = None) -> Dict[str, int]:
+    """Scan, then separate every pair on a shared topic. Returns outcome counts."""
+    counts: Dict[str, int] = {}
+    shared = find_shared_topics(asset_table)
+    logger.info(f"{len(shared)} shared asset topic(s) found")
+    processed = 0
+    for legacy_arn, pairs in sorted(shared.items()):
+        legacy_endpoints = _legacy_subscription_endpoints(sns, legacy_arn)
+        for (database_id, asset_id), rows in sorted(pairs.items()):
+            if limit is not None and processed >= limit:
+                return counts
+            processed += 1
+            try:
+                record = separate_pair(
+                    asset_table=asset_table, subscription_table=subscription_table, sns=sns,
+                    resolve_email=resolve_email, topic_names=topic_names, marker=marker, legacy_arn=legacy_arn,
+                    legacy_endpoints=legacy_endpoints, database_id=database_id, asset_id=asset_id, rows=rows,
+                    execute=execute)
+            except Exception as e:  # one pair's failure never stops the others
+                logger.exception("Pair failed")
+                record = {"databaseId": database_id, "assetId": asset_id, "legacyTopicArn": legacy_arn,
+                          "outcome": OUTCOME_ERROR, "error": f"{type(e).__name__}: {e}"}
+            counts[record["outcome"]] = counts.get(record["outcome"], 0) + 1
+            if report:
+                report(record)
+    return counts
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Give each asset that shares a notification topic its own topic (dry run unless --execute).")
+    parser.add_argument("--resource-param-prefix", required=True,
+                        help="The core stack output ResourceNamesSSMParamPrefixOutput; it also names the deployment.")
+    parser.add_argument("--deployment-marker", default=None,
+                        help="Override the deployment marker (defaults to the resource parameter prefix; use the "
+                             "deployment's VAMS_RESOURCE_PARAM_PREFIX value if it differs).")
+    parser.add_argument("--user-pool-id", default="",
+                        help="Amazon Cognito user pool ID, to read the email of a subscriber with no profile.")
+    parser.add_argument("--execute", action="store_true", help="Apply the changes (default: dry run).")
+    parser.add_argument("--report", default=None, help="Write the JSON Lines report to this file.")
+    parser.add_argument("--limit", type=int, default=None, help="Process at most this many asset pairs.")
+    parser.add_argument("--profile", default=None)
+    parser.add_argument("--region", default=None)
+    parser.add_argument("--backend-path", default=DEFAULT_BACKEND_PATH)
+    parser.add_argument("--log-level", choices=["DEBUG", "INFO", "WARNING", "ERROR"], default="INFO")
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=getattr(logging, args.log_level), format="%(asctime)s %(levelname)s %(message)s")
+
+    topic_names = load_topic_names(args.backend_path)
+    marker = topic_names.deployment_marker(args.deployment_marker or args.resource_param_prefix)
+
+    session_kwargs = {k: v for k, v in (("profile_name", args.profile), ("region_name", args.region)) if v}
+    session = boto3.Session(**session_kwargs)
+    lookup = SsmResourceLookup(args.resource_param_prefix, args.profile, args.region)
+    dynamodb = session.resource("dynamodb", config=_RETRY)
+    asset_table = dynamodb.Table(lookup.resolve(ResourceParamKeys.ASSET_STORAGE_TABLE))
+    subscription_table = dynamodb.Table(lookup.resolve(ResourceParamKeys.SUBSCRIPTIONS_STORAGE_TABLE))
+    user_table = dynamodb.Table(lookup.resolve(ResourceParamKeys.USER_STORAGE_TABLE))
+    cognito = session.client("cognito-idp", config=_RETRY) if args.user_pool_id else None
+    resolve_email = make_email_resolver(user_table, cognito, args.user_pool_id)
+
+    report_file = open(args.report, "w", encoding="utf-8") if args.report else None
+
+    def report(record: Dict[str, Any]) -> None:
+        line = json.dumps(record, sort_keys=True)
+        if report_file:
+            report_file.write(line + "\n")
+        else:
+            print(line)
+
+    logger.info(f"Mode: {'EXECUTE' if args.execute else 'DRY RUN (nothing is written)'}")
+    try:
+        counts = run(asset_table=asset_table, subscription_table=subscription_table,
+                     sns=session.client("sns", config=_RETRY), resolve_email=resolve_email,
+                     topic_names=topic_names, marker=marker, execute=args.execute, limit=args.limit, report=report)
+    finally:
+        if report_file:
+            report_file.close()
+    logger.info(f"Summary: {json.dumps(counts, sort_keys=True)}")
+    return 1 if counts.get(OUTCOME_ERROR) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

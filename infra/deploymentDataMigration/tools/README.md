@@ -146,3 +146,22 @@ python reindex_utility.py --tag-synced \
 -   **Report:** every object it did not tag (or, in a dry run, would tag) is a line in `tagSynced-<dryRun|run>-report.jsonl` (`--report-file` to change it), with the reason: `notAttributed`, `ambiguous` (two assets claim the location), `systemKey`, `tagLimit`, `accessDenied`. An access-denied bucket is reported once and its remaining objects are not attempted; the exit code is then `1`. A second run writes nothing for objects already tagged. `--limit` bounds the number of objects read.
 
 For full documentation, see the [Reindex Utility](https://awslabs.github.io/visual-asset-management-system/developer/utilities/reindex) page in the VAMS documentation.
+
+### Asset Topic Separation Utility (`asset_topic_separation_utility.py`)
+
+Gives each asset that shares its Amazon SNS notification topic with another asset a topic of its own. Earlier releases named an asset's topic from the database ID and the asset ID in a way that two different pairs could both produce, and without anything that distinguishes deployments in one account and Region, so those assets share one topic ARN. New topics are named from the deployment, the database ID and the asset ID together and are always separate.
+
+```bash
+# Dry run (the default): list the pairs that share a topic, write nothing
+python asset_topic_separation_utility.py --resource-param-prefix /vams-prod-us-east-1/resourceNames --region us-east-1
+
+# Apply, with a report file
+python asset_topic_separation_utility.py --resource-param-prefix /vams-prod-us-east-1/resourceNames --region us-east-1 --execute --report separation-report.jsonl
+```
+
+-   **When to run it:** after upgrading a deployment that has asset subscriptions, if a dry run lists shared topics. Run the dry run first, and tell subscribers to expect confirmation emails before you use `--execute`.
+-   **What it does, per asset on a shared topic:** creates the asset's own topic, subscribes to it the addresses named by the asset's own subscription row that hold a subscription (confirmed or pending) on the shared topic, then writes the new topic ARN on the asset's row and on its archived row, with a condition that the row still holds the shared ARN (a row that changed since the scan is reported `skipped-stale` and left alone). Amazon SNS sends each subscribed address a new confirmation email, and the address receives the asset's notifications after confirming. An address that is not in the asset's own subscription row is never carried over, so one asset's subscribers never reach another asset's topic.
+-   **What it never does:** delete a topic or unsubscribe anyone. The shared topic stays with its subscribers; nothing publishes to it afterwards, and an administrator can delete it once the report shows every asset `separated`.
+-   **Inputs:** `--resource-param-prefix` is the core stack output `ResourceNamesSSMParamPrefixOutput`, and is the deployment marker the topic names are built from (`--deployment-marker` overrides it; use the value of the Lambda functions' `VAMS_RESOURCE_PARAM_PREFIX` if it differs). `--user-pool-id` reads the Amazon Cognito email of a subscriber with no profile. `--limit` bounds the number of assets processed, `--profile` and `--region` pick the AWS credentials and Region. It runs locally with the backend source (`--backend-path`).
+-   **Report:** JSON Lines, one object per asset, with the outcome `separated`, `wouldSeparate` (dry run), `skipped-stale` or `error`, the number of subscribers carried over and the number of subscribers with no email address. The exit status is `1` when any asset ended `error`. A second run lists only assets still on a shared topic, so it changes nothing after a complete run.
+-   **IAM:** see the [utilities overview](https://awslabs.github.io/visual-asset-management-system/developer/utilities/overview) for the policy. It grants no `sns:DeleteTopic` and no `sns:Unsubscribe`.
