@@ -52,7 +52,7 @@ VAMS delivers the following core capabilities:
 -   **Fine-Grained Access Control** -- Two-tier Attribute-Based and Role-Based Access Control (ABAC/RBAC) using Casbin policy enforcement
 -   **Compliance Enforcement** -- Bind versioned compliance schemas to databases or assets, evaluate assets automatically, on demand, or in sweeps, and quarantine assets that fail `quarantine`-level rules, with approval-gated cascades and an audit trail
 -   **Multi-Region Deployment** -- Deploy to AWS commercial regions, AWS GovCloud (US), or the AWS European Sovereign Cloud with full partition awareness
--   **Optional Add-ons** -- Synchronize data to Garnet Framework or Physna, or launch Amazon DCV desktops through the EDH Workstations add-on ([Add-ons Overview](../developer/addons-overview.md))
+-   **Optional Add-ons** -- Synchronize data to Garnet Framework or Physna, launch Amazon DCV desktops through the EDH Workstations add-on, or query an asset's tabular and robotics files through the Asset Data Catalog add-on ([Add-ons Overview](../developer/addons-overview.md))
 
 ---
 

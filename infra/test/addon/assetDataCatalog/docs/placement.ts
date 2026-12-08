@@ -1,0 +1,47 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * Where the core documentation may name the Asset Data Catalog add-on's internals. The add-on's pages are
+ * those in `docs/developer/asset-data-catalog/`; a core page names the identifiers below only in a
+ * registry that lists every add-on or on a page a documentation rule requires them on.
+ * infra/test/docs/coreDocsAddonPlacement.test.ts applies this descriptor to every core page.
+ */
+
+import type { AddonDocsAllowance } from "../../../docs/support/addonDocsPlacement";
+
+export const addon = "Asset Data Catalog";
+
+export const pageDir = "developer/asset-data-catalog";
+
+export const identifiers: RegExp[] = [
+    // API routes: /addon/data-catalog/...
+    /\baddons?\/data-catalog\b/,
+    // Source paths: handlers/addon/assetDataCatalog/, nestedStacks/addon/assetDataCatalog/, web/src/addons/assetDataCatalog/.
+    /\baddons?\/assetDataCatalog\b/,
+    // Configuration key and feature switch.
+    /\buseAssetDataCatalog\b/,
+    /\bASSET_DATA_CATALOG_ADDON\b/,
+    // Functions and audit actions: assetDataCatalogFileSync, assetDataCatalogLaunch, ...
+    /\bassetDataCatalog[A-Z]\w*/,
+    // Tables and Glue databases.
+    /\bDataset(CatalogState|Query)StorageTable\b/,
+    /\bvams_data_catalog_/,
+    // The catalog system pipeline and its trigger value.
+    /\bsystem-asset-data-catalog\b/,
+    /\bSystem-AssetDataCatalog\b/,
+    // CLI command group.
+    /\bvamscli data-catalog\b/,
+    // Links into the add-on's pages.
+    /\basset-data-catalog\//,
+];
+
+export const allowed: AddonDocsAllowance[] = [
+    {
+        page: "developer/addons-overview.md",
+        sections: ["## Current add-ons"],
+        reason: "Registry: the add-on's row in the table of add-ons.",
+    },
+];

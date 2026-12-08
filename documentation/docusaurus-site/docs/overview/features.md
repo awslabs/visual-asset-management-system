@@ -310,7 +310,7 @@ An enabled add-on adds feature flags of its own, which are listed on the add-on'
 -   **Metadata schema auto-loading** -- Control which default metadata schemas are loaded on deployment
 -   **External asset buckets** -- Register existing Amazon S3 buckets with VAMS for asset management
 -   **Custom Amazon S3 bucket policies** -- Additional bucket policy statements via `s3AdditionalBucketPolicyConfig.json`
--   **Add-ons** -- Optional, upstream-maintained integrations with external solutions and stand-alone components, enabled by configuration ([Add-ons Overview](../developer/addons-overview.md)): Garnet Framework integration for NGSI-LD digital twin data synchronization; Physna Sync add-on for one-way synchronization of supported 3D/CAD files and metadata to a Physna for geometric and semantic 3D search; the EDH Workstations add-on for Amazon DCV desktops on an EDH cluster; Miris Spatial Streaming add-on for streaming USD files from Miris in the file viewer; the licensed VNTANA and VEERUM viewers
+-   **Add-ons** -- Optional, upstream-maintained integrations with external solutions and stand-alone components, enabled by configuration ([Add-ons Overview](../developer/addons-overview.md)): Garnet Framework integration for NGSI-LD digital twin data synchronization; Physna Sync add-on for one-way synchronization of supported 3D/CAD files and metadata to a Physna for geometric and semantic 3D search; the EDH Workstations add-on for Amazon DCV desktops on an EDH cluster; Asset Data Catalog add-on, which catalogues an opted-in asset's files in the AWS Glue Data Catalog for structured queries through Amazon Athena; Miris Spatial Streaming add-on for streaming USD files from Miris in the file viewer; the licensed VNTANA and VEERUM viewers
 
 ### Fork Extension Points
 
@@ -320,4 +320,4 @@ An organization that runs its own fork of VAMS adds its own features in files th
 -   **Infrastructure** -- CDK resources in a nested stack of their own, feature switches and fork settings
 -   **Web, CLI and MCP** -- web pages, routes and navigation, viewer plugins and their install steps, CLI commands and client methods, MCP tools
 -   **Collision checks** -- an entry that duplicates a core route, resource-name key, feature switch, object type, constraint field, CLI command or viewer is refused rather than replacing the core one
--   **Add-on files** -- the optional add-ons (Physna, Garnet, Miris Spatial Streaming) and the licensed viewers (VNTANA, VEERUM) live in add-on files beside the core lists, so add-on code stays off the path of core changes
+-   **Add-on files** -- the optional add-ons (Physna, Garnet, Miris Spatial Streaming, Asset Data Catalog) and the licensed viewers (VNTANA, VEERUM) live in add-on files beside the core lists, so add-on code stays off the path of core changes

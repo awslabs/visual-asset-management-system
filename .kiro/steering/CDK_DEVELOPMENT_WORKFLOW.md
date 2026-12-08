@@ -51,7 +51,7 @@ infra/
 │   │   ├── locationService/  # AWS Location Services integration
 │   │   ├── addon/            # AddonBuilder, the add-on lane files (addonCsp, addonDefaultRoutes, addonDefaultConstraints,
 │   │   │                     #   addonVpcEndpoints, addonWafExclusions, addonStackHelpers) and one directory per add-on:
-│   │   │                     #   garnetFramework/, physna/, edhWorkstations/ (its own CLAUDE.md + ADDON_EDH_WORKSTATIONS.md)
+│   │   │                     #   garnetFramework/, physna/, edhWorkstations/ (its own CLAUDE.md + ADDON_EDH_WORKSTATIONS.md), assetDataCatalog/ (its own CLAUDE.md + ADDON_ASSET_DATA_CATALOG.md)
 │   │   ├── custom/           # FORK EXTENSION POINT: CustomBuilder + customResources.ts (shipped empty)
 │   │   └── featureEnabled/   # Dynamic feature switch management
 │   ├── constructs/           # Reusable CDK constructs
@@ -127,6 +127,7 @@ Every aggregated list is composed from a core part, an add-on part beside it (th
 | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Feature switches                            | `common/addonAppFeatures.ts` (`ADDON_APP_FEATURES`)                                                                         | `AddonBuilderNestedStack.enabledFeatures`, pushed by `core-stack.ts`, which also sets them, comma-separated, as `ADDON_FEATURES_ENABLED` on the route and constraint listing Lambdas (`addonFeatureListingFunctions`) |
 | Resource-name keys                          | `common/addonResourceParamKeys.ts`, published with `publishAddonResourceName()` (`addonStackHelpers.ts`)                    | `common/resourceParamKeys.ts`, through `nestedStacks/resourceNames/laneResourceNames.ts` (mirror test: `test/storage/resourceNamesMirror.test.ts`)                                                                    |
+| System-pipeline ids                         | `common/addonSystemPipelines.ts` (re-exports `SYSTEM_WORKFLOW_DATABASE_ID`)                                                 | `common/systemPipelines.ts`, which holds the core ids and names no add-on                                                                                                                                             |
 | Configuration                               | `config/addon/addonConfig.ts` (`ConfigAddonLane`) + one module per add-on                                                   | `config.ts`: the `ConfigAddonLane` join and four calls in `getConfig()`                                                                                                                                               |
 | CSP origins                                 | `lib/nestedStacks/addon/addonCsp.ts` (`addonCspSources()`)                                                                  | `lib/helper/security.ts`                                                                                                                                                                                              |
 | Read-only role default routes               | `lib/nestedStacks/addon/addonDefaultRoutes.ts` (`addonReadOnlyApiRouteCriteria()`, `addonReadOnlyWebRouteCriteria()`)       | `dynamodb-authdefaults-ro-construct.ts`                                                                                                                                                                               |
@@ -1805,7 +1806,7 @@ Several `systemConfig` conditions each produce a silently unusable pipeline or w
     registration `system/genAiMetadata/vamsSchema/assetSummary` (both `SYSTEM - GenAI`),
     `preview/3dThumbnail` and its media registration `preview/3dThumbnail/vamsSchemaMedia` (both
     `SYSTEM - Preview`) and the zipArchive bundle (`backendPipelines/utility/zipArchive/`, below;
-    `SYSTEM - Utility`). A test that walks the shipped bundles matches every `vamsSchema*` folder. List the pipeline in
+    `SYSTEM - Utility`). An add-on's system bundle is listed in that add-on's `CLAUDE.md`. A test that walks the shipped bundles matches every `vamsSchema*` folder. List the pipeline in
     `documentation/docusaurus-site/docs/pipelines/system-pipelines.md`.
 
 ```bash
