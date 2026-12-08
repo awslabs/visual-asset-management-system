@@ -1016,6 +1016,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Web** The Create and Update Database form no longer writes the loaded asset bucket list, or the bucket it selects when only one is registered, to the browser console. ([#2208](https://github.com/awslabs/visual-asset-management-system/issues/2208))
 -   **Pipelines** A Cosmos 3 control video path is read only within the run's asset, and a Cosmos Transfer control path is read only when the manifest names the asset root. ([PR #2481](https://github.com/awslabs/visual-asset-management-system/pull/2481))
 -   **Web** The asset and file metadata editors offer Edit and Clear of a stored field, and Bulk Edit, only to a role allowed PUT on the metadata route, and Add Row only to a role allowed POST, so a role with POST and no PUT is no longer offered changes that the API refuses with 403. ([#2495](https://github.com/awslabs/visual-asset-management-system/issues/2495))
+-   **Web** The asset-link metadata editor in an asset's links panel offers Add Row only to a role allowed POST on the asset-link metadata route, Edit, Clear and Bulk Edit only to one allowed PUT, and row delete only to one allowed DELETE, and is read-only for a role allowed none of them, where it offered every control and the API refused the save. ([#2510](https://github.com/awslabs/visual-asset-management-system/issues/2510))
 
 ### Chores
 

@@ -820,6 +820,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Bucket list kept out of the console** — The Create and Update Database form does not write the loaded asset bucket list, or the bucket it selects when only one is registered, to the browser console. (issue #2208)
 -   **Cosmos control paths stay in the run's asset** — A Cosmos 3 control video path is read only within the run's asset, and a Cosmos Transfer control path is read only when the manifest names the asset root; a step whose input file an earlier step produced has no control path available. (PR #2481)
 -   **Metadata edits follow the PUT grant** — The asset and file metadata editors offer the controls that change or clear a stored field, and Bulk Edit, only to a role allowed PUT on the metadata route, and Add Row only to a role allowed POST, so a role with POST and no PUT is not offered a save the API refuses. (issue #2495)
+-   **Asset link metadata follows the role's grants** — The asset-link metadata editor offers Add Row only to a role allowed POST on its route, Edit, Clear and Bulk Edit only to one allowed PUT, and row delete only to one allowed DELETE, and is read-only for a role allowed none of them, instead of offering a save the API refuses. (issue #2510)
 
 **Documentation:**
 
