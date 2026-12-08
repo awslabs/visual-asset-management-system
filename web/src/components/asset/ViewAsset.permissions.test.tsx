@@ -193,6 +193,19 @@ describe("asset page actions by role", () => {
         expect(metadata.canDelete).toBe(false);
     });
 
+    it("a role with POST and no PUT on asset metadata may add rows but not change stored ones (#2495)", async () => {
+        const { metadata } = await renderAs(DATABASE_USER_ROUTES);
+        expect(metadata.readOnly).toBe(false);
+        expect(metadata.canAdd).toBe(true);
+        expect(metadata.canEdit).toBe(false);
+    });
+
+    it("the administrator may add rows and change stored ones (#2495)", async () => {
+        const { metadata } = await renderAs(ADMIN_ROUTES);
+        expect(metadata.canAdd).toBe(true);
+        expect(metadata.canEdit).toBe(true);
+    });
+
     it("the administrator is offered metadata delete", async () => {
         const { metadata } = await renderAs(ADMIN_ROUTES);
         expect(metadata.canDelete).toBe(true);
