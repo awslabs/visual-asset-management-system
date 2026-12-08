@@ -49,6 +49,15 @@ class TestRoundTripAndOpacity:
         token = _issue()
         assert set(token[3:]) <= set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
 
+    def test_an_export_sized_cursor_round_trips_with_little_overhead(self):
+        tree = [{"assetId": f"x{i:06d}-asset", "databaseId": "db-export"} for i in range(6000)]
+        raw_length = len(legacy_token(tree))
+        with bound_as():
+            token = pagingToken.issue_token(tree, purpose="assetExport")
+            assert pagingToken.read_token(token, purpose="assetExport") == tree
+        assert raw_length > 300_000
+        assert len(token) - raw_length < 200
+
     def test_a_string_cursor_round_trips(self):
         botocore_token = legacy_token({"ExclusiveStartKey": CURSOR})
         with bound_as():
@@ -79,6 +88,8 @@ class TestRefusedTokens:
         assert pagingToken.read_token(token) == CURSOR
         pagingToken.bind_request(_event(query={"databaseId": "a", "NextToken": token}), _claims())
         assert pagingToken.read_token(token) == CURSOR
+        pagingToken.bind_request(_event(query={"databaseId": "a", "limit": "7"}), _claims())
+        assert pagingToken.read_token(token) == CURSOR
 
     @pytest.mark.parametrize("make", [
         lambda t: legacy_token(CURSOR),
@@ -88,7 +99,7 @@ class TestRefusedTokens:
         lambda t: "v1.",
         lambda t: "v1.!!!!",
         lambda t: "v2." + t[3:],
-        lambda t: "v1." + "A" * (70 * 1024),
+        lambda t: "v1." + "A" * (520 * 1024),
         lambda t: 12345,
     ], ids=["pre-upgrade-format", "hand-made-v1", "edited", "truncated", "empty-body", "bad-base64",
             "other-version", "oversized", "not-a-string"])

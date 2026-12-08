@@ -48,8 +48,8 @@ TOKEN_VERSION_PREFIX = "v1."
 TOKEN_TTL_SECONDS = 24 * 60 * 60
 # The request parameters that move through a listing rather than choose it; they may differ
 # between the pages of one listing. "NextToken" is the global execution listing's alias of
-# startingToken.
-PAGING_CONTROL_PARAMETERS = frozenset({"startingToken", "NextToken", "pageSize", "maxItems"})
+# startingToken, and "limit" the compliance audit listing's alias of maxItems.
+PAGING_CONTROL_PARAMETERS = frozenset({"startingToken", "NextToken", "pageSize", "maxItems", "limit"})
 # pragma: allowlist nextline secret
 SECRET_ARN_ENV = "PAGING_TOKEN_SECRET_ARN"  # nosec B105 - environment variable name, not a secret
 INVALID_TOKEN_MESSAGE = "Invalid pagination token"
@@ -58,8 +58,10 @@ _AAD_LABEL = b"vams-paging-token/v1\x00"
 _HKDF_INFO = b"vams-paging-token/v1"
 _NONCE_BYTES = 12
 _TAG_BYTES = 16
-# Tokens far larger than any cursor a listing issues are refused before any work is done.
-_MAX_TOKEN_CHARS = 64 * 1024
+# Tokens larger than any a listing issues are refused before any work is done. The largest is the
+# asset export's, which carries the export's asset tree; its request model caps it at 400,000
+# characters (models/assetExport.py MAX_EXPORT_TOKEN_LENGTH), and sealing adds about 70.
+_MAX_TOKEN_CHARS = 512 * 1024
 
 # Per-process state. "key" is the derived AES key and "aead" the AESGCM built from it, both made
 # once on the first token issued or read in the process; "client" is the Secrets Manager client.
