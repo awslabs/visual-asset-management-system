@@ -2140,6 +2140,12 @@ global_settings:
         # Documentation and steering text: field names, placeholders, example ARNs (example account) and
         # name prefixes.
         - rule_id: SECRET-SECRET-KEYWORD
+          path: documentation/docusaurus-site/docs/developer/addon/miris-spatial-streaming/enable.md
+          line_start: 20
+          line_end: 20
+          value_sha1_prefix: "fe1ccba1"
+          reason: documentation example, a Secrets Manager ARN with the example account
+        - rule_id: SECRET-SECRET-KEYWORD
           path: documentation/docusaurus-site/docs/developer/audit-logging.md
           line_start: 159
           line_end: 159
@@ -2284,38 +2290,38 @@ global_settings:
           reason: pagination token (base64 of an example JSON key) in a response example
         - rule_id: SECRET-HEX-HIGH-ENTROPY-STRING
           path: documentation/docusaurus-site/docs/api/workflows.md
-          line_start: 1058
-          line_end: 1058
+          line_start: 1060
+          line_end: 1060
           value_sha1_prefix: "0f8789da"
           reason: example execution identifier in a response example, not a secret
         - rule_id: SECRET-HEX-HIGH-ENTROPY-STRING
           path: documentation/docusaurus-site/docs/api/workflows.md
-          line_start: 1386
-          line_end: 1386
+          line_start: 1388
+          line_end: 1388
           value_sha1_prefix: "cd093950"
           reason: example execution identifier in a response example, not a secret
         - rule_id: SECRET-HEX-HIGH-ENTROPY-STRING
           path: documentation/docusaurus-site/docs/api/workflows.md
-          line_start: 1585
-          line_end: 1585
+          line_start: 1587
+          line_end: 1587
           value_sha1_prefix: "b9c8722f"
           reason: example pipeline execution identifier in a response example, not a secret
         - rule_id: SECRET-HEX-HIGH-ENTROPY-STRING
           path: documentation/docusaurus-site/docs/api/workflows.md
-          line_start: 1613
-          line_end: 1613
+          line_start: 1615
+          line_end: 1615
           value_sha1_prefix: "5fd4241f"
           reason: example log identifier in a response example, not a secret
         - rule_id: SECRET-HEX-HIGH-ENTROPY-STRING
           path: documentation/docusaurus-site/docs/api/workflows.md
-          line_start: 1623
-          line_end: 1623
+          line_start: 1625
+          line_end: 1625
           value_sha1_prefix: "355c049b"
           reason: example log identifier in a response example, not a secret
         - rule_id: SECRET-HEX-HIGH-ENTROPY-STRING
           path: documentation/docusaurus-site/docs/api/workflows.md
-          line_start: 2246
-          line_end: 2246
+          line_start: 2248
+          line_end: 2248
           value_sha1_prefix: "eafd21fe"
           reason: example log identifier in a response example, not a secret
         - rule_id: SECRET-BASIC-AUTH-CREDENTIALS

@@ -22,7 +22,7 @@ VAMS frontend is a **React 18.3 + TypeScript ^5.0.0** single-page application bu
 -   `lazyWithRetry` (React.lazy plus chunk-download retry) + Suspense for route-level code splitting
 -   Every `React.lazy` uses `lazyWithRetry` and an inline error boundary with a retry, so a failed chunk or editor download does not replace the page (#1115)
 -   `layout/HashLocationSync.tsx` (inside the `HashRouter`) re-reads the address bar hash after mount, so a route set during start-up renders (#1640)
--   A control gated on the API's route decision names the route it reads (`useAllowedRoutes` + `routeDisabledReason`): asset Edit, file metadata, file version Revert To and Download, Execute Workflow, workflow edit
+-   A control gated on the API's route decision names the route it reads (`useAllowedRoutes` + `routeDisabledReason`): file metadata, file version Revert To and Download, Execute Workflow, workflow edit. Asset Edit is offered to every role and the API decides the save, because the listing cannot report a `PUT` granted for one database (#2451)
 
 ---
 
@@ -1218,7 +1218,7 @@ Known feature flags:
 
 -   `LOCATIONSERVICES` -- Map/geospatial features
 -   `NOOPENSEARCH` -- Disable OpenSearch-dependent features
--   `ALLOWUNSAFEEVAL` -- Required for Needle USD, SuperSplat Editor, ThatOpen IFC BIM, Robotics Data Viewer, Online 3D Viewer .3dm files, an add-on viewer that sets it, and Three.js CAD formats (WASM loaders use eval). The Three.js viewer opens USD (.usd/.usda/.usdc/.usdz) without it; with it, Needle and Three.js both match USD and the user picks.
+-   `ALLOWUNSAFEEVAL` -- Required for Needle USD, SuperSplat Editor, ThatOpen IFC BIM, Robotics Data Viewer, Online 3D Viewer .3dm files, an add-on viewer that sets it, and Three.js CAD formats (WASM loaders use eval). The Three.js viewer opens USD (.usd/.usda/.usdc/.usdz) without it; with it, Needle and Three.js both match USD and the user picks, unless the Miris Spatial Streaming add-on is on, whose viewer matches USD at priority 0 and opens it automatically (`autoSelect`).
 -   Three.js referenced files (textures, `.mtl`, USD layers) are fetched only through `ThreeJSViewerPlugin/utils/assetDependencyResolver.ts` (path rules, limits, URL modifier with placeholder); see "Three.js Referenced Files" in `web/src/visualizerPlugin/CLAUDE.md`.
 -   `VECTORSEARCH` -- Natural-language (vector) search: enables the NLP mode of the search page's Search view and `POST /search/nlp`; with `NOOPENSEARCH` also present the view runs in its reduced (NLP-only) form. The Executions board offers its `System-Reindex` trigger filter only with it (only the vector reindexer starts such runs)
 -   Add-on flags (`addons/addonFeatures.ts`) are described in each add-on module's own `CLAUDE.md`
@@ -1433,6 +1433,13 @@ Core specs (tracked) must pass against **any** sandbox — empty, freshly seeded
 they derive their subject from whatever exists and skip when a precondition is absent. Per-change
 specs stay untracked. Shared selector knowledge lives in `e2e/support/fixtures.ts`; `e2e/auth.setup.ts`
 performs the one-time Cognito login and saves `storageState` for the rest of the suite.
+
+The Admin - Auth pages (API keys, roles, access control constraints, Cognito users) have core specs `e2e/auth.apikeys.spec.ts`, `auth.roles.spec.ts`, `auth.constraints.spec.ts` and `auth.cognitousers.spec.ts`; their limited-role cases need `E2E_READONLY_USERNAME` / `E2E_READONLY_PASSWORD`. <!-- pragma: allowlist secret - spec file names, not a credential -->
+
+Compliance UI: `e2e/compliance.spec.ts` (the four admin pages and a database's overview; mutates nothing)
+and `e2e/compliance.lifecycle.spec.ts` (create and edit a schema, bind, evaluate, quarantine, exception,
+release, audit, unbind, and a limited role, on scratch data it removes itself), with helpers in
+`e2e/support/complianceFixtures.ts`.
 
 See `web/e2e/CLAUDE.md` for the full rules, the tracked-vs-ad-hoc boundary, and the selector reference.
 

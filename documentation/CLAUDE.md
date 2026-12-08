@@ -15,7 +15,7 @@ VAMS documentation is built with **Docusaurus** (React-based static site generat
 -   **Custom CSS**: `documentation/docusaurus-site/src/css/custom.css`
 -   **Custom React components**: `documentation/docusaurus-site/src/components/` (e.g. `ConfigBuilder/` — the interactive `config.json` builder embedded in `docs/deployment/config-builder.mdx`)
 -   **Static images**: `documentation/docusaurus-site/static/img/`
--   **Architecture diagrams**: `documentation/diagrams/` (exported PNGs and JPEGs; draw.io sources in `source/drawio/`, following the convention in Writing Style item 10; the main VAMS architecture diagram's source in `source/designinspector/`; the JPEG diagrams' PowerPoint deck in `source/powerpoint/`)
+-   **Architecture diagrams**: `documentation/diagrams/` (exported PNGs and JPEGs; draw.io sources in `source/drawio/`, following the convention in Writing Style item 10; the JPEG diagrams' PowerPoint deck in `source/powerpoint/`)
 -   **OpenAPI spec**: `documentation/VAMS_API.yaml`
 -   **Build output**: `documentation/docusaurus-site/build/`
 

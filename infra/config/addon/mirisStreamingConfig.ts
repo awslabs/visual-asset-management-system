@@ -120,6 +120,9 @@ function validateOutboundHttpsEndpoint(endpoint: string, configPath: string) {
         );
     }
 
+    // The URL parser normalizes the host first: a dotless or decimal IPv4 form (`https://0/`,
+    // `https://2130706433/`) arrives dotted, and an IPv4-mapped IPv6 address arrives in hex
+    // (`[::ffff:127.0.0.1]` as `::ffff:7f00:1`), so the patterns below see one spelling per address.
     const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
     const blocked =
         host === "localhost" ||
@@ -127,11 +130,16 @@ function validateOutboundHttpsEndpoint(endpoint: string, configPath: string) {
         host.endsWith(".local") ||
         host.endsWith(".internal") ||
         host === "::1" ||
+        host === "::" || // IPv6 unspecified
+        /^0\./.test(host) || // 0.0.0.0/8, which reaches the local host on Linux
         /^127\./.test(host) ||
         /^169\.254\./.test(host) || // link-local, including the instance metadata endpoint
         /^10\./.test(host) ||
+        /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) || // 100.64.0.0/10, shared address space
         /^192\.168\./.test(host) ||
         /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+        /^::ffff:/.test(host) || // IPv4-mapped IPv6, whatever IPv4 address it maps
+        /^fe[89ab][0-9a-f]:/.test(host) || // IPv6 link-local, fe80::/10
         /^(fc|fd)[0-9a-f]{2}:/.test(host); // IPv6 unique-local
     if (blocked) {
         throw new Error(

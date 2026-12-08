@@ -55,6 +55,8 @@ s3://{bucketName}/{baseAssetsPrefix}{databaseId}/{assetId}/     # layout {databa
 
 A bucket registered before 2.7.0 uses `{assetId}`, and a bucket added from 2.7.0 on uses `{databaseId}/{assetId}` unless its configuration sets otherwise. With `{databaseId}/{assetId}`, two databases on one bucket may each hold an asset with the same ID. See [Asset layouts](../deployment/configuration-reference.md#asset-layouts).
 
+![Asset layouts and location resolution: bucket registrations, stored locations, the location index and bucket sync](/img/assetLayouts_locationResolution.png)
+
 The asset record stores this location in the `assetLocation.Key` field. For example, an asset with ID `scan-001` in a database using prefix `assets/` would have its files stored at:
 
 ```

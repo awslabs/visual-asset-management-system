@@ -78,12 +78,38 @@ class _FixedDatetime(datetime):
 
 
 _UNSET = object()
+ASSET_BUCKET = "vams-asset-bucket"
+
+
+class FakeFileS3:
+    """Answers head_object for the file check: `outcome` is a HeadObject response dict, or an error
+    code (a str) raised as a ClientError. Records each call."""
+
+    def __init__(self, outcome=None):
+        self.outcome = {"ContentType": "model/vnd.usd"} if outcome is None else outcome
+        self.head_calls = []
+
+    def head_object(self, **kwargs):
+        self.head_calls.append(kwargs)
+        if isinstance(self.outcome, str):
+            raise ClientError({"Error": {"Code": self.outcome, "Message": "x"}}, "HeadObject")
+        return self.outcome
+
+
+def _buckets_table(registered=True):
+    table = MagicMock()
+    item = {"bucketId": "bucket-1", "bucketName": ASSET_BUCKET, "bucketRegion": "us-east-1"}
+    table.query.return_value = {"Items": [item] if registered else []}
+    return table
 
 
 def _invoke(event, miris_api, metadata_table=None, asset_table=None, key_table=_UNSET,
-            enforcer=None, audit=None, ttl_minutes="15", context=None, claims=_AS_USER):
+            enforcer=None, audit=None, ttl_minutes="15", context=None, claims=_AS_USER,
+            file_s3=None, buckets_table=None):
     with patch.object(mintViewerKey, "asset_file_metadata_table", metadata_table or _streamed()), \
          patch.object(mintViewerKey, "asset_table", asset_table or _asset_table()), \
+         patch.object(mintViewerKey, "s3", file_s3 or FakeFileS3()), \
+         patch.object(mintViewerKey, "buckets_table", buckets_table or _buckets_table()), \
          patch.object(mintViewerKey, "miris_viewer_key_table", MagicMock() if key_table is _UNSET else key_table), \
          patch.object(mintViewerKey, "CasbinEnforcer", return_value=enforcer or _enforcer()), \
          patch.object(mintViewerKey, "request_to_claims", side_effect=claims), \
@@ -376,6 +402,105 @@ class TestAssetDistributionRule:
             response, _ = _invoke(_event(), miris_api)
         assert response["statusCode"] == 200
         table.get_item.assert_not_called()
+
+
+class TestFileMustBeLive:
+    """The core stream route's rule for a file's latest version: a key is returned only while the
+    file's current object exists and is not archived, checked before its metadata or Miris is read.
+    An archived file keeps its `miris_*` metadata, so the stream would otherwise still play."""
+
+    def _refused(self, miris_api, file_s3, **kwargs):
+        # Miris would bind and mint, so only the file check can refuse.
+        miris_api.responses.extend([BOUND, CREATED])
+        metadata_table, key_table, audit = _streamed(), MagicMock(), MagicMock()
+        response, body = _invoke(_event(), miris_api, file_s3=file_s3, metadata_table=metadata_table,
+                                 key_table=key_table, audit=audit, **kwargs)
+        assert (response["statusCode"], body) == (404, {"message": "File not found", "state": "fileNotFound"})
+        metadata_table.get_item.assert_not_called()
+        assert miris_api.calls == []
+        key_table.put_item.assert_not_called()
+        audit.assert_not_called()
+
+    def test_a_live_file_is_headed_at_its_key_and_gets_a_key(self, miris_api):
+        miris_api.responses.extend([BOUND, CREATED])
+        file_s3 = FakeFileS3()
+        response, body = _invoke(_event(), miris_api, file_s3=file_s3)
+        assert response["statusCode"] == 200
+        assert body["viewerKey"] == VIEWER_KEY_MATERIAL
+        assert file_s3.head_calls == [{"Bucket": ASSET_BUCKET, "Key": f"{ASSET_ID}/scene.usd"}]
+
+    def test_an_archived_file_gets_no_key(self, miris_api):
+        # A file VAMS archived: its current version is a delete marker, which HeadObject answers 404.
+        self._refused(miris_api, FakeFileS3("404"))
+
+    @pytest.mark.parametrize("head", [
+        {"Metadata": {"vams-status": "archived"}},
+        {"Metadata": {"vams-status": "deleted"}},
+        {"StorageClass": "GLACIER"},
+        {"DeleteMarker": True},
+    ])
+    def test_an_object_read_as_archived_gets_no_key(self, miris_api, head):
+        self._refused(miris_api, FakeFileS3(head))
+
+    @pytest.mark.parametrize("code", ["NoSuchKey", "NotFound"])
+    def test_a_file_that_does_not_exist_gets_no_key(self, miris_api, code):
+        self._refused(miris_api, FakeFileS3(code))
+
+    def test_a_key_over_the_s3_limit_gets_no_key_without_an_s3_call(self, miris_api):
+        file_s3 = FakeFileS3()
+        root_key = "r" * 1020 + "/"
+        self._refused(miris_api, file_s3, asset_table=_asset_table(root_key=root_key))
+        assert file_s3.head_calls == []
+
+    def test_a_failed_check_is_500_and_never_read_as_live(self, miris_api):
+        metadata_table, key_table = _streamed(), MagicMock()
+        response, _ = _invoke(_event(), miris_api, file_s3=FakeFileS3("AccessDenied"),
+                              metadata_table=metadata_table, key_table=key_table)
+        assert response["statusCode"] == 500
+        metadata_table.get_item.assert_not_called()
+        assert miris_api.calls == []
+        key_table.put_item.assert_not_called()
+
+    def test_an_unregistered_bucket_is_refused_without_an_s3_call(self, miris_api):
+        file_s3 = FakeFileS3()
+        response, body = _invoke(_event(), miris_api, file_s3=file_s3,
+                                 buckets_table=_buckets_table(registered=False))
+        assert (response["statusCode"], body) == (400, {"message": "Asset location not found"})
+        assert file_s3.head_calls == []
+        assert miris_api.calls == []
+
+    @pytest.mark.parametrize("registration", [
+        {"retired": True},
+        {"source": "runtime", "status": "pending"},
+        {"source": "runtime", "status": "disabled"},
+    ])
+    def test_a_disconnected_bucket_is_409_as_the_core_stream_route_answers(
+            self, miris_api, registration):
+        from common.bucketRegistrations import BUCKET_NOT_CONNECTED_MESSAGE
+        buckets_table = _buckets_table()
+        buckets_table.query.return_value["Items"][0].update(registration)
+        file_s3, metadata_table, key_table = FakeFileS3(), _streamed(), MagicMock()
+        response, body = _invoke(_event(), miris_api, file_s3=file_s3, buckets_table=buckets_table,
+                                 metadata_table=metadata_table, key_table=key_table)
+        assert (response["statusCode"], body) == (409, {"message": BUCKET_NOT_CONNECTED_MESSAGE})
+        assert file_s3.head_calls == []
+        metadata_table.get_item.assert_not_called()
+        assert miris_api.calls == []
+        key_table.put_item.assert_not_called()
+
+    def test_a_runtime_registration_that_is_active_still_gets_a_key(self, miris_api):
+        # Control: the 409 is about the registration's state, not its source.
+        miris_api.responses.extend([BOUND, CREATED])
+        buckets_table = _buckets_table()
+        buckets_table.query.return_value["Items"][0].update({"source": "runtime", "status": "active"})
+        response, _ = _invoke(_event(), miris_api, buckets_table=buckets_table)
+        assert response["statusCode"] == 200
+
+    def test_a_denied_caller_gets_the_denial_before_the_file_is_checked(self, miris_api):
+        file_s3 = FakeFileS3()
+        response, _ = _invoke(_event(), miris_api, file_s3=file_s3, enforcer=_enforcer(entity=False))
+        assert response["statusCode"] == 403
+        assert file_s3.head_calls == []
 
 
 class TestNotConfigured:

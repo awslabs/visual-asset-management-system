@@ -9,11 +9,12 @@
  * for its own database only, which the listing cannot report, so the API decides the save (#2451).
  * Roles come from the shipped database-readonly and database-user templates (their allowed-routes
  * listings are in templateRoleRoutes.testdata.ts) and the administrator. The details pane, the
- * metadata editor and the Edit dialog are stubbed to record what the page hands them.
+ * metadata editor and the Edit dialog are stubbed to record what the page hands them; one case
+ * renders the real details pane, so an Edit gate passed from the page would show on the button.
  */
 
 import React from "react";
-import { act, render, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import * as APIService from "../../services/APIService";
 import * as AssetVersionService from "../../services/AssetVersionService";
@@ -36,6 +37,11 @@ jest.mock("../../services/APIService", () => ({
     fetchAssetLinks: jest.fn(() => Promise.resolve({})),
     fetchtagTypes: jest.fn(() => Promise.resolve([])),
     fetchAllowedApiRoutes: jest.fn(),
+    // Called by the real details pane in the case that renders it
+    checkSubscription: jest.fn(() => Promise.resolve([true, false])),
+    downloadAsset: jest.fn(() => Promise.resolve(false)),
+    createSubscription: jest.fn(),
+    unsubscribeFromAsset: jest.fn(),
 }));
 jest.mock("../../services/AssetVersionService", () => ({
     fetchAllAssetVersions: jest.fn(() => Promise.resolve([true, { versions: [] }])),
@@ -43,13 +49,18 @@ jest.mock("../../services/AssetVersionService", () => ({
 jest.mock("../../pages/AssetUpload/AssetUpload", () => ({ AssetDetail: {} }));
 
 const mockPaneProps: any[] = [];
-jest.mock("./AssetDetailsPane", () => ({
-    __esModule: true,
-    default: (props: any) => {
-        mockPaneProps.push(props);
-        return null;
-    },
-}));
+let mockRenderRealPane = false;
+jest.mock("./AssetDetailsPane", () => {
+    const { createElement } = jest.requireActual("react");
+    const actual = jest.requireActual("./AssetDetailsPane");
+    return {
+        __esModule: true,
+        default: (props: any) => {
+            mockPaneProps.push(props);
+            return mockRenderRealPane ? createElement(actual.default, props) : null;
+        },
+    };
+});
 const mockMetadataProps: any[] = [];
 jest.mock("../metadataV2", () => ({
     MetadataContainer: (props: any) => {
@@ -109,6 +120,7 @@ describe("asset page actions by role", () => {
         mockMetadataProps.length = 0;
         mockDeleteModalProps.length = 0;
         mockUpdateAssetProps.length = 0;
+        mockRenderRealPane = false;
         mockFetchAsset.mockResolvedValue([
             true,
             { assetId: "a1", assetName: "Bracket", databaseId: "db1" },
@@ -153,6 +165,20 @@ describe("asset page actions by role", () => {
             expect(mockUpdateAssetProps[mockUpdateAssetProps.length - 1].isOpen).toBe(true);
         }
     );
+
+    it("leaves Edit enabled in the rendered details pane for a database-readonly role (#2451)", async () => {
+        mockRenderRealPane = true;
+        await renderAs(DATABASE_READONLY_ROUTES);
+        const edit = await screen.findByRole("button", { name: "Edit" });
+        expect(edit).not.toHaveAttribute("aria-disabled", "true");
+        expect(edit).toBeEnabled();
+        // Control: the same render greys Delete, which this role may not call
+        expect(screen.getByRole("button", { name: "Delete" })).toHaveAttribute(
+            "aria-disabled",
+            "true"
+        );
+        await screen.findByRole("button", { name: /subscribe/i });
+    });
 
     it("a database-user role keeps Delete and the metadata editor", async () => {
         const { pane, metadata } = await renderAs(DATABASE_USER_ROUTES);
