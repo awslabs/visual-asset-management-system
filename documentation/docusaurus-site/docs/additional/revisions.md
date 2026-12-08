@@ -825,6 +825,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Cosmos control paths stay in the run's asset** — A Cosmos 3 control video path is read only within the run's asset, and a Cosmos Transfer control path is read only when the manifest names the asset root; a step whose input file an earlier step produced has no control path available. (PR #2481)
 -   **Physna file sync checks the forwarding registration** — The Physna add-on carries each event's registration stamp to file attribution, like the other file-indexer consumers, so a bucket registered twice no longer syncs one file from both registrations. (issue #2395)
 -   **MCP `list_executions` statuses** — The `list_executions` tool description names all seven statuses its `status` filter takes, adding `NEW` and `TIMED_OUT`. (issue #2361)
+-   **Physna client does not follow redirects** — The Physna Sync add-on's client treats a `3xx` answer from the Physna API or its token endpoint as a failed request instead of following it. (PR #2533)
 
 **Documentation:**
 

@@ -1021,6 +1021,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Pipelines** A Cosmos 3 control video path is read only within the run's asset, and a Cosmos Transfer control path is read only when the manifest names the asset root. ([PR #2481](https://github.com/awslabs/visual-asset-management-system/pull/2481))
 -   **Backend** The Physna add-on's file sync refuses a file whose asset belongs to a different registration of the same bucket from the one that forwarded the event, as search, vector search, compliance and the Garnet add-on do, so a bucket registered twice (for example at the root and under a prefix) no longer syncs one file from both registrations. A registration row that duplicates another (`duplicateOfBucketId`) still counts as that registration. ([#2395](https://github.com/awslabs/visual-asset-management-system/issues/2395))
 -   **MCP** The `list_executions` tool description names all seven statuses its `status` filter takes, adding `NEW` and `TIMED_OUT`, so an agent can filter on queued and timed-out runs. ([#2361](https://github.com/awslabs/visual-asset-management-system/issues/2361))
+-   **Add-on** The Physna Sync add-on's client does not follow HTTP redirects: a `3xx` answer from the Physna API or its token endpoint fails the request. ([PR #2533](https://github.com/awslabs/visual-asset-management-system/pull/2533))
 
 ### Chores
 
