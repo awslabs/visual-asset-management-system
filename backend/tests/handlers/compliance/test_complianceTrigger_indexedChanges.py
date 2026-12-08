@@ -11,7 +11,7 @@ every database whether it is bound or not. A record that only stamps evaluates n
 asset-table MODIFY does, judged across the skew margin. A pipeline rule's own metadata write-back is
 stamped `workflowExecution` and never evaluates."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
 import boto3
@@ -417,3 +417,118 @@ class TestRecordIndexedChange:
         table.update_item.side_effect = THROTTLED
         with pytest.raises(ClientError):
             record_indexed_change(table, DB, ASSET, "linkChange", CHANGE_STAMP)
+
+
+REVERT_START = "2026-03-01T12:00:00.000000+00:00"
+REVERT_CLOSE = "2026-03-01T12:00:20.400000+00:00"
+
+
+def _reverted_row(table, started=REVERT_START, closed=REVERT_CLOSE, ended=True):
+    """The row after a revert: start mark, closing stamp and (a revert's) `lastAssetVersionRevertEndedAt`
+    equal to it."""
+    item = {"databaseId": DB, "assetId": ASSET, "lastChangeSource": "assetVersion",
+            "lastChangeAt": closed or started, "lastAssetVersionStartedAt": started}
+    if closed:
+        item["lastAssetVersionAt"] = closed
+        if ended:
+            item["lastAssetVersionRevertEndedAt"] = closed
+    table.put_item(Item=item)
+
+
+@pytest.mark.unit
+class TestAChangeBeforeAFinishedRevertsClosingStampIsNotStamped:
+    """A revert with `--revert-metadata` writes metadata rows between its start mark and its closing
+    stamp. The indexer's records for those rows reach the trigger after the closing stamp, with the
+    stream's second rounded up. A record whose rounded instant is at or before the closing stamp was
+    made before it, so the closing stamp's evaluation covers it and no stamp is written. A record in
+    the closing stamp's own second (rounded instant after it) is stamped, and the coverage check
+    decides whether it evaluates."""
+
+    def test_a_metadata_change_made_well_before_the_closing_stamp_is_not_stamped(self, asset_table):
+        _reverted_row(asset_table)
+        assert record_indexed_change(asset_table, DB, ASSET, "metadataEdit",
+                                     "2026-03-01T12:00:20.000000+00:00") is False
+        assert _row(asset_table)["lastChangeSource"] == "assetVersion"
+
+    def test_a_workflow_stamp_before_the_closing_stamp_is_not_written_either(self, asset_table):
+        _reverted_row(asset_table)
+        assert record_indexed_change(asset_table, DB, ASSET, None,
+                                     "2026-03-01T12:00:19.000000+00:00",
+                                     workflow_execution_id="exec-1") is False
+
+    def test_a_change_in_the_closing_stamps_own_second_is_stamped(self, asset_table):
+        """Stream second 20 is reported as 21, after the closing stamp's 20.4: the change may have
+        been made after the stamp, so it is recorded and never lost."""
+        _reverted_row(asset_table)
+        assert record_indexed_change(asset_table, DB, ASSET, "metadataEdit",
+                                     "2026-03-01T12:00:21.000000+00:00") is True
+        assert _row(asset_table)["lastChangeSource"] == "metadataEdit"
+
+    def test_a_change_after_the_closing_stamp_is_stamped(self, asset_table):
+        _reverted_row(asset_table)
+        assert record_indexed_change(asset_table, DB, ASSET, "metadataEdit",
+                                     "2026-03-01T12:00:23.000000+00:00") is True
+
+    def test_a_change_before_the_start_mark_is_stamped(self, asset_table):
+        _reverted_row(asset_table)
+        asset_table.update_item(Key={"databaseId": DB, "assetId": ASSET},
+                                UpdateExpression="REMOVE lastChangeAt")
+        assert record_indexed_change(asset_table, DB, ASSET, "metadataEdit",
+                                     "2026-03-01T11:59:59.000000+00:00") is True
+
+    def test_a_revert_still_running_does_not_block_the_stamp(self, asset_table):
+        """No closing stamp yet: the stream guard holds the evaluation, the stamp is written."""
+        _reverted_row(asset_table, closed=None)
+        assert record_indexed_change(asset_table, DB, ASSET, "metadataEdit",
+                                     "2026-03-01T12:00:10.000000+00:00") is True
+
+    def test_a_stale_mark_does_not_reopen_the_window_for_a_later_version_create(self, asset_table):
+        """A revert long ago left its mark and `lastAssetVersionRevertEndedAt`; a later plain version
+        create moved `lastAssetVersionAt` without moving it, so the change is stamped."""
+        _reverted_row(asset_table, started="2026-02-01T12:00:00.000000+00:00",
+                      closed="2026-02-01T12:00:20.000000+00:00")
+        asset_table.update_item(
+            Key={"databaseId": DB, "assetId": ASSET},
+            UpdateExpression="SET lastAssetVersionAt = :v, lastChangeAt = :v",
+            ExpressionAttributeValues={":v": "2026-03-01T12:00:20.400000+00:00"})
+        assert record_indexed_change(asset_table, DB, ASSET, "metadataEdit",
+                                     "2026-03-01T12:00:21.000000+00:00") is True
+
+    def test_a_failed_reverts_close_opens_no_window(self, asset_table):
+        """The failure close writes `lastAssetVersionAt` and removes the mark."""
+        asset_table.put_item(Item={"databaseId": DB, "assetId": ASSET, "lastChangeSource": "assetVersion",
+                                   "lastChangeAt": REVERT_CLOSE, "lastAssetVersionAt": REVERT_CLOSE})
+        assert record_indexed_change(asset_table, DB, ASSET, "metadataEdit",
+                                     "2026-03-01T12:00:20.500000+00:00") is True
+
+    def test_an_asset_that_was_never_reverted_is_unaffected(self, asset_table):
+        asset_table.put_item(Item={"databaseId": DB, "assetId": ASSET, "lastChangeSource": "upload",
+                                   "lastChangeAt": EARLY, "lastAssetVersionAt": EARLY})
+        assert record_indexed_change(asset_table, DB, ASSET, "metadataEdit", CHANGE_STAMP) is True
+
+
+@pytest.mark.unit
+class TestNoEditIsLostAtAnyClosingEvaluationDelay:
+    """Interleaving model with the real conditional write: closing stamp V, the closing evaluation
+    starts at V+L and reads every metadata write made before it, a user edit is made at V+t and its
+    stream record carries `indexed_change_time`. The edit is either stamped (so the trigger evaluates
+    it unless coverage proves it read) or made before V+L (read by the closing evaluation): never
+    skipped and unread."""
+
+    @pytest.mark.parametrize("delay", [0.2, 0.6, 1.5])
+    def test_every_edit_is_stamped_or_read_by_the_closing_evaluation(self, asset_table, delay):
+        base = datetime(2026, 3, 1, 12, 0, 20, tzinfo=timezone.utc)
+        for fraction in (0.0, 0.05, 0.4, 0.8, 0.95):
+            closing = base + timedelta(seconds=fraction)
+            for offset_ms in range(1, 2500, 25):
+                asset_table.delete_item(Key={"databaseId": DB, "assetId": ASSET})
+                _reverted_row(asset_table, started=(closing - timedelta(seconds=20)).isoformat(
+                    timespec="microseconds"), closed=closing.isoformat(timespec="microseconds"))
+                edit_at = closing + timedelta(milliseconds=offset_ms)
+                change_at = trigger.indexed_change_time(
+                    {"ApproximateCreationDateTime": edit_at.timestamp()})
+                stamped = record_indexed_change(asset_table, DB, ASSET, "metadataEdit",
+                                                change_at.isoformat(timespec="microseconds"))
+                read_by_closing_evaluation = offset_ms / 1000 <= delay
+                assert stamped or read_by_closing_evaluation, (
+                    f"edit lost: closing {closing.time()} delay {delay} edit +{offset_ms} ms")

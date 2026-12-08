@@ -192,6 +192,8 @@ def lambda_handler(event, context):
         "assetId": asset_id,
         "databaseId": database_id,
         "assetRootS3Path": asset_root_s3,
+        # The user the run executes as; the release of the files it uploads is recorded for them.
+        "executingUserName": event.get("executingUserName", "") or "",
         # Read back by the execution-ended rule to release the claim.
         "claimFingerprint": claim_fingerprint,
         # The container roots a manual run at the selected file, and an automatic run at

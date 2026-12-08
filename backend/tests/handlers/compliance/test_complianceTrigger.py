@@ -1670,3 +1670,87 @@ class TestTheCoverageReadIsStronglyConsistent:
         reads = mocks["get_compliance_record"].call_args_list
         assert reads
         assert all(call.kwargs == {"consistent_read": True} for call in reads)
+
+
+def _minutes_ago(minutes):
+    return (datetime.now(timezone.utc) - timedelta(minutes=minutes)).isoformat()
+
+
+def _revert_marked_rows(started_at, closed_at=None):
+    """The asset's row while a revert copies (`lastAssetVersionStartedAt` written, closing stamp not
+    yet), over an earlier version stamp when `closed_at` is given."""
+    row = {"databaseId": DB, "assetId": ASSET, "lastUploadAt": EARLIER_UPLOAD_STAMP,
+           "lastAssetVersionStartedAt": started_at}
+    if closed_at is not None:
+        row["lastAssetVersionAt"] = closed_at
+    return [row]
+
+
+def _stream_message_with_revert_marks(started_at, closed_at=None):
+    new_image = {"databaseId": {"S": DB}, "assetId": {"S": ASSET},
+                 "lastAssetVersionStartedAt": {"S": started_at}}
+    if closed_at is not None:
+        new_image["lastAssetVersionAt"] = {"S": closed_at}
+        new_image["lastChangeSource"] = {"S": "assetVersion"}
+        new_image["lastChangeAt"] = {"S": closed_at}
+    return {"eventName": "MODIFY", "dynamodb": {
+        "Keys": {"databaseId": {"S": DB}, "assetId": {"S": ASSET}}, "NewImage": new_image}}
+
+
+@pytest.mark.unit
+class TestACopyOfARevertStillCopyingStartsNoEvaluation:
+    """An asset-version revert writes `lastAssetVersionStartedAt` before its first copy and the
+    closing `lastAssetVersionAt` after its last. A file event for a copy that reaches the trigger in
+    between is left to the closing stamp's evaluation, whatever the object's change source."""
+
+    def _copy_event(self, minutes_ago=0.2):
+        return _sns_event(indexer_message(s3_event_record(
+            f"{ASSET}/r-1.txt", event_time=_minutes_ago(minutes_ago).replace("+00:00", "Z"))))
+
+    def test_a_copy_of_a_revert_still_copying_is_not_evaluated(self):
+        mocks = _run(self._copy_event(), database_item=AUTO_EVAL_DB,
+                     compliance_record=_record_evaluated_at(EARLIER_UPLOAD_EVALUATION),
+                     asset_rows=_revert_marked_rows(_minutes_ago(1), EARLIER_UPLOAD_STAMP))
+        mocks["run_evaluation"].assert_not_called()
+
+    def test_a_copy_with_the_upload_source_is_not_evaluated_either(self):
+        mocks = _run(self._copy_event(), database_item=AUTO_EVAL_DB, head=_s3_head("upload"),
+                     compliance_record=_record_evaluated_at(EARLIER_UPLOAD_EVALUATION),
+                     asset_rows=_revert_marked_rows(_minutes_ago(1)))
+        mocks["run_evaluation"].assert_not_called()
+
+    def test_without_the_mark_the_same_copy_is_evaluated(self):
+        """Positive control: the row records no revert, so the copy is judged by its own eventTime."""
+        mocks = _run(self._copy_event(), database_item=AUTO_EVAL_DB,
+                     compliance_record=_record_evaluated_at(EARLIER_UPLOAD_EVALUATION),
+                     asset_rows=[{"databaseId": DB, "assetId": ASSET,
+                                  "lastUploadAt": EARLIER_UPLOAD_STAMP}])
+        mocks["run_evaluation"].assert_called_once_with(DB, ASSET, SCHEMA, "SYSTEM_USER")
+
+    def test_a_mark_older_than_the_longest_revert_no_longer_holds_copies_back(self):
+        mocks = _run(self._copy_event(), database_item=AUTO_EVAL_DB,
+                     compliance_record=_record_evaluated_at(EARLIER_UPLOAD_EVALUATION),
+                     asset_rows=_revert_marked_rows(_minutes_ago(45)))
+        mocks["run_evaluation"].assert_called_once_with(DB, ASSET, SCHEMA, "SYSTEM_USER")
+
+    def test_a_closed_revert_holds_nothing_back(self):
+        """The closing stamp is at or after the mark: the copy is judged by it, as before."""
+        started, closed = _minutes_ago(1), _minutes_ago(0.5)
+        mocks = _run(self._copy_event(0.7), database_item=AUTO_EVAL_DB,
+                     compliance_record=_record_evaluated_at(_minutes_ago(0.4)),
+                     asset_rows=_revert_marked_rows(started, closed))
+        mocks["run_evaluation"].assert_not_called()
+        assert _coverage_lines(mocks, "covered")
+
+    def test_the_mark_write_starts_no_evaluation_and_the_closing_stamp_starts_one(self):
+        started = _minutes_ago(1)
+        mark = _run(_sns_event(_stream_message_with_revert_marks(started)),
+                    database_item=AUTO_EVAL_DB, compliance_record=_record_evaluated_at(EARLIER_UPLOAD_EVALUATION),
+                    asset_rows=_revert_marked_rows(started))
+        mark["run_evaluation"].assert_not_called()
+        closed = _minutes_ago(0.5)
+        closing = _run(_sns_event(_stream_message_with_revert_marks(started, closed)),
+                       database_item=AUTO_EVAL_DB,
+                       compliance_record=_record_evaluated_at(EARLIER_UPLOAD_EVALUATION),
+                       asset_rows=_revert_marked_rows(started, closed))
+        closing["run_evaluation"].assert_called_once_with(DB, ASSET, SCHEMA, "SYSTEM_USER")

@@ -882,6 +882,19 @@ def test_the_execution_tools_describe_skipped_records():
         assert "SKIPPED" in (tool.__doc__ or "")
 
 
+# The statuses the execution lists can return: EXECUTION_LIST_STATUSES in
+# backend/backend/models/executions.py.
+_EXECUTION_LIST_STATUSES = ("NEW", "RUNNING", "SUCCEEDED", "FAILED", "ABORTED", "TIMED_OUT", "SKIPPED")
+
+
+def test_list_executions_names_every_filterable_status():
+    # #2361: the description is all a model sees; a status it leaves out reads as one it cannot filter on.
+    doc = server.list_executions.__doc__ or ""
+    named = re.search(r"status \(([^)]*)\)", doc)
+    assert named, "the status filter's value list is missing"
+    assert tuple(v.strip() for v in named.group(1).split(",")) == _EXECUTION_LIST_STATUSES
+
+
 _WORK_BUDGET_WARNING = (
     "This page stopped at its per-request work budget after reading 20 pages of the execution "
     "index, so executions that match may not be listed."

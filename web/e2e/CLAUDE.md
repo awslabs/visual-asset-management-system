@@ -121,15 +121,24 @@ await deleteButton.click();
 await expect.poll(() => confirmText).toMatch(/cannot be undone/i);
 ```
 
-An ad-hoc spec may create and clean up its own throwaway data. A core spec may not, with three exceptions:
+An ad-hoc spec may create and clean up its own throwaway data. A core spec may not, with four exceptions:
 `zipdownloads.spec.ts` creates one zip job and deletes it again, only behind `E2E_ZIP_CREATE=1`, and
 skips that case with the reason without it (see "Running the suite"). The Admin - Auth specs
 (`auth.apikeys`, `auth.roles`, `auth.constraints`, `auth.cognitousers`) create their own records with
 unique `e2e-` names, edit and delete them through the page, and remove them through the API in `finally`;
 they never edit or delete a record they did not create. Creating a Cognito user sends an invitation
 e-mail, so that case stays behind `E2E_COGNITO_CREATE_EMAIL`. `compliance.lifecycle.spec.ts` builds its
-own scratch database, asset and schema from unique `e2e-cmp-*` names and deletes them in `afterAll`
-(see "Compliance specs"); `compliance.spec.ts` beside it mutates nothing.
+own scratch database, assets and schema from unique `e2e-cmp-*` names and deletes them in `afterAll`
+(see "Compliance specs"); `compliance.spec.ts` beside it mutates nothing. The scratch-data specs (next section)
+work in a database of their own and remove it.
+
+### Scratch-data specs: tracked specs that create and remove their own data
+
+A tracked spec may create what it tests when it does so in a database of its own and removes it again. It asks for the `scratch` fixture from `support/scratchData.ts`, which creates a database with a unique name (`e2e-scr-<token>`, the token starting with the creation time) and a fixed scratch description on the first connected bucket, offers `createAsset`, `uploadFile` (a few bytes through the real upload API) and `onCleanup`, and on teardown deletes the assets, the registered extras and the database. The data is the spec's own, so it needs no seed and no environment fact (Rule 1 holds), and it touches nothing shared (Rule 2 holds). The fixture skips the test with the reason when the role may not list buckets or create databases. Anything it could not remove it records as a `cleanup-incomplete` annotation and fails the test. Rules for such a spec: never write to a `GLOBAL` scope or to a record it did not create; call the API only with the signed-in user's token (the API makes every allow-or-deny decision, the spec reads the role's allowed routes with `allowedApiRoutes` and expects a control exactly when the API lists its route); a state the deployment cannot reach cheaply (a file over 1 GiB, a disconnected bucket, a confirmation e-mail) is produced by changing one API answer with `page.route` over a real record, and the spec header says what that proves and what it does not.
+
+Two users. The data is always created and removed through the suite's signed-in user (`E2E_USERNAME` / `E2E_PASSWORD`, an admin that may list buckets and create databases; otherwise every case skips with that reason). A role-gating case uses the `limited` fixture: a second user from `E2E_READONLY_USERNAME` / `E2E_READONLY_PASSWORD`, signed in in its own browser context, that opens the page and makes the calls the case expects the API to refuse (403), and the admin reads back that nothing changed. Without the two variables those cases skip with the reason. Cleanup reads the scratch database back after deleting it; anything left fails the test. A killed run cannot clean up: `scratch.sweep.spec.ts` (opt-in, `E2E_SWEEP_SCRATCH=1`) removes only databases the fixture made, by the exact `e2e-scr-<token>` name AND the scratch description, whose token says they are more than an hour old (and not before 2025 or in the future). Any other database, `e2e-database` or `e2e-fixtures` for example, is never selected; the spec's always-on selection case proves it.
+
+Specs of this kind: `metadataschema.spec.ts`, `asset.comments.spec.ts`, `asset.subscription.spec.ts` (`E2E_SUBSCRIBE=1` subscribes for real; without it the toggle is driven against answered calls), `asset.upload.spec.ts`, `asset.filemanager.spec.ts`, `asset.bucket-disconnected.spec.ts`, `orchestration.workflow-triggers.spec.ts`; the leftover sweep `scratch.sweep.spec.ts`.
 
 ---
 
@@ -325,15 +334,20 @@ Two core specs cover the compliance UI. Neither names a seeded database, asset o
 | `compliance.lifecycle.spec.ts` | Own data, removed | Serial flow on a scratch database and one-byte asset made through the API: create a schema in the JSON editor, refuse invalid JSON without sending, edit it (version 2), bind it through the confirmation dialogs, Evaluate Now quarantines the asset (badge, status, history row, evaluation history dialog), Quarantine page, grant and revoke an exception, release, audit log, remove the binding  |
 
 `compliance.lifecycle.spec.ts` skips the whole file with the reason when the role may not create schemas or
-bind them, may not create a database or asset, or sees no bucket. `afterAll` unbinds, deletes the asset,
+bind them, may not create a database or asset, or sees no bucket. `afterAll` unbinds, deletes the assets,
 the database and the schema, and fails the run if a leftover remains. The limited-role case reads
 `E2E_SECOND_USERNAME` / `E2E_SECOND_PASSWORD` (see "Running the suite"), or `E2E_READONLY_USERNAME` / `E2E_READONLY_PASSWORD`, skips without them, and also skips
 when that user is allowed every compliance write. It asserts the control is absent exactly where
 `GET /auth/routes/api/allowed` omits the route, and that the API still answers 403 (or 404) to the call.
+For the Release check it quarantines an asset of its own (`createScratchAsset`, bound to the schema on
+its own), because an earlier case released the shared one. When the second user may read that asset's
+compliance state, its Quarantine row must be shown with no Release; otherwise the case records a note
+that the page shows no row to inspect.
 The web app never decides a permission: every gate is the API's own answer.
 
 Helpers shared by both sit in `support/complianceFixtures.ts` (`apiCaller`, `createScratch`,
-`removeScratch`, `watchComplianceApi`, `quarantineByNameBody`, `openAssetComplianceTab`).
+`createScratchAsset`, `removeScratch`, `watchComplianceApi`, `quarantineByNameBody`,
+`openAssetComplianceTab`).
 
 ---
 
@@ -498,7 +512,7 @@ challenge manually.
 
 1. **Hardcoding seed ids** (`wseed-pipe-006`) in a core spec — see Rule 1.
 2. **Waiting on data to prove page load** — wait on the heading; data may legitimately be absent.
-3. **Mutating shared state** in a core spec (launching an execution, archiving, deleting) — Rule 2. The exceptions are data a spec creates itself with a unique name and removes again (`zipdownloads` behind `E2E_ZIP_CREATE=1`, the Admin - Auth specs, `compliance.lifecycle`), never a record it did not create.
+3. **Mutating shared state** in a core spec (launching an execution, archiving, deleting) — Rule 2. The exceptions are data a spec creates itself with a unique name and removes again (`zipdownloads` behind `E2E_ZIP_CREATE=1`, the Admin - Auth specs, `compliance.lifecycle`, the scratch-data specs in a database of their own), never a record it did not create.
 4. **Re-deriving selectors inline** instead of importing from `support/fixtures.ts` — Rule 3.
 5. **Committing an ad-hoc or `_probe` spec** — these are per-change and stay untracked.
 6. **Hardcoding credentials or the base URL** — use `E2E_USERNAME` / `E2E_PASSWORD` / `E2E_BASE_URL`.

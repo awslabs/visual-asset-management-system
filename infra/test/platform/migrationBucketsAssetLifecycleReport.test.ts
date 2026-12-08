@@ -80,7 +80,14 @@ describe("bucketsAndAssetLifecycleReport", () => {
 
     test("finds the empty asset made for a root file, and not an asset that holds files", () => {
         const rows = of(results.first, "emptyRootFileAsset");
-        expect(rows.map((r) => r.assetId)).toEqual(["'root.glb'"]);
+        expect(rows.map((r) => r.assetId).sort()).toEqual(["'root.glb'", "'slashes'"]);
+    });
+
+    test("probes the exact stored location for the root file, keeping its other trailing slashes", () => {
+        const rows = of(results.first, "emptyRootFileAsset");
+        expect(rows.find((r) => r.assetId === "'slashes'")).toMatchObject({
+            location: "team/slashes//",
+        });
     });
 
     test("finds an asset ID with a control character, shown escaped", () => {

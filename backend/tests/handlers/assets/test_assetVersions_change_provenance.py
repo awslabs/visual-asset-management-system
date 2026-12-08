@@ -129,7 +129,11 @@ def _record_writes(runner, target_files=()):
 
     def _update_item(**kwargs):
         apply_update(**kwargs)
-        events.append(("stamp", asset_table.updated_attributes[-1]["lastAssetVersionAt"]))
+        written = asset_table.updated_attributes[-1]
+        if "lastAssetVersionAt" in written:
+            events.append(("stamp", written["lastAssetVersionAt"]))
+        elif "lastAssetVersionStartedAt" in written:
+            events.append(("mark", written["lastAssetVersionStartedAt"]))
 
     asset_table.update_item = _update_item
 
@@ -185,9 +189,22 @@ class TestTheStampFollowsEveryObjectTheVersionWrote:
     def test_a_revert_stamps_the_row_after_its_last_copy(self):
         events, _s3_calls, copy = _record_writes(_revert, self.TARGET_FILES)
         assert copy.call_count == 3
-        assert [kind for kind, _ in events] == ["copy", "copy", "copy", "stamp"]
+        assert [kind for kind, _ in events] == ["mark", "copy", "copy", "copy", "stamp"]
         stamp = datetime.fromisoformat(events[-1][1])
         assert all(datetime.fromisoformat(at) <= stamp for kind, at in events if kind == "copy")
+
+    def test_a_revert_records_its_start_before_its_first_copy(self):
+        """The mark is what lets the trigger leave the evaluation to the closing stamp while the
+        revert is copying; a mark written after a copy would leave that copy judged on its own."""
+        events, _s3_calls, _copy = _record_writes(_revert, self.TARGET_FILES)
+        mark_at = datetime.fromisoformat(events[0][1])
+        first_copy_at = datetime.fromisoformat(events[1][1])
+        assert events[0][0] == "mark" and mark_at <= first_copy_at
+        assert datetime.fromisoformat(events[-1][1]) > mark_at
+
+    def test_a_create_writes_no_start_mark(self):
+        events, _s3_calls, _copy = _record_writes(_create)
+        assert "mark" not in [kind for kind, _ in events]
 
 
 @pytest.mark.unit

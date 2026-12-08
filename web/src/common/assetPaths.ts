@@ -20,7 +20,9 @@
 import { fetchAsset } from "../services/APIService";
 
 /**
- * The path of a file in its asset, without a leading "/". A key the location does not hold is a path in
+ * The path of a file in its asset: the backend's path (`relative_path_in`) without its one leading "/",
+ * so a location's own marker is "" and an empty segment right after the location is kept (#2442:
+ * `{folder}//x` is "/x", `{key}//` in a single-file location is "/"). A key the location does not hold is a path in
  * the asset already. Without the location a full key stays whole, which the download route still reads as
  * the asset's key.
  *
@@ -65,21 +67,27 @@ const chainDepth = (location: string, key: string): number => {
     return segments.every((segment) => segment === name) ? segments.length : -1;
 };
 
-const singleFilePath = (fileKey: string, location: string): string => {
-    if (!heldBySingleFile(fileKey, location)) return fileKey;
+/**
+ * The backend's `relative_path_in` for a key a single-file location holds, with its leading "/":
+ * `/tex/a.png`, `/` for the companion folder marker `{key}/` and `//` for `{key}//` (an empty segment is
+ * kept, so no two keys share a path). The key must be held (`heldBySingleFile`).
+ */
+const singleFileBackendPath = (fileKey: string, location: string): string => {
     const name = fileName(location);
     // The whole key first: a file named like a preview (`x.previewFile.png`) is a chain key itself.
     const depth = chainDepth(location, fileKey);
-    if (depth >= 0) return new Array(depth + 1).fill(name).join("/");
+    if (depth >= 0) return `/${new Array(depth + 1).fill(name).join("/")}`;
     const [body, preview] = splitPreview(fileKey);
     const bodyDepth = chainDepth(location, body);
-    if (bodyDepth >= 0) return new Array(bodyDepth + 1).fill(name).join("/") + preview;
-    // Every other key under the file key keeps the path after it. The backend's answer keeps its leading
-    // "/" (`/tex/a.png`, `//` for a key with an empty segment); this helper drops it, and the companion
-    // folder marker `{key}/` is the asset's folder itself, which the callers read as "/".
-    const rest = fileKey.slice(location.length + 1);
-    return rest || "/";
+    if (bodyDepth >= 0) return `/${new Array(bodyDepth + 1).fill(name).join("/")}${preview}`;
+    // Every other key under the file key keeps the path after it.
+    return fileKey.slice(location.length);
 };
+
+const singleFilePath = (fileKey: string, location: string): string =>
+    heldBySingleFile(fileKey, location)
+        ? singleFileBackendPath(fileKey, location).slice(1)
+        : fileKey;
 
 export const pathInAsset = (fileKey: string, assetLocationKey?: string | null): string => {
     if (fileKey.startsWith("/")) return fileKey.slice(1);
@@ -112,10 +120,7 @@ export const storedKeyPathInAsset = (
         return body.startsWith(location) ? `/${body.slice(location.length)}` : null;
     }
     if (!heldBySingleFile(body, location)) return null;
-    // singleFilePath names the companion folder marker "/" (the asset's folder, as pathInAsset's callers
-    // read it); that path is already whole, where every other answer gets its leading "/" here.
-    const path = singleFilePath(body, location);
-    return path === "/" ? path : `/${path}`;
+    return singleFileBackendPath(body, location);
 };
 
 /**
@@ -144,7 +149,7 @@ export const previewPathInAsset = (filePath: string, previewKey: string): string
  * resolved name may still be a full key, so it is sent as it is.
  */
 export const dependencyDownloadKey = (path: string, assetLocationKey?: string | null): string =>
-    assetLocationKey && !path.startsWith("/") ? `/${path}` : path;
+    assetLocationKey ? `/${path}` : path;
 
 /**
  * The asset's stored location key, or null when the asset record cannot be read. An archived asset's

@@ -22,6 +22,8 @@ Physna treats all content as a path-based tree of folders and assets within a te
 | Asset (`assetId`)    | Folder         | `{dbId}/{assetId}/`               |
 | File (relative path) | Asset (file)   | `{dbId}/{assetId}/{relativePath}` |
 
+A file's path keeps its empty segments, because `/x.glb` and `//x.glb` are two files in a VAMS asset: the one leading `/` is dropped, and each empty segment becomes a folder named `%2F` (`//x.glb` is `{dbId}/{assetId}/%2F/x.glb`), so no two files share a Physna path.
+
 Folders are created implicitly when VAMS uploads the first file into each path via the `createMissingFolders=true` parameter on the Physna asset upload endpoint.
 
 ---

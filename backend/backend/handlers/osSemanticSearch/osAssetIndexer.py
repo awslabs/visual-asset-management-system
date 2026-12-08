@@ -603,7 +603,7 @@ def build_asset_document(request: AssetIndexRequest, asset_details: Dict[str, An
         doc.add_metadata_fields(asset_metadata)
 
     # Derive geo_MD_location from metadata (location key takes priority over lat/lon/alt)
-    geo_shape = build_geo_location(asset_metadata)
+    geo_shape = build_geo_location(asset_metadata, f"{normalized_database_id}/{request.assetId}")
     if geo_shape is not None:
         doc.geo_MD_location = geo_shape
 
