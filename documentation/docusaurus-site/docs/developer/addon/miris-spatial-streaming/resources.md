@@ -50,6 +50,14 @@ With `upload.enabled`, the upload builder stack creates an AWS Batch compute env
 
 The pipeline also keeps objects of its own in the auxiliary bucket: its duplicate-upload claims under `locks/miris-upload/<databaseId>/<assetId>/<fingerprint>.claim` (see [Duplicate uploads and re-runs](./upload-pipeline.md#duplicate-uploads-and-re-runs)), the dependency manifests of its uploads under `pipelines/miris-upload/manifests/<databaseId>/<assetId>/<sha256>.json`, and, for an asset with [nested assets](./upload-pipeline.md#nested-assets), the run's nested locations under `pipelines/miris-upload/nested-locations/<executionId>.json`.
 
+## Costs
+
+With streaming only, the add-on's standing charges are the operator's AWS Secrets Manager secret for the Integration Key ($0.40 per month) and up to three Amazon CloudWatch alarms ($0.10 each per month). The Lambda functions, the on-demand Amazon DynamoDB table (storage only while idle), the Amazon SQS queues and the Amazon EventBridge rule bill per use.
+
+With `upload.enabled`, each upload runs an AWS Batch job on AWS Fargate with 1 vCPU, 4 GiB of memory and 21 GiB of ephemeral storage, about $0.06 per hour billed per second, and sends the asset's files to Miris as data transfer out to the internet at $0.09 per GB for the first 10 TB a month. Because the job runs in the private subnets, the upload pipeline also adds one NAT gateway per Availability Zone when VAMS creates the VPC and no other enabled feature already adds them: $0.045 per hour plus $0.005 per hour for its public IPv4 address (about $36.50 each per month, $73 for the default two Availability Zones), plus $0.045 per GB processed.
+
+The Miris subscription is billed by Miris. Prices are US East (N. Virginia) on-demand prices; see [Cost](../../../overview/costs.md) for the rest of the deployment.
+
 ## Monitoring
 
 The add-on creates up to three Amazon CloudWatch alarms, named `<configuration name>-<app.baseStackName>-<region>-…`, with no alarm action. Subscribe an Amazon SNS topic or another action to them.
