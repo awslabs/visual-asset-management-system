@@ -51,7 +51,8 @@ const useVisibleLaneTabs = (
     const reservedKey = reservedIds.join("|");
     useEffect(() => {
         let cancelled = false;
-        setVisible([]);
+        // Keep the same (empty) array when nothing was visible, so an empty lane adds no render.
+        setVisible((previous) => (previous.length ? [] : previous));
         const taken = new Set(reservedIds);
         const entries: AssetTabEntry[] = [];
         for (const entry of [...addonAssetTabs, ...customAssetTabs]) {
@@ -64,18 +65,22 @@ const useVisibleLaneTabs = (
             taken.add(entry.id);
             entries.push(entry);
         }
-        Promise.allSettled(entries.map((entry) => entry.isVisible({ databaseId, assetId }))).then(
-            (results) => {
-                if (cancelled) return;
-                setVisible(
-                    entries.filter(
-                        (_, index) =>
-                            results[index].status === "fulfilled" &&
-                            (results[index] as PromiseFulfilledResult<boolean>).value === true
-                    )
-                );
-            }
-        );
+        if (entries.length === 0) return;
+        // A predicate that throws synchronously must reject, not escape allSettled and the effect.
+        Promise.allSettled(
+            entries.map((entry) =>
+                Promise.resolve().then(() => entry.isVisible({ databaseId, assetId }))
+            )
+        ).then((results) => {
+            if (cancelled) return;
+            setVisible(
+                entries.filter(
+                    (_, index) =>
+                        results[index].status === "fulfilled" &&
+                        (results[index] as PromiseFulfilledResult<boolean>).value === true
+                )
+            );
+        });
         return () => {
             cancelled = true;
         };
@@ -139,10 +144,17 @@ export const TabbedContainer: React.FC<TabbedContainerProps> = ({
         // isKnownTab only reads the mount-time feature switch.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [requestedTabId]);
-    // A `?tab=` naming a lane tab opens it once that tab's predicate resolves.
+    // A `?tab=` naming a lane tab opens it once that tab's predicate resolves. An active lane tab
+    // that is no longer visible (the asset changed) returns to the default tab.
     useEffect(() => {
         if (requestedTabId && laneTabs.some((entry) => entry.id === requestedTabId)) {
             setActiveTabId(requestedTabId);
+        } else if (
+            !BASE_TAB_IDS.includes(activeTabId) &&
+            !(zipDownloadsEnabled && activeTabId === ZIP_DOWNLOADS_TAB_ID) &&
+            !laneTabs.some((entry) => entry.id === activeTabId)
+        ) {
+            setActiveTabId(DEFAULT_TAB_ID);
         }
         // Runs when the visible lane tabs change; the requested id alone is the effect above.
         // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -57,7 +57,7 @@ const LaneStub = (props: any) => <div data-testid="lane-stub">{JSON.stringify(pr
 const entry = (
     id: string,
     label: string,
-    visible: () => Promise<boolean>,
+    visible: (context?: any) => Promise<boolean>,
     Tab: any = React.lazy(() => Promise.resolve({ default: LaneStub }))
 ) => ({
     id,
@@ -124,6 +124,33 @@ describe("asset-page tab lane", () => {
         await act(async () => undefined);
         expect(hidden.isVisible).toHaveBeenCalledTimes(1);
         expect(labels()).toHaveLength(6);
+    });
+
+    it("hides a tab whose predicate throws synchronously and keeps the core tabs", async () => {
+        const thrower = entry("addon-throws", "Throws", (() => {
+            throw new Error("sync");
+        }) as any);
+        addonLane().push(thrower);
+        renderContainer();
+        await act(async () => undefined);
+        expect(thrower.isVisible).toHaveBeenCalledTimes(1);
+        expect(labels()).toHaveLength(6);
+    });
+
+    it("returns to File Manager when the active lane tab is hidden by an asset change", async () => {
+        addonLane().push(
+            entry("addon-one", "Addon One", async ({ assetId }: any) => assetId === "a1")
+        );
+        const { rerender } = renderContainer();
+        await userEvent.click(await screen.findByRole("tab", { name: "Addon One" }));
+        rerender(
+            <TabbedContainer assetName="B" assetId="a2" databaseId="db1" assetVersionId="3" />
+        );
+        await waitFor(() => expect(labels()).toHaveLength(6));
+        expect(screen.getByRole("tab", { name: /File Manager/ })).toHaveAttribute(
+            "aria-selected",
+            "true"
+        );
     });
 
     it("skips an entry that repeats a core id and keeps the core tab", async () => {
@@ -210,6 +237,7 @@ describe("asset-page tab lane", () => {
             "aria-selected",
             "true"
         );
+        await act(async () => undefined); // the predicate is called in a microtask
         await act(async () => resolve(true));
         await waitFor(() =>
             expect(screen.getByRole("tab", { name: "Addon One" })).toHaveAttribute(
