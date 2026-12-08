@@ -148,6 +148,9 @@ def get_tags(query_params):
     try:
         requested_database_id = query_params.get('databaseId')
         scope = query_params.get('scope')  # 'global' | 'all' | None
+        # Read before choosing a branch: the scoped branches return their whole partition and issue
+        # no token, so a token sent with them was issued for another request and is refused.
+        starting_token = read_optional_token(query_params.get('startingToken'))
 
         # Get tag types for required tags designation
         tag_types = get_tag_types()
@@ -171,7 +174,7 @@ def get_tags(query_params):
                 PaginationConfig={
                     'MaxItems': min(int(query_params['maxItems']), MAX_PAGINATION_MAX_ITEMS),
                     'PageSize': min(int(query_params['pageSize']), MAX_PAGINATION_PAGE_SIZE),
-                    'StartingToken': read_optional_token(query_params.get('startingToken'))
+                    'StartingToken': starting_token
                 }
             ).build_full_result()
             raw_tags = [

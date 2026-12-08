@@ -709,18 +709,47 @@ class _TokenChecks:
         assert secret_client.get_secret_value.call_count == 2
 
 
+SCOPED_QUERIES = pytest.mark.parametrize("query", [{"databaseId": "db-open"}, {"scope": "global"}],
+                                         ids=["databaseId", "scope-global"])
+
+
+class _ScopedBranchChecks:
+    """H15/H16 with ?databaseId= or ?scope=global: one partition, whole, and no token issued."""
+
+    def _scoped_call(self, query, token=None):
+        partition = [row for row in self.listing.rows() if row["databaseId"] == "db-open"]
+        path = self.listing.request()[0]
+        with patch.object(self.listing.module, "_query_all_in_partition",
+                          lambda _table, _scope: [dict(row) for row in partition]):
+            return self.listing.call("alice", token=token, page_size=LARGE_PAGE,
+                                     request=(path, None, query))
+
+    @SCOPED_QUERIES
+    def test_a_token_sent_with_a_scoped_request_is_refused(self, query):
+        self._refused(*self._scoped_call(query, token=self._first_token()))
+
+    @SCOPED_QUERIES
+    def test_a_scoped_request_without_a_token_lists_its_partition(self, query):
+        status, body = self._scoped_call(query)
+        assert status == 200, body
+        items, token = self.listing.page(body)
+        assert not token, body
+        assert [item[self.listing.item_id] for item in items] == [
+            row[self.listing.item_id] for row in self.listing.rows() if row["databaseId"] == "db-open"]
+
+
 @pytest.mark.unit
 class TestH14Subscriptions(_TokenChecks):
     listing = _Subscriptions()
 
 
 @pytest.mark.unit
-class TestH15Tags(_TokenChecks):
+class TestH15Tags(_ScopedBranchChecks, _TokenChecks):
     listing = _Tags()
 
 
 @pytest.mark.unit
-class TestH16TagTypes(_TokenChecks):
+class TestH16TagTypes(_ScopedBranchChecks, _TokenChecks):
     listing = _TagTypes()
 
 

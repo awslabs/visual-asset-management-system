@@ -99,6 +99,9 @@ def get_tag_types(query_params: dict, claims_and_roles: dict) -> dict:
     try:
         requested_database_id = query_params.get('databaseId')
         scope = query_params.get('scope')  # 'global' | 'all' | None
+        # Read before choosing a branch: the scoped branches return their whole partition and issue
+        # no token, so a token sent with them was issued for another request and is refused.
+        starting_token = read_optional_token(query_params.get('startingToken'))
 
         deserializer = TypeDeserializer()
         paginator = dynamodb_client.get_paginator('scan')
@@ -119,7 +122,7 @@ def get_tag_types(query_params: dict, claims_and_roles: dict) -> dict:
                 PaginationConfig={
                     'MaxItems': int(query_params['maxItems']),
                     'PageSize': int(query_params['pageSize']),
-                    'StartingToken': read_optional_token(query_params.get('startingToken'))
+                    'StartingToken': starting_token
                 }
             ).build_full_result()
             raw_tag_type_items = [
