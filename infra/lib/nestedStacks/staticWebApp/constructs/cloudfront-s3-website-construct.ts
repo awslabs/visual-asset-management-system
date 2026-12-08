@@ -269,6 +269,14 @@ export class CloudFrontS3WebSiteConstruct extends Construct {
             true
         );
 
+        // The distribution only (no children).
+        NagSuppressions.addResourceSuppressions(cloudFrontDistribution, [
+            {
+                id: "AwsSolutions-CFR1",
+                reason: "Geo restriction is a deployment policy, not a VAMS default. A deployment that needs it sets it with its own web ACL, for example a geographic match rule in the AWS WAF web ACL attached to this distribution.",
+            },
+        ]);
+
         // export any cf outputs
         new cdk.CfnOutput(this, "WebAppBucket", {
             value: props.webAppBucket.bucketName,

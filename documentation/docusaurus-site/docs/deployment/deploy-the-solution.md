@@ -4,6 +4,8 @@ This page provides step-by-step instructions for deploying Visual Asset Manageme
 
 :::info[Expected deployment time]
 A first-time deployment typically takes **30 to 45 minutes**, depending on the features enabled. Deployments that include Amazon OpenSearch Provisioned or container-based pipelines may take longer.
+
+Synthesis is part of every `cdk synth`, `cdk diff` and `cdk deploy`. Measured on a 16-vCPU, 64 GiB x86_64 Linux machine (Amazon EC2 m5.4xlarge class) whose Docker build cache already held the Lambda layer images, a full `npx cdk synth` of the default commercial configuration took 1 to 2 minutes in a fresh checkout (63 and 104 seconds) and about 30 seconds when repeated in the same checkout. Without a warm Docker build cache, the first synthesis also builds the Lambda layer images and takes longer.
 :::
 
 ## Step 1: Clone the repository
