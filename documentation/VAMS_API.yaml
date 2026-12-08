@@ -19740,7 +19740,7 @@ components:
                 revertMetadata:
                     type: boolean
                     default: false
-                    description: "Whether to revert metadata and attributes to the target version state. When true, replaces the asset-level metadata and the metadata/attributes of the files the revert restores with the target version's; other files keep theirs. Requires the metadata delete permission: the DELETE method on the asset's metadata route and delete access to the asset. Without it the request is refused with 403 before anything is written."
+                    description: "Whether to revert metadata and attributes to the target version state. When true, replaces the asset-level metadata and the metadata/attributes of the files the revert restores with the target version's; other files keep theirs. Requires the metadata delete permission: the DELETE method on the asset's metadata route, and on its file metadata route when the version holds files, and delete access to the asset. Without it the request is refused with 403 before anything is written."
         
         bucket:
             type: object

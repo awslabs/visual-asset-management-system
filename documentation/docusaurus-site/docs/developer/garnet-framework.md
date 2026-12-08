@@ -342,6 +342,10 @@ matches the failure handling of the core VAMS indexers.
 
 ---
 
+## Costs
+
+The add-on has no standing charge of its own; it bills per change it forwards. Each database, asset, asset link and file change invokes its indexer AWS Lambda functions (billed per request and GB-second) and makes a few Amazon SQS requests at $0.40 per million, and a [reindex](#reindexing-existing-data) bills the same per item. The messages it sends to the Garnet ingestion queue, and the Garnet Framework deployment itself, are billed to the account that runs Garnet. Prices are US East (N. Virginia) on-demand prices; see [Cost](../overview/costs.md) for the rest of the deployment.
+
 ## Limitations
 
 -   **One-way synchronization only.** Data flows from VAMS to the Garnet Framework. Changes made directly in the Garnet Framework knowledge graph are not reflected back into VAMS.

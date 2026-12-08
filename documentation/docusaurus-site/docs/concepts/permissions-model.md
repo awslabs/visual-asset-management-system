@@ -437,6 +437,8 @@ The routes are registered in every deployment and answer `404` while `app.pipeli
 | `/database/{databaseId}/assets/{assetId}/assetversions/{assetVersionId}/archive`   | POST    | `asset`            | `assetName`, `databaseId`, `assetType`, `tags` |
 | `/database/{databaseId}/assets/{assetId}/assetversions/{assetVersionId}/unarchive` | POST    | `asset`            | `assetName`, `databaseId`, `assetType`, `tags` |
 
+A revert with `revertMetadata` also needs `DELETE` on `/database/{databaseId}/assets/{assetId}/metadata`, and on `/database/{databaseId}/assets/{assetId}/metadata/file` when the version holds files, and `DELETE` on the `asset` object.
+
 ### Upload and ingestion routes
 
 | Route                          | Methods | Tier 2 Object Type | Tier 2 Fields                                  |

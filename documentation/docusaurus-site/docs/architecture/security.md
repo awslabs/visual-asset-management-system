@@ -588,14 +588,7 @@ effect inside the iframe, and none on a VAMS page either, since the hash sources
 keyword. The hash-based protection is identical whether or not the add-on is enabled.
 :::
 
-:::note[The Miris add-on runs its SDK in the VAMS origin]
-Enabling the Miris Spatial Streaming add-on runs the Miris web SDK in the VAMS web application's own
-origin, with the same access to the page as VAMS code. The add-on requires
-`app.webUi.allowUnsafeEvalFeatures`, which adds `'unsafe-eval'` to `script-src` for the whole web
-application, not only the Miris viewer: the SDK's generated WebAssembly bindings compile code with
-`new Function`. It loads its engine from a `blob:` URL, which is why the add-on adds `blob:` to
-`script-src`.
-:::
+An add-on's own pages describe what each of its sources permits and why it needs them; see the [Add-ons Overview](../developer/addons-overview.md).
 
 ### Extensible CSP
 
