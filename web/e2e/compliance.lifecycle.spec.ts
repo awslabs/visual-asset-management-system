@@ -18,6 +18,7 @@ import {
     apiCaller,
     complianceStateOf,
     createScratch,
+    createScratchAsset,
     openAssetComplianceTab,
     quarantineByNameBody,
     removeScratch,
@@ -46,7 +47,8 @@ import {
  *  7. The binding is removed (confirmation first).
  *  8. A permission-limited role (E2E_SECOND_USERNAME / E2E_SECOND_PASSWORD, or E2E_READONLY_USERNAME /
  *     E2E_READONLY_PASSWORD; skipped without them)
- *     gets no write controls where the API refuses the route, and the API still refuses the call.
+ *     gets no write controls where the API refuses the route, and the API still refuses the call. The
+ *     Release check runs on an asset the case quarantines for itself.
  *
  * A role that may not create databases, assets or schemas skips the whole file with that reason.
  * Everything made here is deleted in `afterAll` whatever the cases did.
@@ -434,6 +436,8 @@ test("a permission-limited role gets no write controls where the API refuses, an
         !username || !password,
         "Set E2E_SECOND_USERNAME/E2E_SECOND_PASSWORD (or E2E_READONLY_*) to run the limited-role check"
     );
+    // The Release check makes and quarantines an asset of its own first.
+    test.setTimeout(300_000);
     const scratch = state.scratch!;
     const other = await browser.newContext({ storageState: { cookies: [], origins: [] } });
     try {
@@ -494,25 +498,65 @@ test("a permission-limited role gets no write controls where the API refuses, an
             expect([403, 404], JSON.stringify(refused.body)).toContain(refused.status);
         }
 
-        // Release: no Release link on the Quarantine page, and the API refuses the call.
+        // Release: no Release link on the Quarantine row, and the API refuses the call. The earlier
+        // case released the shared asset, so the case quarantines an asset of its own (bound to the
+        // schema on its own) for a row to inspect; afterAll removes it.
         if (!mayRelease) {
+            const ownAssetId = scratchName("asset");
+            scratch.extraAssetIds = [...(scratch.extraAssetIds ?? []), ownAssetId];
+            const created = await createScratchAsset(
+                api,
+                scratch.databaseId,
+                ownAssetId,
+                `e2e compliance ${ownAssetId.slice(-8)}`
+            );
+            expect(created, "the admin creates the case's own asset").toBe(true);
+            const bound = await api.put(`/compliance/bind/${scratch.databaseId}/${ownAssetId}`, {
+                schemaName,
+            });
+            expect(bound.status, JSON.stringify(bound.body)).toBeLessThan(300);
+            const evaluated = await api.post(
+                `/compliance/evaluate/${scratch.databaseId}/${ownAssetId}`,
+                {}
+            );
+            expect(evaluated.status, JSON.stringify(evaluated.body)).toBeLessThan(300);
+            await expect
+                .poll(() => complianceStateOf(api, scratch.databaseId, ownAssetId), {
+                    timeout: 60_000,
+                })
+                .toBe("quarantined");
+
             const refused = await second!.post(
-                `/compliance/quarantine/${scratch.databaseId}/${scratch.assetId}/release`,
+                `/compliance/quarantine/${scratch.databaseId}/${ownAssetId}/release`,
                 { reason: "must be refused" }
             );
             expect([403, 404], JSON.stringify(refused.body)).toContain(refused.status);
+            // The Quarantine page shows the row exactly when the role may read the asset's state.
+            const readable =
+                (await second!.get(`/compliance/state/${scratch.databaseId}/${ownAssetId}`))
+                    .status === 200;
             await gotoFresh(page, "/#/compliance/quarantine/");
             const quarantined = page.getByRole("heading", { name: /^Quarantined / });
             await expect(
                 quarantined.or(page.getByText("You do not have access to this page")).first()
             ).toBeVisible({ timeout: 45_000 });
             await page.waitForLoadState("networkidle").catch(() => undefined);
-            // Each row is decided for its own database, so only the scratch asset's row is checked:
-            // the role may release in another database.
+            // Each row is decided for its own database, so only the case's own row is checked: the
+            // role may release in another database.
             if (await quarantined.isVisible()) {
-                await page.getByPlaceholder(/^Search .* name or ID$/).fill(scratch.assetId);
+                await page.getByPlaceholder(/^Search .* name or ID$/).fill(ownAssetId);
             }
-            const row = rowWith(page, scratch.assetId);
+            const row = rowWith(page, ownAssetId);
+            if (readable) {
+                await expect(row).toHaveCount(1, { timeout: 60_000 });
+            } else {
+                await expect(row).toHaveCount(0);
+                test.info().annotations.push({
+                    type: "note",
+                    description:
+                        "The second user may not read the quarantined asset, so the Quarantine page shows no row for the Release check to inspect",
+                });
+            }
             await expect(row.getByRole("button", { name: /^Release / })).toHaveCount(0);
         }
     } finally {
