@@ -256,8 +256,9 @@ def validate_control_s3_uri(s3_uri, allowed_buckets, setting_name="COSMOS3_CONTR
         raise ValueError(f"{setting_name} must name a file within the run's asset: {s3_uri!r}")
     if nested_locations is None:
         raise ValueError(
-            f"{setting_name} cannot be used: the run does not list the locations of the assets stored "
-            f"inside its asset")
+            f"{setting_name} cannot be used: VAMS could not list the assets stored inside the run's asset. "
+            f"The asset location index may not be ready (run the assetLocationIndex migration step), the "
+            f"read failed (run again), or more than 2,000 are stored there")
     if held_by_nested(nested_locations, key):
         raise ValueError(f"{setting_name} must name a file within the run's asset: {s3_uri!r}")
     return value

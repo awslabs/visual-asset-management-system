@@ -130,7 +130,7 @@ class TestWithoutTheListNoControlPathIsAvailable:
         {"bucket": "abkt", "assetRootS3Key": ROOT, "locations": []},  # the field is not a list
     ])
     def test_refused(self, nested):
-        _refused(*_handle("s3://abkt/vams/xidM/edge.mp4", nested=nested), "does not list")
+        _refused(*_handle("s3://abkt/vams/xidM/edge.mp4", nested=nested), "could not list")
 
     def test_a_run_with_no_control_path_does_not_need_the_list(self):
         resp, invoke, _ = _handle("", nested=None)
@@ -151,7 +151,7 @@ class TestTheListComesOnlyFromTheManifest:
         resp, invoke, failure = _handle(
             "s3://abkt/vams/xidM/edge.mp4", nested=None,
             config_extra={"assetNestedLocations": []}, body_extra={"assetNestedLocations": []})
-        _refused(resp, invoke, failure, "does not list")
+        _refused(resp, invoke, failure, "could not list")
 
     def test_a_settings_list_cannot_clear_the_manifest_list(self):
         resp, invoke, failure = _handle(

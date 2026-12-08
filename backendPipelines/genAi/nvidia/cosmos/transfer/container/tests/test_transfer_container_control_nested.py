@@ -43,9 +43,9 @@ def test_a_file_of_the_run_asset_is_located(transfer_entrypoint, path):
 
 
 def test_without_the_list_no_control_input_is_available(transfer_entrypoint):
-    with pytest.raises(ValueError, match="does not list"):
+    with pytest.raises(ValueError, match="could not list"):
         transfer_entrypoint.control_input_s3_uri("edge.mp4", _definition(), INPUT, "xidA", None)
-    with pytest.raises(ValueError, match="does not list"):
+    with pytest.raises(ValueError, match="could not list"):
         transfer_entrypoint.control_input_s3_uri("edge.mp4", _definition(), INPUT, "xidA")
 
 
@@ -86,8 +86,8 @@ def test_without_a_root_bucket_the_input_bucket_names_the_root(transfer_entrypoi
 
 @pytest.mark.parametrize("path,manifest,reason", [
     ("inner/edge.mp4", WITH_NESTED, "not of an asset stored inside"),
-    ("edge.mp4", {}, "does not list"),
-    ("edge.mp4", None, "does not list"),
+    ("edge.mp4", {}, "could not list"),
+    ("edge.mp4", None, "could not list"),
 ])
 def test_the_run_fails_before_any_fetch(transfer_entrypoint, path, manifest, reason):
     definition = _definition(controlPath=path, outputS3AssetFilesPath="s3://run-bkt/pipelines/p1/J/output/E1/files/")

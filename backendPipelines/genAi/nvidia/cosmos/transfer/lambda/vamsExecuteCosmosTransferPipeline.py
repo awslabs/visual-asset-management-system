@@ -43,8 +43,9 @@ CONTROL_PATH_RULE = (
 NO_ASSET_ROOT_RULE = "A control path is not available on a step whose input file an earlier step produced."
 NESTED_CONTROL_PATH_RULE = ("The control path must name a file of the run's asset, not of an asset stored "
                             "inside its folder.")
-NESTED_LOCATIONS_UNKNOWN = ("A control path is not available: the run does not list the locations of the "
-                            "assets stored inside its asset.")
+NESTED_LOCATIONS_UNKNOWN = ("A control path is not available: VAMS could not list the assets stored inside the "
+                            "run's asset. The asset location index may not be ready (run the assetLocationIndex "
+                            "migration step), the read failed (run again), or more than 2,000 are stored there.")
 
 
 # The preview file marker, `{file}.previewFile.{ext}` (the backend's `s3PathPatterns`).

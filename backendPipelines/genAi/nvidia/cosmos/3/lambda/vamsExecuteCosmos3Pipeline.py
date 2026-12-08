@@ -111,8 +111,9 @@ def held_by_nested(nested_locations, object_key) -> bool:
 
 _ENCODED_PATH_SYNTAX = re.compile(r"%(2e|2f|5c)", re.IGNORECASE)
 
-NESTED_LOCATIONS_UNKNOWN = ("A control path is not available: the run does not list the locations of the "
-                            "assets stored inside its asset.")
+NESTED_LOCATIONS_UNKNOWN = ("A control path is not available: VAMS could not list the assets stored inside the "
+                            "run's asset. The asset location index may not be ready (run the assetLocationIndex "
+                            "migration step), the read failed (run again), or more than 2,000 are stored there.")
 
 
 def control_path_root_error(raw, root_bucket, root_key, nested_locations=None):

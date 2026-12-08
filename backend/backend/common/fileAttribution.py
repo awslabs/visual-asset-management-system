@@ -34,12 +34,14 @@ REGISTRATION_CACHE_TTL_SECONDS.
 
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 
 from boto3.dynamodb.conditions import Key
 from common.bucketRegistrations import active_registrations, primary_registrations, same_registration
 from common.assetLocations import (
     ARCHIVED_DATABASE_SUFFIX,
+    LOOKUP_POOL_SIZE,
     RESOLVED_AMBIGUOUS,
     RESOLVED_FOUND,
     RESOLVED_TOO_DEEP,
@@ -585,7 +587,10 @@ def manifest_asset_nested_locations(asset_table, input_files, *,
     A root with none nested has no record. `locations` is None when the answer is not known: the location
     index is not ready (or its marker cannot be read), the index cannot be read for the root, or the manifest
     would list more than MAX_MANIFEST_NESTED_LOCATIONS; a pipeline then refuses every such file of that asset.
-    Entries without an asset root (an earlier step's output that shadows no input) name none."""
+    Entries without an asset root (an earlier step's output that shadows no input) name none.
+
+    The roots are read LOOKUP_POOL_SIZE at a time, in parallel, and the records keep the roots' order. Once
+    the bound is passed no further batch is read: that root and every later one get `locations` None."""
     table_name = asset_table_name or getattr(asset_table, 'name', '')
     roots = []
     for entry in input_files or ():
@@ -595,23 +600,37 @@ def manifest_asset_nested_locations(asset_table, input_files, *,
             roots.append((bucket, root))
     if not roots:
         return []
-    ready = index_ready(table_name)
+
+    def read(bucket_and_root):
+        bucket, root = bucket_and_root
+        try:
+            return sorted(nested_locations_in_index(asset_table, bucket, root).locations)
+        except Exception as e:
+            logger.warning(f"The locations nested in {root} could not be read for the manifest: "
+                           f"{type(e).__name__}")
+            return None
+
+    passed = not index_ready(table_name)
     records, listed = [], 0
-    for bucket, root in roots:
-        locations = None
-        if ready:
-            try:
-                locations = sorted(nested_locations_in_index(asset_table, bucket, root).locations)
-            except Exception as e:
-                logger.warning(f"The locations nested in {root} could not be read for the manifest: "
-                               f"{type(e).__name__}")
-        if locations is not None and listed + len(locations) > MAX_MANIFEST_NESTED_LOCATIONS:
-            logger.warning(f"{len(locations)} locations are nested in {root}, more than the manifest lists")
-            locations = None
-        if locations == []:
-            continue
-        listed += len(locations or ())
-        records.append({"bucket": bucket, "assetRootS3Key": root, "locations": locations})
+    for start in range(0, len(roots), LOOKUP_POOL_SIZE):
+        batch = roots[start:start + LOOKUP_POOL_SIZE]
+        if passed:
+            results = [None] * len(batch)
+        elif len(batch) == 1:
+            results = [read(batch[0])]
+        else:
+            with ThreadPoolExecutor(max_workers=len(batch)) as pool:
+                results = list(pool.map(read, batch))
+        for (bucket, root), locations in zip(batch, results):
+            if not passed and locations is not None and listed + len(locations) > MAX_MANIFEST_NESTED_LOCATIONS:
+                logger.warning(f"{len(locations)} locations are nested in {root}, more than the manifest lists")
+                passed = True
+            if passed:
+                locations = None
+            if locations == []:
+                continue
+            listed += len(locations or ())
+            records.append({"bucket": bucket, "assetRootS3Key": root, "locations": locations})
     return records
 
 
