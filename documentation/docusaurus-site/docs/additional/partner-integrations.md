@@ -192,7 +192,6 @@ VAMS Backend
         |-- Amazon SQS --> Garnet Framework (Knowledge Graph)
         |-- Amazon SQS --> Physna Sync (Geometric 3D Search)
         |-- HTTPS --> EDH Workstations (Amazon DCV Desktops)
-        |-- Amazon SQS --> Asset Data Catalog (AWS Glue Tables, Amazon Athena Queries)
 ```
 
 :::info

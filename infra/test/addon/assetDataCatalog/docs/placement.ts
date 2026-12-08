@@ -34,14 +34,11 @@ export const identifiers: RegExp[] = [
     /\bSystem-AssetDataCatalog\b/,
     // CLI command group.
     /\bvamscli data-catalog\b/,
-    // Links into the add-on's pages.
-    /\basset-data-catalog\//,
+    // Links into the add-on's pages (/\basset-data-catalog\//) join with the registry row, which holds the
+    // first such link.
 ];
 
-export const allowed: AddonDocsAllowance[] = [
-    {
-        page: "developer/addons-overview.md",
-        sections: ["## Current add-ons"],
-        reason: "Registry: the add-on's row in the table of add-ons.",
-    },
-];
+// No core page names the add-on yet: the registry row in developer/addons-overview.md (section
+// "## Current add-ons") is added with the PR that ships the add-on, together with its allowance:
+// { page: "developer/addons-overview.md", sections: ["## Current add-ons"], reason: "Registry: the add-on's row in the table of add-ons." }.
+export const allowed: AddonDocsAllowance[] = [];
