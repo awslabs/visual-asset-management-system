@@ -17,21 +17,12 @@ from tests.handlers.assets import (
 from tests.handlers.assets.test_assetExportService_authz_fail_closed import _load_asset_export_service
 from tests.handlers.assets.test_assetHistory_handler import _load as _load_asset_history
 from tests.handlers.assets.test_assetService_update_tag_scope import _load_asset_service
-from tests.handlers.auth.scopedChecksHarness import assert_case, cases_for, stored_record
-
-
-def _stored(databaseId, assetId, *args, **kwargs):
-    return {**stored_record(), "databaseId": databaseId, "assetId": assetId}
+from tests.handlers.auth.scopedChecksHarness import assert_case, cases_for, stored_reader
 
 
 def _modules(monkeypatch, name):
-    if name == "assetService":
-        service = _load_asset_service()
-        # The loaded assetService is one copy shared by this directory's tests, several of which
-        # replace its record reader; read the stored record for the ids the handler asks for.
-        monkeypatch.setattr(service, "get_asset_details", _stored)
-        return service
-    return {
+    module = {
+        "assetService": _load_asset_service,
         "assetFiles": lambda: assetFiles,
         "assetVersions": lambda: assetVersions,
         "downloadAsset": test_downloadAsset_bulk._load,
@@ -40,6 +31,11 @@ def _modules(monkeypatch, name):
         "assetExportService": _load_asset_export_service,
         "assetHistory": _load_asset_history,
     }[name]()
+    # The loaded handlers are copies shared by this directory's tests, several of which replace
+    # their record reader and do not restore it; read the stored record for the ids the handler asks for.
+    if hasattr(module, "get_asset_details"):
+        monkeypatch.setattr(module, "get_asset_details", stored_reader)
+    return module
 
 
 @pytest.mark.unit

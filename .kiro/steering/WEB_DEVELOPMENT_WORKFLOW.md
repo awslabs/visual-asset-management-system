@@ -1085,7 +1085,7 @@ deployment took by matching the served main-bundle hash to the local one
     `E2E_COGNITO_CREATE_EMAIL`; the limited-role cases need `E2E_READONLY_USERNAME` / `E2E_READONLY_PASSWORD`
     (a user whose role is refused the routes; the case calls only routes the role's allowed-routes list
     refuses, expecting 401 or 403) and skip without them. `compliance.lifecycle.spec.ts` builds its own
-    scratch database, asset and schema from unique `e2e-cmp-*` names and deletes them in `afterAll`
+    scratch database, assets and schema from unique `e2e-cmp-*` names and deletes them in `afterAll`
     (`compliance.spec.ts` beside it mutates nothing). A core spec that needs a second user reads it from
     `E2E_SECOND_USERNAME` / `E2E_SECOND_PASSWORD` (signed in with `signInAs`, never hardcoded) and skips
     without them. A spec lists its other opt-in variables in its header comment.
