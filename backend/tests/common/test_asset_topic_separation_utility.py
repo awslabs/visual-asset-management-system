@@ -1,7 +1,7 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The asset topic separation utility gives assets that share a topic their own topic (moto, no real AWS)."""
+"""The asset topic separation utility gives each asset with a colliding topic name its own topic (moto, no real AWS)."""
 
 import importlib.util
 import json
@@ -47,7 +47,7 @@ topic_names = _topic_names_module()
 
 
 class World:
-    """An asset table, a subscription table, a user table and SNS, with two assets on one legacy topic."""
+    """An asset table, a subscription table, a user table and SNS, with two assets on one earlier-format topic."""
 
     def __init__(self):
         ddb = boto3.resource("dynamodb", region_name=REGION)
@@ -72,7 +72,7 @@ class World:
             self.users.put_item(Item={"userId": user, "email": email})
         for email in ("ann@example.com", "bob@example.com", "cy@example.com"):
             self.sns.subscribe(TopicArn=self.legacy, Protocol="email", Endpoint=email)
-        # (abc, d-x) is subscribed by ann and cy; (abc-d, x) by bob and cy. Both share the legacy topic.
+        # (abc, d-x) is subscribed by ann and cy; (abc-d, x) by bob and cy. Both hold the earlier-format topic.
         self.add_asset("abc", "d-x", ["ann", "cy"])
         self.add_asset("abc-d", "x", ["bob", "cy"])
 
@@ -134,14 +134,14 @@ class TestExecute:
         assert world.endpoints(first) == ["ann@example.com", "cy@example.com"]
         assert world.endpoints(second) == ["bob@example.com", "cy@example.com"]
 
-    def test_the_shared_topic_and_its_subscriptions_are_left_in_place(self, world):
+    def test_the_old_topic_and_its_subscriptions_are_left_in_place(self, world):
         before = world.endpoints(world.legacy)
         world.run(execute=True)
 
         assert world.legacy in world.all_topics()
         assert world.endpoints(world.legacy) == before
 
-    def test_a_subscriber_of_the_other_asset_is_not_carried_over(self, world):
+    def test_only_the_addresses_of_the_assets_own_row_are_subscribed(self, world):
         world.run(execute=True)
 
         assert "bob@example.com" not in world.endpoints(world.topic_of("abc", "d-x"))
@@ -162,12 +162,12 @@ class TestExecute:
 
         assert tool._legacy_subscription_endpoints(Sns(), "arn:topic") == {"ann@example.com": "PendingConfirmation"}
 
-    def test_a_subscriber_on_the_shared_topic_is_carried_over(self, world):
+    def test_a_subscriber_of_the_old_topic_is_carried_over(self, world):
         world.run(execute=True)
 
         assert "ann@example.com" in world.endpoints(world.topic_of("abc", "d-x"))
 
-    def test_an_address_not_subscribed_on_the_shared_topic_is_not_added(self, world):
+    def test_an_address_not_subscribed_on_the_old_topic_is_not_added(self, world):
         world.users.put_item(Item={"userId": "dee", "email": "dee@example.com"})
         world.subs.put_item(Item={"eventName": "Asset Version Change", "entityName:databaseId:entityId": "Asset:abc:d-x",
                                   "subscribers": ["ann", "dee"]})
@@ -186,13 +186,25 @@ class TestExecute:
         assert record["subscribersUnresolved"] == 1
         assert record["subscribersCarried"] == 1
 
-    def test_a_pair_with_no_subscription_row_still_gets_its_own_topic(self, world):
+    def test_a_pair_with_no_subscription_row_is_left_on_its_topic_and_reported(self, world):
         world.subs.delete_item(Key={"eventName": "Asset Version Change", "entityName:databaseId:entityId": "Asset:abc:d-x"})
+        topics_before = world.all_topics()
+
+        counts, records = world.run(execute=True)
+
+        assert counts == {"separated": 1, "skipped-no-subscription-row": 1}
+        assert world.topic_of("abc", "d-x") == world.legacy
+        assert world.topic_of("abc-d", "x") != world.legacy
+        assert len(world.all_topics()) == len(topics_before) + 1
+        assert sorted(r["outcome"] for r in records) == ["separated", "skipped-no-subscription-row"]
+
+    def test_a_pair_whose_row_names_no_subscribers_still_gets_its_own_topic(self, world):
+        world.subs.put_item(Item={"eventName": "Asset Version Change", "entityName:databaseId:entityId": "Asset:abc:d-x",
+                                  "subscribers": []})
 
         counts, _ = world.run(execute=True)
 
         assert counts == {"separated": 2}
-        assert world.topic_of("abc", "d-x") != world.legacy
         assert world.endpoints(world.topic_of("abc", "d-x")) == []
 
     def test_the_archived_row_of_an_asset_is_scanned_and_written(self, world):
@@ -206,7 +218,7 @@ class TestExecute:
         new = world.topic_of("abc", "d-x")
         assert world.topic_of("abc#deleted", "d-x") == new
 
-    def test_an_archived_row_alone_on_a_topic_with_a_live_asset_counts_as_sharing(self, world):
+    def test_an_archived_row_on_the_topic_of_a_live_asset_is_listed(self, world):
         world.assets.delete_item(Key={"databaseId": "abc", "assetId": "d-x"})
         world.assets.put_item(Item={"databaseId": "abc#deleted", "assetId": "d-x", "snsTopic": world.legacy})
 
@@ -280,6 +292,93 @@ class TestExecute:
         failed = next(r for r in records if r["outcome"] == "error")
         assert "boom" in failed["error"]
         assert world.topic_of(failed["databaseId"], failed["assetId"]) == world.legacy
+
+
+@pytest.mark.unit
+class TestRerun:
+    def test_a_run_after_a_limited_run_finishes_the_rest(self, world):
+        first, _ = world.run(execute=True, limit=1)
+        second, records = world.run(execute=True)
+
+        assert first == {"separated": 1}
+        assert second == {"separated": 1}
+        assert len(records) == 1
+        assert len({world.topic_of("abc", "d-x"), world.topic_of("abc-d", "x"), world.legacy}) == 3
+        third, _ = world.run(execute=True)
+        assert third == {}
+
+    def test_a_run_after_an_error_finishes_the_pair_that_failed(self, world):
+        real_sns = world.sns
+        calls = {"n": 0}
+
+        class FailingFirst:
+            def __getattr__(self, name):
+                return getattr(real_sns, name)
+
+            def create_topic(self, **kwargs):
+                calls["n"] += 1
+                if calls["n"] == 1:
+                    raise RuntimeError("boom")
+                return real_sns.create_topic(**kwargs)
+
+        world.sns = FailingFirst()
+        first, _ = world.run(execute=True)
+        world.sns = real_sns
+        second, records = world.run(execute=True)
+
+        assert first == {"error": 1, "separated": 1}
+        assert second == {"separated": 1}
+        assert len(records) == 1
+        assert world.topic_of("abc", "d-x") != world.legacy and world.topic_of("abc-d", "x") != world.legacy
+
+    def test_a_row_already_on_its_new_topic_is_untouched(self, world):
+        world.run(execute=True)
+        before = world.all_topics()
+
+        counts, records = world.run(execute=True)
+
+        assert (counts, records) == ({}, [])
+        assert world.all_topics() == before
+
+    def test_the_old_topic_is_never_deleted(self, world):
+        world.run(execute=True, limit=1)
+        world.run(execute=True)
+
+        assert world.legacy in world.all_topics()
+
+    def test_two_assets_that_were_given_one_hashed_name_are_both_moved(self, world):
+        asset_id = "d-" * 140
+        hashed = next(n for n in tool.earlier_format_names("abc", asset_id) if n in tool.earlier_format_names("abc-d", asset_id))
+        topic = world.sns.create_topic(Name=hashed)["TopicArn"]
+        world.add_asset("abc", asset_id, ["ann"], topic=topic)
+        world.add_asset("abc-d", asset_id, ["bob"], topic=topic)
+
+        first, _ = world.run(execute=True, limit=3)
+        second, _ = world.run(execute=True)
+
+        assert first == {"separated": 3}
+        assert second == {"separated": 1}
+        assert world.topic_of("abc", asset_id) != topic and world.topic_of("abc-d", asset_id) != topic
+
+
+@pytest.mark.unit
+class TestSubscriptionMigrationCheck:
+    def test_empty_current_table_with_earlier_rows_is_refused(self, world):
+        ddb = boto3.resource("dynamodb", region_name=REGION)
+        earlier = ddb.create_table(
+            TableName="subsV1", BillingMode="PAY_PER_REQUEST",
+            KeySchema=[{"AttributeName": "eventName", "KeyType": "HASH"}],
+            AttributeDefinitions=[{"AttributeName": "eventName", "AttributeType": "S"}])
+        earlier.put_item(Item={"eventName": "Asset Version Change"})
+        empty = ddb.create_table(
+            TableName="subsV2", BillingMode="PAY_PER_REQUEST",
+            KeySchema=[{"AttributeName": "eventName", "KeyType": "HASH"}],
+            AttributeDefinitions=[{"AttributeName": "eventName", "AttributeType": "S"}])
+
+        assert tool.subscriptions_migrated(empty, earlier) is False
+        assert tool.subscriptions_migrated(world.subs, earlier) is True
+        earlier.delete_item(Key={"eventName": "Asset Version Change"})
+        assert tool.subscriptions_migrated(empty, earlier) is True
 
 
 @pytest.mark.unit

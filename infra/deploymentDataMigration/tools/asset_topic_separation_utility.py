@@ -3,41 +3,49 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """
-Give each asset that shares a notification topic with another asset its own topic.
+Give each asset whose notification topic name collides with another asset's its own topic.
 
-Earlier releases named an asset's Amazon SNS topic from the database ID and the asset ID with a
-separator that two different pairs could both produce, and without anything that tells deployments in
-one account and Region apart. Assets whose pairs produced the same name share one topic ARN. The current
-naming (``common/snsTopicNames.py`` in the backend source) makes every (deployment, database, asset)
-triple its own name. New topics already use it. This utility moves the assets that still share a topic
-onto topics named the same way.
+Earlier releases named an asset's Amazon SNS topic from the database ID and the asset ID in a way that two
+different pairs could both produce, and without anything that tells deployments in one account and Region
+apart. The current naming (``common/snsTopicNames.py`` in the backend source) makes every (deployment,
+database, asset) triple its own name. New topics already use it. This utility moves the assets that still
+hold a colliding topic onto topics named the same way.
 
-For every asset topic held by more than one (database ID, asset ID) pair, and for each of those pairs:
+An asset needs work when the topic name at the end of its stored ARN is not its new name and the topic is
+held by more than one asset, or carries the earlier-format name of another asset. The decision is made per
+asset row on every run, so a run that was limited with ``--limit`` or that ended an asset in ``error`` is
+finished by running it again. For each such asset:
 
-1. the pair's own topic is created (``CreateTopic`` is idempotent);
-2. the addresses the pair's own subscription row names are resolved the way the subscription handler does
+1. the asset's own topic is created (``CreateTopic`` is idempotent);
+2. the addresses the asset's own subscription row names are resolved the way the subscription handler does
    (the user's profile email, then the Amazon Cognito email when ``--user-pool-id`` is given, then the user
-   ID when it is an email address), and each of them that holds a subscription on the shared topic,
-   confirmed or pending, is subscribed to the pair's own topic. Amazon SNS sends each of them a new
-   confirmation email. No address that is not in the pair's own subscription row is carried over, so
-   one asset's subscribers never reach another asset's topic;
+   ID when it is an email address), and each of them that holds a subscription on the old topic, confirmed
+   or pending, is subscribed to the asset's own topic. Amazon SNS sends each of them a new confirmation
+   email;
 3. last, ``snsTopic`` is written on the asset's row (and on its archived row, held under the database ID
-   plus ``#deleted``) with a condition that it still holds the shared ARN. A row that changed since the scan
+   plus ``#deleted``) with a condition that it still holds the old ARN. A row that changed since the scan
    is reported ``skipped-stale`` and left alone. The write comes last, so a failure never leaves an asset
    pointing at a topic with no subscribers.
 
-It never deletes a topic and never unsubscribes anyone. The shared topic stays, with its subscribers; no
-asset publishes to it afterwards, so an operator can delete it once the report shows every pair separated.
-A dry run, the default, reads and reports and writes nothing. Run it again after an ``--execute`` run: an
-asset already on its own topic is not listed, so the second run changes nothing.
+An asset with no subscription row is left on its topic and reported ``skipped-no-subscription-row``: the
+row is what names the addresses to move. Run the utility after the ``commentSubscriptionKeys`` step of the
+v2.6 to v2.7 migration, which writes the subscription rows this utility reads; it refuses to run while the
+earlier subscription table still holds rows and the current one is empty.
 
-The report is JSON Lines, one object per pair. The exit status is non-zero when any pair ended ``error``.
+It never deletes a topic and never unsubscribes anyone. The old topic stays, with its subscribers; an
+operator can delete it once the report shows every asset ``separated``. A dry run, the default, reads and
+reports and writes nothing. An asset already on its own topic is not listed, so a run after a complete
+``--execute`` run changes nothing.
+
+The report is JSON Lines, one object per asset. The exit status is non-zero when any asset ended ``error``.
 """
 
 import argparse
+import hashlib
 import json
 import logging
 import os
+import re
 import sys
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
@@ -63,6 +71,7 @@ _RETRY = Config(retries={"max_attempts": 8, "mode": "adaptive"})
 OUTCOME_SEPARATED = "separated"
 OUTCOME_WOULD_SEPARATE = "wouldSeparate"
 OUTCOME_STALE = "skipped-stale"
+OUTCOME_NO_ROW = "skipped-no-subscription-row"
 OUTCOME_ERROR = "error"
 
 
@@ -90,17 +99,63 @@ def _logical_pair(row: Dict[str, Any]) -> Tuple[str, str]:
     return database_id, row["assetId"]
 
 
-def find_shared_topics(asset_table) -> Dict[str, Dict[Tuple[str, str], List[Dict[str, Any]]]]:
-    """{topic ARN: {(databaseId, assetId): [asset rows]}} for each topic held by more than one pair.
+_NEW_FORMAT_SUFFIX = re.compile(r"-[0-9a-f]{20}$")
+_DISALLOWED = re.compile(r"[^a-zA-Z0-9_-]")
 
-    Archived rows are read; a live row and the archived row of the same asset are one pair."""
+
+def _topic_name(topic_arn: str) -> str:
+    return topic_arn.rsplit(":", 1)[-1]
+
+
+def earlier_format_names(database_id: str, asset_id: str) -> set:
+    """The names earlier releases gave the topic of (database ID, asset ID): the plain join, and the join
+    with the first 16 hex characters of the asset ID's SHA-256, shortened to 256 characters."""
+    plain = f"AssetTopic{database_id}-{asset_id}"
+    segment = f"{_DISALLOWED.sub('-', asset_id)}-{hashlib.sha256(asset_id.encode('utf-8')).hexdigest()[:16]}"
+    suffix = segment[-17:]
+    hashed = (f"AssetTopic{database_id}-" + segment[:-17])[:256 - 17] + suffix
+    return {plain, hashed}
+
+
+def find_candidates(asset_table, topic_names, marker: str) -> Dict[str, Dict[Tuple[str, str], List[Dict[str, Any]]]]:
+    """{topic ARN: {(databaseId, assetId): [asset rows]}} for each asset that still needs its own topic.
+
+    The decision is per asset: the name at the end of its stored ARN is not its new name, and either the
+    topic is held by more than one asset or the name is an earlier-format name of another asset. A live row
+    and the archived row of the same asset are one pair. Archived rows are read."""
     by_topic: Dict[str, Dict[Tuple[str, str], List[Dict[str, Any]]]] = {}
+    pairs = set()
     for row in _scan_all(asset_table, ProjectionExpression="databaseId, assetId, snsTopic"):
+        pair = _logical_pair(row)
+        pairs.add(pair)
         topic = row.get("snsTopic")
-        if not topic:
+        if topic:
+            by_topic.setdefault(topic, {}).setdefault(pair, []).append(row)
+
+    owners: Dict[str, set] = {}
+    for pair in pairs:
+        for name in earlier_format_names(*pair):
+            owners.setdefault(name, set()).add(pair)
+
+    candidates: Dict[str, Dict[Tuple[str, str], List[Dict[str, Any]]]] = {}
+    for topic, held in by_topic.items():
+        name = _topic_name(topic)
+        if not name.startswith("AssetTopic") or _NEW_FORMAT_SUFFIX.search(name):
             continue
-        by_topic.setdefault(topic, {}).setdefault(_logical_pair(row), []).append(row)
-    return {topic: pairs for topic, pairs in by_topic.items() if len(pairs) > 1}
+        for pair, rows in held.items():
+            if name == topic_names.asset_sns_topic_name(pair[0], pair[1], marker):
+                continue
+            if len(held) > 1 or (owners.get(name, set()) - {pair}):
+                candidates.setdefault(topic, {})[pair] = rows
+    return candidates
+
+
+def subscriptions_migrated(subscription_table, earlier_subscription_table) -> bool:
+    """False when the earlier subscription table holds rows and the current one holds none: the
+    ``commentSubscriptionKeys`` migration step has not copied them yet."""
+    def has_rows(table) -> bool:
+        return bool(table.scan(Limit=1).get("Items"))
+    return has_rows(subscription_table) or not has_rows(earlier_subscription_table)
 
 
 def make_email_resolver(user_table, cognito_client=None, user_pool_id: str = "") -> Callable[[str], Optional[str]]:
@@ -123,11 +178,14 @@ def make_email_resolver(user_table, cognito_client=None, user_pool_id: str = "")
     return resolve
 
 
-def _subscribers_of(subscription_table, database_id: str, asset_id: str) -> List[str]:
+def _subscribers_of(subscription_table, database_id: str, asset_id: str) -> Optional[List[str]]:
+    """The user IDs of the asset's subscription row, or None when the asset has no row."""
     item = subscription_table.get_item(Key={
         "eventName": SUBSCRIPTION_EVENT_NAME,
         "entityName:databaseId:entityId": f"{SUBSCRIPTION_ENTITY_NAME}:{database_id}:{asset_id}",
-    }).get("Item") or {}
+    }).get("Item")
+    if item is None:
+        return None
     return list(item.get("subscribers") or [])
 
 
@@ -151,6 +209,9 @@ def separate_pair(*, asset_table, subscription_table, sns, resolve_email, topic_
         "rows": len(rows),
     }
     subscribers = _subscribers_of(subscription_table, database_id, asset_id)
+    if subscribers is None:
+        record["outcome"] = OUTCOME_NO_ROW
+        return record
     addresses, unresolved = [], 0
     for user_id in subscribers:
         email = resolve_email(user_id)
@@ -190,10 +251,10 @@ def separate_pair(*, asset_table, subscription_table, sns, resolve_email, topic_
 
 def run(*, asset_table, subscription_table, sns, resolve_email, topic_names, marker: str, execute: bool,
         limit: Optional[int] = None, report: Optional[Callable[[Dict[str, Any]], None]] = None) -> Dict[str, int]:
-    """Scan, then separate every pair on a shared topic. Returns outcome counts."""
+    """Scan, then give every asset that needs it its own topic. Returns outcome counts."""
     counts: Dict[str, int] = {}
-    shared = find_shared_topics(asset_table)
-    logger.info(f"{len(shared)} shared asset topic(s) found")
+    shared = find_candidates(asset_table, topic_names, marker)
+    logger.info(f"{sum(len(p) for p in shared.values())} asset(s) on a colliding topic found")
     processed = 0
     for legacy_arn, pairs in sorted(shared.items()):
         legacy_endpoints = _legacy_subscription_endpoints(sns, legacy_arn)
@@ -219,7 +280,7 @@ def run(*, asset_table, subscription_table, sns, resolve_email, topic_names, mar
 
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Give each asset that shares a notification topic its own topic (dry run unless --execute).")
+        description="Give each asset whose notification topic name collides its own topic (dry run unless --execute).")
     parser.add_argument("--resource-param-prefix", required=True,
                         help="The core stack output ResourceNamesSSMParamPrefixOutput; it also names the deployment.")
     parser.add_argument("--deployment-marker", default=None,
@@ -247,6 +308,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     asset_table = dynamodb.Table(lookup.resolve(ResourceParamKeys.ASSET_STORAGE_TABLE))
     subscription_table = dynamodb.Table(lookup.resolve(ResourceParamKeys.SUBSCRIPTIONS_STORAGE_TABLE))
     user_table = dynamodb.Table(lookup.resolve(ResourceParamKeys.USER_STORAGE_TABLE))
+    try:
+        earlier_subscriptions = dynamodb.Table(lookup.resolve(ResourceParamKeys.LEGACY_SUBSCRIPTIONS_STORAGE_TABLE_V1))
+    except KeyError:
+        earlier_subscriptions = None
+    if earlier_subscriptions is not None and not subscriptions_migrated(subscription_table, earlier_subscriptions):
+        logger.error("The subscription rows have not been migrated to the current keys: run the commentSubscriptionKeys "
+                     "step of the v2.6 to v2.7 migration first.")
+        return 2
     cognito = session.client("cognito-idp", config=_RETRY) if args.user_pool_id else None
     resolve_email = make_email_resolver(user_table, cognito, args.user_pool_id)
 
