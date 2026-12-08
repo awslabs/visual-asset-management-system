@@ -4,25 +4,31 @@
  */
 
 /**
- * The outbound HTTPS endpoint check the Physna Sync and Miris Spatial Streaming add-ons share: one
- * helper in each layer, `infra/config/outboundEndpoint.ts` for `getConfig()` and
- * `isInternalEndpointHost` in the ConfigBuilder's `ruleHelpers.ts`. Each host form below is checked
- * against both helpers directly and through every field that uses them (`usePhysnaSync.apiBaseEndpoint`,
- * `usePhysnaSync.authTokenEndpoint`, `useMirisStreaming.mirisApiBaseUrl`), in `getConfig()` and in the
- * ConfigBuilder rule for that field, so a change to one helper, or a field that stops using it, is
- * reported on its own.
+ * The endpoint host checks the add-ons share: `isInternalHostname`, the outbound check the Physna Sync
+ * and Miris Spatial Streaming endpoints use, and `isLocalHostname`, its loopback, link-local and
+ * unspecified subset, which the EDH Workstations API endpoint uses because that endpoint is reached
+ * inside the VPC. Each layer has one copy of each: `infra/config/outboundEndpoint.ts` for `getConfig()`
+ * and the ConfigBuilder's `ruleHelpers.ts`. Each host form below is checked against both copies
+ * directly and through every field that uses them, in `getConfig()` and in the ConfigBuilder rule for
+ * that field, so a change to one copy, or a field that stops using it, is reported on its own.
  */
 
 import * as fs from "fs";
 import * as Config from "../../config/config";
 import commercialTemplate from "../../config/config.template.commercial.json";
 import {
-    isInternalEndpointHost as configIsInternalEndpointHost,
+    isInternalHostname as configIsInternalHostname,
+    isLocalHostname as configIsLocalHostname,
     validateOutboundHttpsEndpoint,
 } from "../../config/outboundEndpoint";
+import { validateInternalHttpsEndpoint } from "../../config/addon/edhWorkstationsConfig";
 import { newTestApp } from "../support/testApp";
 import { evaluateRules } from "../../../documentation/docusaurus-site/src/components/ConfigBuilder/validation";
-import { isInternalEndpointHost as builderIsInternalEndpointHost } from "../../../documentation/docusaurus-site/src/components/ConfigBuilder/ruleHelpers";
+import {
+    isInternalHostname as builderIsInternalHostname,
+    isLocalHostname as builderIsLocalHostname,
+    urlHostname,
+} from "../../../documentation/docusaurus-site/src/components/ConfigBuilder/ruleHelpers";
 
 const realReadFileSync = jest.requireActual("fs").readFileSync;
 
@@ -131,6 +137,14 @@ const REFUSED: [string, string][] = [
     ["token.internal", ".internal name"],
     ["ip-10-0-0-1.ec2.internal", "EC2 internal name"],
     [".localhost", "leading dot"],
+    ["localhost.localdomain", "loopback alias of a default hosts file"],
+    ["LOCALHOST.LOCALDOMAIN.", "loopback alias, upper case and a trailing dot"],
+    ["localhost4.localdomain4", "IPv4 loopback alias"],
+    ["localhost6.localdomain6..", "IPv6 loopback alias with two trailing dots"],
+    ["printer.localdomain", ".localdomain name"],
+    ["Printer.LocalDomain.", ".localdomain name, mixed case and a trailing dot"],
+    ["localhost4", "single-label loopback alias"],
+    ["ip6-localhost", "single-label IPv6 loopback alias"],
     // Trailing dots name the same host
     ["localhost.", "trailing dot"],
     ["LocalHost.", "trailing dot, mixed case"],
@@ -223,6 +237,8 @@ const ACCEPTED: [string, string][] = [
     ["localhost.example.com", "localhost as the first label of a public name"],
     ["internal.example.com", "internal as the first label of a public name"],
     ["local.example.com", "local as the first label of a public name"],
+    ["localdomain.example.com", "localdomain as the first label of a public name"],
+    ["api.localdomain.example.com", "localdomain inside a public name"],
     ["localhost.@app.miris.com", "a public host after userinfo"],
     ["[::1]@app.miris.com", "a public host after IPv6-looking userinfo"],
     ["8.8.8.8", "public IPv4"],
@@ -252,26 +268,138 @@ const ACCEPTED: [string, string][] = [
     ["[2001:0:4136:e378:8000:63bf:f5ff:fffe]", "Teredo"],
 ];
 
+/**
+ * [authority, what it is] for hosts the in-network check refuses: loopback, link-local and
+ * unspecified addresses in every spelling, and localhost names. The outbound check refuses each too.
+ */
+const LOCAL_REFUSED: [string, string][] = [
+    ["localhost", "localhost"],
+    ["LOCALHOST.", "localhost, upper case and a trailing dot"],
+    ["localhost..:8443", "localhost with two trailing dots and a port"],
+    ["edh.localhost.", ".localhost name with a trailing dot"],
+    ["localhost.localdomain", "loopback alias of a default hosts file"],
+    ["localhost6.localdomain6.", "IPv6 loopback alias with a trailing dot"],
+    ["localhost4", "single-label IPv4 loopback alias"],
+    ["ip6-loopback", "single-label IPv6 loopback alias"],
+    ["127.0.0.1", "loopback"],
+    ["127.0.0.1.", "loopback with a trailing dot"],
+    ["127.1", "loopback, short form"],
+    ["2130706433", "loopback as a decimal number"],
+    ["0x7f.1", "loopback in hex, short form"],
+    ["169.254.169.254", "link-local, the instance metadata address"],
+    ["169.254.169.254.", "link-local with a trailing dot"],
+    ["0xa9.0xfe.0xa9.0xfe", "link-local in hex"],
+    ["169.254.170.2", "link-local, another address"],
+    ["0.0.0.0", "unspecified"],
+    ["0", "0.0.0.0/8 as one number"],
+    ["0.1.2.3", "0.0.0.0/8, not the all-zero address"],
+    ["[::]", "IPv6 unspecified"],
+    ["[::1]", "IPv6 loopback"],
+    ["[0:0:0:0:0:0:0:1]", "IPv6 loopback, uncompressed"],
+    ["[::ffff:127.0.0.1]", "IPv4-mapped loopback"],
+    ["[::FFFF:A9FE:A9FE]", "IPv4-mapped link-local in hex"],
+    ["[::ffff:0.0.0.0]", "IPv4-mapped unspecified"],
+    ["[::ffff:0:7f00:1]", "IPv4-translated loopback"],
+    ["[::127.0.0.1]", "IPv4-compatible loopback"],
+    ["[::a9fe:a9fe]:443", "IPv4-compatible link-local and a port"],
+    ["[::ffff]", "IPv4-compatible 0.0.255.255"],
+    ["[64:ff9b::7f00:1]", "NAT64 loopback"],
+    ["[64:ff9b::169.254.169.254]", "NAT64 link-local"],
+    ["[64:ff9b::]", "NAT64 unspecified"],
+    ["[64:ff9b:1::a9fe:a9fe]", "local-use NAT64 link-local"],
+    ["[fe80::1]", "IPv6 link-local fe80::/10, low end"],
+    ["[FEBF::1]:8443", "IPv6 link-local fe80::/10, high end, upper case and a port"],
+];
+
+/**
+ * [authority, what it is] for hosts the in-network check accepts: private addresses and names, in
+ * every spelling, and the nearest neighbours of each refused range.
+ */
+const LOCAL_ACCEPTED: [string, string][] = [
+    ["internal-edh-123.us-east-1.elb.amazonaws.com", "an internal load balancer name"],
+    ["edh-alb.internal.example.com", "a private name"],
+    ["edh-alb.internal.example.com:8443", "a private name and a port"],
+    ["edh.corp.internal", "an .internal name"],
+    ["edh.corp.internal.", "an .internal name with a trailing dot"],
+    ["edh.corp.local", "a .local name"],
+    ["edh.localdomain", "a .localdomain name"],
+    ["edh-alb", "a single-label name"],
+    ["localhost.example.com", "localhost as the first label of a name"],
+    ["10.0.0.5", "10.0.0.0/8"],
+    ["192.168.20.7:8443", "192.168.0.0/16 and a port"],
+    ["172.16.4.4", "172.16.0.0/12"],
+    ["100.64.0.1", "100.64.0.0/10"],
+    ["128.0.0.1", "next to 127.0.0.0/8"],
+    ["126.255.255.254", "below 127.0.0.0/8"],
+    ["1.0.0.1", "next to 0.0.0.0/8"],
+    ["169.255.0.1", "next to 169.254.0.0/16"],
+    ["169.253.255.254", "below 169.254.0.0/16"],
+    ["[fd00::5]", "IPv6 unique-local"],
+    ["[fec0::1]", "IPv6 site-local, above fe80::/10"],
+    ["[fe7f::1]", "below fe80::/10"],
+    ["[::ffff:10.0.0.5]", "IPv4-mapped private"],
+    ["[::ffff:0:a00:5]", "IPv4-translated private"],
+    ["[::10.0.0.5]", "IPv4-compatible private"],
+    ["[64:ff9b::10.0.0.5]", "NAT64 private"],
+    ["[::1:0:0:1]", "outside ::/96"],
+    ["[::ffff:1:2:3]", "outside ::ffff:0:0/96"],
+    ["[2600:1f18::1]", "public IPv6"],
+];
+
 const builderRules = (mutate: Mutate, prefix: string) =>
     evaluateRules(templateFor(mutate))
         .map((rule) => rule.id)
         .filter((id) => id.startsWith(prefix));
 
+/** `URL.hostname` of `https://<authority>/`. */
+const hostOf = (authority: string) => new URL(`https://${authority}/`).hostname;
+
 describe("the shared helpers", () => {
-    test.each(REFUSED)("both helpers refuse https://%s (%s)", (authority) => {
+    test.each(REFUSED)("both outbound copies refuse https://%s (%s)", (authority) => {
         const endpoint = `https://${authority}/`;
-        expect(configIsInternalEndpointHost(new URL(endpoint).hostname)).toBe(true);
+        expect(configIsInternalHostname(hostOf(authority))).toBe(true);
         expect(() => validateOutboundHttpsEndpoint(endpoint, "test.endpoint")).toThrow(
             "test.endpoint must name an external service"
         );
-        expect(builderIsInternalEndpointHost(endpoint)).toBe(true);
+        expect(builderIsInternalHostname(hostOf(authority))).toBe(true);
     });
 
-    test.each(ACCEPTED)("both helpers accept https://%s (%s)", (authority) => {
+    test.each(ACCEPTED)("both outbound copies accept https://%s (%s)", (authority) => {
         const endpoint = `https://${authority}/`;
-        expect(configIsInternalEndpointHost(new URL(endpoint).hostname)).toBe(false);
+        expect(configIsInternalHostname(hostOf(authority))).toBe(false);
         expect(() => validateOutboundHttpsEndpoint(endpoint, "test.endpoint")).not.toThrow();
-        expect(builderIsInternalEndpointHost(endpoint)).toBe(false);
+        expect(builderIsInternalHostname(hostOf(authority))).toBe(false);
+    });
+
+    test.each(LOCAL_REFUSED)("both in-network copies refuse https://%s (%s)", (authority) => {
+        expect(configIsLocalHostname(hostOf(authority))).toBe(true);
+        expect(builderIsLocalHostname(hostOf(authority))).toBe(true);
+        expect(() =>
+            validateInternalHttpsEndpoint(`https://${authority}/`, "test.endpoint")
+        ).toThrow("test.endpoint must name the EDH management load balancer");
+        // Every local host is also refused as an outbound endpoint.
+        expect(configIsInternalHostname(hostOf(authority))).toBe(true);
+        expect(builderIsInternalHostname(hostOf(authority))).toBe(true);
+    });
+
+    test.each(LOCAL_ACCEPTED)("both in-network copies accept https://%s (%s)", (authority) => {
+        expect(configIsLocalHostname(hostOf(authority))).toBe(false);
+        expect(builderIsLocalHostname(hostOf(authority))).toBe(false);
+        expect(() =>
+            validateInternalHttpsEndpoint(`https://${authority}/`, "test.endpoint")
+        ).not.toThrow();
+    });
+
+    test("both copies of each helper take a host name, not a URL", () => {
+        // A URL holds a colon and a slash, so it is no host: neither copy reads one as local.
+        for (const isLocal of [configIsLocalHostname, builderIsLocalHostname]) {
+            expect(isLocal("127.0.0.1")).toBe(true);
+            expect(isLocal("https://example.com/")).toBe(false);
+        }
+        for (const isInternal of [configIsInternalHostname, builderIsInternalHostname]) {
+            expect(isInternal("localhost")).toBe(true);
+            expect(isInternal(hostOf("app.miris.com"))).toBe(false);
+        }
     });
 
     test("plain http is refused before the host is read", () => {
@@ -284,15 +412,22 @@ describe("the shared helpers", () => {
         const endpoint = "https://LocalHost.:443/x";
         expect(() => validateOutboundHttpsEndpoint(endpoint, "test.endpoint")).toThrow(
             `Its host (localhost.) is a loopback, link-local, or private address, another reserved ` +
-                `address, or a single-label, localhost, .local or .internal name. The check reads the ` +
-                `host as written and does not resolve it. Got: ${endpoint}`
+                `address, or a single-label, localhost, .local, .localdomain or .internal name. The ` +
+                `check reads the host as written and does not resolve it. Got: ${endpoint}`
+        );
+        const local = "https://[::ffff:a9fe:a9fe]:8443";
+        expect(() => validateInternalHttpsEndpoint(local, "test.endpoint")).toThrow(
+            `Its host ([::ffff:a9fe:a9fe]) is a loopback, link-local or unspecified address or a ` +
+                `localhost name. The check reads the host as written and does not resolve it. ` +
+                `Got: ${local}`
         );
     });
 
-    test("the ConfigBuilder helper reports false for an unparseable URL", () => {
+    test("the ConfigBuilder reads no host from an unparseable URL", () => {
         // The parseability rule reports it; a second error on the same field would not help.
-        expect(builderIsInternalEndpointHost("https://[fe80::1%25eth0]/")).toBe(false);
-        expect(builderIsInternalEndpointHost("not a url")).toBe(false);
+        expect(urlHostname("https://[fe80::1%25eth0]/")).toBeUndefined();
+        expect(urlHostname("not a url")).toBeUndefined();
+        expect(urlHostname("https://LocalHost.:443/x")).toBe("localhost.");
     });
 });
 
@@ -321,5 +456,40 @@ describe.each(FIELDS)("$configPath", (field) => {
         const mutate: Mutate = (c) => field.set(c, field.url(authority));
         expect(resolve(mutate)).not.toThrow();
         expect(builderRules(mutate, field.rulePrefix)).toEqual([]);
+    });
+});
+
+/** Enables EDH Workstations with every other field valid and sets its API endpoint. */
+function setEdhEndpoint(c: any, endpoint: string): void {
+    c.app.useGlobalVpc.enabled = true;
+    const edh = c.app.addons.useEdhWorkstations;
+    edh.enabled = true;
+    edh.edhApiEndpoint = endpoint;
+    edh.edhAdminApiKeySecretArn =
+        "arn:aws:secretsmanager:us-east-1:123456789012:secret:vams/edh/root-key-AbCdEf"; // pragma: allowlist secret - test placeholder ARN in the example account
+    edh.edhClusterId = "edh-dev";
+    edh.vdi.virtualDesktopProfileId = 1;
+}
+
+describe("useEdhWorkstations.edhApiEndpoint", () => {
+    test("an in-VPC load balancer endpoint passes with the add-on enabled", () => {
+        const mutate: Mutate = (c) =>
+            setEdhEndpoint(c, "https://internal-edh-123.us-east-1.elb.amazonaws.com");
+        expect(resolve(mutate)).not.toThrow();
+        expect(builderRules(mutate, "edh-apiendpoint-")).toEqual([]);
+    });
+
+    test.each(LOCAL_REFUSED)("refuses https://%s (%s)", (authority) => {
+        const mutate: Mutate = (c) => setEdhEndpoint(c, `https://${authority}/`);
+        expect(resolve(mutate)).toThrow(
+            "addons.useEdhWorkstations.edhApiEndpoint must name the EDH management load balancer"
+        );
+        expect(builderRules(mutate, "edh-apiendpoint-")).toEqual(["edh-apiendpoint-loopback"]);
+    });
+
+    test.each(LOCAL_ACCEPTED)("accepts https://%s (%s)", (authority) => {
+        const mutate: Mutate = (c) => setEdhEndpoint(c, `https://${authority}/`);
+        expect(resolve(mutate)).not.toThrow();
+        expect(builderRules(mutate, "edh-apiendpoint-")).toEqual([]);
     });
 });

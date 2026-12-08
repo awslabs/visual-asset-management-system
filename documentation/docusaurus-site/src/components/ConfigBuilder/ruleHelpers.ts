@@ -31,9 +31,9 @@ export const PARTITION_DNS_SUFFIXES: { prefix: string; partition: string; suffix
 
 export const SECRETSMANAGER_ARN_PATTERN = /^arn:aws[a-z-]*:secretsmanager:/;
 
-/** What a rule reports for an endpoint `isInternalEndpointHost` refuses, after the field's name. */
+/** What a rule reports for an endpoint whose host `isInternalHostname` refuses, after the field's name. */
 export const INTERNAL_ENDPOINT_HOST_MESSAGE =
-    "must name an external service. Its host is a loopback, link-local, or private address, another reserved address, or a single-label, localhost, .local or .internal name.";
+    "must name an external service. Its host is a loopback, link-local, or private address, another reserved address, or a single-label, localhost, .local, .localdomain or .internal name.";
 
 /** One enabled feature that requires a VPC, as `getConfig()` collects them. */
 export interface VpcRequiringFeature {
@@ -79,42 +79,76 @@ export function partitionForRegionName(region: unknown): string | undefined {
     return match ? match.partition : "aws";
 }
 
-/**
- * True when an endpoint's host names the local host, the deployment's network or another address that
- * is not a public service (infra/config/outboundEndpoint.ts: `isInternalEndpointHost`). False for an
- * unparseable URL, which a parseability rule reports. The check reads the host string and does not
- * resolve DNS.
- */
-export function isInternalEndpointHost(endpoint: string): boolean {
-    let host: string;
+/** The host of a URL as `URL.hostname` gives it, or undefined for a value that does not parse. */
+export function urlHostname(value: unknown): string | undefined {
     try {
-        host = new URL(endpoint).hostname
-            .toLowerCase()
-            .replace(/^\[|\]$/g, "")
-            .replace(/\.+$/, "");
+        return new URL(String(value)).hostname;
     } catch {
-        return false;
+        return undefined;
     }
+}
+
+/** `URL.hostname` in lower case, without IPv6 brackets or a domain name's trailing dots. */
+function normalizeHostname(hostname: string): string {
+    return hostname
+        .toLowerCase()
+        .replace(/^\[|\]$/g, "")
+        .replace(/\.+$/, "");
+}
+
+/**
+ * The IPv4 address, dotted, an IPv6 host carries in its last 32 bits as an IPv4-mapped,
+ * IPv4-translated, IPv4-compatible or NAT64 address (infra/config/outboundEndpoint.ts: `embeddedIpv4`).
+ */
+function embeddedIpv4(host: string): string | undefined {
+    const match =
+        /^(?:::ffff:(?:0:)?([0-9a-f]{1,4}):([0-9a-f]{1,4})|::(?:([0-9a-f]{1,4}):)?([0-9a-f]{1,4})?|64:ff9b:(?:1:)?:(?:([0-9a-f]{1,4}):)?([0-9a-f]{1,4})?)$/.exec(
+            host
+        );
+    if (!match) return undefined;
+    const high = parseInt(match[1] ?? match[3] ?? match[5] ?? "0", 16);
+    const low = parseInt(match[2] ?? match[4] ?? match[6] ?? "0", 16);
+    return [high >> 8, high & 255, low >> 8, low & 255].join(".");
+}
+
+/**
+ * True when a URL host is a loopback, link-local or unspecified address, in any IPv6 form that embeds
+ * one, or a localhost name (infra/config/outboundEndpoint.ts: `isLocalHostname`). Takes `URL.hostname`.
+ */
+export function isLocalHostname(hostname: string): boolean {
+    const host = normalizeHostname(hostname);
+    const ipv4 = embeddedIpv4(host) ?? host;
     return (
-        (!host.includes(".") && !host.includes(":")) ||
-        host === "localhost" ||
+        /^(localhost[46]?|ip6-(localhost|loopback))(\.localdomain[46]?)?$/.test(host) ||
         host.endsWith(".localhost") ||
+        /^0\./.test(ipv4) ||
+        /^127\./.test(ipv4) ||
+        /^169\.254\./.test(ipv4) ||
+        /^fe[89ab][0-9a-f]:/.test(host)
+    );
+}
+
+/**
+ * True when a URL host names the local host, the deployment's network or another address that is not
+ * a public service (infra/config/outboundEndpoint.ts: `isInternalHostname`). Takes `URL.hostname`. The
+ * check reads the host string and does not resolve DNS.
+ */
+export function isInternalHostname(hostname: string): boolean {
+    const host = normalizeHostname(hostname);
+    return (
+        isLocalHostname(host) ||
+        (!host.includes(".") && !host.includes(":")) ||
         host.endsWith(".local") ||
+        host.endsWith(".localdomain") ||
         host.endsWith(".internal") ||
-        host === "::1" ||
-        host === "::" ||
         /^::([0-9a-f]{1,4}(:[0-9a-f]{1,4})?)?$/.test(host) ||
         /^64:ff9b::([0-9a-f]{1,4}(:[0-9a-f]{1,4})?)?$/.test(host) ||
         /^64:ff9b:1:/.test(host) ||
-        /^0\./.test(host) ||
-        /^127\./.test(host) ||
-        /^169\.254\./.test(host) ||
         /^10\./.test(host) ||
         /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(host) ||
         /^192\.168\./.test(host) ||
         /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
         /^::ffff:/.test(host) ||
-        /^fe[89ab][0-9a-f]:/.test(host) ||
         /^(fc|fd)[0-9a-f]{2}:/.test(host)
     );
 }

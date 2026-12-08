@@ -46,12 +46,13 @@ import {
     INTERNAL_ENDPOINT_HOST_MESSAGE,
     isAbsent,
     isBlank,
-    isInternalEndpointHost,
+    isInternalHostname,
     isUnset,
     isValidUrl,
     PARTITION_DNS_SUFFIXES,
     partitionForRegionName,
     SECRETSMANAGER_ARN_PATTERN,
+    urlHostname,
 } from "./ruleHelpers";
 import type { VpcRequiringFeature } from "./ruleHelpers";
 import { ADDON_RULES, ADDON_VPC_REQUIRING_FEATURES } from "./addon";
@@ -4864,7 +4865,8 @@ const CORE_RULES: Rule[] = [
             if (!g(c, "app.addons.usePhysnaSync.enabled")) return false;
             const value = String(g(c, path) ?? "");
             if (isBlank(value)) return false;
-            return isInternalEndpointHost(value);
+            const host = urlHostname(value);
+            return host !== undefined && isInternalHostname(host);
         },
         message: `usePhysnaSync.${label} ${INTERNAL_ENDPOINT_HOST_MESSAGE}`,
     })),

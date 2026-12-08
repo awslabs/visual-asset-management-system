@@ -18,10 +18,11 @@ import {
     g,
     INTERNAL_ENDPOINT_HOST_MESSAGE,
     isAbsent,
-    isInternalEndpointHost,
+    isInternalHostname,
     isUnset,
     isValidUrl,
     PARTITION_DNS_SUFFIXES,
+    urlHostname,
 } from "../ruleHelpers";
 import type { VpcRequiringFeature } from "../ruleHelpers";
 
@@ -394,7 +395,8 @@ export const MIRIS_RULES: Rule[] = [
             const url = g(c, "app.addons.useMirisStreaming.mirisApiBaseUrl");
             if (!g(c, "app.addons.useMirisStreaming.enabled") || isUnset(url)) return false;
             if (hasSurroundingWhitespace(url)) return false; // covered by miris-baseurl-whitespace
-            return isInternalEndpointHost(String(url));
+            const host = urlHostname(url);
+            return host !== undefined && isInternalHostname(host);
         },
         message: `addons.useMirisStreaming.mirisApiBaseUrl ${INTERNAL_ENDPOINT_HOST_MESSAGE} VAMS sends the Miris Integration Key to it.`,
     },
