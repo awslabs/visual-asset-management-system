@@ -115,8 +115,30 @@ def allowed_control_buckets(definition: Dict) -> Set[str]:
     return buckets
 
 
-def validate_control_s3_uri(s3_uri, allowed_buckets, setting_name="COSMOS3_CONTROL_PATH") -> str:
+_ENCODED_PATH_SYNTAX = re.compile(r"%(2e|2f|5c)", re.IGNORECASE)
+
+
+def control_root(definition: Dict):
+    """The run's asset root as ``(bucket, key prefix ending in "/")`` from manifest entry 0
+    (``inputAssetRootBucket`` and ``inputAssetRootS3Key``), or ``(None, None)`` when the definition
+    names none or one that is not a plain folder path."""
+    bucket = (definition.get("inputAssetRootBucket") or "").strip()
+    key = (definition.get("inputAssetRootS3Key") or "").strip().lstrip("/")
+    if not bucket or not key.strip("/"):
+        return None, None
+    key = key.rstrip("/") + "/"
+    if "//" in key or any(part in (".", "..") for part in key.split("/")[:-1]):
+        return None, None
+    return bucket, key
+
+
+def validate_control_s3_uri(s3_uri, allowed_buckets, setting_name="COSMOS3_CONTROL_PATH",
+                            root_bucket=None, root_key=None) -> str:
     """Return the control-signal S3 URI unchanged, or raise ValueError explaining the rejection.
+
+    The object must lie inside the run's asset: its bucket is ``root_bucket`` and its key is under
+    ``root_key`` (the asset root, from the manifest). A run that names no asset root has no control
+    path to read, so any control path is refused.
 
     The value is a complete s3://bucket/key URI supplied by whoever authored the execution or the
     asset's metadata, and it reaches `aws s3 cp` under the Batch job role -- which can read every
@@ -147,10 +169,20 @@ def validate_control_s3_uri(s3_uri, allowed_buckets, setting_name="COSMOS3_CONTR
         raise ValueError(
             f"{setting_name} names bucket '{bucket}', which is not one of this deployment's "
             f"buckets ({', '.join(sorted(allowed_buckets)) or 'none resolved'})")
+    if not root_bucket or not root_key:
+        raise ValueError(
+            f"{setting_name} cannot be used: the run names no asset root, so a control video is "
+            f"not available")
+    if "\\" in key or _ENCODED_PATH_SYNTAX.search(key):
+        raise ValueError(f"{setting_name} contains an ambiguous key path: {s3_uri!r}")
+    # S3 keys are case-sensitive, so the comparison is exact.
+    if bucket != root_bucket or not key.startswith(root_key) or len(key) == len(root_key):
+        raise ValueError(f"{setting_name} must name a file within the run's asset: {s3_uri!r}")
     return value
 
 
-def build_control_blocks(control_types_raw, control_paths_raw, control_weights_raw, allowed_buckets):
+def build_control_blocks(control_types_raw, control_paths_raw, control_weights_raw, allowed_buckets,
+                         root_bucket=None, root_key=None):
     """Build the per-control-type block mapping for control-signal transfer.
 
     Each of the raw inputs is a comma-separated string (multi-control), aligned
@@ -181,7 +213,8 @@ def build_control_blocks(control_types_raw, control_paths_raw, control_weights_r
         }
         path = paths[i] if i < len(paths) else ""
         if path:
-            control_sources[ctype] = validate_control_s3_uri(path, allowed_buckets)
+            control_sources[ctype] = validate_control_s3_uri(
+                path, allowed_buckets, root_bucket=root_bucket, root_key=root_key)
     return blocks, control_sources
 
 
@@ -408,9 +441,10 @@ def main():
         control_guidance = None
         control_sources = {}
         if is_transfer:
+            root_bucket, root_key = control_root(definition)
             control_blocks, control_sources = build_control_blocks(
                 control_type_raw, control_path_raw, control_weight_raw,
-                allowed_control_buckets(definition)
+                allowed_control_buckets(definition), root_bucket, root_key
             )
             if not control_blocks:
                 raise ValueError(
