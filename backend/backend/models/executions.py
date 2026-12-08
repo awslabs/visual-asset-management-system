@@ -16,6 +16,7 @@ from aws_lambda_powertools.utilities.parser import BaseModel, root_validator, va
 from common.validators import execution_id_pattern, iso8601_utc_pattern
 from customLogging.logger import safeLogger
 from common.workflows.systemPipelines import is_system_trigger, SYSTEM_TRIGGER_PREFIX
+from common.constants import SYSTEM_USER_ID
 
 logger = safeLogger()
 
@@ -44,7 +45,7 @@ class WorkflowExecutionRecord(BaseModel, extra='ignore', allow_population_by_fie
     executionStopDate: Optional[str] = ""
     executionStatus: Optional[str] = "NEW"
     # SYSTEM_USER is the reserved identity for system-initiated actions (never the variant 'system').
-    triggeredByUserId: Optional[str] = "SYSTEM_USER"
+    triggeredByUserId: Optional[str] = SYSTEM_USER_ID
     triggerType: str = "Manual"
     executionLogGroupArn: Optional[str] = ""
     # ISO-8601 timestamp of the last Step Functions describe_execution poll (empty at

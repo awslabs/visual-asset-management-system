@@ -49,13 +49,16 @@ jest.mock("../services/ComplianceService", () => ({
 // loading flag (it fails closed while loading).
 let mockAllowed: string[] = [];
 let mockLoading = false;
-jest.mock("../features/orchestration/permissions/useAllowedRoutes", () => ({
-    useAllowedRoutes: () => ({
-        loading: mockLoading,
-        can: (method: string, path: string) =>
-            !mockLoading && mockAllowed.includes(`${method} ${path}`),
-    }),
-}));
+jest.mock("../features/orchestration/permissions/useAllowedRoutes", () =>
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    require("../features/orchestration/permissions/allowedRoutesMock.testdata").allowedRoutesModuleMock(
+        () => ({
+            loading: mockLoading,
+            can: (method: string, path: string) =>
+                !mockLoading && mockAllowed.includes(`${method} ${path}`),
+        })
+    )
+);
 
 const service = () =>
     // eslint-disable-next-line @typescript-eslint/no-var-requires

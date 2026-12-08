@@ -4,8 +4,8 @@
  */
 
 /**
- * The Miris upload pipeline's IAM5 `appliesTo` patterns, compiled as cdk-nag compiles them, accept the
- * grants they were written for and no wildcard ARN.
+ * The Miris upload pipeline's IAM5 `appliesTo` patterns, and the viewer key function's, compiled as
+ * cdk-nag compiles them, accept the grants they were written for and no wildcard ARN.
  */
 
 import {
@@ -19,6 +19,7 @@ import {
     MIRIS_DEPENDENCY_MANIFEST_PREFIX_OBJECT_REGEX,
     MIRIS_NESTED_LOCATIONS_OBJECT_REGEX,
 } from "../../lib/nestedStacks/addon/miris/upload/lambdaBuilder/mirisUploadFunctions";
+import { MIRIS_VIEWER_KEY_PREFIX_OBJECT_REGEX } from "../../lib/nestedStacks/addon/miris/lambdaBuilder/mirisFunctions";
 
 /** cdk-nag's NagSuppressionHelper.toRegEx: the body between the first and last slash, then flags. */
 const compile = (pattern: string): RegExp => {
@@ -41,6 +42,7 @@ const ALL_PATTERNS: [string, string][] = [
     ),
     ["batch job definition", MIRIS_UPLOAD_BATCH_JOB_DEFINITION_REGEX],
     ["batch job", MIRIS_UPLOAD_BATCH_JOB_REGEX],
+    ["viewer key prefix object", MIRIS_VIEWER_KEY_PREFIX_OBJECT_REGEX],
 ];
 
 const WILDCARD_FINDINGS = [
@@ -147,6 +149,17 @@ describe("Miris upload IAM5 suppression patterns", () => {
             "arn:<AWS::Partition>:batch:<AWS::Region>:<AWS::AccountId>:job-definition/*",
             true,
         ],
+        // The viewer key function's HeadObject grant: an external bucket under a base prefix only.
+        // The root prefix and a bucket this deployment creates are the core object-ARN entry's.
+        ...[
+            ["arn:aws:s3:::ext-vams-assets/vams-root/*", true],
+            ["arn:aws:s3:::ext-vams-assets/vams/data/*", true],
+            ["arn:aws-us-gov:s3:::ext.vams-assets/vams/data/*", true],
+            ["arn:aws:s3:::ext-vams-assets/*", false],
+            ["<AssetBucket1D025086.Arn>/*", false],
+            ["<AssetBucket1D025086.Arn>/vams-root/*", false],
+            ["arn:aws:s3:::ext-vams-assets/vams-root/pipelines", false],
+        ].map(([arn, accepted]) => [[MIRIS_VIEWER_KEY_PREFIX_OBJECT_REGEX], arn, accepted]),
     ] as [string[], string, boolean][])(
         "the patterns judge the synthesized grant %#: %s",
         (patterns, arn, accepted) => {

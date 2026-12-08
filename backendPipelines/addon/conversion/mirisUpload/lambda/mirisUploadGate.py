@@ -81,17 +81,18 @@ def _replace_stale_claim(bucket, key, etag, body):
 
 
 def _report_skipped(task_token, reason):
+    """Report the skipped run on its workflow task token.
+
+    A failed report is not swallowed: it propagates, so vamsExecute reads the gate's
+    ``FunctionError`` and fails the task with its own ``SendTaskFailure``. Swallowed, nothing would
+    report the token and the workflow task would wait out its whole ``taskTimeout``.
+    """
     if not task_token:
         return
-    try:
-        sfn_client.send_task_success(
-            taskToken=task_token,
-            output=json.dumps({"status": "skipped", "reason": reason}),
-        )
-    except Exception as e:
-        # Best-effort: returning gate=skip still short-circuits vamsExecute. If the token call
-        # genuinely failed the workflow task falls back to its timeout.
-        logger.warning(f"send_task_success failed (will fall through): {e}")
+    sfn_client.send_task_success(
+        taskToken=task_token,
+        output=json.dumps({"status": "skipped", "reason": reason}),
+    )
 
 
 def asset_fingerprint(asset_bucket, asset_root_key, nested_locations=()):
