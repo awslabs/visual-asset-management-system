@@ -85,7 +85,9 @@ describe("bucketsAndAssetLifecycleReport", () => {
 
     test("probes the exact stored location for the root file, keeping its other trailing slashes", () => {
         const rows = of(results.first, "emptyRootFileAsset");
-        expect(rows.find((r) => r.assetId === "'slashes'")).toMatchObject({ location: "team/slashes//" });
+        expect(rows.find((r) => r.assetId === "'slashes'")).toMatchObject({
+            location: "team/slashes//",
+        });
     });
 
     test("finds an asset ID with a control character, shown escaped", () => {
