@@ -312,6 +312,37 @@ describe("Miris add-on with the upload pipeline", () => {
         expect(reads).toMatch(/S3AssetBucketsStorageTable/i);
     });
 
+    test("the viewer key Lambda heads only the asset buckets' objects and reads the buckets table", () => {
+        const s3Statements = functionStatements(synth, MINT_HANDLER).filter((s) =>
+            actionsOf(s).some((a) => a.startsWith("s3:"))
+        );
+        const resourcesOf = (action: string) => {
+            const matching = s3Statements.filter((s) => actionsOf(s).includes(action));
+            expect(matching).toHaveLength(1);
+            expect(actionsOf(matching[0])).toEqual([action]);
+            return [matching[0].Resource].flat().map((r: unknown) => SynthResult.flatten(r));
+        };
+        // One HeadObject of the file before a key is minted (s3:GetObject), with the listing grant
+        // that makes S3 answer a missing key or a delete marker with 404 rather than 403.
+        expect(s3Statements).toHaveLength(2);
+        const objects = resourcesOf("s3:GetObject");
+        const buckets = resourcesOf("s3:ListBucket");
+        // The same buckets the status Lambda lists, each with its own object ARN.
+        const [listing] = functionStatements(synth, STATUS_HANDLER).filter((s) =>
+            actionsOf(s).includes("s3:ListBucket")
+        );
+        const listed = [listing.Resource].flat().map((r: unknown) => SynthResult.flatten(r));
+        expect(listed.length).toBeGreaterThan(0);
+        expect(buckets).toEqual(listed);
+        expect(objects).toEqual(listed.map((bucket) => `${bucket}/*`));
+        const reads = JSON.stringify(
+            functionStatements(synth, MINT_HANDLER).filter((s) =>
+                actionsOf(s).includes("dynamodb:Query")
+            )
+        );
+        expect(reads).toMatch(/S3AssetBucketsStorageTable/i);
+    });
+
     test("the execute function writes, and the gate reads, only the run's nested-locations object", () => {
         const nestedObject = (handler: string, action: string) =>
             functionStatements(synth, handler)
@@ -330,11 +361,13 @@ describe("Miris add-on with the upload pipeline", () => {
         expect(nestedObject(UPLOAD_GATE_HANDLER, "s3:GetObject")).toEqual([written]);
     });
 
-    test("the viewer key Lambda touches no S3 bucket", () => {
+    test("the viewer key Lambda's only S3 actions read an object and list its bucket", () => {
+        // No write or delete: the file check before a key is minted is one HeadObject.
         const actions = functionStatements(synth, MINT_HANDLER)
             .flatMap(actionsOf)
-            .filter((a) => a.startsWith("s3:"));
-        expect(actions).toEqual([]);
+            .filter((a) => a.startsWith("s3:"))
+            .sort();
+        expect(actions).toEqual(["s3:GetObject", "s3:ListBucket"]);
     });
 
     test("the add-on creates no secret of its own", () => {
@@ -534,5 +567,43 @@ describe("Miris add-on with the deployment CMK and no upload pipeline", () => {
         expect(JSON.stringify(storage[0].properties.Parameters ?? {})).not.toMatch(
             /AddonBuilder|MirisBuilder/
         );
+    });
+});
+
+describe("Miris add-on with an external asset bucket under a base prefix", () => {
+    const EXTERNAL_ARN = "arn:aws:s3:::r3-external-assets";
+    let synth: SynthResult;
+
+    beforeAll(() => {
+        synth = synthTemplate("commercial", {
+            mutate: (c) => {
+                withKms(c);
+                c.app.assetBuckets.externalAssetBuckets = [
+                    {
+                        bucketArn: EXTERNAL_ARN,
+                        baseAssetsPrefix: "vams-root/",
+                        defaultSyncDatabaseId: "r3-external-db",
+                    },
+                ];
+            },
+            mutateKey: "miris-external-prefix",
+        });
+    });
+
+    test("the viewer key Lambda heads objects only under each bucket's base prefix", () => {
+        const resourcesOf = (action: string) =>
+            functionStatements(synth, MINT_HANDLER)
+                .filter((s) => actionsOf(s).includes(action))
+                .flatMap((s) => [s.Resource].flat().map((r: unknown) => SynthResult.flatten(r)));
+        const objects = resourcesOf("s3:GetObject");
+        // The external bucket's grant stops at its base prefix; the created bucket's prefix is the
+        // root, so its grant is the whole bucket.
+        expect(objects).toContain(`${EXTERNAL_ARN}/vams-root/*`);
+        expect(objects).not.toContain(`${EXTERNAL_ARN}/*`);
+        expect(
+            objects.some((arn) => arn !== `${EXTERNAL_ARN}/vams-root/*` && arn.endsWith("/*"))
+        ).toBe(true);
+        // The listing grant stays on the bucket itself.
+        expect(resourcesOf("s3:ListBucket")).toContain(EXTERNAL_ARN);
     });
 });
