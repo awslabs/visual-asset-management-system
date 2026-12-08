@@ -320,4 +320,4 @@ An organization that runs its own fork of VAMS adds its own features in files th
 -   **Infrastructure** -- CDK resources in a nested stack of their own, feature switches and fork settings
 -   **Web, CLI and MCP** -- web pages, routes and navigation, viewer plugins and their install steps, CLI commands and client methods, MCP tools
 -   **Collision checks** -- an entry that duplicates a core route, resource-name key, feature switch, object type, constraint field, CLI command or viewer is refused rather than replacing the core one
--   **Add-on files** -- the optional add-ons (Physna, Garnet, Miris Spatial Streaming) and the licensed viewers (VNTANA, VEERUM) live in add-on files beside the core lists, so add-on code stays off the path of core changes
+-   **Add-on files** -- the optional add-ons (Physna, Garnet, EDH Workstations, Miris Spatial Streaming) and the licensed viewers (VNTANA, VEERUM) live in add-on files beside the core lists, so add-on code stays off the path of core changes

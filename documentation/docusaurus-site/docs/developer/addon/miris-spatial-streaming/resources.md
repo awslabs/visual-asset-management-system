@@ -10,12 +10,13 @@ The add-on deploys `MirisBuilderNestedStack` (`infra/lib/nestedStacks/addon/miri
 
 ### Lambda functions
 
-| Function                        | Created when     | Timeout    | Purpose                                                                                                                                                 |
-| ------------------------------- | ---------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `MirisGetAssetStatusFunction`   | Always           | 30 seconds | Serves `GET /addon/miris/asset-status`                                                                                                                  |
-| `MirisMintViewerKeyFunction`    | Always           | 30 seconds | Serves `POST /addon/miris/viewer-key`                                                                                                                   |
-| `MirisViewerKeyCleanupFunction` | Always           | 5 minutes  | Reads TTL deletions from the viewer key table's stream and deletes each expired key from Miris                                                          |
-| The upload pipeline's functions | `upload.enabled` | 15 minutes | `vamsExecuteMirisUpload`, `mirisUploadGate`, `openPipeline`, `constructPipeline`, `pipelineEnd` (see [Architecture](./upload-pipeline.md#architecture)) |
+| Function                         | Created when     | Timeout    | Purpose                                                                                                                                                                                                                                                                                                 |
+| -------------------------------- | ---------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MirisGetAssetStatusFunction`    | Always           | 30 seconds | Serves `GET /addon/miris/asset-status`                                                                                                                                                                                                                                                                  |
+| `MirisMintViewerKeyFunction`     | Always           | 30 seconds | Serves `POST /addon/miris/viewer-key`                                                                                                                                                                                                                                                                   |
+| `MirisViewerKeyCleanupFunction`  | Always           | 5 minutes  | Reads TTL deletions from the viewer key table's stream and deletes each expired key from Miris                                                                                                                                                                                                          |
+| The upload pipeline's functions  | `upload.enabled` | 15 minutes | `vamsExecuteMirisUpload`, `mirisUploadGate`, `openPipeline`, `constructPipeline`, `pipelineEnd` (see [Architecture](./upload-pipeline.md#architecture))                                                                                                                                                 |
+| `MirisUploadFileReleaseFunction` | `upload.enabled` | 5 minutes  | Invoked by the upload job before anything is sent to Miris: applies the core download checks to the files the upload holds and writes their file-download audit records (see [Files released to Miris](./upload-pipeline.md#files-released-to-miris)). The job role may invoke it and no other function |
 
 The functions run outside the VPC; configuration validation rejects the add-on with `app.useGlobalVpc.useForAllLambdas` (see [Network](./security-and-networking.md#network)). The Lambda service creates their log groups (`/aws/lambda/<functionName>`) on first invocation.
 
@@ -49,6 +50,14 @@ With `upload.enabled`, the upload builder stack creates an AWS Batch compute env
 | `/aws/vendedlogs/Pipelines/MirisUpload<hash>`        | The upload container (AWS Fargate) |
 
 The pipeline also keeps objects of its own in the auxiliary bucket: its duplicate-upload claims under `locks/miris-upload/<databaseId>/<assetId>/<fingerprint>.claim` (see [Duplicate uploads and re-runs](./upload-pipeline.md#duplicate-uploads-and-re-runs)), the dependency manifests of its uploads under `pipelines/miris-upload/manifests/<databaseId>/<assetId>/<sha256>.json`, and, for an asset with [nested assets](./upload-pipeline.md#nested-assets), the run's nested locations under `pipelines/miris-upload/nested-locations/<executionId>.json`.
+
+## Costs
+
+With streaming only, the add-on's standing charges are the operator's AWS Secrets Manager secret for the Integration Key ($0.40 per month) and up to three Amazon CloudWatch alarms ($0.10 each per month). The Lambda functions, the on-demand Amazon DynamoDB table (storage only while idle), the Amazon SQS queues and the Amazon EventBridge rule bill per use.
+
+With `upload.enabled`, each upload runs an AWS Batch job on AWS Fargate with 1 vCPU, 4 GiB of memory and 21 GiB of ephemeral storage, about $0.06 per hour billed per second, and sends the asset's files to Miris as data transfer out to the internet at $0.09 per GB for the first 10 TB a month. Because the job runs in the private subnets, the upload pipeline also adds one NAT gateway per Availability Zone when VAMS creates the VPC and no other enabled feature already adds them: $0.045 per hour plus $0.005 per hour for its public IPv4 address (about $36.50 each per month, $73 for the default two Availability Zones), plus $0.045 per GB processed.
+
+The Miris subscription is billed by Miris. Prices are US East (N. Virginia) on-demand prices; see [Cost](../../../overview/costs.md) for the rest of the deployment.
 
 ## Monitoring
 
