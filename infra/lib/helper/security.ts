@@ -1169,8 +1169,8 @@ export function suppressCdkNagErrorsByGrantReadWrite(scope: Construct) {
         {
             id: "AwsSolutions-IAM5",
             reason:
-                "Per-asset topic AssetTopic<assetId>, created at runtime. Account and Region are " +
-                "pinned; the wildcard is over the asset id only.",
+                "Per-asset topic AssetTopic<databaseId>-<assetId>-<digest>, created at runtime. Account and " +
+                "Region are pinned; the wildcard is over the database id, asset id and digest only.",
             appliesTo: [{ regex: "/^Resource::arn:.*:sns:.*:AssetTopic\\*$/g" }],
         },
         {
