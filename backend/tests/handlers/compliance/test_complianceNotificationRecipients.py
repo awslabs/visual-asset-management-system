@@ -112,7 +112,7 @@ class TestComplianceNoticesCheckEachSubscriber:
         NOTICES[notice]()
 
         assert sns.published == []
-        assert sns.unsubscribed == []
+        assert sns.unsubscribed == [_sub_arn(1)], "an endpoint no subscriber resolves to is removed"
 
     def test_asset_without_a_topic_reads_nothing_else(self, notice, monkeypatch):
         """Control: with no topic there is nothing to check or publish."""
