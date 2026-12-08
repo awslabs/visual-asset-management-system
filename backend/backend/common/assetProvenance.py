@@ -27,7 +27,7 @@ re-stamps `lastChangeSource` / `lastChangeAt`. A pipeline rule's own metadata ou
 re-evaluate the asset on it.
 """
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 from botocore.exceptions import ClientError
 
@@ -42,7 +42,14 @@ ASSET_CHANGE_SOURCE_ASSET_VERSION = "assetVersion"
 
 # The asset-row fields `stamp_asset_version_provenance` sets, which the version operation writes to
 # the row with its new current version.
-ASSET_VERSION_STAMPED_FIELDS = ("lastChangeSource", "lastChangeAt", "lastAssetVersionAt")
+ASSET_VERSION_STAMPED_FIELDS = ("lastChangeSource", "lastChangeAt", "lastAssetVersionAt",
+                                "lastAssetVersionRevertEndedAt")
+
+# Written by a revert's closing stamp only, with the same instant as `lastAssetVersionAt`. While the
+# two are equal the latest asset version stamp is a revert's, so the revert's window (start mark to
+# closing stamp) is the one the compliance trigger's stamp condition reads; a later version create
+# moves `lastAssetVersionAt` and so ends it.
+ASSET_VERSION_REVERT_ENDED_ATTRIBUTE = "lastAssetVersionRevertEndedAt"
 
 # `lastChangeSource` of an asset row whose latest change is an edit of its name, description or tags
 # through the asset API. An asset-row value only, like `assetVersion`.
@@ -106,15 +113,6 @@ def is_provenance_only_change(old_image, new_image):
     return bool(changed) and changed <= PROVENANCE_STAMP_ATTRIBUTES
 
 
-def _one_second_before(instant):
-    """`instant` (an ISO-8601 string) one second earlier, in the same format; the string unchanged
-    when it does not parse."""
-    try:
-        return (datetime.fromisoformat(instant) - timedelta(seconds=1)).isoformat(timespec="microseconds")
-    except (TypeError, ValueError):
-        return instant
-
-
 def record_indexed_change(table, database_id, asset_id, source, change_at,
                           workflow_execution_id=None):
     """Record a change the compliance trigger read from an indexer event (a metadata, file-attribute,
@@ -129,9 +127,9 @@ def record_indexed_change(table, database_id, asset_id, source, change_at,
     only while it exists under `databaseId` (an archived or deleted asset is not stamped) and its
     `lastChangeAt` is absent or not later than `change_at`. A user change also overwrites a later
     `workflowExecution` stamp, since that stamp's MODIFY starts no evaluation and the user change
-    would otherwise never be evaluated. `lastUploadAt` and `lastAssetVersionAt` are left as they are. A change inside a finished asset-version
-    revert's window (start mark to closing `lastAssetVersionAt`) is not stamped either: the closing stamp's
-    evaluation covers it.
+    would otherwise never be evaluated. `lastUploadAt` and `lastAssetVersionAt` are left as they are. A change made before a finished asset-version
+    revert's closing stamp (its stream second ends at or before it) is not stamped either: the closing
+    stamp's evaluation covers it. A change in the closing stamp's own second is stamped.
 
     Returns True when the row was stamped and False when the condition did not hold. Any other error
     is raised: the caller retries the event rather than lose the change."""
@@ -139,13 +137,17 @@ def record_indexed_change(table, database_id, asset_id, source, change_at,
              "#wf": "lastChangeWorkflowExecutionId", "#asset": "assetId",
              "#rs": ASSET_VERSION_REVERT_STARTED_ATTRIBUTE, "#ver": "lastAssetVersionAt"}
     values = {":at": change_at, ":rec": datetime.now(timezone.utc).isoformat(timespec="microseconds")}
-    # A change made inside a finished revert's window (from its start mark to its closing
-    # `lastAssetVersionAt`) is covered by the evaluation that closing stamp starts, so it is not
-    # stamped, which would start another. `change_at` is the stream's instant rounded up to the
-    # next second, so the window's end is compared with the instant one second earlier.
-    values[":floor"] = _one_second_before(change_at)
-    outside_revert_window = ("(attribute_not_exists(#rs) OR attribute_not_exists(#ver) OR #ver < #rs "
-                             "OR #rs > :at OR #ver < :floor)")
+    # A change whose stream second ended at or before a finished revert's closing stamp was made
+    # before that stamp, so the evaluation the stamp starts reads it and the change is not stamped
+    # (which would start another). `change_at` is the stream's second rounded up, so a change in the
+    # closing stamp's own second has `change_at` after the stamp and is stamped; the coverage check
+    # decides whether it needs an evaluation. The window is the revert's own: it exists only while
+    # the latest asset version stamp is a revert's (`lastAssetVersionRevertEndedAt` equals
+    # `lastAssetVersionAt`), so a later version create ends it.
+    names["#rend"] = ASSET_VERSION_REVERT_ENDED_ATTRIBUTE
+    outside_revert_window = ("(attribute_not_exists(#rs) OR attribute_not_exists(#rend) "
+                             "OR attribute_not_exists(#ver) OR #rend <> #ver OR #ver < #rs "
+                             "OR #rs > :at OR #ver < :at)")
     if workflow_execution_id:
         values[":src"] = VAMS_CHANGE_SOURCE_WORKFLOW_EXECUTION
         values[":wf"] = workflow_execution_id
@@ -201,7 +203,7 @@ def asset_change_provenance(workflow_execution_id=None):
     return attributes
 
 
-def stamp_asset_version_provenance(asset):
+def stamp_asset_version_provenance(asset, revert=False):
     """Record a new asset version as the asset row's latest change, in place on the row dict whose
     stamped fields (ASSET_VERSION_STAMPED_FIELDS) the caller writes to the row: `lastChangeSource`
     `assetVersion`, `lastChangeAt` now,
@@ -215,6 +217,9 @@ def stamp_asset_version_provenance(asset):
     asset['lastChangeSource'] = ASSET_CHANGE_SOURCE_ASSET_VERSION
     asset['lastChangeAt'] = now
     asset['lastAssetVersionAt'] = now
+    if revert:
+        # A revert's closing stamp also records that the stamp is a revert's (ASSET_VERSION_REVERT_ENDED_ATTRIBUTE)
+        asset[ASSET_VERSION_REVERT_ENDED_ATTRIBUTE] = now
     asset.pop('lastChangeWorkflowExecutionId', None)
     return asset
 

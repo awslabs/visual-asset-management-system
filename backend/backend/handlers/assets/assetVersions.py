@@ -2141,7 +2141,7 @@ def _revert_asset_version(databaseId: str, assetId: str, request_model: RevertAs
     
     # Make the reserved version the asset's current version. The asset row records it, with the
     # new version as its latest change, in a targeted update.
-    stamp_asset_version_provenance(asset)
+    stamp_asset_version_provenance(asset, revert=True)
     finalize_asset_version(asset, new_assetVersionId, databaseId=databaseId)
     # The closing stamp is written: a later failure has nothing left to close
     progress['marked'] = False
