@@ -66,9 +66,10 @@ class _Recorder:
         return set(fields)
 
 
-# The pass a case runs in: the scope's database (GLOBAL for an entry with a GLOBAL-only check) and
-# whether the stored record is live or archived (for an entry that acts on either).
-_PASS = {"database": DATABASE_ID, "archived": False}
+# The pass a case runs in: the scope's database (GLOBAL for an entry with a GLOBAL-only check),
+# whether the stored record is live or archived (for an entry that acts on either), and whether the
+# tables accept writes (only when every check is allowed, so the handler can go on past its first write).
+_PASS = {"database": DATABASE_ID, "archived": False, "writes": False}
 
 
 def _scope_database():
@@ -101,7 +102,9 @@ def stored_record():
             "workflowName": WORKFLOW_ID, "assetType": "folder", "tags": [], "description": "d",
             "isDistributable": True, "bucketId": "b", "triggerType": "fileUpload",
             "dateCreated": "2026-01-01T00:00:00Z", "metadataSchemaEntityType": "assetMetadata",
-            "schemaName": "scope-schema"}
+            "schemaName": "scope-schema", "bucketName": "scope-bucket", "baseAssetsPrefix": "/",
+            "assetLocation": {"Key": ASSET_ID + "/"},
+            "schemaBody": json.dumps({"schemaFormat": "vams-rules-v1", "rules": []})}
 
 
 def _names_archived(condition):
@@ -137,7 +140,9 @@ class _Table:
         return {"Items": [dict(self.record)], "Count": 1}
 
     def _write(self, **kwargs):
-        raise AssertionError("a refused request wrote")
+        if not _PASS["writes"]:
+            raise AssertionError("a refused request wrote")
+        return {"Attributes": dict(self.record)}
 
     put_item = update_item = delete_item = _write
 
@@ -349,7 +354,8 @@ CASES = [
     Case("pipelines.pipelineService", _P, "DELETE"),
     Case("pipelines.pipelineTemplateService", _P + "/templates", "GET"),
     Case("pipelines.pipelineTemplateService", _P + "/templates", "POST",
-         {"templateId": "scope-template", "configFormat": "json", "configBody": "{}"}, passes=("global",)),
+         {"templateId": "scope-template", "templateName": "scope-template", "configFormat": "json",
+          "configBody": "{}"}, passes=("global",)),
     Case("pipelines.pipelineTemplateService", _P + "/templates/{templateId}", "GET"),
     Case("pipelines.pipelineTemplateService", _P + "/templates/{templateId}", "PUT", {"description": "after"}),
     Case("pipelines.pipelineTemplateService", _P + "/templates/{templateId}", "DELETE", passes=("global",)),
@@ -405,6 +411,84 @@ def cases_for(directory):
     return [case for case in CASES if case.module.split(".")[0] == directory]
 
 
+# The status a case's allow-all pass answers when it is not 200, per case id, as one status for every
+# pass or per pass ("live", "archived", "global"). With every check allowed the handler runs on the
+# stand-in tables (one stored record answering every read, writes accepted) and mocked S3. Where that
+# stops the handler before its last step, the stop is declared here, so a run that stops anywhere else
+# fails; a check the handler makes only after a declared stop is not compared with the entry.
+ALLOW_ALL_STOPS = {
+    # A success that is not 200: a database binding is accepted and applied to its assets afterwards.
+    "PUT /compliance/bind/{databaseId}": 202,
+    # The one stored record answers every read: a create finds its id taken, a database finds
+    # workflows, a state-specific route finds the asset in another state, a history listing finds no
+    # history fields, a zip finds no files and its archive no finished state.
+    "PUT /database/{databaseId}/assets/{assetId}/unarchiveAsset": 400,
+    "DELETE /database/{databaseId}/assets/{assetId}/deleteAsset": {"archived": 400},
+    "DELETE /database/{databaseId}/assets/{assetId}/deleteAssetPreview": 400,
+    "GET /database/{databaseId}/assets/{assetId}/assetHistory": 400,
+    "DELETE /database/{databaseId}": 400,
+    "POST /database/{databaseId}/pipelines": 400,
+    "POST /database/{databaseId}/pipelines/{pipelineId}/templates": 400,
+    "POST /database/{databaseId}/workflows": 400,
+    "POST /compliance/quarantine/{databaseId}/{assetId}/release": 400,
+    "POST /compliance/quarantine/{databaseId}/{assetId}/exception": 400,
+    "DELETE /compliance/quarantine/{databaseId}/{assetId}/exception": 400,
+    "POST /database/{databaseId}/assets/{assetId}/download/zip": 400,
+    "POST /database/{databaseId}/assets/{assetId}/download/zip/{requestId}/url": 409,
+    # The mocked S3 client answers a mock where the handler reads an object list, a head, a presigned
+    # URL or a copy result.
+    "POST /database/{databaseId}/assets/{assetId}/download": 400,
+    "POST /database/{databaseId}/assets/{assetId}/export": 400,
+    "DELETE /database/{databaseId}/assets/{assetId}/deleteAuxiliaryPreviewAssetFiles": 400,
+    "POST /database/{databaseId}/assets/{assetId}/createFolder": 400,
+    "POST /database/{databaseId}/assets/{assetId}/createVersion": 400,
+    "POST /database/{databaseId}/assets/{assetId}/metadata/file": 400,
+    "PUT /database/{databaseId}/assets/{assetId}/metadata/file": 400,
+    "GET /database/{databaseId}/assets/{assetId}/download/stream/{proxy+}": 500,
+    "GET /database/{databaseId}/assets/{assetId}/auxiliaryPreviewAssets/stream/{proxy+}": 500,
+    "GET /database/{databaseId}/assets/{assetId}/listFiles": 500,
+    "GET /database/{databaseId}/assets/{assetId}/fileInfo": 500,
+    "POST /database/{databaseId}/assets/{assetId}/moveFile": 500,
+    "POST /database/{databaseId}/assets/{assetId}/copyFile": 500,
+    "DELETE /database/{databaseId}/assets/{assetId}/archiveFile": 500,
+    "POST /database/{databaseId}/assets/{assetId}/unarchiveFile": 500,
+    "DELETE /database/{databaseId}/assets/{assetId}/deleteFile": 500,
+    "POST /database/{databaseId}/assets/{assetId}/revertFileVersion/{versionId}": 500,
+    "PUT /database/{databaseId}/assets/{assetId}/setPrimaryFile": 500,
+    # Other answers of the stand-in a handler cannot use (500 with no cause in the answer).
+    "DELETE /database/{databaseId}/pipelines/{pipelineId}/templates/{templateId}": 500,
+    "PUT /database/{databaseId}/pipelines/{pipelineId}/templates/{templateId}/tagSchema": 500,
+    "POST /compliance/evaluate/{databaseId}": 500,
+    "PUT /comments/database/{databaseId}/assets/{assetId}/{commentId}": 500,
+    "DELETE /comments/database/{databaseId}/assets/{assetId}/{commentId}": 500,
+    "GET /database/{databaseId}/assets/{assetId}/asset-links": 500,
+}
+
+# The status a route answers when its first Tier 2 check is refused, where it is not 403: these routes
+# answer a refused caller as if the object did not exist. A per-item check must not answer it either.
+REFUSAL_STATUS = {
+    "GET /database/{databaseId}": 404,
+    "GET /database/{databaseId}/assets/{assetId}/download/zip": 404,
+    "POST /database/{databaseId}/assets/{assetId}/download/zip": 404,
+    "GET /database/{databaseId}/assets/{assetId}/download/zip/{requestId}": 404,
+    "DELETE /database/{databaseId}/assets/{assetId}/download/zip/{requestId}": 404,
+    "POST /database/{databaseId}/assets/{assetId}/download/zip/{requestId}/url": 404,
+    "GET /database/{databaseId}/assets/{assetId}/download/zip-all-users": 404,
+}
+
+
+def _allow_all_status(case, database, archived):
+    stop = ALLOW_ALL_STOPS.get(case.id, 200)
+    if isinstance(stop, int):
+        return stop
+    return stop.get("global" if database == "GLOBAL" else "archived" if archived else "live", 200)
+
+
+def _refusals(case):
+    """The statuses that refuse the case's request: 401, 403 and the route's own refusal status."""
+    return {401, 403, REFUSAL_STATUS.get(case.id, 403)}
+
+
 ALLOW_ALL = 1000
 
 
@@ -414,6 +498,7 @@ def run(monkeypatch, module, case, allow=0, database=DATABASE_ID, archived=False
     checks and the response."""
     monkeypatch.setitem(_PASS, "database", database)
     monkeypatch.setitem(_PASS, "archived", archived)
+    monkeypatch.setitem(_PASS, "writes", allow >= ALLOW_ALL)
     _isolate(monkeypatch, module, stored_record())
     _Recorder.calls = []
     _Recorder.allow = allow
@@ -421,7 +506,7 @@ def run(monkeypatch, module, case, allow=0, database=DATABASE_ID, archived=False
         response = module.lambda_handler(
             _event(case.method, case.template, case.body, case.query, case.proxy), None)
     finally:
-        _PASS.update(database=DATABASE_ID, archived=False)
+        _PASS.update(database=DATABASE_ID, archived=False, writes=False)
     return list(_Recorder.calls), response
 
 
@@ -464,20 +549,23 @@ def _passes(case, entry):
 def assert_case(monkeypatch, module, case):
     """The handler's Tier 2 checks are the table's entry for the route, in order, and no more.
 
-    With every check refused, the first check is the entry's first and the request is refused (a route
-    whose entry is empty, a list the handler filters per item, answers no refusal instead). With every
-    check allowed, the handler's whole sequence of checks, less those the case names as checks on a
-    body-named object, is the entry's checks that apply to the pass, one for one, each with its object
-    type, action, database id form and fixed field. A dropped, added, reordered or changed check,
-    trailing ones included, therefore fails. Each entry is driven in every pass ``_passes`` names.
+    With every check refused, the first check is the entry's first and the request answers the route's
+    refusal status (``REFUSAL_STATUS``, else 403); a route whose entry is empty, a list the handler
+    filters per item, answers no refusal instead. With every check allowed, the handler's whole sequence
+    of checks, less those the case names as checks on a body-named object, is the entry's checks that
+    apply to the pass, one for one, each with its object type, action, database id form and fixed field,
+    and the request answers 200 or the stop ``ALLOW_ALL_STOPS`` declares for it. A dropped, added,
+    reordered or changed check, trailing ones included, therefore fails, and so does a run that stops
+    early. Refusing a per-item check or a Tier 1 check on another route must not answer a refusal. Each
+    entry is driven in every pass ``_passes`` names.
     """
     entry = sc.SCOPED_TIER_TWO_CHECKS[(case.template, case.method)]
     calls, response = run(monkeypatch, module, case)
     if not entry:
-        assert _status(response) not in (401, 403), (response, calls)
+        assert _status(response) not in _refusals(case), (response, calls)
         return calls
     assert calls, f"{case.id} reached no Tier 2 check: {response}"
-    assert _status(response) in (403, 404), (response, calls)
+    assert _status(response) == REFUSAL_STATUS.get(case.id, 403), (response, calls)
     reached = [check for check in entry if check.when != sc.WHEN_GLOBAL_DATABASE]
     _assert_check(case, calls[0], reached[0], DATABASE_ID, False, calls)
     for database, archived in _passes(case, entry):
@@ -492,18 +580,22 @@ def assert_case(monkeypatch, module, case):
                 remaining.pop(0)
                 continue
             kind = (call[0].get("object__type"), call[1])
-            if kind in case.per_item:
+            # An "api" object is a Tier 1 decision on another route (the zip list's per-row flags),
+            # outside the Tier 2 table; like a per-item check, refusing it must not refuse the request.
+            if kind in case.per_item or kind[0] == "api":
                 # Refusing a per-item check leaves the item out; it does not refuse the request.
                 _, refused = run(monkeypatch, module, case, allow=position, database=database,
                                  archived=archived)
-                assert _status(refused) not in (401, 403), (where, kind, refused)
+                assert _status(refused) not in _refusals(case), (where, kind, refused)
                 continue
-            # An "api" object is a Tier 1 decision on another route (the zip list's per-row flags),
-            # outside the Tier 2 table.
-            assert kind[0] == "api" or kind in case.skip, (
+            assert kind in case.skip, (
                 f"{where}: check {position + 1} {call} is not the entry's next check "
                 f"{remaining[:1]} and the case does not name it as a body-named or per-item check: {calls}")
         assert not remaining, f"{where}: the handler never made {remaining}: {calls} (response {response})"
+        # A run that stops before the handler's last step hides any check after the stop.
+        assert _status(response) == _allow_all_status(case, database, archived), (
+            f"{where}: answered {_status(response)} with every check allowed, not "
+            f"{_allow_all_status(case, database, archived)} (ALLOW_ALL_STOPS): {response}")
     return calls
 
 

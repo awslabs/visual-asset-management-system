@@ -29,6 +29,7 @@ from backend.backend.handlers.auth import routes as routes_module  # noqa: E402
 from common.auth import scopedListingChecks as sc  # noqa: E402
 from common.apiRoutes import get_public_api_routes  # noqa: E402
 from tests.handlers.auth.scopedChecksHarness import CASES as HANDLER_CASES  # noqa: E402
+from tests.handlers.auth.scopedChecksHarness import ALLOW_ALL_STOPS, REFUSAL_STATUS  # noqa: E402
 from tests.handlers.auth.test_permission_templates_web_action_routes import (  # noqa: E402
     DATABASE_ID,
     ROLE_NAME,
@@ -576,3 +577,13 @@ class TestScopedCheckTable:
                            for check in checks)}
         assert archived
         assert archived <= {(case.template, case.method) for case in HANDLER_CASES}
+
+    def test_the_declared_stops_and_refusal_statuses_name_cases_and_their_passes(self):
+        cases = {case.id: case for case in HANDLER_CASES}
+        assert set(ALLOW_ALL_STOPS) <= set(cases) and set(REFUSAL_STATUS) <= set(cases)
+        for case_id, stop in ALLOW_ALL_STOPS.items():
+            passes = {"live", *cases[case_id].passes}
+            assert isinstance(stop, int) or set(stop) <= passes, (case_id, stop)
+            # 200 is the default, so declaring it would say nothing.
+            assert stop != 200 and (isinstance(stop, int) or 200 not in stop.values()), case_id
+        assert all(status not in (401, 403) for status in REFUSAL_STATUS.values())
