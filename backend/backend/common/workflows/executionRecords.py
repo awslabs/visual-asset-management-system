@@ -17,6 +17,7 @@ import math
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
+from common.constants import SYSTEM_USER_ID
 
 # DynamoDB rejects an item over 400 KB, so every variable-size field of one item — free-form text
 # bodies, tag lists, config snapshots, entity lists — shares ONE byte budget, with a reserve left
@@ -976,7 +977,7 @@ def build_workflow_execution_record(
         # SYSTEM_USER is the reserved identity for a system-initiated action, and the only value the
         # user/user-roles tables and the triggeredByUserId filter resolve; a variant such as
         # "system" matches no user and no filter.
-        "triggeredByUserId": triggered_by_user_id or "SYSTEM_USER",
+        "triggeredByUserId": triggered_by_user_id or SYSTEM_USER_ID,
         "triggerType": trigger_type,
         "executionLogGroupArn": execution_log_group_arn or "",
         # Timestamp of the last Step Functions describe_execution poll for this
@@ -1020,6 +1021,10 @@ def execution_row_is_system(main_item) -> bool:
 # rows. SKIPPED is terminal from the moment it is written: the record has no state machine, no pipeline
 # rows and no locks, so no abort, reconcile, log capture or terminal writer ever acts on it.
 EXECUTION_STATUS_SKIPPED = "SKIPPED"
+# The statuses a main or pipeline execution row ends in, the one set every handler reads (abort,
+# reconcile, error handler, slot reclaim, system workflow launcher). A status added here reaches all of
+# them; a handler keeps no copy of its own.
+TERMINAL_EXECUTION_STATUSES = ("SUCCEEDED", "FAILED", "ABORTED", "TIMED_OUT", EXECUTION_STATUS_SKIPPED)
 MAX_SKIP_RECORD_INPUT_ROWS = 100
 # How many of the skipped files the details view's `skip` block names; the rest are read through the
 # details files route (collection=input), which pages the same input rows.
@@ -1068,7 +1073,7 @@ def build_skip_record_update(execution_id, workflow_database_id, workflow_id, wo
     base = build_workflow_execution_record(
         execution_id=execution_id, workflow_database_id=workflow_database_id, workflow_id=workflow_id,
         workflow_arn=workflow_arn or "", workflow_execution_arn="", execution_start_date=first_skipped_at,
-        execution_status=EXECUTION_STATUS_SKIPPED, triggered_by_user_id="SYSTEM_USER",
+        execution_status=EXECUTION_STATUS_SKIPPED, triggered_by_user_id=SYSTEM_USER_ID,
         trigger_type="File-Upload", execution_log_group_arn="", is_system=is_system)
     # Terminal from the first write: the stop date is the first skip, like the start date.
     base["executionStopDate"] = first_skipped_at

@@ -46,6 +46,7 @@ from common.indexing.metadataRecords import (
     METADATA_INDEX_NAME, METADATA_KEY_ATTRIBUTE, asset_metadata_key, file_metadata_key, metadata_from_records,
 )
 from common.resourceNames import ResourceKeys, get_table_name
+from common.searchTerms import request_fields_sent, validate_query_clauses
 from common.vectorsearch import fileClassIntent
 from common.vectorsearch.embeddings import EmbeddingModelError, embed_text
 from common.vectorsearch.vectorStore import MAX_TOP_K, DynamoDbVectorStore, VectorHit, VectorIndexNotReady
@@ -651,6 +652,23 @@ def _opensearch_constraints(request: NlpSearchRequestModel, search_module, datab
     return clauses
 
 
+def _check_constraints_budget(request: NlpSearchRequestModel, ignored: List[str]) -> None:
+    """Answer 400 before any search when the request's OpenSearch-only constraints would build a query over
+    the engine's clause limit (``common.searchTerms.MAX_QUERY_CLAUSES``), as keyword search does for its
+    finished query, instead of failing after the vector search with OpenSearchConstraintsFailed (#2362)."""
+    index_type = "asset" if request.entityTypes == ["asset"] else "file"
+    try:
+        clauses = _opensearch_constraints(request, _opensearch_module(), ["budget-check"], index_type)
+    except Exception as e:
+        # A constraint that cannot be built fails closed, as the step does
+        logger.exception("OpenSearch constraints could not be built")
+        raise OpenSearchConstraintsFailed() from e
+    try:
+        validate_query_clauses([{"query": {"bool": {"filter": clauses}}}], request_fields_sent(request, ignored))
+    except ValueError as error:
+        raise VAMSGeneralErrorResponse(str(error))
+
+
 def _opensearch_step(request: NlpSearchRequestModel, file_hits: List[Dict[str, Any]], warnings: List[Dict[str, str]],
                      deadline: Optional[float]) -> List[Dict[str, Any]]:
     """Constrain by the OpenSearch-only fields and enrich, as keyword search does for the entity type: a
@@ -938,6 +956,8 @@ def handle_nlp_search(event, claims_and_roles, api_deadline: Optional[float] = N
     ignored = request.opensearch_only_fields()
     if opensearch_disabled and ignored:
         warnings.append(_warning("opensearch:fields_ignored", f"OpenSearch is not enabled; ignored: {', '.join(ignored)}"))
+    elif ignored:
+        _check_constraints_budget(request, ignored)
     # Every database the scan refuses and every hit _authorize refuses records an audit entry; inside
     # this block they are written in batches when the search ends, as keyword search does, instead of
     # one CloudWatch call each.

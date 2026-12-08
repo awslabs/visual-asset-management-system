@@ -22,6 +22,7 @@ from aws_lambda_powertools.utilities.parser import BaseModel, root_validator, va
 from aws_lambda_powertools.utilities.parser.models import (
     APIGatewayProxyEventV2Model
 )
+from common.constants import SYSTEM_USER_ID
 
 logger = safeLogger()
 
@@ -300,7 +301,7 @@ class CurrentVersionModel(BaseModel, extra='ignore'):
     DateModified: str
     Comment: str = ""
     description: str = ""
-    createdBy: str = "SYSTEM_USER"
+    createdBy: str = SYSTEM_USER_ID
     versionAlias: Optional[str] = None
 
 class AssetVersionListItemModel(BaseModel, extra='ignore'):
@@ -309,7 +310,7 @@ class AssetVersionListItemModel(BaseModel, extra='ignore'):
     DateModified: str
     Comment: str = ""
     description: str = ""
-    createdBy: str = "SYSTEM_USER"
+    createdBy: str = SYSTEM_USER_ID
     isCurrent: bool = False
     fileCount: int = 0  # Number of available files for this version
     versionAlias: Optional[str] = None

@@ -188,11 +188,22 @@ export const fetchConstraintPermissionObjects = async () => {
  * On failure a third element carries the HTTP status when the request reached the
  * backend, so a caller can tell an absent endpoint (404) from a call that failed and
  * gate accordingly instead of treating both as "unknown".
+ * @param {Object} [scope] - Optional scope: with `databaseId` (and optionally `assetId`) the API
+ *   decides each route with a `{databaseId}` segment for those ids. Only the unscoped listing is
+ *   cached by the auth flow.
  * @returns {Promise<[boolean, any, number|undefined]>}
  */
-export const fetchAllowedApiRoutes = async () => {
+export const fetchAllowedApiRoutes = async (scope?: { databaseId?: string; assetId?: string }) => {
     try {
-        const response: any = await apiClient.get(`auth/routes/api/allowed`, {});
+        const queryStringParameters: Record<string, string> = {};
+        if (scope?.databaseId) {
+            queryStringParameters.databaseId = scope.databaseId;
+            if (scope.assetId) queryStringParameters.assetId = scope.assetId;
+        }
+        const response: any = await apiClient.get(
+            `auth/routes/api/allowed`,
+            Object.keys(queryStringParameters).length ? { queryStringParameters } : {}
+        );
         if (response.message) {
             return [true, response.message];
         }
@@ -1654,7 +1665,8 @@ export const revertFileVersion = async ({ databaseId, assetId, filePath, version
  * @param {string} params.databaseId - Database ID
  * @param {string} params.assetId - Asset ID
  * @param {Object} params.updateData - Data to update (assetName, description, isDistributable, tags)
- * @returns {Promise<boolean|{message}|any>}
+ * @returns `[true, message]`, or `[false, message, status?]` with the HTTP status of a refusal (none for
+ * a request the AWS WAF web ACL blocked)
  */
 export const updateAsset = async ({ databaseId, assetId, updateData }: any) => {
     try {
@@ -1682,7 +1694,11 @@ export const updateAsset = async ({ databaseId, assetId, updateData }: any) => {
         }
     } catch (error: any) {
         console.log("Error updating asset:", error);
-        return [false, error?.message || "Failed to update asset"];
+        return [
+            false,
+            error?.message || "Failed to update asset",
+            isRequestBlocked(error) ? undefined : error?.status,
+        ];
     }
 };
 
@@ -1801,7 +1817,6 @@ export const deleteAssetPermanent = async ({
 export const fetchBuckets = async () => {
     try {
         const response = await apiClient.get("buckets", {});
-        console.log("Raw buckets response:", response);
 
         // Direct return of the response which should contain Items array
         return response;

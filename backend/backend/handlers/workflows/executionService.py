@@ -69,6 +69,7 @@ from models.executions import (
     PermanentDeleteRequestModel,
     TRIGGER_TYPE_TO_STORED,
 )
+from common.constants import SYSTEM_USER_ID
 
 logger = safeLogger(service="ExecutionService")
 
@@ -473,7 +474,7 @@ NON_SUCCESS_TERMINAL_STATUSES = ("FAILED", "ABORTED", "TIMED_OUT")
 # All Step Functions / VAMS terminal statuses. A pipeline or workflow row already in one
 # of these is finished and is left untouched by an abort (only in-flight rows are aborted). SKIPPED is
 # a refused trigger launch's record (er.EXECUTION_STATUS_SKIPPED), terminal from its first write.
-TERMINAL_STATUSES = ("SUCCEEDED", "FAILED", "ABORTED", "TIMED_OUT", er.EXECUTION_STATUS_SKIPPED)
+TERMINAL_STATUSES = er.TERMINAL_EXECUTION_STATUSES
 
 # Status written to the main row and to each still-running pipeline row by an abort.
 ABORTED_STATUS = "ABORTED"
@@ -6728,7 +6729,7 @@ def rerun_execution(event, execution_id, request_model):
 
     # Invoke the V2 execute handler as the CALLING user (propagate identity so its two-tier auth runs
     # against the caller, not a system principal). Build the execute handler's event shape.
-    username = claims_and_roles["tokens"][0] if claims_and_roles.get("tokens") else "SYSTEM_USER"
+    username = claims_and_roles["tokens"][0] if claims_and_roles.get("tokens") else SYSTEM_USER_ID
     invoke_event = {
         "requestContext": {
             "http": {"method": "POST", "path": execute_path},

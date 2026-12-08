@@ -48,6 +48,7 @@ import re
 from typing import List, Optional, Tuple
 
 from customLogging.logger import safeLogger
+from common.constants import SYSTEM_USER_ID
 
 logger = safeLogger()
 
@@ -56,7 +57,7 @@ logger = safeLogger()
 SYSTEM_PIPELINE_SOURCE_MARKER = "vamsSystemPipeline"
 
 # The identity a system-pipeline launch runs as. The marker is trusted only together with it.
-SYSTEM_PIPELINE_USER_NAME = "SYSTEM_USER"
+SYSTEM_PIPELINE_USER_NAME = SYSTEM_USER_ID
 
 # Top-level key of the launch event carrying {"triggerType": <system trigger value>, "context": {...}}.
 SYSTEM_EXECUTION_EVENT_KEY = "systemExecution"

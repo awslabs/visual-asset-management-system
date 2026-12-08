@@ -27,7 +27,10 @@ jest.mock("../api/queries", () => ({
     // The preset workflow is still loading, so the execute dialog shows its spinner and Cancel.
     useWorkflow: jest.fn(() => ({ data: undefined, isError: false })),
 }));
-jest.mock("../permissions/useAllowedRoutes", () => ({ useAllowedRoutes: jest.fn() }));
+jest.mock("../permissions/useAllowedRoutes", () =>
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    require("../permissions/allowedRoutesMock.testdata").allowedRoutesModuleMock(jest.fn())
+);
 
 const WORKFLOW = {
     workflowId: "wf-1",

@@ -103,7 +103,7 @@ export const evaluationStartedMessage = (result: EvaluateAssetResponse | string)
 
 const ComplianceTabForAsset: React.FC<ComplianceTabProps> = ({ databaseId, assetId, isActive }) => {
     const navigate = useNavigate();
-    const { can: canCallRoute, loading: routesLoading } = useAllowedRoutes();
+    const { can: canCallRoute, loading: routesLoading } = useAllowedRoutes({ databaseId, assetId });
     const canViewCompliance = canCallRoute("GET", COMPLIANCE_STATE_API_ROUTE);
     const canEvaluate = canCallRoute("POST", COMPLIANCE_EVALUATE_API_ROUTE);
     const canRelease = canCallRoute("POST", COMPLIANCE_RELEASE_API_ROUTE);

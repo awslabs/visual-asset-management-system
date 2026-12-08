@@ -68,6 +68,10 @@ API_ASSET_VERSION_UNARCHIVE = "/database/{databaseId}/assets/{assetId}/assetvers
 API_DATABASE = "/database"
 API_DATABASE_BY_ID = "/database/{databaseId}"
 API_BUCKETS = "/buckets"
+# GET /buckets query parameter that also lists registrations that left the configuration
+BUCKET_QUERY_SHOW_DISCONNECTED = "showDisconnected"
+# bucketStatus / status value of a registration that is in the configuration
+BUCKET_STATUS_ACTIVE = "active"
 
 # Tag Management API Endpoints
 API_TAGS = "/tags"

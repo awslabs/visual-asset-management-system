@@ -7,7 +7,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState, useCallback } from
 import { getDualValidAccessToken } from "../../../utils/authTokenUtils";
 import { appCache } from "../../../services/appCache";
 import { ViewerPluginProps } from "../../core/types";
-import { VIEWER_LAYER, PANEL_BOTTOM } from "../../core/viewerLayers";
+import { VIEWER_LAYER, PANEL_BOTTOM, aboveHostFooter } from "../../core/viewerLayers";
 import { CesiumDependencyManager } from "./dependencies";
 import { installPresignedStreamReads } from "./presignedStreamReads";
 import CesiumSceneGraph from "./components/CesiumSceneGraph";
@@ -1768,7 +1768,7 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
                 <div
                     style={{
                         position: "absolute",
-                        bottom: "70px",
+                        bottom: aboveHostFooter(70),
                         right: "10px",
                         backgroundColor: "rgba(0, 0, 0, 0.7)",
                         color: "white",
@@ -2452,7 +2452,7 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
                 <div
                     style={{
                         position: "absolute",
-                        bottom: "120px",
+                        bottom: aboveHostFooter(120),
                         right: "10px",
                         backgroundColor: "rgba(76, 175, 80, 0.9)",
                         color: "white",
@@ -2545,7 +2545,7 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
                 <div
                     style={{
                         position: "absolute",
-                        bottom: "10px",
+                        bottom: aboveHostFooter(10),
                         right: "10px",
                         backgroundColor: "rgba(0, 0, 0, 0.7)",
                         color: "white",

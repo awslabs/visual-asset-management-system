@@ -34,20 +34,23 @@ REVIEWED = {
     "common/s3PathPatterns.py": "pure path joining; callers decide ownership",
     "handlers/addon/garnetFramework/garnetDataIndexFile.py":
         "attributes each file event with fileAttribution.attribute_object (the deepest owner)",
+    "handlers/addon/miris/getAssetStatus.py":
+        "compares only the files its dependency manifest lists, under the root prefix the upload read; a "
+        "nested asset's file is in the manifest only when the uploaded USD referenced it",
     "handlers/addon/physna/physnaAssetSync.py":
         "the asset's files come from its file metadata rows (keyed by asset id), not from a listing",
     "handlers/addon/physna/physnaFileSync.py":
         "attributes each file event with fileAttribution.attribute_object (the deepest owner)",
-    "handlers/assets/assetExportService.py":
-        "exports asset rows, links and metadata rows keyed by asset id; lists no S3 keys",
     "handlers/assets/createAsset.py":
         "the create-time ownership check refuses a location that shares a key with another asset",
-    "handlers/compliance/complianceEvaluationStore.py":
-        "attributes each file event with fileAttribution.attribute_object (the deepest owner)",
     "handlers/indexing/crReindexer.py":
         "attributes each listed key to its deepest owner through the location index once it is ready",
     "handlers/osSemanticSearch/osFileIndexer.py":
         "attributes each file event with fileAttribution.attribute_object (the deepest owner)",
+    "handlers/osVectorSearch/vectorReindexer.py":
+        "lists no keys itself: the enqueue walk is enumerate_latest_live_files (reviewed above), which attributes "
+        "each key to its deepest owner; the module only reads the location index state (index_ready) to report "
+        "and refresh it",
     "handlers/osVectorSearch/vectorIndexer.py":
         "attributes each file event with fileAttribution.attribute_object (the deepest owner)",
     "handlers/workflows/executionService.py":

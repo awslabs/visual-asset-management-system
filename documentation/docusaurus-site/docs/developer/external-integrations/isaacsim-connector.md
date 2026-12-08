@@ -20,7 +20,7 @@ This integration is in **experimental** status and may still have issues. Verify
 
 -   **NVIDIA Isaac Sim 5.1 or 6.2** (other Isaac Sim 6.x releases are untested); the Content window connection needs Isaac Sim 6.1 or later
 -   **Python 3.10+** for the extension (included with Isaac Sim), and **Python 3.12+** for the VAMS CLI's own environment
--   **VAMS CLI** installed and configured
+-   **VAMS CLI 2.6.7 or later**, installed and configured. The extension reads `vamscli --version` when it starts and shows a "VAMS CLI Too Old" window that names the installed and the needed version when the CLI is older
 -   For the optional Content window connection: **VAMS CLI 2.7.0 or later** (from the same VAMS release as the connector), and `grpcio` and `protobuf` in the VAMS CLI's environment (see [Content window connection (optional, Isaac Sim 6.1+)](#content-window-connection-optional-isaac-sim-61))
 
 ### VAMS CLI setup
@@ -86,7 +86,7 @@ folders = ["/path/to/kit-exts"]
 
 To browse VAMS in the Isaac Sim **Content** window as well (see [Content window connection](#content-window-connection-isaac-sim-61)), after installing the extension:
 
-1.  Check that the VAMS CLI is 2.7.0 or later, then install `grpcio` and `protobuf` into the **VAMS CLI's** environment (not Isaac Sim's bundled Python) from the connector's hashed lock, with that environment's `pip`. The environment needs Python 3.12 or later, as the VAMS CLI does. The storage adapter sends each request with the signed-in user's own token through the VAMS CLI's API client, which an earlier VAMS CLI cannot do: with one, VAMS appears in the Content window with nothing under it, and no log names the cause. Install the VAMS CLI from the same VAMS release as the connector:
+1.  Check that the VAMS CLI is 2.7.0 or later, then install `grpcio` and `protobuf` into the **VAMS CLI's** environment (not Isaac Sim's bundled Python) from the connector's hashed lock, with that environment's `pip`. The environment needs Python 3.12 or later, as the VAMS CLI does. The storage adapter sends each request with the signed-in user's own token through the VAMS CLI's API client, which an earlier VAMS CLI cannot do: with one, the extension does not add VAMS to the Content window, and the Isaac Sim log names the installed and the needed version. Install the VAMS CLI from the same VAMS release as the connector:
 
     ```bash
     # Linux and macOS
@@ -185,17 +185,21 @@ echo "$IDP_JWT" | vamscli auth login --user-id user@example.com --token-override
 
 ### Extension UI
 
+![The VAMS Connector window in Isaac Sim: the File Browser lists an asset's USD files and textures, pallet.usd is selected, and its Actions offer Open Stage, Add USD Reference and Download Only, with the warehouse scene in the viewport beside it](/img/isaacsim_connector_add_usd_reference_20261112_v2.7.webp)
+
 Once enabled, the extension opens a **VAMS Connector** window with:
 
 1.  **Authentication** -- Enter credentials and click the appropriate login button
-2.  **Databases** -- List and select databases
-3.  **Assets** -- List assets in the selected database
-4.  **Files** -- List files in the selected asset; select a file to show the actions for its type:
+2.  **Database Browser** -- List and select databases
+3.  **Asset Browser** -- List assets in the selected database
+4.  **File Browser** -- List files in the selected asset
+5.  **Actions** -- The actions for the selected file's type:
     -   **USD files** (`.usd`, `.usda`, `.usdc`, `.usdz`): **Open Stage (replace entire scene)** downloads the file and opens it as a new stage. **Add USD Reference (add to current scene)** adds it as a reference under `/World/<name>`, the file name without its extension and with each character other than a letter, digit or underscore replaced by `_`, or under `<name>_1`, `<name>_2`, ... when that prim exists, so each add gets a prim of its own; the status line names the prim used. The reference brings in the file's default prim, or its one root prim when it has none, counting the root prims of the layers it sublayers; a file with neither is refused, the stage is left as it was, and the status line gives the reason (`Reference error: <file> has no default prim (<n> root prims), so a reference would bring in nothing. Open it with Open Stage, or set a default prim on the file.`)
     -   **URDF files** (`.urdf`): **Import URDF (add to current scene)** downloads the robot description and imports it into the current stage, under the prim the stage's default prim names, or at the stage root when it names none, and under `<name>_0` when `<name>` is taken there (on Isaac Sim 6.x `<name>` is made from the file name as for a USD reference, followed by `<name>_1`, `<name>_2`, ...); the stage's default prim is left as it was, and the status line names the prim used (`Imported URDF as <prim>`) or reads `URDF import failed`
     -   **MJCF files** (`.mjcf`, `.xml`): **Import MJCF (add to current scene)** downloads the MuJoCo model and imports it into the current stage under `/World/<name>`, with `<name>` made from the file name as for a USD reference, or under `<name>_1`, `<name>_2`, ... when that prim exists; the stage's default prim is left as it was, and the status line names the prim used (`Imported MJCF <file> as <prim>`). A file that is not well-formed XML is refused before the importer runs (`MJCF error: <file> is not well-formed XML: <parser message>`), as is a file that declares a document type, which MJCF does not use (`MJCF error: <file> is refused: it declares a document type at line <n>, ...`), and an import that brings in nothing from the file is removed again, together with a `/World` it created, and the status line reads `MJCF import failed: <file>`
     -   **Any file**: **Download Only (save to disk)** saves it to `~/vams_downloads`, under its path within the asset
-5.  **Workflows** -- Lists the enabled workflows of `GLOBAL` and the selected database, and the asset's execution history, where each execution's input file is shown by its path within the asset and a value too long for its column is shortened, with the workflow ID and the file's full key in tooltips. Choosing a workflow opens its Execute view: **Run on Entire Asset** where the workflow takes a whole asset, **Run** for each file the workflow and its first pipeline accept, and a template choice for a pipeline that requires one
+6.  **Workflows** -- Lists the enabled workflows of `GLOBAL` and the selected database, and the asset's execution history, where each execution's input file is shown by its path within the asset, read against the asset's stored location (so it is right under a base prefix, the database layout or an existing bucket folder), and a value too long for its column is shortened, with the workflow ID and the stored key in tooltips. When the asset's location is unavailable or does not hold the key, the stored key is shown as it is and the tooltip says so. Choosing a workflow opens its Execute view: **Run on Entire Asset** where the workflow takes a whole asset, **Run** for each file the workflow and its first pipeline accept, and a template choice for a pipeline that requires one
+7.  **Export / Upload** -- Export the current stage and upload it to the selected asset
 
 When the extension's CLI profile is already signed in, as on a desktop whose session sign-in signed it in, the window takes that session over at startup, and **Refresh Databases** takes over a sign-in that completes after Isaac Sim started. Closing Isaac Sim leaves a session taken over this way signed in, and signs out one entered under **Authentication**. A request on a session taken over this way whose key VAMS does not accept (HTTP 401) shows the CLI's error on the status line, followed by how to recover; a request VAMS denies for a role, an entity or the network path (HTTP 403) shows the CLI's error alone, because signing in again does not change it. How to recover: on an EDH Workstations desktop whose sign-in ran (the desktop's own profile `edh-<instance-id>`, with the sign-in's log under `~/.vams/hosts/<instance-id>/`), `if this desktop was just started, its VAMS sign-in may not have completed; …`, which also names renewing the workstation's lease; anywhere else, `the session this extension took over was refused; sign in under Authentication`.
 

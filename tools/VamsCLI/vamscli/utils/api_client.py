@@ -6126,10 +6126,17 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         except Exception as e:
             raise APIError(f"Failed to list API routes: {e}")
 
-    def list_allowed_api_routes(self) -> Dict[str, Any]:
+    def list_allowed_api_routes(self, database_id: Optional[str] = None,
+                                asset_id: Optional[str] = None) -> Dict[str, Any]:
         """
         List the VAMS API routes and methods the current user is authorized to
         call, using the /auth/routes/api/allowed GET endpoint.
+
+        Args:
+            database_id: Optional database the listing is decided for: each route with a
+                {databaseId} segment is then evaluated for this database.
+            asset_id: Optional asset in that database (requires database_id): {assetId}
+                segments are then evaluated for this asset.
 
         Returns:
             API response data with the allowed API routes (routes: [{path, methods, category}], userId)
@@ -6141,7 +6148,13 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         from ..constants import API_AUTH_ROUTES_API_ALLOWED
 
         try:
-            response = self.get(API_AUTH_ROUTES_API_ALLOWED, include_auth=True, raise_http_errors=True)
+            params = {}
+            if database_id:
+                params['databaseId'] = database_id
+                if asset_id:
+                    params['assetId'] = asset_id
+            response = self.get(API_AUTH_ROUTES_API_ALLOWED, params=params or None, include_auth=True,
+                                raise_http_errors=True)
             result = response.json()
 
             # Backend wraps response in "message" field for backward compatibility

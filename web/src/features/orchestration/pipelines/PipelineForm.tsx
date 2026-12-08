@@ -261,7 +261,13 @@ const PipelineForm: React.FC<PipelineFormProps> = ({
     // The View page of a system pipeline is open to every role that may read it; Enabled and Update
     // change the pipeline, so they follow the role's update route (web/CLAUDE.md 6.4: the route
     // check runs first). An ordinary pipeline's Edit is only offered with that route.
-    const { loading: permissionsLoading, failed: permissionsFailed, can } = useAllowedRoutes();
+    const {
+        loading: permissionsLoading,
+        failed: permissionsFailed,
+        can,
+    } = useAllowedRoutes({
+        databaseId,
+    });
     const systemChangeDeniedReason = isSystemPipeline
         ? routeDisabledReason(
               permissionsLoading,
