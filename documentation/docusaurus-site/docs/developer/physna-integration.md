@@ -10,7 +10,7 @@ Phase 1 of the Physna integration is VAMS-to-Physna only. Future phases will add
 
 ## How VAMS integrates with Physna
 
-When the add-on is enabled, VAMS emits events through its existing notification fanout (Amazon SNS topics populated by Amazon DynamoDB Streams and Amazon S3 event notifications). Two new Amazon SQS queues — one subscribed to the file indexer topic and one to the asset indexer topic — feed two new Lambda consumers. Each Lambda authenticates against the Physna API using OAuth2 client credentials, with tokens cached in Lambda memory and refreshed on expiry or on `401` responses.
+When the add-on is enabled, VAMS emits events through its existing notification fanout (Amazon SNS topics populated by Amazon DynamoDB Streams and Amazon S3 event notifications). Two new Amazon SQS queues — one subscribed to the file indexer topic and one to the asset indexer topic — feed two new Lambda consumers. Each Lambda authenticates against the Physna API using OAuth2 client credentials, with tokens cached in Lambda memory and refreshed on expiry or on `401` responses. The client does not follow HTTP redirects: a `3xx` answer from the Physna API or the token endpoint fails the request, so `apiBaseEndpoint` and `authTokenEndpoint` must be URLs that answer directly.
 
 ### Physna data model translation
 
