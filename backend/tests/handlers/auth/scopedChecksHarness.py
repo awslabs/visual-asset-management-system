@@ -107,15 +107,27 @@ def stored_record():
             "schemaBody": json.dumps({"schemaFormat": "vams-rules-v1", "rules": []})}
 
 
+def _condition_values(condition):
+    if condition is None or not hasattr(condition, "get_expression"):
+        return
+    for value in condition.get_expression().get("values", ()):
+        yield value
+        yield from _condition_values(value)
+
+
 def _names_archived(condition):
     """Whether a key condition names an archived partition."""
-    if condition is None or not hasattr(condition, "get_expression"):
-        return False
-    for value in condition.get_expression().get("values", ()):
-        if _names_archived(value) or (
-                isinstance(value, str) and value.endswith(sc.ARCHIVED_DATABASE_ID_SUFFIX)):
-            return True
-    return False
+    return any(isinstance(value, str) and value.endswith(sc.ARCHIVED_DATABASE_ID_SUFFIX)
+               for value in _condition_values(condition))
+
+
+def _names_scope_database(condition):
+    """Whether a key condition names the scope's database (live or archived), as a key or a key prefix;
+    a query on another key (a bucket id) answers the stored record in either pass."""
+    database = _scope_database()
+    return any(isinstance(value, str) and (value == database or value.startswith(database + ":")
+                                           or value.startswith(database + sc.ARCHIVED_DATABASE_ID_SUFFIX))
+               for value in _condition_values(condition))
 
 
 class _Table:
@@ -132,7 +144,8 @@ class _Table:
         return {"Item": {**self.record, **(Key or {})}}
 
     def query(self, **kwargs):
-        if _names_archived(kwargs.get("KeyConditionExpression")) != _PASS["archived"]:
+        condition = kwargs.get("KeyConditionExpression")
+        if _names_scope_database(condition) and _names_archived(condition) != _PASS["archived"]:
             return {"Items": [], "Count": 0}
         return {"Items": [dict(self.record)], "Count": 1}
 
@@ -180,6 +193,12 @@ def _isolate(monkeypatch, module, record):
             monkeypatch.setattr(module, name, MagicMock())
 
 
+_DYNAMODB_PATH = os.path.join(os.path.dirname(__file__), "..", "..", "..", "backend", "common", "dynamodb.py")
+_dynamodb_spec = importlib.util.spec_from_file_location("_common_dynamodb_for_handler_tests", _DYNAMODB_PATH)
+_dynamodb = importlib.util.module_from_spec(_dynamodb_spec)
+_dynamodb_spec.loader.exec_module(_dynamodb)
+
+
 def _replace_aws_objects(monkeypatch, module, record):
     for attr, value in list(vars(module).items()):
         type_name = type(value).__name__
@@ -189,8 +208,15 @@ def _replace_aws_objects(monkeypatch, module, record):
             monkeypatch.setattr(module, attr, _Table(record))
         elif type_name == "dynamodb.ServiceResource" or (stand_in and attr == "dynamodb"):
             monkeypatch.setattr(module, attr, _Resource(record))
-        elif cls_module.startswith("botocore.client"):
+        elif cls_module.startswith("botocore.client") or (stand_in and (attr.endswith("_client") or attr == "s3")):
+            # A fresh mock, so a client another test configured on a shared handler copy answers
+            # the same here whatever ran before.
             monkeypatch.setattr(module, attr, MagicMock(name=attr))
+        elif stand_in and callable(getattr(_dynamodb, attr, None)):
+            # tests/conftest.py stands a mock in for common.dynamodb, so a handler copy loaded while
+            # it is registered binds mocks for its helpers; bind the real ones, so the allow-all
+            # answer does not depend on which copy a test loaded.
+            monkeypatch.setattr(module, attr, getattr(_dynamodb, attr))
 
 
 _PATH_VALUES = {
@@ -423,7 +449,6 @@ ALLOW_ALL_STOPS = {
     # workflows, a state-specific route finds the asset in another state, a history listing finds no
     # history fields, a zip finds no files and its archive no finished state.
     "PUT /database/{databaseId}/assets/{assetId}/unarchiveAsset": 400,
-    "DELETE /database/{databaseId}/assets/{assetId}/deleteAsset": {"archived": 400},
     "DELETE /database/{databaseId}/assets/{assetId}/deleteAssetPreview": 400,
     "GET /database/{databaseId}/assets/{assetId}/assetHistory": 400,
     "DELETE /database/{databaseId}": 400,
