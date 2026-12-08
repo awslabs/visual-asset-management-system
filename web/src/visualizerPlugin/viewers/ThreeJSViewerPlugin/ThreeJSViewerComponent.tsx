@@ -11,7 +11,7 @@ import { MouseControls } from "./MouseControls";
 import ThreeJSPanel from "./ThreeJSPanel";
 import LoadingSpinner from "../../components/LoadingSpinner";
 import { useKeptSceneTreeHeight } from "../../components/useKeptSceneTreeHeight";
-import { VIEWER_LAYER } from "../../core/viewerLayers";
+import { VIEWER_LAYER, clearOfHostFooter } from "../../core/viewerLayers";
 import { useInfoBoxClearOfPanel } from "../../core/useOverlap";
 import { MaterialLibraryItem } from "./ThreeJSMaterialLibrary";
 import Alert from "@cloudscape-design/components/alert";
@@ -1314,7 +1314,8 @@ const ThreeJSViewerComponent: React.FC<ViewerPluginProps> = ({
                     position: "absolute",
                     bottom: "8px",
                     left: "8px",
-                    maxWidth: "min(560px, calc(100% - 16px))",
+                    // Clear of the host's wide and fullscreen buttons in the bottom-right corner (#2476).
+                    maxWidth: clearOfHostFooter(560, 8),
                     zIndex: VIEWER_LAYER.notice,
                 }}
                 data-testid="threejs-unloaded-references"
