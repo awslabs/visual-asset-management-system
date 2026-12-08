@@ -760,8 +760,14 @@ class _SweepWalk:
 
     def register(self, database_id, schema_name, cursor):
         """Register the database's unrecorded assets a page at a time from `cursor`, within the
-        budget; returns the cursor to go on from, None when the database's rows are done."""
+        budget; returns the cursor to go on from, None when the database's rows are done. Before
+        each page the database's deleted generation is checked: a sweep call that listed the bound
+        databases before the database was deleted must not register the assets of a re-created
+        database of the same id (under the old binding) while that move runs; the database's
+        registration then ends, with nothing registered for the page. One read per page."""
         while True:
+            if store.database_moving(database_id):
+                return None
             registered, cursor = store.register_unrecorded_assets_page(
                 database_id, schema_name, cursor)
             self.registered += registered
