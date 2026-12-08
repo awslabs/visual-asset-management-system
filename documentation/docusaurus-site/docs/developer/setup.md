@@ -387,6 +387,8 @@ npm run prettier-fix      # Auto-fix formatting
 Do not run lint or prettier commands from individual subdirectories. The root-level scripts are configured to cover all relevant source paths.
 :::
 
+ESLint is configured by the flat config `eslint.config.mjs` at the repository root, which covers both `web/src` and the `infra` paths. The lint toolchain, including the React and React Hooks plugins, installs with a single `npm ci` at the root, so no install in `web/` is needed to lint. `npm run lint-fix` applies the automatic fixes and leaves an already-clean tree unchanged.
+
 ## Environment Variables for Local Development
 
 ### Frontend
