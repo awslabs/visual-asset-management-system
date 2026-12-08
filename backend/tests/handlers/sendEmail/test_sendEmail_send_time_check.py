@@ -560,3 +560,74 @@ class TestUnlistedAndNonMailboxRecipients:
         assert [check[0] for check in checks] == ["service-key-user"]
         assert sns.unsubscribed == [_sub_arn(1)]
         assert sns.published == []
+
+
+@pytest.mark.unit
+class TestSweepNeedsEveryAddressKnown:
+    def test_allowed_user_without_a_record_keeps_a_confirmed_cognito_email(self, monkeypatch):
+        dynamo = FakeDynamo(["alice"])
+        sns = FakeSns([_subscription(1, "alice@corp.example")])
+        _install(monkeypatch, dynamo, sns, allowed={"alice"})
+
+        _send()
+
+        assert sns.unsubscribed == []
+        assert len(sns.published) == 1
+
+    def test_denied_user_is_still_removed_when_another_address_is_unknown(self, monkeypatch):
+        dynamo = FakeDynamo(["alice", "bob"], profiles={"bob": "b@example.com"})
+        sns = FakeSns([_subscription(1, "alice@corp.example"), _subscription(2, "b@example.com")])
+        _install(monkeypatch, dynamo, sns, allowed={"alice"})
+
+        _send()
+
+        assert sns.unsubscribed == [_sub_arn(2)]
+        assert len(sns.published) == 1
+
+    def test_unlisted_endpoint_stays_while_a_subscriber_has_no_known_address(self, monkeypatch):
+        dynamo = FakeDynamo(["alice", "bob"], profiles={"bob": "b@example.com"})
+        sns = FakeSns([_subscription(1, "alice@corp.example"), _subscription(2, "b@example.com"),
+                       _subscription(3, "gone@example.com")])
+        _install(monkeypatch, dynamo, sns, allowed={"alice", "bob"})
+
+        _send()
+
+        assert sns.unsubscribed == []
+
+    def test_topic_past_the_page_cap_refuses_the_send_when_a_subscriber_is_denied(self, monkeypatch):
+        monkeypatch.setattr(recipients, "MAX_TOPIC_PAGES", 2)
+        endpoints = [_subscription(n, f"other{n}@example.com") for n in range(1, 7)]
+        dynamo = FakeDynamo(["bob"], profiles={"bob": "bob@example.com"})
+        sns = FakeSns(endpoints, page_size=2)
+        _install(monkeypatch, dynamo, sns, allowed=set())
+
+        response = _send()
+
+        assert response["statusCode"] == 500
+        assert len(sns.list_calls) == 2
+        assert sns.published == []
+
+    def test_topic_past_the_page_cap_still_sends_when_nobody_is_denied(self, monkeypatch):
+        monkeypatch.setattr(recipients, "MAX_TOPIC_PAGES", 2)
+        endpoints = [_subscription(n, f"other{n}@example.com") for n in range(1, 7)]
+        dynamo = FakeDynamo(["alice"], profiles={"alice": "a@example.com"})
+        sns = FakeSns(endpoints, page_size=2)
+        _install(monkeypatch, dynamo, sns, allowed={"alice"})
+
+        response = _send()
+
+        assert response["statusCode"] == 200
+        assert len(sns.list_calls) == 2
+        assert len(sns.published) == 1
+
+    def test_throttled_listing_refuses_the_send(self, monkeypatch):
+        dynamo = FakeDynamo(["alice"], profiles={"alice": "a@example.com"})
+        throttle = ClientError({"Error": {"Code": "Throttled", "Message": "Rate exceeded"}},
+                               "ListSubscriptionsByTopic")
+        sns = FakeSns([], list_error=throttle)
+        _install(monkeypatch, dynamo, sns, allowed={"alice"})
+
+        response = _send()
+
+        assert response["statusCode"] == 500
+        assert sns.published == []
