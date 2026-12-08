@@ -36,13 +36,13 @@ release: the source had the fix, the served bundle did not.
 
 ## Two kinds of spec — know which you are writing
 
-|           | **Core specs (tracked)**                                                                                                                                                                                                                                                                                                                                                                                                                                       | **Ad-hoc specs (untracked)**                                |
-| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| Purpose   | Permanent smoke coverage of a page or shared component                                                                                                                                                                                                                                                                                                                                                                                                         | Prove one specific change / fix works                       |
-| Lifetime  | Lives with the page; updated when the page changes                                                                                                                                                                                                                                                                                                                                                                                                             | Deleted or left untracked after the change ships            |
-| Data      | **Must not require specific data**                                                                                                                                                                                                                                                                                                                                                                                                                             | May target known seed data                                  |
-| Naming    | `orchestration.{page}.spec.ts`; `{area}.spec.ts` or `{area}.{page}.spec.ts` for another page or shared concern (`databases`, `tags`, `search`, `search.counts`, `security`, `navigation.profile-menu`, `asset.archived`, `zipdownloads`, `viewers`, `auth.apikeys`, `auth.roles`, `auth.constraints`, `auth.cognitousers`); `seeded.{feature}.spec.ts` for a spec that reads a seed fixture the environment names; `{addon}.{page}.spec.ts` for an add-on page | `*.reviewfixes.spec.ts`, `_probe.spec.ts`, anything scratch |
-| Committed | Yes                                                                                                                                                                                                                                                                                                                                                                                                                                                            | No — keep out of git                                        |
+|           | **Core specs (tracked)**                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | **Ad-hoc specs (untracked)**                                |
+| --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| Purpose   | Permanent smoke coverage of a page or shared component                                                                                                                                                                                                                                                                                                                                                                                                                                               | Prove one specific change / fix works                       |
+| Lifetime  | Lives with the page; updated when the page changes                                                                                                                                                                                                                                                                                                                                                                                                                                                   | Deleted or left untracked after the change ships            |
+| Data      | **Must not require specific data**                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | May target known seed data                                  |
+| Naming    | `orchestration.{page}.spec.ts`; `{area}.spec.ts` or `{area}.{page}.spec.ts` for another page or shared concern (`databases`, `tags`, `search`, `search.counts`, `security`, `navigation.profile-menu`, `asset.archived`, `zipdownloads`, `compliance`, `compliance.lifecycle`, `viewers`, `auth.apikeys`, `auth.roles`, `auth.constraints`, `auth.cognitousers`); `seeded.{feature}.spec.ts` for a spec that reads a seed fixture the environment names; `{addon}.{page}.spec.ts` for an add-on page | `*.reviewfixes.spec.ts`, `_probe.spec.ts`, anything scratch |
+| Committed | Yes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | No — keep out of git                                        |
 
 A `seeded.` spec still hardcodes nothing: a seed script writes a JSON fixture, an `E2E_*` variable names it, and the whole file skips with the reason when it is unset (`seeded.compare.spec.ts` reads `E2E_COMPARE_SEED`, written by `tools/VamsCLI/examples/seed_compare_smoke.py`). A spec's other opt-in variables are listed in its header comment.
 
@@ -121,13 +121,15 @@ await deleteButton.click();
 await expect.poll(() => confirmText).toMatch(/cannot be undone/i);
 ```
 
-An ad-hoc spec may create and clean up its own throwaway data. A core spec may not, with two exceptions:
+An ad-hoc spec may create and clean up its own throwaway data. A core spec may not, with three exceptions:
 `zipdownloads.spec.ts` creates one zip job and deletes it again, only behind `E2E_ZIP_CREATE=1`, and
 skips that case with the reason without it (see "Running the suite"). The Admin - Auth specs
 (`auth.apikeys`, `auth.roles`, `auth.constraints`, `auth.cognitousers`) create their own records with
 unique `e2e-` names, edit and delete them through the page, and remove them through the API in `finally`;
 they never edit or delete a record they did not create. Creating a Cognito user sends an invitation
-e-mail, so that case stays behind `E2E_COGNITO_CREATE_EMAIL`.
+e-mail, so that case stays behind `E2E_COGNITO_CREATE_EMAIL`. `compliance.lifecycle.spec.ts` builds its
+own scratch database, asset and schema from unique `e2e-cmp-*` names and deletes them in `afterAll`
+(see "Compliance specs"); `compliance.spec.ts` beside it mutates nothing.
 
 ---
 
@@ -311,6 +313,28 @@ expect(hit).toBe(true);
 
 ---
 
+## Compliance specs
+
+Two core specs cover the compliance UI. Neither names a seeded database, asset or schema.
+
+| Spec                           | Mutates           | Covers                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ------------------------------ | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `compliance.spec.ts`           | No                | The four admin pages (Compliance Schemas, Quarantine, Cascade Approvals, Audit Log) and a database's Compliance overview render rows or their empty state with no console error and no failed compliance call; the Admin - Compliance navigation follows the role's allowed routes; the schema create dialog opens, refuses an empty name without sending, and closes; a system schema opens read-only |
+| `compliance.lifecycle.spec.ts` | Own data, removed | Serial flow on a scratch database and one-byte asset made through the API: create a schema in the JSON editor, refuse invalid JSON without sending, edit it (version 2), bind it through the confirmation dialogs, Evaluate Now quarantines the asset (badge, status, history row, evaluation history dialog), Quarantine page, grant and revoke an exception, release, audit log, remove the binding  |
+
+`compliance.lifecycle.spec.ts` skips the whole file with the reason when the role may not create schemas or
+bind them, may not create a database or asset, or sees no bucket. `afterAll` unbinds, deletes the asset,
+the database and the schema, and fails the run if a leftover remains. The limited-role case reads
+`E2E_SECOND_USERNAME` / `E2E_SECOND_PASSWORD` (see "Running the suite"), or `E2E_READONLY_USERNAME` / `E2E_READONLY_PASSWORD`, skips without them, and also skips
+when that user is allowed every compliance write. It asserts the control is absent exactly where
+`GET /auth/routes/api/allowed` omits the route, and that the API still answers 403 (or 404) to the call.
+The web app never decides a permission: every gate is the API's own answer.
+
+Helpers shared by both sit in `support/complianceFixtures.ts` (`apiCaller`, `createScratch`,
+`removeScratch`, `watchComplianceApi`, `quarantineByNameBody`, `openAssetComplianceTab`).
+
+---
+
 ## Viewer render proof (shared by every viewer PR)
 
 `viewers.spec.ts` "viewer render proof (seeded samples)" proves a viewer DRAWS a known file, not only
@@ -472,7 +496,7 @@ challenge manually.
 
 1. **Hardcoding seed ids** (`wseed-pipe-006`) in a core spec — see Rule 1.
 2. **Waiting on data to prove page load** — wait on the heading; data may legitimately be absent.
-3. **Mutating shared state** in a core spec (launching an execution, archiving, deleting) — Rule 2. The exceptions are data a spec creates itself with a unique name and removes again (the Admin - Auth specs, `zipdownloads` behind `E2E_ZIP_CREATE=1`), never a record it did not create.
+3. **Mutating shared state** in a core spec (launching an execution, archiving, deleting) — Rule 2. The exceptions are data a spec creates itself with a unique name and removes again (`zipdownloads` behind `E2E_ZIP_CREATE=1`, the Admin - Auth specs, `compliance.lifecycle`), never a record it did not create.
 4. **Re-deriving selectors inline** instead of importing from `support/fixtures.ts` — Rule 3.
 5. **Committing an ad-hoc or `_probe` spec** — these are per-change and stay untracked.
 6. **Hardcoding credentials or the base URL** — use `E2E_USERNAME` / `E2E_PASSWORD` / `E2E_BASE_URL`.

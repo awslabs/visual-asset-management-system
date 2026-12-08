@@ -1436,6 +1436,11 @@ performs the one-time Cognito login and saves `storageState` for the rest of the
 
 The Admin - Auth pages (API keys, roles, access control constraints, Cognito users) have core specs `e2e/auth.apikeys.spec.ts`, `auth.roles.spec.ts`, `auth.constraints.spec.ts` and `auth.cognitousers.spec.ts`; their limited-role cases need `E2E_READONLY_USERNAME` / `E2E_READONLY_PASSWORD`.
 
+Compliance UI: `e2e/compliance.spec.ts` (the four admin pages and a database's overview; mutates nothing)
+and `e2e/compliance.lifecycle.spec.ts` (create and edit a schema, bind, evaluate, quarantine, exception,
+release, audit, unbind, and a limited role, on scratch data it removes itself), with helpers in
+`e2e/support/complianceFixtures.ts`.
+
 See `web/e2e/CLAUDE.md` for the full rules, the tracked-vs-ad-hoc boundary, and the selector reference.
 
 ---
