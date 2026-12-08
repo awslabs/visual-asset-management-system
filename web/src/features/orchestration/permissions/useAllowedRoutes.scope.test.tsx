@@ -9,6 +9,7 @@
  * distinct row database.
  */
 
+import React from "react";
 import { renderHook, waitFor } from "@testing-library/react";
 import * as APIService from "../../../services/APIService";
 import {
@@ -126,6 +127,32 @@ describe("useAllowedRoutes with a scope", () => {
         resolveDb2([true, { routes: [], userId: "u" }]);
         await waitFor(() => expect(result.current.loading).toBe(false));
         expect(result.current.can("PUT", EDIT_ASSET)).toBe(false);
+    });
+
+    it("reads as loading in the first render after the scope changes, so a latch waits for the new scope", async () => {
+        // The Miris viewer latches the first settled answer per opened file; this mirrors that latch.
+        answerByScope();
+        const latched: Array<{ databaseId: string; put: boolean }> = [];
+        const { rerender } = renderHook(
+            ({ databaseId }) => {
+                const { loading, can } = useAllowedRoutes({ databaseId });
+                const [decided, setDecided] = React.useState<string | null>(null);
+                React.useEffect(() => {
+                    if (loading || decided === databaseId) return;
+                    latched.push({ databaseId, put: can("PUT", EDIT_ASSET) });
+                    setDecided(databaseId);
+                }, [loading, can, databaseId, decided]);
+            },
+            { initialProps: { databaseId: "db1" } }
+        );
+        await waitFor(() => expect(latched).toHaveLength(1));
+
+        rerender({ databaseId: "db2" });
+        await waitFor(() => expect(latched).toHaveLength(2));
+        expect(latched).toEqual([
+            { databaseId: "db1", put: true },
+            { databaseId: "db2", put: false },
+        ]);
     });
 
     it(`keeps at most ${MAX_CACHED_SCOPES} scoped listings, and always the unscoped one`, async () => {

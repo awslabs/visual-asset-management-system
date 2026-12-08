@@ -443,11 +443,14 @@ test("a permission-limited role gets no write controls where the API refuses, an
         expect(second, "API context for the second user").toBeTruthy();
         const routes = await allowedApiRoutes(page);
         expect(routes, "allowed routes for the second user").toBeTruthy();
+        // The database's compliance page and its Quarantine rows read the listing for that database.
+        const databaseRoutes = await allowedApiRoutes(page, { databaseId: scratch.databaseId });
+        expect(databaseRoutes, "allowed routes for the second user on the database").toBeTruthy();
 
         const mayCreate = routeAllowed(routes!, "POST", "/compliance/schemas");
-        const mayBind = routeAllowed(routes!, "PUT", "/compliance/bind/{databaseId}");
+        const mayBind = routeAllowed(databaseRoutes!, "PUT", "/compliance/bind/{databaseId}");
         const mayRelease = routeAllowed(
-            routes!,
+            databaseRoutes!,
             "POST",
             "/compliance/quarantine/{databaseId}/{assetId}/release"
         );

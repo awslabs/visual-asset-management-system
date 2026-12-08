@@ -189,6 +189,9 @@ export function useAllowedRoutes(scope?: AllowedRoutesScope | null) {
     const [failed, setFailed] = useState(false);
     const [attempt, setAttempt] = useState(0);
     const loadedKey = useRef<string | null>(null);
+    // The scope the held listing was read for. A render whose scope differs (the first render after
+    // the scope changed, before the effect below clears the old listing) reads as loading.
+    const [loadedFor, setLoadedFor] = useState<string | null>(null);
 
     useEffect(() => {
         let current = true;
@@ -215,6 +218,7 @@ export function useAllowedRoutes(scope?: AllowedRoutesScope | null) {
                     setFailed(true);
                 }
                 loadedKey.current = key;
+                setLoadedFor(key);
             })
             .catch(() => {
                 if (!current) return;
@@ -222,6 +226,7 @@ export function useAllowedRoutes(scope?: AllowedRoutesScope | null) {
                 setUserId(undefined);
                 setFailed(true);
                 loadedKey.current = key;
+                setLoadedFor(key);
             })
             .finally(() => {
                 if (current) setLoading(false);
@@ -238,14 +243,15 @@ export function useAllowedRoutes(scope?: AllowedRoutesScope | null) {
 
     useRetryOnReturn(failed, loading, retry);
 
+    const settled = !loading && loadedFor === key;
     const can = (method: string, pathTemplate: string): boolean => {
-        if (loading) {
+        if (!settled) {
             return false;
         }
         return routesAllow(routes, method, pathTemplate);
     };
 
-    return { loading, failed, retry, can, userId };
+    return { loading: !settled, failed: loadedFor === key && failed, retry, can, userId };
 }
 
 type RowListing =
