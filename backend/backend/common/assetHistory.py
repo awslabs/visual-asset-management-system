@@ -7,6 +7,7 @@ from common.timestamps import utc_now
 from botocore.config import Config
 from customLogging.logger import safeLogger
 from common.resourceNames import ResourceKeys, get_table_name
+from common.constants import SYSTEM_USER_ID
 
 retry_config = Config(retries={'max_attempts': 5, 'mode': 'adaptive'})
 dynamodb = boto3.resource('dynamodb', config=retry_config)
@@ -82,7 +83,7 @@ def write_asset_history_record(database_id, asset_id, change_source, change_user
             'assetId': asset_id,
             'recordDate': record_date,
             'changeSource': change_source,
-            'changeUserId': change_user_id or 'SYSTEM_USER',
+            'changeUserId': change_user_id or SYSTEM_USER_ID,
             'assetSnapshot': asset_snapshot or {},
         }
         table.put_item(Item=item)

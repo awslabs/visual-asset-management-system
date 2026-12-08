@@ -6,6 +6,7 @@
 import { test, expect, Page } from "@playwright/test";
 import {
     allowedApiRoutes,
+    cardDatabaseId,
     AllowedApiRoute,
     collectPageErrors,
     expectNoPageOverflowX,
@@ -99,7 +100,9 @@ test.describe("Pipelines page", () => {
     test("a pipeline card's actions menu offers Edit / Templates / Archive", async ({ page }) => {
         const name = await firstCardName(page, { system: false });
         test.skip(!name, "No pipeline other than the system records in this environment");
-        const routes = await allowedApiRoutes(page);
+        const routes = await allowedApiRoutes(page, {
+            databaseId: await cardDatabaseId(page, name!),
+        });
         test.skip(!routes, "The role's allowed API routes could not be read (no API context)");
         const may = {
             edit: mayUse(routes!, "edit"),
@@ -140,7 +143,9 @@ test.describe("Pipelines page", () => {
     }) => {
         const name = await firstCardName(page, { system: true });
         test.skip(!name, "No system pipeline in this environment");
-        const routes = await allowedApiRoutes(page);
+        const routes = await allowedApiRoutes(page, {
+            databaseId: await cardDatabaseId(page, name!),
+        });
         test.skip(!routes, "The role's allowed API routes could not be read (no API context)");
         await openCardMenu(page, name!);
         await expect(menuItem(page, "View")).toBeVisible();
@@ -168,7 +173,9 @@ test.describe("Pipelines page", () => {
     test("the Templates action opens the template editor", async ({ page }) => {
         const id = await firstCardId(page);
         test.skip(!id, "No pipelines in this environment");
-        const routes = await allowedApiRoutes(page);
+        const routes = await allowedApiRoutes(page, {
+            databaseId: await cardDatabaseId(page, id!),
+        });
         test.skip(
             !!routes && !mayUse(routes, "templates"),
             "This role may not list a pipeline's templates"
