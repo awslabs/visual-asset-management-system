@@ -590,7 +590,7 @@ Previously, a Serverless collection was updated by the CDK changeset like any ot
     npx cdk deploy --all --require-approval never
     ```
 
-3. Reindex to repopulate the new collection — run the reindex utility (`infra/deploymentDataMigration/v2.5_to_v2.6/upgrade` or `tools/reindex_utility.py`), or set `app.openSearch.reindexOnCdkDeploy = true` for one deployment and then set it back to `false`.
+3. Reindex to repopulate the new collection — run the reindex utility (`infra/deploymentDataMigration/v2.5_to_v2.6/upgrade` or `infra/deploymentDataMigration/tools/reindex_utility.py`), or set `app.openSearch.reindexOnCdkDeploy = true` for one deployment and then set it back to `false`.
 
 Tearing down the collection deletes the indexes, but all source data lives in Amazon DynamoDB and Amazon S3, so the reindex restores the full search corpus. **GovCloud and EU Sovereign Cloud deployments must keep `nextGen = false`.**
 :::
