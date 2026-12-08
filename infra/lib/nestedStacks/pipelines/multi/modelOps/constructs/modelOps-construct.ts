@@ -506,7 +506,7 @@ export class ModelOpsConstruct extends NestedStack {
                 },
                 {
                     id: "AwsSolutions-IAM5",
-                    reason: "Qualifier ARNs of one named function: grantInvoke covers its versions and aliases, which reaches no other function.",
+                    reason: "Qualifier ARNs of this pipeline's own functions: grantInvoke covers a function's versions and aliases, which reaches no other function.",
                     appliesTo: [{ regex: "/^Resource::<.*\\.Arn>:\\*$/g" }],
                 },
                 {
@@ -517,7 +517,11 @@ export class ModelOpsConstruct extends NestedStack {
                 {
                     id: "AwsSolutions-IAM5",
                     reason: "All revisions of this pipeline's one ECS task definition: the Step Functions ECS RunTask integration grants the task definition family with a revision wildcard.",
-                    appliesTo: [{ regex: "/^Resource::arn:.*Ref.*TaskDefinition.*:\\*$/g" }],
+                    appliesTo: [
+                        {
+                            regex: '/^Resource::arn:.*"Ref":"ModelOpsTaskDefinition[A-Z0-9]+".*:\\*$/g',
+                        },
+                    ],
                 },
             ],
             true
