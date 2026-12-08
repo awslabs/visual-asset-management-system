@@ -84,3 +84,22 @@ def test_control_the_core_writes_the_field_the_copies_read():
     assert 'envelope["assetNestedLocations"]' in core
     for copy in _COPIES:
         assert '"assetNestedLocations"' in io.open(copy, encoding="utf-8").read(), copy
+
+
+_CORE_ATTRIBUTION = os.path.join(_REPO_ROOT, "backend", "backend", "common", "fileAttribution.py")
+# The launch functions report the refusal as the task failure cause, which Step Functions holds to 256 characters.
+_TASK_FAILURE_CAUSE_LIMIT = 256
+
+
+@pytest.mark.parametrize("copy", [_COPIES[0], _COPIES[2], _COPIES[3]], ids=[_IDS[0], _IDS[2], _IDS[3]])
+def test_the_unknown_list_refusal_names_the_causes_and_fits_the_task_failure_cause(copy):
+    message = _constant(copy, "NESTED_LOCATIONS_UNKNOWN")
+    bound = f"{_constant(_CORE_ATTRIBUTION, 'MAX_MANIFEST_NESTED_LOCATIONS'):,}"
+    assert "assetLocationIndex" in message and "run again" in message and f"more than {bound}" in message
+    assert len(message) <= _TASK_FAILURE_CAUSE_LIMIT
+
+
+def test_the_cosmos3_container_refusal_names_the_core_bound():
+    bound = f"{_constant(_CORE_ATTRIBUTION, 'MAX_MANIFEST_NESTED_LOCATIONS'):,}"
+    text = io.open(_COPIES[1], encoding="utf-8").read()
+    assert "assetLocationIndex migration step" in text and f"more than {bound} are stored there" in text

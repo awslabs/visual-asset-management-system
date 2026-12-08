@@ -102,7 +102,7 @@ class TestAFileOfANestedAssetIsRefused:
 class TestWithoutTheListNoControlPathIsAvailable:
     @pytest.mark.parametrize("nested", [None, _nested(None), _nested("xidM/inner/"), _nested([None]), {}])
     def test_refused(self, nested):
-        _refused(*_handle("edge.mp4", nested=nested), "does not list")
+        _refused(*_handle("edge.mp4", nested=nested), "could not list")
 
     def test_a_run_with_no_control_path_does_not_need_the_list(self):
         resp, invoke, _ = _handle("", nested=None)
@@ -114,7 +114,7 @@ class TestWithoutTheListNoControlPathIsAvailable:
 class TestTheListComesOnlyFromTheManifest:
     def test_a_list_in_the_run_settings_or_the_payload_is_ignored(self):
         _refused(*_handle("edge.mp4", nested=None, config_extra={"assetNestedLocations": []},
-                          body_extra={"assetNestedLocations": []}), "does not list")
+                          body_extra={"assetNestedLocations": []}), "could not list")
         _refused(*_handle("inner/edge.mp4", config_extra={"assetNestedLocations": []},
                           body_extra={"assetNestedLocations": []}), "not of an asset stored inside")
 

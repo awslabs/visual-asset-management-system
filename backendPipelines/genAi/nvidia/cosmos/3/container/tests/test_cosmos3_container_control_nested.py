@@ -46,7 +46,7 @@ def test_a_file_of_the_run_asset_is_read(run_container, key):
     {"assetNestedLocations": "[]"},
 ])
 def test_without_the_list_no_control_path_is_read(run_container, manifest):
-    with pytest.raises(ValueError, match="does not list"):
+    with pytest.raises(ValueError, match="could not list"):
         run_container(transfer_definition(cosmosControlPath=_uri("edge.mp4")), manifest=manifest)
     assert run_container.last.downloads == []
     assert run_container.last.model_restores == []
@@ -54,12 +54,12 @@ def test_without_the_list_no_control_path_is_read(run_container, manifest):
 
 @pytest.mark.parametrize("location", ["", "inline", '{"assetNestedLocations": []}', None])
 def test_a_definition_without_an_s3_manifest_location_has_no_control_path(run_container, location):
-    with pytest.raises(ValueError, match="does not list"):
+    with pytest.raises(ValueError, match="could not list"):
         run_container(transfer_definition(cosmosControlPath=_uri("edge.mp4"), inputManifestS3Location=location))
 
 
 def test_a_list_in_the_definition_itself_is_ignored(run_container):
-    with pytest.raises(ValueError, match="does not list"):
+    with pytest.raises(ValueError, match="could not list"):
         run_container(transfer_definition(cosmosControlPath=_uri("edge.mp4"), assetNestedLocations=[]),
                       manifest={})
     with pytest.raises(ValueError, match="within the run's asset"):
