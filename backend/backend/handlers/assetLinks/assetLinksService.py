@@ -434,6 +434,9 @@ def build_child_tree(root_asset_id: str, root_database_id: str, claims_and_roles
         child_details: Dict[str, Dict] = {}
         looked_up: Set[str] = set()
         unretrieved: Set[str] = set()
+        # Hidden child links already counted, by link id: an expansion the cycle guard cut is not
+        # reused, so a later path can walk the same links again and must not count them twice.
+        counted_hidden_links: Set[str] = set()
         # Emitted node count and truncation state, shared by the whole walk.
         nodes_emitted = 0
         truncated = False
@@ -534,10 +537,14 @@ def build_child_tree(root_asset_id: str, root_database_id: str, claims_and_roles
                         "children": grandchildren
                     }
                     tree_nodes.append(tree_node)
-                elif child_key in unretrieved:
-                    unresolved_counts.children += 1
                 else:
-                    unauthorized_counts.children += 1
+                    hidden_link_id = link.get('assetLinkId') or f"{asset_key}>{child_key}"
+                    if hidden_link_id not in counted_hidden_links:
+                        counted_hidden_links.add(hidden_link_id)
+                        if child_key in unretrieved:
+                            unresolved_counts.children += 1
+                        else:
+                            unauthorized_counts.children += 1
 
             if cacheable:
                 expansions[asset_key] = (tree_nodes, subtree_size, subtree_depth)

@@ -16,15 +16,11 @@ import cases from "./assetPathCases.testdata.json";
 // "/", and leaves a key the location does not hold whole; storedKeyPathInAsset keeps the leading "/"
 // and answers null for a key the location does not hold, as the backend's relative_path_in answers None.
 //
-// A row may carry a `webPathInAsset` or `webStoredPath`: a web helper's answer where it differs from the
-// backend's. Each is marked KNOWN DIFFERENCE in the file with its evidence, and asserted as the web's own
-// answer, so the difference stays visible until a maintainer decides which side is right (#2375).
+// No row names a web answer of its own: the helpers agree with the backend for every key (#2442).
 
 type Key = {
     key: string;
     path: string | null;
-    webPathInAsset?: string;
-    webStoredPath?: string;
     why?: string;
 };
 type LocationCase = { name: string; location: string; keys: Key[] };
@@ -51,10 +47,8 @@ const storedPath = (key: string, location: string): string | null => {
     return withSlash;
 };
 
-/** The web's pathInAsset for a held row: its own named answer where the row gives one, else the backend's
- *  path with its leading "/" dropped (the folder marker keeps its "/"). */
-const webPathInAsset = (k: Held): string =>
-    k.webPathInAsset ?? (k.path === "/" ? "/" : k.path.slice(1));
+/** The web's pathInAsset for a held row: the backend's path with exactly one leading "/" dropped. */
+const webPathInAsset = (k: Held): string => k.path.slice(1);
 
 describe.each(heldRows)("a held key: %s", (_id, c, k) => {
     it('pathInAsset answers the backend\'s path without its leading "/"', () => {
@@ -62,7 +56,7 @@ describe.each(heldRows)("a held key: %s", (_id, c, k) => {
     });
 
     it("storedKeyPathInAsset answers the backend's path", () => {
-        expect(storedPath(k.key, c.location)).toBe(k.webStoredPath ?? k.path);
+        expect(storedPath(k.key, c.location)).toBe(k.path);
     });
 });
 
@@ -71,8 +65,8 @@ describe.each(unheldRows)("a key the location does not hold: %s", (_id, c, k) =>
         expect(pathInAsset(k.key, c.location)).toBe(k.key);
     });
 
-    it("storedKeyPathInAsset is null, as the backend answers None, unless the row names its own answer", () => {
-        expect(storedPath(k.key, c.location)).toBe(k.webStoredPath ?? null);
+    it("storedKeyPathInAsset is null, as the backend answers None", () => {
+        expect(storedPath(k.key, c.location)).toBeNull();
     });
 });
 
