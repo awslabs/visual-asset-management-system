@@ -38,7 +38,7 @@ import base64
 from common.auth.apiEvent import strip_custom_domain_base_path
 from common.auth.clientIp import resolve_client_ip, is_ip_authorized
 from common.resourceNames import ResourceKeys, get_table_name
-from common.validators import normalize_userid
+from common.validators import normalize_userid, is_reserved_system_identity
 from customLogging.logger import safeLogger
 
 logger = safeLogger()
@@ -700,6 +700,12 @@ def verify_api_key(raw_key: str) -> Optional[Dict[str, Any]]:
         user_id = api_key_record.get('userId', '')
         if not user_id:
             logger.error(f"API key has no userId: {api_key_record.get('apiKeyId')}")
+            return {'denied': True, 'reason': 'API key has no userId configured',
+                    'failure': FAILURE_UNAUTHENTICATED}
+
+        # A key tied to the reserved system identity is refused like a key with no user.
+        if is_reserved_system_identity(user_id):
+            logger.warning(f"API key names the reserved system identity: {api_key_record.get('apiKeyId')}")
             return {'denied': True, 'reason': 'API key has no userId configured',
                     'failure': FAILURE_UNAUTHENTICATED}
 
@@ -1497,6 +1503,13 @@ def authenticate_request(event: dict, *, fronted: str = None) -> dict:
     username = resolve_user_id(claims)
     if not _non_blank(username):
         logger.info("Verified token carries no username claim")
+        return _denied("Token names no user", FAILURE_UNAUTHENTICATED)
+
+    # The reserved system identity belongs to internal cross-calls only. A token that names it,
+    # or a spelling that reads as it, is refused the way a token with no username is, so the
+    # answer reveals nothing about which identities exist.
+    if is_reserved_system_identity(username):
+        logger.warning("Verified token names the reserved system identity; refusing")
         return _denied("Token names no user", FAILURE_UNAUTHENTICATED)
 
     logger.info(f"Token verified successfully for user: {username}")

@@ -146,7 +146,10 @@ export const UpdateAsset = ({ asset, ...props }: UpdateAssetProps) => {
     // Compliance schema binding: the field is shown only when the caller may list schemas and
     // bind one to the asset. The asset-level override is loaded first so an untouched field
     // leaves the existing binding alone.
-    const { can: canCallRoute } = useAllowedRoutes();
+    const { can: canCallRoute } = useAllowedRoutes({
+        databaseId: complianceDatabaseId,
+        assetId: asset?.assetId,
+    });
     const canBindComplianceSchema =
         canCallRoute("GET", COMPLIANCE_SCHEMAS_API_ROUTE) &&
         canCallRoute("PUT", COMPLIANCE_BIND_ASSET_API_ROUTE) &&

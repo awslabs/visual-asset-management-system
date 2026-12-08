@@ -22,7 +22,13 @@ interface NewSearchPageProps {}
 const NewSearchPage: React.FC<NewSearchPageProps> = () => {
     const { databaseId } = useParams();
     usePageTitle(databaseId || null, `${Synonyms.Asset} and File Search`);
-    const { loading: permissionsLoading, failed: permissionsFailed, can } = useAllowedRoutes();
+    const {
+        loading: permissionsLoading,
+        failed: permissionsFailed,
+        can,
+    } = useAllowedRoutes({
+        databaseId,
+    });
     const assetActionDisabledReasons = {
         create: routeDisabledReason(
             permissionsLoading,

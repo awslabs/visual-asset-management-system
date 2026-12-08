@@ -148,8 +148,10 @@ add-on's own page helpers sit beside it in `support/{addon}Fixtures.ts`.
 | `facet(page, label)`                                          | A native `<select>` filter                                                                                           |
 | `firstCardId(page)`                                           | Id of the first card, or `null` when the list is empty                                                               |
 | `openCardMenu(page, id)`                                      | Filter to a card and open its actions menu                                                                           |
-| `cardSummaries(page)` / `firstCardName(page, { system })`     | Each card's name and whether it is a system record (its System badge) / the first card that is, or is not, one       |
-| `allowedApiRoutes(page)` / `routeAllowed(routes, m, path)`    | The role's allowed API routes (`GET /auth/routes/api/allowed`, what the app's check reads) / whether one is allowed  |
+| `cardSummaries(page)` / `firstCardName(page, { system })`     | Each card's name, database and whether it is a system record / the first card that is, or is not, one                |
+| `cardDatabaseId(page, name)`                                  | A Pipelines or Workflows card's database, the scope the page decides its actions for                                 |
+| `allowedApiRoutes(page, scope?)`                              | The role's allowed API routes (`GET /auth/routes/api/allowed`); pass the `{ databaseId, assetId }` the page reads    |
+| `routeAllowed(routes, m, path)`                               | Whether a listing allows one route, matched as the app's check matches it                                            |
 | `pageAllowed(page, heading)`                                  | Waits for the page heading or the app's "You do not have access to this page" panel; false for a role without access |
 | `tableRows(page)` / `expectTableRendered(page)`               | Table rows / "rendered in any environment" assertion; takes the page's own empty-state regex                         |
 | `menuSurface(items)`                                          | The open menu's own floating surface, from an item                                                                   |

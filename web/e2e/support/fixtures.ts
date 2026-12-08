@@ -91,6 +91,8 @@ export const SYSTEM_RECORD_BADGE_TITLE = "Shipped with the deployment; read-only
 export interface CardSummary {
     name: string;
     system: boolean;
+    /** The card's database, from its "Pipeline Database:" or "Workflow Database:" line. */
+    databaseId?: string;
 }
 
 /** The cards the list shows (its first page), in order, each marked system or not by its badge. */
@@ -103,9 +105,22 @@ export async function cardSummaries(page: Page): Promise<CardSummary[]> {
         if (!m) continue;
         const card = action.locator("xpath=ancestor::div[contains(@class,'orch-outline')][1]");
         const system = (await card.locator(`[title="${SYSTEM_RECORD_BADGE_TITLE}"]`).count()) > 0;
-        cards.push({ name: m[1].trim(), system });
+        // The card's metadata line holds inline spans whose innerText runs together
+        // ("Pipeline Database: GLOBALCategory: …"), so read the database span on its own.
+        const databaseSpan = card
+            .locator("span")
+            .filter({ hasText: /^(?:Pipeline|Workflow) Database:/ })
+            .first();
+        const databaseText = (await databaseSpan.count()) ? await databaseSpan.innerText() : "";
+        const database = databaseText.match(/Database:\s*(\S+)\s*$/);
+        cards.push({ name: m[1].trim(), system, databaseId: database?.[1] });
     }
     return cards;
+}
+
+/** The database of the card whose actions button is "Actions for {name}", or undefined. */
+export async function cardDatabaseId(page: Page, name: string): Promise<string | undefined> {
+    return (await cardSummaries(page)).find((card) => card.name === name)?.databaseId;
 }
 
 /**
@@ -128,13 +143,25 @@ export interface AllowedApiRoute {
 /**
  * The API routes the signed-in role may call, from `GET /auth/routes/api/allowed` — the same list the
  * app's own permission check (`useAllowedRoutes`) reads to show or hide an action, so a spec expects
- * an action exactly when the API allows it to this role. Null without an API context or when the call
- * fails.
+ * an action exactly when the API allows it to this role. Pass the `scope` the page reads with: the
+ * asset page and its tabs read the listing for their database and asset, the pipeline, template,
+ * workflow and trigger pages and a database's assets list for their database, and a Pipelines or
+ * Workflows card for the card's own database (`cardDatabaseId`). Null without an API context or when
+ * the call fails.
  */
-export async function allowedApiRoutes(page: Page): Promise<AllowedApiRoute[] | null> {
+export async function allowedApiRoutes(
+    page: Page,
+    scope?: { databaseId?: string | null; assetId?: string | null }
+): Promise<AllowedApiRoute[] | null> {
     const ctx = await apiContext(page);
     if (!ctx) return null;
-    const response = await page.request.get(`${ctx.base}/auth/routes/api/allowed`, {
+    const params = new URLSearchParams();
+    if (scope?.databaseId) {
+        params.set("databaseId", scope.databaseId);
+        if (scope.assetId) params.set("assetId", scope.assetId);
+    }
+    const query = params.toString() ? `?${params.toString()}` : "";
+    const response = await page.request.get(`${ctx.base}/auth/routes/api/allowed${query}`, {
         headers: { Authorization: `Bearer ${ctx.token}` },
     });
     if (!response.ok()) return null;

@@ -69,6 +69,7 @@ from models.executions import (
     PermanentDeleteRequestModel,
     TRIGGER_TYPE_TO_STORED,
 )
+from common.constants import SYSTEM_USER_ID
 
 logger = safeLogger(service="ExecutionService")
 
@@ -6728,7 +6729,7 @@ def rerun_execution(event, execution_id, request_model):
 
     # Invoke the V2 execute handler as the CALLING user (propagate identity so its two-tier auth runs
     # against the caller, not a system principal). Build the execute handler's event shape.
-    username = claims_and_roles["tokens"][0] if claims_and_roles.get("tokens") else "SYSTEM_USER"
+    username = claims_and_roles["tokens"][0] if claims_and_roles.get("tokens") else SYSTEM_USER_ID
     invoke_event = {
         "requestContext": {
             "http": {"method": "POST", "path": execute_path},

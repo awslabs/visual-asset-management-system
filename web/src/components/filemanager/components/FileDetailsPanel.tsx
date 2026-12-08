@@ -122,7 +122,7 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
         loading: permissionsLoading,
         failed: permissionsFailed,
         can: canCallRoute,
-    } = useAllowedRoutes();
+    } = useAllowedRoutes({ databaseId, assetId });
     const canViewExecution = canCallRoute("GET", EXECUTION_DETAILS_API_ROUTE);
     const uploadDisabledReason = routeDisabledReason(
         permissionsLoading,

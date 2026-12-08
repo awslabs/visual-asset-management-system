@@ -42,7 +42,7 @@ class CreateCognitoUserRequestModel(BaseModel, extra='ignore'):
         (valid, message) = validate({
             'userId': {
                 'value': values.get('userId'),
-                'validator': 'USERID'
+                'validator': 'IDENTITY_USERID'
             }
         })
         if not valid:
