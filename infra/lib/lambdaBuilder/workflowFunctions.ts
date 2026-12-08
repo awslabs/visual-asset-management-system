@@ -10,7 +10,11 @@ import * as iam from "aws-cdk-lib/aws-iam";
 import * as s3 from "aws-cdk-lib/aws-s3";
 import { Construct } from "constructs";
 import { Duration, Names } from "aws-cdk-lib";
-import { addIamNagSuppressions, suppressCdkNagErrorsByGrantReadWrite } from "../helper/security";
+import {
+    addIamNagSuppressions,
+    suppressCdkNagErrorsByGrantReadWrite,
+    grantPagingTokenSecretRead,
+} from "../helper/security";
 import {
     storageResources,
     ASSET_LOCATION_INDEX,
@@ -617,6 +621,8 @@ export function buildExecutionServiceFunction(
         vpc,
         subnets
     );
+    // The asset-scoped and global execution lists return NextToken.
+    grantPagingTokenSecretRead(fun, storageResources);
     for (const statement of executionRouteSetDynamoStatements(
         storageResources,
         EXECUTION_SERVICE_ROUTE_SET_SERVICE
@@ -2056,6 +2062,7 @@ export function buildWorkflowServiceV2Function(
     );
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
+    grantPagingTokenSecretRead(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagLambda(fun);
     suppressCdkNagErrorsByGrantReadWrite(fun);

@@ -311,6 +311,29 @@ export function setupSecurityAndLoggingEnvironmentAndPermissions(
 }
 
 /**
+ * Lets one API listing Lambda issue and read listing continuation tokens (backend
+ * common/pagingToken.py): `PAGING_TOKEN_SECRET_ARN` names the per-deployment secret the storage stack
+ * creates, and the role may read that one secret. Decrypting it with the deployment's CMK is covered
+ * by `kmsKeyLambdaPermissionAddToResourcePolicy`, which every listing Lambda already has; with no CMK
+ * the secret uses the AWS managed key and needs no key grant. Call it only for a Lambda that serves a
+ * listing returning NextToken.
+ */
+export function grantPagingTokenSecretRead(
+    lambdaFunction: lambda.Function,
+    storageResources: storageResources
+): void {
+    const secretArn = storageResources.encryption.pagingTokenSecret.secretArn;
+    lambdaFunction.addEnvironment("PAGING_TOKEN_SECRET_ARN", secretArn);
+    lambdaFunction.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["secretsmanager:GetSecretValue"],
+            resources: [secretArn],
+        })
+    );
+}
+
+/**
  * The audit log write grant alone: `logs:CreateLogStream` and `logs:PutLogEvents` on the streams of
  * the nine VAMS audit log groups, with the stack-level cdk-nag suppression for the `:*` stream
  * wildcard. For a function that writes audit records but makes no authorization decision, so it
