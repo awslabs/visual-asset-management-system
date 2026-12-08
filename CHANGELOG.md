@@ -999,6 +999,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Backend** The Garnet Framework add-on's asset, database and file indexers pass the bucket registration's folder layout (`assetLayout`) with the bucket details, as the Physna add-on does, so an asset row with no stored location on a `{databaseId}/{assetId}` registration resolves to `{baseAssetsPrefix}{databaseId}/{assetId}/` instead of `{baseAssetsPrefix}{assetId}/` ([#2397](https://github.com/awslabs/visual-asset-management-system/issues/2397))
 -   **Pipelines** An Image to 3D SAM 3D Objects run records the upstream commit it ran in `upstreamCommit` of `sam3d_stats.json` and the execution's results, read from the `VAMS_UPSTREAM_COMMIT` file the image build writes, instead of git's "dubious ownership" error. ([#2420](https://github.com/awslabs/visual-asset-management-system/issues/2420))
 -   **Pipelines** NVIDIA Cosmos jobs (Cosmos 3, Predict, Reason, Transfer) on a multi-GPU instance each use the GPUs Batch assigned, where concurrent jobs shared the same first cards of the instance. The job definitions no longer run the container privileged or map `/dev/nvidia*` devices by name. ([#2196](https://github.com/awslabs/visual-asset-management-system/issues/2196))
+-   **Web** The Create and Update Database form no longer writes the loaded asset bucket list, or the bucket it selects when only one is registered, to the browser console. ([#2208](https://github.com/awslabs/visual-asset-management-system/issues/2208))
 
 ### Chores
 

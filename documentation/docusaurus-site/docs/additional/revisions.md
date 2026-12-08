@@ -806,6 +806,7 @@ Edit `config.json` (disable or remove the two retired pipeline blocks; add `app.
 -   **Garnet bucket details carry the registration layout** — The Garnet Framework add-on's asset, database and file indexers pass `assetLayout` with the bucket details, so an asset row with no stored location on a `{databaseId}/{assetId}` registration resolves to its database folder. (issue #2397)
 -   **SAM 3D run stats name the upstream commit** — An Image to 3D SAM 3D Objects run reads its upstream commit from the file the image build writes, so `upstreamCommit` in its run stats is the pinned commit instead of git's "dubious ownership" error. (issue #2420)
 -   **NVIDIA Cosmos jobs use their own GPUs** — Cosmos 3, Predict, Reason and Transfer jobs on a multi-GPU instance each use the GPUs Batch assigned, where concurrent jobs shared the same first cards of the instance. (issue #2196)
+-   **Bucket list kept out of the console** — The Create and Update Database form does not write the loaded asset bucket list, or the bucket it selects when only one is registered, to the browser console. (issue #2208)
 
 **Documentation:**
 
