@@ -79,7 +79,8 @@ def control_path_root_error(raw, root_bucket, root_key):
         bucket, _, key = value[len("s3://"):].partition("/")
         if "?" in key or "#" in key or "\\" in key or _ENCODED_PATH_SYNTAX.search(key):
             return message
-        if key.startswith("/") or "//" in key or any(part in (".", "..") for part in key.split("/")):
+        if (not key or key.endswith("/") or key.startswith("/") or "//" in key
+                or any(part in (".", "..") for part in key.split("/"))):
             return message
         if bucket != root_bucket or not key.startswith(root) or len(key) == len(root):
             return message

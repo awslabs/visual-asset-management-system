@@ -103,3 +103,91 @@ class TestControlPathIsCheckedWhereTheRunStarts:
         resp, invoke, _ = _handle("s3://other-bkt/x.mp4", task_mode="text2video")
         assert resp["statusCode"] == 200
         invoke.assert_called_once()
+
+
+def _container_entrypoint():
+    import importlib.util
+    container_dir = os.path.normpath(os.path.join(_LAMBDA_DIR, "..", "container"))
+    saved = {n: sys.modules.get(n) for n in ("inference", "model_manager", "manifest_io")}
+    sys.path.insert(0, container_dir)
+    try:
+        for n in saved:
+            sys.modules.pop(n, None)
+        spec = importlib.util.spec_from_file_location(
+            "cosmos3_container_agreement", os.path.join(container_dir, "__main__.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.remove(container_dir)
+        for n, prev in saved.items():
+            if prev is None:
+                sys.modules.pop(n, None)
+            else:
+                sys.modules[n] = prev
+    return module
+
+
+AGREEMENT_ROOT_KEY = "base/asset1/"
+AGREEMENT_VALUES = [
+    "s3://abkt/base/asset1/controls/edge.mp4",
+    "s3://abkt/base/asset1/a/b.mp4",
+    "s3://abkt/base/asset10/edge.mp4",
+    "s3://abkt/base/asset1",
+    "s3://abkt/base/asset1/",
+    "s3://abkt/base/asset1/controls/",
+    "s3://abkt/base/asset1//edge.mp4",
+    "s3://abkt//base/asset1/edge.mp4",
+    "s3://abkt/base//asset1/edge.mp4",
+    "s3://abkt/base/Asset1/edge.mp4",
+    "s3://ABKT/base/asset1/edge.mp4",
+    "s3://abkt2/base/asset1/edge.mp4",
+    "s3://abkt./base/asset1/edge.mp4",
+    "s3://abkt/base/asset1/../asset2/edge.mp4",
+    "s3://abkt/base/asset1/./edge.mp4",
+    "s3://abkt/base/asset1/..",
+    "s3://abkt/base/asset1/%2e%2e/edge.mp4",
+    "s3://abkt/base/asset1/%2E%2E/edge.mp4",
+    "s3://abkt/base/asset1%2fedge.mp4",
+    "s3://abkt/base/asset1/%5cedge.mp4",
+    "s3://abkt/base/asset1/a\\b.mp4",
+    "s3://abkt/base/asset1/edge.mp4?x=1",
+    "s3://abkt/base/asset1/edge.mp4#f",
+    "s3://abkt/base/asset1/edge\x07.mp4",
+    "S3://abkt/base/asset1/edge.mp4",
+    "https://abkt/base/asset1/edge.mp4",
+    "s3://abkt",
+    "s3://abkt/",
+    "s3://",
+]
+
+
+@pytest.mark.unit
+class TestLaunchCheckAgreesWithTheContainer:
+    @pytest.mark.parametrize("value", AGREEMENT_VALUES)
+    def test_both_accept_or_both_refuse(self, value):
+        base = refactor.TestVamsExecuteCosmos3Pipeline()
+        mod = base._load()
+        container = _container_entrypoint()
+        launch_ok = mod.control_path_root_error(value, "abkt", AGREEMENT_ROOT_KEY) is None
+        try:
+            container.validate_control_s3_uri(
+                value, {"abkt", "abkt2", "ABKT", "abkt."}, root_bucket="abkt", root_key=AGREEMENT_ROOT_KEY)
+            container_ok = True
+        except ValueError:
+            container_ok = False
+        assert launch_ok == container_ok, value
+
+    @pytest.mark.parametrize("root", ["", "/", "base/../", "base//asset1/", "base/asset1/..", "./", "../"])
+    def test_both_refuse_a_root_that_is_not_a_plain_folder(self, root):
+        base = refactor.TestVamsExecuteCosmos3Pipeline()
+        mod = base._load()
+        container = _container_entrypoint()
+        assert mod.control_path_root_error("s3://abkt/base/asset1/e.mp4", "abkt", root) is not None
+        croot_bucket, croot_key = container.control_root(
+            {"inputAssetRootBucket": "abkt", "inputAssetRootS3Key": root})
+        assert croot_key is None
+
+    def test_a_path_ending_in_a_slash_is_refused_at_launch(self):
+        resp, invoke, failure = _handle("s3://abkt/vams/xidM/controls/")
+        assert resp["statusCode"] == 500
+        invoke.assert_not_called()
