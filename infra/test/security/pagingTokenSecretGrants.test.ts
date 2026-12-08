@@ -113,6 +113,27 @@ describe.each(CELLS)("listing continuation-token secret: %s", (cell, template, m
         for (const fn of expected) {
             expect(hasSecretEnv(fn)).toBe(true);
             expect(readsSecret(s, fn)).toBe(true);
+            if (mutate) {
+                // With the CMK, reading the secret needs kms:Decrypt on that key.
+                expect(
+                    statementsOf(s, fn).some(
+                        (st) =>
+                            st.Effect === "Allow" &&
+                            actionsOf(st).includes("kms:Decrypt") &&
+                            resourcesOf(st).some((r) => /KMSKey|KmsKey|kmsKey/.test(r))
+                    )
+                ).toBe(true);
+            }
         }
+    });
+
+    it("adds no key-policy statement tied to a Secrets Manager endpoint name to the storage key", () => {
+        // The origin verification stack's own key (ApiOriginVerifyStack) is not this change's.
+        const viaService = s
+            .ofType("AWS::KMS::Key")
+            .filter((k) => /storage/i.test(k.stack))
+            .flatMap((k) => (k.properties.KeyPolicy?.Statement ?? []) as any[])
+            .filter((st) => JSON.stringify(st.Condition ?? {}).includes("secretsmanager."));
+        expect(viaService).toEqual([]);
     });
 });
