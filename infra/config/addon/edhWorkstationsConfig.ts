@@ -528,7 +528,8 @@ export function validateEdhWorkstationsConfig(config: Config): void {
             );
         }
         // The internal load balancer lives in private address space, which the outbound validator
-        // rejects by design; this one keeps the https and loopback/link-local rules only.
+        // rejects by design; this one requires https and refuses only what `isLocalHostname`
+        // matches: loopback, link-local and unspecified addresses, and localhost names.
         validateInternalHttpsEndpoint(edh.edhApiEndpoint, `${edhPath}.edhApiEndpoint`);
 
         if (
