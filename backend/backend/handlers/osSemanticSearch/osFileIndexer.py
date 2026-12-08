@@ -423,8 +423,9 @@ def resolve_registered_bucket_prefix(
     For an asset whose folder is its own id, object keys are
     ``{baseAssetsPrefix}{assetId}/{filePath}`` — the same ``asset_base_key`` shape the
     indexing path builds — so the registered prefix has to be removed before the first
-    remaining component is the asset ID. The caller reads the key alone and does not use
-    the asset's stored location.
+    remaining component is the asset ID. This function reads the key and the registrations
+    only. Its caller, the permanent-delete fallback in ``process_s3_event``, then looks up the
+    first-folder asset and consults that asset's stored location before deleting a document.
 
     A non-root ``event_prefix`` that fits the key is authoritative and is taken as-is:
     each bucket registration gets its own sync Lambda carrying that one prefix in its
@@ -1634,10 +1635,11 @@ def handle_s3_notification(event_record: Dict[str, Any]) -> IndexOperationRespon
         if "Delete" in event_name and not is_preview_rewrite:
             logger.info(f"Processing delete event for file: {s3_key}")
             
-            # For delete events, we need to parse asset ID from S3 key path
-            # The asset ID is derived from the key alone, which holds for the layout
-            # {basePrefix}{assetId}/{filePath}; the stored location is not read here.
-            # We'll try to extract the asset ID from the path
+            # For a permanent delete, ``attribute_file`` first looks for the asset whose stored
+            # location holds the key (the record's binding, the location index, and, before the
+            # index is ready, the first folder checked against that asset's stored location).
+            # Only when it names no asset does the code below take the first folder under the
+            # registered prefix as the asset ID, per the layout {basePrefix}{assetId}/{filePath}.
             
             # Check versioning to determine if archived or permanently deleted
             try:
@@ -1831,14 +1833,17 @@ def handle_s3_notification(event_record: Dict[str, Any]) -> IndexOperationRespon
                     if attribution.status == AMBIGUOUS:
                         return _not_attributed_response(attribution, s3_key, "Permanently deleted file")
 
-                    # This path derives the asset from the key alone: for a key shaped
+                    # Fallback when ``attribute_file`` found no asset: the first folder under
+                    # the registered prefix is taken as the asset ID, for a key shaped
                     # {baseAssetsPrefix}{assetId}/{filePath} (the shape the indexing path
-                    # builds when the asset's folder is its own id) the registered prefix
-                    # comes off before the first remaining component is the asset ID.
-                    # Splitting the raw key reads a non-root bucket's prefix segment
-                    # as the asset ID and leaves the asset ID inside the relative path,
-                    # matching no document. It does not read the asset's stored location,
-                    # so an asset created on an existing folder is not resolved here.
+                    # builds when the asset's folder is its own id), so the registered
+                    # prefix comes off first. Splitting the raw key reads a non-root bucket's
+                    # prefix segment as the asset ID and leaves the asset ID inside the
+                    # relative path, matching no document. The split itself reads the key
+                    # only; below, when the first-folder asset's row exists, its stored
+                    # location is consulted and the document is kept unless that location
+                    # holds the key. An asset created on an existing folder is therefore not
+                    # matched by the first-folder rule unless its location holds the key.
                     event_bucket_name = event_record.get('ASSET_BUCKET_NAME') or bucket_name
                     layout_response = permanent_delete_by_layout(event_bucket_name, s3_key)
                     if layout_response is not None:

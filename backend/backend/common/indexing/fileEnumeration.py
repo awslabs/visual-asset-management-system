@@ -108,10 +108,12 @@ def is_valid_asset_id(asset_id: str) -> bool:
 def relative_file_key(s3_key: str, base_prefix: str, asset_id: str) -> str:
     """The asset-relative file path with a leading slash: the key minus the base prefix and ``{assetId}/``.
 
-    Used only by the walk made before the location index is ready (and the reindexer's matching
-    fallback), which reads the key alone and takes its first segment as the asset id; it does not
-    read the asset's stored location. Once the index is ready, ``relative_path_in`` (the stored
-    location) gives the path instead."""
+    The path comes from the key alone: this function does not read the asset's stored location. It is
+    used by the ``{assetId}``-layout fallback that runs before the location index is ready (here and in
+    the reindexer's matching branch), where the first key segment is taken as the asset id and the
+    asset is looked up by that id in the registration. A ``{databaseId}/{assetId}`` registration
+    (``_ref_by_layout``) and the ready index (``relative_path_in``) take the path from the asset's
+    stored location instead."""
     relative_path = s3_key
     if base_prefix and relative_path.startswith(base_prefix):
         relative_path = relative_path[len(base_prefix):].lstrip("/")
@@ -322,9 +324,10 @@ def enumerate_latest_live_files(
                     if ref is not None and (database_id is None or ref.database_id == database_id):
                         refs.append(ref)
                     continue
-                # Fallback until the location index is ready: the asset id is the key's first segment
-                # under the base prefix, and the stored location is not read. After that the index
-                # branch above resolves the owner by stored location.
+                # Fallback for an ``{assetId}``-layout registration until the location index is
+                # ready: the asset id is the key's first segment under the base prefix, the asset is
+                # looked up by that id, and the key is not compared with its stored location. Once
+                # the index is ready, the branch above resolves the owner by stored location.
                 asset_id = extract_asset_id_from_key(s3_key, base_prefix)
                 if not asset_id or not is_valid_asset_id(asset_id):
                     continue
