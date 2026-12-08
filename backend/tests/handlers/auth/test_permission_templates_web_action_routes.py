@@ -60,6 +60,7 @@ EXPECTED_LISTING = {
         "/database/{databaseId}/assets/{assetId}/createFolder": {"POST"},
         "/database/{databaseId}/assets/{assetId}/unarchiveFile": {"POST"},
         "/database/{databaseId}/assets/{assetId}/createVersion": {"POST"},
+        "/database/{databaseId}/assets/{assetId}/revertAssetVersion/{assetVersionId}": {"POST"},
         "/database/{databaseId}/assets/{assetId}/archiveAsset": {"DELETE"},
         "/database/{databaseId}/assets/{assetId}/archiveFile": {"DELETE"},
         "/database/{databaseId}/assets/{assetId}/moveFile": {"POST"},

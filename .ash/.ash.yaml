@@ -2344,7 +2344,7 @@ global_settings:
           reason: credentialsSecretArn key holding a placeholder Secrets Manager ARN in a configuration example
         - rule_id: SECRET-HEX-HIGH-ENTROPY-STRING
           path: documentation/docusaurus-site/docs/pipelines/custom-pipelines.md
-          line_start: 1866
-          line_end: 1866
+          line_start: 1877
+          line_end: 1877
           value_sha1_prefix: "52e4bc46"
           reason: example workflow execution identifier in a payload example, not a secret

@@ -70,7 +70,7 @@ describe("config templates", () => {
     const templates = ["commercial", "govcloud", "eusovereign"];
 
     it.each(templates)("config.template.%s.json sets the default timeout", (name) => {
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
         const cfg = require(`../../config/config.template.${name}.json`);
         expect(cfg.app.api.apiGatewayRest.apiGatewayTimeoutTime).toBe(
             API_GATEWAY_DEFAULT_TIMEOUT_SECONDS

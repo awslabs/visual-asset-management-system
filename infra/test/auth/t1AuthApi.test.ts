@@ -229,7 +229,7 @@ describe("FIX-071: the bootstrap admin is seeded without MFA and the operator is
             // is a Cognito password user in all three and the warning is expected in all three.
             const s = synth(name);
             const hits = s.warnings.filter((w) => mentionsAdminMfa(w.message));
-            // eslint-disable-next-line no-console
+
             console.log(
                 `[T1 annotations] ${name}: ${s.warnings.length} warning(s), ` +
                     `${hits.length} about admin MFA: ${hits.map((w) => w.path).join(", ")}`

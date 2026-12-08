@@ -606,7 +606,7 @@ Browsers ignore `'unsafe-inline'` whenever a hash source is also present, so the
 
 ### `app.webUi.allowUnsafeEvalFeatures`
 
-Controls whether `'unsafe-eval'` is added to `script-src`. Some viewer plugins depend on WebAssembly runtimes that compile JavaScript at runtime and require this relaxation — notably the Needle USD WASM viewer, the SuperSplat Editor, the ThatOpen IFC BIM viewer, the Three.js CAD viewer for STEP/IGES/BREP files, and the Miris Spatial Streaming viewer. When this flag is `false` (the default), those viewers will not initialize. Enable only if your security posture allows it.
+Controls whether `'unsafe-eval'` is added to `script-src`. Some viewer plugins depend on WebAssembly runtimes that compile JavaScript at runtime and require this relaxation — notably the Needle USD WASM viewer, the SuperSplat Editor, the ThatOpen IFC BIM viewer, the Three.js CAD viewer for STEP/IGES/BREP files, and add-on viewers that need it (see the [Add-ons Overview](addons-overview.md)). When this flag is `false` (the default), those viewers will not initialize. Enable only if your security posture allows it.
 
 ### `worker-src` and viewer web workers
 
@@ -614,7 +614,7 @@ The base policy sets `worker-src 'self' blob: data:`. A viewer that decodes in a
 
 ### Add-on origins
 
-When add-ons that embed external content are enabled, CSP is extended dynamically. For example, with the Physna add-on enabled the configured `apiBaseEndpoint` origin is added to both `frame-src` (so the Physna hosted viewer can be loaded in an iframe) and `connect-src` (so any auxiliary fetches to Physna succeed). With the Miris Spatial Streaming add-on enabled, `https://*.miris.com`, `wss://*.miris.com` and `https://*.miris-content.com` (asset content) are added to `connect-src` and `blob:` to `script-src`, from which the Miris web SDK loads part of its engine. Add-on sources come from `addonCspSources()` in `infra/lib/nestedStacks/addon/addonCsp.ts`. See `generateContentSecurityPolicy()` in `infra/lib/helper/security.ts` for the full set of conditional rules.
+When add-ons that embed external content are enabled, CSP is extended dynamically. For example, with the Physna add-on enabled the configured `apiBaseEndpoint` origin is added to both `frame-src` (so the Physna hosted viewer can be loaded in an iframe) and `connect-src` (so any auxiliary fetches to Physna succeed). Each other add-on lists the sources it adds on its own pages (see the [Add-ons Overview](addons-overview.md)). Add-on sources come from `addonCspSources()` in `infra/lib/nestedStacks/addon/addonCsp.ts`. See `generateContentSecurityPolicy()` in `infra/lib/helper/security.ts` for the full set of conditional rules.
 
 ## Anti-Patterns
 

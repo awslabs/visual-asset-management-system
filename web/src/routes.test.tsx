@@ -45,7 +45,7 @@ jest.mock("./layout/Navigation", () => ({
 // Stands in for a page that picks its own highlighted side link (the API keys page does, from its
 // resolved mode).
 jest.mock("./pages/auth/ApiKeys", () => {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { useActiveNavHref } = require("./layout/activeNavHref");
     function MockApiKeysPage() {
         useActiveNavHref("#/auth/api-keys/?mode=admin");

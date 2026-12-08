@@ -16,6 +16,7 @@ import * as path from "path";
 import { addonFeaturesEnabled } from "./addonFeatures";
 import { featuresEnabled } from "../common/constants/featuresEnabled";
 import { customFeaturesEnabled } from "../custom/customFeatures";
+import addonViewerConfig from "../visualizerPlugin/config/addonViewerConfig.json";
 
 const ADDON_APP_FEATURES_TS = path.resolve(
     __dirname,
@@ -53,6 +54,31 @@ describe("addonFeaturesEnabled", () => {
             expect(declared).toContain(value);
         }
     );
+
+    it("has a member for every switch ADDON_APP_FEATURES declares", () => {
+        const members = Object.values(addonFeaturesEnabled) as string[];
+        expect(declared.filter((value) => !members.includes(value))).toEqual([]);
+    });
+
+    it("finds a declared switch that has no member (control)", () => {
+        const { PHYSNA_ADDON, ...withoutPhysna } = addonFeaturesEnabled;
+        const members = Object.values(withoutPhysna) as string[];
+        expect(PHYSNA_ADDON).toBe("PHYSNA_ADDON");
+        expect(declared.filter((value) => !members.includes(value))).toEqual(["PHYSNA_ADDON"]);
+    });
+
+    it("gates each add-on viewer on a core, custom or add-on switch", () => {
+        const known = new Set<string>([
+            ...Object.values(featuresEnabled),
+            ...Object.values(customFeaturesEnabled),
+            ...Object.values(addonFeaturesEnabled),
+        ]);
+        const gates = (
+            addonViewerConfig.viewers as { featuresEnabledRestriction?: string[] }[]
+        ).flatMap((viewer) => viewer.featuresEnabledRestriction || []);
+        expect(gates).toContain(addonFeaturesEnabled.PHYSNA_ADDON);
+        expect(gates.filter((gate) => !known.has(gate))).toEqual([]);
+    });
 
     it("names each switch by its own value", () => {
         for (const [key, value] of Object.entries(addonFeaturesEnabled)) {

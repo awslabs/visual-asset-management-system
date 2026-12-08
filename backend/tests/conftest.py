@@ -688,6 +688,17 @@ sys.modules['common.notificationRecipients'] = _nr_module
 _nr_spec.loader.exec_module(_nr_module)
 sys.modules['common'].notificationRecipients = _nr_module
 
+# snsSubject holds the SNS subject rules sendEmail and the compliance notifications share (stdlib
+# only), so load the REAL module by path: a MagicMock would build subjects no test could compare.
+_sns_subject_spec = _importlib_util.spec_from_file_location(
+    'common.snsSubject',
+    os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', 'snsSubject.py')
+)
+_sns_subject_module = _importlib_util.module_from_spec(_sns_subject_spec)
+sys.modules['common.snsSubject'] = _sns_subject_module
+_sns_subject_spec.loader.exec_module(_sns_subject_module)
+sys.modules['common'].snsSubject = _sns_subject_module
+
 # ssmParameters is the bounded, cached single-parameter lookup that search, the indexers and the
 # secure-config handler import at module level. Its SSM client is built on first read, so the REAL
 # module loads with no AWS access; tests that read through it give it a fake client

@@ -18,6 +18,8 @@ from botocore.config import Config
 
 from common.notificationRecipients import clear_recipients
 from common.resourceNames import ResourceKeys, get_table_name
+from common.snsSubject import (SNS_SUBJECT_MAX_LENGTH, SUBJECT_ELLIPSIS, clean_subject_text,
+                               cut_subject, subject_length)
 from customLogging.logger import safeLogger
 
 retry_config = Config(retries={"max_attempts": 5, "mode": "adaptive"})
@@ -33,27 +35,20 @@ except Exception as e:
     raise e
 
 
-# An SNS subject must be printable ASCII without line breaks and shorter than 100 characters.
-SNS_SUBJECT_MAX_LENGTH = 99
-SUBJECT_ELLIPSIS = "..."
-
-
 def build_subject(prefix: str, asset_name: str, suffix: str) -> str:
-    """The subject `<prefix> <asset name> - <suffix>` within the SNS subject rules. The fixed words
-    are always kept whole. A name that does not fit is cut at the end and given an ellipsis, so the
-    subject never ends in the middle of the fixed words and no name is cut without one. A character
-    SNS refuses (non-ASCII, a control character, a line break) in the name becomes `?` or a space.
-    The message body carries the full, unaltered name."""
-    clean = "".join(
-        " " if ch in "\r\n\t" else (ch if " " <= ch <= "~" else "?")
-        for ch in (asset_name or ""))
-    clean = " ".join(clean.split())
-    fixed = f"{prefix}  - {suffix}"
-    room = SNS_SUBJECT_MAX_LENGTH - len(fixed)
-    if len(clean) > room:
+    """The subject `<prefix> <asset name> - <suffix>` within the SNS subject rules
+    (`common/snsSubject.py`). The name is kept as stored, with each run of whitespace and control
+    characters made one space. The fixed words are always kept whole: a name that does not fit is
+    cut at the end, on a whole character, and given an ellipsis. The message body carries the full,
+    unaltered name."""
+    name = clean_subject_text(asset_name or "")
+    if not name:
+        return cut_subject(f"{prefix} - {suffix}")
+    room = SNS_SUBJECT_MAX_LENGTH - subject_length(f"{prefix}  - {suffix}")
+    if subject_length(name) > room:
         keep = max(room - len(SUBJECT_ELLIPSIS), 0)
-        clean = clean[:keep].rstrip() + SUBJECT_ELLIPSIS
-    return f"{prefix} {clean} - {suffix}"[:SNS_SUBJECT_MAX_LENGTH]
+        name = cut_subject(name, keep).rstrip() + SUBJECT_ELLIPSIS
+    return cut_subject(f"{prefix} {name} - {suffix}")
 
 
 def notify_quarantine(
