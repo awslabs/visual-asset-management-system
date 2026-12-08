@@ -33,6 +33,7 @@ from common.validators import validate
 from common.resourceNames import get_table_name, get_bucket_name, ResourceKeys
 from common.auth.apiEvent import normalize_event
 from common.dynamodb import validate_pagination_info
+from common.pagingToken import bind_request, issue_token, read_optional_token
 from handlers.auth import request_to_claims
 from handlers.authz import CasbinEnforcer
 from customLogging.logger import safeLogger
@@ -553,13 +554,16 @@ def _pagination_config(query_params):
     PageSize is DynamoDB's per-REQUEST size, which the paginator keeps issuing until MaxItems is
     reached — so PageSize alone bounds nothing. MaxItems is the total the paginator accumulates into
     one response, and it is the value that has to be capped (backend Rule 15: stay under the 6 MB
-    Lambda response limit)."""
+    Lambda response limit).
+
+    The caller's startingToken is an opaque token (common.pagingToken); the paginator gets the
+    cursor it carries."""
     max_items = min(int(query_params["maxItems"]), MAX_LIST_PAGE_ITEMS)
     page_size = min(int(query_params["pageSize"]), max_items)
     return {
         "MaxItems": max_items,
         "PageSize": page_size,
-        "StartingToken": query_params["startingToken"],
+        "StartingToken": read_optional_token(query_params["startingToken"]),
     }
 
 
@@ -587,8 +591,9 @@ def _list_resume_key(item, on_by_date_gsi):
 
 
 def _resume_token(item, on_by_date_gsi):
-    """A paginator-compatible NextToken resuming after `item`, or None. Encoded exactly as the boto3
-    paginator encodes its own, so the caller passes it straight back as startingToken."""
+    """A paginator-compatible cursor resuming after `item`, or None. Encoded exactly as the boto3
+    paginator encodes its own, so the paginator takes it back as StartingToken once the opaque
+    NextToken that carries it is read."""
     key = _list_resume_key(item, on_by_date_gsi)
     if not key:
         return None
@@ -628,13 +633,14 @@ def _filtered_page(page_iterator, include_archived, claims_and_roles, on_by_date
         # The page stopped short of what it read, so the continuation resumes from the last row it
         # kept rather than from the query's own end — otherwise the untrimmed rows would be
         # unreachable instead of deferred. A row that cannot produce a key yields no token, and the
-        # paginator's own token (if any) still applies.
+        # paginator's own token (if any) still applies. Either cursor reaches the caller as an
+        # opaque token (common.pagingToken).
         token = _resume_token(budget_stopped_after, on_by_date_gsi)
         if token:
-            result.NextToken = token
+            result.NextToken = issue_token(token)
             return result
     if "NextToken" in page_iterator:
-        result.NextToken = page_iterator["NextToken"]
+        result.NextToken = issue_token(page_iterator["NextToken"])
     return result
 
 
@@ -1005,6 +1011,7 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
 
         # Tier-1: API-level authorization.
         claims_and_roles = request_to_claims(event)
+        bind_request(event, claims_and_roles)
         allowed = False
         if len(claims_and_roles["tokens"]) > 0:
             if CasbinEnforcer(claims_and_roles).enforceAPI(event):
