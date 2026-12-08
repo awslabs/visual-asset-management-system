@@ -149,6 +149,8 @@ if [ "$MIGRATION_STATUS" -eq 0 ]; then
         echo "  9. Read the workflowStateMachineLogging report: a workflow listed 'failed' or 'deferred' needs the step run again"
         echo "  10. Read the auxBaseCollisionsReport report: each pair lists two assets of one database in different buckets"
         echo "     that share preview and viewer data; archive one or give it a location the other does not overlap"
+        echo "  11. Read the archiveRouteConstraints report: for each item listed 'reviewByHand' or 'unreadable', edit the"
+        echo "     constraint by hand so that it matches routes by whole path segments; re-run the step after a 'failed' line"
     else
         echo "This was a dry run: no rows were deleted and no executions were launched."
         echo "Review the summaries above, then set \"dry_run\": false in the config and re-run with --execute to apply them."

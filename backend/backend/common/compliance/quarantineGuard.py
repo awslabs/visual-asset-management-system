@@ -166,8 +166,11 @@ def check_quarantine_block(database_id, asset_id, object_key=None, asset_preview
         return
     if object_key is not None and is_preview_object(object_key, asset_preview=asset_preview):
         return
+    # Strongly consistent: compliance writes the state row with consistent reads, so a download just
+    # after a verdict must see it. One item per request and asset (no caller reads it per file), so the
+    # extra read capacity is one RCU rather than half.
     response = compliance_asset_state_table.get_item(
-        Key={"databaseId": database_id, "assetId": asset_id}
+        Key={"databaseId": database_id, "assetId": asset_id}, ConsistentRead=True
     )
     item = response.get("Item")
     if item and item.get("complianceState") == "quarantined" and not item.get("exceptionGranted"):

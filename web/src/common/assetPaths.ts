@@ -116,7 +116,6 @@ export const storedKeyPathInAsset = (
     if (!location) return null;
     const body = (storedKey || "").replace(/^\/+/, "");
     if (location.endsWith("/")) {
-        if (body === location || body === location.slice(0, -1)) return "/";
         return body.startsWith(location) ? `/${body.slice(location.length)}` : null;
     }
     if (!heldBySingleFile(body, location)) return null;

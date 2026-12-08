@@ -256,7 +256,9 @@ Search results follow the same rule: an archived asset, and a file of an archive
 For detailed constraint tables, JSON examples, and design rationale for common roles (Database Admin, Database User, Database Read-Only, Global Read-Only, Database Tag Admin, Compliance Administrator, Compliance Read-Only, Compliance Global Administrator, Multi-Database Access, and Deny by Tag), see [Developer Guide: Permissions](../developer/permissions.md).
 
 :::warning[Archive versus permanent delete]
-The Database User role demonstrates a key pattern: the `asset` entity constraint grants DELETE (needed for archive operations), but the `api` route constraint uses the `contains` operator to only match paths containing `archiveAsset` or `archiveFile`. This blocks permanent delete paths (`deleteAsset`, `deleteFile`) at Tier 1 while allowing soft delete at Tier 2.
+The Database User role demonstrates a key pattern: the `asset` entity constraint grants DELETE (needed for archive operations), and an `api` route constraint allows DELETE only on the two archive routes. It matches a path that starts with `/database/`, contains `/assets/` and ends with `/archiveAsset` or `/archiveFile`, so permanent delete paths (`deleteAsset`, `deleteFile`) are refused at Tier 1 while soft delete is allowed at Tier 2.
+
+A route path carries ids and names that callers and administrators choose (asset ids, database, role and user names). Match each route by whole path segments: `equals`, `starts_with` on a prefix, and `ends_with` on the route's last segment with its leading `/`. Never match a route with `contains` on a word that a caller-chosen id or name can carry.
 :::
 
 ## Common pitfalls
