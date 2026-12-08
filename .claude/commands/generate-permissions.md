@@ -347,7 +347,7 @@ When the user describes their permission requirements:
     - For pipelines, workflows, and metadataSchema: always create separate scoped + GLOBAL constraints (unless it's a global template using `contains .*`)
     - For tags/tag-types: default to GET-only on both API routes and entity constraints
     - For archive-only roles: match the archive routes at Tier 1 for DELETE with `starts_with /database/` AND `contains /assets/` AND (`ends_with /archiveAsset` OR `ends_with /archiveFile`), and grant DELETE at Tier 2 on asset entity
-    - Match every route by whole path segments (`equals`, `starts_with` on a prefix, `ends_with` on the last segment with its leading `/`). Never use `contains` or `ends_with` on a word that a caller-chosen id or name can carry. `backend/tests/handlers/auth/test_permission_templates_route_criteria.py` fails on it for every shipped template
+    - Match every route by whole path segments (`equals`, `starts_with` on a prefix, `ends_with` on the last segment with its leading `/`). `backend/tests/handlers/auth/test_permission_templates_route_criteria.py` checks this for every shipped template
     - The `groupPermissions` elements in templates only need `action` and `type` fields. The API automatically generates UUIDs for `id` fields and sets `groupId` to the role name.
 
 4. **Write the file** to `documentation/permissionsTemplates/<descriptive-name>.json`
