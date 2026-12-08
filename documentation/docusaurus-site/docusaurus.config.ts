@@ -5,7 +5,7 @@ import type * as Preset from "@docusaurus/preset-classic";
 const config: Config = {
     title: "Visual Asset Management System (VAMS)",
     tagline:
-        "AWS-native solution for managing, visualizing, and processing traditional files to specialized visual assets, including media, 3D models, point clouds, CAD files, geospatial data, IOT, and simulation environments",
+        "AWS-native solution for managing, visualizing, and processing traditional files to specialized visual assets, including media, 3D models, point clouds, CAD files, geospatial data, IoT, and simulation environments",
     favicon: "img/favicon.ico",
 
     url: process.env.DOCS_URL || "https://awslabs.github.io",

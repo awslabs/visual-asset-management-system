@@ -1,6 +1,6 @@
 # Solution Overview
 
-Visual Asset Management System (VAMS) is a purpose-built, AWS-native solution for managing, visualizing, and processing traditional files to specialized visual assets — including media, 3D models, point clouds, CAD files, geospatial data, IOT, and simulation environments — used in Physical AI and Spatial Computing.
+Visual Asset Management System (VAMS) is a purpose-built, AWS-native solution for managing, visualizing, and processing traditional files to specialized visual assets — including media, 3D models, point clouds, CAD files, geospatial data, IoT, and simulation environments — used in Physical AI and Spatial Computing.
 
 Organizations working with 3D data face a common set of challenges: spatial assets are large and diverse in format, siloed across local systems and specialized tools, difficult to version or track lineage, and inaccessible to non-engineering teams that need them. VAMS solves the challenge of **spatial data sovereignty and access democratization** by providing a single pane of glass for an organization's spatial data source of truth.
 
