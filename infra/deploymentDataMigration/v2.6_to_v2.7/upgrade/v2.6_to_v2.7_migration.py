@@ -1605,8 +1605,10 @@ def run_archive_route_constraints_step(config: dict, args, base_param_prefix, pr
         result = archive_route_constraints.run_archive_route_constraints(
             dynamodb_client, constraints_table, dry_run, output_dir, log=logger.info, now=start)
     except Exception as e:
-        logger.error(f"{step} step failed: {e}. Run it again; an item it already rewrote no longer holds the "
-                     "earlier criteria, so a repeat writes only what this run did not.")
+        report = archive_route_constraints.report_path(output_dir, dry_run, start)
+        logger.error(f"{step} step failed: {e}. The lines it decided before the error are in {report}. Run it "
+                     "again; an item it already rewrote no longer holds the earlier criteria, so a repeat writes "
+                     "only what this run did not.")
         return 1
     duration = (datetime.now(timezone.utc) - start).total_seconds()
 
@@ -4197,11 +4199,13 @@ Notes:
     and, for each role whose own item holds the pre-v2.7 database-user archive criteria (route__path contains
     archiveAsset / archiveFile in criteriaOr, criteriaAnd empty, only DELETE allow entries), writes the
     anchored archive constraint of the v2.7 template (one conditional PutItem; none when the role already
-    holds one) and then removes the two criteria from each such item (one conditional UpdateItem, or a
-    conditional DeleteItem for an item left with no criterion). It reports, and does not change, user-level
-    grants, other shapes holding the words and any other api allow route criterion whose contains or ends_with
-    value does not begin with '/'. One line per decision goes to archiveRouteConstraints-<mode>-report-<UTC
-    time>.jsonl in archive_route_constraints_output_dir; a repeat writes nothing. It runs after
+    holds the template's one) and then removes the two criteria from each such item (one conditional
+    UpdateItem, or a conditional DeleteItem for an item left with no criterion). It reports, and does not
+    change, user-level grants, other shapes holding the words, a role that also holds a narrower anchored
+    archive constraint, and any other api allow route criterion that does not match whole segments (a contains
+    or ends_with value not beginning with '/', or on a DELETE allow a one-segment contains value with no
+    closing '/'). One line per decision goes to archiveRouteConstraints-<mode>-report-<UTC time>.jsonl in
+    archive_route_constraints_output_dir as it is made; a repeat writes nothing. It runs after
     bucketReadConstraints under --steps all and does not wait for the location steps. Skipping it: edit each
     database-user role's <role>-api-routes-delete as the upgrade guide describes.
         """

@@ -27,7 +27,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from boto3.dynamodb.types import TypeSerializer
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, EndpointConnectionError
 
 import backend.backend.handlers.authz as authz_module
 from backend.backend.common.apiRoutes import ALL_API_ROUTES
@@ -215,18 +215,22 @@ def _decisions(enforcer):
     return decided
 
 
-ODD_IDS = [f"{word}{text}" for word in step.ARCHIVE_WORDS for text in ("", "-x")] + \
-          [f"x-{word}{text}" for word in step.ARCHIVE_WORDS for text in ("", "-x")]
+# Asset id shapes the route-matching checks use, built from the archive routes' segment names.
+ID_SHAPES = [f"{word}{text}" for word in step.ARCHIVE_WORDS for text in ("", "-x")] + \
+            [f"x-{word}{text}" for word in step.ARCHIVE_WORDS for text in ("", "-x")]
 
 
 @pytest.mark.unit
 class TestTheEarlierFormIsMoved:
 
-    def test_control_the_seeded_role_holds_the_earlier_form(self, enforcer_for):
-        """The seeded items are the pre-v2.7 shape: an asset id holding a word reaches deleteAsset."""
-        enforcer = enforcer_for(_stored_items(_pre_v27_database_user()))
-        assert enforcer.enforce(_api_obj(_asset_path("x-archiveAsset", "deleteAsset")), "DELETE") is True
-        assert enforcer.enforce(_api_obj(_asset_path("a1", "deleteAsset")), "DELETE") is False
+    def test_the_seeded_role_holds_the_two_earlier_criteria(self):
+        """The seeded items are the pre-v2.7 shape: the delete constraint holds the two criteria, and the role
+        has no anchored archive constraint."""
+        constraints = {c["name"]: c for c in _pre_v27_database_user()}
+        assert f"{ROLE}-api-routes-delete-archive" not in constraints
+        criteria_or = constraints[f"{ROLE}-api-routes-delete"]["criteriaOr"]
+        assert _route("contains", "archiveAsset") in criteria_or
+        assert _route("contains", "archiveFile") in criteria_or
 
     def test_a_dry_run_writes_nothing_and_names_each_change(self, tmp_path):
         table = _Table(_stored_items(_pre_v27_database_user()))
@@ -255,8 +259,9 @@ class TestTheEarlierFormIsMoved:
         assert migrated[("DELETE", "/database/{databaseId}/assets/{assetId}/archiveAsset")] is True
         assert migrated[("DELETE", "/database/{databaseId}/assets/{assetId}/archiveFile")] is True
 
-    @pytest.mark.parametrize("asset_id", ODD_IDS)
-    def test_an_asset_id_holding_a_word_reaches_only_the_archive_routes(self, tmp_path, enforcer_for, asset_id):
+    @pytest.mark.parametrize("asset_id", ID_SHAPES)
+    def test_after_the_step_the_archive_rule_matches_only_the_archive_routes(self, tmp_path, enforcer_for,
+                                                                             asset_id):
         table = _Table(_stored_items(_pre_v27_database_user()))
         _run(table, tmp_path)
         enforcer = enforcer_for(table.stored())
@@ -370,6 +375,81 @@ class TestTheEarlierFormIsMoved:
         assert result["counts"][step.OUTCOME_CHANGED] == 1
         assert step.exit_status(result) == 0
 
+    def test_a_narrower_anchored_constraint_is_not_taken_as_covering_the_role(self, tmp_path, enforcer_for):
+        """An anchored archive constraint with a further criteriaAnd grants less than the template's, so the
+        role is reported and keeps its archive grant in every database."""
+        table = _Table(_stored_items(_pre_v27_database_user() + [_narrower_anchored()]))
+        before = table.stored()
+        other_database = _api_obj(_asset_path("a1", "archiveAsset", database_id="db-b"))
+        assert enforcer_for(before).enforce(other_database, "DELETE") is True
+        result = _run(table, tmp_path)
+        assert table.writes == []
+        assert table.stored() == before
+        assert [(line["name"], line["outcome"]) for line in _report(result)] == [
+            (f"{ROLE}-api-routes-delete", step.OUTCOME_REVIEW)]
+        assert enforcer_for(table.stored()).enforce(other_database, "DELETE") is True
+
+    def test_a_narrower_anchored_constraint_next_to_the_template_one_is_moved_as_usual(self, tmp_path):
+        template_anchored = [c for c in _template("database-user.json")
+                             if c["name"] == f"{ROLE}-api-routes-delete-archive"]
+        table = _Table(_stored_items(_pre_v27_database_user() + template_anchored + [_narrower_anchored()]))
+        result = _run(table, tmp_path)
+        assert result["counts"][step.OUTCOME_ALREADY_ANCHORED] == 1
+        assert result["counts"][step.OUTCOME_NARROWED] == 1
+        assert result["counts"][step.OUTCOME_REVIEW] == 0
+
+    def test_a_network_error_midway_keeps_the_lines_decided_before_it(self, tmp_path):
+        table = _Table(_stored_items(_pre_v27_database_user(ROLE) + _pre_v27_database_user(OTHER_ROLE)))
+        original_update = table.update_item
+
+        def connection_lost(**kwargs):
+            if kwargs["Key"]["constraintId"]["S"].endswith(f"#group#{OTHER_ROLE}"):
+                raise EndpointConnectionError(endpoint_url="https://dynamodb.example")
+            return original_update(**kwargs)
+
+        table.update_item = connection_lost
+        output = tmp_path / "reports"
+        with pytest.raises(EndpointConnectionError):
+            step.run_archive_route_constraints(table, "constraints", False, str(output), now=NOW)
+        reports = list(output.glob("archiveRouteConstraints-execute-report-*.jsonl"))
+        assert len(reports) == 1
+        lines = [json.loads(line) for line in reports[0].read_text(encoding="utf-8").splitlines()]
+        assert [(line["role"], line["kind"], line["outcome"]) for line in lines] == [
+            (ROLE, "anchoredConstraint", step.OUTCOME_ADDED), (ROLE, "earlierForm", step.OUTCOME_NARROWED),
+            (OTHER_ROLE, "anchoredConstraint", step.OUTCOME_ADDED)]
+        table.update_item = original_update
+        repeat = _run(table, tmp_path / "repeat")
+        assert [(line["role"], line["outcome"]) for line in _report(repeat)] == [
+            (OTHER_ROLE, step.OUTCOME_ALREADY_ANCHORED), (OTHER_ROLE, step.OUTCOME_NARROWED)]
+
+    def test_the_report_is_created_before_the_first_read(self, tmp_path):
+        table = _Table([])
+
+        def connection_lost(**kwargs):
+            raise EndpointConnectionError(endpoint_url="https://dynamodb.example")
+
+        table.query = connection_lost
+        output = tmp_path / "new" / "reports"
+        with pytest.raises(EndpointConnectionError):
+            step.run_archive_route_constraints(table, "constraints", True, str(output), now=NOW)
+        assert [path.name for path in output.iterdir()] == [
+            pathlib.Path(step.report_path(str(output), True, NOW)).name]
+
+
+def _narrower_anchored(name="ops-archive"):
+    """The anchored archive constraint for the role with one more criteriaAnd, scoping it to one database."""
+    return _api(name, [_route("starts_with", "/database/"), _route("contains", "/assets/"),
+                       _route("starts_with", f"/database/{DB}/")],
+                [_route("ends_with", "/archiveAsset"), _route("ends_with", "/archiveFile")])
+
+
+def _role_and_user_grant(name):
+    """One constraint granting DELETE to the role and to a user, with a word in criteriaOr."""
+    constraint = _api(name, [], [_route("contains", "archiveAsset")])
+    constraint["userPermissions"] = [
+        {"userId": "someone", "id": f"{name}-u", "permission": "DELETE", "permissionType": "allow"}]
+    return constraint
+
 
 # Shapes the step reports and does not change: (case id, constraints)
 REVIEW_CASES = [
@@ -385,6 +465,10 @@ REVIEW_CASES = [
     ("bare-ends-with", [_api("c", [], [_route("ends_with", "Asset")])]),
     ("words-and-another-bare-word",
      [_api("c", [], [_route("contains", "archiveAsset"), _route("contains", "metadata")])]),
+    ("words-next-to-criteria-and",
+     [_api("c", [_route("starts_with", f"/database/{DB}/")], [_route("contains", "archiveAsset")])]),
+    ("words-for-a-role-and-a-user", [_role_and_user_grant("c")]),
+    ("delete-contains-one-segment", [_api("c", [], [_route("contains", "/comments")])]),
 ]
 
 
@@ -399,8 +483,7 @@ class TestShapesTheStepDoesNotDecide:
         assert table.writes == []
         assert table.stored() == before
         lines = _report(result)
-        assert [line["outcome"] for line in lines] == [step.OUTCOME_REVIEW]
-        assert lines[0]["reason"]
+        assert lines and all(line["outcome"] == step.OUTCOME_REVIEW and line["reason"] for line in lines)
         assert step.exit_status(result) == 0
 
     def test_an_unreadable_item_is_reported(self, tmp_path):

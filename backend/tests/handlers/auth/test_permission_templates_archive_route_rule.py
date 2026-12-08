@@ -6,8 +6,7 @@
 ``{{ROLE_NAME}}-api-routes-delete-archive`` allows DELETE where the path starts with ``/database/``,
 contains ``/assets/`` and ends with ``/archiveAsset`` or ``/archiveFile``. Each case imports the template
 with the service's own substitution and conversion and evaluates the request path with the real Casbin
-policy (only the two table reads are stubbed), for ids and names that hold either route's name at the
-start, in the middle, at the end, as the whole value and in another case.
+policy (only the two table reads are stubbed), over a range of id and name shapes.
 """
 
 import json
@@ -26,9 +25,9 @@ USER_ID = "archive-rule-user"
 ROLE = "r"
 DB = "dbX"
 WORDS = ("archiveAsset", "archiveFile")
-# Each word at the start, in the middle, at the end, as the whole id, and in another case.
-HOLDING_IDS = [value for word in WORDS
-               for value in (f"{word}-x", f"x-{word}-x", f"x-{word}", word, word.lower(), word.upper())]
+# Id and name shapes built from the archive routes' segment names, in several positions and cases.
+ID_SHAPES = [value for word in WORDS
+             for value in (f"{word}-x", f"x-{word}-x", f"x-{word}", word, word.lower(), word.upper())]
 # DELETE routes under an asset that the role does not hold, by their last segment.
 OTHER_ASSET_DELETES = ("deleteAsset", "deleteFile", "deleteAssetPreview",
                        "deleteAuxiliaryPreviewAssetFiles", "metadata", "metadata/file")
@@ -130,23 +129,23 @@ class TestDatabaseUserArchiveRule:
         assert all("archive" not in str(c["value"]) for c in delete["criteriaAnd"] + delete["criteriaOr"])
 
     def test_archive_stays_allowed_for_any_asset_id(self, user):
-        refused = [(asset_id, word) for asset_id in ["a1", "Part 7", "x.y"] + HOLDING_IDS for word in WORDS
+        refused = [(asset_id, word) for asset_id in ["a1", "Part 7", "x.y"] + ID_SHAPES for word in WORDS
                    if not user.enforce(_api(_asset_path(asset_id, word)), "DELETE")]
         assert refused == []
 
-    def test_other_asset_deletes_stay_refused_for_any_asset_id(self, user):
-        allowed = [(asset_id, suffix) for asset_id in ["a1"] + HOLDING_IDS for suffix in OTHER_ASSET_DELETES
+    def test_the_rule_matches_no_other_asset_delete_route(self, user):
+        allowed = [(asset_id, suffix) for asset_id in ["a1"] + ID_SHAPES for suffix in OTHER_ASSET_DELETES
                    if user.enforce(_api(_asset_path(asset_id, suffix)), "DELETE")]
         assert allowed == []
 
-    def test_a_name_holding_a_word_grants_no_delete(self, user):
-        allowed = [(route, name) for route in NAMED_DELETES for name in HOLDING_IDS
+    def test_the_rule_matches_no_named_resource_delete_route(self, user):
+        allowed = [(route, name) for route in NAMED_DELETES for name in ID_SHAPES
                    if user.enforce(_api(route.replace("{name}", name)), "DELETE")]
         assert allowed == []
 
-    def test_a_database_named_with_a_word_reaches_only_its_archive_routes(self, user):
+    def test_the_rule_matches_the_archive_routes_in_any_database(self, user):
         """Tier 1 names no database for archive; Tier 2 keeps the role to its own database."""
-        for name in HOLDING_IDS:
+        for name in ID_SHAPES:
             assert user.enforce(_api(_asset_path("a1", "archiveAsset", database_id=name)), "DELETE") is True
             assert user.enforce(_api(_asset_path("a1", "deleteAsset", database_id=name)), "DELETE") is False
 
@@ -172,7 +171,7 @@ class TestDatabaseUserArchiveRule:
         assert user.enforce(_api("/workflows/executions/e1/permanent"), "DELETE") is False
 
     def test_the_database_admin_keeps_every_asset_delete(self, admin):
-        refused = [(asset_id, suffix) for asset_id in ["a1"] + HOLDING_IDS
+        refused = [(asset_id, suffix) for asset_id in ["a1"] + ID_SHAPES
                    for suffix in ("deleteAsset", "deleteFile", "archiveAsset", "archiveFile")
                    if not admin.enforce(_api(_asset_path(asset_id, suffix)), "DELETE")]
         assert refused == []

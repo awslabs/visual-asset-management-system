@@ -95,7 +95,7 @@ Both archive (soft delete) and permanent delete use the DELETE method on the `as
 
 To allow archive but block permanent delete:
 
--   **Tier 1 (API routes)**: Give archive its own DELETE constraint that matches the two archive routes by their last segment: `starts_with /database/` AND `contains /assets/` AND (`ends_with /archiveAsset` OR `ends_with /archiveFile`). The `deleteAsset`/`deleteFile` paths do not match. Never use `contains` on a word that a caller-chosen id or name can carry.
+-   **Tier 1 (API routes)**: Give archive its own DELETE constraint that matches the two archive routes by their last segment: `starts_with /database/` AND `contains /assets/` AND (`ends_with /archiveAsset` OR `ends_with /archiveFile`). The `deleteAsset`/`deleteFile` paths do not match.
 -   **Tier 2 (asset entity)**: Grant DELETE on the asset entity (needed for archive operations to succeed).
 
 Example JSON for archive-only DELETE at Tier 1:
