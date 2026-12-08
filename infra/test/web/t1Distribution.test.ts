@@ -280,7 +280,7 @@ describe("harness controls: every variant synthesizes and exposes the property p
         const { mechanism, value } = csp(synthTemplate(name));
         expect(mechanism).toBe(name === "commercial" ? "cloudfront" : "alb");
         expect(directive(value, "script-src")).toContain("'self'");
-        // eslint-disable-next-line no-console
+
         console.log(
             `[T1 csp] ${name} via ${mechanism}: ${deployedCspLength(
                 value
@@ -302,7 +302,7 @@ describe("harness controls: every variant synthesizes and exposes the property p
             // Proves the payload parses and the parameter bag is reachable, so a `.failing`
             // assertion on its contents cannot be satisfied by a JSON.parse error instead.
             expect(Object.keys(params)).toContain("CallbackURLs");
-            // eslint-disable-next-line no-console
+
             console.log(`[T1 cognito] parameters: ${Object.keys(params).sort().join(", ")}`);
         }
     });
@@ -454,7 +454,7 @@ describe("FIX-054 wasm-unsafe-eval in script-src", () => {
         // with the Physna add-on ON, the only add-on that touches the CSP at all.
         const {
             INDEX_HTML_INLINE_SCRIPT_HASHES,
-        } = require("../../lib/helper/cspInlineScriptHashes"); // eslint-disable-line @typescript-eslint/no-var-requires
+        } = require("../../lib/helper/cspInlineScriptHashes"); // eslint-disable-line @typescript-eslint/no-require-imports
         expect(INDEX_HTML_INLINE_SCRIPT_HASHES.length).toBe(3);
         for (const name of ALL_TEMPLATES) {
             const sources = scriptSrc(synthTemplate(name));
@@ -482,7 +482,7 @@ describe("FIX-054 wasm-unsafe-eval in script-src", () => {
                 cap: CSP_DELIVERY_CAP[mechanism],
             };
         });
-        // eslint-disable-next-line no-console
+
         console.log(`[T1 csp size] ${JSON.stringify(measured)}`);
         expect(measured.filter((m) => m.bytes >= m.cap)).toEqual([]);
     });
@@ -871,7 +871,7 @@ describe("FIX-012/FIX-026: inline-script hashes and 'unsafe-inline' are mutually
         // shipped templates.
         const { mechanism, value } = physnaCsp();
         const bytes = deployedCspLength(value);
-        // eslint-disable-next-line no-console
+
         console.log(`[T1 csp size] physna-on via ${mechanism}: ${bytes} bytes deployed`);
         expect(bytes).toBeLessThan(CSP_DELIVERY_CAP[mechanism]);
     });

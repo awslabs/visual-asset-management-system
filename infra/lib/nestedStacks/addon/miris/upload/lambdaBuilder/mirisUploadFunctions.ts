@@ -23,6 +23,7 @@ import * as s3AssetBuckets from "../../../../../helper/s3AssetBuckets";
 import { vendedBatchJobLogGroupEnvironment } from "../../../../../helper/batchJobLogGroup";
 import {
     globalLambdaEnvironmentsAndPermissions,
+    grantAuditLogWritePermissions,
     grantExternalAssetBucketKmsKeys,
     grantReadPermissionsToAllAssetBuckets,
     kmsKeyLambdaPermissionAddToResourcePolicy,
@@ -37,6 +38,8 @@ const LAMBDA_SOURCE = path.join(
     __dirname,
     "../../../../../../../backendPipelines/addon/conversion/mirisUpload/lambda"
 );
+
+const BACKEND_CODE_PATH = path.join(__dirname, "../../../../../../../backend/backend");
 
 /**
  * Auxiliary-bucket prefix holding the dedup claim objects. Mirrors CLAIM_PREFIX in
@@ -408,6 +411,52 @@ export function buildConstructPipelineFunction(
         },
     });
 
+    kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
+    globalLambdaEnvironmentsAndPermissions(fun, config);
+    suppressCdkNagErrorsByGrantReadWrite(scope);
+    suppressCdkNagLambda(fun);
+
+    return fun;
+}
+
+/**
+ * The function the container calls before it packages anything: it applies the core download checks
+ * to the files the upload holds and writes their file-download audit records
+ * (`backend/backend/handlers/addon/miris/uploadFileRelease.py`). Built from the backend code, so it
+ * runs the core checks and audit writer themselves.
+ */
+export function buildMirisUploadFileReleaseFunction(
+    scope: Construct,
+    lambdaCommonBaseLayer: LayerVersion,
+    storageResources: storageResources,
+    config: Config.Config,
+    vpc: ec2.IVpc,
+    subnets: ec2.ISubnet[]
+): lambda.Function {
+    const name = "uploadFileRelease";
+    const fun = new lambda.Function(scope, "MirisUploadFileReleaseFunction", {
+        code: lambda.Code.fromAsset(BACKEND_CODE_PATH),
+        handler: `handlers.addon.miris.${name}.lambda_handler`,
+        ...commonProps(config, vpc, subnets, lambdaCommonBaseLayer),
+        timeout: Duration.minutes(5),
+        environment: {
+            ...(config.app.compliance.quarantineBlocksDownload && {
+                COMPLIANCE_QUARANTINE_BLOCKS_DOWNLOAD: "true",
+            }),
+        },
+    });
+
+    // The asset record and the locations of other assets nested in its location, and the asset's
+    // bucket registration.
+    storageResources.dynamo.assetStorageTable.grantReadData(fun);
+    storageResources.dynamo.s3AssetBucketsStorageTable.grantReadData(fun);
+    if (config.app.compliance.quarantineBlocksDownload) {
+        storageResources.dynamo.complianceAssetStateStorageTable.grantReadData(fun);
+    }
+    // One HeadObject of each file at the version the run read, as the core download routes do.
+    grantReadPermissionsToAllAssetBuckets(fun);
+    // The file-download audit records; no authorization tables, since it decides no permission.
+    grantAuditLogWritePermissions(fun, storageResources);
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     globalLambdaEnvironmentsAndPermissions(fun, config);
     suppressCdkNagErrorsByGrantReadWrite(scope);

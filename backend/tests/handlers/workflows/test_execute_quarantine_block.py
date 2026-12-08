@@ -65,7 +65,7 @@ TWO_ASSETS = {"inputFiles": [
 def _state_rows(rows):
     """An asset-state table answering get_item from {assetId: row}; an absent id has no record."""
     table = MagicMock(name="compliance_asset_state_table")
-    table.get_item.side_effect = lambda Key: (
+    table.get_item.side_effect = lambda Key, **kwargs: (
         {"Item": rows[Key["assetId"]]} if Key["assetId"] in rows else {})
     return table
 
@@ -102,7 +102,7 @@ class TestACallersRunIsQuarantineGuarded:
 
         assert response["statusCode"] == 400
         assert json.loads(response["body"]) == {"message": INPUT_MESSAGE}
-        table.get_item.assert_called_once_with(Key={"databaseId": "db1", "assetId": "a1"})
+        table.get_item.assert_called_once_with(Key={"databaseId": "db1", "assetId": "a1"}, ConsistentRead=True)
         m_sfn.start_execution.assert_not_called()
 
     def test_the_refusal_is_logged_once_at_info_without_a_traceback(self):
@@ -159,7 +159,7 @@ class TestACallersRunIsQuarantineGuarded:
             {"databaseId": "db1", "assetId": "a1", "relativeFileKey": "/g.glb"}]}
         table = _state_table(_quarantined())
         _run(_event(body=body), table)
-        table.get_item.assert_called_once_with(Key={"databaseId": "db1", "assetId": "a1"})
+        table.get_item.assert_called_once_with(Key={"databaseId": "db1", "assetId": "a1"}, ConsistentRead=True)
 
 
 @pytest.mark.unit

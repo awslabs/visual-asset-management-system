@@ -181,7 +181,7 @@ describe("placement", () => {
         expect(texts(custom?.items ?? [])).toEqual(["Custom profile page"]);
         // Each skipped entry is reported once per page load; a fresh module copy reports again.
         jest.isolateModules(() => {
-            // eslint-disable-next-line @typescript-eslint/no-var-requires
+            // eslint-disable-next-line @typescript-eslint/no-require-imports
             require("./navigationRegistry").entriesFor("profile");
         });
         const warnings = warn.mock.calls.map((call) => String(call[0]));

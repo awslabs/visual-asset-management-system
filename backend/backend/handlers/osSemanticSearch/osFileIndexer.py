@@ -46,7 +46,11 @@ from models.indexing import FileDocumentModel, FileIndexRequest, IndexOperationR
 from common.indexing.geoLocation import build_geo_location
 from common.indexing.documentIds import MAX_OPENSEARCH_DOCUMENT_ID_BYTES, build_file_document_id
 from common.s3 import S3_VERSIONS_PAGE_SIZE, is_object_version_archived, list_all_object_versions, list_key_versions_to_newest_version, region_routing_s3_client, bucket_region_fields
-from common.s3PathPatterns import RESERVED_S3_PREFIX_FOLDERS, PREVIEW_FILE_PATTERN
+from common.s3PathPatterns import (
+    RESERVED_S3_PREFIX_FOLDERS,
+    PREVIEW_FILE_PATTERN,
+    preview_file_has_allowed_extension,
+)
 from common.assetLocations import (
     _is_preview_of,
     contains,
@@ -420,9 +424,12 @@ def resolve_registered_bucket_prefix(
     """Resolve which registered prefix an object key sits under, normalized to the form
     stored on a file document (``prefix-a/``, or ``''`` for a bucket rooted at ``/``).
 
-    Object keys are ``{baseAssetsPrefix}{assetId}/{filePath}`` — the same
-    ``asset_base_key`` shape the indexing path builds — so the registered prefix has to
-    be removed before the first remaining component is the asset ID.
+    For an asset whose folder is its own id, object keys are
+    ``{baseAssetsPrefix}{assetId}/{filePath}`` — the same ``asset_base_key`` shape the
+    indexing path builds — so the registered prefix has to be removed before the first
+    remaining component is the asset ID. This function reads the key and the registrations
+    only. Its caller, the permanent-delete fallback in ``handle_s3_notification``, then looks up the
+    first-folder asset and consults that asset's stored location before deleting a document.
 
     A non-root ``event_prefix`` that fits the key is authoritative and is taken as-is:
     each bucket registration gets its own sync Lambda carrying that one prefix in its
@@ -928,7 +935,9 @@ def find_preview_file_key(bucket_name: str, s3_key: str) -> str:
     Preview files are stored as ``{s3_key}.previewFile.{ext}`` (e.g.
     ``myasset/photo.e57.previewFile.gif``). Only a preview directly beside the file counts
     (``_is_preview_of``): the prefix also matches keys inside a folder named like the preview,
-    which the ``/`` delimiter lists as one common prefix instead of as keys.
+    which the ``/`` delimiter lists as one common prefix instead of as keys. Its extensions must be
+    allowed preview extensions (``preview_file_has_allowed_extension``), the rule the uploads, the
+    file listings and the export apply.
 
     Args:
         bucket_name: The S3 bucket name.
@@ -947,7 +956,7 @@ def find_preview_file_key(bucket_name: str, s3_key: str) -> str:
         )
         for obj in response.get('Contents', []):
             key = obj.get('Key', '')
-            if _is_preview_of(s3_key, key):
+            if _is_preview_of(s3_key, key) and preview_file_has_allowed_extension(key):
                 return key
         return ''
     except Exception as e:
@@ -1632,9 +1641,11 @@ def handle_s3_notification(event_record: Dict[str, Any]) -> IndexOperationRespon
         if "Delete" in event_name and not is_preview_rewrite:
             logger.info(f"Processing delete event for file: {s3_key}")
             
-            # For delete events, we need to parse asset ID from S3 key path
-            # Typical structure: {basePrefix}{assetId}/{filePath}
-            # We'll try to extract the asset ID from the path
+            # For a permanent delete, ``attribute_file`` first looks for the asset whose stored
+            # location holds the key (the record's binding, the location index, and, before the
+            # index is ready, the first folder checked against that asset's stored location).
+            # Only when it names no asset does the code below take the first folder under the
+            # registered prefix as the asset ID, per the layout {basePrefix}{assetId}/{filePath}.
             
             # Check versioning to determine if archived or permanently deleted
             try:
@@ -1828,12 +1839,17 @@ def handle_s3_notification(event_record: Dict[str, Any]) -> IndexOperationRespon
                     if attribution.status == AMBIGUOUS:
                         return _not_attributed_response(attribution, s3_key, "Permanently deleted file")
 
-                    # Object keys are {baseAssetsPrefix}{assetId}/{filePath}, the same
-                    # asset_base_key shape the indexing path builds, so the registered
-                    # prefix comes off before the first remaining component is the asset
-                    # ID. Splitting the raw key reads a non-root bucket's prefix segment
-                    # as the asset ID and leaves the asset ID inside the relative path,
-                    # matching no document.
+                    # Fallback when ``attribute_file`` found no asset: the first folder under
+                    # the registered prefix is taken as the asset ID, for a key shaped
+                    # {baseAssetsPrefix}{assetId}/{filePath} (the shape the indexing path
+                    # builds when the asset's folder is its own id), so the registered
+                    # prefix comes off first. Splitting the raw key reads a non-root bucket's
+                    # prefix segment as the asset ID and leaves the asset ID inside the
+                    # relative path, matching no document. The split itself reads the key
+                    # only; below, when the first-folder asset's row exists, its stored
+                    # location is consulted and the document is kept unless that location
+                    # holds the key. An asset created on an existing folder is therefore not
+                    # matched by the first-folder rule unless its location holds the key.
                     event_bucket_name = event_record.get('ASSET_BUCKET_NAME') or bucket_name
                     layout_response = permanent_delete_by_layout(event_bucket_name, s3_key)
                     if layout_response is not None:

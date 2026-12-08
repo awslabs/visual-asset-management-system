@@ -10,7 +10,7 @@ Phase 1 of the Physna integration is VAMS-to-Physna only. Future phases will add
 
 ## How VAMS integrates with Physna
 
-When the add-on is enabled, VAMS emits events through its existing notification fanout (Amazon SNS topics populated by Amazon DynamoDB Streams and Amazon S3 event notifications). Two new Amazon SQS queues — one subscribed to the file indexer topic and one to the asset indexer topic — feed two new Lambda consumers. Each Lambda authenticates against the Physna API using OAuth2 client credentials, with tokens cached in Lambda memory and refreshed on expiry or on `401` responses.
+When the add-on is enabled, VAMS emits events through its existing notification fanout (Amazon SNS topics populated by Amazon DynamoDB Streams and Amazon S3 event notifications). Two new Amazon SQS queues — one subscribed to the file indexer topic and one to the asset indexer topic — feed two new Lambda consumers. Each Lambda authenticates against the Physna API using OAuth2 client credentials, with tokens cached in Lambda memory and refreshed on expiry or on `401` responses. The client does not follow HTTP redirects: a `3xx` answer from the Physna API or the token endpoint fails the request, so `apiBaseEndpoint` and `authTokenEndpoint` must be URLs that answer directly.
 
 ### Physna data model translation
 
@@ -249,6 +249,12 @@ The `GET /addon/physna/viewer` endpoint is documented alongside every other VAMS
 ### Viewer plugin listing
 
 The Physna Viewer plugin is listed in the master viewer table in [File Viewers](../concepts/viewers.md) under the add-on viewers section. Its `featuresEnabledRestriction` value is `PHYSNA_ADDON`, which is also the feature flag that will gate any future Physna add-on frontend features.
+
+---
+
+## Costs
+
+The add-on's only standing charge is the credentials secret: $0.40 per month for the AWS Secrets Manager secret, whether VAMS creates it from inline credentials or the operator creates it for `credentialsSecretArn`, plus $0.05 per 10,000 API calls (the functions cache the credentials for up to an hour). Everything else bills per use: the sync and viewer AWS Lambda functions, Amazon SQS requests at $0.40 per million, and data transfer out to the internet for every file uploaded to the Physna tenant, $0.09 per GB for the first 10 TB a month. The Physna subscription is billed by Physna. Prices are US East (N. Virginia) on-demand prices; see [Cost](../overview/costs.md) for the rest of the deployment.
 
 ---
 

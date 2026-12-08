@@ -133,9 +133,20 @@ describe("ExecutionQuickView", () => {
 
     it("renders a whole-asset selection as '/'", () => {
         renderPanel({
-            inputFiles: [{ databaseId: "db-1", assetId: "a-1", inputAssetFileKey: "/a-1" }],
+            inputFiles: [{ databaseId: "db-1", assetId: "a-1", inputAssetFileKey: "/a-1/" }],
         });
         expect(screen.getByText("/")).toBeInTheDocument();
+    });
+
+    it("shows a v2.5-era whole-folder input as its stored key, as the backend reads it", () => {
+        // A v2.5 release recorded a whole-folder input as the asset's location key, which could lack its
+        // trailing "/"; the upgrade appends the "/" to the location only. The location does not hold that
+        // key, so the row shows it as stored rather than as the folder.
+        renderPanel({
+            inputFiles: [{ databaseId: "db-1", assetId: "a-1", inputAssetFileKey: "/a-1" }],
+        });
+        expect(screen.getByText("/a-1")).toBeInTheDocument();
+        expect(screen.queryByText("/")).not.toBeInTheDocument();
     });
 
     it("tells two versions of one input file apart", () => {

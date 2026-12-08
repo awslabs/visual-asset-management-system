@@ -374,7 +374,7 @@ class TestAssetDistributionRule:
         response, _ = _invoke(_event(), miris_api, metadata_table=metadata_table, key_table=key_table)
         assert_is_the_quarantine_refusal(response)
         quarantine_block.get_item.assert_called_once_with(
-            Key={"databaseId": DATABASE_ID, "assetId": ASSET_ID})
+            Key={"databaseId": DATABASE_ID, "assetId": ASSET_ID}, ConsistentRead=True)
         metadata_table.get_item.assert_not_called()
         assert miris_api.calls == []
         key_table.put_item.assert_not_called()
@@ -656,6 +656,7 @@ def _load_handler_copy(monkeypatch):
         setattr(stand_in, attribute, MagicMock())
         monkeypatch.setitem(sys.modules, module_name, stand_in)
     sys.modules["customLogging.auditLogging"].audited_handler = lambda handler: handler
+    sys.modules["customLogging.auditLogging"].log_file_download_streamed = MagicMock()
     monkeypatch.setenv("MIRIS_VIEWER_KEY_STORAGE_TABLE_NAME", "probe-viewer-key-table")
     name = f"{mintViewerKey.__package__}._mint_viewer_key_load_probe"
     spec = importlib.util.spec_from_file_location(name, mintViewerKey.__file__)
@@ -668,3 +669,78 @@ def test_the_key_table_is_resolved_at_module_load(monkeypatch):
     module = _load_handler_copy(monkeypatch)
     assert module.miris_viewer_key_table_name == "probe-viewer-key-table"
     assert module.miris_viewer_key_table.name == "probe-viewer-key-table"
+
+
+class TestCoreStreamControls:
+    """The core stream route's blocklist and audit record, applied to the file whose content a key
+    streams: a file the blocklist refuses gets no key and Miris is never called; a key that is
+    returned is recorded as a streamed file download."""
+
+    @staticmethod
+    def _invoke_with_controls(miris_api, file_s3, file_path="/scene.usd", metadata_table=None,
+                              key_table=None):
+        from .conftest import real_blocklist_helper
+
+        streamed = MagicMock()
+        with patch.object(mintViewerKey, "validateUnallowedFileExtensionAndContentType",
+                          real_blocklist_helper()), \
+             patch.object(mintViewerKey, "log_file_download_streamed", streamed):
+            response, body = _invoke(_event(file_path=file_path), miris_api, file_s3=file_s3,
+                                     metadata_table=metadata_table,
+                                     key_table=MagicMock() if key_table is None else key_table)
+        return response, body, streamed
+
+    def test_a_file_with_a_blocked_content_type_gets_no_key_and_miris_is_not_called(self, miris_api):
+        key_table = MagicMock()
+        response, body, streamed = self._invoke_with_controls(
+            miris_api, FakeFileS3({"ContentType": "application/x-msdownload"}), key_table=key_table)
+
+        assert (response["statusCode"], body) == (
+            400, {"message": "Unallowed file extension or content type in asset file"})
+        assert miris_api.calls == []
+        key_table.put_item.assert_not_called()
+        streamed.assert_not_called()
+
+    def test_a_file_with_a_blocked_extension_gets_no_key(self, miris_api):
+        metadata = _metadata_table({f"{DATABASE_ID}:{ASSET_ID}:/scene.bat": {"miris_asset_uuid": STORED_UUID}})
+        response, body, streamed = self._invoke_with_controls(
+            miris_api, FakeFileS3({"ContentType": "model/vnd.usd"}), file_path="/scene.bat",
+            metadata_table=metadata)
+
+        assert response["statusCode"] == 400
+        assert body == {"message": "Unallowed file extension or content type in asset file"}
+        assert miris_api.calls == []
+        streamed.assert_not_called()
+
+    def test_a_returned_key_is_recorded_as_a_streamed_download_of_the_file(self, miris_api):
+        miris_api.responses.extend([BOUND, CREATED])
+        metadata = _metadata_table({f"{DATABASE_ID}:{ASSET_ID}:/scene.usd": {
+            "miris_asset_uuid": STORED_UUID, "miris_source_version_id": "v-source"}})
+
+        response, _, streamed = self._invoke_with_controls(
+            miris_api, FakeFileS3({"ContentType": "model/vnd.usd"}), metadata_table=metadata)
+
+        assert response["statusCode"] == 200
+        streamed.assert_called_once()
+        _, database_id, asset_id, object_key, custom = streamed.call_args.args
+        assert (database_id, asset_id, object_key) == (DATABASE_ID, ASSET_ID, f"{ASSET_ID}/scene.usd")
+        assert custom == {"streamType": "mirisViewerKey", "versionId": "v-source",
+                          "mirisAssetUuid": STORED_UUID, "mirisViewerKeyId": KEY_ID}
+        # No key material in the record.
+        assert VIEWER_KEY_MATERIAL not in json.dumps(streamed.call_args.args[1:])
+
+    def test_a_file_without_a_content_type_is_read_as_octet_stream(self, miris_api):
+        miris_api.responses.extend([BOUND, CREATED])
+
+        response, _, streamed = self._invoke_with_controls(miris_api, FakeFileS3({}))
+
+        assert response["statusCode"] == 200
+        streamed.assert_called_once()
+
+    def test_a_refused_mint_writes_no_streamed_record(self, miris_api):
+        miris_api.responses.extend([BOUND, 500])
+
+        response, _, streamed = self._invoke_with_controls(miris_api, FakeFileS3({"ContentType": "model/vnd.usd"}))
+
+        assert response["statusCode"] == 502
+        streamed.assert_not_called()

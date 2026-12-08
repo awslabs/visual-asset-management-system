@@ -1275,7 +1275,7 @@ Errors: `400` for invalid query parameters or an asset that does not exist, `403
 
 ### POST `/addon/miris/viewer-key`
 
-Returns a viewer key that can stream the file's Miris asset once both authorization tiers, the asset distribution rule of the core download routes, and the binding check pass. The key is minted for the one Miris asset and expires `viewerKeyTtlMinutes` minutes later. Its key ID is recorded in the add-on's viewer key table, and a cleanup function deletes the key from Miris after it expires. Each mint writes a `mirisViewerKeyMint` audit record.
+Returns a viewer key that can stream the file's Miris asset once both authorization tiers, the asset distribution rule of the core download routes, and the binding check pass. The key is minted for the one Miris asset and expires `viewerKeyTtlMinutes` minutes later. Its key ID is recorded in the add-on's viewer key table, and a cleanup function deletes the key from Miris after it expires. Each mint writes a `mirisViewerKeyMint` audit record, and a `fileStream` record in the file-download-streamed audit log group (`streamType` `mirisViewerKey`) for the file, as the core stream route records a file it serves.
 
 The key material is never stored, logged, or audited. Responses carry `Cache-Control: no-cache, no-store`.
 
@@ -1296,6 +1296,7 @@ The key material is never stored, logged, or audited. Responses carry `Cache-Con
 | `400` | --             | Invalid request body, or the asset does not exist.                                                              |
 | `400` | --             | `Asset not distributable`, or `Asset is quarantined and cannot be downloaded` while the quarantine block is on. |
 | `400` | --             | `Asset location not found`: the asset's storage bucket is not registered.                                       |
+| `400` | --             | `Unallowed file extension or content type in asset file`: the core stream route's blocklist refuses the file.   |
 | `403` | `notBound`     | The Miris asset is missing or lacks a binding tag. The message names both tags.                                 |
 | `403` | --             | Tier 1 or Tier 2 authorization denied.                                                                          |
 | `404` | `fileNotFound` | `File not found`: the file is archived or no longer exists. Checked before its metadata or Miris is read.       |

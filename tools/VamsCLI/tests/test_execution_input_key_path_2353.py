@@ -14,7 +14,6 @@ from vamscli.utils.asset_paths import AssetPathResolver, path_in_asset
     ("db1/a1/", "db1/a1/sub/x.glb", "/sub/x.glb"),
     ("shared/folder/", "/shared/folder/x.glb", "/x.glb"),
     ("a1/", "/a1/", "/"),
-    ("a1/", "/a1", "/"),
     ("in/model.glb", "/in/model.glb", "/model.glb"),
     ("in/model.glb", "/in/model.glb/model.glb", "/model.glb/model.glb"),
     ("in/model.glb", "/in/model.glb/tex/a.png", "/tex/a.png"),
@@ -24,7 +23,8 @@ def test_path_in_asset(location, key, expected):
     assert path_in_asset(key, location) == expected
 
 
-@pytest.mark.parametrize("location,key", [("", "/a1/x"), (None, "/a1/x"), ("other/", "/a1/x"), ("a1/", "")])
+@pytest.mark.parametrize("location,key", [("", "/a1/x"), (None, "/a1/x"), ("other/", "/a1/x"), ("a1/", ""),
+                                          ("a1/", "/a1")])
 def test_path_in_asset_unknown(location, key):
     assert path_in_asset(key, location) is None
 

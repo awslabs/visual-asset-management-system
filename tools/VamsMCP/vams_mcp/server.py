@@ -1994,7 +1994,8 @@ def get_execution_details(execution_id: str, include_sub_executions: bool = Fals
     inputs, outputs, config and `availableLogs` (a `logId` for get_execution_logs).
 
     It can be PARTIAL: `truncatedCollections` names each cut collection. Check it before reporting a
-    count or an absence; read the rest with page_execution_detail_metadata/_files or get_execution_results.
+    count or an absence; read the rest with page_execution_detail_metadata, page_execution_detail_files
+    or get_execution_results.
 
     `inputMetadata` (asset/file rows), `inputDatabaseMetadata` (database rows) carry `metadata`, `attributes`; `expanded` true: context, not an input file. `metadataSourceDatabases`: databases read. `renderedConfig` is the PRE-system-tag copy (`renderedConfigTruncated`);
     `renderedConfigLocation` (NOT only on truncation): the FULLY substituted body; `bucketId`: run bucket.

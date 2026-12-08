@@ -40,7 +40,7 @@ from common.workflows import executionRecords as er
 from common.workflows import executionOutputs as eo
 from common.workflows import executionValidation as ev
 from common.workflows import templateRender as tr
-from common.fileAttribution import folder_input_exclude_locations
+from common.fileAttribution import folder_input_exclude_locations, manifest_asset_nested_locations
 from common.s3 import region_routing_s3_client
 from models.common import VAMSGeneralErrorResponse
 
@@ -359,6 +359,10 @@ def prepare_next_pipeline(body, current_output_files=None):
         s3c, original_inputs, wf_exec_bucket, output_files_prefix,
         envelope_context=envelope_context, current_output_files=current_output_files)
     manifest["inputFiles"] = narrow_next_pipeline_inputs(body, manifest.get("inputFiles") or [])
+    # The locations of assets nested in this step's input assets, read from the location index as at step 1
+    table, name = _asset_table()
+    manifest["assetNestedLocations"] = manifest_asset_nested_locations(
+        table, manifest["inputFiles"], asset_table_name=name)
 
     if next_manifest_key:
         s3c.put_object(Bucket=wf_exec_bucket, Key=next_manifest_key,

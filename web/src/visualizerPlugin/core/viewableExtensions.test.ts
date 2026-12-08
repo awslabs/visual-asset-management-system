@@ -79,7 +79,7 @@ jest.mock("./PluginRegistry", () => {
 });
 
 const registrySpy = (): jest.Mock =>
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     require("./PluginRegistry").PluginRegistry.getInstance().getCompatibleViewers;
 
 describe("extensionOfFilename", () => {
