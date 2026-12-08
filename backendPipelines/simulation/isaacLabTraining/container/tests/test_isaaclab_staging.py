@@ -9,6 +9,7 @@ folder, and exports that folder to the Isaac Lab process. The job role can read 
 so nothing here may write outside the staging folder or read outside the asset root."""
 
 import importlib.util
+import io
 import json
 import os
 import sys
@@ -23,6 +24,11 @@ _BUCKET = "asset-bucket"
 _ROOT = "xid130a6/"
 _ROOT_URI = f"s3://{_BUCKET}/{_ROOT}"
 _OUTPUT_PREFIX = "s3://run-bucket/pipelines/isaacLab/JOB/output/3f2c9a10/files/"
+_MANIFEST_URI = "s3://run-bucket/pipelines/workflowExecutionInputs/E1/pipeline1/manifest.json"
+# The step's manifest as VAMS writes it for this asset when no other asset is stored inside it.
+_MANIFEST = {"inputFiles": [{"bucket": _BUCKET, "key": _ROOT + "Isaac/Sensors/HESAI/XT-32.usd",
+                             "assetRootBucket": _BUCKET, "assetRootS3Key": _ROOT}],
+             "assetNestedLocations": []}
 
 _OBJECTS = {
     _ROOT: b"",
@@ -39,9 +45,10 @@ _OBJECTS = {
 class FakeClient:
     """An S3 client over in-memory objects: prefix listings in key order and downloads to disk."""
 
-    def __init__(self, objects, fail_on=None):
+    def __init__(self, objects, fail_on=None, manifest=None):
         self.objects = dict(objects)
         self.fail_on = fail_on
+        self.manifest = _MANIFEST if manifest is None else manifest
         self.downloads = []
         self.transfer_configs = []
         outer = self
@@ -59,6 +66,10 @@ class FakeClient:
     def list_objects_v2(self, Bucket, Prefix, MaxKeys=1000):
         keys = sorted(k for k in self.objects if k.startswith(Prefix))[:MaxKeys]
         return {"Contents": [{"Key": k, "Size": len(self.objects[k])} for k in keys]} if keys else {}
+
+    def get_object(self, Bucket, Key):
+        assert f"s3://{Bucket}/{Key}" == _MANIFEST_URI, "only the step's manifest is read whole"
+        return {"Body": io.BytesIO(json.dumps(self.manifest).encode("utf-8"))}
 
     def download_file(self, bucket, key, filename, Config=None):
         if key == self.fail_on:
@@ -91,7 +102,8 @@ class FakeS3:
 def _stage(tmp_path, paths, objects=None, **client_kwargs):
     client = FakeClient(_OBJECTS if objects is None else objects, **client_kwargs)
     local_root = str(tmp_path / "assets")
-    staged = staging.stage_asset_files(FakeS3(client), {"rootS3Uri": _ROOT_URI, "paths": paths}, local_root)
+    staged = staging.stage_asset_files(FakeS3(client), {"rootS3Uri": _ROOT_URI, "paths": paths}, local_root,
+                                       manifest_s3_uri=_MANIFEST_URI)
     return staged, client, local_root
 
 
@@ -218,7 +230,7 @@ class TestLimits:
         client = FakeClient(_OBJECTS)
         with pytest.raises(RuntimeError, match="bytes free"):
             staging.stage_asset_files(FakeS3(client), {"rootS3Uri": _ROOT_URI, "paths": ["Isaac/"]},
-                                      str(tmp_path / "assets"))
+                                      str(tmp_path / "assets"), manifest_s3_uri=_MANIFEST_URI)
         assert client.downloads == []
 
     def test_a_failed_download_fails_the_run_naming_the_file(self, tmp_path):
@@ -266,7 +278,8 @@ class TestTheRunSeesTheStagedFolder:
         monkeypatch.setattr(main_module, "upload_training_results", lambda *a, **k: None)
         monkeypatch.setattr(main_module, "setup_checkpoint_dir", lambda config: str(tmp_path / "ckpt"))
         monkeypatch.setattr(main_module, "stage_asset_files",
-                            lambda s3, block: staging.stage_asset_files(s3, block, local_root))
+                            lambda s3, block, manifest_s3_uri=None: staging.stage_asset_files(
+                                s3, block, local_root, manifest_s3_uri=manifest_s3_uri))
         monkeypatch.delenv(staging.STAGED_ASSET_FILES_ENV, raising=False)
         monkeypatch.setattr(sys, "argv", ["__main__.py", json.dumps(job_config)])
         main_module.run_pipeline()
@@ -279,6 +292,7 @@ class TestTheRunSeesTheStagedFolder:
             "customEnvironmentS3Uri": f"{_ROOT_URI}environments/pkg.whl",
             "outputS3AssetFilesPath": _OUTPUT_PREFIX,
             "stageAssetFiles": {"rootS3Uri": _ROOT_URI, "paths": ["Isaac/"], "fileCount": 3, "totalBytes": 33},
+            "inputManifestS3Location": _MANIFEST_URI,
         }
         events, local_root = self._run(main_module, monkeypatch, tmp_path, job_config)
         install, train = events

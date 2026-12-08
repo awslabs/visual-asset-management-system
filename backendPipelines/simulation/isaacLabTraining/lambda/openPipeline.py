@@ -11,6 +11,7 @@ supply standing defaults for the fields it leaves blank.
 import json
 import re
 from datetime import datetime, timezone
+from typing import List, Optional
 import boto3
 from urllib.parse import urlparse
 from customLogging.logger import safeLogger
@@ -159,8 +160,12 @@ MAX_STAGED_ASSET_BYTES = 50 * 1024 ** 3
 # characters rather than bytes.
 MAX_STAGED_NAME_BYTES = 246
 
-# A VAMS file preview (`<file>.previewFile.<ext>`) belongs to the file it previews, not to the task.
-PREVIEW_FILE_MARKER = ".previewFile."
+# A VAMS file preview (`<file>.previewFile.<ext>`, the backend's `s3PathPatterns`) belongs to the file
+# it previews, not to the task.
+PREVIEW_FILE_PATTERN = ".previewFile."
+
+NESTED_LOCATIONS_UNKNOWN = ("stageAssetPaths cannot be used: the run does not list the locations of the "
+                            "assets stored inside its asset")
 
 _STAGE_PATH_CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
 _STAGE_PATH_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]*:")
@@ -816,26 +821,140 @@ def _is_staged_key(key: str, root_prefix: str) -> bool:
     folder marker (a key ending in ``/``) and not a VAMS file preview."""
     if key.endswith("/") or len(key) <= len(root_prefix):
         return False
-    return PREVIEW_FILE_MARKER not in key.rsplit("/", 1)[-1]
+    return PREVIEW_FILE_PATTERN not in key.rsplit("/", 1)[-1]
 
 
-def list_stage_asset_files(bucket: str, root_prefix: str, paths: list) -> dict:
+# `normalize_location`, `_is_preview_of`, `contains`, `candidate_locations` and `deeper_holder` repeat the
+# backend's location rule (`common/assetLocations.py`), because pipeline code cannot import `backend/`;
+# `backendPipelines/tests/test_isaaclab_stage_location_rule_matches_core.py` holds them to it.
+def normalize_location(key: Optional[str]) -> str:
+    """The location key in its stored S3 form: no leading ``/``; empty for no location."""
+    return (key or "").lstrip("/")
+
+
+def _is_preview_of(base_key: str, object_key: str) -> bool:
+    """Whether ``object_key`` is ``{base_key}.previewFile.{ext}``, a preview directly beside the base key."""
+    stem = base_key + PREVIEW_FILE_PATTERN
+    if not object_key.startswith(stem):
+        return False
+    extension = object_key[len(stem):]
+    return bool(extension) and "/" not in extension
+
+
+def contains(location: Optional[str], object_key: Optional[str]) -> bool:
+    """Whether an S3 object key belongs to an asset location.
+
+    A folder location contains every key that starts with it, the folder marker
+    itself included. A single-file location contains its own key, every key under
+    ``{file key}/`` and its own previews. An empty location contains nothing.
+    """
+    loc = normalize_location(location)
+    if not loc or not object_key:
+        return False
+    if loc.endswith("/"):
+        return object_key.startswith(loc)
+    return object_key == loc or object_key.startswith(loc + "/") or _is_preview_of(loc, object_key)
+
+
+def candidate_locations(object_key: Optional[str]) -> List[str]:
+    """The stored locations that could contain ``object_key``, deepest first: the key itself, the
+    single-file location whose companion folder marker it is, a preview's base, and each ancestor
+    folder ``X/`` with the single-file location ``X`` whose companion folder it is."""
+    key = normalize_location(object_key)
+    if not key:
+        return []
+    candidates = {key}
+    if key.endswith('/'):
+        candidates.add(key[:-1])
+    last_segment_start = key.rfind('/', 0, len(key) - 1) + 1
+    position = key.find(PREVIEW_FILE_PATTERN, last_segment_start)
+    while position > 0:
+        if _is_preview_of(key[:position], key):
+            candidates.add(key[:position])
+        position = key.find(PREVIEW_FILE_PATTERN, position + 1)
+    position = len(key) - 1 if key.endswith('/') else len(key)
+    while True:
+        position = key.rfind('/', 0, position)
+        if position <= 0:
+            break
+        candidates.add(key[:position + 1])
+        candidates.add(key[:position])
+    candidates.discard('')
+    return sorted(candidates, key=lambda c: (-len(c), c))
+
+
+def deeper_holder(location: Optional[str], nested_locations, object_key: Optional[str]) -> Optional[str]:
+    """The location among ``nested_locations`` (a set of locations nested in ``location``) that holds
+    ``object_key`` and is deeper than ``location``, the deepest one when several do; None when no nested
+    location holds the key. Reads only the key's candidate locations, so the cost does not grow with the
+    number of nested locations."""
+    if not nested_locations:
+        return None
+    depth = len(normalize_location(location))
+    key = normalize_location(object_key)
+    for candidate in candidate_locations(key):
+        if len(candidate) <= depth:
+            return None
+        if candidate in nested_locations and contains(candidate, key):
+            return candidate
+    return None
+
+
+def nested_locations_of_root(manifest, bucket, root):
+    """The stored locations of other assets nested in the run asset's location (``root`` in ``bucket``),
+    from the manifest's ``assetNestedLocations``, which VAMS writes when the execution starts: ``[]`` when
+    none are. None when the manifest does not say (no such field, or a record VAMS could not complete), so
+    a file of the asset named by a run setting cannot be shown to be the asset's own."""
+    records = manifest.get("assetNestedLocations") if isinstance(manifest, dict) else None
+    if not isinstance(records, list) or not bucket or not normalize_location(root):
+        return None
+    root = normalize_location(root)
+    for record in records:
+        if (isinstance(record, dict) and record.get("bucket") == bucket
+                and normalize_location(record.get("assetRootS3Key")) == root):
+            locations = record.get("locations")
+            if not isinstance(locations, list) or not all(isinstance(loc, str) for loc in locations):
+                return None
+            return locations
+    return []
+
+
+def stage_root_nested_locations(manifest, bucket, root_prefix):
+    """The stored locations of other assets nested in the asset whose files the run stages (``root_prefix``
+    in ``bucket``: its folder, or a single file's companion folder), from the manifest. None when no input
+    file the manifest lists has that asset root, or when the manifest does not list them."""
+    entries = manifest.get("inputFiles") if isinstance(manifest, dict) else None
+    for entry in entries if isinstance(entries, list) else ():
+        if not isinstance(entry, dict) or not bucket or entry.get("assetRootBucket") != bucket:
+            continue
+        root = normalize_location(entry.get("assetRootS3Key"))
+        if root and (root if root.endswith("/") else root + "/") == normalize_location(root_prefix):
+            return nested_locations_of_root(manifest, bucket, root)
+    return None
+
+
+def list_stage_asset_files(bucket: str, root_prefix: str, paths: list, nested_locations=frozenset()) -> dict:
     """``{key: size}`` of the files the ``stageAssetPaths`` selections name under the asset root.
 
     A path without a trailing ``/`` names the file of that name when one exists, and the folder of
     that name otherwise or as well; its siblings that merely share the prefix (``Isaac2/`` for
-    ``Isaac``) are not listed. A selection that names no file is rejected, and the listing stops as
-    soon as the total passes ``MAX_STAGED_ASSET_FILES`` or ``MAX_STAGED_ASSET_BYTES``, so a whole
-    bucket is never walked to find out it is too large.
+    ``Isaac``) are not listed. A key one of ``nested_locations`` holds is a file of another asset
+    stored inside this one and is left out, so it neither counts toward the limits nor matches a
+    path. A selection that names no file is rejected, and the listing stops as soon as the total
+    passes ``MAX_STAGED_ASSET_FILES`` or ``MAX_STAGED_ASSET_BYTES``, so a whole bucket is never
+    walked to find out it is too large.
     """
     client = _s3_client_for_bucket(bucket)
     paginator = client.get_paginator("list_objects_v2")
     files = {}
     total_bytes = 0
 
+    def own_file(key):
+        return _is_staged_key(key, root_prefix) and deeper_holder(root_prefix, nested_locations, key) is None
+
     def add(key, size):
         nonlocal total_bytes
-        if key in files or not _is_staged_key(key, root_prefix):
+        if key in files or not own_file(key):
             return False
         files[key] = size
         total_bytes += size
@@ -858,14 +977,14 @@ def list_stage_asset_files(bucket: str, root_prefix: str, paths: list) -> dict:
             first = (response.get("Contents") or [{}])[0]
             if first.get("Key") == exact:
                 add(exact, int(first.get("Size") or 0))
-                matched = _is_staged_key(exact, root_prefix)
+                matched = own_file(exact)
             folder = exact + "/"
         else:
             folder = root_prefix + path
         for page in paginator.paginate(Bucket=bucket, Prefix=folder):
             for obj in page.get("Contents", []):
                 key = obj["Key"]
-                if _is_staged_key(key, root_prefix):
+                if own_file(key):
                     matched = True
                     add(key, int(obj.get("Size") or 0))
         if not matched:
@@ -910,10 +1029,12 @@ def resolve_stage_asset_files(event, training_config) -> dict:
 
     Paths resolve against the asset root the workflow manifest names (``bucketAsset`` +
     ``inputAssetLocationKey``), never against a location the run configuration supplies, so a run
-    stages only files of the asset it executes against. They are counted and checked here, before a
-    GPU node is provisioned. The container receives the root and the validated paths, whose total
-    length is bounded, rather than the file list, which could pass the Batch command's size limit;
-    it lists them again and re-applies the limits and checks.
+    stages only files of the asset it executes against. Files of other assets stored inside it are
+    left out, by the locations the step's manifest lists (``assetNestedLocations``, read from
+    ``inputManifestS3Location``); a run whose manifest does not list them stages nothing and fails.
+    They are counted and checked here, before a GPU node is provisioned. The container receives the
+    root and the validated paths, whose total length is bounded, rather than the file list, which
+    could pass the Batch command's size limit; it lists them again and re-applies the limits and checks.
     """
     paths = stage_asset_paths(training_config)
     if not paths:
@@ -927,7 +1048,13 @@ def resolve_stage_asset_files(event, training_config) -> dict:
             "Ensure vamsExecute passes these through from the workflow.")
 
     root_prefix = asset_location_key if asset_location_key.endswith("/") else asset_location_key + "/"
-    files = list_stage_asset_files(bucket, root_prefix, paths)
+    # The nested locations come only from the manifest VAMS wrote for this step.
+    manifest = manifestHelper.fetch_manifest(s3_client, event.get("inputManifestS3Location", ""))
+    nested_locations = stage_root_nested_locations(manifest, bucket, root_prefix)
+    if nested_locations is None:
+        raise ValueError(NESTED_LOCATIONS_UNKNOWN)
+    nested_locations = frozenset(normalize_location(loc) for loc in nested_locations)
+    files = list_stage_asset_files(bucket, root_prefix, paths, nested_locations)
     require_stageable(files, root_prefix)
     total_bytes = sum(files.values())
     logger.info(f"stageAssetPaths {paths}: {len(files)} files, {total_bytes} bytes")
@@ -945,6 +1072,8 @@ def with_stage_asset_files(job_config, event, training_config):
     stage = resolve_stage_asset_files(event, training_config)
     if stage:
         job_config["stageAssetFiles"] = stage
+        # The step's manifest, from which the container reads the nested locations again.
+        job_config["inputManifestS3Location"] = event.get("inputManifestS3Location", "")
     return job_config
 
 

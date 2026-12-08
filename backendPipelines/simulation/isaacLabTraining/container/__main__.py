@@ -269,7 +269,7 @@ def run_pipeline():
 
     # Stage the asset files the task reads from disk, before any package code runs in the container
     if config.stage_asset_files:
-        stage_assets(s3, config)
+        stage_assets(s3, config, job_config.get("inputManifestS3Location"))
 
     # Download and install custom environment if provided
     if config.custom_environment_s3_uri:
@@ -437,16 +437,17 @@ def download_policy(s3: S3Client, config: PipelineConfig) -> str:
     return policy_path
 
 
-def stage_assets(s3: S3Client, config: PipelineConfig) -> dict:
+def stage_assets(s3: S3Client, config: PipelineConfig, manifest_s3_uri=None) -> dict:
     """Stage the run's asset files (trainingConfig.stageAssetPaths) and export their folder.
 
     The files keep their asset-relative paths under the staging folder, which the Isaac Lab process
-    inherits as STAGED_ASSET_FILES_ENV; see utils/aws/staging.py.
+    inherits as STAGED_ASSET_FILES_ENV; files of assets stored inside the run's asset are left out by
+    the step's manifest (``manifest_s3_uri``); see utils/aws/staging.py.
     """
     paths = config.stage_asset_files.get("paths")
     shown = ", ".join(str(p) or "/" for p in paths) if isinstance(paths, list) else repr(paths)
     print(f"Staging asset files: {shown}")
-    staged = stage_asset_files(s3, config.stage_asset_files)
+    staged = stage_asset_files(s3, config.stage_asset_files, manifest_s3_uri=manifest_s3_uri)
     os.environ[STAGED_ASSET_FILES_ENV] = staged["path"]
     print(f"Staged {staged['files']} asset files ({staged['bytes']} bytes) in {staged['seconds']} s; "
           f"{STAGED_ASSET_FILES_ENV}={staged['path']}")
