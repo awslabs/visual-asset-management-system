@@ -13,6 +13,8 @@ import {
     isZipDownloadsEnabled,
     ZIP_DOWNLOADS_TAB_ID,
 } from "../zipDownloads/zipDownloads";
+import { addonAssetTabs, AssetTabEntry } from "../../addons/addonAssetTabs";
+import { customAssetTabs } from "../../custom/customAssetTabs";
 
 // Lazy load the tab components
 const FileManagerTab = React.lazy(() => import("./tabs/FileManagerTab"));
@@ -34,6 +36,54 @@ const BASE_TAB_IDS = [
     "versions",
     "compliance",
 ];
+
+/**
+ * The add-on then custom lane tabs whose `isVisible` resolved true for this asset. A pending,
+ * rejected or false predicate leaves the tab out, and an entry whose id repeats a reserved id or an
+ * earlier lane id is skipped, so a lane entry never replaces a core tab.
+ */
+const useVisibleLaneTabs = (
+    databaseId: string,
+    assetId: string,
+    reservedIds: string[]
+): AssetTabEntry[] => {
+    const [visible, setVisible] = useState<AssetTabEntry[]>([]);
+    const reservedKey = reservedIds.join("|");
+    useEffect(() => {
+        let cancelled = false;
+        setVisible([]);
+        const taken = new Set(reservedIds);
+        const entries: AssetTabEntry[] = [];
+        for (const entry of [...addonAssetTabs, ...customAssetTabs]) {
+            if (taken.has(entry.id)) {
+                console.error(
+                    `Asset tab "${entry.id}" repeats an existing tab id and is not shown`
+                );
+                continue;
+            }
+            taken.add(entry.id);
+            entries.push(entry);
+        }
+        Promise.allSettled(entries.map((entry) => entry.isVisible({ databaseId, assetId }))).then(
+            (results) => {
+                if (cancelled) return;
+                setVisible(
+                    entries.filter(
+                        (_, index) =>
+                            results[index].status === "fulfilled" &&
+                            (results[index] as PromiseFulfilledResult<boolean>).value === true
+                    )
+                );
+            }
+        );
+        return () => {
+            cancelled = true;
+        };
+        // reservedKey stands for reservedIds, which is a new array on every render.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [databaseId, assetId, reservedKey]);
+    return visible;
+};
 
 interface TabbedContainerProps {
     assetName: string;
@@ -67,8 +117,17 @@ export const TabbedContainer: React.FC<TabbedContainerProps> = ({
 }) => {
     // The feature switches are applied before the app renders, so one reading per mount is enough.
     const [zipDownloadsEnabled] = useState(() => isZipDownloadsEnabled());
+    const laneTabs = useVisibleLaneTabs(
+        databaseId,
+        assetId,
+        zipDownloadsEnabled ? [...BASE_TAB_IDS, ZIP_DOWNLOADS_TAB_ID] : BASE_TAB_IDS
+    );
+    const laneTabIds = laneTabs.map((entry) => entry.id).join("|");
     const isKnownTab = (id?: string | null): id is string =>
-        !!id && (BASE_TAB_IDS.includes(id) || (zipDownloadsEnabled && id === ZIP_DOWNLOADS_TAB_ID));
+        !!id &&
+        (BASE_TAB_IDS.includes(id) ||
+            (zipDownloadsEnabled && id === ZIP_DOWNLOADS_TAB_ID) ||
+            laneTabs.some((entry) => entry.id === id));
     // File Manager is active by default (a file path to navigate to opens there); `?tab=` picks
     // another tab, such as the Download Queue a newly created zip job links to.
     const [activeTabId, setActiveTabId] = useState(() =>
@@ -80,6 +139,14 @@ export const TabbedContainer: React.FC<TabbedContainerProps> = ({
         // isKnownTab only reads the mount-time feature switch.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [requestedTabId]);
+    // A `?tab=` naming a lane tab opens it once that tab's predicate resolves.
+    useEffect(() => {
+        if (requestedTabId && laneTabs.some((entry) => entry.id === requestedTabId)) {
+            setActiveTabId(requestedTabId);
+        }
+        // Runs when the visible lane tabs change; the requested id alone is the effect above.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [laneTabIds]);
 
     return (
         <ErrorBoundary componentName="Tabbed Container">
@@ -217,6 +284,30 @@ export const TabbedContainer: React.FC<TabbedContainerProps> = ({
                                       },
                                   ]
                                 : []),
+                            // Add-on tabs, then the fork's: each in its own error boundary and Suspense
+                            ...laneTabs.map((entry) => ({
+                                id: entry.id,
+                                label: entry.label,
+                                content: (
+                                    <ErrorBoundary componentName={entry.label}>
+                                        <Suspense
+                                            fallback={
+                                                <LoadingSpinner
+                                                    text={`Loading ${entry.label}...`}
+                                                />
+                                            }
+                                        >
+                                            <entry.Tab
+                                                databaseId={databaseId}
+                                                assetId={assetId}
+                                                assetName={assetName}
+                                                assetVersionId={assetVersionId}
+                                                isActive={activeTabId === entry.id}
+                                            />
+                                        </Suspense>
+                                    </ErrorBoundary>
+                                ),
+                            })),
                         ]}
                     />
                 </div>
