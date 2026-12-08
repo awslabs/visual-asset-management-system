@@ -353,9 +353,12 @@ def aux_bucket_asset_file_base(database_id: str, asset_file_key: str) -> str:
     Returns:
         The auxiliary-bucket prefix, with a trailing slash
     """
-    key = (asset_file_key or "").strip('/')
-    base = (database_id or "").strip('/')
-    return f"{base}/{key}/" if key else f"{base}/"
+    key = (asset_file_key or "").lstrip('/')
+    base = (database_id or '').strip('/')
+    if not key:
+        return f"{base}/"
+    # The prefix is the key as stored: trailing slashes are kept
+    return f"{base}/{key}" if key.endswith('/') else f"{base}/{key}/"
 
 def delete_assetAuxiliary_files(prefix, keep=None):
     """Permanently delete the auxiliary files under a prefix, with every version and delete marker
