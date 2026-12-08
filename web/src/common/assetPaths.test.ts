@@ -92,7 +92,17 @@ describe("dependencyDownloadKey", () => {
         // Without the "/", the route reads a path that starts like the location as a full key.
         expect(dependencyDownloadKey("team1/a1/part.usd", "team1/a1/")).toBe("/team1/a1/part.usd");
         expect(dependencyDownloadKey("data/pot.usd", "db1/a1/")).toBe("/data/pot.usd");
-        expect(dependencyDownloadKey("/data/pot.usd", "db1/a1/")).toBe("/data/pot.usd");
+    });
+
+    it("names a key with an empty segment by that key, not the key one slash short (#2442)", () => {
+        const location = "projects/building-a/";
+        const path = pathInAsset("projects/building-a//x", location);
+        expect(path).toBe("/x");
+        expect(dependencyDownloadKey(path, location)).toBe("//x");
+        const file = "projects/model.glb";
+        expect(dependencyDownloadKey(pathInAsset("projects/model.glb///x", file), file)).toBe(
+            "///x"
+        );
     });
 
     it("[control] sends the name as it is when the location is unknown", () => {

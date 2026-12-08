@@ -1470,3 +1470,40 @@ class TestGetPhysnaAssetAndDeleteFields:
 
         pc.delete_physna_metadata_fields(FakeClient(), "tenant-1", "uuid-1", [])
         assert calls == []
+
+
+class TestPhysnaPathKeepsEmptySegments:
+    """``/x.glb`` and ``//x.glb`` are two files in an asset (#1977) and need two Physna paths (#2470)."""
+
+    def test_a_file_with_an_empty_leading_segment_has_its_own_path(self):
+        from backend.backend.handlers.addon.physna.physnaCommon import build_physna_path
+
+        assert build_physna_path("db", "a1", "/x.glb") == "db/a1/x.glb"
+        assert build_physna_path("db", "a1", "//x.glb") == "db/a1/%2F/x.glb"
+        assert build_physna_path("db", "a1", "//x.glb") != build_physna_path("db", "a1", "/x.glb")
+
+    def test_interior_empty_segments_are_named(self):
+        from backend.backend.handlers.addon.physna.physnaCommon import build_physna_path
+
+        assert build_physna_path("db", "a1", "/a//b.glb") == "db/a1/a/%2F/b.glb"
+        assert build_physna_path("db", "a1", "///x.glb") == "db/a1/%2F/%2F/x.glb"
+
+    def test_the_path_without_its_marker_is_the_same_file(self):
+        from backend.backend.handlers.addon.physna.physnaCommon import build_physna_path
+
+        assert build_physna_path("db", "a1", "x.glb") == build_physna_path("db", "a1", "/x.glb")
+
+    def test_the_folder_path_follows(self):
+        from backend.backend.handlers.addon.physna.physnaCommon import build_physna_folder_path
+
+        assert build_physna_folder_path("db", "a1", "//x.glb") == "db/a1/%2F"
+
+    def test_the_listing_path_maps_back_to_the_path_in_the_asset(self):
+        from backend.backend.handlers.addon.physna.physnaCommon import (
+            build_physna_path,
+            relative_path_from_physna,
+        )
+
+        for relative in ("/x.glb", "//x.glb", "/a//b.glb", "///x.glb", "/sub/m.glb"):
+            below_asset = build_physna_path("db", "a1", relative)[len("db/a1/"):]
+            assert relative_path_from_physna(below_asset) == relative
