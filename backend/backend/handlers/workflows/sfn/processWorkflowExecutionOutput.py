@@ -53,6 +53,7 @@ from common.workflows import outputPathExtension as ope
 from common.workflows import executionLogCapture as elc
 from common.workflows import executionLocks as el
 from common import largeObjectCopy as loc
+from common.constants import SYSTEM_USER_ID
 
 logger = safeLogger(service_name="ProcessWorkflowExecutionOutput")
 
@@ -1160,7 +1161,7 @@ def process_external_upload(upload_id, asset_id, database_id, upload_type, files
         # request context, which carries no authorizer claims for trigger-launched executions.
         # A cross-call on behalf of an end user carries that user's MFA state so MFA-gated roles
         # are not activated for a non-MFA session.
-        cross_call = {"userName": change_user_id or "SYSTEM_USER"}
+        cross_call = {"userName": change_user_id or SYSTEM_USER_ID}
         if mfa_enabled is not None:
             cross_call["mfaEnabled"] = bool(mfa_enabled)
         lambda_payload = {
@@ -1433,7 +1434,7 @@ def process_metadata_file(bucket_name, s3_key, metadata_path_key, database_id, a
                 },
                 'body': json.dumps(request_body),
                 'lambdaCrossCall': {
-                    'userName': 'SYSTEM_USER',
+                    'userName': SYSTEM_USER_ID,
                     **({'workflowExecutionId': workflow_execution_id}
                        if workflow_execution_id else {}),
                 }
@@ -2492,7 +2493,7 @@ def _execution_ids(body):
 
 def _initiator(body):
     user = body.get("executingUserName")
-    return user if user and user != "SYSTEM_USER" else None
+    return user if user and user != SYSTEM_USER_ID else None
 
 
 def _log_execution_end(audit_event, body, status, start_date, details=None):
@@ -2627,7 +2628,7 @@ def lambda_handler(event, context):
         operation_allowed_on_asset = False
         
         # Special handling for SYSTEM_USER (pipeline executions)
-        if event.get('executingUserName') == 'SYSTEM_USER':
+        if event.get('executingUserName') == SYSTEM_USER_ID:
             logger.info("SYSTEM_USER detected - bypassing authorization for pipeline execution")
             operation_allowed_on_asset = True
         elif len(claims_and_roles["tokens"]) > 0:
@@ -2654,7 +2655,7 @@ def lambda_handler(event, context):
             # carries that user's MFA state from the launch claims. A SYSTEM_USER execution
             # (trigger-launched) leaves it unset, keeping the system cross-call default.
             write_back_mfa_enabled = (
-                None if event.get('executingUserName') == 'SYSTEM_USER'
+                None if event.get('executingUserName') == SYSTEM_USER_ID
                 else bool(claims_and_roles.get("mfaEnabled", False)))
 
             # This state is retried on States.Timeout and transient Lambda faults, ingestion MOVES each

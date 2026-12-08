@@ -64,6 +64,8 @@ To create multiple metadata entries at once:
 
 The bulk operation response indicates how many items succeeded and failed, with detailed error messages for any failures.
 
+**Save All** saves in `REPLACE_ALL` mode, and VAMS decides that mode when you save: it needs permission to create, change and delete metadata on the asset, file or database (the `POST`, `PUT` and `DELETE` actions on it). **Save All** is offered to a role that may change metadata there, so for a role that may change it but not create or delete it, the save is refused.
+
 ![Asset detail page showing metadata section with key-value pairs](/img/view_asset_page_20261109_v2.7.png)
 
 ## Editing metadata

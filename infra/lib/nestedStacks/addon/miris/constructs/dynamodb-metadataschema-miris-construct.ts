@@ -9,6 +9,7 @@ import { Construct } from "constructs";
 import { storageResources } from "../../../storage/storageBuilder-nestedStack";
 import { SEED_CUSTOM_RESOURCE_SERVICE_TIMEOUT } from "../../../../helper/seedCustomResource";
 import mirisStreamSchema from "./dynamodb-metadataschema-miris-stream.json";
+import { SYSTEM_USER_ID } from "../../../../../common/systemIdentity";
 
 export interface DynamoDbMetadataSchemaMirisConstructProps {
     customResourceRole: iam.IRole;
@@ -16,7 +17,7 @@ export interface DynamoDbMetadataSchemaMirisConstructProps {
 }
 
 /** `modifiedBy` of the schema while no user has edited it since a deployment wrote it. */
-const SEED_WRITER = { ":systemUser": { S: "SYSTEM_USER" } };
+const SEED_WRITER = { ":systemUser": { S: SYSTEM_USER_ID } };
 
 /**
  * Deploys the GLOBAL "Miris stream" file metadata schema to the metadata schema table.
@@ -64,10 +65,10 @@ export class DynamoDbMetadataSchemaMirisConstruct extends Construct {
                         BOOL: mirisStreamSchema.enabled,
                     },
                     createdBy: {
-                        S: "SYSTEM_USER",
+                        S: SYSTEM_USER_ID,
                     },
                     modifiedBy: {
-                        S: "SYSTEM_USER",
+                        S: SYSTEM_USER_ID,
                     },
                 },
                 ConditionExpression: conditionExpression,

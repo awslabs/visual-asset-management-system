@@ -56,7 +56,7 @@ const AutomationActions: React.FC<AutomationActionsProps> = ({
     const [modalOpen, setModalOpen] = useState(false);
     // Running a workflow needs the execute route in the role's allowed routes (the API still
     // authorizes the launch). The caller's own reason (an archived selection) is shown first.
-    const { loading, failed, can } = useAllowedRoutes();
+    const { loading, failed, can } = useAllowedRoutes({ databaseId, assetId });
     const routeReason = routeDisabledReason(
         loading,
         failed,
