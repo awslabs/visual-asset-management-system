@@ -1094,6 +1094,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Security** Dependency update to resolve security advisories: `dompurify` 3.5.0 (`web/`, the Cesium 3D Tileset viewer install in `web/customInstalls/cesium`, and the documentation site). ([#2318](https://github.com/awslabs/visual-asset-management-system/issues/2318))
 -   **Security** Dependency update to resolve a security advisory: `terser` 5.51.4 (Miris viewer install bundle build in `web/customInstalls/miris`; GHSA-6jpm-p5cq-9q44). ([#2506](https://github.com/awslabs/visual-asset-management-system/issues/2506))
 -   **Backend and web tests** The single-file asset path rule is stated once, in a table of cases that the backend and web tests both read, so the two copies of the rule cannot drift apart while each suite still passes. Test harness only; nothing deployed changes. ([#2375](https://github.com/awslabs/visual-asset-management-system/issues/2375))
+-   **Pipelines tests** The Lambda images' named-release `dnf` guard also reads exec-form `RUN` instructions and commands behind `env`, `sh -c` or `bash -c`, refuses a `--releasever` that is not a dated release whatever the command (an `install --releasever=latest` included), and fails on an option it does not know before the command word instead of reading that option's value as the command. Before, these forms passed without being checked. ([#2349](https://github.com/awslabs/visual-asset-management-system/issues/2349))
 
 ### Known Outstanding Issues
 
