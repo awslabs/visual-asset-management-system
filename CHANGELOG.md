@@ -397,6 +397,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
+-   **CDK** With the ModelOps or RapidPipeline (Amazon ECS) pipeline enabled and an external asset bucket registered, `cdk synth` no longer stops on CDK Nag `AwsSolutions-IAM5` findings for that bucket's object ARN on the pipeline's Lambda functions. ([#2537](https://github.com/awslabs/visual-asset-management-system/issues/2537))
 -   **Backend** The auxiliary data prefix of an asset or folder key is the key as stored, and Feature / FeatureCollection location values are unwrapped to a fixed depth limit. (#2494)
 -   **Backend** Per-asset notification topics get collision-free names; an operator utility gives assets that share a topic their own topic. (#2492)
 -   **Backend** Asset notifications check each recipient at send time and honor an unsubscribe that was made while its confirmation was still pending; a subscriber ID that is not an email address is always checked. ([#2484](https://github.com/awslabs/visual-asset-management-system/pull/2484))
