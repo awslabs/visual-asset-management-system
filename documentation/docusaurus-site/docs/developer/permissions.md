@@ -249,7 +249,7 @@ The other DELETE routes of the role sit in their own constraint, each matched by
 }
 ```
 
-`ends_with` `/archiveAsset` matches `/database/{id}/assets/{id}/archiveAsset` and does **not** match `/database/{id}/assets/{id}/deleteAsset`, whatever the asset id holds: an id cannot contain `/`, so the last segment is always the route's own name. This is the Tier 1 enforcement that distinguishes archive from permanent delete. Do not match a route with `contains` on a word that a caller-chosen id or name can carry; anchor it on the route's last segment as above.
+`ends_with` `/archiveAsset` matches `/database/{id}/assets/{id}/archiveAsset` and does **not** match `/database/{id}/assets/{id}/deleteAsset`: the last segment of an archive route is always the route's own name. This is the Tier 1 enforcement that distinguishes archive from permanent delete. Do not match a route with `contains` on a word that a caller-chosen id or name can carry; anchor it on the route's last segment as above.
 
 **Example constraint: Asset entity (DELETE for archive, protected by Tier 1)**
 
