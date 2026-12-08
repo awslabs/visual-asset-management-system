@@ -16,14 +16,13 @@ token is tied to the caller and the request that received it, and it expires. On
 Every class runs the same six checks through the module's lambda_handler against a moto table, with a
 caller who may read some rows and not others:
 
-  1. a page whose last row read is one the caller may not read returns a token that shows nothing of
-     that row's key;
+  1. every token the listing returns is opaque: none of the table's key values can be read from it;
   2. the token presented by another caller is refused (400 "Invalid pagination token");
   3. the token presented on another route, with another path parameter or another filter is refused;
   4. a start token in the format listings issued before (base64 JSON of a real key) is refused;
   5. an expired token is refused;
-  6. paging with a small page returns every allowed row once, in the order of one large page, and no
-     token in the walk shows the key of a row the caller may not read.
+  6. paging with a small page returns every listed row once, in the order of one large page, and every
+     token in the walk is opaque.
 
 and four key-read checks, with the key read from a Secrets Manager stand-in as a cold Lambda reads it:
 a listing that fits one page reads no key; walking every page reads it once; a key that cannot be read
@@ -201,7 +200,7 @@ class _SealedTokenContract:
     def _replay(self, store, token, **kwargs):
         return self.request(store, dict(self.FIRST_PAGE, startingToken=token), **kwargs)
 
-    def test_a_page_that_ends_on_a_withheld_row_returns_an_opaque_token(self, store):
+    def test_every_token_is_opaque(self, store):
         message = self._first_page(store)
         assert set(self.ids(message)) <= set(self.ALLOWED_IN_ORDER), message
         assert_token_reveals_nothing(message["NextToken"], *self.WITHHELD)

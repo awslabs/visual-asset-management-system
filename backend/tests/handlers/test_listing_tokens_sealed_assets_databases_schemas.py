@@ -2,15 +2,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """Continuation tokens of the asset, database, bucket and metadata schema listings are opaque and tied to the caller and the request (common.pagingToken).
 
-Each listing runs through its Lambda handler over a small in-memory table whose rows the caller may
-or may not read. For every listing:
+Each listing runs through its Lambda handler over a small in-memory table and a stand-in
+authorization that lists some rows to the caller and not others. For every listing:
 
-- the NextToken of a page that ends on a row the caller cannot read names no attribute of that row;
+- every NextToken is opaque: none of the table's key values can be read from it;
 - a token is refused (400 "Invalid pagination token") when another user presents it, on another
   path or with another scope parameter, in the format listings used to issue (base64 JSON of the
   key), or after it expired;
 - walking the listing one row per page returns every row the caller can read exactly once, in
-  table order, and no token on the way names a row the caller cannot read.
+  table order, and every token on the way is opaque.
 """
 import json
 from contextlib import ExitStack
@@ -363,10 +363,10 @@ def _first_token(listing, user="alice"):
 @pytest.mark.unit
 @pytest.mark.parametrize("listing", LISTINGS, ids=lambda listing: listing.name.split()[0])
 class TestListingTokens:
-    def test_a_page_ending_on_an_unreadable_row_names_none_of_it(self, listing):
+    def test_every_token_is_opaque(self, listing):
         status, body = listing.call("alice")
         assert status == 200, body
-        assert listing.items(body) == [], "the first row is one the caller cannot read"
+        assert listing.items(body) == [], "the first row is not listed for this caller"
         assert_token_reveals_nothing(body["NextToken"], *listing.hidden_values())
 
     def test_another_user_cannot_resume_the_listing(self, listing):

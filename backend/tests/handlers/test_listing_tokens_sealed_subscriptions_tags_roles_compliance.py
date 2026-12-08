@@ -3,23 +3,22 @@
 """Continuation tokens of the subscription, tag, tag type, role and compliance listings are opaque,
 tied to the caller and the request, and expire (common.pagingToken).
 
-Each listing runs through its Lambda handler over a few rows, some of which the caller may not
-read. For every listing:
+Each listing runs through its Lambda handler over a few rows, some of which are not listed for the
+caller. For every listing:
 
-- the NextToken of a page that ends on a row the caller cannot read names nothing of that row;
+- every NextToken is opaque: none of the table's key values can be read from it;
 - a token is refused (400 "Invalid pagination token") when another user presents it, on another
   route or with another scope parameter, in the format the listing issued before (the paginator's
   own token, or base64 JSON of the key), or after it expired;
-- walking the listing one row per page returns every row the caller can read exactly once, in the
-  order of one large page, and no token on the way names a row the caller cannot read;
+- walking the listing one row per page returns every listed row exactly once, in the order of one
+  large page, and every token on the way is opaque;
 - the key behind the tokens is read only when a token is issued or read, once per process, and a
   key that cannot be read answers 500 naming nothing, and is read again on the next request.
 
 The subscription, tag, tag type and role listings page with the boto3 paginator: its own NextToken
 is sealed, so the paginator runs for real over an in-memory scan. The compliance listings read moto
-tables built from the CDK definitions. Their page ends on a refused row when its decision budget
-is spent (`listing.query_page`), so the walks run with that budget at zero: each page decides one
-row.
+tables built from the CDK definitions; the walks run with the decision budget
+(`listing.query_page`) at zero, so each page decides one row.
 """
 import json
 import os
@@ -635,7 +634,7 @@ class _TokenChecks:
         assert status == 400, body
         assert INVALID in body["message"], body
 
-    def test_a_page_ending_on_an_unreadable_row_names_none_of_it(self):
+    def test_every_token_is_opaque(self):
         status, body = self.listing.call("alice")
         assert status == 200, body
         items, token = self.listing.page(body)
