@@ -5,6 +5,7 @@
 
 import type { LngLatBoundsLike } from "maplibre-gl";
 import type { LocationData } from "./locationUtils";
+import { clampMapLatitude } from "./coordinates";
 
 /** Degrees added on every side, so a single point or a straight line still has an area to frame. */
 export const BOUNDS_PADDING_DEGREES = 0.01;
@@ -56,8 +57,10 @@ function geometryParts(geom: any, parts: Array<{ lons: number[]; lats: number[] 
     const vertices = (coords: any, into: { lons: number[]; lats: number[] }) => {
         if (!Array.isArray(coords)) return;
         if (typeof coords[0] === "number" && typeof coords[1] === "number") {
-            into.lons.push(coords[0]);
-            into.lats.push(coords[1]);
+            if (Number.isFinite(coords[0]) && Number.isFinite(coords[1])) {
+                into.lons.push(coords[0]);
+                into.lats.push(clampMapLatitude(coords[1]));
+            }
             return;
         }
         for (const c of coords) vertices(c, into);
@@ -96,7 +99,8 @@ export function locationDataBounds(items: LocationData[]): LngLatBoundsLike | nu
 
     for (const item of items) {
         if (item.type === "point" && item.latitude !== undefined && item.longitude !== undefined) {
-            parts.push({ lons: [item.longitude], lats: [item.latitude] });
+            if (!Number.isFinite(item.latitude) || !Number.isFinite(item.longitude)) continue;
+            parts.push({ lons: [item.longitude], lats: [clampMapLatitude(item.latitude)] });
             continue;
         }
         if (item.type === "geojson" && item.geoJson) {
@@ -111,7 +115,13 @@ export function locationDataBounds(items: LocationData[]): LngLatBoundsLike | nu
         parts.map((part) => [Math.min(...part.lons), Math.max(...part.lons)] as [number, number])
     );
     return [
-        [west - BOUNDS_PADDING_DEGREES, Math.min(...lats) - BOUNDS_PADDING_DEGREES],
-        [east + BOUNDS_PADDING_DEGREES, Math.max(...lats) + BOUNDS_PADDING_DEGREES],
+        [
+            west - BOUNDS_PADDING_DEGREES,
+            clampMapLatitude(Math.min(...lats) - BOUNDS_PADDING_DEGREES),
+        ],
+        [
+            east + BOUNDS_PADDING_DEGREES,
+            clampMapLatitude(Math.max(...lats) + BOUNDS_PADDING_DEGREES),
+        ],
     ];
 }

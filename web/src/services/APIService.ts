@@ -418,7 +418,6 @@ export const createUpdateElements = async ({ pluralName, config }: any) => {
 export const fetchAllDatabases = async () => {
     try {
         let response = await apiClient.get("database", {});
-        console.log("Raw databases response:", response);
 
         // If response is directly an array, return it
         if (Array.isArray(response)) {
