@@ -180,7 +180,12 @@ class _Resource:
 
 
 def _refuse_aws_call(self, operation_name, api_params):
-    _Recorder.aws_calls.append(operation_name)
+    # A CloudWatch Logs write comes from the audit and error logging (customLogging/auditLogging.py),
+    # not a handler step, and runs only when an earlier test in the process left the audit log group
+    # names resolvable; it is refused like any other call but not recorded as a cause.
+    service = getattr(getattr(getattr(self, "meta", None), "service_model", None), "service_name", None)
+    if service != "logs":
+        _Recorder.aws_calls.append(operation_name)
     raise AssertionError(f"a real AWS call: {operation_name}")
 
 
