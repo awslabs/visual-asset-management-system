@@ -36,7 +36,9 @@ list value, an item that also grants another action or a deny or grants users as
 words next to a ``criteriaAnd``, and any other ``api`` allow criterion on ``route__path`` that does not
 match whole route segments: a ``contains`` or ``ends_with`` value that does not begin with ``/``, and, on
 an item that allows DELETE, a ``contains`` value of a single segment with no closing ``/`` (such as
-``/comments``). An item whose criteria or permissions cannot be read is reported too.
+``/comments``). An item whose criteria or permissions cannot be read is reported too, and so is an item
+in the anchored form whose ``ends_with`` value is neither a string nor a list of strings; a list of strings
+counts as each of its members, as the authorizer reads it.
 
 Every decision is one line of ``archiveRouteConstraints-<dry-run|execute>-report-<UTC time>.jsonl``,
 written as it is made: the output directory and the report are created before the first read, so a run
@@ -194,12 +196,19 @@ def _is_delete_allow(entry: Dict) -> bool:
 def _anchored_words(criteria_and: list, criteria_or: list) -> Tuple[List[str], bool]:
     """The archive words an item's criteria grant in the anchored form (empty when not that form), and
     whether its criteriaAnd is exactly the template's two criteria. Any further criteriaAnd narrows the
-    grant, so such an item does not cover what the template's constraint gives."""
+    grant, so such an item does not cover what the template's constraint gives. An ends_with list value is the
+    OR of its members, as the authorizer reads it; any other value that is not text makes the item unreadable."""
     if not all(any(isinstance(c, dict) and all(c.get(k) == v for k, v in wanted.items()) for c in criteria_and)
                for wanted in ANCHORED_AND):
         return [], False
-    suffixes = {c.get('value') for c in criteria_or
-                if isinstance(c, dict) and c.get('field') == ROUTE_FIELD and c.get('operator') == 'ends_with'}
+    suffixes = set()
+    for c in criteria_or:
+        if isinstance(c, dict) and c.get('field') == ROUTE_FIELD and c.get('operator') == 'ends_with':
+            raw = c.get('value')
+            values = raw if isinstance(raw, list) else [raw]
+            if not all(isinstance(value, str) for value in values):
+                raise UnreadableConstraint('an ends_with route criterion value is not a string or a list of strings')
+            suffixes.update(values)
     words = [word for word in ARCHIVE_WORDS if WORD_SUFFIX[word] in suffixes]
     return words, len(criteria_and) == len(ANCHORED_AND)
 

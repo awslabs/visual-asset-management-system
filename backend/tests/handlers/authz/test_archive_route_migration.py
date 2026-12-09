@@ -422,6 +422,26 @@ class TestTheEarlierFormIsMoved:
         assert result["counts"][step.OUTCOME_NARROWED] == 1
         assert result["counts"][step.OUTCOME_REVIEW] == 0
 
+    @pytest.mark.parametrize("suffixes, added", [(["/archiveAsset", "/archiveFile"], []),
+                                                 (["/archiveAsset"], ["/archiveFile"])], ids=["both", "one"])
+    def test_an_anchored_constraint_with_a_list_value_covers_its_words(
+            self, tmp_path, enforcer_for, suffixes, added):
+        """A list value is the OR of its members, as the authorizer reads it."""
+        listed = _api("listed-archive", [_route("starts_with", "/database/"), _route("contains", "/assets/")],
+                      [_route("ends_with", suffixes)])
+        table = _Table(_stored_items(_pre_v27_database_user() + [listed]))
+        result = _run(table, tmp_path)
+        lines = _report(result)
+        assert [(line["kind"], line["outcome"]) for line in lines] == [
+            ("anchoredConstraint", step.OUTCOME_ADDED if added else step.OUTCOME_ALREADY_ANCHORED),
+            ("earlierForm", step.OUTCOME_NARROWED)]
+        assert lines[0].get("suffixes", []) == added
+        assert (_written_id() in table.items) is bool(added)
+        enforcer = enforcer_for(table.stored())
+        for word in step.ARCHIVE_WORDS:
+            assert enforcer.enforce(_api_obj(_asset_path("a1", word)), "DELETE") is True, word
+        assert enforcer.enforce(_api_obj(_asset_path("x-archiveAsset", "deleteAsset")), "DELETE") is False
+
     def test_a_network_error_midway_keeps_the_lines_decided_before_it(self, tmp_path):
         table = _Table(_stored_items(_pre_v27_database_user(ROLE) + _pre_v27_database_user(OTHER_ROLE)))
         original_update = table.update_item
@@ -664,6 +684,19 @@ class TestShapesTheStepDoesNotDecide:
         result = _run(table, tmp_path)
         assert table.writes == []
         assert [line["outcome"] for line in _report(result)] == [step.OUTCOME_UNREADABLE]
+
+    @pytest.mark.parametrize("value", [{"a": 1}, ["/archiveAsset", 1]], ids=["object", "list-with-a-number"])
+    def test_an_anchored_form_value_that_is_not_text_is_unreadable_and_the_rest_is_decided(self, tmp_path, value):
+        odd = _api("odd", [_route("starts_with", "/database/"), _route("contains", "/assets/")],
+                   [_route("ends_with", value)])
+        table = _Table(_stored_items([odd] + _pre_v27_database_user(OTHER_ROLE)))
+        result = _run(table, tmp_path)
+        assert [(line.get("role"), line["kind"], line["outcome"]) for line in _report(result)] == [
+            (OTHER_ROLE, "anchoredConstraint", step.OUTCOME_ADDED),
+            (OTHER_ROLE, "earlierForm", step.OUTCOME_NARROWED),
+            (ROLE, "unreadable", step.OUTCOME_UNREADABLE)]
+        assert "odd#group#r" in table.items
+        assert step.exit_status(result) == 0
 
     def test_a_deny_with_a_word_is_not_reported(self, tmp_path):
         table = _Table(_stored_items([_api("d", [], [_route("contains", "archiveAsset")],
