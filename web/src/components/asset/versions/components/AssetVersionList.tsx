@@ -25,6 +25,9 @@ import { useAssetArchived } from "../../../../context/ArchivedAssetContext";
 import { versionFilePath } from "../versionFilePath";
 import { ROW_ACTIONS_STICKY_COLUMNS } from "../../../compliance/rowActions";
 
+/** The Comment column's minimum width: a wrapped comment stays readable beside the pinned Actions. */
+export const COMMENT_COLUMN_MIN_WIDTH = 220;
+
 interface AssetVersionListProps {
     onRevertVersion: (version: AssetVersion) => void;
     /** Set when the role may not revert: each Revert button is greyed with this reason. */
@@ -464,6 +467,9 @@ export const AssetVersionList: React.FC<AssetVersionListProps> = ({
             header: "Comment",
             cell: (item: AssetVersion) => item.Comment || "-",
             sortingField: "Comment",
+            // The column wraps beside the pinned Actions column; below this width the table scrolls
+            // sideways instead of squeezing a long comment into a very tall, narrow cell.
+            minWidth: COMMENT_COLUMN_MIN_WIDTH,
         },
         {
             id: "actions",

@@ -1273,7 +1273,7 @@ export const fetchDatabaseAssets = async ({
         console.log("Error fetching database assets:", error);
         // The error message string, so ListPage shows the refusal (a 403 "Not Authorized")
         // instead of an empty list.
-        return error?.message || "Failed to load assets.";
+        return requestFailureMessage(error, "Failed to load assets.");
     }
 };
 

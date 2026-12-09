@@ -5,6 +5,7 @@
 
 import { fetchDatabaseAssets } from "./APIService";
 import { apiClient, ApiError } from "./apiClient";
+import { NETWORK_FAILURE_MESSAGE } from "./networkFailure";
 
 jest.mock("./apiClient", () => {
     class MockApiError extends Error {
@@ -55,6 +56,14 @@ describe("fetchDatabaseAssets error contract", () => {
 
         // ListPage shows a non-empty string as an error; an array would read as "no assets".
         expect(result).toBe("Not Authorized");
+    });
+
+    it("names a network failure with the standard message, not the browser's text", async () => {
+        mockGet.mockRejectedValue(new TypeError("Failed to fetch"));
+
+        const result = await fetchDatabaseAssets({ databaseId: "db1" });
+
+        expect(result).toBe(NETWORK_FAILURE_MESSAGE);
     });
 
     it("returns a non-empty message for an error without one", async () => {

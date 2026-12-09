@@ -120,6 +120,14 @@ describe("the version table keeps each row's actions on screen", () => {
         expect(ids[ids.length - 1]).toBe("actions");
     });
 
+    it("keeps the wrapping Comment column wide enough to read, so a narrow window scrolls", () => {
+        const props = renderList(false);
+
+        const comment = props.columnDefinitions.find((column: any) => column.id === "comment");
+        expect(comment.minWidth).toBeGreaterThanOrEqual(200);
+        expect(comment.minWidth).toBeLessThanOrEqual(240);
+    });
+
     it("pins no column on an archived asset, whose table has no Actions column", () => {
         const props = renderList(true);
 
