@@ -268,6 +268,34 @@ describe("quarantineBlocksDownload wiring on the Lambdas the quarantine guard ru
             expect(roleReadsStateTable(fixture, id)).toBe(true);
         });
 
+        test("the interim step's only grant on the state table is GetItem on its ARN", () => {
+            // Every (action, resource) pair on the role that names the table: an index resource, a
+            // wildcard suffix or another action shows in the diff.
+            const roleId = roleLogicalIdOf(fixture, "interimPipelineTracking");
+            const tableId = JSON.parse(fixture.stateTableArnRef)["Fn::GetAtt"][0];
+            const pairs = new Set<string>();
+            for (const type of ["AWS::IAM::Policy", "AWS::IAM::ManagedPolicy"]) {
+                for (const policy of Object.values(fixture.template.findResources(type)) as any[]) {
+                    if (!JSON.stringify(policy.Properties?.Roles ?? []).includes(roleId)) {
+                        continue;
+                    }
+                    for (const statement of policy.Properties?.PolicyDocument?.Statement ?? []) {
+                        for (const action of ([] as string[]).concat(statement.Action ?? [])) {
+                            for (const resource of ([] as any[]).concat(statement.Resource ?? [])) {
+                                const json = JSON.stringify(resource);
+                                if (json.includes(`"${tableId}"`)) {
+                                    const form =
+                                        json === fixture.stateTableArnRef ? "<table>" : json;
+                                    pairs.add(`${statement.Effect} ${action} ${form}`);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            expect([...pairs].sort()).toEqual(["Allow dynamodb:GetItem <table>"]);
+        });
+
         test("the state-table grant is read-only", () => {
             // The guard performs one GetItem; none of these Lambdas writes compliance state.
             for (const type of ["AWS::IAM::Policy", "AWS::IAM::ManagedPolicy"]) {

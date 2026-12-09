@@ -116,17 +116,31 @@ def test_the_launch_source_names_no_table():
         assert word not in source, word
 
 
-@pytest.mark.parametrize("manifest, reason", [
-    (run_manifest([input_asset(distributable=False)]), "not distributable"),
-    (run_manifest([input_asset(distributable=None)]), "not distributable"),
-    (run_manifest([input_asset(quarantine_blocked=True)]), "quarantined"),
-    (run_manifest([input_asset(quarantine_blocked=None)]), "quarantined"),
-    (run_manifest([]), "not found"),
-    (run_manifest([input_asset(asset_id="a2")]), "not found"),
-    ({"assetNestedLocations": []}, "does not say whether the asset may be distributed"),
-], ids=["not-distributable", "distributable-unknown", "quarantined", "quarantine-unknown",
-        "no-record", "another-assets-record", "no-input-assets"])
-def test_an_asset_vams_would_not_serve_fails_before_anything_is_claimed(launch, manifest, reason):
+NOT_DISTRIBUTABLE = "The asset is not distributable, so its files are not sent to Miris."
+QUARANTINED = "The asset is quarantined, so its files are not sent to Miris."
+STATE_UNKNOWN = ("VAMS could not read the asset's state when the workflow step started, so its files are not "
+                 "sent to Miris. Run the upload again.")
+_NO_STATE = {"databaseId": "db1", "assetId": "a1", "assetName": None}
+
+
+@pytest.mark.parametrize("manifest, cause", [
+    (run_manifest([input_asset(distributable=False)]), NOT_DISTRIBUTABLE),
+    (run_manifest([input_asset(distributable=False, quarantine_blocked=None)]), NOT_DISTRIBUTABLE),
+    (run_manifest([input_asset(quarantine_blocked=True)]), QUARANTINED),
+    # A value VAMS could not read when the step started names no state the asset may not have.
+    (run_manifest([input_asset(distributable=None)]), STATE_UNKNOWN),
+    (run_manifest([input_asset(quarantine_blocked=None)]), STATE_UNKNOWN),
+    (run_manifest([input_asset(distributable=None, quarantine_blocked=None)]), STATE_UNKNOWN),
+    (run_manifest([_NO_STATE]), STATE_UNKNOWN),
+    (run_manifest([]), "The asset was not found, so its files are not sent to Miris."),
+    (run_manifest([input_asset(asset_id="a2")]), "The asset was not found, so its files are not sent to Miris."),
+    ({"assetNestedLocations": []},
+     "The workflow manifest does not say whether the asset may be distributed, so its files are not sent to "
+     "Miris."),
+], ids=["not-distributable", "not-distributable-quarantine-unknown", "quarantined", "distributable-unknown",
+        "quarantine-unknown", "both-unknown", "no-state-fields", "no-record", "another-assets-record",
+        "no-input-assets"])
+def test_an_asset_vams_would_not_serve_fails_before_anything_is_claimed(launch, manifest, cause):
     handler, asked = launch
     response, invoke, sfn, s3 = _run(handler, manifest)
 
@@ -136,7 +150,9 @@ def test_an_asset_vams_would_not_serve_fails_before_anything_is_claimed(launch, 
     invoke.assert_not_called()
     s3.put_object.assert_not_called()
     sfn.send_task_failure.assert_called_once()
-    assert reason in sfn.send_task_failure.call_args.kwargs["cause"]
+    # The whole reason reaches the workflow, within the 256-character cause.
+    assert sfn.send_task_failure.call_args.kwargs["cause"] == cause
+    assert len(cause) <= 256
 
 
 def test_the_nested_locations_of_the_asset_root_reach_the_gate_and_the_container(launch):

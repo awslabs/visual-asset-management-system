@@ -34,6 +34,9 @@ SYSTEM_USER = "SYSTEM_USER"
 ROOT_FILE_METADATA_KEY = "miris_root_file"
 # The Amazon S3 object key limit, in UTF-8 bytes.
 MAX_ROOT_FILE_BYTES = 1024
+# The refusal for an `inputAssets` value VAMS wrote as `null`: a read that failed when the step started.
+ASSET_STATE_UNKNOWN = ("VAMS could not read the asset's state when the workflow step started, so its files "
+                       "are not sent to Miris. Run the upload again.")
 
 
 def manifest_input_asset(manifest, database_id, asset_id):
@@ -60,9 +63,15 @@ def distributable_asset_name(manifest, database_id, asset_id):
     refused run fails before anything is claimed or sent to Miris.
     """
     record = manifest_input_asset(manifest, database_id, asset_id)
-    if record.get("isDistributable") is not True:
+    distributable = record.get("isDistributable")
+    if distributable is None:
+        raise Exception(ASSET_STATE_UNKNOWN)
+    if distributable is not True:
         raise Exception("The asset is not distributable, so its files are not sent to Miris.")
-    if record.get("quarantineBlocked") is not False:
+    quarantine_blocked = record.get("quarantineBlocked")
+    if quarantine_blocked is None:
+        raise Exception(ASSET_STATE_UNKNOWN)
+    if quarantine_blocked is not False:
         raise Exception("The asset is quarantined, so its files are not sent to Miris.")
     name = record.get("assetName")
     return name if isinstance(name, str) else ""
