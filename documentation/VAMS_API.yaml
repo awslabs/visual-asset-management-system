@@ -1415,7 +1415,12 @@ paths:
                     minimum: 1
                     maximum: 10000
                     default: 10000
-              - $ref: "#/components/parameters/startingTokenParam"
+              - name: startingToken
+                in: query
+                description: "Not used: this listing returns no NextToken, so any value is refused with 400 Invalid pagination token"
+                schema:
+                    type: string
+                allowEmptyValue: true
               - $ref: "#/components/parameters/showArchivedAssetParam"
             security:
               - DefaultCognitoAuthorizer: []

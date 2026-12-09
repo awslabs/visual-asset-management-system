@@ -485,7 +485,7 @@ The single-workflow response ([Get a workflow](#get-a-workflow)) embeds the same
                 "dateModified": "2026-03-15T10:30:00Z"
             }
         ],
-        "NextToken": "eyJ..."
+        "NextToken": "v1.8KqzN0pW..."
     }
 }
 ```
