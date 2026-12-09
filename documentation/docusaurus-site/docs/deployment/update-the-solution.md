@@ -1403,6 +1403,10 @@ The notes in this section apply only to a stack deployed from a `development` bu
 -   **The execution list can answer `500` for a few seconds.** A stack whose execution service already had the managed table-read policy may see the execution list answer `500` for several seconds while the update replaces that policy.
 -   **Configuration keys of earlier builds.** An `app.largeFileIngestion` block and an `app.pipelines.useZipDownloads.retentionDays` key deploy unchanged and are ignored; remove them. A block under `app.zipDownloads` is refused at deploy with a message naming `app.pipelines.useZipDownloads`: move it, with the same keys, under `app.pipelines`. `app.pipelines.usePreview3dThumbnail.mediaPreviews` is refused with a message naming `app.pipelines.useMediaPreviews`: move it there.
 
+### v2.7 to v2.8
+
+-   `execution.outputs.json` directly under a pipeline's results prefix is now read as the run's list of direct writes, so a pipeline that already writes a results file of that name renames it.
+
 ## Breaking changes checklist
 
 Use this checklist to determine if additional actions are needed after updating.

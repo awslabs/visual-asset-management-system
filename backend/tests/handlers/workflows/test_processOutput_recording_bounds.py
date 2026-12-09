@@ -354,6 +354,40 @@ class TestProvenanceRowsAreBatched:
         assert len(tables[po.pipeline_execution_output_files_table].all_items) == 3
         assert po.OUTPUT_ROWS_TRUNCATED_NOTE not in logs.all_items[0]["resultLog"]
 
+    def test_staged_rows_are_recorded_before_direct_rows_under_the_shared_cap(self):
+        staged = [{"fileType": "file", "relativeFilePath": f"s{i}.glb", "s3Key": f"k{i}", "fileSize": 1}
+                  for i in range(2)]
+        direct = [{"fileType": "directWrite", "relativeFilePath": f"catalog/d{i}.json",
+                   "s3Key": f"assets/a/catalog/d{i}.json", "s3VersionId": f"v{i}", "assetFileVersionId": f"v{i}"}
+                  for i in range(3)]
+        with patch.object(po, "MAX_RECORDED_OUTPUT_FILE_ROWS", 3):
+            tables = self._record(output_files=staged + direct)
+        rows = tables[po.pipeline_execution_output_files_table].all_items
+        assert [r["fileType:relativeFilePath"] for r in rows] == [
+            "file:s0.glb", "file:s1.glb", "directWrite:catalog/d0.json"]
+        assert po.OUTPUT_ROWS_TRUNCATED_NOTE in tables[po.pipeline_execution_logs_table].all_items[0]["resultLog"]
+
+    def test_an_omitted_direct_write_count_marks_the_record_partial(self):
+        files = [{"fileType": "file", "relativeFilePath": "a.glb", "s3Key": "k", "fileSize": 1}]
+        with patch.object(po, "MAX_RECORDED_OUTPUT_FILE_ROWS", 3):
+            tables = self._record(output_files=files, direct_writes_omitted=2)
+        assert po.OUTPUT_ROWS_TRUNCATED_NOTE in tables[po.pipeline_execution_logs_table].all_items[0]["resultLog"]
+
+    def test_no_omitted_direct_writes_and_nothing_sliced_carries_no_note(self):
+        files = [{"fileType": "file", "relativeFilePath": "a.glb", "s3Key": "k", "fileSize": 1}]
+        with patch.object(po, "MAX_RECORDED_OUTPUT_FILE_ROWS", 3):
+            tables = self._record(output_files=files, direct_writes_omitted=0)
+        assert po.OUTPUT_ROWS_TRUNCATED_NOTE not in tables[
+            po.pipeline_execution_logs_table].all_items[0]["resultLog"]
+
+    def test_a_direct_row_without_a_size_is_written_without_the_attribute(self):
+        files = [{"fileType": "directWrite", "relativeFilePath": "catalog/schema.json",
+                  "s3Key": "assets/a/catalog/schema.json", "s3VersionId": "v1", "assetFileVersionId": "v1"}]
+        tables = self._record(output_files=files)
+        row = tables[po.pipeline_execution_output_files_table].all_items[0]
+        assert "fileSize" not in row
+        assert row["assetFileVersionId"] == "v1"
+
     def test_recorded_rows_are_the_same_values_the_per_item_writes_produced(self):
         files = [{"fileType": "preview", "relativeFilePath": "/p.png", "s3Bucket": "other",
                   "s3Key": "kp", "fileSize": 7, "contentType": "image/png", "s3VersionId": "v2"}]

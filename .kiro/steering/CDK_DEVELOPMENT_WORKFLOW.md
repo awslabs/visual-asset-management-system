@@ -1240,7 +1240,7 @@ Claude Code counterpart: `backendPipelines/CLAUDE.md`, "Files a Model Input Refe
 
 A pipeline that writes into an asset itself, rather than staging outputs for the workflow's write-back, stamps each object with `build_workflow_provenance_metadata(database_id, asset_id, change_user_id, workflow_id, workflow_execution_id)` (`backend/backend/common/workflows/workflowProvenance.py`) using the asset row's `databaseId` and `assetId` exactly, and sets `ACL: bucket-owner-full-control`. The helper returns the six keys `databaseid`, `assetid`, `vams-changesource` (`workflowExecution`), `vams-changeuserid` (`SYSTEM_USER` when none is given), `vams-changeworkflowid` and `vams-changeworkflowexecutionid`, and raises `ValueError` for an empty id. The pipeline vendors a byte-identical copy of the module (standard library only), guarded by an md5-parity test after `backendPipelines/system/genAiMetadata/lambda/tests/test_sysgenai_vendored_copies.py`.
 
-Bucket sync never rewrites such an object: it attributes the version by the asset location that holds its key, tags it and writes one history row, whose change source and workflow columns come from the stamp (`workflowExecution`; an unstamped write reads `direct`). The stamp is also what trigger chaining reads, so `chaining_allows_trigger` refuses the writing workflow. S3 user metadata takes ASCII only: botocore refuses a stamp whose `assetid` holds non-ASCII characters (`ParamValidationError`), so a direct write for such an asset must not be attempted with the stamp as built.
+Bucket sync never rewrites such an object: it attributes the version by the asset location that holds its key, tags it and writes one history row, whose change source and workflow columns come from the stamp (`workflowExecution`; an unstamped write reads `direct`). The stamp is also what trigger chaining reads, so `chaining_allows_trigger` refuses the writing workflow. The pipeline also lists each write in `execution.outputs.json` ("Listing Direct Writes"), so the execution's output files name it. S3 user metadata takes ASCII only: botocore refuses a stamp whose `assetid` holds non-ASCII characters (`ParamValidationError`), so a direct write for such an asset must not be attempted with the stamp as built.
 
 ### **A Pipeline That Writes a Derived File Beside Its Input (TIF to COG Conversion)**
 
@@ -1468,6 +1468,34 @@ four does not reach it. The Splat Toolbox entry point (`backendPipelines/3dRecon
 carries the helper with one addition: it also returns whether any output line reported a CUDA out-of-memory
 error, which names GPU memory in the failure cause. That copy is outside the no-drift set too, so carry a
 change to the helper into it by hand.
+
+### **Listing Direct Writes (`results/execution.outputs.json`)** (mirrors `backendPipelines/CLAUDE.md`)
+
+`outputS3AssetResultsPath` holds small text reports only, with one exception: the reserved `execution.outputs.json`, which process-output reads as JSON up to 8 MiB and still records as a results row truncated past `MAX_TEXT_FIELD_BYTES`. A JSON report that can outgrow `MAX_TEXT_FIELD_BYTES` puts its counts before its arrays, so the stored start keeps them.
+
+A pipeline that writes files into the output asset itself (rather than staging them under `outputS3AssetFilesPath` for the write-back) lists those writes in `execution.outputs.json` directly under `outputS3AssetResultsPath`, so the execution's output files name them. Schema v1:
+
+```json
+{
+    "schemaVersion": 1,
+    "directWrites": [
+        { "relativeFileKey": "/catalog/schema.json", "versionId": "<S3 VersionId>", "bytes": 120 },
+        {
+            "relativeFileKey": "/catalog/parts/p-0.parquet",
+            "versionId": "<S3 VersionId>",
+            "unchangedCopy": true
+        }
+    ],
+    "directWritesOmitted": 0
+}
+```
+
+-   `relativeFileKey` (asset-relative, with or without the leading `/`) and `versionId` are non-empty strings; `unchangedCopy` is an optional boolean and `bytes` an optional non-negative integer; `directWritesOmitted` is an optional non-negative integer (entries the pipeline did not list). A boolean is never read as an integer, and fields outside v1 are ignored.
+-   The process-output step reads the file on the asset write-back path with one ranged GET of at most 8 MiB (`EXECUTION_OUTPUTS_MANIFEST_MAX_BYTES`). A larger, malformed or unreadable file fails the execution (`EXECUTION_OUTPUTS_MANIFEST_FAILURE`). The results-only path (`outputLocationType: none`) does not read it. Like `execution.status.json`, the file is also recorded as an ordinary results row (truncated past `MAX_TEXT_FIELD_BYTES`).
+-   Each entry becomes an output-file row of type `directWrite` (`directWriteCopy` for `unchangedCopy`), listed after the staged rows. `s3Key`, `s3VersionId` and `assetFileVersionId` name the asset file itself (the entry's `versionId`); `fileSize` is set only from `bytes`.
+-   An entry is not recorded, and is counted in the result log (`DIRECT_WRITES_DROPPED_NOTE`), when its path is not a file of the output asset: a URL or `s3:` path, `/` or a folder path, a `..` segment, a first segment named like the asset or run bucket, a key outside the asset's location, a path with an empty segment (`//`, logged as `emptySegment`; it is never folded onto the path without it), a key another asset's nested location holds, and any entry for an asset whose location is a single file. Drops are logged per reason with counts, never a path.
+-   Direct-write rows share the 10,000-row output-file cap (`MAX_RECORDED_OUTPUT_FILE_ROWS`) with the staged rows, which come first. A run that reaches the cap, or whose manifest has `directWritesOmitted` above 0, carries `OUTPUT_ROWS_TRUNCATED_NOTE` on its result log.
+-   A run that waits for large-output copies saves the result-log notes and the omitted count with its ingestion state (`resultLogNotes`, `directWritesOmitted`), and its finalize step records them.
 
 ### **Publishing an Embedding for Vector Search (`vector.embedding.ready`)**
 

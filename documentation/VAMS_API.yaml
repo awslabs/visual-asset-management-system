@@ -16745,7 +16745,7 @@ components:
                     description: "Output rows only: the asset-relative output file path."
                 fileType:
                     type: string
-                    description: "Output rows only: 'file' or 'preview'."
+                    description: "Output rows only: 'file', 'preview', 'directWrite' or 'directWriteCopy'."
                 fileSize:
                     type: integer
                     description: "Output rows only: size in bytes, when known."

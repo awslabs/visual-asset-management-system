@@ -320,13 +320,13 @@ Pipelines that require internet access (for example, AWS Marketplace integration
 
 The VAMS workflow generates several Amazon S3 paths that are passed to each pipeline step. Using the correct path for each output type is critical for the workflow's process-output step to function correctly.
 
-| Path variable                          | Bucket                    | Purpose                                                                                    | Versioned |
-| -------------------------------------- | ------------------------- | ------------------------------------------------------------------------------------------ | --------- |
-| `outputS3AssetFilesPath`               | Asset bucket              | File-level outputs: new files, file previews (`.previewFile.X`)                            | Yes       |
-| `outputS3AssetPreviewPath`             | Asset bucket              | Asset-level preview images only (whole-asset representative image)                         | Yes       |
-| `outputS3AssetMetadataPath`            | Asset bucket              | Metadata files produced by the pipeline                                                    | Yes       |
-| `outputS3AssetResultsPath`             | Asset bucket (run prefix) | Structured result documents recorded on the execution; `execution.status.json` is reserved | n/a       |
-| `inputOutputS3AssetAuxiliaryFilesPath` | Auxiliary bucket          | Temporary working files or special non-versioned viewer data                               | No        |
+| Path variable                          | Bucket                    | Purpose                                                                                                                  | Versioned |
+| -------------------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------ | --------- |
+| `outputS3AssetFilesPath`               | Asset bucket              | File-level outputs: new files, file previews (`.previewFile.X`)                                                          | Yes       |
+| `outputS3AssetPreviewPath`             | Asset bucket              | Asset-level preview images only (whole-asset representative image)                                                       | Yes       |
+| `outputS3AssetMetadataPath`            | Asset bucket              | Metadata files produced by the pipeline                                                                                  | Yes       |
+| `outputS3AssetResultsPath`             | Asset bucket (run prefix) | Structured result documents recorded on the execution; `execution.status.json` and `execution.outputs.json` are reserved | n/a       |
+| `inputOutputS3AssetAuxiliaryFilesPath` | Auxiliary bucket          | Temporary working files or special non-versioned viewer data                                                             | No        |
 
 :::note[Key distinction]
 `outputS3AssetFilesPath` is for file-level outputs including `.previewFile.gif/.jpg/.png` thumbnails tied to specific files. `outputS3AssetPreviewPath` is only for asset-level preview images that represent the entire asset. Most pipelines producing file previews should write to `outputS3AssetFilesPath`.
@@ -709,15 +709,15 @@ Write to the resolved output locations, preserving each input file's relative pa
 The workflow's process-output step then moves the results onto the asset. Metadata write-back has its
 own file convention:
 
-| Output          | Location                    | Naming                                                                |
-| --------------- | --------------------------- | --------------------------------------------------------------------- |
-| Files           | `outputS3AssetFilesPath`    | Preserve the input's relative path                                    |
-| File previews   | `outputS3AssetFilesPath`    | `{inputFile}.previewFile.{ext}` (png, jpg, jpeg, gif, svg, webp, bmp) |
-| Asset preview   | `outputS3AssetPreviewPath`  | Any allowed image name                                                |
-| File metadata   | `outputS3AssetMetadataPath` | `{targetFilePath}.metadata.json`                                      |
-| File attributes | `outputS3AssetMetadataPath` | `{targetFilePath}.attribute.json`                                     |
-| Asset metadata  | `outputS3AssetMetadataPath` | `asset.metadata.json` (reserved basename)                             |
-| Results         | `outputS3AssetResultsPath`  | Any name except the reserved `execution.status.json`                  |
+| Output          | Location                    | Naming                                                                            |
+| --------------- | --------------------------- | --------------------------------------------------------------------------------- |
+| Files           | `outputS3AssetFilesPath`    | Preserve the input's relative path                                                |
+| File previews   | `outputS3AssetFilesPath`    | `{inputFile}.previewFile.{ext}` (png, jpg, jpeg, gif, svg, webp, bmp)             |
+| Asset preview   | `outputS3AssetPreviewPath`  | Any allowed image name                                                            |
+| File metadata   | `outputS3AssetMetadataPath` | `{targetFilePath}.metadata.json`                                                  |
+| File attributes | `outputS3AssetMetadataPath` | `{targetFilePath}.attribute.json`                                                 |
+| Asset metadata  | `outputS3AssetMetadataPath` | `asset.metadata.json` (reserved basename)                                         |
+| Results         | `outputS3AssetResultsPath`  | Any name except the reserved `execution.status.json` and `execution.outputs.json` |
 
 A pipeline that backs a compliance rule reports its measurements in one results file,
 `compliance-output.json`; see
@@ -784,16 +784,28 @@ use the status object for failures the pipeline chooses to record.
 
 Most pipelines write outputs to the paths the manifest names and let the workflow ingest them. A pipeline that writes an object into an asset's location itself must stamp it so VAMS can tell which workflow wrote it. Put these six S3 user metadata keys on every object, using the asset's `databaseId` and `assetId` exactly as VAMS stores them, and write with `ACL: bucket-owner-full-control`:
 
-| Key | Value |
-| --- | --- |
-| `databaseid` | The asset's database id |
-| `assetid` | The asset id |
-| `vams-changesource` | `workflowExecution` |
-| `vams-changeuserid` | The user the run acts for, or `SYSTEM_USER` |
-| `vams-changeworkflowid` | The workflow id |
-| `vams-changeworkflowexecutionid` | The workflow execution id |
+| Key                              | Value                                       |
+| -------------------------------- | ------------------------------------------- |
+| `databaseid`                     | The asset's database id                     |
+| `assetid`                        | The asset id                                |
+| `vams-changesource`              | `workflowExecution`                         |
+| `vams-changeuserid`              | The user the run acts for, or `SYSTEM_USER` |
+| `vams-changeworkflowid`          | The workflow id                             |
+| `vams-changeworkflowexecutionid` | The workflow execution id                   |
 
-VAMS never rewrites a directly written object. Its bucket sync records the new version in the file's history under the workflow and execution the stamp names; an object without the stamp is recorded as a `direct` change. A workflow's file-upload trigger never fires on an object that workflow wrote itself, and fires on another workflow's output only when trigger chaining is allowed. S3 user metadata takes ASCII characters only, so an asset id with other characters cannot be stamped this way.
+VAMS never rewrites a directly written object. Its bucket sync records the new version in the file's history under the workflow and execution the stamp names; an object without the stamp is recorded as a `direct` change. List each write in `execution.outputs.json` directly under `outputS3AssetResultsPath` so the execution's output files name it:
+
+```json
+{
+    "schemaVersion": 1,
+    "directWrites": [
+        { "relativeFileKey": "/catalog/schema.json", "versionId": "<S3 VersionId>", "bytes": 120 }
+    ],
+    "directWritesOmitted": 0
+}
+```
+
+Each entry appears on the execution as an output file of type `directWrite` (or `directWriteCopy` when `unchangedCopy` is `true`), after the staged files. An entry whose path is not a file of the output asset is not recorded, and the execution's result log counts it. A file over 8 MiB, or one that is not valid, fails the execution. A workflow's file-upload trigger never fires on an object that workflow wrote itself, and fires on another workflow's output only when trigger chaining is allowed. S3 user metadata takes ASCII characters only, so an asset id with other characters cannot be stamped this way.
 
 ### Publishing embeddings for vector search
 
