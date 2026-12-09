@@ -29,7 +29,7 @@ docusaurus-site/docs/
 ├── overview/                   # Solution overview, benefits, use cases, features, costs
 ├── concepts/                   # Core concepts: databases, assets, files, pipelines, metadata, permissions, compliance, vector search, tags, subscriptions, viewers
 ├── architecture/               # Architecture overview, details, AWS resources, security, networking, data model
-├── deployment/                 # Prerequisites, deploy, config reference, external S3, update, uninstall
+├── deployment/                 # Prerequisites, deploy, config reference, external S3, pre-created IAM roles, update, uninstall
 ├── user-guide/                 # Getting started, web UI, upload tutorial, asset mgmt, search, metadata, tags, pipelines, subscriptions, permissions, users, API keys, automation, compliance, audit logs, audit and cost attribution, zip downloads
 ├── cli/                        # CLI getting started, installation, command reference, automation; `commands/` (one page per command group) and `troubleshooting/` (one page per area) subfolders
 ├── pipelines/                  # Pipeline overview, the system pipelines category page and its pipelines, one page per built-in pipeline family, custom pipeline guide, v2.5-to-v2.6 and v2.6-to-v2.7 migration guides

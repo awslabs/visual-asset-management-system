@@ -195,6 +195,10 @@ only what it registered. Turn a built-in off through the deployment configuratio
 [Pipelines and workflows](../concepts/pipelines-and-workflows.md#global-pipelines-versus-database-specific-pipelines).
 :::
 
+### Upgrading with pre-created roles
+
+A deployment that sets `app.iamRoleConfig.useCustomVamsStackRoles` without `generateReportOnly` needs extra steps before Step 4. Synthesis fails while a new role has no mapping, but it does not detect new or changed statements on a role that is already mapped. Regenerate the IAM policy report on the target version, compare it with the report of the deployed version, and update the roles first, as [Deploy with pre-created IAM roles](precreated-iam-roles.md#updating-with-pre-created-roles) describes.
+
 ### Step 5: Post-update verification
 
 1. Confirm the stack deployed successfully in the AWS CloudFormation console.
@@ -1538,3 +1542,4 @@ A rollback deployment creates its own tables; it does not reattach the ones a re
 -   [Deploy the solution](deploy-the-solution.md)
 -   [Uninstall the solution](uninstall.md)
 -   [Configuration reference](configuration-reference.md)
+-   [Deploy with pre-created IAM roles](precreated-iam-roles.md)

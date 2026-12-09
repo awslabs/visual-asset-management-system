@@ -393,7 +393,7 @@ These options support environments that restrict or centrally manage AWS Identit
 | `app.iamRoleConfig.useCustomVamsStackRoles` | boolean | `false` | When `true`, VAMS applies `iam.Role.customizeRoles` using the `vamsStacks` section of `iamRoleConfig.json` to generate an IAM policy report and/or substitute pre-created application roles. |
 
 :::warning[Advanced configuration]
-Letting VAMS manage IAM roles is the recommended default — grants stay automatically in sync with the resources they protect. Use these options only in environments where IAM role creation is centralized or restricted. See [Advanced IAM role customization](#advanced-iam-role-customization-appiamroleconfig) for the full workflow, the structure of `iamRoleConfig.json`, and how the settings apply across the VAMS WAF stack, core stack, and nested stacks.
+Letting VAMS manage IAM roles is the recommended default — grants stay automatically in sync with the resources they protect. Use these options only in environments where IAM role creation is centralized or restricted. See [Advanced IAM role customization](#advanced-iam-role-customization-appiamroleconfig) for the structure of `iamRoleConfig.json` and how the settings apply across the VAMS WAF stack, core stack, and nested stacks, and [Deploy with pre-created IAM roles](precreated-iam-roles.md) for the step-by-step procedure.
 :::
 
 ## VPC (`app.useGlobalVpc`)
@@ -1887,7 +1887,7 @@ The total IAM role name character count limit is 64 characters. Long prefixes ma
 
 ## Advanced IAM role customization (`app.iamRoleConfig`)
 
-Some organizations centrally provision IAM roles and do not allow deployment processes to create them. VAMS supports two independent, opt-in mechanisms for these environments. Both are disabled by default; when both are off, VAMS manages all IAM roles itself, which is the recommended approach because grants stay automatically in sync with the resources they protect.
+Some organizations centrally provision IAM roles and do not allow deployment processes to create them. VAMS supports two independent, opt-in mechanisms for these environments. Both are disabled by default; when both are off, VAMS manages all IAM roles itself, which is the recommended approach because grants stay automatically in sync with the resources they protect. The procedure for finding, creating, mapping and updating the roles is on [Deploy with pre-created IAM roles](precreated-iam-roles.md); this section is the reference for the fields.
 
 Each mechanism is toggled by a boolean in `config.json` under `app.iamRoleConfig`, while the actual mappings (role ARNs, construct-path-to-role-name maps) live in the separate `infra/config/policy/iamRoleConfig.json` file. This keeps the verbose values out of the main configuration and lets a central IAM team own that file.
 
