@@ -706,6 +706,15 @@ file, so a change made across the deployable four does not reach it. The Splat T
 whether any output line reported a CUDA out-of-memory error, which names GPU memory in the failure cause.
 That copy is outside the no-drift set too, so carry a change to the helper into it by hand.
 
+## Asset Data Comes From the Manifest
+
+A pipeline's functions and containers take what they need to know about the run's assets from the step's manifest and read no VAMS DynamoDB table or VAMS SSM parameter; only a system pipeline (a run with `systemExecutionContext`) may. VAMS computes the data when the step starts (`executeWorkflow` for step 1, `interimPipelineTracking` for the rest) and writes it into every step's manifest:
+
+-   `inputAssets` (`executionRecords.manifest_input_assets`): one record per distinct input asset, `{"databaseId", "assetId", "assetName", "isDistributable", "quarantineBlocked"}`. `quarantineBlocked` is the quarantine block's answer (`common/compliance/quarantineGuard.quarantine_blocks_asset`), `false` while `app.compliance.quarantineBlocksDownload` is off. A value VAMS could not read is `null`; an asset no longer in the live table has no record. A pipeline that hands an asset's content out of VAMS refuses unless `isDistributable` is `true` and `quarantineBlocked` is `false`, and refuses when the field or the record is missing.
+-   `assetNestedLocations` (`fileAttribution.manifest_asset_nested_locations`): the stored locations of other assets inside each input asset root (see [Fetching Files an Input References](#fetching-files-an-input-references)).
+
+The Miris upload's `vamsExecuteMirisUpload.py` reads both (`addon/conversion/mirisUpload/lambda/tests/test_miris_upload_manifest_inputs.py` fails any DynamoDB use). A pipeline that needs another fact about an asset gets a manifest field written by VAMS, never a table grant.
+
 ## `assetId` Threading
 
 **`assetId` is a workflow state variable — thread it, don't derive it.** The task body does not carry the `assetId`. The `vamsExecute` lambda resolves it from the manifest (`inputManifestS3Location`) with `manifestHelper.resolve_pipeline_inputs(data, s3_client)` (`resolved['assetId']`) and forwards it to `constructPipeline`, which includes it in the pipeline definition; the container uses it directly. Never attempt to reverse-engineer the asset ID, or the input's place in its asset, from S3 path segments.

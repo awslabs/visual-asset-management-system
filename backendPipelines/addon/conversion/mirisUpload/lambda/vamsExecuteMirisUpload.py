@@ -20,16 +20,9 @@ retry_config = Config(retries={"max_attempts": 5, "mode": "adaptive"})
 lambda_client = boto3.client("lambda", config=retry_config)
 s3_client = boto3.client("s3", config=retry_config)
 sfn_client = boto3.client("stepfunctions", region_name=os.environ["AWS_REGION"], config=retry_config)
-dynamodb = boto3.resource("dynamodb", config=retry_config)
 
 OPEN_PIPELINE_FUNCTION_NAME = os.environ["OPEN_PIPELINE_FUNCTION_NAME"]
 MIRIS_UPLOAD_GATE_FUNCTION_NAME = os.environ.get("MIRIS_UPLOAD_GATE_FUNCTION_NAME", "")
-ASSET_STORAGE_TABLE_NAME = os.environ.get("ASSET_STORAGE_TABLE_NAME", "")
-# The deployment's quarantine block (app.compliance.quarantineBlocksDownload) and the table it reads.
-COMPLIANCE_QUARANTINE_BLOCKS_DOWNLOAD = os.environ.get(
-    "COMPLIANCE_QUARANTINE_BLOCKS_DOWNLOAD", "false").lower() == "true"
-COMPLIANCE_ASSET_STATE_STORAGE_TABLE_NAME = os.environ.get(
-    "COMPLIANCE_ASSET_STATE_STORAGE_TABLE_NAME", "")
 
 # The stored trigger type of a user-launched run, rendered into the configuration as {{triggerType}}.
 MANUAL_TRIGGER_TYPE = "Manual"
@@ -43,41 +36,36 @@ ROOT_FILE_METADATA_KEY = "miris_root_file"
 MAX_ROOT_FILE_BYTES = 1024
 
 
-def _asset_table():
-    """The asset storage table resource. Wrapped so tests can patch it."""
-    return dynamodb.Table(ASSET_STORAGE_TABLE_NAME)
+def manifest_input_asset(manifest, database_id, asset_id):
+    """The run asset's record in the manifest's `inputAssets`, which VAMS writes for each step: the
+    asset's name and whether VAMS would hand out its content. Raises when the manifest does not carry
+    it, so the run fails before anything is claimed."""
+    records = manifest.get("inputAssets") if isinstance(manifest, dict) else None
+    if not isinstance(records, list):
+        raise Exception(
+            "The workflow manifest does not say whether the asset may be distributed, so its files are "
+            "not sent to Miris.")
+    for record in records:
+        if (isinstance(record, dict) and record.get("databaseId") == database_id
+                and record.get("assetId") == asset_id):
+            return record
+    raise Exception("The asset was not found, so its files are not sent to Miris.")
 
 
-def _compliance_asset_state_table():
-    """The compliance asset state table resource. Wrapped so tests can patch it."""
-    return dynamodb.Table(COMPLIANCE_ASSET_STATE_STORAGE_TABLE_NAME)
-
-
-def is_quarantined(item):
-    """Whether a compliance asset state row blocks the asset's content: the condition
-    `check_quarantine_block` in the backend's `common/compliance/quarantineGuard.py` refuses on.
-    `tests/test_miris_upload_quarantine_rule_matches_core.py` holds the two to the same expression.
+def distributable_asset_name(manifest, database_id, asset_id):
+    """The asset's name, once the manifest's `inputAssets` record shows it passes the rule the VAMS
+    file routes apply before serving an asset's content: the asset exists, is distributable and, while
+    the deployment's quarantine block is on, is not quarantined without a granted exception. VAMS
+    decides both when the step starts. Raises otherwise, or when VAMS could not tell (`null`), so a
+    refused run fails before anything is claimed or sent to Miris.
     """
-    return bool(item and item.get("complianceState") == "quarantined" and not item.get("exceptionGranted"))
-
-
-def read_distributable_asset(database_id, asset_id):
-    """The asset record, once it passes the rule the VAMS file routes apply before serving an
-    asset's content (`common/downloadEligibility.py` and `common/compliance/quarantineGuard.py` in
-    the backend): the asset exists and is distributable and, while the deployment's quarantine block
-    is on, is not quarantined without a granted exception. Raises otherwise, so a refused run fails
-    before anything is claimed or sent to Miris. A record that cannot be read fails the run too.
-    """
-    key = {"databaseId": database_id, "assetId": asset_id}
-    asset = _asset_table().get_item(Key=key).get("Item")
-    if not asset:
-        raise Exception("The asset was not found, so its files are not sent to Miris.")
-    if not asset.get("isDistributable", False):
+    record = manifest_input_asset(manifest, database_id, asset_id)
+    if record.get("isDistributable") is not True:
         raise Exception("The asset is not distributable, so its files are not sent to Miris.")
-    if COMPLIANCE_QUARANTINE_BLOCKS_DOWNLOAD:
-        if is_quarantined(_compliance_asset_state_table().get_item(Key=key).get("Item")):
-            raise Exception("The asset is quarantined, so its files are not sent to Miris.")
-    return asset
+    if record.get("quarantineBlocked") is not False:
+        raise Exception("The asset is quarantined, so its files are not sent to Miris.")
+    name = record.get("assetName")
+    return name if isinstance(name, str) else ""
 
 
 def resolve_asset_root(resolved):
@@ -291,7 +279,10 @@ def lambda_handler(event, context):
             )
         external_task_token = data["TaskToken"]
 
-        resolved = manifestHelper.resolve_pipeline_inputs(data, s3_client)
+        # Read once: the inputs, and the asset data VAMS writes into the manifest (inputAssets,
+        # assetNestedLocations), so this function reads no VAMS table.
+        manifest = manifestHelper.fetch_manifest(s3_client, manifestHelper.manifest_location(data))
+        resolved = manifestHelper.resolve_inputs(data, manifest)
         manifestHelper.enforce_single_input_file(resolved)
         # The container reads the asset and writes the stream metadata with a client for the
         # deployment Region, so a bucket in another Region is rejected before the gate claims it.
@@ -304,19 +295,18 @@ def lambda_handler(event, context):
         # Both identities become the Miris asset's binding tags, so neither may be missing.
         if not resolved.get("assetId") or not resolved.get("databaseId"):
             raise Exception("The workflow manifest does not name the input file's asset and database.")
-        # The workflow manifest carries asset IDs but no asset NAME, so the Miris asset name is
-        # read from the same record.
-        asset_name = read_distributable_asset(
-            resolved["databaseId"], resolved["assetId"]).get("assetName", "") or ""
+        # The Miris asset is created with the asset's name, from the same record.
+        asset_name = distributable_asset_name(manifest, resolved["databaseId"], resolved["assetId"])
         asset_location = resolve_asset_root(resolved)
         # Files of another asset stored inside this one's location are that asset's, so the upload
         # leaves them out. They are written under the run's auxiliary path, which keeps the job's
-        # command small; a failed lookup or write fails the run before anything is claimed.
+        # command small; locations the manifest does not list, or a failed write, fail the run before
+        # anything is claimed.
+        first_input = (resolved.get("inputFiles") or [{}])[0]
         nested_uri = assetNesting.write_nested_locations(
             s3_client, resolved["inputOutputS3AssetAuxiliaryFilesPath"],
-            assetNesting.nested_locations(
-                _asset_table(), asset_location[0], asset_location[1],
-                resolved["databaseId"], resolved["assetId"]))
+            assetNesting.nested_locations_of_root(
+                manifest, first_input.get("assetRootBucket", ""), first_input.get("assetRootS3Key", "")))
         manual = is_manual_run(data, resolved)
         root_file = "" if manual else resolve_root_file(resolved)
 

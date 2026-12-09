@@ -79,7 +79,7 @@ from common.workflows import systemPipelines as sp
 from common.workflows import workflowAsl
 from common.compliance.quarantineGuard import (
     QUARANTINE_WORKFLOW_INPUT_BLOCK_MESSAGE, QuarantineBlockedResponse, check_quarantine_block,
-    quarantine_refusal,
+    quarantine_blocks_asset, quarantine_refusal,
 )
 from common.s3 import region_routing_s3_client, bucket_region_fields
 from common.workflows.defaultBucket import (
@@ -2430,6 +2430,14 @@ def _launch_workflow(workflow, pipeline_records, resolved_configs, selected_inpu
         # Read here from the location index for this run's input assets; nothing a caller sends reaches it.
         asset_nested_locations=manifest_asset_nested_locations(
             _asset_table(), input_entries, asset_table_name=asset_table_name),
+        # The input assets' names and whether their content may be handed out, from the records step 5
+        # read and the quarantine state, so a pipeline reads neither table itself. A system run is not
+        # refused for quarantine above, but its pipeline still learns the state here.
+        input_assets=er.manifest_input_assets(
+            input_entries,
+            lambda database_id, asset_id: (asset_records.get((database_id, asset_id))
+                                           or _get_asset(database_id, asset_id)),
+            quarantine_blocks_asset, warn=logger.warning),
     )
     # A system-pipeline run hands its pipeline the server-only context in a reserved manifest key of its
     # own, never inside systemConfig. Every other run's manifest is unchanged (no key at all).

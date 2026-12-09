@@ -23,7 +23,10 @@ import {
     buildStreamAuxiliaryPreviewAssetFunction,
     buildZipDownloadServiceFunction,
 } from "../../lib/lambdaBuilder/assetFunctions";
-import { buildExecuteWorkflowV2Function } from "../../lib/lambdaBuilder/workflowFunctions";
+import {
+    buildExecuteWorkflowV2Function,
+    buildInterimPipelineTrackingFunction,
+} from "../../lib/lambdaBuilder/workflowFunctions";
 import * as Config from "../../config/config";
 import * as Service from "../../lib/helper/service-helper";
 import * as fs from "fs";
@@ -71,6 +74,8 @@ const GUARDED_FUNCTIONS = [
     "assetFiles",
     // A caller's workflow run reads its input files' bytes.
     "executeWorkflow",
+    // Each later step's manifest carries its input assets' quarantine state (inputAssets).
+    "interimPipelineTracking",
 ] as const;
 
 const buildFixture = (quarantineBlocksDownload: boolean) => {
@@ -172,6 +177,15 @@ const buildFixture = (quarantineBlocksDownload: boolean) => {
             resources,
             stubFunction("MetadataServiceStub"),
             logGroup("WorkflowsLogGroup"),
+            config,
+            vpc,
+            subnets
+        ),
+        interimPipelineTracking: buildInterimPipelineTrackingFunction(
+            stack,
+            layer,
+            resources,
+            logGroup("InterimWorkflowsLogGroup"),
             config,
             vpc,
             subnets
@@ -303,6 +317,7 @@ describe("quarantineBlocksDownload wiring on the Lambdas the quarantine guard ru
             const alwaysSet: Partial<Record<(typeof GUARDED_FUNCTIONS)[number], string>> = {
                 assetFiles: "SEND_EMAIL_FUNCTION_NAME",
                 executeWorkflow: "METADATA_SERVICE_LAMBDA_FUNCTION_NAME",
+                interimPipelineTracking: "ORCHESTRATION_BUS_ARN",
             };
             for (const id of GUARDED_FUNCTIONS) {
                 expect(environmentOf(fixture, id)).toHaveProperty(

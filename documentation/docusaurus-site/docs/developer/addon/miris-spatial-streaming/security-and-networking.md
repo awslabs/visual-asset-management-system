@@ -24,6 +24,10 @@ The Integration Key stays server side, in a secret the operator creates (`apiKey
 
 No viewer key is configured or stored. Each key is minted for one Miris asset and expires after `viewerKeyTtlMinutes`; it authorizes streaming only and reaches the browser.
 
+## VAMS data the upload pipeline reads
+
+The upload pipeline's functions and container read no VAMS table or parameter and hold no DynamoDB permission. VAMS writes what they need into each workflow step's manifest when the step starts: the asset's name, whether it is distributable and quarantined (`inputAssets`), and the locations of other assets stored inside it (`assetNestedLocations`). They read the asset's files and the manifest from Amazon S3. Before anything is sent to Miris, the container has the VAMS file release function apply the core download checks to the files it holds (see [Files released to Miris](./upload-pipeline.md#files-released-to-miris)).
+
 ## Web origin and Content Security Policy
 
 The Miris web SDK runs in the VAMS web application's own origin, with the same access to the page as VAMS code. The add-on requires `app.webUi.allowUnsafeEvalFeatures`, which adds `'unsafe-eval'` to `script-src` for the whole web application, not only the Miris viewer: the SDK's generated WebAssembly bindings compile code with `new Function`. Enabling the add-on also adds `blob:` to `script-src`, from which the SDK loads its engine, and `https://*.miris.com`, `wss://*.miris.com` and `https://*.miris-content.com` (asset content) to `connect-src` (see [Conditional CSP Sources](../../../architecture/security.md#conditional-csp-sources)).

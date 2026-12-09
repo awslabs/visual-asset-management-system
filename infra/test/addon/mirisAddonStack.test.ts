@@ -222,38 +222,32 @@ describe("Miris add-on with the upload pipeline", () => {
         expect(Object.keys(variables).filter((k) => k.endsWith("_TABLE_NAME"))).toEqual([]);
     });
 
-    test.each([MINT_HANDLER, UPLOAD_EXECUTE_HANDLER])(
-        "with the quarantine block on, %s carries it and reads the compliance asset state",
-        (handler) => {
-            const variables = onlyFunction(synth, handler).properties.Environment.Variables;
-            expect(variables.COMPLIANCE_QUARANTINE_BLOCKS_DOWNLOAD).toBe("true");
-            const reads = JSON.stringify(
-                functionStatements(synth, handler).filter((s) =>
-                    actionsOf(s).includes("dynamodb:GetItem")
-                )
-            );
-            expect(reads).toMatch(COMPLIANCE_TABLE);
-        }
-    );
-
-    test("the upload's execute function reads one asset record and queries only the location index", () => {
-        const onAssetTable = functionStatements(synth, UPLOAD_EXECUTE_HANDLER).filter((s) =>
-            /AssetStorageTable/.test(JSON.stringify(s.Resource))
+    test("with the quarantine block on, the viewer key Lambda carries it and reads the compliance asset state", () => {
+        const variables = onlyFunction(synth, MINT_HANDLER).properties.Environment.Variables;
+        expect(variables.COMPLIANCE_QUARANTINE_BLOCKS_DOWNLOAD).toBe("true");
+        const reads = JSON.stringify(
+            functionStatements(synth, MINT_HANDLER).filter((s) =>
+                actionsOf(s).includes("dynamodb:GetItem")
+            )
         );
-        const byAction = (action: string) =>
-            onAssetTable
-                .filter((s) => actionsOf(s).includes(action))
-                .flatMap((s) => [s.Resource].flat().map((r: unknown) => JSON.stringify(r)));
-        expect([...new Set(onAssetTable.flatMap(actionsOf))].sort()).toEqual([
-            "dynamodb:GetItem",
-            "dynamodb:Query",
-        ]);
-        expect(byAction("dynamodb:GetItem").length).toBeGreaterThan(0);
-        expect(byAction("dynamodb:GetItem").filter((r) => r.includes("/index/"))).toEqual([]);
-        expect(byAction("dynamodb:Query").length).toBeGreaterThan(0);
-        for (const resource of byAction("dynamodb:Query")) {
-            expect(resource).toContain("/index/AssetLocationGSI");
-        }
+        expect(reads).toMatch(COMPLIANCE_TABLE);
+    });
+
+    // The step's manifest carries the asset's name, whether it may be distributed (quarantine included)
+    // and the assets nested in it, so the upload's execute function reads no VAMS table, with the
+    // quarantine block on as here.
+    test("the upload's execute function reads no VAMS table and names none", () => {
+        const statements = functionStatements(synth, UPLOAD_EXECUTE_HANDLER);
+        // Control: the lookup finds the function's grants.
+        expect(statements.flatMap(actionsOf)).toContain("lambda:InvokeFunction");
+        expect(statements.flatMap(actionsOf).filter((a) => a.startsWith("dynamodb:"))).toEqual([]);
+        expect(JSON.stringify(statements)).not.toMatch(COMPLIANCE_TABLE);
+        expect(JSON.stringify(statements)).not.toMatch(/AssetStorageTable/);
+        const variables = onlyFunction(synth, UPLOAD_EXECUTE_HANDLER).properties.Environment
+            .Variables;
+        expect(Object.keys(variables).filter((k) => /TABLE_NAME$|^COMPLIANCE_/.test(k))).toEqual(
+            []
+        );
     });
 
     test("alarms watch Miris auth failures, the upload's end-rule queue and the viewer key cleanup queue", () => {

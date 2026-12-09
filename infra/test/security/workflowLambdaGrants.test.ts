@@ -352,13 +352,23 @@ describe("interimPipelineTracking least privilege", () => {
     });
 
     // #1207 D9: a later step's folder input leaves out the files of assets nested in it, read from the
-    // asset table's location index; the role queries that index and reads nothing else of the table.
-    test("queries the asset table's location index and holds no other asset table access", () => {
+    // asset table's location index. The next manifest's inputAssets reads each input asset's record by
+    // key. The role queries that index, gets items by key, and holds no other asset table access.
+    test("queries the asset table's location index, gets asset records by key, and nothing else", () => {
         const { template, logicalIdOf } = synthed();
         const queries = resourcesForAction(template, "interimPipelineTracking", "dynamodb:Query");
         expect(queries).toContain(logicalIdOf("assetStorageTable"));
         expect(queries).toContain("/index/AssetLocationGSI");
-        for (const action of ["dynamodb:GetItem", "dynamodb:Scan", "dynamodb:PutItem"]) {
+        expect(
+            resourcesForAction(template, "interimPipelineTracking", "dynamodb:GetItem")
+        ).toContain(logicalIdOf("assetStorageTable"));
+        for (const action of [
+            "dynamodb:Scan",
+            "dynamodb:PutItem",
+            "dynamodb:UpdateItem",
+            "dynamodb:DeleteItem",
+            "dynamodb:BatchWriteItem",
+        ]) {
             expect(resourcesForAction(template, "interimPipelineTracking", action)).not.toContain(
                 logicalIdOf("assetStorageTable")
             );
