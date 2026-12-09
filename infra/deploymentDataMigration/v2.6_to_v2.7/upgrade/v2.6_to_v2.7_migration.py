@@ -4198,7 +4198,8 @@ Notes:
   - archiveRouteConstraints reads the api constraints (one Query on the constraints table's ObjectTypeIndex)
     and, for each role whose own item holds the pre-v2.7 database-user archive criteria (route__path contains
     archiveAsset / archiveFile in criteriaOr, criteriaAnd empty, only DELETE allow entries), writes the
-    anchored archive constraint of the v2.7 template (one conditional PutItem; none when the role already
+    anchored archive constraint of the v2.7 template (one conditional PutItem, or on a later run one
+    conditional UpdateItem adding a route to the one an earlier run wrote; none when the role already
     holds the template's one) and then removes the two criteria from each such item (one conditional
     UpdateItem, or a conditional DeleteItem for an item left with no criterion). It reports, and does not
     change, user-level grants, other shapes holding the words, a role that also holds a narrower anchored

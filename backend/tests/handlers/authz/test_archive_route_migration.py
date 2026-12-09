@@ -116,6 +116,14 @@ def _failed(code):
     return ClientError({"Error": {"Code": code, "Message": code}}, "op")
 
 
+def _holds(item, clause, values):
+    """One `attribute = :value` or `attribute_not_exists(attribute)` clause of a condition expression."""
+    if clause.startswith("attribute_not_exists("):
+        return clause[len("attribute_not_exists("):-1] not in item
+    attribute, placeholder = clause.split(" = ")
+    return item.get(attribute) == values[placeholder]
+
+
 class _Table:
     """The constraints table: the step's ObjectTypeIndex query and writes, and the authorizer's reads."""
 
@@ -143,7 +151,8 @@ class _Table:
         constraint_id = Key["constraintId"]["S"]
         self.writes.append(("update", constraint_id))
         item = self.items.get(constraint_id)
-        if item is None or item.get("criteriaOr") != ExpressionAttributeValues[":read"]:
+        if item is None or not all(_holds(item, clause, ExpressionAttributeValues)
+                                   for clause in ConditionExpression.split(" AND ")):
             raise _failed("ConditionalCheckFailedException")
         assignments = dict(part.strip().split(" = ") for part in UpdateExpression[len("SET "):].split(","))
         for attribute, placeholder in assignments.items():
@@ -413,6 +422,26 @@ class TestTheEarlierFormIsMoved:
         assert result["counts"][step.OUTCOME_NARROWED] == 1
         assert result["counts"][step.OUTCOME_REVIEW] == 0
 
+    @pytest.mark.parametrize("suffixes, added", [(["/archiveAsset", "/archiveFile"], []),
+                                                 (["/archiveAsset"], ["/archiveFile"])], ids=["both", "one"])
+    def test_an_anchored_constraint_with_a_list_value_covers_its_words(
+            self, tmp_path, enforcer_for, suffixes, added):
+        """A list value is the OR of its members, as the authorizer reads it."""
+        listed = _api("listed-archive", [_route("starts_with", "/database/"), _route("contains", "/assets/")],
+                      [_route("ends_with", suffixes)])
+        table = _Table(_stored_items(_pre_v27_database_user() + [listed]))
+        result = _run(table, tmp_path)
+        lines = _report(result)
+        assert [(line["kind"], line["outcome"]) for line in lines] == [
+            ("anchoredConstraint", step.OUTCOME_ADDED if added else step.OUTCOME_ALREADY_ANCHORED),
+            ("earlierForm", step.OUTCOME_NARROWED)]
+        assert lines[0].get("suffixes", []) == added
+        assert (_written_id() in table.items) is bool(added)
+        enforcer = enforcer_for(table.stored())
+        for word in step.ARCHIVE_WORDS:
+            assert enforcer.enforce(_api_obj(_asset_path("a1", word)), "DELETE") is True, word
+        assert enforcer.enforce(_api_obj(_asset_path("x-archiveAsset", "deleteAsset")), "DELETE") is False
+
     def test_a_network_error_midway_keeps_the_lines_decided_before_it(self, tmp_path):
         table = _Table(_stored_items(_pre_v27_database_user(ROLE) + _pre_v27_database_user(OTHER_ROLE)))
         original_update = table.update_item
@@ -449,6 +478,153 @@ class TestTheEarlierFormIsMoved:
             step.run_archive_route_constraints(table, "constraints", True, str(output), now=NOW)
         assert [path.name for path in output.iterdir()] == [
             pathlib.Path(step.report_path(str(output), True, NOW)).name]
+
+
+def _template_anchored():
+    return next(c for c in _template("database-user.json") if c["name"] == f"{ROLE}-api-routes-delete-archive")
+
+
+def _written_id(role=ROLE):
+    return f"{step.anchored_constraint_id(role)}#group#{role}"
+
+
+def _migrated_with(first, tmp_path):
+    """A role the step moved while its items named only `first`; returns the table after that run."""
+    table = _Table(_stored_items([_api("first", [], [_route("contains", first)])]))
+    _run(table, tmp_path / "first")
+    assert json.loads(table.items[_written_id()]["criteriaOr"]["S"]) == [_route("ends_with", f"/{first}")]
+    return table
+
+
+def _gains(table, name, word):
+    """The role gains an item of the pre-v2.7 form naming `word` (an earlier template re-imported, or by hand)."""
+    for item in _stored_items([_api(name, [], [_route("contains", word)])]):
+        table.items[item["constraintId"]["S"]] = item
+    table.writes = []
+
+
+def _edit_written(table, attribute, edit):
+    item = table.items[_written_id()]
+    item[attribute] = {"S": json.dumps(edit(json.loads(item[attribute]["S"])))}
+
+
+WORD_ORDERS = [("archiveAsset", "archiveFile"), ("archiveFile", "archiveAsset")]
+
+
+@pytest.mark.unit
+class TestARunAfterTheRoleGainsTheOtherWord:
+    """The step moved a role whose items named one archive word; later the role gains an item of the earlier
+    form naming the other word, and the step runs again. The role keeps every archive route it held."""
+
+    @pytest.mark.parametrize("first, second", WORD_ORDERS, ids=["asset-then-file", "file-then-asset"])
+    def test_the_earlier_runs_constraint_gains_the_route(self, tmp_path, enforcer_for, first, second):
+        table = _migrated_with(first, tmp_path)
+        _gains(table, "second", second)
+        result = _run(table, tmp_path / "second", now=NOW.replace(hour=13))
+        migrated = enforcer_for(table.stored())
+        for word in step.ARCHIVE_WORDS:
+            assert migrated.enforce(_api_obj(_asset_path("a1", word)), "DELETE") is True, word
+        decided = _decisions(migrated)
+        assert decided == _decisions(enforcer_for(_stored_items([_template_anchored()])))
+        assert [(line["kind"], line["outcome"]) for line in _report(result)] == [
+            ("anchoredConstraint", step.OUTCOME_EXTENDED), ("earlierForm", step.OUTCOME_REMOVED)]
+        assert _report(result)[0]["suffixes"] == [f"/{second}"]
+        assert step.exit_status(result) == 0
+        anchored = [i for i in table.stored() if i["name"]["S"] == f"{ROLE}-api-routes-delete-archive"]
+        assert [i["constraintId"]["S"] for i in anchored] == [_written_id()]
+        assert json.loads(anchored[0]["criteriaOr"]["S"]) == _template_anchored()["criteriaOr"]
+        assert anchored[0]["description"]["S"] == _template_anchored()["description"]
+        assert anchored[0]["dateModified"]["S"] == NOW.replace(hour=13).isoformat()
+
+    def test_a_dry_run_names_the_extension_and_writes_nothing(self, tmp_path):
+        table = _migrated_with("archiveAsset", tmp_path)
+        _gains(table, "second", "archiveFile")
+        before = table.stored()
+        result = _run(table, tmp_path / "dry", dry_run=True)
+        assert table.writes == []
+        assert table.stored() == before
+        assert [(line["kind"], line["outcome"], line.get("constraintId")) for line in _report(result)] == [
+            ("anchoredConstraint", step.OUTCOME_WOULD_EXTEND, _written_id()),
+            ("earlierForm", step.OUTCOME_WOULD_REMOVE, "second#group#r")]
+
+    def test_a_repeat_after_the_extension_writes_nothing(self, tmp_path):
+        table = _migrated_with("archiveAsset", tmp_path)
+        _gains(table, "second", "archiveFile")
+        _run(table, tmp_path / "second")
+        after = table.stored()
+        table.writes = []
+        repeat = _run(table, tmp_path / "repeat", now=NOW.replace(hour=14))
+        assert table.writes == []
+        assert table.stored() == after
+        assert _report(repeat) == []
+
+    def test_a_description_an_administrator_wrote_is_kept(self, tmp_path):
+        table = _migrated_with("archiveAsset", tmp_path)
+        table.items[_written_id()]["description"] = {"S": "our own words"}
+        _gains(table, "second", "archiveFile")
+        _run(table, tmp_path / "second")
+        written = table.items[_written_id()]
+        assert written["description"]["S"] == "our own words"
+        assert json.loads(written["criteriaOr"]["S"]) == _template_anchored()["criteriaOr"]
+
+    @pytest.mark.parametrize("attribute, edit", [
+        ("userPermissions", lambda entries: entries + [
+            {"userId": "someone", "id": "u", "permission": "DELETE", "permissionType": "allow"}]),
+        ("groupPermissions", lambda entries: entries + [
+            {"groupId": ROLE, "id": "g", "permission": "GET", "permissionType": "allow"}]),
+        ("groupPermissions", lambda entries: [dict(entry, permissionType="deny") for entry in entries]),
+        ("criteriaOr", lambda criteria: criteria + [_route("ends_with", "/unarchiveAsset")]),
+    ], ids=["a-user-added", "another-action-added", "made-a-deny", "another-route-added"])
+    def test_an_edited_constraint_from_an_earlier_run_leaves_the_role_for_review(
+            self, tmp_path, enforcer_for, attribute, edit):
+        table = _migrated_with("archiveAsset", tmp_path)
+        _edit_written(table, attribute, edit)
+        _gains(table, "second", "archiveFile")
+        before = table.stored()
+        result = _run(table, tmp_path / "second")
+        assert enforcer_for(table.stored()).enforce(_api_obj(_asset_path("a1", "archiveFile")), "DELETE") is True
+        assert table.writes == []
+        assert table.stored() == before
+        lines = _report(result)
+        assert [(line["name"], line["outcome"]) for line in lines] == [("second", step.OUTCOME_REVIEW)]
+        assert "earlier run" in lines[0]["reason"]
+
+    def test_an_anchored_item_stored_after_the_read_leaves_the_role_as_it_is(self, tmp_path, enforcer_for):
+        """Another run stored an anchored item under the step's id between this run's read and its write."""
+        table = _Table(_stored_items([_api("words", [], [_route("contains", w) for w in step.ARCHIVE_WORDS])]))
+        original_put = table.put_item
+
+        def stored_meanwhile(**kwargs):
+            table.items[_written_id()] = step.build_anchored_item(ROLE, ["archiveAsset"], NOW.isoformat())
+            return original_put(**kwargs)
+
+        table.put_item = stored_meanwhile
+        result = _run(table, tmp_path)
+        assert enforcer_for(table.stored()).enforce(_api_obj(_asset_path("a1", "archiveFile")), "DELETE") is True
+        assert "words#group#r" in table.items
+        assert [(line["kind"], line["outcome"]) for line in _report(result)] == [
+            ("anchoredConstraint", step.OUTCOME_CHANGED), ("earlierForm", step.OUTCOME_NOT_CHANGED)]
+        assert step.exit_status(result) == 1
+
+    def test_a_constraint_edited_between_the_read_and_the_extension_is_left_as_it_is(self, tmp_path, enforcer_for):
+        table = _migrated_with("archiveAsset", tmp_path)
+        _gains(table, "second", "archiveFile")
+        original_update = table.update_item
+
+        def edited_meanwhile(**kwargs):
+            if kwargs["Key"]["constraintId"]["S"] == _written_id():
+                _edit_written(table, "userPermissions", lambda entries: entries + [
+                    {"userId": "someone", "id": "u", "permission": "DELETE", "permissionType": "allow"}])
+            return original_update(**kwargs)
+
+        table.update_item = edited_meanwhile
+        result = _run(table, tmp_path / "second")
+        assert enforcer_for(table.stored()).enforce(_api_obj(_asset_path("a1", "archiveFile")), "DELETE") is True
+        assert "second#group#r" in table.items
+        assert json.loads(table.items[_written_id()]["criteriaOr"]["S"]) == [_route("ends_with", "/archiveAsset")]
+        assert [(line["kind"], line["outcome"]) for line in _report(result)] == [
+            ("anchoredConstraint", step.OUTCOME_CHANGED), ("earlierForm", step.OUTCOME_NOT_CHANGED)]
+        assert step.exit_status(result) == 1
 
 
 def _narrower_anchored(name="ops-archive"):
@@ -508,6 +684,19 @@ class TestShapesTheStepDoesNotDecide:
         result = _run(table, tmp_path)
         assert table.writes == []
         assert [line["outcome"] for line in _report(result)] == [step.OUTCOME_UNREADABLE]
+
+    @pytest.mark.parametrize("value", [{"a": 1}, ["/archiveAsset", 1]], ids=["object", "list-with-a-number"])
+    def test_an_anchored_form_value_that_is_not_text_is_unreadable_and_the_rest_is_decided(self, tmp_path, value):
+        odd = _api("odd", [_route("starts_with", "/database/"), _route("contains", "/assets/")],
+                   [_route("ends_with", value)])
+        table = _Table(_stored_items([odd] + _pre_v27_database_user(OTHER_ROLE)))
+        result = _run(table, tmp_path)
+        assert [(line.get("role"), line["kind"], line["outcome"]) for line in _report(result)] == [
+            (OTHER_ROLE, "anchoredConstraint", step.OUTCOME_ADDED),
+            (OTHER_ROLE, "earlierForm", step.OUTCOME_NARROWED),
+            (ROLE, "unreadable", step.OUTCOME_UNREADABLE)]
+        assert "odd#group#r" in table.items
+        assert step.exit_status(result) == 0
 
     def test_a_deny_with_a_word_is_not_reported(self, tmp_path):
         table = _Table(_stored_items([_api("d", [], [_route("contains", "archiveAsset")],
