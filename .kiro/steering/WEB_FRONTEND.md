@@ -98,6 +98,8 @@ web/
       executions/           # ExecutionsBoard.tsx ExecutionDetailPage.tsx ExecutionLogViewer.tsx
                             #   ExecutionQuickView.tsx ExecutionRowActions.tsx
                             #   ExecuteWorkflowButton.tsx ExecuteWorkflowModal.tsx logSearch.ts
+                            #   ExecutionDetailPage outputFileTypeLabel: output files' Type column (directWrite
+                            #   "Written directly", directWriteCopy "Copied unchanged", others as stored)
                             #   SubProcessesSection.tsx StageTimeline.tsx (details Sub-processes + stages)
                             #   resourceTypeLabels.ts (sub-process type labels; unknown types render raw,
                             #   with a not-abortable note when abortable === false)

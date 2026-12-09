@@ -558,6 +558,12 @@ outputs (n of m)** with the bytes copied, and the detail page lists each file wi
 finished run, the **Outputs** tab marks each output file the copy engine landed with **Ingested by
 copy engine**; a file that did not land is named in the execution error.
 
+The **Outputs** tab's file table has a **Type** column. A file the run's workflow staged for the asset reads
+**file** (or **preview** for a preview file). A file a pipeline wrote into the asset itself, and listed in its
+`execution.outputs.json` results file, reads **Written directly**, or **Copied unchanged** when the pipeline
+copied an existing file without changing it. The table lists direct writes first, then copies, then the
+other files, until you sort it. A file whose size is not known shows **—** in the **Size** column.
+
 The header also shows the **Workflow Version** the run started on: the published version of the
 workflow's state machine, the exact definition the run executed. It reads **(latest)** while the
 workflow still runs that version, and is marked **Superseded** once the workflow's state machine has
@@ -578,7 +584,7 @@ The tabs below it break the run down:
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Inputs**    | Each selected input file with the exact file version the run read, then the metadata gathered and passed to the pipelines in two blocks — each involved database's own metadata, then the asset and file metadata                                                                                                               |
 | **Pipelines** | One entry per pipeline step: its status and timings, the template it used, the tag values supplied, the final configuration actually delivered to it, and — for a step that runs its own nested state machine or container job — a **Sub-processes** section listing each stage of that work with its status, timing, and error |
-| **Outputs**   | Where the run wrote, then everything it produced: output **files** with their version and size, **preview** files, **metadata** written back to the asset, and any **results** text returned                                                                                                                                    |
+| **Outputs**   | Where the run wrote, then everything it produced: output **files** with their type, version and size, **preview** files, **metadata** written back to the asset, and any **results** text returned                                                                                                                              |
 | **Settings**  | The settings the run was governed by — the workflow's own settings, and per step the settings that step ran under                                                                                                                                                                                                               |
 | **Logs**      | The execution log, selectable per step and, within a step, per log source. Available to users whose permissions allow reading logs                                                                                                                                                                                              |
 

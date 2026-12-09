@@ -88,6 +88,9 @@ web/
                             #   OutputIngestionProgress.tsx ("Ingesting outputs (n of m)" from the
                             #   details' executionPhase/outputIngestion; IngestedBadge for output
                             #   rows with ingestionStatus SUCCEEDED; display only)
+                            #   ExecutionDetailPage outputFileTypeLabel: the output files' Type
+                            #   column (directWrite "Written directly", directWriteCopy "Copied
+                            #   unchanged", any other fileType as stored)
                             #   SkippedLaunchPanel.tsx (details `skip` block of a SKIPPED record; the
                             #   blocking run is linked only when the API returned its id)
                             #   InputFilePath.tsx (an input file's path in its asset: the stored full
