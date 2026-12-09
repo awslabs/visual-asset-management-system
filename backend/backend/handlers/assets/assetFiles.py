@@ -36,8 +36,11 @@ from common.s3MetadataKeys import (
     VAMS_CHANGE_SOURCE_RELOCATION_VALUES,
     VAMS_CHANGE_SOURCE_FILE_METADATA_UPDATE,
     VAMS_CHANGE_SOURCE_DIRECT,
+    METADATA_REFUSED_MESSAGE,
     change_fields_from_metadata,
+    decode_metadata_value,
     folder_marker_metadata,
+    is_metadata_refusal,
     normalize_history_file_path,
     replace_metadata_copy_args,
     UserMetadataTooLargeError,
@@ -1607,7 +1610,7 @@ def get_s3_object_metadata(bucket: str, key: str, include_versions: bool = False
         # are blank on every other change source.
         if not result['isFolder']:
             metadata = response.get('Metadata', {})
-            primary_type = metadata.get(VAMS_PRIMARY_TYPE_METADATA_KEY, '')
+            primary_type = decode_metadata_value(metadata.get(VAMS_PRIMARY_TYPE_METADATA_KEY, ''))
             result['primaryType'] = primary_type if primary_type else None
             change_fields = change_fields_from_metadata(metadata)
             for col in CURRENT_CHANGE_COLUMNS:
@@ -1904,7 +1907,7 @@ def list_s3_objects_with_archive_status(bucket: str, prefix: str, query_params: 
                     item['versionId'] = version_info.get('VersionId', 'null')
                     if not is_folder:
                         metadata = version_info.get('Metadata', {})
-                        primary_type = metadata.get(VAMS_PRIMARY_TYPE_METADATA_KEY, '')
+                        primary_type = decode_metadata_value(metadata.get(VAMS_PRIMARY_TYPE_METADATA_KEY, ''))
                         item['primaryType'] = primary_type if primary_type else None
                         # Current-version change provenance from live S3 metadata (no DynamoDB read). A
                         # version without a vams-changesource was written straight to Amazon S3 (or by VAMS
@@ -6063,5 +6066,8 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
             return validation_error(body={'message': "Invalid API path or method"}, event=event)
     
     except Exception as e:
+        if is_metadata_refusal(e):
+            logger.exception(f"Object metadata refused: {type(e).__name__}")
+            return validation_error(body={'message': METADATA_REFUSED_MESSAGE}, event=event)
         logger.exception(f"Unhandled error in lambda_handler: {e}")
         return internal_error(event=event)
