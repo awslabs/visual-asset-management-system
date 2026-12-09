@@ -57,7 +57,7 @@ jest.mock("../../visualizerPlugin/components/DynamicViewer", () => {
     return { __esModule: true, default: MockDynamicViewer };
 });
 
-// eslint-disable-next-line @typescript-eslint/no-var-requires
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const ViewFile = require("./ViewFile").default;
 
 const state = (assetVersionId?: string, versionId = "source-v1") => ({
@@ -73,7 +73,7 @@ const NOTICE = "This preview belongs to the latest version of the file";
 
 /** Answers the page's file-info lookup: `source-v2` is the latest version. */
 const answerVersions = () => {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const { fetchFileInfo } = require("../../services/APIService");
     fetchFileInfo.mockResolvedValue([
         true,

@@ -146,6 +146,8 @@ export interface MetadataContainerProps {
     showBulkEdit?: boolean;
     restrictMetadataOutsideSchemas?: boolean; // Restrict adding new metadata outside schemas
     canDelete?: boolean; // Whether the role may delete stored fields; adding and editing are unaffected
+    canAdd?: boolean; // Whether the role may add fields (POST)
+    canEdit?: boolean; // Whether the role may change or clear stored fields (PUT)
 }
 
 /**

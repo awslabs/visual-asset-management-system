@@ -10,5 +10,5 @@ None (no geo location) which is a valid result for any metadata input.
 from typing import Any, Dict, Optional
 
 
-def build_geo_location(metadata: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+def build_geo_location(metadata: Optional[Dict[str, Any]], document_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
     return None

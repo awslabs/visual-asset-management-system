@@ -99,7 +99,7 @@ describe("external OAuth MFA hook warning", () => {
         expect(isExternalMfaHookDefault(customized)).toBe(false);
 
         // The construct reads the bundled file at synth; serve it the customized copy.
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
         const realFs = require("fs");
         const original = realFs.readFileSync;
         const spy = jest

@@ -14,20 +14,49 @@ Ensure your system meets the following requirements:
 | pip         | Latest  | Python package installer   |
 | Git         | Any     | For cloning the repository |
 
-### Install from Source
+### Install from the Repository
 
-1. Clone the VAMS repository and navigate to the CLI directory:
+VamsCLI is installed from the wheel built from this repository.
 
-    ```bash
-    git clone <repository-url>
-    cd tools/VamsCLI
-    ```
+1. Clone the VAMS repository and create a virtual environment in the CLI directory.
 
-2. Install VamsCLI in development mode:
+    macOS and Linux:
 
     ```bash
-    pip install -e .
+    git clone https://github.com/awslabs/visual-asset-management-system.git
+    cd visual-asset-management-system/tools/VamsCLI
+    python3.12 -m venv .venv
+    source .venv/bin/activate
     ```
+
+    Windows PowerShell:
+
+    ```powershell
+    git clone https://github.com/awslabs/visual-asset-management-system.git
+    cd visual-asset-management-system\tools\VamsCLI
+    py -3.12 -m venv .venv
+    .venv\Scripts\Activate.ps1
+    ```
+
+2. Build the wheel and install it from the file.
+
+    macOS and Linux:
+
+    ```bash
+    pip install build
+    python -m build --wheel
+    pip install dist/vamscli-*-py3-none-any.whl
+    ```
+
+    Windows PowerShell:
+
+    ```powershell
+    pip install build
+    python -m build --wheel
+    pip install (Get-ChildItem dist\vamscli-*-py3-none-any.whl).FullName
+    ```
+
+    `dist/` then holds `vamscli-<version>-py3-none-any.whl`. Before building again, remove `build/` and `dist/`, so the install command matches one file and the wheel holds only the current source (see [Updating VamsCLI](#updating-vamscli)).
 
 3. Verify the installation:
 
@@ -36,26 +65,21 @@ Ensure your system meets the following requirements:
     ```
 
 :::tip[Virtual Environment]
-It is recommended to install VamsCLI inside a Python virtual environment to avoid dependency conflicts. Either `venv` or `conda` works:
-
-```bash
-# venv
-python -m venv venv
-source venv/bin/activate    # Linux/macOS
-venv\Scripts\activate       # Windows
-pip install -e .
-
-# conda
-conda create -n vamscli python=3.13
-conda activate vamscli
-pip install -e .
-```
-
+Install VamsCLI inside a Python virtual environment to avoid dependency conflicts. A `conda` environment works as well as `venv`: create and activate it (`conda create -n vamscli python=3.13`, then `conda activate vamscli`) and run step 2 in it.
 :::
 
 :::note[Installing without a virtual environment]
-If you install outside a virtual environment and lack permission to write to the system site-packages, install into your user site with `pip install --user .`. If the `vamscli` command is not found afterward, ensure Python's script directory is on your `PATH`, or invoke the CLI with `python -m vamscli`.
+If you install outside a virtual environment and lack permission to write to the system site-packages, add `--user` to the install command in step 2. If the `vamscli` command is not found afterward, ensure Python's script directory is on your `PATH`, or invoke the CLI with `python -m vamscli`.
 :::
+
+### Install for Development
+
+To work on the CLI's code, install it from the source directory in editable mode instead, so a change to the source takes effect without reinstalling:
+
+```bash
+cd tools/VamsCLI
+pip install -e ".[dev]"
+```
 
 ### Install from Pre-built Wheel
 
@@ -93,16 +117,31 @@ To remove configuration files as well, delete the configuration directory for yo
 
 ### Updating VamsCLI
 
-To update VamsCLI after pulling new changes from the repository:
+To update a wheel install after pulling new changes from the repository, remove the previous build output, build the wheel again and install it:
+
+macOS and Linux:
 
 ```bash
 cd tools/VamsCLI
-pip install -e .
+rm -rf build dist
+python -m build --wheel
+pip install --upgrade --force-reinstall dist/vamscli-*-py3-none-any.whl
 ```
 
-The `pip install -e .` command links to the source directory, so in most cases pulling new code automatically updates the CLI. Re-running the install command ensures any new dependencies are resolved.
+Windows PowerShell:
 
-If you installed from a wheel rather than from source, upgrade by installing the new wheel with `--upgrade`:
+```powershell
+cd tools\VamsCLI
+Remove-Item -Recurse -Force build, dist -ErrorAction SilentlyContinue
+python -m build --wheel
+pip install --upgrade --force-reinstall (Get-ChildItem dist\vamscli-*-py3-none-any.whl).FullName
+```
+
+Removing `build/` keeps files deleted from the source out of the new wheel. `--force-reinstall` replaces the installed CLI even when the version has not changed, for example between two commits of one release.
+
+An editable install (`pip install -e .`) links to the source directory, so pulling new code updates the CLI. Re-run the install command to pick up new dependencies.
+
+If your organization distributes the wheel, upgrade by installing the new wheel with `--upgrade`:
 
 ```bash
 pip install --upgrade path/to/vamscli-X.X.X-py3-none-any.whl

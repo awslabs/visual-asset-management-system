@@ -63,4 +63,25 @@ describe("FileMetadata metadata removal by role", () => {
         renderAs(ADMIN_ROUTES);
         await waitFor(() => expect(lastCanDelete()).toBe(true));
     });
+
+    it("lets a role with POST and no PUT add rows but not change stored ones (#2495)", async () => {
+        renderAs(DATABASE_USER_ROUTES);
+        await waitFor(() => expect(APIService.fetchAllowedApiRoutes).toHaveBeenCalled());
+        await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+        const props = mockContainer.mock.calls[mockContainer.mock.calls.length - 1][0];
+        expect(props.readOnly).toBe(false);
+        expect(props.canAdd).toBe(true);
+        expect(props.canEdit).toBe(false);
+    });
+
+    it("[control] lets a role with PUT change stored rows (#2495)", async () => {
+        renderAs(ADMIN_ROUTES);
+        await waitFor(() =>
+            expect(mockContainer.mock.calls[mockContainer.mock.calls.length - 1][0].canEdit).toBe(
+                true
+            )
+        );
+    });
 });

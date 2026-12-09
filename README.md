@@ -16,7 +16,7 @@ _VAMS is categorized as an AWS Spatial Data Plane solution._
 
 ## Introduction
 
-**Visual Asset Management System (VAMS)** is a purpose-built, AWS-native solution for managing, visualizing, and processing specialized visual assets — including 3D models, point clouds, CAD files, geospatial data, and simulation environments — used in Physical AI and Spatial Computing.
+**Visual Asset Management System (VAMS)** is a purpose-built, AWS-native solution for managing, visualizing, and processing traditional files to specialized visual assets — including media, 3D models, point clouds, CAD files, geospatial data, IoT, and simulation environments — used in Physical AI and Spatial Computing.
 
 Organizations working with 3D data face a common set of challenges: spatial assets are large and diverse in format, siloed across local systems and specialized tools, difficult to version or track lineage, and inaccessible to non-engineering teams that need them. VAMS solves the challenge of **spatial data sovereignty and access democratization** by providing a single pane of glass for an organization's spatial data source of truth.
 
@@ -64,9 +64,9 @@ _Use cases include:_
 | :---------------------------------------------------------------------------------------------------: | :---------------------------------------------------------------------------------------------------------------: | :--------------------------------------------------------------------------------------------------------------: |
 | ![File viewer page](./documentation/docusaurus-site/static/img/view_file_page_usdz_20261109_v2.7.png) | ![Asset search map view](./documentation/docusaurus-site/static/img/asset_search_mapView__dark_20261110_v2.7.png) | ![Natural-language search results](./documentation/docusaurus-site/static/img/search_nlp_mode_20261110_v2.7.png) |
 
-|                                                                         Isaac Sim Workstation                                                                         |                                               Audit Log Search                                                |
-| :-------------------------------------------------------------------------------------------------------------------------------------------------------------------: | :-----------------------------------------------------------------------------------------------------------: |
-| ![A simulation playing in Isaac Sim on an EDH workstation desktop](./documentation/docusaurus-site/static/img/edh_workstation_isaacsim_simulation_20261112_v2.7.webp) | ![Audit log search results](./documentation/docusaurus-site/static/img/audit_log_search_results_20261117.png) |
+|                                                                         Isaac Sim Workstation                                                                         |                                                  Audit Log Search                                                  |
+| :-------------------------------------------------------------------------------------------------------------------------------------------------------------------: | :----------------------------------------------------------------------------------------------------------------: |
+| ![A simulation playing in Isaac Sim on an EDH workstation desktop](./documentation/docusaurus-site/static/img/edh_workstation_isaacsim_simulation_20261112_v2.7.webp) | ![Audit log search results](./documentation/docusaurus-site/static/img/audit_log_search_results_20261208_v2.7.png) |
 
 ## Architecture
 
@@ -78,7 +78,7 @@ VAMS deploys as a serverless architecture using AWS CDK with 16 core nested Clou
 
 ### Prerequisites
 
--   Python 3.12+, Docker (or a Docker-compatible CLI such as [Finch](https://aws.github.io/finch/) or [Podman](https://podman.io/)), Node.js 22+, npm 11 (11.10.0 or later; npm 12 is not supported), AWS CLI
+-   Python 3.12+, Docker (or a Docker-compatible CLI such as [Finch](https://runfinch.com/) or [Podman](https://podman.io/)), Node.js 22+, npm 11 (11.10.0 or later; npm 12 is not supported), AWS CLI
 -   The AWS CDK CLI is pinned in `infra/package.json` and installed with the `infra/` dependencies; the commands below run it as `npx cdk`
 
 ### Deploy
@@ -145,13 +145,13 @@ Then open `http://localhost:3000/visual-asset-management-system/` in your browse
 
 ## Access methods
 
-|                      | Web Interface                  | CLI (`vamscli`)          | REST API                  |
-| -------------------- | ------------------------------ | ------------------------ | ------------------------- |
-| **Best for**         | Interactive use, visualization | Automation, scripting    | Custom integrations       |
-| **Asset management** | Visual interface               | Programmatic control     | Full programmatic control |
-| **3D viewing**       | 26 interactive viewers         | N/A                      | N/A                       |
-| **Automation**       | Manual                         | Full automation          | Complete control          |
-| **CI/CD**            | Not suitable                   | Designed for integration | Full flexibility          |
+|                      | Web Interface                  | CLI (`vamscli`)          | REST API                  | MCP server (`vams-mcp`)                     |
+| -------------------- | ------------------------------ | ------------------------ | ------------------------- | ------------------------------------------- |
+| **Best for**         | Interactive use, visualization | Automation, scripting    | Custom integrations       | AI agents, local or remote                  |
+| **Asset management** | Visual interface               | Programmatic control     | Full programmatic control | Agent tools; write and delete tools opt-in  |
+| **3D viewing**       | 26 interactive viewers         | N/A                      | N/A                       | N/A                                         |
+| **Automation**       | Manual                         | Full automation          | Complete control          | Agent-driven, on the user's own permissions |
+| **CI/CD**            | Not suitable                   | Designed for integration | Full flexibility          | Not suitable                                |
 
 ## Partner integrations
 
@@ -182,7 +182,17 @@ VAMS follows the [AWS Shared Responsibility Model](https://aws.amazon.com/compli
 
 ## Costs
 
-Costs depend on deployment configuration, data volume, and usage patterns. A minimal deployment starts at approximately $10-15/month. See the [Cost Estimation guide](https://awslabs.github.io/visual-asset-management-system/overview/costs) for detailed breakdowns.
+Costs depend on deployment configuration, data volume, and usage patterns. See the [Cost Estimation guide](https://awslabs.github.io/visual-asset-management-system/overview/costs) for detailed breakdowns, including every pipeline, feature and add-on option.
+
+The cheapest VAMS deployment costs about $20/month while idle and about $50/month for a small team (US East (N. Virginia) on-demand prices; 10 users, 50,000 API requests, 1,000 new file versions, 10 GB in Amazon S3, and search in use 2 hours a working day). Start from `infra/config/config.template.commercial.json`, which keeps Amazon CloudFront, AWS WAF and the stack AWS CloudTrail trail, and set:
+
+-   `app.openSearch.useServerless`: `nextGen: true`, `minIndexingOcu: 0`, `minSearchOcu: 0`, `maxIndexingOcu: 2`, `maxSearchOcu: 2`, so next-generation Amazon OpenSearch Serverless scales to zero and bills only storage while idle
+-   `app.vectorSearch.enabled`, `app.pipelines.useSystemGenAiMetadata.enabled` and `app.pipelines.useConversion3dBasic.enabled`: `false` (every other pipeline and every add-on is already off)
+-   `app.useGlobalVpc.enabled` and `app.useLocationService.enabled`: `false`
+
+AWS WAF is optional (`app.useWaf`) and is $18 of the idle cost; turning it off saves that but leaves the web app and the API without a web ACL. From February 1, 2027, AWS WAF bills per protected resource instead of per web ACL and rule, and the two resources VAMS protects cost about $14.60/month, so the cheapest deployment costs about $17/month idle and $46/month for the small team. Turning Amazon OpenSearch off as well (`app.openSearch.useServerless.enabled: false`) is cheaper still, about $24/month for the same small team ($21 from February 2027), without keyword search. See [Cheapest configuration](https://awslabs.github.io/visual-asset-management-system/overview/costs#cheapest-configuration) for the full configuration, each line of the estimate and its assumptions.
+
+The commercial template as shipped holds Amazon OpenSearch Serverless at 2 indexing and 2 search OCUs, about $700/month before any use. Any pipeline that needs the VPC adds its interface endpoints, about $175/month at two Availability Zones before any job runs; NAT gateways and GPU pipelines add more.
 
 Natural-language (vector) search, on in the commercial template, has no hourly charge of its own: each new file version costs about $0.01-0.05 to analyze and embed, and each query about $0.0001 (US East (N. Virginia) estimates). Its optional Fargate renderer requires a VPC, whose interface endpoints add about $175/month. See [Natural-language (vector) search costs](https://awslabs.github.io/visual-asset-management-system/overview/costs#natural-language-vector-search).
 

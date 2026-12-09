@@ -4,6 +4,8 @@ This page provides step-by-step instructions for deploying Visual Asset Manageme
 
 :::info[Expected deployment time]
 A first-time deployment typically takes **30 to 45 minutes**, depending on the features enabled. Deployments that include Amazon OpenSearch Provisioned or container-based pipelines may take longer.
+
+Synthesis is part of every `cdk synth`, `cdk diff` and `cdk deploy`. Measured on a 16-vCPU, 64 GiB x86_64 Linux machine (Amazon EC2 m5.4xlarge class) whose Docker build cache already held the Lambda layer images, a full `npx cdk synth` of the default commercial configuration took 1 to 2 minutes in a fresh checkout (63 and 104 seconds) and about 30 seconds when repeated in the same checkout. Without a warm Docker build cache, the first synthesis also builds the Lambda layer images and takes longer. On the same machine, an update of an existing deployment with five pipelines enabled took about 17 minutes from `npx cdk deploy` to completion: 36 seconds of synthesis, about 5 minutes building and publishing the changed Lambda and container assets, and 11 minutes of AWS CloudFormation updates.
 :::
 
 ## Step 1: Clone the repository
@@ -187,7 +189,7 @@ Skipping this step when importing an external VPC will cause the deployment to f
 :::danger[Container engine must be running]
 Ensure Docker (or your configured container engine) is running before deploying. CDK builds container images for AWS Lambda layers and pipeline containers during synthesis. The deployment will fail if a container engine is not available.
 
-If you are using an alternative container engine such as [Finch](https://aws.github.io/finch/) or [Podman](https://podman.io/), set the `CDK_DOCKER` environment variable before deploying (for example, `export CDK_DOCKER=finch`). See the [Prerequisites](prerequisites.md#docker-alternatives) page for setup details.
+If you are using an alternative container engine such as [Finch](https://runfinch.com/) or [Podman](https://podman.io/), set the `CDK_DOCKER` environment variable before deploying (for example, `export CDK_DOCKER=finch`). See the [Prerequisites](prerequisites.md#docker-alternatives) page for setup details.
 :::
 
 Run the CDK deploy command from the `infra/` directory:

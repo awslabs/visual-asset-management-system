@@ -9,12 +9,17 @@
  * spaces.
  */
 import React from "react";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { CreateAssetLinkModal } from "./tabs/components/modals/CreateAssetLinkModal";
 import { DeleteAssetLinkModal } from "./tabs/components/modals/DeleteAssetLinkModal";
 import { CreateAssetVersionModal } from "./versions/components/CreateAssetVersionModal";
 import { RevertVersionModal } from "./versions/components/RevertVersionModal";
 import Synonyms from "../../synonyms";
+import * as APIService from "../../services/APIService";
+import {
+    ADMIN_ROUTES,
+    allowedRoutesResponse,
+} from "../../features/orchestration/permissions/templateRoleRoutes.testdata";
 
 jest.mock("react-router", () => ({
     ...jest.requireActual("react-router"),
@@ -25,6 +30,7 @@ jest.mock("../../services/APIService", () => ({
     createAssetLink: jest.fn(),
     deleteAssetLink: jest.fn(),
     fetchAssetS3Files: jest.fn(() => new Promise(() => undefined)),
+    fetchAllowedApiRoutes: jest.fn(),
 }));
 jest.mock("../../services/AssetVersionService", () => ({
     revertAssetVersion: jest.fn(),
@@ -96,7 +102,11 @@ describe("modal sentences split across JSX lines", () => {
         expect(pageText()).toContain("automatically snapshot the current metadata");
     });
 
-    it("keeps the spaces in the revert metadata notes", () => {
+    it("keeps the spaces in the revert metadata notes", async () => {
+        // The dialog offers its metadata option only when the listing grants its routes.
+        (APIService.fetchAllowedApiRoutes as jest.Mock).mockResolvedValue(
+            allowedRoutesResponse(ADMIN_ROUTES)
+        );
         render(
             <RevertVersionModal
                 visible={true}
@@ -105,6 +115,7 @@ describe("modal sentences split across JSX lines", () => {
                 onSuccess={jest.fn()}
             />
         );
+        await waitFor(() => expect(screen.getByRole("checkbox")).not.toBeDisabled());
         expect(pageText()).toContain(`to the ${Synonyms.asset} and files`);
         fireEvent.click(screen.getByRole("checkbox"));
         expect(pageText()).toContain(

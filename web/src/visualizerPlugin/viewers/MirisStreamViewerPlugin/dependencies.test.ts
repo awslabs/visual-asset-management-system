@@ -34,7 +34,7 @@ jest.mock(
 // The manager keeps its load state in statics, so each test takes fresh module instances.
 const freshModule = () => {
     jest.resetModules();
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     return require("./dependencies") as typeof Dependencies;
 };
 

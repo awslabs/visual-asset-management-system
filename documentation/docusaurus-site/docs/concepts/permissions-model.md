@@ -108,7 +108,7 @@ Whether a session carries that claim depends on the deployment. The API Gateway 
 
 Because the role is treated as absent rather than rejected, this is not visible as a failure: an `allow` constraint in the role never grants access, and a `deny` constraint written there to restrict a grant the user holds through another role does not apply. Using MFA-required roles on such a deployment requires supplying the MFA verification logic in the hook, since identity providers differ in how they assert an MFA factor and VAMS ships no default implementation for a provider other than Amazon Cognito. See [MFA-Aware Roles](../architecture/security.md#mfa-aware-roles) for the full set of conditions, the hook's location, and its contract.
 
-Both seeded default roles are created with `mfaRequired: false`, and the Amazon Cognito user pool offers MFA as an optional second factor rather than requiring it, so the bootstrap administrator named by `app.adminUserId` reaches every administrative route with a password alone. Registering an MFA factor for that account, and moving the administrative permissions to a separate role that sets `mfaRequired` — the seeded roles are re-seeded on every deployment, as described above — are post-deployment steps. A deployment that authenticates with Amazon Cognito reports this posture as a warning while the stack is synthesized.
+Both seeded default roles are created with `mfaRequired: false`, and the Amazon Cognito user pool offers MFA as an optional second factor rather than requiring it, so the bootstrap administrator named by `app.adminUserId` reaches every administrative route with a password alone. Registering an MFA factor for that account, and moving the administrative permissions to a separate role that sets `mfaRequired` — the seeded roles are re-seeded on every deployment, as described above — are post-deployment steps. A deployment that authenticates with Amazon Cognito reports this posture as a warning while the stack is synthesized. Optional MFA is deliberate, so that each deployment chooses its own MFA policy; the CDK Nag rule that reports a user pool without required MFA (`AwsSolutions-COG2`) is suppressed on the user pool with that reason.
 :::
 
 ### Constraints
@@ -256,7 +256,9 @@ Search results follow the same rule: an archived asset, and a file of an archive
 For detailed constraint tables, JSON examples, and design rationale for common roles (Database Admin, Database User, Database Read-Only, Global Read-Only, Database Tag Admin, Compliance Administrator, Compliance Read-Only, Compliance Global Administrator, Multi-Database Access, and Deny by Tag), see [Developer Guide: Permissions](../developer/permissions.md).
 
 :::warning[Archive versus permanent delete]
-The Database User role demonstrates a key pattern: the `asset` entity constraint grants DELETE (needed for archive operations), but the `api` route constraint uses the `contains` operator to only match paths containing `archiveAsset` or `archiveFile`. This blocks permanent delete paths (`deleteAsset`, `deleteFile`) at Tier 1 while allowing soft delete at Tier 2.
+The Database User role demonstrates a key pattern: the `asset` entity constraint grants DELETE (needed for archive operations), and an `api` route constraint allows DELETE only on the two archive routes. It matches a path that starts with `/database/`, contains `/assets/` and ends with `/archiveAsset` or `/archiveFile`, so permanent delete paths (`deleteAsset`, `deleteFile`) are refused at Tier 1 while soft delete is allowed at Tier 2.
+
+A route path carries ids and names that callers and administrators choose (asset ids, database, role and user names). Match each route by whole path segments: `equals`, `starts_with` on a prefix, and `ends_with` on the route's last segment with its leading `/`. Never match a route with `contains` on a word that a caller-chosen id or name can carry.
 :::
 
 ## Common pitfalls
@@ -436,6 +438,8 @@ The routes are registered in every deployment and answer `404` while `app.pipeli
 | `/database/{databaseId}/assets/{assetId}/assetversions/{assetVersionId}`           | PUT     | `asset`            | `assetName`, `databaseId`, `assetType`, `tags` |
 | `/database/{databaseId}/assets/{assetId}/assetversions/{assetVersionId}/archive`   | POST    | `asset`            | `assetName`, `databaseId`, `assetType`, `tags` |
 | `/database/{databaseId}/assets/{assetId}/assetversions/{assetVersionId}/unarchive` | POST    | `asset`            | `assetName`, `databaseId`, `assetType`, `tags` |
+
+A revert with `revertMetadata` also needs `DELETE` on `/database/{databaseId}/assets/{assetId}/metadata`, and on `/database/{databaseId}/assets/{assetId}/metadata/file` when the version holds files, and `DELETE` on the `asset` object.
 
 ### Upload and ingestion routes
 

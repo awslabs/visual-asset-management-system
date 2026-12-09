@@ -33,7 +33,7 @@ jest.mock("../hooks/useWebRouteAllowed", () => ({
 }));
 
 const service = () =>
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     require("../services/ComplianceService");
 
 const entry = (entryId: string, actor: string) => ({

@@ -800,7 +800,7 @@ class CreateAssetRequestModel(BaseModel, extra='ignore'):
     assetName: str = Field(min_length=1, max_length=256, regex=object_name_pattern)
     databaseId: str = Field(min_length=4, max_length=63, regex=id_pattern)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         # Use existing validators where possible
         (valid, message) = validate({
@@ -1026,6 +1026,13 @@ model — including the free-text partition as a rule, so a new `description` mu
 named in its `NO_TRIM_FREE_TEXT` map with a reason — so scaffolding the v2 spelling breaks the suite
 rather than shipping an unconstrained field.
 
+**Every post root validator is `@root_validator(skip_on_failure=True)`** (a `pre=True` one stays as
+it is). Pydantic v1 drops a field that failed its own validation from the values a post root
+validator receives, so without the flag that validator finds the field absent and adds a second,
+misleading error to the 400 ("`<field>` is a required field.", "metadata must contain at least 1
+item"). `backend/tests/models/test_post_root_validators_skip_on_failure.py` scans `backend/backend/`
+and fails on a post root validator without it.
+
 ```python
 # ✅ CORRECT - Follow assetsV3.py patterns
 from typing import Dict, List, Optional, Literal
@@ -1040,7 +1047,7 @@ class [Domain]RequestModel(BaseModel, extra='ignore'):
 
     _trim_names = validator('requiredField', pre=True, allow_reuse=True)(trim_name)
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         # Custom validation logic
         (valid, message) = validate({
@@ -1427,7 +1434,7 @@ An endpoint that answers "may this user do X" (a permission check, as opposed to
 
 The check identifies the user from the token, loads the object itself from the identifiers it is given, and evaluates the same Tier 1 and Tier 2 checks as the endpoint it answers for.
 
-**The scoped route listing.** `GET /auth/routes/api/allowed?databaseId=<id>[&assetId=<id>]` (`handlers/auth/routes.py`, `_ScopedRouteDecider`) decides each route with a `{databaseId}` segment for those ids and reads no record: Tier 1 on the path with `{databaseId}` / `{assetId}` filled in (the asset id as the web sends it on that route: `encodeURIComponent` form on the routes in `_URI_COMPONENT_ASSET_ROUTES`, browser path encoding elsewhere), then each Tier 2 check the route's handler runs on that database or asset, built from the ids alone, as declared in `common/auth/scopedListingChecks.py` (`SCOPED_TIER_TWO_CHECKS`: object type, the handler's action, archived record form, GLOBAL-only and asset-rule conditions). A check is decided only when every policy line that can decide it reads no field but `databaseId` (and a field the handler fixes); otherwise, and for a check on an object a stored record names (`RECORD_UNKNOWN`), the route keeps its unscoped answer unless the scoped Tier 1 path check refuses it. A check on another object the request body names is not part of the answer. **Adding or changing a route with a `{databaseId}` segment means adding or changing its entry**; `tests/handlers/auth/test_routes_allowed_scope.py` fails on a route without one, and pins "a scope never lists a method the API refuses" for every shipped template; the `test_scoped_listing_checks_*.py` modules drive every entry's route through its handler and require the handler's whole sequence of Tier 2 checks to be the entry's, in order, with each check's object type, action, database id form and fixed field, and nothing missing at the end; a case names the checks it may skip (on a body-named object, or per item of the answer, which must not refuse the request), and adds an archived-record or GLOBAL pass where its entry needs one. A route whose entry is empty must answer no refusal with every check refused (one case per entry in `tests/handlers/auth/scopedChecksHarness.py`; a route added to the table without a case fails `test_routes_allowed_scope.py`). `{workflowDatabaseId}` and `{pipelineDatabaseId}` stay `vams:any`.
+**The scoped route listing.** `GET /auth/routes/api/allowed?databaseId=<id>[&assetId=<id>]` (`handlers/auth/routes.py`, `_ScopedRouteDecider`) decides each route with a `{databaseId}` segment for those ids and reads no record: Tier 1 on the path with `{databaseId}` / `{assetId}` filled in (the asset id as the web sends it on that route: `encodeURIComponent` form on the routes in `_URI_COMPONENT_ASSET_ROUTES`, browser path encoding elsewhere), then each Tier 2 check the route's handler runs on that database or asset, built from the ids alone, as declared in `common/auth/scopedListingChecks.py` (`SCOPED_TIER_TWO_CHECKS`: object type, the handler's action, archived record form, GLOBAL-only and asset-rule conditions). A check is decided only when every policy line that can decide it reads no field but `databaseId` (and a field the handler fixes); otherwise, and for a check on an object a stored record names (`RECORD_UNKNOWN`), the route keeps its unscoped answer unless the scoped Tier 1 path check refuses it. A check on another object the request body names is not part of the answer. **Adding or changing a route with a `{databaseId}` segment means adding or changing its entry**; `tests/handlers/auth/test_routes_allowed_scope.py` fails on a route without one, and pins "a scope never lists a method the API refuses" for every shipped template; the `test_scoped_listing_checks_*.py` modules drive every entry's route through its handler and require the handler's whole sequence of Tier 2 checks to be the entry's, in order, with each check's object type, action, database id form and fixed field, and nothing missing at the end; a case names the checks it may skip (on a body-named object, or per item of the answer; refusing a per-item check, or a Tier 1 decision on another route, must still answer a 2xx), and adds an archived-record or GLOBAL pass where its entry needs one. With every check allowed the request must answer 200 with no real AWS call, or the stop `ALLOW_ALL_STOPS` declares for the case with its cause (a refused real call, the exception behind a 500, or the answer's message; the stand-in tables accept writes in that pass), and with every check refused it must answer 403 or the route's status in `REFUSAL_STATUS`. A route whose entry is empty must answer a 2xx with every check refused (one case per entry in `tests/handlers/auth/scopedChecksHarness.py`; a route added to the table without a case fails `test_routes_allowed_scope.py`). `{workflowDatabaseId}` and `{pipelineDatabaseId}` stay `vams:any`.
 
 **A stored reference that the system later acts on is authorized when it is saved.** A compliance pipeline rule names a workflow that every evaluation launches as the system user, so `complianceSchemaService.pipeline_rules_refused` decides each new or changed `pipelineRef` on schema create and update the way the execute route decides a run (`may_run_workflow`: Tier 1 `POST` on `/workflows/{databaseId}/{workflowId}/execute` through `enforcer.enforce` on an `api` object, Tier 2 `GET` on the workflow, its pipelines and the rule's own pipeline, each row read with one `GetItem`). It is deny by default: a missing workflow or pipeline answers the same `403` (`Not authorized to run the workflow of pipeline rule rules[<n>]`, `rulePosition`: the rule's position in the body's `rules`, never its caller-chosen name) as a refused one and is logged through `log_authorization`. Unchanged rules are not re-checked and `SYSTEM_USER` is not checked. Follow the same shape for any new field that makes the system act later on an object the saver names.
 
@@ -2289,7 +2296,7 @@ class [Domain]CreateRequestModel(BaseModel, extra='ignore'):
     description: str = Field(min_length=4, max_length=256)
     tags: Optional[List[str]] = []
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         # Validate tags if provided
         if values.get('tags'):
@@ -2312,7 +2319,7 @@ class [Domain]UpdateRequestModel(BaseModel, extra='ignore'):
     description: Optional[str] = Field(None, min_length=4, max_length=256)
     tags: Optional[List[str]] = None
 
-    @root_validator
+    @root_validator(skip_on_failure=True)
     def validate_fields(cls, values):
         # Validate tags if provided
         if values.get('tags') is not None:
@@ -3198,7 +3205,7 @@ Source: `backend/CLAUDE.md`, "File Security".
 
 ### **Choosing a File's `.previewFile.<ext>`**
 
-A file can hold several `<file>.previewFile.<ext>` objects (a pipeline re-run in another format writes a `.png` beside an existing `.gif`; nothing deletes the other). Every path that attaches a file's preview goes through `select_newest_preview_file((key, lastModified, isArchived) …)` (`backend/common/s3PathPatterns.py`): in `handlers/assets/assetFiles.py` the current listing, the version-snapshot listing in basic and detailed mode, and the single-file info that set `previewFile`, in `handlers/assets/assetExportService.py` the export's per-file preview path, and in `handlers/osVectorSearch/vectorIndexer.py` `find_preview_file_key`, the preview key a vector item carries. Natural-language search's OpenSearch step keeps the file index's preview key over the vector item's. A live preview beats an archived one, then the latest `lastModified` wins, ties keep key order. Do not pick "the first in key order" in a new path. Tests: `tests/handlers/assets/test_assetFiles_newest_preview.py`, `tests/handlers/assets/test_assetExportService_newest_preview.py`, `tests/handlers/osVectorSearch/test_vectorIndexer_embedding_ready.py`, and `TestPreviewKey` in `tests/handlers/osVectorSearch/test_vectorSearchService_final_review.py`.
+A file can hold several `<file>.previewFile.<ext>` objects (a pipeline re-run in another format writes a `.png` beside an existing `.gif`; nothing deletes the other). Every path that attaches a file's preview goes through `select_newest_preview_file((key, lastModified, isArchived) …)` (`backend/backend/common/s3PathPatterns.py`): in `handlers/assets/assetFiles.py` the current listing, the version-snapshot listing in basic and detailed mode, and the single-file info that set `previewFile`, in `handlers/assets/assetExportService.py` the export's per-file preview path, and in `handlers/osVectorSearch/vectorIndexer.py` `find_preview_file_key`, the preview key a vector item carries. Natural-language search's OpenSearch step keeps the file index's preview key over the vector item's. A live preview beats an archived one, then the latest `lastModified` wins, ties keep key order. Do not pick "the first in key order" in a new path. Tests: `tests/handlers/assets/test_assetFiles_newest_preview.py`, `tests/handlers/assets/test_assetExportService_newest_preview.py`, `tests/handlers/osVectorSearch/test_vectorIndexer_embedding_ready.py`, and `TestPreviewKey` in `tests/handlers/osVectorSearch/test_vectorSearchService_final_review.py`.
 
 ## 🔍 **Code Review Checklist**
 

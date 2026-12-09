@@ -10,7 +10,7 @@ Phase 1 of the Physna integration is VAMS-to-Physna only. Future phases will add
 
 ## How VAMS integrates with Physna
 
-When the add-on is enabled, VAMS emits events through its existing notification fanout (Amazon SNS topics populated by Amazon DynamoDB Streams and Amazon S3 event notifications). Two new Amazon SQS queues — one subscribed to the file indexer topic and one to the asset indexer topic — feed two new Lambda consumers. Each Lambda authenticates against the Physna API using OAuth2 client credentials, with tokens cached in Lambda memory and refreshed on expiry or on `401` responses.
+When the add-on is enabled, VAMS emits events through its existing notification fanout (Amazon SNS topics populated by Amazon DynamoDB Streams and Amazon S3 event notifications). Two new Amazon SQS queues — one subscribed to the file indexer topic and one to the asset indexer topic — feed two new Lambda consumers. Each Lambda authenticates against the Physna API using OAuth2 client credentials, with tokens cached in Lambda memory and refreshed on expiry or on `401` responses. The client does not follow HTTP redirects: a `3xx` answer from the Physna API or the token endpoint fails the request, so `apiBaseEndpoint` and `authTokenEndpoint` must be URLs that answer directly.
 
 ### Physna data model translation
 
@@ -49,16 +49,16 @@ To enable the Physna Sync add-on, set `app.addons.usePhysnaSync.enabled` to `tru
 }
 ```
 
-| Field                  | Required                                     | Description                                                                                                                                                                                                      |
-| ---------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `enabled`              | Yes                                          | Set to `true` to deploy the Physna Sync infrastructure and Lambda consumers.                                                                                                                                     |
-| `tenantId`             | Yes                                          | Physna tenant UUID. All synchronized content is written under this tenant.                                                                                                                                       |
-| `apiBaseEndpoint`      | Yes                                          | Physna REST API base URL. Must end with `/`. Default: `https://app-api.physna.com/v3/`.                                                                                                                          |
-| `authTokenEndpoint`    | Yes                                          | OAuth2 token endpoint for Physna's Cognito user pool.                                                                                                                                                            |
-| `authType`             | Yes                                          | Authentication mode. Phase 1 accepts only `cognito`. Future phases will add external IdP support.                                                                                                                |
-| `credentialsSecretArn` | Either this or `clientId` and `clientSecret` | Complete ARN of an existing Secrets Manager secret whose value is `{"clientId": "...", "clientSecret": "..."}`. When set, VAMS reads the credentials from this secret and ignores `clientId` and `clientSecret`. |
-| `clientId`             | When `credentialsSecretArn` is empty         | Cognito client ID provisioned for your Physna tenant. VAMS writes it to a Secrets Manager secret it creates at deploy time.                                                                                      |
-| `clientSecret`         | When `credentialsSecretArn` is empty         | Cognito client secret. VAMS writes it to the same Secrets Manager secret at deploy time.                                                                                                                         |
+| Field                  | Required                                     | Description                                                                                                                                                                                                                                                                                |
+| ---------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `enabled`              | Yes                                          | Set to `true` to deploy the Physna Sync infrastructure and Lambda consumers.                                                                                                                                                                                                               |
+| `tenantId`             | Yes                                          | Physna tenant UUID. All synchronized content is written under this tenant.                                                                                                                                                                                                                 |
+| `apiBaseEndpoint`      | Yes                                          | Physna REST API base URL. Must end with `/`. Default: `https://app-api.physna.com/v3/`. Must be an `https` URL that names an external host; see [Physna Sync](../deployment/configuration-reference.md#physna-sync-appaddonsusephysnasync) for the hosts configuration validation refuses. |
+| `authTokenEndpoint`    | Yes                                          | OAuth2 token endpoint for Physna's Cognito user pool. Must be an `https` URL that names an external host, under the same check as `apiBaseEndpoint`.                                                                                                                                       |
+| `authType`             | Yes                                          | Authentication mode. Phase 1 accepts only `cognito`. Future phases will add external IdP support.                                                                                                                                                                                          |
+| `credentialsSecretArn` | Either this or `clientId` and `clientSecret` | Complete ARN of an existing Secrets Manager secret whose value is `{"clientId": "...", "clientSecret": "..."}`. When set, VAMS reads the credentials from this secret and ignores `clientId` and `clientSecret`.                                                                           |
+| `clientId`             | When `credentialsSecretArn` is empty         | Cognito client ID provisioned for your Physna tenant. VAMS writes it to a Secrets Manager secret it creates at deploy time.                                                                                                                                                                |
+| `clientSecret`         | When `credentialsSecretArn` is empty         | Cognito client secret. VAMS writes it to the same Secrets Manager secret at deploy time.                                                                                                                                                                                                   |
 
 :::warning
 When the add-on is enabled, validation in `infra/config/config.ts` enforces that every required field is present and well-formed, and that credentials come from either a Secrets Manager secret ARN in `credentialsSecretArn` or both `clientId` and `clientSecret`. Deployment fails with a configuration error otherwise.
@@ -249,6 +249,12 @@ The `GET /addon/physna/viewer` endpoint is documented alongside every other VAMS
 ### Viewer plugin listing
 
 The Physna Viewer plugin is listed in the master viewer table in [File Viewers](../concepts/viewers.md) under the add-on viewers section. Its `featuresEnabledRestriction` value is `PHYSNA_ADDON`, which is also the feature flag that will gate any future Physna add-on frontend features.
+
+---
+
+## Costs
+
+The add-on's only standing charge is the credentials secret: $0.40 per month for the AWS Secrets Manager secret, whether VAMS creates it from inline credentials or the operator creates it for `credentialsSecretArn`, plus $0.05 per 10,000 API calls (the functions cache the credentials for up to an hour). Everything else bills per use: the sync and viewer AWS Lambda functions, Amazon SQS requests at $0.40 per million, and data transfer out to the internet for every file uploaded to the Physna tenant, $0.09 per GB for the first 10 TB a month. The Physna subscription is billed by Physna. Prices are US East (N. Virginia) on-demand prices; see [Cost](../overview/costs.md) for the rest of the deployment.
 
 ---
 

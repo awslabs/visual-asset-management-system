@@ -1,3 +1,4 @@
+# check=skip=FromPlatformFlagConstDisallowed
 # Pinned by digest, not by tag. `lambda/python:3.12` is a moving reference: a rebuild months apart can
 # produce a different image from identical sources, so an image that stops working cannot be told apart
 # from a change in this repository. The tag is kept alongside the digest for readability -- Docker

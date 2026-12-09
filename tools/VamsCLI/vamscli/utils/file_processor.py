@@ -109,19 +109,22 @@ def validate_file_for_upload(file_path: Path, upload_type: str, relative_key: st
                 f"(actual size: {file_size / (1024*1024):.1f}MB)"
             )
         
-        # Check file extension. For a `.previewFile.` companion the extension is
-        # everything AFTER the marker rather than the text after the last dot, which is
-        # how the API computes it -- a last-dot reading accepts `x.previewFile.p.png`,
-        # which the API rejects for its `.p.png` extension.
+        # Check file extension. For a `.previewFile.` companion each extension is
+        # everything AFTER a marker up to the next one rather than the text after the
+        # last dot, which is how the API computes it -- a last-dot reading accepts
+        # `x.previewFile.p.png`, which the API rejects for its `.p.png` extension. A name
+        # with several markers (`m.glb.previewFile.png.previewFile.webp`) needs each one
+        # allowed, the last included.
         if is_preview_file:
-            file_extension = '.' + relative_key.split('.previewFile.')[1].lower()
+            file_extensions = ['.' + part.lower() for part in relative_key.split('.previewFile.')[1:]]
         else:
-            file_extension = file_path.suffix.lower()
-        if file_extension not in ALLOWED_PREVIEW_EXTENSIONS:
-            raise PreviewFileError(
-                f"Preview file {file_path.name} has unsupported extension '{file_extension}'. "
-                f"Allowed extensions: {', '.join(ALLOWED_PREVIEW_EXTENSIONS)}"
-            )
+            file_extensions = [file_path.suffix.lower()]
+        for file_extension in file_extensions:
+            if file_extension not in ALLOWED_PREVIEW_EXTENSIONS:
+                raise PreviewFileError(
+                    f"Preview file {file_path.name} has unsupported extension '{file_extension}'. "
+                    f"Allowed extensions: {', '.join(ALLOWED_PREVIEW_EXTENSIONS)}"
+                )
 
 
 def file_name_has_extension(file_path: str, extension: str) -> bool:

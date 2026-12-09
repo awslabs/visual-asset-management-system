@@ -1618,18 +1618,23 @@ wheels = [
 name = "vams-mcp"
 version = "2.7.0"
 source = { editable = "." }
+default-groups = ["cli"]
 dependencies = [
     { name = "mcp" },
     { name = "pydantic" },
     { name = "pyjwt", extra = ["crypto"] },
     { name = "requests" },
-    { name = "vamscli" },
 ]
 
 [package.optional-dependencies]
 dev = [
     { name = "pytest" },
     { name = "pytest-asyncio" },
+]
+
+[package.dev-dependencies]
+cli = [
+    { name = "vamscli" },
 ]
 
 [package.metadata]
@@ -1640,9 +1645,11 @@ requires-dist = [
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=7.0.0" },
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.21.0" },
     { name = "requests", specifier = ">=2.25.0" },
-    { name = "vamscli", editable = "../VamsCLI" },
 ]
 provides-extras = ["dev"]
+
+[package.metadata.requires-dev]
+cli = [{ name = "vamscli", editable = "../VamsCLI" }]
 
 [[package]]
 name = "vamscli"

@@ -1,6 +1,6 @@
 # Security Architecture
 
-![Security Architecture](/img/security.jpeg)
+![Authentication and authorization: the identity provider, the custom Lambda authorizer and the two Casbin tiers](/img/security_authFlow.png)
 
 VAMS implements a defense-in-depth security architecture with multiple layers of protection for authentication, authorization, encryption, network isolation, and audit logging. This page describes each security control and how they work together.
 
@@ -588,14 +588,7 @@ effect inside the iframe, and none on a VAMS page either, since the hash sources
 keyword. The hash-based protection is identical whether or not the add-on is enabled.
 :::
 
-:::note[The Miris add-on runs its SDK in the VAMS origin]
-Enabling the Miris Spatial Streaming add-on runs the Miris web SDK in the VAMS web application's own
-origin, with the same access to the page as VAMS code. The add-on requires
-`app.webUi.allowUnsafeEvalFeatures`, which adds `'unsafe-eval'` to `script-src` for the whole web
-application, not only the Miris viewer: the SDK's generated WebAssembly bindings compile code with
-`new Function`. It loads its engine from a `blob:` URL, which is why the add-on adds `blob:` to
-`script-src`.
-:::
+An add-on's own pages describe what each of its sources permits and why it needs them; see the [Add-ons Overview](../developer/addons-overview.md).
 
 ### Extensible CSP
 
@@ -725,14 +718,16 @@ Every CDK Nag suppression must include a detailed justification explaining why t
 
 ### Common Suppressed Rules
 
-| Rule ID             | Reason                                                                                              |
-| ------------------- | --------------------------------------------------------------------------------------------------- |
-| `AwsSolutions-IAM5` | Amazon S3 `grantReadWrite` generates wildcard actions; scoped to VAMS buckets                       |
-| `AwsSolutions-IAM4` | Managed policies (`AWSLambdaBasicExecutionRole`, `AWSLambdaVPCAccessExecutionRole`) used for Lambda |
-| `AwsSolutions-L1`   | Lambda runtimes are explicitly managed (Python 3.12, Node.js 22.x)                                  |
-| `AwsSolutions-COG3` | Amazon Cognito AdvancedSecurityMode not available in AWS GovCloud                                   |
-| `AwsSolutions-S1`   | Access logs bucket cannot log to itself                                                             |
-| `AwsSolutions-SQS3` | A dead-letter queue terminates its source queue's redrive chain, so it takes no redrive policy      |
+| Rule ID             | Reason                                                                                                              |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `AwsSolutions-IAM5` | Amazon S3 `grantReadWrite` generates wildcard actions; scoped to VAMS buckets                                       |
+| `AwsSolutions-IAM4` | Managed policies (`AWSLambdaBasicExecutionRole`, `AWSLambdaVPCAccessExecutionRole`) used for Lambda                 |
+| `AwsSolutions-L1`   | Lambda runtimes are explicitly managed (Python 3.12, Node.js 22.x)                                                  |
+| `AwsSolutions-COG3` | Amazon Cognito AdvancedSecurityMode not available in AWS GovCloud                                                   |
+| `AwsSolutions-COG2` | Amazon Cognito MFA is optional so each deployment chooses its own MFA policy                                        |
+| `AwsSolutions-CFR1` | CloudFront geo restriction is a deployment policy; VAMS sets none, a deployment adds it with its own web ACL policy |
+| `AwsSolutions-S1`   | Access logs bucket cannot log to itself                                                                             |
+| `AwsSolutions-SQS3` | A dead-letter queue terminates its source queue's redrive chain, so it takes no redrive policy                      |
 
 ## VPC Isolation
 
