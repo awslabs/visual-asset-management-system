@@ -1236,6 +1236,12 @@ The 3D Basic Conversion sizes a COLLADA or USD scene from the file before its lo
 
 Claude Code counterpart: `backendPipelines/CLAUDE.md`, "Files a Model Input References".
 
+### **Direct Stamped Writes** (mirrors `backendPipelines/CLAUDE.md`)
+
+A pipeline that writes into an asset itself, rather than staging outputs for the workflow's write-back, stamps each object with `build_workflow_provenance_metadata(database_id, asset_id, change_user_id, workflow_id, workflow_execution_id)` (`backend/backend/common/workflows/workflowProvenance.py`) using the asset row's `databaseId` and `assetId` exactly, and sets `ACL: bucket-owner-full-control`. The helper returns the six keys `databaseid`, `assetid`, `vams-changesource` (`workflowExecution`), `vams-changeuserid` (`SYSTEM_USER` when none is given), `vams-changeworkflowid` and `vams-changeworkflowexecutionid`, and raises `ValueError` for an empty id. The pipeline vendors a byte-identical copy of the module (standard library only), guarded by an md5-parity test after `backendPipelines/system/genAiMetadata/lambda/tests/test_sysgenai_vendored_copies.py`.
+
+Bucket sync never rewrites such an object: it attributes the version by the asset location that holds its key, tags it and writes one history row, whose change source and workflow columns come from the stamp (`workflowExecution`; an unstamped write reads `direct`). The stamp is also what trigger chaining reads, so `chaining_allows_trigger` refuses the writing workflow. S3 user metadata takes ASCII only: botocore refuses a stamp whose `assetid` holds non-ASCII characters (`ParamValidationError`), so a direct write for such an asset must not be attempted with the stamp as built.
+
 ### **A Pipeline That Writes a Derived File Beside Its Input (TIF to COG Conversion)**
 
 `conversion/cogConvert/` is the worked example of a pipeline whose output is a second version of the same content, found again by name and by attribute:

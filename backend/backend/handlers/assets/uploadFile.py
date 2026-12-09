@@ -77,6 +77,7 @@ from common.s3 import (
 )
 from models.common import BucketNotConnectedError, bucket_not_connected_error
 from common.bucketRegistrations import require_connected
+from common.workflows.workflowProvenance import workflow_change_keys
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, general_error, authorization_error, VAMSGeneralErrorResponse, too_many_requests, validation_error_message
 from models.assetsV3 import (
     InitializeUploadRequestModel, InitializeUploadResponseModel, UploadPartModel, UploadFileResponseModel,
@@ -904,12 +905,7 @@ def build_workflow_change_metadata(change_user_id, workflow_id, execution_id):
     """
     if not workflow_id and not execution_id:
         return {}
-    return {
-        VAMS_CHANGE_SOURCE_METADATA_KEY: VAMS_CHANGE_SOURCE_WORKFLOW_EXECUTION,
-        VAMS_CHANGE_USER_ID_METADATA_KEY: change_user_id or SYSTEM_USER_ID,
-        VAMS_CHANGE_WORKFLOW_ID_METADATA_KEY: workflow_id or "",
-        VAMS_CHANGE_WORKFLOW_EXECUTION_ID_METADATA_KEY: execution_id or "",
-    }
+    return workflow_change_keys(change_user_id, workflow_id, execution_id)
 
 # A single-file asset's own object is the key its location names. A user upload at its path writes a new
 # version of it, as for any other file; a workflow output never replaces it.

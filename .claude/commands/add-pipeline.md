@@ -104,6 +104,8 @@ else:
 
 5. **Read the input at its launch version.** vamsExecute forwards `resolved['inputVersionId']` → openPipeline puts `"inputVersionId"` on the state machine input → constructPipeline puts it on the definition (only when non-empty, so an image built before the field still parses a no-version definition) → the container passes it as `VersionId` on every read of the input file (download, HEAD/size checks, streamed GETs; `aws s3api get-object --version-id` for an AWS CLI container), and sends exactly today's call when it is `""`. A version deleted after launch fails the run naming the file and version. Grant the container role `s3:GetObjectVersion` on the asset buckets. `backendPipelines/tests/test_pipeline_input_versions.py` and `infra/test/pipelines/pipelineInputVersionGrants.test.ts` fail on a pipeline that misses either; see `backendPipelines/CLAUDE.md` "Input Version Threading".
 
+6. **A pipeline that writes into an asset directly** stamps each object with `build_workflow_provenance_metadata(…)` (`backend/backend/common/workflows/workflowProvenance.py`) using the asset row's `databaseId` and `assetId`, sets `ACL: bucket-owner-full-control`, and vendors a byte-identical copy of `workflowProvenance.py` with an md5-parity test; see `backendPipelines/CLAUDE.md` "Direct Stamped Writes".
+
 ### Step 3: Create Backend Pipeline Files
 
 Create the following directory structure. **Every pipeline `lambda/` directory MUST include `__init__.py` and `customLogging/` package files** — without them, Lambda fails at import time with `No module named 'customLogging'`:

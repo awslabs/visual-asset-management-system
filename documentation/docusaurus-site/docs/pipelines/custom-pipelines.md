@@ -780,6 +780,21 @@ crash that raises keeps the existing contract -- the task fails and staged outpu
 use the status object for failures the pipeline chooses to record.
 :::
 
+### Writing into an asset directly
+
+Most pipelines write outputs to the paths the manifest names and let the workflow ingest them. A pipeline that writes an object into an asset's location itself must stamp it so VAMS can tell which workflow wrote it. Put these six S3 user metadata keys on every object, using the asset's `databaseId` and `assetId` exactly as VAMS stores them, and write with `ACL: bucket-owner-full-control`:
+
+| Key | Value |
+| --- | --- |
+| `databaseid` | The asset's database id |
+| `assetid` | The asset id |
+| `vams-changesource` | `workflowExecution` |
+| `vams-changeuserid` | The user the run acts for, or `SYSTEM_USER` |
+| `vams-changeworkflowid` | The workflow id |
+| `vams-changeworkflowexecutionid` | The workflow execution id |
+
+VAMS never rewrites a directly written object. Its bucket sync records the new version in the file's history under the workflow and execution the stamp names; an object without the stamp is recorded as a `direct` change. A workflow's file-upload trigger never fires on an object that workflow wrote itself, and fires on another workflow's output only when trigger chaining is allowed. S3 user metadata takes ASCII characters only, so an asset id with other characters cannot be stamped this way.
+
 ### Publishing embeddings for vector search
 
 A pipeline can contribute embeddings to [natural-language search](../concepts/vector-search.md) without touching the vector table: the SYSTEM GenAI metadata pipeline does it, and any pipeline whose role holds `events:PutEvents` on the VAMS orchestration bus can do the same. Write the embedding document to the auxiliary bucket under the execution's temporary prefix, then publish one event per file version:
