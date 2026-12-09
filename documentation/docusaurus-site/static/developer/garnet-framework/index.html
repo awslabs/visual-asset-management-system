@@ -1,9 +1,12 @@
 <!DOCTYPE html>
 <!--
-    The Garnet Framework Integration page moved to developer/addon/garnet-framework (#2577). This page keeps
-    the old published URL working on every deploy path (site root and release-X.Y.Z folders), with its query
-    and #anchor. shortcut: a static redirect page, as the site has no redirect plugin; switch to
-    @docusaurus/plugin-client-redirects if more published pages move.
+    The Garnet Framework Integration page moved to developer/addon/garnet-framework. This page keeps the
+    old published URL working on every deploy path (site root and release-X.Y.Z folders), with its query
+    and #anchor. The target is the current path with its leading slashes collapsed to one, so a crafted
+    "//host/..." path cannot turn it into a protocol-relative URL that leaves the site; a target that
+    still does not start with exactly one "/" is not followed. shortcut: a static redirect page, as the
+    site has no redirect plugin; switch to @docusaurus/plugin-client-redirects if more published pages
+    move.
 -->
 <html lang="en">
     <head>
@@ -12,11 +15,13 @@
         <meta name="robots" content="noindex" />
         <script>
             (function () {
-                var to = location.pathname.replace(
-                    /developer\/garnet-framework(\/index\.html|\/)?$/,
-                    "developer/addon/garnet-framework/"
-                );
-                if (to !== location.pathname)
+                var to = location.pathname
+                    .replace(/^[\/\\]+/, "/")
+                    .replace(
+                        /developer\/garnet-framework(\/index\.html|\/)?$/,
+                        "developer/addon/garnet-framework/"
+                    );
+                if (to !== location.pathname && /^\/[^\/\\]/.test(to))
                     location.replace(to + location.search + location.hash);
             })();
         </script>
