@@ -1357,7 +1357,7 @@ paths:
                 "200":
                     description: OK
                 "400":
-                    description: Invalid database, asset, comment or asset version ID, or an invalid body.
+                    description: "Invalid database, asset, comment or asset version ID, an invalid body, or any `startingToken` (`Invalid pagination token`)."
                     content:
                         application/json:
                             schema:
@@ -1415,7 +1415,12 @@ paths:
                     minimum: 1
                     maximum: 10000
                     default: 10000
-              - $ref: "#/components/parameters/startingTokenParam"
+              - name: startingToken
+                in: query
+                description: "Not used: this listing returns no NextToken, so any value is refused with 400 Invalid pagination token"
+                schema:
+                    type: string
+                allowEmptyValue: true
               - $ref: "#/components/parameters/showArchivedAssetParam"
             security:
               - DefaultCognitoAuthorizer: []
@@ -5644,6 +5649,12 @@ paths:
                                                 type: string
                                                 nullable: true
                                                 description: "Continuation token, present only when more triggers remain."
+                "400":
+                    description: "Invalid path parameters, or `Invalid pagination token` (a token from before the upgrade, from another user or another workflow's listing, edited, or older than 24 hours)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
                 "403":
                     description: Not authorized.
                     content:

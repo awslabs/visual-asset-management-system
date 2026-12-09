@@ -159,7 +159,7 @@ def test_the_executing_user_reaches_the_container(construct, overrides, expected
 
 
 @pytest.mark.parametrize("overrides, expected", [
-    ({"workflowExecutionId": "0123456789abcdef0123456789abcdef"}, "0123456789abcdef0123456789abcdef"),
+    ({"workflowExecutionId": "0123456789abcdef0123456789abcdef"}, "0123456789abcdef0123456789abcdef"),  # pragma: allowlist secret - test fixture, a made-up execution id (hex digits in order), not a secret
     ({}, ""),
 ], ids=["execution", "absent"])
 def test_the_workflow_execution_id_reaches_the_container(construct, overrides, expected):

@@ -2,7 +2,102 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [2.8.0] (TBD)
+
+### Major Change Summary:
+
+### ⚠ BREAKING CHANGES
+
+### Features
+
+### Bug Fixes
+
+### Chores
+
+### Known Outstanding Issues
+
+### Troubleshooting
+
 ## [2.7.0] (2026-12-18)
+
+### Major Changes
+
+**Web app**
+
+-   Redesigned upload control: add files and folders, one drop zone, preview before upload
+-   Redesigned Assets and Files page with combined keyword and natural-language search (where enabled)
+-   Compare mode: view files and versions side by side, including a text diff
+-   New viewers: TIFF/TGA, the GeoTIFF Map Viewer (georeferenced TIFFs as a raster overlay on the map) and robotics data (MCAP, ROS bags, PX4 logs); the Image Viewer adds BMP/WebP, and MDL materials open as text
+-   Map view shows georeferenced TIFF files (GeoTIFF and COG) as raster overlays, and a new GeoTIFF Map Viewer opens them on a map
+-   USD files open in the updated Three.js viewer, and the splat viewers open more Gaussian splat formats
+-   New pages for Compliance, Audit Log Search, Download as Zip and EDH Workstations
+-   Executions lists show each run's outputs, skipped runs and system runs
+-   API key management moved to the profile menu, and subscriptions are managed on the asset page
+
+**Add-ons, connectors and extensibility**
+
+-   EDH VDI Workstations add-on: Amazon DCV desktops launched from VAMS, including an Isaac Sim desktop recipe
+-   Miris Spatial Streaming add-on: stream USD files in the browser through Miris, with a pipeline that uploads USD assets to Miris (commercial AWS)
+-   Isaac Sim connector: browse VAMS databases, assets and files in Isaac Sim's Content window and open USD files in place
+-   Fork extension points for an organization's own APIs, pages, infrastructure and tools
+-   API reachable through the web app's URL, an optional custom API domain, and multiple config files per checkout
+
+**Natural-language search**
+
+-   Search files by meaning from the web app, CLI and MCP server
+-   Each file's vector embedding combines its asset and file metadata, its AI-generated description and its extracted text, so a 3D model is found by what it looks like and a document by what it says
+-   Long documents are embedded in chunks, so a topic deep inside a manual is found; videos can optionally be searched in time windows
+-   Results respect VAMS permissions, and search works with or without OpenSearch
+-   On by default in commercial AWS, opt-in in GovCloud
+
+**GenAI metadata pipeline**
+
+-   One system pipeline replaces the two older GenAI metadata pipelines and runs automatically on every upload
+-   Covers most common file types: images, video, audio, PDF and Office documents, text and data files, 3D meshes, USD, CAD, point clouds, Gaussian splats, IFC/BIM, 3D Tiles, GIS and GeoTIFF
+-   Zip and tar archives get a listing of their contents, and files with unknown extensions are recognized by their content
+-   Writes technical attributes (dimensions, counts, units, dates, codecs, coordinate systems), AI descriptions (title, description, keywords, category, materials, objects) and a map location from GPS or geo data
+-   Admins can edit its classification vocabulary, and an Amazon Bedrock guardrail is on by default
+-   Existing files can be analyzed in bulk after the upgrade
+
+**Workflows and pipelines**
+
+-   System pipelines: protected pipelines that VAMS features run behind the scenes
+-   Runs can write back more than 1,000 output files, and outputs over 1 GiB copy reliably
+-   New concurrency locks for workflows: limit a workflow to one run at a time per asset, per file or per file version, enforced even when launches race
+-   Pipelines in other accounts or stacks can plug into workflows, and VAMS tracks and can stop the SageMaker jobs they start
+
+**New and upgraded pipelines**
+
+-   GenAI CAD STEP agent: create or modify a CAD part from a prompt
+-   Image to 3D: turn one photo into a printable mesh, with optional print-readiness steps (six models or a Blender agent)
+-   Video SOP/BOM extraction: procedures and bills of materials from narrated videos
+-   COG conversion: turns georeferenced TIFFs into Cloud Optimized GeoTIFFs for map display
+-   3D Basic Conversion: adds OpenUSD, COLLADA, 3MF, OFF and FBX, unit and up-axis options, and an optional tier for models about 12x larger
+-   Isaac Lab: moves to Isaac Lab 3.0 on Isaac Sim 6.2 (Newton physics by default) and can stage the asset's own files into a run
+
+**Previews**
+
+-   3D thumbnails: Gaussian splats, 3MF/COLLADA/OFF/PTS, more complete renders, better framing, multi-GB files, Omniverse/Isaac Sim USD colours
+-   New media previews for images, TIFF/TGA and video
+
+**Governance and security**
+
+-   Compliance: rule schemas, automatic checks, quarantine and an audit trail
+-   Audit log search (web, CLI, MCP), with access per audit log group and an Audit Reader role template
+-   New audit record format: who did what, to which data, with what result
+-   Bucket permissions: roles can be limited to the asset buckets they see and can put databases on
+
+**Files and storage**
+
+-   Download as Zip: files, folders or whole assets, up to 5 TiB
+-   Asset buckets in other AWS Regions
+-   Each registered bucket can use its own S3 prefix layout for assets (by asset, or by database then asset), so several databases can share one bucket
+-   Optional S3 Transfer Acceleration for long-distance uploads and downloads (commercial AWS)
+
+**MCP server**
+
+-   Reworked for agents, with more tools and tool sets
+-   Remote hosting for HTTP clients such as Amazon Quick, with each call made as the signed-in user
 
 ### Major Change Summary:
 
@@ -64,6 +159,7 @@ All notable changes to this project will be documented in this file. See [standa
     -   Creating an asset with an `assetId` that holds two dots in a row (`..`) is refused with `400`, and bucket sync creates no asset for a new top-level folder whose name holds them: it logs each file written there at INFO, as for any other folder name the new-ID rule refuses, so the file belongs to no asset. Assets created earlier with such an ID keep working. ([#2184](https://github.com/awslabs/visual-asset-management-system/issues/2184))
     -   The `NextToken` of the asset, database, bucket, metadata schema, pipeline, workflow, workflow execution, role, subscription, tag, tag type and compliance (quarantine, state, audit, cascade, schema and evaluation) listings is opaque, works only for the user it was issued to on the same listing with the same filters (`pageSize` and `maxItems` may change between pages), and expires 24 hours after it was issued. A token issued before the upgrade, an expired one, or any other token is refused with `400` `Invalid pagination token`. Nothing restarts the listing on its own: a web page that asks for its next page with such a token (for example a list left open across the upgrade or for more than 24 hours) shows the `Invalid pagination token` message, and reloading the page lists from the first page again; VamsCLI and the MCP server report the same error, and the listing has to be run again without the token. The continuation token of a compliance schema sweep, of Evaluate All and of an asset export works the same way. The other listings, such as asset files, asset versions, asset history, pipeline templates, execution details, Download as Zip jobs, API keys, constraints, metadata, compliance schema bindings, audit log search and Cognito users, keep their own token formats. In the web app, after a call refused for its token the next Sweep or Evaluate All starts again from the beginning; after any other failed call it goes on where the last one stopped. ([PR #2529](https://github.com/awslabs/visual-asset-management-system/pull/2529))
     -   `GET /user-roles` follows the same token rule: its `NextToken` is no longer a `createdOn` value, and an unknown, edited, expired or pre-upgrade `startingToken` is refused with `400` `Invalid pagination token` where it returned an empty page. The web app and `vamscli role user list` (with or without `--auto-paginate`) are unaffected. ([#2554](https://github.com/awslabs/visual-asset-management-system/issues/2554))
+    -   The workflow trigger listing (`GET /database/{databaseId}/workflows/{workflowId}/triggers`) seals its `NextToken` the same way. The asset comment listing returns no `NextToken`, so it refuses any `startingToken` with `400` `Invalid pagination token`. ([PR #2573](https://github.com/awslabs/visual-asset-management-system/pull/2573))
 -   New `auditLog` permission object type: a role's access to audit log records is set per audit log group. The seeded `admin` role holds it for every group, and no other role gets it unless an administrator adds a constraint or imports the new Audit Reader permission template. ([#1536](https://github.com/awslabs/visual-asset-management-system/issues/1536))
 -   New `bucket` permission object type: which asset buckets a role lists and can put a database on is set per bucket. The seeded roles and every shipped role template read every bucket; the `deny-tagged-assets.json` overlay adds none. ([#1978](https://github.com/awslabs/visual-asset-management-system/issues/1978))
 -   Per-bucket asset layouts: a bucket can store assets under `{databaseId}/{assetId}/`, so databases that share a bucket each have their own asset IDs and a file written directly to the bucket names its database by its first folder. ([#1979](https://github.com/awslabs/visual-asset-management-system/issues/1979))
@@ -316,7 +412,7 @@ All notable changes to this project will be documented in this file. See [standa
     -   Note: API callers that list executions no longer receive system workflow runs unless they send `includeSystem=true`. Executions recorded before the update have no flag and are listed as before. ([#1121](https://github.com/awslabs/visual-asset-management-system/issues/1121))
 -   **Web** The SuperSplat Editor opens `.ksplat` and `.spz` Gaussian splat files. On a deployment with `app.webUi.allowUnsafeEvalFeatures` enabled, an `.spz` file now offers the SuperSplat Editor beside the BabylonJS Gaussian Splat Viewer, so the viewer is chosen instead of opening automatically. ([#1174](https://github.com/awslabs/visual-asset-management-system/issues/1174))
 -   **Web** The BabylonJS Gaussian Splat viewer opens `.splat` and bundled `.sog` files as well as `.ply` and `.spz`. ([#1174](https://github.com/awslabs/visual-asset-management-system/issues/1174))
--   **Infra/Backend** The API can accept tokens issued to other clients, such as a remotely hosted MCP server, listed in `additionalTokenAudiences` under `useCognito` or `useExternalOAuthIdp`. ([#1328](https://github.com/awslabs/visual-asset-management-system/issues/1337))
+-   **Infra/Backend** The API can accept tokens issued to other clients, such as a remotely hosted MCP server, listed in `additionalTokenAudiences` under `useCognito` or `useExternalOAuthIdp`. ([#1337](https://github.com/awslabs/visual-asset-management-system/issues/1337))
     -   Note: Both lists default to empty, which keeps the authorizer exactly as before. ([#1337](https://github.com/awslabs/visual-asset-management-system/issues/1337))
 -   **CLI** `vamscli file upload` accepts `.webp` and `.bmp` as asset preview and `.previewFile.` files, as the API does; `.tga`, `.tif` and `.tiff` stay refused. ([#1580](https://github.com/awslabs/visual-asset-management-system/issues/1580))
 -   **CLI** The CLI's `APIClient` accepts a per-call `bearer_token` held in memory, so a process that serves several users can call the API with each caller's own token; nothing is saved to a profile. ([#1338](https://github.com/awslabs/visual-asset-management-system/issues/1338))
@@ -407,6 +503,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
+-   **CDK** The subscription Lambda functions no longer list `sns:BatchUnsubscribe`, an action AWS does not define, in their IAM policies. ([#2595](https://github.com/awslabs/visual-asset-management-system/issues/2595))
 -   **Backend** Files upload into an asset whose ID has non-ASCII characters (as bucket sync creates for such a folder), and folders are created and files moved or copied in it; a file whose name has non-ASCII characters can be moved, renamed or copied, a non-ASCII primary type can be set, and a user whose ID has non-ASCII characters can upload. These requests failed with `500` because S3 object metadata must be ASCII: VAMS now stores such a value in the object metadata as an RFC 2047 encoded word and reads it back as text, and a request whose metadata S3 cannot store answers `400`. ([#2578](https://github.com/awslabs/visual-asset-management-system/issues/2578))
 -   **Backend** `GET /user-roles` returns each user once when paged with `maxItems`, also when users share a `createdOn` (the two seeded users do), instead of repeating a page forever or skipping users. ([#2554](https://github.com/awslabs/visual-asset-management-system/issues/2554))
 -   **Web** On an asset's Versions tab, each version's Edit, Download, Archive and Unarchive buttons are offered only to a role that may call the route its own action calls, and are greyed with the reason otherwise; an Unarchive the API refuses shows why above the table. ([#2553](https://github.com/awslabs/visual-asset-management-system/issues/2553))
@@ -542,7 +639,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Backend** Two assets left on the same location by an earlier release no longer lose each other's files: archive and delete keep the shared files, and writes there are refused once the `assetLocationIndex` migration step has run. ([#1785](https://github.com/awslabs/visual-asset-management-system/pull/1785))
     -   Note: an archived asset is not unarchived, through the API or by bucket sync, while another live asset is stored at exactly its location; an asset nested in another asset's folder, or holding one, is unarchived as usual. ([#1785](https://github.com/awslabs/visual-asset-management-system/pull/1785))
 -   **Backend** File metadata and attributes are keyed by the path the file list shows, whether a request names the file by that path or its full S3 key, so the web file panel and `vamscli` read and write the same records for assets on existing folders and in buckets with a base prefix. ([#1853](https://github.com/awslabs/visual-asset-management-system/issues/1853))
--   **Backend** A revert of an asset version whose file list names one file both with and without the leading `/` copies that file once; it copied it twice. ([#1795](https://github.com/awslabs/visual-asset-management-system/issues/1795))
+-   **Backend** The version detail of an asset version created from a file list whose paths start with `/` shows each path without its leading `/` and each file once, and a revert copies each file once; a file named both with and without the leading `/` was shown and copied twice. ([#1795](https://github.com/awslabs/visual-asset-management-system/issues/1795))
     -   Note: a version entry whose path starts with `//` now names the file whose key has an empty segment after the asset's folder, not the file without it ([#1977](https://github.com/awslabs/visual-asset-management-system/issues/1977))
 -   **Backend** An asset version of an asset created from a single Amazon S3 object holds the asset's own file (`/{file name}`): a version created from the latest files includes it, a version created from a file list records it instead of reporting it under `skippedFiles`, and a revert restores it. ([#1846](https://github.com/awslabs/visual-asset-management-system/issues/1846))
 -   **Backend** An archived file whose key carries 1,000 or more newer delete markers stays in search as archived instead of being removed as permanently deleted ([#1790](https://github.com/awslabs/visual-asset-management-system/issues/1790))
@@ -570,7 +667,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Web** The Three.js viewer no longer logs "Error loading <file>" with an AbortError when it is closed or given other files while a file is still downloading: the download it stops itself is a cancellation, so nothing is logged or listed as failed for it and that load stops. Other load errors are logged and shown as before. ([#1643](https://github.com/awslabs/visual-asset-management-system/issues/1643))
 -   **Backend** Fixed a workflow run ending `FAILED` although its output files landed, when writing them back took longer than 60 seconds: the write-back was sent again while the first one still ran. It is now sent once and waits up to the 15-minute function timeout, and a repeated write-back for the same upload answers with the first one's result. ([#1205](https://github.com/awslabs/visual-asset-management-system/issues/1205))
 -   **Backend** Fixed a workflow with more than 1,000 output files writing nothing back to its asset; the outputs are now written back in batches of up to 1,000 files, and a failed write-back names the files that did not land. ([#1204](https://github.com/awslabs/visual-asset-management-system/issues/1204))
--   **Backend/Logging** Lambda function logs record the shape of a request, not its text: search terms, comment text and whole request events are no longer logged, while IDs, routes and sizes stay. ([#1552](https://github.com/awslabs/visual-asset-management-system/issues/1552))
+-   **Backend/Logging** Lambda function logs record the shape of a request, not its text: search terms, comment text and whole request events are no longer logged, while IDs, routes and sizes stay. ([#373](https://github.com/awslabs/visual-asset-management-system/issues/373), [#1552](https://github.com/awslabs/visual-asset-management-system/issues/1552))
 -   **Web** The Needle USD viewer's error panel shows its whole message at any panel width; the 3D canvas no longer stays above the text and pushes it out of view. ([#1234](https://github.com/awslabs/visual-asset-management-system/issues/1234))
 -   **Web** A folder lands at the same path whether it is picked or dragged: a single folder added on its own on Create Asset becomes the asset's contents, and every other folder keeps its name, including every folder added to an existing asset. ([#1471](https://github.com/awslabs/visual-asset-management-system/issues/1471))
 -   **Backend/Tags** Creating, editing or deleting a tag that the caller's role does not allow on that tag answers `403 Not Authorized` instead of `500`. ([#1452](https://github.com/awslabs/visual-asset-management-system/issues/1452))
@@ -611,7 +708,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Pipelines/Documentation** The 3D Basic Conversion pipeline registers a Convert to PLY template, and its documentation page states the output formats, inputs and rules for multi-file models. ([#511](https://github.com/awslabs/visual-asset-management-system/issues/511))
 -   **Pipelines** The 3D Basic Conversion Lambda function declares the `x86_64` architecture its `linux/amd64` container image is built for. ([#513](https://github.com/awslabs/visual-asset-management-system/issues/513))
     -   Note: AWS CloudFormation adds `Architectures: [x86_64]` to the function in place.
--   **Pipelines** A 3D Basic Conversion of an OBJ, ASCII STL, XYZ or glTF file whose text is not UTF-8 (binary data, or text saved in another encoding), or of a GLB whose JSON is not UTF-8, fails with a message saying the file could not be read, before any referenced file is fetched, instead of `No module named 'charset_normalizer'`. ([#910](https://github.com/awslabs/visual-asset-management-system/issues/910))
+-   **Pipelines** A 3D Basic Conversion of an OBJ, ASCII STL, XYZ or glTF file whose text is not UTF-8 (binary data, or text saved in another encoding), or of a GLB whose JSON is not UTF-8, fails with a message saying the file could not be read, before any referenced file is fetched, instead of `No module named 'charset_normalizer'`. ([#528](https://github.com/awslabs/visual-asset-management-system/issues/528), [#910](https://github.com/awslabs/visual-asset-management-system/issues/910))
     -   Note: A model file saved in another text encoding, such as Windows-1252, is not converted; save it as UTF-8 and run the conversion again.
 -   **CLI** Profile files are written to a temporary file and swapped in, so a concurrent reader never sees a truncated file and a failed write leaves the previous one intact. ([#544](https://github.com/awslabs/visual-asset-management-system/issues/544))
 -   **Documentation** The Isaac Sim connector pages install the VAMS CLI from the VAMS repository, since it is not published on PyPI, as the connector's own messages do when it cannot find `vamscli`, and load the connector from a folder that holds it as `vams.connector.isaacsim`, replacing that copy on each update. ([#543](https://github.com/awslabs/visual-asset-management-system/issues/543))
@@ -942,7 +1039,7 @@ All notable changes to this project will be documented in this file. See [standa
     -   Note: file history recorded for such a file before 2.7.0 stays under `/cloud.las`; it is not migrated. Web uploads drop empty folder names, so the Add Files page opened from the file manager's `/` folder shows the asset root `/` as its destination folder and says so. The Isaac Sim content window leaves such a file out. A zip archive has no portable way to keep an empty path segment, so Download as Zip and the Zip Archive pipeline refuse an asset or asset version that holds both `A1/cloud.las` and `A1//cloud.las`, naming both files ("... would have the same name in the archive; download them separately"); one that holds only `A1//cloud.las` zips it as `cloud.las`, and a Download as Zip selection cannot name a path with an empty segment (select the whole asset). A `vamscli` download of both files saves `/cloud.las` and reports `//cloud.las` as not downloaded (exit `1`), as it does for two files of one name in a flattened or per-asset `assets export --download-files`; before, the file that finished last replaced the other.
 -   **Backend** A permanent delete of `A1//cloud.las` (listed at `//cloud.las`), in the bucket or through VAMS, removes that file's metadata and attributes and no longer those of `A1/cloud.las`. ([#2127](https://github.com/awslabs/visual-asset-management-system/issues/2127))
 -   **Backend** A metadata or attribute change on `A1//x.glb` (listed at `//x.glb`) syncs that file, not `A1/x.glb`, to the Garnet Framework and Physna add-ons. A re-index that runs before the location index is ready refreshes `//x.glb` instead of `/x.glb` in an asset created on an existing key, and no longer fails the other files written in the same batch. ([#2128](https://github.com/awslabs/visual-asset-management-system/issues/2128))
--   **Pipelines** 3D Basic conversion, coordinate transform, ModelOps and RapidPipeline (ECS and EKS) write the outputs of an input whose path has an empty folder name inside it (`/a//b.glb`) beside it in `/a//`; they were written into `/a/`, the folder of another file. ([#2136](https://github.com/awslabs/visual-asset-management-system/issues/2136))
+-   **Pipelines** 3D Basic conversion, coordinate transform, ModelOps and RapidPipeline (ECS and EKS) write the outputs of an input whose path has an empty folder name inside it (`/a//b.glb`) beside it in `/a//`; they were written into `/a/`, a different folder. ([#2136](https://github.com/awslabs/visual-asset-management-system/issues/2136))
 -   **Workflows** A workflow run on `A1//x.glb` (listed at `//x.glb`) reads that file and writes its outputs, file metadata and attributes to `//x.glb`; it read the other file `A1/x.glb` and wrote them to `/x.glb`, or was refused with `404` when there was no `/x.glb`. ([#2144](https://github.com/awslabs/visual-asset-management-system/issues/2144))
 -   **Compliance** File-structure, version-coverage and file metadata and attribute rules count and read `A1//x.glb` (listed at `//x.glb`) as its own file, apart from `A1/x.glb` at `/x.glb`. The two were one file, so a `maxFiles: 1` check passed on an asset holding both and one file's metadata was read as the other's. A path pattern is searched in `//x.glb` with only its first `/` removed, and a pipeline rule's `explicit` key `//x.glb` names that file instead of `/x.glb`. ([#2256](https://github.com/awslabs/visual-asset-management-system/issues/2256))
 -   **Backend** File search gives `A1//x.glb` (listed at `//x.glb`) its own entry, apart from `A1/x.glb` at `/x.glb`; the two files shared the `/x.glb` entry, which held the size, modified date, version and archive state of whichever file was indexed last. ([#2149](https://github.com/awslabs/visual-asset-management-system/issues/2149))
@@ -953,6 +1050,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Backend** In asset versions, `A1//x.glb` (listed at `//x.glb`) is read under its own entry, apart from `A1/x.glb` at `/x.glb`. The file list and the asset export no longer flag `//x.glb` with `currentAssetVersionFileVersionMismatch` when it has not changed, and listing a version's files shows `//x.glb` at its own path with its own version id and preview: the detailed listing showed it with `/x.glb`'s version and left `/x.glb` out, and the basic listing showed it at `/x.glb`. ([#2268](https://github.com/awslabs/visual-asset-management-system/issues/2268))
 -   **CDK** Synthesis warns, naming the field, when `app.authProvider.useCognito.credTokenTimeoutSeconds` is not a whole number of minutes from 300 to 86400 seconds; the value is not changed. ([#378](https://github.com/awslabs/visual-asset-management-system/issues/378))
 -   **CDK** The web CloudFront distribution sets its minimum viewer TLS version (`TLSv1.2_2021`) only with a custom domain, and synthesis no longer warns that it is ignored; the default `*.cloudfront.net` domain keeps `TLSv1`. ([#434](https://github.com/awslabs/visual-asset-management-system/issues/434))
+-   **CDK** Outside the commercial and AWS GovCloud (US) partitions, synthesis warns about `useCodeBuild` only for pipelines that are enabled; it also named pipelines that are turned off. ([#1931](https://github.com/awslabs/visual-asset-management-system/issues/1931))
 -   **Build** The root, `web/`, `infra/` and documentation site `package.json` files declare `engines.npm` `>=11.10.0 <12`, because npm 12 blocks dependency install scripts that VAMS has not approved; npm 12 stops with `EBADENGINE`. ([#439](https://github.com/awslabs/visual-asset-management-system/issues/439))
 -   **Backend API** `DELETE .../deleteAsset` answers `404` "Asset not found" for an asset that does not exist, as the asset `GET` does, instead of `400`; a caller refused the asset still gets `403`. ([#1904](https://github.com/awslabs/visual-asset-management-system/issues/1904))
 -   **Backend API** `DELETE /unsubscribe` removes the Amazon SNS email subscription of a user whose profile email differs from their user ID, so that user stops receiving the asset's notifications unless another entry on the subscription still resolves to that address. ([#2028](https://github.com/awslabs/visual-asset-management-system/issues/2028))
@@ -964,8 +1062,9 @@ All notable changes to this project will be documented in this file. See [standa
     -   Note: a repeat of a notification already on screen is still not shown twice; the page now gets back the one shown, and no second timer is started for it.
 -   **Web** When a notification that holds keyboard focus closes on its own, is closed by the page or is dropped for a newer one, focus returns to the control the user was on instead of falling to the page body, also while other notifications stay on screen. This covers the search page and the notifications of the pipeline, workflow, execution and Audit Log Search pages and EDH Workstations. ([#1085](https://github.com/awslabs/visual-asset-management-system/issues/1085))
     -   Note: focus moves into a notification when an error appears while another notification is shown, now also on the search page. Closing a notification with its close button while another is shown moves focus to that next notification, and focus returns to the control when that one closes on its own. Focus the user moved elsewhere stays there.
+-   **Web** Choosing Edit again after Cancel in the database editor shows the database as last saved; the editor reopened with empty fields. ([#794](https://github.com/awslabs/visual-asset-management-system/issues/794))
 -   **Backend** On a bucket with versioning enabled, removing an asset folder's `init` import marker deletes every version of the marker, so no noncurrent version of it stays in the asset folder. The bucket sync read the bucket registration's versioning status with a key that lacked the table's sort key, so the read always failed and answered that versioning was off whenever the cached status had expired. It now reads the registration by its bucket ID. ([#1994](https://github.com/awslabs/visual-asset-management-system/issues/1994))
--   **Backend** The file search index re-indexes a file whose key has an empty segment right after the asset's folder (`A//x`, listed at `//x`) from that file when its metadata record changes. The re-index resolved the key to read with a rule that drops every leading `/`, so it read `A/x`, another file, and wrote that file's size and type into the `//x` document, or left the document's stale metadata when `A/x` did not exist. It now resolves the key the way the file list reads the path, dropping exactly one leading `/`. ([#2103](https://github.com/awslabs/visual-asset-management-system/issues/2103))
+-   **Backend** The file search index re-indexes a file whose key has an empty segment right after the asset's folder (`A//x`, listed at `//x`) from that file when its metadata record changes. The re-index resolved the key to read with a rule that drops every leading `/`, so it read `A/x`, another file, and wrote that file's size and type into the `//x` document, or left the document's stale metadata when `A/x` did not exist. It now resolves the key the way the file list reads the path, dropping exactly one leading `/`. ([#2103](https://github.com/awslabs/visual-asset-management-system/issues/2103), [#2149](https://github.com/awslabs/visual-asset-management-system/issues/2149))
 -   **Backend** A database that bucket sync creates on its own gets the description `Created by bucket sync`. It was `Auto-created database for bucket <bucket registration id>`, which showed the registration's ID in the description to every user who can read the database. ([#2116](https://github.com/awslabs/visual-asset-management-system/issues/2116))
 -   **CDK/Docs** Uninstalling a deployment completes and keeps the web app's access-log bucket, with its logs, instead of stopping on it with `The bucket you tried to delete is not empty`: the bucket was emptied while the load balancer, CloudFront or the web app bucket could still deliver logs into it. ([#2109](https://github.com/awslabs/visual-asset-management-system/issues/2109))
     -   Note: a redeploy with the same ALB domain host needs the kept bucket deleted first (see Breaking changes). On update, the removed delete step ends `DELETE_FAILED` (`AccessDenied`) in the cleanup phase after three attempts over about six minutes, and the AWS CDK CLI warns that resources were skipped and should be cleaned up manually. The update completes and nothing needs cleaning up: keep the `CustomS3AutoDeleteObjects…` function, its role and its log group, which the web app bucket's delete step still uses. The bucket and its logs are untouched.
@@ -1086,7 +1185,9 @@ All notable changes to this project will be documented in this file. See [standa
 -   **CDK** The CSP comment describes the SuperSplat viewer's inline block as a service-worker unregister that must stay blocked, and a test keeps its hash out of `script-src`. ([#665](https://github.com/awslabs/visual-asset-management-system/issues/665))
 -   **Documentation** The documentation steering names the actions the docs workflow deploys with. ([#657](https://github.com/awslabs/visual-asset-management-system/issues/657))
 -   **Documentation** The orchestration import example in the web steering uses the installed Radix primitive. ([#670](https://github.com/awslabs/visual-asset-management-system/issues/670))
+-   **Documentation** Each add-on's own pages live under `docs/developer/addon/`: the new EDH Workstations pages are there beside Miris Spatial Streaming, the Physna and Garnet Framework pages move there and their old URLs redirect to the new ones, and the contributor steering names that one location. ([#2577](https://github.com/awslabs/visual-asset-management-system/issues/2577))
 -   **Documentation** The Cloudscape subpath-import rule in the web steering and the developer guide applies to new imports; existing barrel imports stay. ([#677](https://github.com/awslabs/visual-asset-management-system/issues/677))
+-   **Documentation** The Kiro steering carries the backend File Security upload rules and the web Playwright e2e rules that the Claude Code steering already had. ([#491](https://github.com/awslabs/visual-asset-management-system/issues/491), [#1269](https://github.com/awslabs/visual-asset-management-system/issues/1269))
 -   **Documentation** The developer guide and steering state when upstream functionality is built as an add-on: it integrates an external solution, depends on an AWS service outside the core set, or implements an industry lens. ([#1373](https://github.com/awslabs/visual-asset-management-system/issues/1373))
 -   **Documentation** The Remote MCP Server page, the MCP README and the MCP steering record that remote mode forwards each request's access token to the VAMS API by design, with the reasons and the controls that keep it safe. ([#1700](https://github.com/awslabs/visual-asset-management-system/pull/1700))
 -   **Documentation** The networking and pipelines overview pages list the AWS Fargate pipelines that run in the isolated subnets as the pipeline builder places them, the viewer pages use the configured Gaussian splat viewer names, the README access methods table includes the MCP server, and file paths in the docs and steering that named no file are corrected. ([PR #2521](https://github.com/awslabs/visual-asset-management-system/pull/2521))
@@ -1149,21 +1250,17 @@ All notable changes to this project will be documented in this file. See [standa
 -   The CLI `search nlp` command does not expose the `tags` and `geoSearch` constraints that `POST /search/nlp` accepts and the MCP `search_nlp` tool forwards; both are OpenSearch-only constraints that the API ignores with a warning when OpenSearch is disabled. ([#316](https://github.com/awslabs/visual-asset-management-system/issues/316))
 -   Per-window video analysis (`VIDEO_SEGMENT_SECONDS`) costs about one Bedrock vision call per window (three frames, about 5,000 input tokens; about $0.005 with Claude Haiku 4.5, about $2 per hour of video at a 10-second interval) and is off by default; matching windows are reported through `_vector.bestSegment`, and returning every matching timestamp is not in this release. ([#316](https://github.com/awslabs/visual-asset-management-system/issues/316))
 -   Anthropic models on Amazon Bedrock require a one-time use-case form per AWS organization; until it is submitted, GenAI metadata executions end FAILED with `BedrockAccessDenied` while file attributes are still written. ([#316](https://github.com/awslabs/visual-asset-management-system/issues/316))
--   Pipeline metadata inputs have a size limit when sent to ECS pipelines. Assets or files with extensive metadata may exceed the 8K character ECS JSON input limit. A future pipeline overhaul will convert metadata input to a file-based approach.
 -   For assets with hundreds to thousands of files or very large files (TB-size), some API operations may time out while the Lambda continues processing (up to 15 minutes). The API Gateway integration timeout is configurable via `app.api.apiGatewayRest.apiGatewayTimeoutTime` (default 29 seconds, maximum 300), which raises this ceiling on accounts that have an approved **Integration timeout** quota increase.
 -   The Amazon Cognito MFA check requires the API Gateway authorizer to run outside the VPC. VAMS does not create Amazon Cognito VPC interface endpoints, so when Lambda functions run in the VPC (`useForAllLambdas`) the authorizer has no path to Amazon Cognito; the Cognito MFA check is disabled (`COGNITO_AUTH_ENABLED = FALSE`) and `mfaRequired` on a role has no effect.
 -   **Web** `npm audit` reports six low-severity findings under `vite-plugin-node-polyfills` → `node-stdlib-browser` → `crypto-browserify` → `elliptic` (GHSA-848j-6mx2-7j84), carried over from 2.6.2. No patched `elliptic` release exists, every package in the chain is at its latest version, and the affected `crypto` polyfill is not enabled in the web build (`vite.config.ts` polyfills only `buffer`, `process`, and `stream`), so the code is not bundled into the application.
 -   **Web** The nested viewer installs under `web/customInstalls/*` are not governed by the top-level `.npmrc` `min-release-age` setting; npm does not propagate it to child installs. ([#334](https://github.com/awslabs/visual-asset-management-system/issues/334))
--   **Search** For an asset created with `bucketExistingKey` whose folder is not named after its asset ID, files added to or deleted from the folder directly in Amazon S3, and files already in the folder when the asset was created, are not indexed, do not update the asset type and do not start `fileUpload` triggers. A permanently deleted file uploaded through VAMS keeps its search entry until a reindex with index clearing.
 -   **Search** Keyword and natural-language search, and the Garnet Framework and Physna Sync add-ons, do not yet index the file of a single-file asset that the upgrade step `assetLocationFileToFolder` has not converted at its asset path: they look for the asset's own file under its companion folder `{key}/`, so it can be missing from results or listed at the wrong path. A converted asset is indexed as a folder. ([#366](https://github.com/awslabs/visual-asset-management-system/issues/366), [#1888](https://github.com/awslabs/visual-asset-management-system/issues/1888))
 -   **Search** A reindex does not rebuild the search documents of archived files, so a reindex that clears the indexes, including the one `reindexOnCdkDeploy` runs, removes them from searches that include archived files. The reindex utility page documents this.
 -   **Workflows & Pipelines** A `fileUpload` trigger dispatch batch that runs past the dispatcher's 15-minute timeout is redelivered whole, so files already launched launch again and the last files of the batch may never launch before the batch moves to the dead-letter queue.
--   **Backend** Bucket sync's asset-context stamp on a file written directly to Amazon S3 resets the file's `Content-Type` to `binary/octet-stream` and its storage class to `STANDARD`, and on a file of 8 MiB or more also drops its object tags.
--   **Backend** A file version that a newer version replaces before bucket sync processes its upload event gets no change-history record, because bucket sync records the version that is current when it processes the event. The file's version history and `GET` file info then show no change source for that version, although the version's Amazon S3 user metadata carries it. It occurs when a file is changed again within seconds of an upload, for example by setting its primary type.
 -   **Assets** Auxiliary-bucket object versions hidden by permanent deletes on earlier releases, and staged export payloads under `assetExports/`, are not expired automatically. An operator who wants that storage back can add a noncurrent-version lifecycle rule to the auxiliary bucket.
 -   **Assets** Staged upload copies that earlier releases left under `temp-uploads/` in the asset buckets, as noncurrent versions behind delete markers, are not removed. An operator who wants that storage back can add a lifecycle rule for the `temp-uploads/` prefix (under the bucket's `baseAssetsPrefix`) that expires noncurrent versions and removes expired delete markers.
--   **Security** Build- and test-time dependencies that a package update alone does not fix: `braces`, `micromatch` and `postcss-selector-parser` 6.x through `tailwindcss` 3 (`web/`), `@typescript-eslint` 5 (root) and `cssnano` 6 in `@docusaurus/core` 3.10.2 (documentation site); `katex` 0.16 through `mermaid` 11 (documentation site); and `sprintf-js` 1.0.3 through `babel-jest` (`web/` tests) and `elliptic` through `vite-plugin-node-polyfills` (`web/`), which have no patched release. ([#486](https://github.com/awslabs/visual-asset-management-system/issues/486))
--   **Docs** The documentation site lockfile keeps `http-cache-semantics` 4.2.0 (GHSA-ch52-4w7c-c8xp; its advisory names no patched version, and the 4.3.0 release of 2026-10-04 is younger than the repository's 7-day dependency intake floor) and `braces` 3.0.3 (GHSA-vfj7-8cjw-p6xm; no patched release). Both are build-time only. ([#405](https://github.com/awslabs/visual-asset-management-system/issues/405))
+-   **Security** Build- and test-time dependencies that a package update alone does not fix: `braces`, `micromatch` and `postcss-selector-parser` 6.x through `tailwindcss` 3 (`web/`) and `cssnano` 6 in `@docusaurus/core` 3.10.2 (documentation site); and `sprintf-js` 1.0.3 through `babel-jest` (`web/` tests) and `elliptic` through `vite-plugin-node-polyfills` (`web/`), which have no patched release. ([#486](https://github.com/awslabs/visual-asset-management-system/issues/486))
+-   **Docs** The documentation site lockfile keeps `braces` 3.0.3, whose advisory has no patched release. It is build-time only. ([#405](https://github.com/awslabs/visual-asset-management-system/issues/405))
 
 ### Troubleshooting
 

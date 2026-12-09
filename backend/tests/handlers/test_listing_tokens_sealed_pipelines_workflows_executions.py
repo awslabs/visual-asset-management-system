@@ -12,9 +12,11 @@ token is tied to the caller and the request that received it, and it expires. On
   H11  GET /database/{databaseId}/workflows                   (one database)
   H12  GET /workflows/executions                              (by-date index, every asset)
   H13  GET /database/{databaseId}/assets/{assetId}/workflows/executions
+  H14  GET /database/{databaseId}/workflows/{workflowId}/triggers
 
 Every class runs the same six checks through the module's lambda_handler against a moto table, with a
-caller who may read some rows and not others:
+caller who may read some rows and not others (the trigger listing is authorized on its workflow, so
+there every row of the partition is listed):
 
   1. every token the listing returns is opaque: none of the table's key values can be read from it;
   2. the token presented by another caller is refused (400 "Invalid pagination token");
@@ -61,11 +63,13 @@ from common import pagingToken  # noqa: E402
 from backend.backend.handlers.pipelines import pipelineService as ps  # noqa: E402
 from backend.backend.handlers.workflows import workflowService as ws  # noqa: E402
 from backend.backend.handlers.workflows import executionService as es  # noqa: E402
+from backend.backend.handlers.workflows import workflowTriggerService as wts  # noqa: E402
 from backend.tests.pagingTokenAssertions import assert_token_reveals_nothing, legacy_token  # noqa: E402
 
 PS = "backend.backend.handlers.pipelines.pipelineService"
 WS = "backend.backend.handlers.workflows.workflowService"
 ES = "backend.backend.handlers.workflows.executionService"
+WTS = "backend.backend.handlers.workflows.workflowTriggerService"
 
 # Long, distinctive values, so a match inside a token's random bytes or base64 text cannot happen by
 # chance.
@@ -110,7 +114,7 @@ def _allow_all():
     return enforcer
 
 
-SECRET_ARN = "arn:aws:secretsmanager:us-east-1:000000000000:secret:paging-test"  # placeholder, tests only
+SECRET_ARN = "arn:aws:secretsmanager:us-east-1:000000000000:secret:paging-test"  # placeholder, tests only  # pragma: allowlist secret - test fixture, a placeholder secret ARN in the all-zero account, not a credential
 
 
 @pytest.fixture
@@ -486,6 +490,76 @@ class TestH11WorkflowsOfOneDatabase(_WorkflowListing):
 
 
 # --------------------------------------------------------------------------- #
+# Workflow triggers (H14)
+# --------------------------------------------------------------------------- #
+
+TRIGGER_WORKFLOW = "wf-trigger-listed"
+TRIGGER_OTHER_WORKFLOW = "wf-trigger-other"
+# The listed workflow's trigger keys in sort-key order.
+TRIGGER_KEYS = ["fileUpload", "fileUpload#trigkey0001", "fileUpload#trigkey0002", "fileUpload#trigkey0003"]
+
+
+def _trigger_item(database_id, workflow_id, trigger_key):
+    return {
+        "workflowDatabaseId:workflowId": f"{database_id}:{workflow_id}",
+        "workflowDatabaseId": database_id, "workflowId": workflow_id, "triggerType": trigger_key,
+        "triggerConfig": {"inputFileFilters": {"allow": ["*.glb"], "exclude": []}, "defaultTemplateIds": {}},
+        "enabled": True, "dateCreated": _date(0), "dateModified": _date(0),
+    }
+
+
+@pytest.mark.unit
+class TestH14TriggersOfOneWorkflow(_SealedTokenContract):
+    FIRST_PAGE = {"maxItems": "1", "pageSize": "1"}
+    WALK_PAGE = {"maxItems": "1", "pageSize": "1"}
+    FULL_PAGE = {"maxItems": "100", "pageSize": "100"}
+    ALLOWED_IN_ORDER = TRIGGER_KEYS
+    # The key of the row the first page ends on.
+    WITHHELD = (DB_OPEN, TRIGGER_WORKFLOW)
+    ALL_WITHHELD = (DB_OPEN, TRIGGER_WORKFLOW, "trigkey0001", "trigkey0002", "trigkey0003")
+    LEGACY_CURSOR = {"ExclusiveStartKey": {
+        "workflowDatabaseId:workflowId": f"{DB_OPEN}:{TRIGGER_WORKFLOW}", "triggerType": "fileUpload"}}
+    OTHER_SCOPES = ("other workflow", "other database")
+
+    @pytest.fixture
+    def store(self):
+        with mock_aws():
+            resource = boto3.resource("dynamodb", region_name="us-east-1")
+            table = resource.create_table(
+                TableName=wts.triggers_table_name, BillingMode="PAY_PER_REQUEST",
+                KeySchema=[{"AttributeName": "workflowDatabaseId:workflowId", "KeyType": "HASH"},
+                           {"AttributeName": "triggerType", "KeyType": "RANGE"}],
+                AttributeDefinitions=[
+                    {"AttributeName": "workflowDatabaseId:workflowId", "AttributeType": "S"},
+                    {"AttributeName": "triggerType", "AttributeType": "S"}])
+            for key in TRIGGER_KEYS:
+                table.put_item(Item=_trigger_item(DB_OPEN, TRIGGER_WORKFLOW, key))
+            for database_id, workflow_id in ((DB_OPEN, TRIGGER_OTHER_WORKFLOW), (DB_HIDDEN, TRIGGER_WORKFLOW)):
+                for key in TRIGGER_KEYS[:2]:
+                    table.put_item(Item=_trigger_item(database_id, workflow_id, key))
+            yield resource
+
+    def request(self, store, query, user="alice", scope=None, full=False):
+        database_id, workflow_id = DB_OPEN, TRIGGER_WORKFLOW
+        if scope == "other workflow":
+            workflow_id = TRIGGER_OTHER_WORKFLOW
+        if scope == "other database":
+            database_id = DB_HIDDEN
+        path = f"/database/{database_id}/workflows/{workflow_id}/triggers"
+        path_params = {"databaseId": database_id, "workflowId": workflow_id}
+        with patch(f"{WTS}.dynamodb", store), \
+                patch(f"{WTS}.request_to_claims", return_value=_claims(user)), \
+                patch(f"{WTS}.CasbinEnforcer", return_value=_allow_all()), \
+                patch(f"{WTS}._enforce_parent_workflow",
+                      side_effect=lambda d, w, action, claims: (True, {"databaseId": d, "workflowId": w})), \
+                patch(f"{WTS}.log_action"):
+            return wts.lambda_handler(_event(path, query, path_params), MagicMock())
+
+    def ids(self, message):
+        return [item["triggerType"] for item in message["Items"]]
+
+
+# --------------------------------------------------------------------------- #
 # Executions (H12, H13)
 # --------------------------------------------------------------------------- #
 
@@ -602,7 +676,7 @@ class TestH13ExecutionsOfOneAsset(_SealedTokenContract):
                                    "WorkflowExecInputsByAssetGSI", "databaseId:assetId",
                                    "executionStartDate")
             _create_table(resource, es.workflow_execution_configuration_table, "workflowExecutionId",
-                          "recordType", "WorkflowExecConfigByOutputAssetGSI",
+                          "recordType", "WorkflowExecConfigByOutputAssetGSI",  # pragma: allowlist secret - test fixture, a table key and index name, not a secret
                           "outputDatabaseId:outputAssetId", "executionStartDate")
             for n, execution_id in enumerate(EXECUTION_IDS[:6]):
                 inputs.put_item(Item={

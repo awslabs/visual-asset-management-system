@@ -86,7 +86,7 @@ def _run(handler, resolved=None, s3=None, executing_user="SYSTEM_USER", gate=Non
 
 
 @pytest.mark.parametrize("body_extra, expected", [
-    ({"workflowExecutionId": "0123456789abcdef0123456789abcdef"}, "0123456789abcdef0123456789abcdef"),
+    ({"workflowExecutionId": "0123456789abcdef0123456789abcdef"}, "0123456789abcdef0123456789abcdef"),  # pragma: allowlist secret - test fixture, a made-up execution id (hex digits in order), not a secret
     ({}, ""),
 ], ids=["execution", "absent"])
 def test_the_workflow_execution_id_reaches_open_pipeline(handler, body_extra, expected):

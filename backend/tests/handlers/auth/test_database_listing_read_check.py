@@ -80,7 +80,7 @@ GLOBAL_LISTINGS = ("schemas", "schemasByType", "pipelines", "workflows")
 # The query parameters of each listing's request forms beyond the first page of live items: a later page
 # (any continuation token, as the check comes before the token is read), the archived items, and the
 # workflows' trigger filter.
-LATER_PAGE = {"startingToken": "eyJkYXRhYmFzZUlkIjogImRiLWEifQ=="}
+LATER_PAGE = {"startingToken": "eyJkYXRhYmFzZUlkIjogImRiLWEifQ=="}  # pragma: allowlist secret - test fixture, a pagination cursor (base64 of a stub database id), not a credential
 REQUEST_FORMS = {
     "assets": {"firstPage": {}, "laterPage": LATER_PAGE, "archived": {"showArchived": "true"}},
     "schemas": {"firstPage": {}, "laterPage": LATER_PAGE},
