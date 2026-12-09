@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<!--
+    The Garnet Framework Integration page moved to developer/addon/garnet-framework (#2577). This page keeps
+    the old published URL working on every deploy path (site root and release-X.Y.Z folders), with its query
+    and #anchor. shortcut: a static redirect page, as the site has no redirect plugin; switch to
+    @docusaurus/plugin-client-redirects if more published pages move.
+-->
+<html lang="en">
+    <head>
+        <meta charset="utf-8" />
+        <title>Garnet Framework Integration has moved</title>
+        <meta name="robots" content="noindex" />
+        <script>
+            (function () {
+                var to = location.pathname.replace(
+                    /developer\/garnet-framework(\/index\.html|\/)?$/,
+                    "developer/addon/garnet-framework/"
+                );
+                if (to !== location.pathname)
+                    location.replace(to + location.search + location.hash);
+            })();
+        </script>
+        <meta http-equiv="refresh" content="0; url=../addon/garnet-framework/" />
+    </head>
+    <body>
+        <p>
+            This page has moved to
+            <a href="../addon/garnet-framework/">Garnet Framework Integration</a>.
+        </p>
+    </body>
+</html>

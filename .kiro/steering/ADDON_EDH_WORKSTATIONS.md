@@ -17,7 +17,7 @@ fileMatchPattern:
         "tools/VamsMCP/vams_mcp/addon_tools/edh*",
         "tools/VamsMCP/tests/addon/test_edh*",
         "backendAddons/edh/**",
-        "documentation/docusaurus-site/docs/developer/edh-workstations/**",
+        "documentation/docusaurus-site/docs/developer/addon/edh-workstations/**",
         "documentation/docusaurus-site/src/components/ConfigBuilder/addon/edh*",
         "documentation/permissionsTemplates/edh-*",
         "documentation/diagrams/source/drawio/addon_edhWorkstations_*",
@@ -32,15 +32,15 @@ This document covers the EDH Workstations add-on: GPU workstations (Amazon DCV d
 
 The add-on reaches core only through the add-on lane files each core steering document describes; core files name no add-on (`infra/test/addon/addonCoreSeparation.test.ts`). Each invariant below names the test that pins it.
 
-| Component     | Source                                                                                                | Tests                                                                         |
-| ------------- | ----------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| Backend       | `backend/backend/handlers/addon/edh/`, `backend/backend/models/addon/edh.py`                          | `backend/tests/handlers/addon/edh/`                                           |
-| CDK           | `infra/lib/nestedStacks/addon/edhWorkstations/`, `infra/config/addon/edhWorkstationsConfig.ts`        | `infra/test/addon/edh/` (synth helpers in `support/edhSynth.ts`)              |
-| Build sources | `backendAddons/edh/` (`buildspec.yml`, `amiRecipes/<recipeId>/`)                                      | `infra/test/addon/edh/edhAl2023Recipe.test.ts`, `edhIsaacSimRecipe.test.ts`   |
-| Web           | `web/src/addons/edh/`                                                                                 | beside their sources; `web/e2e/edh.workstations.spec.ts`, `edh.admin.spec.ts` |
-| CLI           | `tools/VamsCLI/vamscli/commands/addon/edh.py`, `tools/VamsCLI/vamscli/utils/addon/edh_*.py`           | `tools/VamsCLI/tests/addon/`                                                  |
-| MCP           | `tools/VamsMCP/vams_mcp/addon_tools/edh.py`                                                           | `tools/VamsMCP/tests/addon/test_edh_tools.py`                                 |
-| Documentation | `documentation/docusaurus-site/docs/developer/edh-workstations/` (seven pages and the MCP tools page) | `infra/test/addon/edh/docs/`                                                  |
+| Component     | Source                                                                                                      | Tests                                                                         |
+| ------------- | ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Backend       | `backend/backend/handlers/addon/edh/`, `backend/backend/models/addon/edh.py`                                | `backend/tests/handlers/addon/edh/`                                           |
+| CDK           | `infra/lib/nestedStacks/addon/edhWorkstations/`, `infra/config/addon/edhWorkstationsConfig.ts`              | `infra/test/addon/edh/` (synth helpers in `support/edhSynth.ts`)              |
+| Build sources | `backendAddons/edh/` (`buildspec.yml`, `amiRecipes/<recipeId>/`)                                            | `infra/test/addon/edh/edhAl2023Recipe.test.ts`, `edhIsaacSimRecipe.test.ts`   |
+| Web           | `web/src/addons/edh/`                                                                                       | beside their sources; `web/e2e/edh.workstations.spec.ts`, `edh.admin.spec.ts` |
+| CLI           | `tools/VamsCLI/vamscli/commands/addon/edh.py`, `tools/VamsCLI/vamscli/utils/addon/edh_*.py`                 | `tools/VamsCLI/tests/addon/`                                                  |
+| MCP           | `tools/VamsMCP/vams_mcp/addon_tools/edh.py`                                                                 | `tools/VamsMCP/tests/addon/test_edh_tools.py`                                 |
+| Documentation | `documentation/docusaurus-site/docs/developer/addon/edh-workstations/` (seven pages and the MCP tools page) | `infra/test/addon/edh/docs/`                                                  |
 
 ---
 
@@ -276,7 +276,7 @@ With the add-on and `amiBuilds` on, `buildEdhWafRuleExclusions` gives both web A
 
 ### Resources the add-on creates
 
-`docs/developer/edh-workstations/resources.md` lists them and `docs/developer/edh-workstations/uninstall.md` their teardown; a change to any of them updates both pages:
+`docs/developer/addon/edh-workstations/resources.md` lists them and `docs/developer/addon/edh-workstations/uninstall.md` their teardown; a change to any of them updates both pages:
 
 -   the `EdhSessionStorageTable` and `EdhAmiRecipeStorageTable` tables (RETAIN like every VAMS table, auto-named)
 -   `EdhAddonLambdaSecurityGroup` (destroyed with the stack; id under the explicitly named `resourceNames/securityGroups/edhAddonLambda` parameter) and the two `resourceNames/addon/dynamoTables/*` parameters
@@ -480,7 +480,7 @@ The lane files and their guards are in `CLI_DEVELOPMENT_WORKFLOW.md` "Add-on Com
 -   `ami-recipe duplicate SOURCE_ID --recipe-id NEW` (optional `--display-name` and `--stack-name`, by default the source's plus ` (copy)` and ` Copy`) calls `duplicate_edh_ami_recipe`, which reads the source and posts its request fields with `duplicateOf` (the service copies the bundled `assets`); the MCP tool of the same name calls that method, so the copied field list (`_EDH_AMI_RECIPE_COPIED_FIELDS`, held to `AmiRecipeRequestModel` by `tests/addon/test_edh_client.py`) lives in one place.
 -   A 404 for the recipe an `ami-recipe` command names (every command but `list` and `create`; the source for `duplicate`) is `EdhAmiRecipeNotFoundError` ("Recipe Not Found") naming `edh admin ami-recipe list`; `register` and `retire` tell it from `EdhAmiRecipeBuildNotFoundError` ("Build Not Found", naming `edh admin ami-recipe builds RECIPE_ID`) by the 404 body's message, exactly `Recipe not found` or `Build not found` (`_edh_ami_build_not_found`); any other 404 stays `APIError`.
 -   `edh container catalog`, `edh container job submit|list|kill` -- `submit` requires `--job-queue` and takes `--memory` in MiB (at least 512); `list` and `kill` scope the experimental eks backend with `--cluster` (required) and `--namespace`; `kill JOB_ID` takes the listing's `jobId` and requires `--confirm`.
--   Option semantics, output and error texts are documented in `documentation/docusaurus-site/docs/developer/edh-workstations/cli-commands.md` and `cli-troubleshooting.md`; a change to a command updates those pages and is checked against the external connectors (`CLI_DEVELOPMENT_WORKFLOW.md`, MCP propagation).
+-   Option semantics, output and error texts are documented in `documentation/docusaurus-site/docs/developer/addon/edh-workstations/cli-commands.md` and `cli-troubleshooting.md`; a change to a command updates those pages and is checked against the external connectors (`CLI_DEVELOPMENT_WORKFLOW.md`, MCP propagation).
 
 ### MCP tools
 
@@ -503,7 +503,7 @@ The lane files and their guards are in `CLI_DEVELOPMENT_WORKFLOW.md` "Add-on Com
 
 ## Documentation
 
--   The add-on's pages are the seven in `documentation/docusaurus-site/docs/developer/edh-workstations/`: `overview.md`, `enable.md`, `user-guide.md`, `resources.md`, `uninstall.md`, `cli-commands.md` and `cli-troubleshooting.md`, each listed in the sidebar's Add-ons category. Everything about the add-on is documented on these pages; core pages carry it only in the registries and rule-mandated entries `DOCUMENTATION_WORKFLOW.md` lists for an add-on (the `addons-overview.md` row, the `cli/command-reference.md` group row, `api/addon.md` and `VAMS_API.yaml`, `deployment/configuration-reference.md` "EDH Workstations (`app.addons.useEdhWorkstations`)" with its `:::note[Implemented by]` admonition, `additional/notices.md`, `additional/partner-integrations.md`, `additional/revisions.md`).
+-   The add-on's pages are the seven in `documentation/docusaurus-site/docs/developer/addon/edh-workstations/`: `overview.md`, `enable.md`, `user-guide.md`, `resources.md`, `uninstall.md`, `cli-commands.md` and `cli-troubleshooting.md`, each listed in the sidebar's Add-ons category. Everything about the add-on is documented on these pages; core pages carry it only in the registries and rule-mandated entries `DOCUMENTATION_WORKFLOW.md` lists for an add-on (the `addons-overview.md` row, the `cli/command-reference.md` group row, `api/addon.md` and `VAMS_API.yaml`, `deployment/configuration-reference.md` "EDH Workstations (`app.addons.useEdhWorkstations`)" with its `:::note[Implemented by]` admonition, `additional/notices.md`, `additional/partner-integrations.md`, `additional/revisions.md`).
 -   `infra/test/addon/edh/docs/placement.ts` names the identifiers that mark the add-on's internals and the core pages and sections allowed to name them; `infra/test/docs/coreDocsAddonPlacement.test.ts` applies it to every core page. A core page that needs an EDH identifier outside those sections gets an entry there with its reason, or the text moves to the add-on's pages.
 -   `infra/test/addon/edh/docs/edhWorkstationsDocs.test.ts` holds the pages to the code: the feature switches, the configuration reference table against the shipped templates, the steering names (`get_edh_workstation_connect`, `useEdhWorkstations.containers.enabled`, the recipe deployment construct ids), the ConfigBuilder normalization, the page set and its sidebar place, the diagrams and their embeds, and the AMI recipe manifest keys and asset exclusions. `edhWafExemptionDocs.test.ts` holds the resources page's AWS WAF exemption section to `buildEdhWafRuleExclusions()`.
 -   Diagrams follow the draw.io convention in `DOCUMENTATION_WORKFLOW.md` Rule 10, keyed `addon_edhWorkstations_<view>`: the source is `documentation/diagrams/source/drawio/<key>.drawio`, exported as one PNG with identical bytes in `documentation/diagrams/<key>.png`, `documentation/docusaurus-site/static/img/<key>.png` and `documentation/docusaurus-site/docs/assets/images/diagrams/<key>.png`. The keys are `addon_edhWorkstations_overview` (embedded in `overview.md` "How VAMS integrates with EDH", `enable.md` at the top and `user-guide.md` "How workstations work"), its black-background variant `addon_edhWorkstations_overview_dark` (embedded nowhere), `addon_edhWorkstations_network` (`enable.md` "Step 4: Connect the networks", `resources.md` "Network"), `addon_edhWorkstations_sessionBootstrap` (`overview.md` "Session bootstrap") and `addon_edhWorkstations_amiRecipes` (`overview.md` "AMI recipes"). No page outside the add-on's folder embeds an EDH diagram, and a new EDH diagram source joins the test's list.
