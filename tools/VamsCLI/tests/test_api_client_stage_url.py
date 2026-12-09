@@ -422,6 +422,35 @@ class TestPweDomainErrorMappingIsReachable:
             with pytest.raises(WorkflowAlreadyRunningError):
                 client.execute_workflow("global", "wf1", {"inputFiles": []})
 
+    def test_conflict_is_mapped_by_its_code(self):
+        from vamscli.utils.exceptions import WorkflowAlreadyRunningError
+
+        client = self._client()
+        body = {"message": "Refused.", "code": "EXECUTION_LOCK_CONFLICT"}
+        with patch.object(client.session, "request", return_value=self._response(400, body)):
+            with pytest.raises(WorkflowAlreadyRunningError):
+                client.execute_workflow("global", "wf1", {"inputFiles": []})
+
+    def test_a_400_with_neither_the_code_nor_the_conflict_text_is_an_execution_error(self):
+        from vamscli.utils.exceptions import WorkflowAlreadyRunningError, WorkflowExecutionError
+
+        client = self._client()
+        body = {"message": "Workflow is disabled.", "code": "SOMETHING_ELSE"}
+        with patch.object(client.session, "request", return_value=self._response(400, body)):
+            with pytest.raises(WorkflowExecutionError) as excinfo:
+                client.execute_workflow("global", "wf1", {"inputFiles": []})
+        assert not isinstance(excinfo.value, WorkflowAlreadyRunningError)
+
+    def test_the_code_reader_takes_a_non_empty_string_code_only(self):
+        from vamscli.utils.api_client import _api_error_code
+
+        for body, expected in (({"code": "EXECUTION_LOCK_CONFLICT"}, "EXECUTION_LOCK_CONFLICT"),
+                               ({"message": "x"}, None), ({"code": 7}, None), ({"code": ""}, None)):
+            assert _api_error_code(self._response(400, body)) == expected
+        empty = self._response(400, {})
+        empty.content = b""
+        assert _api_error_code(empty) is None
+
     def test_in_progress_permanent_delete_raises_execution_in_progress(self):
         from vamscli.utils.exceptions import ExecutionInProgressError
 

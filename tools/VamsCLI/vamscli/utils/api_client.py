@@ -399,6 +399,7 @@ def _redirected_host(response, request_url: str) -> Optional[str]:
     return host if host and host != urlparse(request_url).netloc else None
 
 from ..constants import (
+    ERROR_CODE_EXECUTION_LOCK_CONFLICT,
     AUDIT_SEARCH_UNAVAILABLE_MESSAGE, API_AUDIT_LOG_GROUPS, API_AUDIT_QUERIES, API_AUDIT_QUERY, API_AUDIT_QUERY_EXPORT,
     API_VERSION, API_AMPLIFY_CONFIG, DEFAULT_TIMEOUT, DEFAULT_READ_TIMEOUT, MAX_AUTH_RETRIES,
     MINIMUM_API_VERSION,
@@ -5191,7 +5192,9 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
                 raise WorkflowNotFoundError(f"Workflow '{workflow_id}' not found")
             if e.response.status_code == 400:
                 msg = self._pwe_error_message(e)
-                if 'already running' in msg.lower() or 'conflicting execution' in msg.lower():
+                # Map by the machine-readable code first; the message substrings stay as the fallback.
+                if (_api_error_code(e.response) == ERROR_CODE_EXECUTION_LOCK_CONFLICT
+                        or 'already running' in msg.lower() or 'conflicting execution' in msg.lower()):
                     raise WorkflowAlreadyRunningError(msg)
                 raise WorkflowExecutionError(msg)
             raise WorkflowExecutionError(f"Workflow execution failed: {self._pwe_error_message(e)}")
