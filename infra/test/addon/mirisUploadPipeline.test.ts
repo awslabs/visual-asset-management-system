@@ -429,9 +429,10 @@ describe("Miris upload IAM", () => {
         expect(starts[0].Resource).toEqual({ Ref: stateMachineId });
     });
 
-    test("vamsExecute reads the asset record and invokes the open and gate Lambdas only", () => {
+    test("vamsExecute reads no VAMS table and invokes the open and gate Lambdas only", () => {
         const statements = statementsOf(lambdaRoleId("vamsExecuteMirisUpload.lambda_handler"));
-        expect(statements.flatMap(actionsOf)).toContain("dynamodb:GetItem");
+        // The asset's name, its distribution state and its nested assets come from the step's manifest.
+        expect(statements.flatMap(actionsOf).filter((a) => a.startsWith("dynamodb:"))).toEqual([]);
         const invokes = statements.filter((s) => actionsOf(s).includes("lambda:InvokeFunction"));
         expect(invokes).toHaveLength(1);
         const [openId] = functionOf("openPipeline.lambda_handler");
@@ -474,6 +475,14 @@ describe("Miris upload IAM", () => {
         expect(actions).toContain("logs:PutLogEvents");
         expect(actions).toContain("dynamodb:GetItem");
         expect(actions).toContain("s3:GetObject*");
+        // It reads the run's workflow execution and its inputs, to check the run's user and asset.
+        const tableReads = JSON.stringify(
+            statementsOf(
+                lambdaRoleId("handlers.addon.miris.uploadFileRelease.lambda_handler")
+            ).filter((s) => actionsOf(s).includes("dynamodb:Query"))
+        );
+        expect(tableReads).toMatch(/WorkflowExecutionsStorageTableV2/);
+        expect(tableReads).toMatch(/WorkflowExecutionInputsStorageTable/);
         // It writes no object, record or table row, and invokes or signals nothing.
         expect(
             [...actions].filter((a) =>
@@ -687,19 +696,15 @@ describe("Miris upload Lambda environment", () => {
         }
     });
 
-    test("vamsExecute names the open and gate Lambdas and the asset table, and no cross-Region list", () => {
+    test("vamsExecute names the open and gate Lambdas, no table and no cross-Region list", () => {
         const env = envOf("vamsExecuteMirisUpload.lambda_handler");
         const [openId] = functionOf("openPipeline.lambda_handler");
         const [gateId] = functionOf("mirisUploadGate.lambda_handler");
-        const tableId = Object.keys(template.findResources("AWS::DynamoDB::Table"))[0];
         expect(env.OPEN_PIPELINE_FUNCTION_NAME).toEqual({ Ref: openId });
         expect(env.MIRIS_UPLOAD_GATE_FUNCTION_NAME).toEqual({ Ref: gateId });
-        expect(env.ASSET_STORAGE_TABLE_NAME).toEqual({ Ref: tableId });
+        expect(Object.keys(env).filter((k) => /TABLE_NAME$|^COMPLIANCE_/.test(k))).toEqual([]);
         // The pipeline runs same-Region only; the handler refuses a remote input itself.
         expect(env.CROSS_REGION_S3_ENDPOINT_REGIONS).toBeUndefined();
-        // The quarantine block is off in this harness, so the compliance state is not read.
-        expect(env.COMPLIANCE_QUARANTINE_BLOCKS_DOWNLOAD).toBeUndefined();
-        expect(env.COMPLIANCE_ASSET_STATE_STORAGE_TABLE_NAME).toBeUndefined();
     });
 
     test.each(HANDLER_STEMS)(

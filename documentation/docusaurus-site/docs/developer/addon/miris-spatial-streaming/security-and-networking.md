@@ -10,6 +10,8 @@ The status route needs Tier 1 `GET` on `/addon/miris/asset-status` and the viewe
 
 The viewer key route returns a key only for an asset the core download and stream routes would serve, and the key streams only that asset's Miris asset; see [Which assets can be streamed and uploaded](./how-it-works.md#which-assets-can-be-streamed-and-uploaded).
 
+The upload job's role may invoke one Lambda function, `MirisUploadFileReleaseFunction`, and no other. That function reads the asset table, the bucket registration table, the run's workflow execution and its inputs, and, while `app.compliance.quarantineBlocksDownload` is `true`, the compliance asset state table; it reads each file's object metadata in the asset bucket at the version the run read, and writes the file-download audit records. It reads no authorization table. See [Files released to Miris](./upload-pipeline.md#files-released-to-miris).
+
 ## Data sent to Miris
 
 -   **Uploads.** The root USD file and the files it references, packaged as one `.usdz`, with its file name and size; the Miris asset name (the template's value, the VAMS asset name, or the file name); and the tags `vams`, `vams-asset-<assetId>` and `vams-database-<databaseId>`, plus any tags a user enters in the upload template.
@@ -23,6 +25,10 @@ VAMS sends no other asset data, metadata or user identity to Miris.
 The Integration Key stays server side, in a secret the operator creates (`apiKeySecretArn`). The functions and the upload container read it with `secretsmanager:GetSecretValue` on exactly that ARN, and never log it.
 
 No viewer key is configured or stored. Each key is minted for one Miris asset and expires after `viewerKeyTtlMinutes`; it authorizes streaming only and reaches the browser.
+
+## VAMS data the upload pipeline reads
+
+The upload pipeline's launch, gate, open, construct and end functions and its container read no VAMS table or parameter and hold no DynamoDB permission. The VAMS file release function, which the upload stack also deploys, runs the core download checks and reads VAMS tables to do so. VAMS writes what the pipeline needs into each workflow step's manifest when the step starts: the asset's name, whether it is distributable and quarantined (`inputAssets`), and the locations of other assets stored inside it (`assetNestedLocations`). The pipeline reads the asset's files and the manifest from Amazon S3. Before anything is sent to Miris, the container has the VAMS file release function apply the core download checks to the files it holds (see [Files released to Miris](./upload-pipeline.md#files-released-to-miris)).
 
 ## Web origin and Content Security Policy
 

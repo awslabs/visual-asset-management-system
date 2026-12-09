@@ -8,20 +8,18 @@ fingerprint and the container's listing, download and root choice. `normalize_lo
 `_is_preview_of` and `contains` repeat the backend's rule, because a pipeline function cannot
 import `backend/`; `tests/test_miris_upload_location_rule_matches_core.py` holds them to it.
 
-The locations are written to an object under the pipeline's own prefix of the auxiliary bucket,
-keyed by the workflow execution, and only its URI travels on the state machine input and in the job's
-command, which AWS Batch and Amazon ECS limit to a few kilobytes.
+VAMS lists the locations in the step's manifest (`assetNestedLocations`, written when the step starts
+from the asset table's location index); the pipeline reads no VAMS table. The locations are written to
+an object under the pipeline's own prefix of the auxiliary bucket, keyed by the workflow execution, and
+only its URI travels on the state machine input and in the job's command, which AWS Batch and Amazon
+ECS limit to a few kilobytes.
 """
 
 import json
 from typing import Optional
 
-# The asset table's location index: partition `locationBucket`, sort `locationKey`.
-LOCATION_INDEX_NAME = "AssetLocationGSI"
 # The preview file marker, `{file}.previewFile.{ext}` (the backend's `s3PathPatterns`).
 PREVIEW_FILE_PATTERN = ".previewFile."
-# The pages of the location index read for one asset root, as the backend's MAX_NESTED_LOCATION_PAGES.
-MAX_NESTED_LOCATION_PAGES = 50
 # The auxiliary-bucket prefix of the nested-locations objects, one per workflow execution. A fixed
 # prefix rather than the run's auxiliary path, which carries a workflow's job name when one is set.
 NESTED_LOCATIONS_PREFIX = "pipelines/miris-upload/nested-locations"
@@ -61,37 +59,33 @@ def held_by_nested(nested_locations, object_key) -> bool:
     return any(contains(location, object_key) for location in nested_locations or ())
 
 
-def nested_locations(asset_table, bucket, root_prefix, database_id, asset_id):
-    """The sorted locations of the other assets, live or archived, stored inside `root_prefix` (a
-    folder location ending in '/') in `bucket`, read from the location index.
+def nested_locations_of_root(manifest, bucket, root):
+    """The stored locations of other assets, live or archived, inside the run asset's location (`root`
+    in `bucket`, the first input's `assetRootBucket` and `assetRootS3Key`), from the manifest's
+    `assetNestedLocations`: `[]` when the root has no record, since VAMS writes one only for a root with
+    assets inside it.
 
-    Every location longer than the root that starts with it is nested in it. An asset stored at
-    the root itself shares the location and is not nested. Until the index backfill completes, an
-    asset the index does not list yet is not found, as with the backend's reads before then.
+    Raises when the manifest does not list them (no such field, or a record whose `locations` VAMS could
+    not complete: the location index is not ready or cannot be read, or too many are stored there), so
+    the run fails before anything is claimed rather than upload another asset's files.
     """
-    root = normalize_location(root_prefix)
-    if not bucket or not root:
-        return []
-    found = set()
-    request = {
-        "IndexName": LOCATION_INDEX_NAME,
-        "KeyConditionExpression": "locationBucket = :bucket AND begins_with(locationKey, :root)",
-        "ExpressionAttributeValues": {":bucket": bucket, ":root": root},
-    }
-    for _ in range(MAX_NESTED_LOCATION_PAGES):
-        page = asset_table.query(**request)
-        for row in page.get("Items", []):
-            location = normalize_location(row.get("locationKey"))
-            own = row.get("databaseId") == database_id and row.get("assetId") == asset_id
-            if not own and len(location) > len(root) and location.startswith(root):
-                found.add(location)
-        if "LastEvaluatedKey" not in page:
-            return sorted(found)
-        request["ExclusiveStartKey"] = page["LastEvaluatedKey"]
-    raise Exception(
-        f"The location index lists more assets under the asset's location than the Miris upload reads "
-        f"({MAX_NESTED_LOCATION_PAGES} pages), so its nested assets cannot all be left out and its files "
-        "are not sent to Miris.")
+    # Within the 256-character cause the task failure carries.
+    unknown = Exception(
+        "VAMS could not list the assets stored inside this asset, so their files cannot be left out and "
+        "nothing is sent to Miris. Run the assetLocationIndex migration step if it has not run, or run "
+        "the upload again.")
+    records = manifest.get("assetNestedLocations") if isinstance(manifest, dict) else None
+    root = normalize_location(root)
+    if not isinstance(records, list) or not bucket or not root:
+        raise unknown
+    for record in records:
+        if (isinstance(record, dict) and record.get("bucket") == bucket
+                and normalize_location(record.get("assetRootS3Key")) == root):
+            locations = record.get("locations")
+            if not isinstance(locations, list) or not all(isinstance(loc, str) for loc in locations):
+                raise unknown
+            return sorted({normalize_location(loc) for loc in locations if normalize_location(loc)})
+    return []
 
 
 def _object_location(s3_uri):

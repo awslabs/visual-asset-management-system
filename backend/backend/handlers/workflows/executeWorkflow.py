@@ -79,7 +79,7 @@ from common.workflows import systemPipelines as sp
 from common.workflows import workflowAsl
 from common.compliance.quarantineGuard import (
     QUARANTINE_WORKFLOW_INPUT_BLOCK_MESSAGE, QuarantineBlockedResponse, check_quarantine_block,
-    quarantine_refusal,
+    quarantine_blocks_asset, quarantine_refusal,
 )
 from common.s3 import region_routing_s3_client, bucket_region_fields
 from common.workflows.defaultBucket import (
@@ -2302,7 +2302,8 @@ def _launch_workflow(workflow, pipeline_records, resolved_configs, selected_inpu
                      output_location_type=OUTPUT_LOCATION_TYPE_ASSET, output_extension="/",
                      filtered_inputs_by_composite=None, metadata_source_assets=None,
                      metadata_source_database_id="", metadata_source_databases=None,
-                     run_prefix="", system_slot_keys=None, system_execution_context="", run_bucket_id=""):
+                     run_prefix="", system_slot_keys=None, system_execution_context="", run_bucket_id="",
+                     quarantine_verdicts=None):
     """Build the first-pipeline manifest, start the Step Functions execution, and persist all V2
     records. run_bucket_id is the run bucket's registration (bucketId), recorded on each
     pipeline-execution row beside the bucket name.
@@ -2411,6 +2412,9 @@ def _launch_workflow(workflow, pipeline_records, resolved_configs, selected_inpu
         metadata_envelope, step_metadata_gates.get(1), execution_id, run_bucket, 1,
         metadata_location, run_prefix=run_prefix)
 
+    first_resolved_config = resolved_configs.get(er.pipeline_composite_key(
+        pipeline_records[0].get("databaseId", ""), pipeline_records[0].get("pipelineId", ""))) or {}
+    verdicts = quarantine_verdicts or {}
     # output_extension is the caller's output base path, normalized to a single leading + trailing
     # slash and defaulting to "/" (asset root). Its {{dynamicTag}} placeholders are substituted below,
     # once the manifest + execution context the tags read from exist.
@@ -2432,6 +2436,22 @@ def _launch_workflow(workflow, pipeline_records, resolved_configs, selected_inpu
         # Read here from the location index for this run's input assets; nothing a caller sends reaches it.
         asset_nested_locations=manifest_asset_nested_locations(
             _asset_table(), input_entries, asset_table_name=asset_table_name),
+        # The input assets' names and whether their content may be handed out, from the records step 5
+        # read and the quarantine state, so a pipeline reads neither table itself. A system run is not
+        # refused for quarantine above, but its pipeline still learns the state here.
+        # quarantine_verdicts holds the answers the caller's-run check already read, so each state row is
+        # read once; a system run's assets are read here.
+        input_assets=er.manifest_input_assets(
+            input_entries,
+            lambda database_id, asset_id: (asset_records.get((database_id, asset_id))
+                                           or _get_asset(database_id, asset_id)),
+            lambda database_id, asset_id: (verdicts[(database_id, asset_id)]
+                                           if (database_id, asset_id) in verdicts
+                                           else quarantine_blocks_asset(database_id, asset_id)),
+            warn=logger.warning),
+        # Whether pipeline 1's configuration is a caller-supplied override body, from its resolution; left
+        # out when the resolution does not say, which a pipeline reads as not known.
+        custom_template_override_used=first_resolved_config.get("customTemplateOverrideUsed"),
     )
     # A system-pipeline run hands its pipeline the server-only context in a reserved manifest key of its
     # own, never inside systemConfig. Every other run's manifest is unchanged (no key at all).
@@ -3375,12 +3395,15 @@ def execute_workflow(event, workflow_database_id, workflow_id, request_model):
     #     asset is authorized, so a refused caller never learns an input's state. A run VAMS launches
     #     itself as SYSTEM_USER (a file-upload trigger, a compliance pipeline rule, a system pipeline)
     #     is not refused: a pipeline rule must still run on a quarantined asset to re-evaluate it.
+    #     The answers travel to the manifest's inputAssets, so the run's pipelines read neither table.
+    quarantine_verdicts = {}
     if not _is_system_cross_call(event):
         try:
             for input_database_id, input_asset_id in dict.fromkeys(
                     (i["databaseId"], i["assetId"]) for i in selected_inputs):
                 check_quarantine_block(input_database_id, input_asset_id,
                                        message=QUARANTINE_WORKFLOW_INPUT_BLOCK_MESSAGE)
+                quarantine_verdicts[(input_database_id, input_asset_id)] = False
         except QuarantineBlockedResponse as refusal:
             return quarantine_refusal(refusal, event)
 
@@ -3511,7 +3534,8 @@ def execute_workflow(event, workflow_database_id, workflow_id, request_model):
             metadata_source_database_id=metadata_source_database_id,
             metadata_source_databases=metadata_source_databases,
             system_slot_keys=system_slot_keys,
-            system_execution_context=system_execution_context)
+            system_execution_context=system_execution_context,
+            quarantine_verdicts=quarantine_verdicts)
     except el.SystemSlotsBusy:
         # Not a refusal: the launcher puts its message back and tries again later. So it is no outcome of
         # the launch either: the attempt that claims a slot records workflowExecute, and one refused for

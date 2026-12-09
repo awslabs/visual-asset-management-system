@@ -15,6 +15,7 @@ from botocore.exceptions import ClientError
 from common.assetLocations import object_key_for_request
 from common.bucketRegistrations import require_connected
 from common.downloadEligibility import is_file_archived
+from common.dynamodb import asset_authorization_object
 from common.validators import exceeds_s3_object_key_limit, validate
 from models.common import authorization_error, general_error
 from models.addon.miris import (
@@ -30,18 +31,18 @@ def load_readable_asset(asset_table, casbin_enforcer, database_id: str, asset_id
                         event) -> Tuple[Optional[dict], Optional[dict]]:
     """Tier 2: load the asset and check that the caller may read it (GET).
 
-    Returns `(asset, None)` when the read is allowed, or `(None, response)` with a 400 for an
-    asset that does not exist or a 403 for a denied read.
+    Access is decided before existence is answered, as the core download and stream routes decide
+    it (`asset_authorization_object`): the request's ids stand in for a missing record, so a caller
+    who may not read gets the same 403 whether or not the asset exists.
+
+    Returns `(asset, None)` when the read is allowed, or `(None, response)` with a 403 for a denied
+    read, or a 400 for an asset that does not exist when the caller may read it.
     """
     asset = asset_table.get_item(Key={"databaseId": database_id, "assetId": asset_id}).get("Item")
+    if not casbin_enforcer.enforce(asset_authorization_object(asset, database_id, asset_id), "GET"):
+        return None, authorization_error()
     if not asset:
         return None, general_error(body={"message": "Asset not found"}, event=event)
-
-    # Casbin policies on asset objects key off object__type='asset'; the
-    # DynamoDB record doesn't carry that field, so annotate before enforce().
-    asset["object__type"] = "asset"
-    if not casbin_enforcer.enforce(asset, "GET"):
-        return None, authorization_error()
     return asset, None
 
 
@@ -112,6 +113,23 @@ def current_live_file(s3_client, bucket_name: str, asset: dict, file_path: str) 
     if head.get("DeleteMarker", False) or is_file_archived(head):
         return None
     return key, head
+
+
+# A version that does not exist (404, NoSuchKey, NoSuchVersion) or is a delete marker (405).
+_ABSENT_VERSION_CODES = ("404", "NoSuchKey", "NoSuchVersion", "NotFound", "405", "MethodNotAllowed")
+
+
+def file_version_head(s3_client, bucket_name: str, key: str, version_id: str) -> Optional[dict]:
+    """The HeadObject response of one version of the file's key, or None when that version does not
+    exist or is a delete marker (404 / 405). `null` names the version a bucket keeps for an object
+    written while it was unversioned. Any other S3 error raises, so a failed check is never read as
+    a version that passes."""
+    try:
+        return s3_client.head_object(Bucket=bucket_name, Key=key, VersionId=version_id)
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") in _ABSENT_VERSION_CODES:
+            return None
+        raise
 
 
 def stream_uuid(stream_metadata: dict) -> str:

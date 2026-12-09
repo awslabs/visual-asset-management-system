@@ -502,7 +502,7 @@ resolved["inputOutputS3AssetAuxiliaryFilesPath"]    # temporary working files
 resolved["inputVersionId"]                          # S3 version of the first input file ("" for none)
 ```
 
-Five behaviors are worth knowing:
+Seven behaviors are worth knowing:
 
 -   **Read the input at its recorded version.** Each manifest input file carries the S3 `versionId` the
     run reads it at: the version selected at launch, or the one current when the run started.
@@ -551,6 +551,22 @@ Five behaviors are worth knowing:
     named by a run setting, rather than by an input, uses it to accept only the asset's own files: it
     refuses a key one of the locations holds, and refuses every such file when the field, the root's
     record or its `locations` cannot be read. The NVIDIA Cosmos control paths work this way. Read it
+    from the manifest only, never from the run's settings.
+-   **`inputAssets` names each input asset and whether VAMS would hand out its content.** VAMS writes
+    it into every step's manifest when the step starts: one record per distinct input asset,
+    `{"databaseId", "assetId", "assetName", "isDistributable", "quarantineBlocked"}`.
+    `quarantineBlocked` is `true` when `app.compliance.quarantineBlocksDownload` is on and the asset is
+    quarantined without a granted exception, and always `false` while the block is off. A value VAMS
+    could not read is `null`, and an asset that is no longer in VAMS has no record. A pipeline that
+    sends an asset's files out of VAMS refuses the run unless `isDistributable` is `true` and
+    `quarantineBlocked` is `false`, and refuses it when the field or the asset's record is missing. Take
+    the asset's name and state from here rather than from VAMS tables: a pipeline reads no VAMS table.
+-   **`customTemplateOverrideUsed` says whether the step's configuration is the pipeline's saved
+    template.** VAMS writes it into every step's manifest when the step starts: `true` when the run
+    supplied a custom template override for the step, and `false` otherwise (the configuration is the
+    chosen saved template with its tags filled in, or the step has none). The field is optional and most pipelines ignore
+    it. A pipeline that takes a setting only from its saved template, as the NVIDIA Isaac Lab custom
+    environment package settings are, refuses the setting when the field is `true` or missing. Read it
     from the manifest only, never from the run's settings.
 
 ### The metadata envelope

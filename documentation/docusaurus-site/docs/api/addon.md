@@ -1271,7 +1271,7 @@ Returns the stream metadata recorded on the file and the stream's state. The sta
 | `unknown`     | The state could not be established: the add-on is not configured, or Miris was unreachable, timed out, or returned an error or no usable state. |
 | Miris state   | The processing state Miris reports, such as `preview`, `streamable`, `error`, or `failed`.                                                      |
 
-Errors: `400` for invalid query parameters or an asset that does not exist, `403` when Tier 1 or Tier 2 authorization is denied, and `500` for an unexpected error.
+Errors: `400` for invalid query parameters, or for an asset that does not exist when the caller may read it; `403` when Tier 1 or Tier 2 authorization is denied, whether or not the asset exists; and `500` for an unexpected error.
 
 ### POST `/addon/miris/viewer-key`
 
@@ -1290,23 +1290,24 @@ The key material is never stored, logged, or audited. Responses carry `Cache-Con
 
 #### Errors (body: `message`, and `state` when the error concerns the file's stream)
 
-| HTTP  | `state`        | Cause                                                                                                           |
-| ----- | -------------- | --------------------------------------------------------------------------------------------------------------- |
-| `400` | `invalidUuid`  | `miris_asset_uuid` is not a UUID.                                                                               |
-| `400` | --             | Invalid request body, or the asset does not exist.                                                              |
-| `400` | --             | `Asset not distributable`, or `Asset is quarantined and cannot be downloaded` while the quarantine block is on. |
-| `400` | --             | `Asset location not found`: the asset's storage bucket is not registered.                                       |
-| `400` | --             | `Unallowed file extension or content type in asset file`: the core stream route's blocklist refuses the file.   |
-| `403` | `notBound`     | The Miris asset is missing or lacks a binding tag. The message names both tags.                                 |
-| `403` | --             | Tier 1 or Tier 2 authorization denied.                                                                          |
-| `404` | `fileNotFound` | `File not found`: the file is archived or no longer exists. Checked before its metadata or Miris is read.       |
-| `404` | `notStreamed`  | The file records no Miris stream.                                                                               |
-| `409` | --             | The asset's storage bucket registration is not connected to this deployment, as the core stream route answers.  |
-| `500` | --             | The file check could not be completed: an Amazon S3 error other than not found. The file is never read as live. |
-| `500` | --             | A minted key could not be recorded (VAMS attempts to delete it from Miris), or the key lifetime is invalid.     |
-| `502` | --             | Miris could not be reached, or did not create the key.                                                          |
-| `503` | --             | The Integration Key secret or the Miris API base URL is not configured.                                         |
-| `504` | --             | The request deadline passed before Miris answered.                                                              |
+| HTTP  | `state`                 | Cause                                                                                                                                                                                                                                         |
+| ----- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400` | `invalidUuid`           | `miris_asset_uuid` is not a UUID.                                                                                                                                                                                                             |
+| `400` | --                      | Invalid request body, or, for a caller who may read the asset, the asset does not exist (`Asset not found`); any other caller gets `403` whether or not it exists.                                                                            |
+| `400` | --                      | `Asset not distributable`, or `Asset is quarantined and cannot be downloaded` while the quarantine block is on.                                                                                                                               |
+| `400` | --                      | `Asset location not found`: the asset's storage bucket is not registered.                                                                                                                                                                     |
+| `400` | --                      | `Unallowed file extension or content type in asset file`: the core stream route's blocklist refuses the file at the version the key streams (`miris_source_version_id`, else the current object).                                             |
+| `403` | `notBound`              | The Miris asset is missing or lacks a binding tag. The message names both tags.                                                                                                                                                               |
+| `403` | --                      | Tier 1 or Tier 2 authorization denied.                                                                                                                                                                                                        |
+| `404` | `fileNotFound`          | `File not found`: the file is archived or no longer exists. Checked before its metadata or Miris is read.                                                                                                                                     |
+| `404` | `notStreamed`           | The file records no Miris stream.                                                                                                                                                                                                             |
+| `404` | `sourceVersionNotFound` | The file is live, but the version in `miris_source_version_id` is not at its key or is a delete marker: the file was moved or renamed, which copies its metadata to the new key, or that version was deleted. Upload the file to Miris again. |
+| `409` | --                      | The asset's storage bucket registration is not connected to this deployment, as the core stream route answers.                                                                                                                                |
+| `500` | --                      | The file check could not be completed: an Amazon S3 error other than not found. The file is never read as live.                                                                                                                               |
+| `500` | --                      | A minted key could not be recorded (VAMS attempts to delete it from Miris), or the key lifetime is invalid.                                                                                                                                   |
+| `502` | --                      | Miris could not be reached, or did not create the key.                                                                                                                                                                                        |
+| `503` | --                      | The Integration Key secret or the Miris API base URL is not configured.                                                                                                                                                                       |
+| `504` | --                      | The request deadline passed before Miris answered.                                                                                                                                                                                            |
 
 ### Authorization
 

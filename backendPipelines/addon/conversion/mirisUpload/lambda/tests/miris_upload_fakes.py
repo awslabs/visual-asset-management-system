@@ -1,7 +1,39 @@
 #  Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 #  SPDX-License-Identifier: Apache-2.0
-"""Shared fakes for the Miris upload lambda tests: a claim held by a given execution, and an
-in-memory S3 client for the claim code."""
+"""Shared fakes for the Miris upload lambda tests: a claim held by a given execution, an in-memory S3
+client for the claim code, and the step manifest VAMS writes for the run asset."""
+
+
+def input_asset(asset_name="Pump Housing", distributable=True, quarantine_blocked=False,
+                database_id="db1", asset_id="a1"):
+    """One `inputAssets` record of the step manifest, as `executionRecords.manifest_input_assets`
+    writes it."""
+    return {"databaseId": database_id, "assetId": asset_id, "assetName": asset_name,
+            "isDistributable": distributable, "quarantineBlocked": quarantine_blocked}
+
+
+def run_manifest(input_assets=None, nested_locations=None):
+    """The asset data of the step manifest of a run on asset a1 in db1, stored at vams/data/a1 in
+    bucket b: its `inputAssets` record (a distributable, unquarantined asset named Pump Housing by
+    default) and its `assetNestedLocations` (none nested by default)."""
+    return {
+        "inputAssets": [input_asset()] if input_assets is None else input_assets,
+        "assetNestedLocations": [] if nested_locations is None else nested_locations,
+    }
+
+
+def patch_inputs(handler, resolved, manifest=None, **fetch):
+    """Patch the handler's one manifest read: `fetch_manifest` answers `manifest` (`run_manifest()` by
+    default, or `fetch` such as side_effect=...), `resolve_inputs` answers `resolved`."""
+    from contextlib import ExitStack
+    from unittest.mock import patch
+
+    stack = ExitStack()
+    stack.enter_context(patch.object(
+        handler.manifestHelper, "fetch_manifest",
+        **(fetch or {"return_value": run_manifest() if manifest is None else manifest})))
+    stack.enter_context(patch.object(handler.manifestHelper, "resolve_inputs", return_value=resolved))
+    return stack
 
 
 def claim_held_by(s3_mock, task_token):
