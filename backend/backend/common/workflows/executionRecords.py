@@ -473,7 +473,8 @@ def build_manifest_outputs(bucket="", files="", previews="", metadata="", result
 def build_manifest_envelope(input_files, input_metadata_s3_location, outputs,
                             aux_bucket, aux_temp_prefix,
                             system_config=None, output_target=None,
-                            aux_preview_pipeline_suffix="", asset_nested_locations=None):
+                            aux_preview_pipeline_suffix="", asset_nested_locations=None,
+                            custom_template_override_used=None):
     """The per-pipeline manifest envelope (schemaVersion-stamped): resolved input files plus
     the metadata, output, and auxiliary-bucket locations, the output-target identity, and the
     systemConfig block.
@@ -486,7 +487,9 @@ def build_manifest_envelope(input_files, input_metadata_s3_location, outputs,
     `assetNestedLocations` (`fileAttribution.manifest_asset_nested_locations`, written only when given)
     names, per input asset root, the stored locations of other assets nested in it; a pipeline that reads
     a file of the run's asset named by a run setting refuses one they hold, and refuses any such file when
-    the key is absent."""
+    the key is absent. `customTemplateOverrideUsed` (written only when given) says whether the step's
+    configuration is a caller-supplied override body rather than the pipeline's saved template, so a
+    pipeline can take a setting from the saved template only."""
     envelope = {
         "schemaVersion": MANIFEST_SCHEMA_VERSION,
         "inputFiles": input_files or [],
@@ -507,6 +510,8 @@ def build_manifest_envelope(input_files, input_metadata_s3_location, outputs,
     }
     if asset_nested_locations is not None:
         envelope["assetNestedLocations"] = asset_nested_locations
+    if custom_template_override_used is not None:
+        envelope["customTemplateOverrideUsed"] = bool(custom_template_override_used)
     return envelope
 
 

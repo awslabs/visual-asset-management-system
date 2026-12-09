@@ -177,6 +177,11 @@ _STAGE_PATH_SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]*:")
 # checkpoint) may not hold; container/utils/aws/staging.py applies the same rule.
 _RUN_ASSET_FILE_PATH_FORBIDDEN = r"[\x00-\x1f\x7f\\?#]"
 _RUN_ASSET_FILE_PATH_SCHEME = r"^[A-Za-z][A-Za-z0-9+.\-]*:"
+_RUN_ASSET_FILE_PATH_ENCODED = r"(?i)%(2e|2f|5c)"
+
+# A custom environment package's own code runs in the container, so a run takes one only from the
+# pipeline's saved template, never from a customized configuration or a JSON input file.
+CUSTOM_ENVIRONMENT_SETTINGS = ("customEnvironmentPath", "customEnvironmentS3Uri")
 
 
 def abort_external_workflow(error, task_token):
@@ -232,6 +237,7 @@ def build_job_config_payload(event):
     # Standing defaults a JSON input file may carry, read at the version the run was launched on; the
     # manifest configuration outranks them.
     file_config = load_config_from_s3(event.get("inputS3AssetFilePath"), event.get("inputVersionId") or "")
+    require_saved_template_environment(event, file_config.get("trainingConfig", {}))
 
     training_config = merge_configs(
         file_config.get("trainingConfig", {}),
@@ -664,33 +670,66 @@ def resolve_relative_path(bucket: str, asset_location_key: str, relative_path: s
     return f"s3://{bucket}/{prefix}{relative_path.lstrip('/')}"
 
 
-def require_asset_bucket(field: str, s3_uri: str, event) -> str:
-    """Confirm an operator-supplied S3 URI names the executing asset's own bucket.
+def run_asset_file_uri(setting: str, value, event, relative_setting: str) -> str:
+    """``value``, the explicit ``s3://`` address ``setting`` names, when it is a file of the run's own asset.
 
     Both `customEnvironmentS3Uri` and `policyS3Uri` reach the container as objects it downloads and
     then executes: the environment package is installed with pip, which runs its setup code, and the
-    policy is deserialized by torch. Their values arrive from a template config body or the content of
-    a JSON input file, so the bucket is constrained here rather than left to the job role, whose S3
-    read spans every registered VAMS asset bucket plus the auxiliary bucket.
+    policy is deserialized by torch. The address must be written under the run asset's root
+    (``bucketAsset`` + ``inputAssetLocationKey``), exactly, with a path in the asset that
+    ``checkpointPath`` would accept (``run_asset_file_path_problem``), and must not name a file of an
+    asset stored inside the run's asset (``require_run_asset_file``). ValueError otherwise, naming
+    ``relative_setting``, the asset-relative setting the operator can use instead.
 
-    Fails closed on a missing `bucketAsset`, which is the same condition the relative-path routes
-    already reject: without it there is nothing to compare against.
+    Fails closed on a missing ``bucketAsset`` or ``inputAssetLocationKey``, the condition the relative
+    routes already reject: without them there is nothing to compare against.
     """
     bucket = event.get("bucketAsset", "")
-    if not bucket:
+    if not bucket or not event.get("inputAssetLocationKey", ""):
         raise ValueError(
-            f"Cannot validate {field}: pipeline is missing bucketAsset. Ensure vamsExecute "
-            "passes it through from the workflow."
+            f"Cannot validate {setting}: pipeline is missing bucketAsset or inputAssetLocationKey. "
+            "Ensure vamsExecute passes these through from the workflow."
         )
+    uri = value.strip() if isinstance(value, str) else ""
+    root_uri = f"s3://{bucket}/{_asset_root_prefix(event)}"
+    if not uri.startswith(root_uri):
+        raise ValueError(f"{setting} must name a file of the run's own asset; copy the file into the asset, "
+                         f"or name it with {relative_setting} (received {_shown(value)})")
+    problem = run_asset_file_path_problem(uri[len(root_uri):])
+    if problem:
+        raise ValueError(f"{setting} {problem} (received {_shown(uri[len(root_uri):])})")
+    return require_run_asset_file(setting, uri, event)
 
-    parsed = urlparse(s3_uri)
-    if parsed.scheme != "s3":
-        raise ValueError(f"{field} must be an s3:// URI (received scheme '{parsed.scheme}')")
-    if parsed.netloc != bucket:
-        raise ValueError(
-            f"{field} must reference the asset's own bucket '{bucket}', not '{parsed.netloc}'"
-        )
-    return s3_uri
+
+def _is_set(value) -> bool:
+    """Whether a configuration value is given, by the rule ``merge_configs`` applies."""
+    return value is not None and str(value).strip() != ""
+
+
+def require_saved_template_environment(event, file_training_config) -> None:
+    """Refuse a custom environment package that the pipeline's saved template did not name.
+
+    A package's own code runs in the container, so ``customEnvironmentPath`` and
+    ``customEnvironmentS3Uri`` are taken only from the saved template (its body, or a tag it declares):
+    never from a JSON input file (``file_training_config``), and never from a customized configuration,
+    which the step's manifest reports as ``customTemplateOverrideUsed``. A manifest that does not say
+    whether the configuration is customized refuses the package too.
+    """
+    for setting in CUSTOM_ENVIRONMENT_SETTINGS:
+        if _is_set((file_training_config or {}).get(setting)):
+            raise ValueError(f"{setting} comes from the pipeline's saved template; a JSON input file cannot set it")
+    run_config = event.get("trainingConfig") or {}
+    named = [setting for setting in CUSTOM_ENVIRONMENT_SETTINGS if _is_set(run_config.get(setting))]
+    if not named:
+        return
+    manifest = _step_manifest(event)
+    override_used = manifest.get("customTemplateOverrideUsed") if isinstance(manifest, dict) else None
+    if override_used is True:
+        raise ValueError(f"{named[0]} comes from the pipeline's saved template; a customized configuration "
+                         f"cannot set it. A pipeline administrator can add it to a saved template")
+    if override_used is not False:
+        raise ValueError(f"{named[0]} cannot be used: VAMS did not record whether the run's configuration is the "
+                         f"pipeline's saved template")
 
 
 def require_existing_object(field: str, s3_uri: str) -> str:
@@ -726,8 +765,8 @@ def resolve_custom_environment_path(event, training_config) -> str:
     1. customEnvironmentPath - relative path within asset (e.g., "environments/my_env.tar.gz")
     2. customEnvironmentS3Uri - explicit full S3 URI
 
-    Either route must resolve inside the executing asset's own bucket; the check sits at the single
-    exit so both routes and any future one pass through it.
+    Either route must name a file of the executing asset itself, not of an asset stored inside it.
+    Which configuration may name a package at all is checked first (``require_saved_template_environment``).
 
     Returns:
         Full S3 URI to the custom environment package, or empty string if not specified
@@ -753,15 +792,13 @@ def resolve_custom_environment_path(event, training_config) -> str:
     if not resolved:
         custom_env_uri = training_config.get("customEnvironmentS3Uri")
         if custom_env_uri:
-            resolved = custom_env_uri
+            resolved = run_asset_file_uri("customEnvironmentS3Uri", custom_env_uri, event, "customEnvironmentPath")
             logger.info(f"Using customEnvironmentS3Uri: {resolved}")
 
     if not resolved:
         return ""
 
-    return require_existing_object(
-        "customEnvironmentS3Uri",
-        require_asset_bucket("customEnvironmentS3Uri", resolved, event))
+    return require_existing_object("customEnvironmentS3Uri", resolved)
 
 
 def _shown(value) -> str:
@@ -774,7 +811,8 @@ def run_asset_file_path_problem(path) -> Optional[str]:
     """Why ``path``, relative to the run's asset root, cannot name one file of the asset, or None.
 
     The ``stageAssetPaths`` rules for a file, plus ``?`` and ``#``, which a URI reader takes as a query or
-    a fragment: no URI scheme, backslash, control character, ``.``, ``..`` or empty segment.
+    a fragment, and encoded path syntax (``%2e``, ``%2f``, ``%5c``): no URI scheme, backslash, control
+    character, ``.``, ``..`` or empty segment.
     """
     if not isinstance(path, str) or not path:
         return "must be a non-blank path to a file within the asset"
@@ -783,6 +821,8 @@ def run_asset_file_path_problem(path) -> Optional[str]:
     if re.search(_RUN_ASSET_FILE_PATH_FORBIDDEN, path) or re.match(_RUN_ASSET_FILE_PATH_SCHEME, path):
         return ("must be a path within the asset, not a URI, and must not hold '?', '#', backslashes or "
                 "control characters")
+    if re.search(_RUN_ASSET_FILE_PATH_ENCODED, path):
+        return "must not hold encoded path syntax (%2e, %2f or %5c)"
     if any(segment in ("", ".", "..") for segment in path.split("/")):
         return "must name a file within the asset: no '.', '..' or empty path segment"
     return None
@@ -984,6 +1024,14 @@ def stage_root_nested_locations(manifest, bucket, root_prefix):
 _manifests = {}
 
 
+def _step_manifest(event):
+    """The step's manifest (``inputManifestS3Location``), read once per invocation."""
+    location = event.get("inputManifestS3Location", "")
+    if location not in _manifests:
+        _manifests[location] = manifestHelper.fetch_manifest(s3_client, location)
+    return _manifests[location]
+
+
 def _asset_root_prefix(event) -> str:
     asset_location_key = event.get("inputAssetLocationKey", "")
     return asset_location_key if asset_location_key.endswith("/") else asset_location_key + "/"
@@ -994,10 +1042,7 @@ def run_asset_nested_locations(event, setting: str) -> frozenset:
     ``inputAssetLocationKey``), from the step's manifest (``inputManifestS3Location``), for ``setting``,
     which reads files of the asset by their path in it. Raises ValueError when the manifest does not
     list them: such a file then cannot be shown to be the asset's own."""
-    location = event.get("inputManifestS3Location", "")
-    if location not in _manifests:
-        _manifests[location] = manifestHelper.fetch_manifest(s3_client, location)
-    nested = stage_root_nested_locations(_manifests[location], event.get("bucketAsset", ""),
+    nested = stage_root_nested_locations(_step_manifest(event), event.get("bucketAsset", ""),
                                          _asset_root_prefix(event))
     if nested is None:
         raise ValueError(NESTED_LOCATIONS_UNKNOWN.format(setting))
@@ -1015,9 +1060,9 @@ def require_run_asset_file(setting: str, s3_uri: str, event) -> str:
 
 
 def with_run_asset_files(job_config, event, fields):
-    """``job_config`` naming, in ``runAssetFiles``, the job configuration fields whose S3 URI was resolved
-    by its path in the run's asset (a relative path or checkpoint discovery), so the container checks them
-    against the step's manifest again before it reads them."""
+    """``job_config`` naming, in ``runAssetFiles``, the job configuration fields whose S3 URI names a file of
+    the run's asset (by a relative path, checkpoint discovery or an explicit address), so the container
+    checks them against the asset root and the step's manifest again before it reads them."""
     if fields:
         job_config["runAssetFiles"] = {"rootS3Uri": f"s3://{event.get('bucketAsset', '')}/{_asset_root_prefix(event)}",
                                        "fields": fields}
@@ -1198,8 +1243,7 @@ def build_training_config(event, training_config, task, rl_library, physics=DEFA
         "inputConfigurationS3Location": event.get("inputConfigurationS3Location", ""),
         "externalSfnTaskToken": event.get("externalSfnTaskToken", ""),
     }
-    with_run_asset_files(job_config, event, ["customEnvironmentS3Uri"] if custom_env_s3_uri and
-                         training_config.get("customEnvironmentPath") else [])
+    with_run_asset_files(job_config, event, ["customEnvironmentS3Uri"] if custom_env_s3_uri else [])
     return with_stage_asset_files(job_config, event, training_config)
 
 
@@ -1243,18 +1287,18 @@ def build_evaluation_config(event, training_config, task, rl_library, physics=DE
 
     # 2. Check for explicit policyS3Uri
     if not policy_s3_uri:
-        policy_s3_uri = training_config.get("policyS3Uri") or training_config.get("policyPath")
-        if policy_s3_uri:
-            policy_field = "policyS3Uri"
-            logger.info(f"Using policyS3Uri: {policy_s3_uri}")
+        explicit_field = "policyS3Uri" if training_config.get("policyS3Uri") else "policyPath"
+        explicit_policy = training_config.get("policyS3Uri") or training_config.get("policyPath")
+        if explicit_policy:
+            policy_s3_uri = run_asset_file_uri(explicit_field, explicit_policy, event, "checkpointPath")
+            policy_field = explicit_field
+            logger.info(f"Using {explicit_field}: {policy_s3_uri}")
 
     # 3. Fall back to auto-discovery across the asset's own files
-    discovered = False
     if not policy_s3_uri:
         nested_locations = (run_asset_nested_locations(event, "Checkpoint discovery")
                             if bucket and asset_location_key else frozenset())
         policy_s3_uri = discover_policy_file(bucket, asset_location_key, rl_library, nested_locations)
-        discovered = bool(policy_s3_uri)
         if policy_s3_uri:
             logger.info(f"Auto-discovered policy: {policy_s3_uri}")
     
@@ -1265,10 +1309,8 @@ def build_evaluation_config(event, training_config, task, rl_library, physics=DE
             "'policyS3Uri' (full S3 URI), or place a .pt or .pth file in the asset."
         )
 
-    # The checkpoint reaches torch.load in the container, so the same bucket scope applies as to the
-    # custom environment package. Routes 1 and 3 resolve inside the asset bucket already; route 2 is
-    # operator-supplied and is what this constrains.
-    policy_s3_uri = require_asset_bucket("policyS3Uri", policy_s3_uri, event)
+    # The checkpoint reaches torch.load in the container. Every route above resolves to a file of the run's
+    # own asset: checkpointPath and discovery by their path in it, an explicit address by run_asset_file_uri.
 
     # An operator-named checkpoint is confirmed present here rather than in the container, where a
     # mistyped path fails only once a GPU node is running.
@@ -1304,8 +1346,6 @@ def build_evaluation_config(event, training_config, task, rl_library, physics=DE
     note = physics_note(policy_s3_uri, physics)
     if note:
         job_config["trainingConfig"]["physicsNote"] = note
-    fields = ["customEnvironmentS3Uri"] if custom_env_s3_uri and training_config.get("customEnvironmentPath") else []
-    if policy_field == "checkpointPath" or discovered:
-        fields.append("policyS3Uri")
+    fields = (["customEnvironmentS3Uri"] if custom_env_s3_uri else []) + ["policyS3Uri"]
     with_run_asset_files(job_config, event, fields)
     return with_stage_asset_files(job_config, event, training_config)

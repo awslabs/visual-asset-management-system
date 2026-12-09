@@ -19,10 +19,12 @@ ROOTS = ("xid130a6/", "asset1/")
 
 def manifest(nested_records=None):
     """A manifest naming each of ROOTS as an input asset root, with ``nested_records`` as its
-    ``assetNestedLocations`` (none nested by default)."""
+    ``assetNestedLocations`` (none nested by default), for a run configured by the pipeline's saved template
+    (``customTemplateOverrideUsed`` false)."""
     return {"inputFiles": [{"bucket": ASSET_BUCKET, "key": root + "input.usd", "assetRootBucket": ASSET_BUCKET,
                             "assetRootS3Key": root} for root in ROOTS],
-            "assetNestedLocations": list(nested_records or [])}
+            "assetNestedLocations": list(nested_records or []),
+            "customTemplateOverrideUsed": False}
 
 
 def serving_manifest(s3, document=None):

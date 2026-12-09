@@ -74,6 +74,7 @@ _SCHEME = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]*:")
 # checkpointPath, customEnvironmentPath and a discovered checkpoint.
 _RUN_ASSET_FILE_PATH_FORBIDDEN = r"[\x00-\x1f\x7f\\?#]"
 _RUN_ASSET_FILE_PATH_SCHEME = r"^[A-Za-z][A-Za-z0-9+.\-]*:"
+_RUN_ASSET_FILE_PATH_ENCODED = r"(?i)%(2e|2f|5c)"
 
 
 def _shown(value) -> str:
@@ -92,6 +93,8 @@ def run_asset_file_path_problem(path) -> Optional[str]:
     if re.search(_RUN_ASSET_FILE_PATH_FORBIDDEN, path) or re.match(_RUN_ASSET_FILE_PATH_SCHEME, path):
         return ("must be a path within the asset, not a URI, and must not hold '?', '#', backslashes or "
                 "control characters")
+    if re.search(_RUN_ASSET_FILE_PATH_ENCODED, path):
+        return "must not hold encoded path syntax (%2e, %2f or %5c)"
     if any(segment in ("", ".", "..") for segment in path.split("/")):
         return "must name a file within the asset: no '.', '..' or empty path segment"
     return None
@@ -275,9 +278,9 @@ def read_manifest(s3, manifest_s3_uri):
 
 
 def require_run_asset_files(s3, job_config: dict) -> None:
-    """Fail before anything is downloaded when a file openPipeline resolved by its path in the run's asset
-    (a relative ``customEnvironmentPath`` or ``checkpointPath``, or a discovered checkpoint) is not a file of
-    the asset itself: it lies outside the asset root, its path in the asset is not a plain file path
+    """Fail before anything is downloaded when a checkpoint or environment package openPipeline accepted
+    (a relative ``customEnvironmentPath`` or ``checkpointPath``, a discovered checkpoint, or an explicit
+    ``policyS3Uri`` or ``customEnvironmentS3Uri``) is not a file of the asset itself: it lies outside the asset root, its path in the asset is not a plain file path
     (``run_asset_file_path_problem``), one of the assets stored inside the asset holds it, or the step's
     manifest does not list those assets. ``runAssetFiles`` names the fields to check; a job
     configuration without it has none."""

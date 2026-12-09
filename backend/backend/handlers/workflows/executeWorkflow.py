@@ -2409,6 +2409,9 @@ def _launch_workflow(workflow, pipeline_records, resolved_configs, selected_inpu
         metadata_envelope, step_metadata_gates.get(1), execution_id, run_bucket, 1,
         metadata_location, run_prefix=run_prefix)
 
+    first_resolved_config = resolved_configs.get(er.pipeline_composite_key(
+        pipeline_records[0].get("databaseId", ""), pipeline_records[0].get("pipelineId", ""))) or {}
+
     # output_extension is the caller's output base path, normalized to a single leading + trailing
     # slash and defaulting to "/" (asset root). Its {{dynamicTag}} placeholders are substituted below,
     # once the manifest + execution context the tags read from exist.
@@ -2430,6 +2433,8 @@ def _launch_workflow(workflow, pipeline_records, resolved_configs, selected_inpu
         # Read here from the location index for this run's input assets; nothing a caller sends reaches it.
         asset_nested_locations=manifest_asset_nested_locations(
             _asset_table(), input_entries, asset_table_name=asset_table_name),
+        # Whether pipeline 1's configuration is a caller-supplied override body, from its resolution.
+        custom_template_override_used=bool(first_resolved_config.get("customTemplateOverrideUsed")),
     )
     # A system-pipeline run hands its pipeline the server-only context in a reserved manifest key of its
     # own, never inside systemConfig. Every other run's manifest is unchanged (no key at all).

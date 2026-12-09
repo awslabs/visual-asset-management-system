@@ -363,6 +363,11 @@ def prepare_next_pipeline(body, current_output_files=None):
     table, name = _asset_table()
     manifest["assetNestedLocations"] = manifest_asset_nested_locations(
         table, manifest["inputFiles"], asset_table_name=name)
+    # Whether this step's configuration is a caller-supplied override body, as recorded at launch; left
+    # out when no record says so, which a pipeline reads as not known.
+    override_used = _next_pipeline_override_used(body)
+    if override_used is not None:
+        manifest["customTemplateOverrideUsed"] = override_used
 
     if next_manifest_key:
         s3c.put_object(Bucket=wf_exec_bucket, Key=next_manifest_key,
@@ -432,6 +437,20 @@ def _next_pipeline_config_format(body):
         Key={"pipelineExecutionId": pipeline_execution_id, "recordType": "configuration"})
     row = resp.get("Item") or {}
     return row.get("configFormat", "") or tr.CONFIG_FORMAT_JSON
+
+
+def _next_pipeline_override_used(body):
+    """Whether the next step's configuration is a caller-supplied override body
+    (``customTemplateOverrideUsed`` on the input-configuration row executeWorkflow persisted for it at
+    launch), or None when no row or no recorded value says so. A read FAULT raises, as for the format."""
+    pipeline_execution_id = (body or {}).get('nextPipelineExecutionId', '')
+    if not pipeline_execution_id:
+        return None
+    table = dynamodb.Table(pipeline_execution_input_configuration_table)
+    resp = table.get_item(
+        Key={"pipelineExecutionId": pipeline_execution_id, "recordType": "configuration"})
+    value = (resp.get("Item") or {}).get("customTemplateOverrideUsed")
+    return value if isinstance(value, bool) else None
 
 
 def _render_next_pipeline_config(body, manifest, wf_exec_bucket, next_config_key):
