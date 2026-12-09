@@ -171,7 +171,7 @@ Safari does not support the cross-origin isolation requirements needed by WebAss
 -   Three.js Viewer CAD formats (.stp, .step, .iges, .brep)
 -   Cesium 3D Tileset Viewer (.json tilesets)
 
-Standard mesh formats and USD in the Three.js Viewer (.gltf, .glb, .obj, .fbx, .stl, .usd, .usda, .usdc, .usdz) work correctly in Safari because they do not require WASM.
+Standard mesh formats and USD in the Three.js Viewer (.gltf, .glb, .obj, .fbx, .stl, .usd, .usda, .usdc, .usdz) work correctly in Safari because they do not require cross-origin isolation. The Draco decoder for compressed .gltf and .glb files is WebAssembly, but it does not use `SharedArrayBuffer`.
 
 ### Three.js Viewer USD Composition Limits
 

@@ -47,6 +47,19 @@ module.exports = {
             crypto: false,
         },
     },
+    module: {
+        rules: [
+            {
+                // DRACOLoader names its default decoder files with `new URL(..., import.meta.url)`,
+                // which webpack would emit into dist as hashed copies of both decoder builds. The
+                // viewer sets its own decoder path (install.js copies the glTF build to draco/), so
+                // these defaults are never requested: keep their URLs, emit no files.
+                test: /[\\/]three[\\/]examples[\\/]jsm[\\/]libs[\\/]draco[\\/]/,
+                type: "asset/resource",
+                generator: { emit: false },
+            },
+        ],
+    },
     plugins: plugins,
     optimization: {
         minimize: true,
