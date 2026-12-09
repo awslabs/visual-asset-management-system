@@ -163,6 +163,7 @@ LANE = [
         "systemWorkflowIds": ["w"],
         "removalEffect": "r",
         "retired": False,
+        "allowedOnNewDatabases": True,
     },
 ]
 `;
@@ -184,6 +185,7 @@ LANE = [
             systemWorkflowIds: ["w"],
             removalEffect: "r",
             retired: false,
+            allowedOnNewDatabases: true,
         };
 
         test("a probe literal covering every value type parses equal to its TypeScript twin", () => {

@@ -49,6 +49,7 @@ def probe(capability_id, **overrides):
         "systemWorkflowIds": ["x"],
         "removalEffect": "x",
         "retired": False,
+        "allowedOnNewDatabases": False,
     }
     entry.update(overrides)
     return entry
@@ -58,8 +59,8 @@ def test_every_lane_ships_empty_so_the_registry_is_the_empty_core_list():
     assert ASSET_CAPABILITIES == CORE_ASSET_CAPABILITIES == []
 
 
-def test_the_registry_has_thirteen_keys_and_three_rules():
-    assert len(ASSET_CAPABILITY_KEYS) == 13
+def test_the_registry_has_fourteen_keys_and_three_rules():
+    assert len(ASSET_CAPABILITY_KEYS) == 14
     assert set(ASSET_CAPABILITY_ELIGIBILITY_RULES) == {
         "sameRegionBucketOnly", "versionedBucketOnly", "derivedRootOnly"}
 
@@ -99,6 +100,7 @@ _BROKEN = [
     ("id-too-long", probe("a" * 65)),
     ("bad-kind", probe("probeTwo", kind="optional")),
     ("retired-not-bool", probe("probeTwo", retired="no")),
+    ("allowed-on-new-databases-not-bool", probe("probeTwo", allowedOnNewDatabases="yes")),
     ("eligibility-member-not-bool", probe("probeTwo", eligibility={
         "sameRegionBucketOnly": 1, "versionedBucketOnly": False, "derivedRootOnly": False})),
     ("eligibility-member-missing", probe("probeTwo", eligibility={

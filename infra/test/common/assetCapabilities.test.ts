@@ -47,6 +47,7 @@ const probe = (
     systemWorkflowIds: ["x"],
     removalEffect: "x",
     retired: false,
+    allowedOnNewDatabases: false,
     ...overrides,
 });
 
@@ -139,6 +140,10 @@ describe("asset capability registry lanes", () => {
         ["label empty", probe("probeTwo", { label: "" })],
         ["filesConsidered empty string", probe("probeTwo", { filesConsidered: [""] })],
         ["removalEffect empty", probe("probeTwo", { removalEffect: "" })],
+        [
+            "allowedOnNewDatabases not a boolean",
+            probe("probeTwo", { allowedOnNewDatabases: "yes" as any }),
+        ],
         ["isAvailable not a function", probe("probeTwo", { isAvailable: "yes" as any })],
     ];
 

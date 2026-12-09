@@ -32,6 +32,10 @@ What an asset may carry is the intersection of two things, both decided here, in
    empty list allows nothing, so an existing database and an existing asset keep working with no
    capability.
 
+A database record also carries ``allowedAssetCapabilities`` and ``defaultAssetCapabilities`` (see "A
+database's allowed and default capabilities" below). An entry's ``allowedOnNewDatabases`` flag (default
+false, set by the entry) makes a new database allow it when the create request names no list.
+
 An id already stored on a row is never dropped or re-checked on an unrelated save: only the ids a request
 adds are validated, so an id whose capability was later retired, removed from the registry, or turned off
 survives reads and unchanged saves, and can be removed.
@@ -64,11 +68,13 @@ MAX_CAPABILITIES_PER_LIST = 32
 CAPABILITY_NOT_AVAILABLE = "CAPABILITY_NOT_AVAILABLE"
 CAPABILITY_NOT_ALLOWED_IN_DATABASE = "CAPABILITY_NOT_ALLOWED_IN_DATABASE"
 CAPABILITY_NOT_AVAILABLE_FOR_ASSET = "CAPABILITY_NOT_AVAILABLE_FOR_ASSET"
+CAPABILITY_NOT_AVAILABLE_FOR_DATABASE = "CAPABILITY_NOT_AVAILABLE_FOR_DATABASE"
+CAPABILITY_DEFAULT_NOT_ALLOWED = "CAPABILITY_DEFAULT_NOT_ALLOWED"
 
 # The most entries the merged registry may hold. It bounds the /secure-config list.
 MAX_ASSET_CAPABILITIES = 256
 
-# The 13 keys of an entry, shared with the TypeScript AssetCapabilityDefinition.
+# The 14 keys of an entry, shared with the TypeScript AssetCapabilityDefinition.
 ASSET_CAPABILITY_KEYS = (
     "id",
     "kind",
@@ -83,12 +89,18 @@ ASSET_CAPABILITY_KEYS = (
     "systemWorkflowIds",
     "removalEffect",
     "retired",
+    "allowedOnNewDatabases",
 )
 
 # Every code this module raises. A forwarding handler (asset ingest) that receives one of them from the
 # createAsset Lambda hands it on unchanged.
 CAPABILITY_ERROR_CODES = frozenset({
-    CAPABILITY_NOT_AVAILABLE, CAPABILITY_NOT_ALLOWED_IN_DATABASE, CAPABILITY_NOT_AVAILABLE_FOR_ASSET})
+    CAPABILITY_NOT_AVAILABLE, CAPABILITY_NOT_ALLOWED_IN_DATABASE, CAPABILITY_NOT_AVAILABLE_FOR_ASSET,
+    CAPABILITY_NOT_AVAILABLE_FOR_DATABASE, CAPABILITY_DEFAULT_NOT_ALLOWED})
+
+# The eligibility rules that are about a database's default bucket. `derivedRootOnly` is about one asset's
+# location and is never checked for a database.
+DATABASE_BUCKET_ELIGIBILITY_RULES = ("sameRegionBucketOnly", "versionedBucketOnly")
 
 ASSET_CAPABILITY_KINDS = ("optIn", "optOut")
 ASSET_CAPABILITY_ROUTE_METHODS = ("GET", "POST", "PUT", "DELETE")
@@ -164,9 +176,9 @@ def merge_asset_capability_lanes(lanes: Sequence[Tuple[str, Sequence[dict]]]) ->
     """Return the entries of every lane in order (core, add-on, custom), after checking each rule.
 
     ``lanes`` is a sequence of ``(source, entries)``. Raises ``AssetCapabilityExtensionError`` naming
-    the lane file and the entry id when a rule is broken: the keys are not exactly the 13 of
+    the lane file and the entry id when a rule is broken: the keys are not exactly the 14 of
     ``ASSET_CAPABILITY_KEYS``; an id does not match the pattern or repeats an earlier one ignoring case;
-    ``kind`` is not ``optIn`` or ``optOut``; ``retired`` is not a bool; ``eligibility`` is not exactly the
+    ``kind`` is not ``optIn`` or ``optOut``; ``retired`` or ``allowedOnNewDatabases`` is not a bool; ``eligibility`` is not exactly the
     rule table's names with a bool each; ``requiredFeature`` is not ``None`` or a non-empty string;
     ``governingRoute`` is malformed; or a text field or list is empty. The inputs are not modified.
     """
@@ -185,6 +197,8 @@ def merge_asset_capability_lanes(lanes: Sequence[Tuple[str, Sequence[dict]]]) ->
             seen.add(folded)
             _require(entry["kind"] in ASSET_CAPABILITY_KINDS, source, entry, "kind must be optIn or optOut")
             _require(isinstance(entry["retired"], bool), source, entry, "retired must be a boolean")
+            _require(isinstance(entry["allowedOnNewDatabases"], bool), source, entry,
+                     "allowedOnNewDatabases must be a boolean")
             eligibility = entry["eligibility"]
             _require(isinstance(eligibility, dict)
                      and set(eligibility.keys()) == set(ASSET_CAPABILITY_ELIGIBILITY_RULES)
@@ -421,6 +435,136 @@ def resolve_added_capabilities(requested: Optional[Iterable[str]], stored: Optio
         database_allowed=database_allowed_ids(database_item), expected_root=expected_root,
         location_facts=location_facts, database_id=(database_item or {}).get("databaseId"))
     return normalize_capabilities(requested)
+
+
+# ---------------------------------------------------------------------------
+# A database's allowed and default capabilities
+# ---------------------------------------------------------------------------
+#
+# ``allowedAssetCapabilities`` on a database record says which capabilities its assets may carry;
+# ``defaultAssetCapabilities`` (a subset of it) says which of them a new asset gets when its create request
+# names none. A record without the attributes reads as two empty lists and allows nothing. Both lists are
+# governed by the database create and update authorization: no route of their own.
+
+def _check_database_bucket(entry: dict, bucket_details: Optional[dict]) -> None:
+    """Refuse an allowed id whose bucket-level rule the database's default bucket fails. The reason is the
+    asset rule's own: "Capability {id} is not available for this database because {reason}"."""
+    for rule in DATABASE_BUCKET_ELIGIBILITY_RULES:
+        passes, reason = ASSET_CAPABILITY_ELIGIBILITY_RULES[rule]
+        if entry["eligibility"].get(rule) is True and not passes(bucket_details, False):
+            capability_id = entry["id"]
+            _refuse(capability_id, CAPABILITY_NOT_AVAILABLE_FOR_DATABASE,
+                    f"Capability {capability_id} is not available for this database because {reason}",
+                    f"Capability refused: database bucket fails {rule} for {capability_id}", rule=rule)
+
+
+def _bucket_rules_pass(entry: dict, bucket_details: Optional[dict]) -> bool:
+    return all(
+        not (entry["eligibility"].get(rule) is True
+             and not ASSET_CAPABILITY_ELIGIBILITY_RULES[rule][0](bucket_details, False))
+        for rule in DATABASE_BUCKET_ELIGIBILITY_RULES)
+
+
+def validate_database_capabilities(requested_allowed: Optional[Iterable[str]],
+                                   requested_default: Optional[Iterable[str]],
+                                   stored_allowed: Optional[Iterable[str]],
+                                   stored_default: Optional[Iterable[str]],
+                                   bucket_details: Optional[dict], *,
+                                   bucket_changed: bool = False) -> Tuple[List[str], List[str]]:
+    """The normalized effective ``(allowed, default)`` lists of a database after a create or an update.
+
+    The effective list is the requested one where sent (not ``None``) and the stored one otherwise. Checks,
+    in this order:
+
+    1. an id added to either list (not in its stored list) must be known, not retired and available
+       system-wide -> CAPABILITY_NOT_AVAILABLE;
+    2. an id added to the allowed list must pass the bucket-level eligibility rules for the database's
+       default bucket (``DATABASE_BUCKET_ELIGIBILITY_RULES``) -> CAPABILITY_NOT_AVAILABLE_FOR_DATABASE; with
+       ``bucket_changed`` every effective allowed id the registry still knows is checked against the new
+       bucket (a stored id the registry dropped cannot be evaluated and is left alone);
+    3. every effective default must be in the effective allowed list -> CAPABILITY_DEFAULT_NOT_ALLOWED.
+
+    ``bucket_details`` (the registration row) may be ``None`` only when no allowed id is added and the
+    bucket is unchanged; it is needed otherwise, and ``ValueError`` is raised (fail closed) when it is not
+    given. A stored id is never re-checked for availability, so an id whose capability was later retired or
+    switched off survives an unrelated save. Raises ``CapabilityNotAvailableError``.
+    """
+    stored_allowed_set = set(stored_allowed or [])
+    stored_default_set = set(stored_default or [])
+    effective_allowed = set(stored_allowed_set if requested_allowed is None else requested_allowed)
+    effective_default = set(stored_default_set if requested_default is None else requested_default)
+    added_allowed = effective_allowed - stored_allowed_set if requested_allowed is not None else set()
+    added_default = effective_default - stored_default_set if requested_default is not None else set()
+
+    available = available_capability_ids()
+    for capability_id in sorted(added_allowed | added_default):
+        _check_available(capability_id, available)
+
+    to_check = effective_allowed if bucket_changed else added_allowed
+    if to_check and bucket_details is None:
+        raise ValueError("The database's bucket is required to validate its allowed capabilities")
+    for capability_id in sorted(to_check):
+        entry = capability_by_id(capability_id)
+        if entry is not None:
+            _check_database_bucket(entry, bucket_details)
+
+    for capability_id in sorted(effective_default - effective_allowed):
+        _refuse(capability_id, CAPABILITY_DEFAULT_NOT_ALLOWED,
+                f"Default capability {capability_id} must also be allowed.",
+                f"Capability refused: default {capability_id} is not in the allowed list")
+    return sorted(effective_allowed), sorted(effective_default)
+
+
+def implicit_database_capabilities(bucket_details: Optional[dict]) -> List[str]:
+    """The sorted ids a new database allows when its create request omits ``allowedAssetCapabilities``:
+    every entry that is not retired, is available system-wide, sets ``allowedOnNewDatabases`` and whose
+    bucket-level rules the database's default bucket passes. An entry the bucket fails is left out
+    silently; this never raises."""
+    available = available_capability_ids()
+    return sorted(
+        entry["id"] for entry in ASSET_CAPABILITIES
+        if entry["allowedOnNewDatabases"] is True and not entry["retired"] and entry["id"] in available
+        and _bucket_rules_pass(entry, bucket_details))
+
+
+def resolve_new_database_capabilities(requested_allowed: Optional[Iterable[str]],
+                                      requested_default: Optional[Iterable[str]],
+                                      bucket_details: dict) -> Tuple[List[str], List[str]]:
+    """The ``(allowed, default)`` lists a new database stores. A request that omits the allowed list gets
+    ``implicit_database_capabilities``; a list the request names is validated as written (an unavailable or
+    ineligible id is refused). The default list is ``[]`` when omitted, so a new asset gets no capability
+    unless the request says so."""
+    allowed = implicit_database_capabilities(bucket_details) if requested_allowed is None else requested_allowed
+    return validate_database_capabilities(allowed, requested_default, [], [], bucket_details)
+
+
+def resolve_create_capabilities(requested: Optional[Iterable[str]], database_item: Optional[dict],
+                                bucket_details: Optional[dict], asset_root_is_derived: bool, *,
+                                expected_root: Optional[str],
+                                location_facts: Optional[dict] = None) -> List[str]:
+    """The sorted capability ids a new asset carries, from its create request.
+
+    ``requested`` ``None`` (omitted or null): the database's ``defaultAssetCapabilities`` that are still
+    available, allowed by the database and eligible for this asset (bucket rules and the registered location
+    check); a default that fails any check is left off, never rejected. ``[]``: none. A list: each id is
+    validated as added (``resolve_added_capabilities``) and a failing id raises. ``expected_root`` and
+    ``location_facts`` go on to the checks; no key is composed here."""
+    if requested is not None:
+        return resolve_added_capabilities(
+            requested, [], database_item, bucket_details, asset_root_is_derived,
+            expected_root=expected_root, location_facts=location_facts)
+    kept = []
+    for capability_id in normalize_capabilities((database_item or {}).get("defaultAssetCapabilities")):
+        try:
+            validate_added_capabilities(
+                [capability_id], [], bucket_details, asset_root_is_derived,
+                database_allowed=database_allowed_ids(database_item), expected_root=expected_root,
+                location_facts=location_facts, database_id=(database_item or {}).get("databaseId"))
+        except CapabilityNotAvailableError:
+            # Already logged by the refusal; a default the asset cannot take is left off.
+            continue
+        kept.append(capability_id)
+    return kept
 
 
 # ---------------------------------------------------------------------------

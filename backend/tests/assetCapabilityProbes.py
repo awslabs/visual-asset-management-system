@@ -40,6 +40,7 @@ def probe(capability_id, **overrides):
         "systemWorkflowIds": ["probe-workflow"],
         "removalEffect": "Removal effect.",
         "retired": False,
+        "allowedOnNewDatabases": False,
     }
     entry.update(overrides)
     return entry

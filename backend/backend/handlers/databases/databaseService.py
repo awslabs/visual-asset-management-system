@@ -27,14 +27,16 @@ from common.bucketRegistrations import (
     bucket_status,
     registration_source,
     registration_state,
+    require_connected,
 )
+from common.assetCapabilities import CapabilityNotAvailableError, capability_error_body, validate_database_capabilities
 from handlers.auth import request_to_claims
 from common.auth.apiEvent import normalize_event
 from handlers.authz import CasbinEnforcer
 from customLogging.logger import safeLogger
 from common.eventLogSummary import event_log_summary
 from customLogging.auditLogging import audited_handler, log_action
-from models.common import APIGatewayProxyResponseV2, commonHeaders, internal_error, success, validation_error, authorization_error, general_error, VAMSGeneralErrorResponse, validation_error_message
+from models.common import APIGatewayProxyResponseV2, commonHeaders, internal_error, success, validation_error, authorization_error, general_error, VAMSGeneralErrorResponse, BucketNotConnectedError, bucket_not_connected_error, validation_error_message
 from models.databases import GetDatabaseResponseModel, GetDatabasesRequestModel, GetDatabasesResponseModel, DeleteDatabaseResponseModel, UpdateDatabaseRequestModel, UpdateDatabaseResponseModel, BucketModel, GetBucketsRequestModel, GetBucketsResponseModel
 
 # Configure AWS clients
@@ -63,6 +65,8 @@ UPDATABLE_DATABASE_FIELDS = (
     'defaultBucketId',
     'restrictMetadataOutsideSchemas',
     'restrictFileUploadsToExtensions',
+    'allowedAssetCapabilities',
+    'defaultAssetCapabilities',
 )
 
 # The DynamoDB page size the listing scans with when the caller asks for none. validate_pagination_info
@@ -209,6 +213,8 @@ def get_database(database_id, show_deleted=False, claims_and_roles=None):
                     restrictFileUploadsToExtensions=database.get('restrictFileUploadsToExtensions', ''),
                     complianceSchemaName=database.get('complianceSchemaName'),
                     complianceAutoEval=database.get('complianceAutoEval'),
+                    allowedAssetCapabilities=database.get('allowedAssetCapabilities') or [],
+                    defaultAssetCapabilities=database.get('defaultAssetCapabilities') or [],
                 )
             
         return None
@@ -299,6 +305,8 @@ def get_databases(query_params, show_deleted=False, claims_and_roles=None):
                         restrictFileUploadsToExtensions=deserialized_document.get('restrictFileUploadsToExtensions', ''),
                         complianceSchemaName=deserialized_document.get('complianceSchemaName'),
                         complianceAutoEval=deserialized_document.get('complianceAutoEval'),
+                        allowedAssetCapabilities=deserialized_document.get('allowedAssetCapabilities') or [],
+                        defaultAssetCapabilities=deserialized_document.get('defaultAssetCapabilities') or [],
                     )
                     items.append(database_model)
 
@@ -327,6 +335,45 @@ class BucketNotAvailableError(VAMSGeneralErrorResponse):
 class ReservedDatabaseIdError(VAMSGeneralErrorResponse):
     """The database id is a reserved folder name and the bucket it moves to stores assets under
     {databaseId}/{assetId}. Answered 400 {"message": RESERVED_DATABASE_ID_MESSAGE}, as database create does."""
+
+
+def validate_capability_update(database, update_data, *, moving, registration,
+                               sent_bucket_items):
+    """Validate the capability lists of a database update and put the normalized lists into `update_data`
+    for the fields the request sent. Runs when either list is sent (not None) or the bucket moves.
+
+    A bucket row is read only when the bucket moves or the request adds an allowed id: the move's
+    `registration`, the row already read when the request sent the current `defaultBucketId`, or one read of
+    the database's stored bucket. The row must be an active registration (`require_connected`, 409), so a
+    capability is never allowed on a bucket that is disconnected. Raises CapabilityNotAvailableError or
+    BucketNotConnectedError; nothing has been written."""
+    sent_allowed = update_data.get('allowedAssetCapabilities')
+    sent_default = update_data.get('defaultAssetCapabilities')
+    if sent_allowed is None and sent_default is None and not moving:
+        return
+    stored_allowed = database.get('allowedAssetCapabilities') or []
+    stored_default = database.get('defaultAssetCapabilities') or []
+    adds_allowed = sent_allowed is not None and bool(set(sent_allowed) - set(stored_allowed))
+    row = None
+    if moving:
+        row = registration
+    elif adds_allowed:
+        if sent_bucket_items:
+            row = sent_bucket_items[0]
+        else:
+            stored_bucket_id = database.get('defaultBucketId')
+            found = dynamodb.Table(s3_asset_buckets_table).query(
+                KeyConditionExpression=Key('bucketId').eq(stored_bucket_id)).get('Items') if stored_bucket_id else None
+            row = found[0] if found else None
+        if not row:
+            raise BucketNotAvailableError(BUCKET_NOT_AVAILABLE_MESSAGE)
+        require_connected(row)
+    allowed, default = validate_database_capabilities(
+        sent_allowed, sent_default, stored_allowed, stored_default, row, bucket_changed=moving)
+    if sent_allowed is not None:
+        update_data['allowedAssetCapabilities'] = allowed
+    if sent_default is not None:
+        update_data['defaultAssetCapabilities'] = default
 
 
 def update_database(database_id, update_data, claims_and_roles=None, event=None):
@@ -359,7 +406,14 @@ def update_database(database_id, update_data, claims_and_roles=None, event=None)
 
         if not database:
             raise VAMSGeneralErrorResponse("Database not found")
-        
+
+        # The caller's dict is left as it came: the capability step below writes the normalized lists
+        # into a copy.
+        update_data = dict(update_data)
+        moving = False
+        sent_bucket_items = None
+        registration = None
+
         # If defaultBucketId is being updated, verify it exists. Moving a database onto a bucket also
         # needs it to be active (a retired registration left the configuration) and the caller to be
         # allowed to read it (Tier 2 `bucket` GET); the three refusals give one answer, as create's do,
@@ -372,6 +426,7 @@ def update_database(database_id, update_data, claims_and_roles=None, event=None)
                 KeyConditionExpression=Key('bucketId').eq(update_data['defaultBucketId'])
             )
             items = bucket_response.get('Items') or []
+            sent_bucket_items = items
             moving = update_data['defaultBucketId'] != database.get('defaultBucketId')
             if not items:
                 raise BucketNotAvailableError(BUCKET_NOT_AVAILABLE_MESSAGE)
@@ -384,7 +439,12 @@ def update_database(database_id, update_data, claims_and_roles=None, event=None)
                 # registration, so such a database cannot move onto one.
                 if database_id_reserved_on(registration, database_id):
                     raise ReservedDatabaseIdError(RESERVED_DATABASE_ID_MESSAGE)
-        
+
+        # The allowed and default capability lists, after the Tier 2 check and the bucket's own checks, so
+        # an unknown, retired or unreadable bucket answers first whatever capability the body names.
+        validate_capability_update(database, update_data, moving=moving,
+                                   registration=registration, sent_bucket_items=sent_bucket_items)
+
         updates = {
             field: update_data[field]
             for field in UPDATABLE_DATABASE_FIELDS
@@ -426,7 +486,7 @@ def update_database(database_id, update_data, claims_and_roles=None, event=None)
             operation="update",
             timestamp=timestamp
         )
-    except VAMSGeneralErrorResponse as e:
+    except (VAMSGeneralErrorResponse, CapabilityNotAvailableError, BucketNotConnectedError) as e:
         raise e
     except Exception as e:
         logger.exception(f"Error updating database: {e}")
@@ -626,6 +686,10 @@ def update_database_handler(event, path_parameters, body, claims_and_roles):
         return validation_error(body={'message': BUCKET_NOT_AVAILABLE_MESSAGE}, event=event)
     except ReservedDatabaseIdError:
         return validation_error(body={'message': RESERVED_DATABASE_ID_MESSAGE}, event=event)
+    except CapabilityNotAvailableError as e:
+        return validation_error(body=capability_error_body(e), event=event)
+    except BucketNotConnectedError as v:
+        return bucket_not_connected_error(v, event)
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)

@@ -9,6 +9,11 @@ from botocore.config import Config
 from aws_lambda_powertools.utilities.typing import LambdaContext
 from aws_lambda_powertools.utilities.parser import parse, ValidationError
 from common.constants import STANDARD_JSON_RESPONSE
+from common.assetCapabilities import (
+    CapabilityNotAvailableError,
+    capability_error_body,
+    resolve_new_database_capabilities,
+)
 from common.apiRoutes import API_DATABASE
 from common.bucketRegistrations import (
     BUCKET_NOT_AVAILABLE_MESSAGE,
@@ -61,9 +66,17 @@ def create_database(request_model: CreateDatabaseRequestModel):
         
         # A registration that is not active (retired, or a runtime one that is pending or disabled) is
         # not offered for a new database, so it is refused here as an unknown one.
-        if choosable_registration(bucket_response.get('Items') or []) is None:
+        registration = choosable_registration(bucket_response.get('Items') or [])
+        if registration is None:
             raise VAMSGeneralErrorResponse(BUCKET_NOT_AVAILABLE_MESSAGE)
-        
+
+        # The capability lists the database stores. A list the request names is validated as written; an
+        # omitted allowed list is the capabilities that allow themselves on new databases, left out
+        # silently where the bucket is not eligible. This runs here, not in the handler, so bucket sync's
+        # direct call gets the same lists. It raises CapabilityNotAvailableError before anything is written.
+        allowed_capabilities, default_capabilities = resolve_new_database_capabilities(
+            request_model.allowedAssetCapabilities, request_model.defaultAssetCapabilities, registration)
+
         # Create database with put_item and conditional expression
         # This will fail atomically if database already exists
         table.put_item(
@@ -73,6 +86,8 @@ def create_database(request_model: CreateDatabaseRequestModel):
                 'defaultBucketId': request_model.defaultBucketId,
                 'restrictMetadataOutsideSchemas': request_model.restrictMetadataOutsideSchemas,
                 'restrictFileUploadsToExtensions': request_model.restrictFileUploadsToExtensions,
+                'allowedAssetCapabilities': allowed_capabilities,
+                'defaultAssetCapabilities': default_capabilities,
                 'assetCount': 0,
                 'dateCreated': dtNow,
             },
@@ -85,7 +100,9 @@ def create_database(request_model: CreateDatabaseRequestModel):
         
         return CreateDatabaseResponseModel(
             databaseId=request_model.databaseId,
-            message="Database created successfully"
+            message="Database created successfully",
+            allowedAssetCapabilities=allowed_capabilities,
+            defaultAssetCapabilities=default_capabilities
         )
     except ClientError as e:
         if e.response['Error']['Code'] == 'ConditionalCheckFailedException':
@@ -93,9 +110,9 @@ def create_database(request_model: CreateDatabaseRequestModel):
             raise VAMSGeneralErrorResponse("Database already exists")
         logger.exception(f"Error creating database: {e}")
         raise VAMSGeneralErrorResponse("Error creating database")
-    except VAMSGeneralErrorResponse:
-        # Its own refusal (an unknown or unavailable bucket) keeps its message; the catch-all below would
-        # replace it with a generic one (#1906)
+    except (VAMSGeneralErrorResponse, CapabilityNotAvailableError):
+        # Its own refusal (an unknown or unavailable bucket, or a capability list the database cannot hold)
+        # keeps its message and code; the catch-all below would replace it with a generic one (#1906)
         raise
     except Exception as e:
         logger.exception(f"Error creating database: {e}")
@@ -183,14 +200,20 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
 
             # Process request
             response = create_database(request_model)
-            log_action(event, "databaseCreate", database_id=request_model.databaseId,
-                       changes=request_model.dict(exclude_none=True))
+            # The record carries the lists as stored, including the ones applied when the request named none.
+            changes = request_model.dict(exclude_none=True)
+            changes['allowedAssetCapabilities'] = response.allowedAssetCapabilities
+            changes['defaultAssetCapabilities'] = response.defaultAssetCapabilities
+            log_action(event, "databaseCreate", database_id=request_model.databaseId, changes=changes)
             return success(body=response.dict())
         else:
             # Not a route handled by this function
             logger.error(f"Unsupported route: {http_method} {path}")
             return validation_error(status_code=404, body={'message': 'Route not found'}, event=event)
             
+    except CapabilityNotAvailableError as e:
+        # Before the ValueError branch, which would drop the `code`. The message names a registry id at most.
+        return validation_error(body=capability_error_body(e), event=event)
     except ValidationError as v:
         logger.exception(f"Validation error: {v}")
         return validation_error(body={'message': validation_error_message(v)}, event=event)

@@ -6,7 +6,7 @@ Fork extension point. Upstream VAMS ships this file empty and does not modify it
 conflict on upgrade.
 
 Asset capabilities a fork adds to the registry in ``common/assetCapabilities.py``, as core + add-on
-(``common/addonAssetCapabilities.py``) + custom. Each entry has exactly the 13 keys of
+(``common/addonAssetCapabilities.py``) + custom. Each entry has exactly the 14 keys of
 ``ASSET_CAPABILITY_KEYS`` and mirrors the entry in ``infra/common/customAssetCapabilities.ts`` without
 its ``isAvailable`` predicate. ``requiredFeature`` is a ``CUSTOM_APP_FEATURES`` value whose resolver in
 ``infra/common/customAssetCapabilities.ts`` says, at synth, whether the feature is enabled; an entry with

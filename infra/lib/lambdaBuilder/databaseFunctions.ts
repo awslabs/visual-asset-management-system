@@ -19,6 +19,10 @@ import {
     suppressCdkNagLambda,
     setupSecurityAndLoggingEnvironmentAndPermissions,
 } from "../helper/security";
+import {
+    VAMS_AVAILABLE_ASSET_CAPABILITIES_ENV,
+    availableAssetCapabilitiesEnvValue,
+} from "../helper/assetCapabilityAvailability";
 
 export function buildCreateDatabaseLambdaFunction(
     scope: Construct,
@@ -45,7 +49,9 @@ export function buildCreateDatabaseLambdaFunction(
             config.app.useGlobalVpc.enabled && config.app.useGlobalVpc.useForAllLambdas
                 ? { subnets: subnets }
                 : undefined,
-        environment: {},
+        environment: {
+            [VAMS_AVAILABLE_ASSET_CAPABILITIES_ENV]: availableAssetCapabilitiesEnvValue(config),
+        },
     });
 
     storageResources.dynamo.databaseStorageTable.grantReadWriteData(fun);
@@ -83,6 +89,7 @@ export function buildDatabaseService(
                 ? { subnets: subnets }
                 : undefined,
         environment: {
+            [VAMS_AVAILABLE_ASSET_CAPABILITIES_ENV]: availableAssetCapabilitiesEnvValue(config),
             // A database delete queues the move of its compliance data on the compliance job queue,
             // where the compliance job Lambda runs it (`common/compliance/databaseRetirement.py`);
             // a move it cannot queue goes to the queue's dead-letter queue, to be redriven.

@@ -1670,9 +1670,9 @@ paths:
                             $ref: "#/components/schemas/database"
             responses:
                 "200":
-                    description: OK
+                    description: "OK. The body holds databaseId, message, and allowedAssetCapabilities and defaultAssetCapabilities as stored (including the ones applied when the request named none)."
                 "400":
-                    description: Invalid parameters.
+                    description: "Invalid parameters. A capability list the database cannot hold answers a `code` beside the message: CAPABILITY_NOT_AVAILABLE (an id that is unknown, retired or not available in this deployment), CAPABILITY_NOT_AVAILABLE_FOR_DATABASE (an allowed id the default bucket does not suit) or CAPABILITY_DEFAULT_NOT_ALLOWED (a default that is not also allowed)."
                     content:
                         application/json:
                             schema:
@@ -1795,7 +1795,13 @@ paths:
                             schema:
                                 $ref: "#/components/schemas/updateDatabaseResponse"
                 "400":
-                    description: "Validation error, no updatable field supplied, bucket not found, or, for a caller allowed to update it, the database does not exist ('VAMS General Error: Database not found')."
+                    description: "Validation error, no updatable field supplied, bucket not found, or, for a caller allowed to update it, the database does not exist ('VAMS General Error: Database not found'). A capability list the database cannot hold answers a `code` beside the message: CAPABILITY_NOT_AVAILABLE, CAPABILITY_NOT_AVAILABLE_FOR_DATABASE or CAPABILITY_DEFAULT_NOT_ALLOWED, as on create."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/error'
+                "409":
+                    description: "The request adds an allowed capability, or moves the database, and the registration of the database's bucket is not connected. Nothing is written."
                     content:
                         application/json:
                             schema:
@@ -13621,7 +13627,7 @@ components:
                     items:
                         type: string
                         pattern: "^[a-z][a-zA-Z0-9]{2,63}$"
-                    description: "Capability ids to add to the new asset. Omitted, null and an empty list add none. Each id must be available in this deployment (GET /secure-config lists them), allowed by the asset's database, and eligible for the asset; a refusal is 400 with code CAPABILITY_NOT_AVAILABLE, CAPABILITY_NOT_ALLOWED_IN_DATABASE or CAPABILITY_NOT_AVAILABLE_FOR_ASSET. A capability that names a governing route also needs that route allowed to the caller (403 otherwise)."
+                    description: "Capability ids to add to the new asset. Omitted or null takes the database's defaultAssetCapabilities that are still available, allowed by the database and eligible for the asset; a default that fails a check is left off without an error and is not checked against the caller's permissions. An empty list adds none. Each id in a named list must be available in this deployment (GET /secure-config lists them), allowed by the asset's database, and eligible for the asset; a refusal is 400 with code CAPABILITY_NOT_AVAILABLE, CAPABILITY_NOT_ALLOWED_IN_DATABASE or CAPABILITY_NOT_AVAILABLE_FOR_ASSET. A capability that names a governing route also needs that route allowed to the caller (403 otherwise)."
                 bucketExistingKey:
                     type: string
                     maxLength: 1024
@@ -14252,6 +14258,18 @@ components:
                     nullable: true
                     readOnly: true
                     description: "Whether the database's assets are evaluated automatically when created or updated, as set on the binding; null when the database has no binding."
+                allowedAssetCapabilities:
+                    type: array
+                    maxItems: 32
+                    items:
+                        type: string
+                    description: "Capability ids the assets of this database may carry, sorted, at most 32. On create, omitting the list allows every capability that is available in this deployment, is set to be allowed on new databases and suits the database's default bucket (an unsuitable one is left out without an error), and an empty list allows none; a list that is named is checked as written. A database created before capabilities existed, or while a capability was not available, reads as an empty list and allows none until an administrator edits it. Allowing a capability here never changes an asset that already has it. Governed by the same authorization as the rest of the database record."
+                defaultAssetCapabilities:
+                    type: array
+                    maxItems: 32
+                    items:
+                        type: string
+                    description: "Capability ids, a subset of allowedAssetCapabilities, that a new asset gets when its create request names no assetCapabilities, sorted, at most 32. Omitted on create stores an empty list, so a new asset gets no capability unless the request says so. Changing it never changes an existing asset."
             required:
                 - databaseId
                 - description
@@ -14272,6 +14290,18 @@ components:
                 restrictFileUploadsToExtensions:
                     type: string
                     description: "Comma-delimited list of allowed file extensions, each with its leading dot (e.g., '.jpg,.png,.pdf'). An extension can contain letters, digits, '_' and further dots ('.x_t', '.tar.gz'); a file is allowed when its name ends with one, case-insensitively. '.all' or an empty string allows all extensions (optional)"
+                allowedAssetCapabilities:
+                    type: array
+                    maxItems: 32
+                    items:
+                        type: string
+                    description: "Replaces the capability ids the database's assets may carry (optional; an empty list allows none). An id added to the list must be available in this deployment (GET /secure-config) and suit the database's default bucket: same Region and S3 versioning enabled where the capability asks for it. A bucket that is not connected answers 409. Moving the database to another bucket checks every allowed id against the new bucket. An id already on an asset stays on it when it is removed here. Removing an id that is also a default needs defaultAssetCapabilities in the same request."
+                defaultAssetCapabilities:
+                    type: array
+                    maxItems: 32
+                    items:
+                        type: string
+                    description: "Replaces the capability ids a new asset gets when its create request names none (optional; an empty list gives none). Every id must also be in the allowed list that results from the request (otherwise 400 CAPABILITY_DEFAULT_NOT_ALLOWED)."
             example:
                 description: "Updated 3d models used in training programs"
                 restrictMetadataOutsideSchemas: true

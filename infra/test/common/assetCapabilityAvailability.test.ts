@@ -41,6 +41,7 @@ jest.mock("../../common/addonAssetCapabilities", () => {
         systemWorkflowIds: ["x"],
         removalEffect: "x",
         retired: false,
+        allowedOnNewDatabases: false,
         ...overrides,
     });
     const feature = (name: string) => ({ requiredFeature: name, coreAvailability: false });
@@ -75,6 +76,14 @@ const ENV_HANDLERS = [
     "createAsset.lambda_handler",
     "assetService.lambda_handler",
     "configService.lambda_handler",
+    "createDatabase.lambda_handler",
+    "databaseService.lambda_handler",
+];
+
+// Bucket sync creates databases and assets in process, one function per registered bucket and direction.
+const BUCKET_SYNC_HANDLERS = [
+    "sqsBucketSync.lambda_handler_created",
+    "sqsBucketSync.lambda_handler_deleted",
 ];
 
 const envValuesOf = (s: SynthResult): Record<string, string> => {
@@ -87,6 +96,21 @@ const envValuesOf = (s: SynthResult): Record<string, string> => {
         out[suffix] = SynthResult.flatten(
             found[0].properties.Environment?.Variables?.[VAMS_AVAILABLE_ASSET_CAPABILITIES_ENV]
         );
+    }
+    for (const suffix of BUCKET_SYNC_HANDLERS) {
+        const found = s
+            .ofType("AWS::Lambda::Function")
+            .filter((r) => handlerOf(r).endsWith(suffix));
+        expect(found.length).toBeGreaterThan(0);
+        const values = new Set(
+            found.map((r) =>
+                SynthResult.flatten(
+                    r.properties.Environment?.Variables?.[VAMS_AVAILABLE_ASSET_CAPABILITIES_ENV]
+                )
+            )
+        );
+        expect(values.size).toBe(1);
+        out[suffix] = [...values][0];
     }
     return out;
 };

@@ -54,7 +54,7 @@ class _Enforcer:
 def wired(monkeypatch):
     monkeypatch.setenv("AWS_REGION", "us-east-1")
     m = _load()
-    ns = m.resolve_added_capabilities.__globals__
+    ns = m.resolve_create_capabilities.__globals__
     install(monkeypatch, namespace=ns)
     _Enforcer.probes = []
     _Enforcer.denied = set()

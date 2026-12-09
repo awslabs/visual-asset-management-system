@@ -91,6 +91,13 @@ export interface AssetCapabilityDefinition {
     removalEffect: string;
     /** A retired entry is never offered or accepted; ids already stored on a row are kept and returned. */
     retired: boolean;
+    /**
+     * True when a new database allows the capability by default: a create request that names no
+     * `allowedAssetCapabilities` stores it when it is available and the database's bucket is eligible.
+     * Existing databases are never rewritten. A new asset still gets nothing unless the database also
+     * lists it as a default.
+     */
+    allowedOnNewDatabases: boolean;
 }
 
 /** TypeScript only: the synth-time availability hook, never mirrored in the backend. */
@@ -135,6 +142,7 @@ const DEFINITION_KEYS = [
     "systemWorkflowIds",
     "removalEffect",
     "retired",
+    "allowedOnNewDatabases",
 ];
 // The entry's keys: the definition, plus the optional TypeScript-only hook.
 const REQUIRED_KEYS = DEFINITION_KEYS;
@@ -194,6 +202,9 @@ export function mergeAssetCapabilityLanes(
             }
             if (typeof entry.retired !== "boolean") {
                 fail(source, entry, "retired must be a boolean");
+            }
+            if (typeof entry.allowedOnNewDatabases !== "boolean") {
+                fail(source, entry, "allowedOnNewDatabases must be a boolean");
             }
             const eligibility = entry.eligibility as unknown as Record<string, unknown>;
             if (

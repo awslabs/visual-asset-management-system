@@ -58,7 +58,7 @@ from common.assetCapabilities import (
     denied_governing_route,
     has_location_check,
     location_facts as build_location_facts,
-    resolve_added_capabilities,
+    resolve_create_capabilities,
 )
 from common.constants import SYSTEM_USER_ID
 
@@ -914,12 +914,17 @@ def request_existing_files_import(bucket_details, bucket_name, location, databas
 def _validated_capabilities(request_model, database_item, bucket_details, database_id, asset_id):
     """The sorted capability ids the new asset carries, after the checks of common.assetCapabilities.
 
-    An omitted, null or empty list stores `[]`. A named list is validated as if every id were added: each id
-    must be available system-wide, allowed by the asset's database (`database_item`, the record already read;
-    a record without the attribute allows none) and eligible for this asset's bucket and location. Raises
-    CapabilityNotAvailableError; nothing has been written when it does."""
+    Tri-state: an omitted or null list takes the database's `defaultAssetCapabilities` that are still
+    available, allowed and eligible for this asset (a default that fails a check is left off, never
+    rejected, and no governing route is probed for it); `[]` is none; a named list is validated as if every
+    id were added: each id must be available system-wide, allowed by the asset's database (`database_item`,
+    the record already read; a record without the attribute allows none) and eligible for this asset's
+    bucket and location. Raises CapabilityNotAvailableError; nothing has been written when it does."""
     requested = request_model.assetCapabilities
-    if not requested:
+    if requested is not None and not requested:
+        return []
+    candidates = requested if requested is not None else (database_item or {}).get('defaultAssetCapabilities') or []
+    if not candidates:
         return []
     expected_root = derive_location(bucket_details, database_id, asset_id)
     if request_model.bucketExistingKey:
@@ -933,7 +938,7 @@ def _validated_capabilities(request_model, database_item, bucket_details, databa
     # Both sides are folders in their stored form: no leading slash, one trailing slash.
     asset_root_is_derived = normalize_location(prospective_key) == normalize_location(expected_root)
     facts = None
-    if has_location_check(requested):
+    if has_location_check(candidates):
         index_is_ready = index_ready(asset_storage_table_name)
         location = normalize_location(prospective_key)
         co_owners = []
@@ -944,8 +949,8 @@ def _validated_capabilities(request_model, database_item, bucket_details, databa
             location=location, is_stored=True, is_derived=asset_root_is_derived,
             index_ready=index_is_ready, co_owners=co_owners, has_location_attributes=True,
             pending_move=False)
-    return resolve_added_capabilities(
-        requested, [], database_item, bucket_details, asset_root_is_derived,
+    return resolve_create_capabilities(
+        requested, database_item, bucket_details, asset_root_is_derived,
         expected_root=expected_root, location_facts=facts)
 
 
