@@ -102,7 +102,12 @@ OUTPUT_ROWS_TRUNCATED_NOTE = (
 # The run's list of direct writes (EXECUTION_OUTPUTS_RESULTS_FILENAME under the results prefix) is read
 # with one ranged GET of at most this many bytes plus one; a longer object fails the run.
 EXECUTION_OUTPUTS_MANIFEST_MAX_BYTES = 8 * 1024 * 1024
-EXECUTION_OUTPUTS_MANIFEST_FAILURE = "The execution outputs manifest could not be read."
+# Names the reserved file and the remedy: a pipeline that already wrote its own results file of this name (before
+# 2.8.0 reserved it) learns from the execution error what to rename.
+EXECUTION_OUTPUTS_MANIFEST_FAILURE = (
+    "execution.outputs.json under the results prefix is reserved for the list of files the pipeline wrote into "
+    "the output asset, and this one could not be read as that list (not valid JSON in its schema, or over 8 MiB). "
+    "If the pipeline writes its own results file of that name, rename it.")
 # Result-log note for manifest entries that are not recorded because they name no file of the output asset.
 DIRECT_WRITES_DROPPED_NOTE = (
     "{count} direct-write manifest entries were not recorded: their paths are not files of the output asset.")

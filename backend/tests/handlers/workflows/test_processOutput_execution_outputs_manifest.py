@@ -168,6 +168,16 @@ class TestAssetWriteBackPath:
         assert po.EXECUTION_OUTPUTS_MANIFEST_FAILURE in kw["execution_error"]
         assert _direct_rows(kw) == []
 
+    def test_a_pipelines_own_file_of_the_reserved_name_fails_with_a_message_that_says_what_to_do(self):
+        """A pipeline written before the name was reserved, writing its own report under it, is told which file
+        is reserved and to rename it."""
+        kw, _r, _n = _run_with_manifest(_with_manifest(json.dumps({"triangles": 18204, "status": "ok"}).encode()))
+        assert kw["execution_status"] == "FAILED"
+        error = kw["execution_error"]
+        assert "execution.outputs.json" in error
+        assert "reserved" in error
+        assert "rename it" in error
+
     def test_the_manifest_is_still_recorded_as_a_results_row(self):
         body = _manifest({"relativeFileKey": "/a.json", "versionId": "v1"})
         kw, _r, _n = _run_with_manifest(_with_manifest(body))
