@@ -6,7 +6,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Features
 
--   **CLI** `vamscli execution details` prints each output file's type after its path, for example `(directWrite)`. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
+-   **CLI** `vamscli execution details` prints each output file's type after its path, for example `(directWrite)`, and `vamscli execution rerun` reports a re-run refused by a concurrency restriction as `Conflicting Execution Running` instead of `Re-run Unavailable`. ([#2530](https://github.com/awslabs/visual-asset-management-system/issues/2530))
 
 ## [2.7.0] (2026-12-18)
 

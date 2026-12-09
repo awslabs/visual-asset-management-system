@@ -1365,6 +1365,15 @@ class TestExecutionRerun:
             result = cli_runner.invoke(cli, ['execution', 'rerun', 'e1'])
             assert result.exit_code != 0
 
+    def test_rerun_refused_by_a_lock_says_conflicting_execution(self, cli_runner, generic_command_mocks):
+        from vamscli.utils.exceptions import WorkflowAlreadyRunningError
+        with generic_command_mocks('execution') as mocks:
+            mocks['api_client'].rerun_execution.side_effect = WorkflowAlreadyRunningError("A run holds the lock")
+            result = cli_runner.invoke(cli, ['execution', 'rerun', 'e1'])
+            assert result.exit_code != 0
+            assert 'Conflicting Execution Running' in result.output
+            assert 'Re-run Unavailable' not in result.output
+
     def test_rerun_surfaces_response_warnings(self, cli_runner, generic_command_mocks):
         """A re-run goes through the execute path, so it returns that handler's warnings — e.g. a
         metadata capture the per-entity cap bounded, meaning the re-run's inputs differ."""

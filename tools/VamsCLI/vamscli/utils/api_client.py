@@ -5418,7 +5418,11 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
             if e.response.status_code == 404:
                 raise ExecutionNotFoundError(f"Execution '{execution_id}' not found")
             if e.response.status_code == 400:
-                raise InvalidExecutionDataError(self._pwe_error_message(e))
+                msg = self._pwe_error_message(e)
+                # The re-run route answers with the execute handler's body, so a lock refusal carries the code.
+                if _api_error_code(e.response) == ERROR_CODE_EXECUTION_LOCK_CONFLICT:
+                    raise WorkflowAlreadyRunningError(msg)
+                raise InvalidExecutionDataError(msg)
             raise APIError(f"Failed to re-run execution: {self._pwe_error_message(e)}")
         except GlobalInfrastructureError:
             raise

@@ -451,6 +451,25 @@ class TestPweDomainErrorMappingIsReachable:
         empty.content = b""
         assert _api_error_code(empty) is None
 
+    def test_rerun_refused_by_a_lock_is_mapped_by_its_code(self):
+        from vamscli.utils.exceptions import WorkflowAlreadyRunningError
+
+        client = self._client()
+        body = {"message": "Refused.", "code": "EXECUTION_LOCK_CONFLICT"}
+        with patch.object(client.session, "request", return_value=self._response(400, body)):
+            with pytest.raises(WorkflowAlreadyRunningError):
+                client.rerun_execution("e1")
+
+    def test_rerun_400_without_the_code_stays_invalid_execution_data(self):
+        from vamscli.utils.exceptions import InvalidExecutionDataError, WorkflowAlreadyRunningError
+
+        client = self._client()
+        body = {"message": "Cannot re-run this execution.", "code": "SOMETHING_ELSE"}
+        with patch.object(client.session, "request", return_value=self._response(400, body)):
+            with pytest.raises(InvalidExecutionDataError) as excinfo:
+                client.rerun_execution("e1")
+        assert not isinstance(excinfo.value, WorkflowAlreadyRunningError)
+
     def test_in_progress_permanent_delete_raises_execution_in_progress(self):
         from vamscli.utils.exceptions import ExecutionInProgressError
 

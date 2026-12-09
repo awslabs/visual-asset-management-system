@@ -455,6 +455,11 @@ file (repeated uploads into one asset) cannot be re-run on a workflow that takes
 execution: the command fails with the API's `400` message and launches nothing, so run the
 workflow on the files one at a time.
 
+A re-run the workflow's concurrency restriction refuses (another execution holds the asset, file or file
+version) exits with a `Conflicting Execution Running` error, as `workflow execute` does, and launches
+nothing. The CLI recognises it by the `code` (`EXECUTION_LOCK_CONFLICT`) the API sends with the `400`.
+Any other `400` is still reported as `Re-run Unavailable`.
+
 A re-run reconstructs the original run's metadata sources along with its input files, so it reads the
 same metadata the first run did. It reports the same warnings an execute does — a database whose
 metadata could not be read, or metadata trimmed at the per-entity limit.
