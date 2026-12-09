@@ -125,6 +125,44 @@ class TestUploadFileWriters:
         assert "too long for the object metadata" in json.loads(response["body"])["message"]
         assert writer.recorder.sent == []
 
+    def test_metadata_that_fits_staged_but_not_as_the_final_copy_is_a_400_before_any_multipart_upload(
+            self, upload_env):
+        """The final copy drops the upload id (37 characters) and adds a 32-character write token, so it is 7 bytes
+        larger than the staged objects' metadata. A user ID that brings the staged set to exactly 2 KB is refused at
+        initialize, before any multipart upload exists, instead of failing the completion copy."""
+        from backend.backend.common.s3MetadataKeys import (
+            S3_USER_METADATA_LIMIT_BYTES, encode_metadata, user_metadata_size,
+        )
+        uf, writer = upload_env
+
+        def staged(user_id):
+            return user_metadata_size(encode_metadata({
+                DATABASE_ID_METADATA_KEY: DATABASE_ID, ASSET_ID_METADATA_KEY: ASSET_ID, "uploadid": "y" + "0" * 36,
+                "vams-changesource": "upload", VAMS_CHANGE_USER_ID_METADATA_KEY: user_id}))
+
+        user_id = "u" * (S3_USER_METADATA_LIMIT_BYTES - staged(""))
+        assert staged(user_id) == S3_USER_METADATA_LIMIT_BYTES
+        with patch.object(uf, "request_to_claims", return_value={"tokens": [user_id], "roles": []}), \
+                patch.object(uf, "CasbinEnforcer", MagicMock()):
+            response = uf.lambda_handler(_initialize_event(), MagicMock())
+
+        assert response["statusCode"] == 400
+        assert "too long for the object metadata" in json.loads(response["body"])["message"]
+        assert writer.recorder.sent == []
+
+    def test_an_over_limit_refusal_reaching_the_handler_answers_the_metadata_message(self, upload_env):
+        """UserMetadataTooLargeError is a ValueError: it gets the metadata refusal message, not its own text."""
+        uf, _ = upload_env
+        # The class the handler module imported (tests load the module under two package names)
+        refusal = uf.UserMetadataTooLargeError("User metadata is 2100 bytes, over the 2048-byte Amazon S3 limit")
+        with patch.object(uf, "request_to_claims", return_value=CLAIMS), \
+                patch.object(uf, "CasbinEnforcer", MagicMock()), \
+                patch.object(uf, "initialize_upload", side_effect=refusal):
+            response = uf.lambda_handler(_initialize_event(), MagicMock())
+
+        assert response["statusCode"] == 400
+        assert json.loads(response["body"])["message"] == uf.METADATA_REFUSED_MESSAGE
+
     def test_a_metadata_refusal_raised_anywhere_in_the_handler_is_a_400(self, upload_env):
         uf, _ = upload_env
         refusal = ParamValidationError(report='Non ascii characters found in S3 metadata for key "x"')
