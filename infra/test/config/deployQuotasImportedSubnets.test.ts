@@ -5,8 +5,8 @@
 
 /**
  * `npm run check.quotas` reads the free addresses of imported isolated subnets before a deploy that
- * places every Lambda in the VPC. Each function gets its own security group, so Lambda creates one
- * network interface per function in each subnet; a subnet too small failed a fresh deployment about 25
+ * places every Lambda in the VPC. Lambda creates one network interface per distinct subnet and security
+ * group pair in each subnet; a subnet too small failed a fresh deployment about 25
  * minutes in ("subnet ... is out of IP addresses") and rolled the stack back.
  */
 
