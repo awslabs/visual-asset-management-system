@@ -32,6 +32,7 @@ Update VAMS documentation based on recent code changes.
 -   `backend/backend/handlers/` → `docs/api/` pages
 -   `backend/backend/models/` → `docs/api/` pages (request/response models)
 -   `infra/config/config.ts` → `docs/deployment/configuration-reference.md`
+-   `infra/lib/nestedStacks/vpc/`, VPC-attached resources (interface endpoints, Lambda VPC placement, AWS Batch/Amazon ECS/Amazon EKS compute environments, Amazon EFS mount targets, load balancers, OpenSearch domains) and `app.useGlobalVpc` → the CIDR and IP planning in `docs/architecture/networking.md` and the IP-address column of the Subnet Requirements table in `docs/deployment/configuration-reference.md`; re-derive the figures and check whether the low-end and high-end VPC ranges still hold
 -   `infra/lib/lambdaBuilder/` → `docs/architecture/aws-resources.md`
 -   `infra/lib/nestedStacks/storage/` → `docs/architecture/data-model.md`
 -   `web/src/visualizerPlugin/config/viewerConfig.json`, `addonViewerConfig.json` → `docs/additional/viewer-plugins.md`, `docs/developer/viewer-plugins.md`, `docs/concepts/viewers.md`

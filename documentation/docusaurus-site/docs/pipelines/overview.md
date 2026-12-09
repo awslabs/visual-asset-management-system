@@ -169,6 +169,8 @@ This chart is the single source of truth for per-pipeline networking requirement
 
 All container pipelines share a common set of interface endpoints: **AWS Batch**, **Amazon ECR API**, and **Amazon ECR Docker** (created whenever any container pipeline is enabled). The **Additional VPC Interface Endpoints** column lists endpoints required _beyond_ that shared set.
 
+Each pipeline also takes IP addresses for its tasks or instances. The figures for every pipeline, and the VPC range and subnet sizes they add up to, are in [CIDR and IP Address Planning](../architecture/networking.md#cidr-and-ip-address-planning).
+
 | Pipeline                                | VPC Required                       | Compute Target                                                                                                       | Additional VPC Interface Endpoints                                        |
 | :-------------------------------------- | :--------------------------------- | :------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------ |
 | 3D Basic Conversion                     | No                                 | AWS Lambda                                                                                                           | — (in the isolated subnets with `useForAllLambdas`)                       |
